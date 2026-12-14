@@ -17,6 +17,9 @@ export async function exerciseOfflineDevice(
   t,
   { origin, dir, owner, another, second, get, workspaceId, memberId },
 ) {
+  const { port } = new URL(origin);
+  if (!Number(port) || origin !== `http://127.0.0.1:${port}`)
+    throw Error("Expected an HTTP fixture on a loopback port.");
   const keys = [
     "WORK_SYSTEM_LOCAL_DATA_DIR",
     "WORK_SYSTEM_CODEX_PATH",
@@ -101,15 +104,29 @@ export async function exerciseOfflineDevice(
       );
       return;
     }
+    const path = req.url;
+    if (
+      !path?.startsWith("/") ||
+      path.startsWith("//") ||
+      /[\\#\s]/.test(path)
+    ) {
+      res.writeHead(400).end();
+      return;
+    }
+    const u = new URL(`http://127.0.0.1:${port}/`);
+    const query = path.indexOf("?");
+    u.pathname = query < 0 ? path : path.slice(0, query);
+    if (query >= 0) u.search = path.slice(query);
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks);
-    const u = new URL(req.url, origin);
     const hdrs = { ...req.headers };
     delete hdrs.host;
+    delete hdrs["x-forwarded-host"];
     delete hdrs.connection;
     const response = await fetch(u, {
       method: req.method,
+      redirect: "error",
       headers: hdrs,
       ...(body.length ? { body } : {}),
     }).catch(() => null);

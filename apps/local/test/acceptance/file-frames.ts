@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, type TestInfo } from "@playwright/test";
+import { chooseOpenPlacement } from "../../../web/browser/open-placement-menu";
 
 export async function exerciseFileFrames(
   page: Page,
@@ -44,19 +45,19 @@ export async function exerciseFileFrames(
     .poll(async () => (await readFile(path, "utf8")).trim())
     .toBe("Keep this unsaved draft.");
   for (const [label, selector] of [
-    ["Open in split view", '[data-slot="tab-header"][data-layout="wide"]'],
+    ["Split view", '[data-slot="tab-header"][data-layout="wide"]'],
     [
-      "Open in floating tab",
+      "Floating tab",
       '[data-slot="floating-tab-dialog"] [data-slot="tab-header"][data-layout="narrow"]',
     ],
     [
-      "Open in drawer",
+      "Drawer",
       '[data-slot="drawer-tab"] [data-slot="tab-header"][data-layout="drawer"]',
     ],
   ] as const) {
     await header.getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: label, exact: true }).click();
-    if (label === "Open in split view")
+    await chooseOpenPlacement(page, label);
+    if (label === "Split view")
       await expect(page.locator(selector)).toHaveCount(2);
     else await expect(page.locator(selector)).toBeVisible();
     await page.screenshot({

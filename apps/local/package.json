@@ -34,6 +34,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "jsdom": "26.1.0",
     "typescript": "catalog:"
   }
 }

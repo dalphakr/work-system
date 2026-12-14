@@ -143,6 +143,9 @@ test("only the integrated Owner can check, save and copy a new workspace address
   browser,
   modelProvider,
 }, info) => {
+  const { port } = new URL(workspaceURL);
+  if (!Number(port) || workspaceURL !== `http://127.0.0.1:${port}`)
+    throw Error("Expected an HTTP fixture on a loopback port.");
   const gateway = createServer(
     {
       key: await readFile(join(workspaceDataDir, "gateway.key")),
@@ -150,12 +153,23 @@ test("only the integrated Owner can check, save and copy a new workspace address
     },
     async (req, res) => {
       try {
-        if (!req.url?.startsWith("/.well-known/work-system/address-check/")) {
+        const forwardedHost = `share.workspace.test:${req.socket.localPort}`;
+        if (
+          req.method !== "GET" ||
+          req.headers.host !== forwardedHost ||
+          !req.url ||
+          !/^\/\.well-known\/work-system\/address-check\/[\w-]{43}$/.test(
+            req.url,
+          )
+        ) {
           res.writeHead(404).end();
           return;
         }
-        const proof = await fetch(new URL(req.url, workspaceURL), {
-          headers: { "x-forwarded-host": req.headers.host ?? "" },
+        const target = new URL(`http://127.0.0.1:${port}/`);
+        target.pathname = req.url;
+        const proof = await fetch(target, {
+          redirect: "error",
+          headers: { "x-forwarded-host": forwardedHost },
         });
         res
           .writeHead(proof.status, Object.fromEntries(proof.headers))
