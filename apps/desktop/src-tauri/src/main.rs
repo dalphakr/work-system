@@ -1946,6 +1946,15 @@ fn show_launch_error(name: &str, log_dir: Option<&std::path::Path>, error: Launc
 }
 
 fn main() {
+    // The native build embeds AppKit resources. Other targets do not have a
+    // generated macOS context. Keep the application logic independent of it.
+    #[cfg(target_os = "macos")]
+    run(tauri::tauri_build_context!());
+    #[cfg(not(target_os = "macos"))]
+    panic!("The Work System desktop application requires macOS.");
+}
+
+fn run(context: tauri::Context<tauri::Wry>) {
     tauri::Builder::default()
         .manage(Session::default())
         .manage(Mutex::new(updates::Updates::default()))
@@ -2023,7 +2032,7 @@ fn main() {
                 window.app_handle().exit(0);
             }
         })
-        .build(tauri::tauri_build_context!())
+        .build(context)
         .expect("Could not start Work System")
         .run(|app, event| match event {
             tauri::RunEvent::Exit => {
