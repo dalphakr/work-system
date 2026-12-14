@@ -6,8 +6,8 @@ export interface AppDirective {
 }
 
 const directivePattern = /^::([A-Za-z][\w-]*)\{(.*)\}$/u;
-const attributePattern =
-  /\s*([A-Za-z_][\w-]*)=(?:"((?:[^"\\]|\\.)*)"|([^\s"}]+))/uy;
+const attributeName = /[A-Za-z_][\w-]*/uy;
+const unquotedValue = /[^\s"}]+/uy;
 
 /** Reads `key="value"` and `key=value` pairs. Anything else makes the whole list invalid. */
 export function readTagAttributes(
@@ -15,16 +15,34 @@ export function readTagAttributes(
 ): Record<string, string> | undefined {
   const attributes: Record<string, string> = {};
   let cursor = 0;
-  while (body.slice(cursor).trim()) {
-    attributePattern.lastIndex = cursor;
-    const attribute = attributePattern.exec(body);
-    const key = attribute?.[1];
-    if (!attribute || !key) return;
-    attributes[key] =
-      attribute[2] !== undefined
-        ? attribute[2].replace(/\\(.)/gu, "$1")
-        : (attribute[3] ?? "");
-    cursor = attributePattern.lastIndex;
+  while (cursor < body.length) {
+    if (/\s/u.test(body.charAt(cursor))) {
+      cursor++;
+      continue;
+    }
+    attributeName.lastIndex = cursor;
+    const key = attributeName.exec(body)?.[0];
+    if (!key || body[attributeName.lastIndex] !== "=") return;
+    cursor = attributeName.lastIndex + 1;
+    if (body[cursor] !== '"') {
+      unquotedValue.lastIndex = cursor;
+      const value = unquotedValue.exec(body)?.[0];
+      if (!value) return;
+      attributes[key] = value;
+      cursor = unquotedValue.lastIndex;
+      continue;
+    }
+    const start = ++cursor;
+    while (cursor < body.length && body[cursor] !== '"') {
+      if (body[cursor] === "\\") {
+        cursor++;
+        if (/[\r\n\u2028\u2029]/u.test(body.charAt(cursor))) return;
+      }
+      cursor++;
+    }
+    if (cursor >= body.length) return;
+    attributes[key] = body.slice(start, cursor).replace(/\\(.)/gu, "$1");
+    cursor++;
   }
   return attributes;
 }

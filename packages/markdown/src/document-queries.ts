@@ -91,19 +91,22 @@ function readDisplayFields(
   kind: "big_value" | `${DocumentQueryChart["type"]}_chart` | "value",
   names: readonly string[],
 ) {
-  const tag = /^\{%\s*([a-z_]+)(?=\s)([\s\S]*?)\s*\/%\}$/u.exec(raw.trim());
-  if (tag?.[1] !== kind) return undefined;
+  const source = raw.trim();
+  const tag = /^\{%\s*([a-z_]+)(?=\s)/u.exec(source);
+  if (tag?.[1] !== kind || !source.endsWith("/%}")) return undefined;
   const attribute =
-    /\s+([a-z_]\w*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([A-Za-z_]\w*))/uy;
+    /^\s+([a-z_]\w*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([A-Za-z_]\w*))/u;
   const fields = new Map<string, string>();
-  const body = tag[2] ?? "";
-  while (attribute.lastIndex < body.length) {
+  let body = source.slice(tag[0].length, -3).trimEnd();
+  while (body) {
     const field = attribute.exec(body);
-    const key = field?.[1];
-    const value = field?.[2] ?? field?.[3] ?? field?.[4];
+    if (!field) return undefined;
+    const key = field[1];
+    const value = field[2] ?? field[3] ?? field[4];
     if (!key || !names.includes(key) || value === undefined || fields.has(key))
       return undefined;
     fields.set(key, value);
+    body = body.slice(field[0].length);
   }
   return fields;
 }

@@ -1,6 +1,6 @@
 const opening = /^\{%\s+(details|accordion_item)(?=\s|%\})/u;
 const attribute =
-  /\s+(?:(title|icon)\s*=\s*("(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*')|(open_mobile|open)\s*=\s*(true|false))/y;
+  /^\s+(?:(title|icon)\s*=\s*("(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*')|(open_mobile|open)\s*=\s*(true|false))/;
 
 export function readEvidenceDisclosureOpening(source: string) {
   const tag = opening.exec(source);
@@ -14,10 +14,9 @@ export function readEvidenceDisclosureOpening(source: string) {
   let openMobile: boolean | undefined;
   let hasIcon = false;
   for (;;) {
-    attribute.lastIndex = cursor;
-    const attr = attribute.exec(source);
+    const attr = attribute.exec(source.slice(cursor));
     if (!attr) break;
-    cursor = attribute.lastIndex;
+    cursor += attr[0].length;
     if (attr[1] === "title" && attr[2] && title === undefined) {
       const quote = attr[2];
       title = quote.slice(1, -1).replace(/\\([\\"'])/gu, "$1");

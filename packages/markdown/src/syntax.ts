@@ -407,8 +407,17 @@ function findLatexMathEnd(
  * `\(x\)` and `\[x\]` (상세 기획 11, 06 FM-02 4단계).
  */
 export function inlineMathFormula(raw: string): string | undefined {
+  // Pair the longest matching backtick fences that leave a nonempty formula.
+  if (raw.startsWith("$") && raw.endsWith("$")) {
+    let start = 1;
+    let end = raw.length - 1;
+    while (end - start > 2 && raw[start] === "`" && raw[end - 1] === "`") {
+      start++;
+      end--;
+    }
+    if (start > 1) return raw.slice(start, end).trim() || undefined;
+  }
   const formula =
-    /^\$(`+)([\s\S]+)\1\$$/u.exec(raw)?.[2] ??
     /^\$\$([\s\S]+)\$\$$/u.exec(raw)?.[1] ??
     /^\$([\s\S]+)\$$/u.exec(raw)?.[1] ??
     /^\\\(([\s\S]+)\\\)$/u.exec(raw)?.[1] ??
@@ -895,7 +904,22 @@ export function githubReferenceParts(
  * line with only the ID after a list or quote (상세 기획 11).
  */
 export function hideBlockIds(text: string): string {
-  return text.replace(/(?:[ \t]+|\r?\n|^)\^[A-Za-z0-9-]+(?=\r?\n|$)/gu, "");
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const id of text.matchAll(/\^[A-Za-z0-9-]+(?=\r?\n|$)/gu)) {
+    let start = id.index;
+    if (text[start - 1] === "\n") {
+      start -= text[start - 2] === "\r" ? 2 : 1;
+    } else {
+      while (text[start - 1] === " " || text[start - 1] === "\t") start--;
+      if (start !== 0 && start === id.index) continue;
+    }
+    parts.push(text.slice(cursor, start));
+    cursor = id.index + id[0].length;
+  }
+  if (!cursor) return text;
+  parts.push(text.slice(cursor));
+  return parts.join("");
 }
 
 export function markdownProjectIssues(text: string) {
@@ -1272,6 +1296,12 @@ export function relativeFilePath(path: string, documentPath?: string): string {
   return [...from.map(() => ".."), ...to].join("/");
 }
 
+function withoutTrailingSlashes(path: string) {
+  let end = path.length;
+  while (path[end - 1] === "/") end--;
+  return path.slice(0, end);
+}
+
 export function resolveFile(
   url: string,
   context: { localRoot?: string; documentPath?: string },
@@ -1279,7 +1309,7 @@ export function resolveFile(
   const file = fileReference(url);
   if (!file) return;
   const absolute = file.path.startsWith("/");
-  const root = context.localRoot?.replace(/\/+$/, "");
+  const root = withoutTrailingSlashes(context.localRoot ?? "");
   if (absolute && (!root || !file.path.startsWith(`${root}/`))) return;
   const path = absolute && root ? file.path.slice(root.length + 1) : file.path;
   const parts = absolute
@@ -1477,7 +1507,7 @@ export function parseInlineColorSpanOpen(
 
 type HtmlInlineColors = { color?: string; backgroundColor?: string };
 
-const colorDeclaration = /^(color|background-color)\s*:\s*(.+)$/iu;
+const colorDeclaration = /^(color|background-color)\s*:/iu;
 const colorValue =
   /^(?:[a-z]+|#(?:[a-f\d]{3,4}|[a-f\d]{6}|[a-f\d]{8})|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([a-z\d+.%,/ -]+\))$/iu;
 
@@ -1486,10 +1516,12 @@ export function readHtmlInlineColors(
 ): HtmlInlineColors | undefined {
   const colors: HtmlInlineColors = {};
   for (const declaration of style.split(";")) {
-    if (!declaration.trim()) continue;
-    const match = colorDeclaration.exec(declaration.trim());
-    const property = match?.[1]?.toLowerCase();
-    const value = match?.[2]?.trim();
+    const rule = declaration.trim();
+    if (!rule) continue;
+    const match = colorDeclaration.exec(rule);
+    if (!match) return;
+    const property = match[1]?.toLowerCase();
+    const value = rule.slice(match[0].length).trimStart();
     if (!value || !colorValue.test(value)) return;
     if (property === "color") colors.color = value;
     else colors.backgroundColor = value;

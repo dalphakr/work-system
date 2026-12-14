@@ -4,13 +4,18 @@ import { normalizeLocalMarkdownLinks } from "@work-system/markdown/local-links";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { readTagAttributes } from "./src/app-directive-syntax.ts";
+import { readEvidenceDisclosureOpening } from "./src/evidence-details.ts";
 import { firstLine, previewText } from "./src/first-line.ts";
+import { tableCellStyle } from "./src/html-table.ts";
 import {
   attachmentId,
   attachmentReference,
   fileReference,
   groupRawInlines,
+  hideBlockIds,
   inlineFootnoteContent,
+  inlineMathFormula,
   inlineParts,
   isHiddenCommentBlock,
   isHiddenInlineComment,
@@ -21,9 +26,12 @@ import {
   markdownProjectIssues,
   matchWikiPath,
   pickerWikiPath,
+  readHtmlInlineColors,
+  resolveFile,
   resolveWikiFile,
   visibleMarkdownBlocks,
 } from "./src/syntax.ts";
+import { readMarkdownToggle } from "./src/toggle.ts";
 
 const files = [
   "docs/안내.md",
@@ -175,6 +183,22 @@ test("agent links retain line targets and leave outside references verbatim", ()
   );
 });
 
+test("local roots ignore only trailing slashes and retain the directory boundary", () => {
+  const slashes = "/".repeat(16384);
+  const localRoot = `/repo${slashes}`;
+  assert.deepEqual(resolveFile("/repo/문서.md#L4", { localRoot }), {
+    path: "문서.md",
+    line: 4,
+  });
+  assert.equal(resolveFile("/repo2/file", { localRoot }), undefined);
+  assert.equal(resolveFile("/repo/../file", { localRoot }), undefined);
+  assert.equal(resolveFile("/file", { localRoot: slashes }), undefined);
+  assert.equal(
+    resolveFile("/repo/file", { localRoot: `${localRoot}a` }),
+    undefined,
+  );
+});
+
 test("posted file selections bind each ordinal to its original source occurrence", async () => {
   const { postedFileScope } = await import("./src/posted-files.ts");
   const source =
@@ -322,6 +346,19 @@ test("DM previews show the words a reader sees (05 DM-25)", () => {
     firstLine("> [a]: https://example.com\n>\n> Quoted [a]"),
     "Quoted a",
   );
+});
+
+test("directive attributes preserve escapes and adjacent quoted fields without skipping bad input", () => {
+  assert.deepEqual(
+    readTagAttributes(String.raw` title="a\"b\\c"next-key="" _x=y=z `),
+    { title: 'a"b\\c', "next-key": "", _x: "y=z" },
+  );
+  const gap = " ".repeat(16384);
+  assert.deepEqual(readTagAttributes(`${"a=x ".repeat(2048)}a=y${gap}`), {
+    a: "y",
+  });
+  for (const raw of [`${gap}! a=x`, "a= x", 'a="x\\\ny"', 'a="unfinished\\'])
+    assert.equal(readTagAttributes(raw), undefined);
 });
 
 test("tag and widget block predicates share one rule across view, preview, and editor (01 M-04, 06 FM-03)", () => {
@@ -508,6 +545,50 @@ test("a thread skips the source-folder rule and Wiki display text is never a loo
   );
 });
 
+test("Evidence titles retain their quoted source range and reject duplicate or invalid fields", () => {
+  const title = String.raw`'보고서 \'A\''`;
+  const opening = `{% details open_mobile=false title = ${title} open=true%}`;
+  assert.deepEqual(readEvidenceDisclosureOpening(`${opening}\r\n본문`), {
+    kind: "details",
+    source: opening,
+    title: "보고서 'A'",
+    titleStart: opening.indexOf(title),
+    titleEnd: opening.indexOf(title) + title.length,
+    open: true,
+    openMobile: false,
+  });
+  const gap = " ".repeat(16384);
+  for (const extra of ["title='b'", "icon='x'", "! open=true", "open="])
+    assert.equal(
+      readEvidenceDisclosureOpening(`{% details title="a"${gap}${extra} %}`),
+      undefined,
+    );
+});
+
+test("HTML toggles preserve heading and nested body offsets through CRLF and padding", () => {
+  const body = "<details><summary>안쪽</summary>글</details>\r\n ";
+  const start =
+    " <DETAILS open='open'>\r\n<summary> <h2>목록</h2> </summary>\t\r\n";
+  const raw = `${start}${body}</DETAILS> \r\n`;
+  assert.deepEqual(readMarkdownToggle(raw), {
+    open: true,
+    level: 2,
+    summary: "목록",
+    summaryOffset: raw.indexOf("목록"),
+    body,
+    bodyOffset: start.length,
+  });
+  const gap = " ".repeat(16384);
+  assert.equal(
+    readMarkdownToggle(`${start}${gap}</details>`)?.bodyOffset,
+    start.length + gap.length,
+  );
+  assert.equal(
+    readMarkdownToggle(start + gap + "</summary>".repeat(2048)),
+    undefined,
+  );
+});
+
 test("heading targets include toggle summaries and limit nested sections to their container", async () => {
   const { markdownSection } = await import("./src/position.ts");
   const source = [
@@ -559,6 +640,13 @@ test("callout aliases share their named style while unknown types retain their o
   assert.equal(calloutStyle("My-Review"), "note");
   assert.equal(calloutLabel("My-Review"), "My-Review");
   assert.equal(calloutLabel("WARNing"), "Warning");
+});
+
+test("block IDs consume only adjacent horizontal space or the preceding line break", () => {
+  const gap = " \t".repeat(8192);
+  assert.equal(hideBlockIds(`^id\r\n글${gap}^a-1\r\n^b\n끝`), "\r\n글\n끝");
+  const literal = `글^id\n글${gap}^bad_id\n뒤 ^id `;
+  assert.equal(hideBlockIds(literal), literal);
 });
 
 test("a block ID on its own line selects the preceding content, including lazy list and quote continuations", async () => {
@@ -773,6 +861,17 @@ test("hidden comments retain raw source and contribute no visible title or previ
   );
 });
 
+test("inline math pairs the longest backtick fences while retaining a nonempty formula", () => {
+  const fence = "`".repeat(8192);
+  assert.equal(inlineMathFormula(`$${fence} x ${fence}$`), "x");
+  assert.equal(inlineMathFormula(`$${fence}x`), undefined);
+  assert.equal(inlineMathFormula("$``x`$"), "`x");
+  assert.equal(inlineMathFormula("$````$"), "``");
+  assert.equal(inlineMathFormula("$` `$"), undefined);
+  assert.equal(inlineMathFormula("$$ x $$"), "x");
+  assert.equal(inlineMathFormula("\\[ y \\]"), "y");
+});
+
 test("inline footnote spans keep raw brackets and ignore closing brackets in inline code", () => {
   const source =
     "앞 ^[**설명** [대괄호]와 `]`] 뒤 \\^[그대로] `^[예시]` ^[미완";
@@ -973,6 +1072,22 @@ test("mapInlineHtmlMarks pairs inline color and background spans while keeping u
       '<span color="red"></span>',
       '<span color="red">미완',
     ].join(" "),
+  );
+});
+
+test("table widths and inline colors allow spacing around the colon only for valid values", () => {
+  const gap = " \t".repeat(8192);
+  assert.equal(
+    tableCellStyle(
+      `Color :\n${gap}red; WIDTH${gap}:\r\n.5em; background-color: #abc`,
+    ),
+    "width: .5em; color: red; background-color: #abc",
+  );
+  assert.equal(tableCellStyle(`width:${gap}1\npx; color: red`), undefined);
+  assert.equal(readHtmlInlineColors(`color:${gap}re\nd`), undefined);
+  assert.equal(
+    readHtmlInlineColors("color: red; background-color:"),
+    undefined,
   );
 });
 

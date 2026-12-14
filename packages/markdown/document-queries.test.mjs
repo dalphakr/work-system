@@ -106,6 +106,23 @@ test("inline Evidence value names an existing query and one output column", () =
     assert.equal(readDocumentQueryInlineValue(raw), undefined);
 });
 
+test("display fields keep quoted delimiters and require a complete tag and field separators", () => {
+  const gap = " \t".repeat(8192);
+  assert.deepEqual(
+    readDocumentQueryBigValue(
+      `{%big_value${gap}data = 'sales' title="매출 /%} " value=total${gap}/%}`,
+    ),
+    { data: "sales", value: "total", title: "매출 /%} " },
+  );
+  for (const raw of [
+    `{% value data=sales value=total${gap}%}`,
+    `{% value data=sales${gap}! value=total /%}`,
+    '{% value data="sales"value=total /%}',
+    "{% value data=sales value='total /%}",
+  ])
+    assert.equal(readDocumentQueryInlineValue(raw), undefined);
+});
+
 const source = [
   "---",
   "company:",
