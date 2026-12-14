@@ -15,10 +15,22 @@ import {
 
 export const repository = "dalphakr/work-system";
 
-// The GitHub account ID survives a rename and cannot be inherited with a login.
-export function requirePublisher(actor) {
-  if (actor?.id !== 113716298)
-    throw Error("Only the Work System release owner may publish.");
+export const organizationId = 112740688;
+
+// Use the authenticated membership, including private memberships. A login
+// alone proves neither organization membership nor continuity across uploads.
+export function requirePublisher(membership, expectedId) {
+  const id = membership?.user?.id;
+  if (
+    membership?.state !== "active" ||
+    membership.organization?.id !== organizationId ||
+    !Number.isSafeInteger(id) ||
+    id < 1
+  )
+    throw Error("Publishing requires active dalphakr membership.");
+  if (expectedId !== undefined && expectedId !== id)
+    throw Error("The GitHub publisher changed during release.");
+  return id;
 }
 export const installers = [
   { title: "Work System", file: installer, product },
@@ -140,7 +152,7 @@ export function checkTarget({ latest, main, existing }, { tag, commit }) {
 // The draft is deliberately retained on an upload or verification failure.
 // Never change Latest until the draft is complete and the target is still current.
 export async function publish(github, candidate, assets) {
-  requirePublisher(await github.viewer());
+  const publisher = await github.publisher();
   checkTarget(await github.target(), candidate);
   const id = await github.create();
   if (!Number.isSafeInteger(id) || id < 1) throw Error("Invalid draft id");
@@ -154,13 +166,16 @@ export async function publish(github, candidate, assets) {
     draft.id !== id
   )
     throw Error("Draft release identity mismatch");
-  requirePublisher(draft.author);
   verifyAssets(draft.assets, assets);
-  for (const asset of draft.assets) requirePublisher(asset.uploader);
+  if (
+    draft.author?.id !== publisher ||
+    draft.assets.some((asset) => asset.uploader?.id !== publisher)
+  )
+    throw Error("Draft and uploaded files must belong to the publisher.");
   checkTarget(await github.target(id), candidate);
-  requirePublisher(await github.viewer());
-  if (!(await github.immutable()))
-    throw Error("Enable immutable releases before publishing.");
+  if ((await github.publisher()) !== publisher)
+    throw Error("The GitHub publisher changed during release.");
+  await github.checkPolicy();
   await github.promote(id);
   const release = await github.latest();
   if (
