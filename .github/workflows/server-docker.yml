@@ -163,6 +163,9 @@ jobs:
           sudo chown -R 1000:1000 "${work_dir}/server"
 
           plugin_image="node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb"
+          # Exercise the same Postgres service that the persistence assertion queries.
+          db_password="$(openssl rand -hex 24)"
+          echo "::add-mask::${db_password}"
           cat > "${work_dir}/.env" <<EOF
           WORK_SYSTEM_IMAGE=work-system-server:ci
           WORK_SYSTEM_PUBLIC_URL=https://d123456.cloudfront.net
@@ -176,9 +179,9 @@ jobs:
           WORK_SYSTEM_TRUST_CLOUDFRONT_VIEWER_ADDRESS=true
           COMPOSE_PROFILES=local-db
           POSTGRES_USER=work_system
-          POSTGRES_PASSWORD=ci-compose-password
+          POSTGRES_PASSWORD=${db_password}
           POSTGRES_DB=work_system
-          DATABASE_URL=
+          DATABASE_URL=postgres://work_system:${db_password}@postgres:5432/work_system
           WORK_SYSTEM_HOST_DATA_DIR=${work_dir}/server
           WORK_SYSTEM_POSTGRES_DIR=${work_dir}/postgres
           WORK_SYSTEM_CADDY_DATA_DIR=${work_dir}/caddy/data
@@ -316,7 +319,7 @@ jobs:
             -d '{}' \
             "${base}/api/commands/server.getInfo")"
           printf '%s' "$info_after" | jq -e '.setupRequired == false and .workspace.name == "CI Compose Workspace"' >/dev/null
-          pg_count="$(compose exec -T postgres psql -U work_system -d work_system -tAc "SELECT count(*) FROM ws_workspace WHERE name = 'CI Compose Workspace';")"
+          pg_count="$(compose exec -T postgres psql -U work_system -d work_system -tAc "SELECT count(*) FROM work_system_internal.ws_workspace WHERE name = 'CI Compose Workspace';")"
           if [ "$pg_count" != "1" ]; then
             echo "[compose] Expected persisted workspace row in PostgreSQL, got: ${pg_count}" >&2
             exit 1

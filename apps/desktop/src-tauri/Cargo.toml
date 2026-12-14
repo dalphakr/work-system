@@ -6,7 +6,7 @@ publish = false
 
 [build-dependencies]
 cc = "1"
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2", features = ["codegen"] }
 
 [dependencies]
 uuid = {version="1", features=["v4"]}
