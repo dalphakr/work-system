@@ -9,6 +9,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { releaseVersion } from "../../../ops/release-version.mjs";
 
 import { prepareCredentialService } from "./credential-service.mjs";
 import {
@@ -24,7 +25,7 @@ const desktop = fileURLToPath(new URL("../", import.meta.url));
 const git = (...args) =>
   execFileSync("git", args, { cwd: desktop, encoding: "utf8" }).trim();
 const commit = git("rev-parse", "HEAD");
-const version = "0.1." + git("rev-list", "--first-parent", "--count", commit);
+const version = releaseVersion(desktop, commit);
 const build = commit.slice(0, 12);
 // Without these two variables the build keeps the internal certificate path.
 const developerId = process.env.WORK_SYSTEM_DEVELOPER_ID?.trim();

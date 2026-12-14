@@ -7,6 +7,7 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "release:mac": "python3 scripts/run-exclusive.py --priority node ops/release-mac.mjs",
     "check": "pnpm -r --workspace-concurrency=2 run check",
     "typecheck": "pnpm -r --workspace-concurrency=2 run typecheck",
     "test": "pnpm -r --workspace-concurrency=2 run test",

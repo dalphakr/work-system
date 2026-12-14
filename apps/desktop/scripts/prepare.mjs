@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { releaseVersion } from "../../../ops/release-version.mjs";
 import { bundleHost, bundleLocal } from "./bundle-host.mjs";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
@@ -104,12 +105,8 @@ if (integrated) {
     cwd: here,
     encoding: "utf8",
   }).trim();
-  const count = execFileSync(
-    "git",
-    ["rev-list", "--first-parent", "--count", commit],
-    { cwd: here, encoding: "utf8" },
-  ).trim();
-  const version = process.env.WORK_SYSTEM_RELEASE_VERSION || `0.1.${count}`;
+  const version =
+    process.env.WORK_SYSTEM_RELEASE_VERSION || releaseVersion(here, commit);
   const build = commit.slice(0, 12);
   const dist = path.resolve(here, "../server/dist");
   await mkdir(dist, { recursive: true });

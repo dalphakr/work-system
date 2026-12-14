@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import {
+  checkTarget,
+  dockerArchive,
+  dockerContext,
+  installers,
+  manifest,
+  publish,
+} from "../../../ops/release-assets.mjs";
+import { releaseVersion } from "../../../ops/release-version.mjs";
+
+const commit = "1".repeat(40);
+const candidate = { tag: "v0.1.1666", commit };
+const current = { latest: "v0.1.1665", main: commit, existing: false };
+const temp = async (t) => {
+  const path = await mkdtemp(join(tmpdir(), "release test "));
+  t.after(() => rm(path, { recursive: true, force: true }));
+  return path;
+};
+test("first-parent numbering ignores side commits and rejects shallow histories", async (t) => {
+  const dir = await temp(t);
+  const git = (...args) =>
+    execFileSync("git", args, {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
+  git("init", "-b", "main");
+  git("config", "user.name", "Release Test");
+  git("config", "user.email", "test@example.invalid");
+  git("config", "commit.gpgsign", "false");
+  git("commit", "--allow-empty", "-m", "initial");
+  assert.equal(releaseVersion(dir), "0.1.1");
+  assert.throws(() => releaseVersion(dir, "HEAD", true), /release history/);
+  git("switch", "-c", "side");
+  git("commit", "--allow-empty", "-m", "side");
+  git("switch", "main");
+  git("merge", "--no-ff", "side", "-m", "merge");
+  assert.equal(releaseVersion(dir), "0.1.2");
+  const shallow = join(dir, "shallow");
+  git("clone", "--depth=1", "--no-local", dir, shallow);
+  assert.throws(() => releaseVersion(shallow), /full Git history/);
+});
+
+test("package a pinned Docker context and the four stable release filenames", async (t) => {
+  const dir = await temp(t);
+  const repo = resolve(import.meta.dirname, "../../..");
+  const hash = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: repo,
+    encoding: "utf8",
+  }).trim();
+  const out = join(dir, "out");
+  await mkdir(out);
+  await dockerContext(repo, dir, out, "0.1.1666", hash);
+  const file = execFileSync(
+    "tar",
+    ["-xOzf", join(out, dockerArchive), "./Dockerfile"],
+    { encoding: "utf8" },
+  );
+  assert.match(file, /VERSION="0\.1\.1666"/);
+  assert.ok(file.includes(hash));
+  for (const app of installers)
+    await writeFile(join(out, app.file), app.product);
+  const assets = await manifest(out);
+  assert.deepEqual(
+    assets.map((a) => a.name),
+    [
+      "Work-System-macOS-arm64.dmg",
+      "Work-System-Integrated-macOS-arm64.dmg",
+      "Work-System-Server-Docker.tar.gz",
+      "SHA256SUMS",
+    ],
+  );
+  assert.equal(
+    (await readFile(join(out, "SHA256SUMS"), "utf8")).trim().split("\n").length,
+    3,
+  );
+});
+
+test("never overwrite an existing release, downgrade Latest, or ship a different main", () => {
+  assert.doesNotThrow(() => checkTarget(current, candidate));
+  for (const props of [
+    { latest: "v0.1.1666" },
+    { latest: "v0.1.2000" },
+    { latest: "v0.2.0" },
+    { latest: "invalid" },
+    { existing: true },
+    { main: "2".repeat(40) },
+  ])
+    assert.throws(() => checkTarget({ ...current, ...props }, candidate));
+});
+
+const assets = [
+  ...installers.map(({ file }) => file),
+  dockerArchive,
+  "SHA256SUMS",
+].map((name, i) => ({
+  name,
+  size: i + 1,
+  digest: "sha256:" + String(i).repeat(64),
+}));
+
+function fakeGitHub() {
+  const events = [];
+  const record = {
+    id: 4,
+    draft: true,
+    prerelease: false,
+    tag_name: candidate.tag,
+    target_commitish: commit,
+    assets: [],
+    html_url: "published",
+  };
+  const github = {
+    target(id) {
+      events.push(id ? "recheck" : "preflight");
+      return current;
+    },
+    create() {
+      events.push("create");
+      return record.id;
+    },
+    upload(id, name) {
+      assert.equal(id, 4);
+      events.push(name);
+      record.assets.push({
+        ...assets.find((a) => a.name === name),
+        state: "uploaded",
+      });
+    },
+    release() {
+      events.push("verify");
+      return record;
+    },
+    promote() {
+      events.push("promote");
+      record.draft = false;
+    },
+    latest() {
+      events.push("latest");
+      return record;
+    },
+  };
+  return { events, record, github };
+}
+test("a complete verified draft is promoted once and checked as Latest", async () => {
+  const { events, github } = fakeGitHub();
+  assert.equal(await publish(github, candidate, assets), "published");
+  assert.deepEqual(events, [
+    "preflight",
+    "create",
+    ...assets.map((a) => a.name),
+    "verify",
+    "recheck",
+    "promote",
+    "latest",
+  ]);
+});
+for (const [scenario, change] of Object.entries({
+  missing: (record) => record.assets.pop(),
+  extra: (record) => record.assets.push(record.assets[0]),
+  corrupted: (record) => {
+    record.assets[1].digest = "wrong";
+  },
+  partial: (record) => {
+    record.assets[0].size--;
+  },
+  pending: (record) => {
+    record.assets[0].state = "open";
+  },
+  wrongCommit: (record) => {
+    record.target_commitish = "main";
+  },
+  wrongTag: (record) => {
+    record.tag_name = "v0.1.1";
+  },
+  prerelease: (record) => {
+    record.prerelease = true;
+  },
+})) {
+  test("leave Latest alone on " + scenario, async () => {
+    const { github, record, events } = fakeGitHub();
+    github.release = () => {
+      change(record);
+      return record;
+    };
+    await assert.rejects(publish(github, candidate, assets));
+    assert.equal(events.includes("promote"), false);
+  });
+}
+test("main changing or a concurrent release during upload blocks publication", async () => {
+  for (const state of [
+    { main: "3".repeat(40) },
+    { latest: "v0.1.1667" },
+    { existing: true },
+  ]) {
+    const { github, events } = fakeGitHub();
+    github.target = (id) => (id ? { ...current, ...state } : current);
+    await assert.rejects(publish(github, candidate, assets));
+    assert.equal(events.includes("promote"), false);
+  }
+});
+test("a failed upload is not retried or published", async () => {
+  const { github, events } = fakeGitHub();
+  github.upload = () => {
+    throw Error("upload failed");
+  };
+  await assert.rejects(publish(github, candidate, assets), /upload failed/);
+  assert.deepEqual(events, ["preflight", "create"]);
+});

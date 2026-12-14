@@ -433,10 +433,24 @@ test("session shutdown kills active Git helpers and cancels queued folder change
   const bin = join(dir, "bin");
   await mkdir(bin);
   const marker = join(dir, "started"),
+    resume = join(dir, "resume"),
     late = join(dir, "did-run");
+  // Wait for the actual helper, then release it only after closing the session.
+  // A fixed sleep can expire before a busy runner has issued the cancellation.
   await writeFile(
     join(bin, "git"),
-    `#!/bin/sh\ntouch "${marker}"\n(sleep 1; touch "${late}") &\nwait\n`,
+    `#!/bin/sh
+(
+  touch "${marker}"
+  i=0
+  while [ ! -e "${resume}" ] && [ "$i" -lt 200 ]; do
+    sleep 0.05
+    i=$((i+1))
+  done
+  touch "${late}"
+) &
+wait
+`,
     { mode: 0o700 },
   );
   process.env.PATH = `${bin}:${originalPath}`;
@@ -456,6 +470,7 @@ test("session shutdown kills active Git helpers and cancels queued folder change
     await wait(20);
   await access(marker);
   rt.close();
+  await writeFile(resume, "");
   assert((await work).every((r) => r.status === "rejected"));
   await wait(1100);
   await assert.rejects(access(late));
