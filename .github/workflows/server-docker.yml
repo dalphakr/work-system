@@ -316,7 +316,7 @@ jobs:
             -d '{}' \
             "${base}/api/commands/server.getInfo")"
           printf '%s' "$info_after" | jq -e '.setupRequired == false and .workspace.name == "CI Compose Workspace"' >/dev/null
-          pg_count="$(compose exec -T postgres psql -U work_system -d work_system -tAc "SELECT count(*) FROM ws_workspace WHERE name = 'CI Compose Workspace';")"
+          pg_count="$(compose exec -T postgres psql -U work_system -d work_system -tAc "SELECT count(*) FROM work_system_internal.ws_workspace WHERE name = 'CI Compose Workspace';")"
           if [ "$pg_count" != "1" ]; then
             echo "[compose] Expected persisted workspace row in PostgreSQL, got: ${pg_count}" >&2
             exit 1
