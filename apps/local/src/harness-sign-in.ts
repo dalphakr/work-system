@@ -1,5 +1,9 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { stripVTControlCharacters } from "node:util";
+import {
+  type HarnessExecutable,
+  verifiedExecutable,
+} from "./harness-executable.ts";
 import { stopProcessGroup } from "./lifetime.ts";
 
 type Harness = "codex" | "claude";
@@ -46,16 +50,21 @@ export class HarnessSignIn {
     this.failures.delete(harness);
   }
   /** Starts the command, or joins the one already running, and resolves when it ends. */
-  run(harness: Harness, path: string, cwd: string) {
+  run(harness: Harness, binary: HarnessExecutable, cwd: string) {
     const current = this.running.get(harness);
     if (current) return current.ended;
     this.failures.delete(harness);
     // stdin stays open so a harness that also offers pasting a code keeps waiting for the browser.
-    const child = spawn(path, signInArgs[harness], {
-      cwd,
-      stdio: "pipe",
-      detached: true,
-    });
+    const child = spawn(
+      verifiedExecutable(binary, harness).target,
+      signInArgs[harness],
+      {
+        shell: false,
+        cwd,
+        stdio: "pipe",
+        detached: true,
+      },
+    );
     let output = "";
     const keep = (chunk: Buffer) => {
       output = (output + chunk.toString("utf8")).slice(-4000);

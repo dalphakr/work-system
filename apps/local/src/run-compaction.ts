@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { Codex, type Fields, type PersonalFeature } from "./codex.ts";
+import type { HarnessExecutable } from "./harness-executable.ts";
 import { LocalError } from "./http.ts";
 
 export const compactInput = z.object({
@@ -111,7 +112,7 @@ export class RunCompactions {
  * as a run so Codex keeps the session's instructions and policy.
  */
 export async function compactCodex(
-  path: string,
+  binary: HarnessExecutable,
   cwd: string,
   sessionId: string,
   resume: Fields,
@@ -119,7 +120,7 @@ export async function compactCodex(
   onStop: (stop: () => void) => void,
   provider?: ConstructorParameters<typeof Codex>[4],
 ) {
-  const rpc = new Codex(path, cwd, undefined, overrides, provider);
+  const rpc = new Codex(binary, cwd, undefined, overrides, provider);
   onStop(() => rpc.close());
   let timer: ReturnType<typeof setTimeout> | undefined;
   const done = new Promise<void>((resolve, reject) => {

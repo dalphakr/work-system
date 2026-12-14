@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { claudeTurn } from "../src/claude.ts";
 import { ConversationCache } from "../src/conversation-cache.ts";
+import { HarnessExecutables } from "../src/harness-executable.ts";
 import { IssueActions } from "../src/issue-actions.ts";
 import { openRunMcp } from "../src/run-mcp.ts";
 import { Runtime } from "../src/runtime.ts";
@@ -1586,9 +1588,14 @@ if (process.argv.includes("--resume-session-at")) {
 `,
   );
   await chmod(fake, 0o755);
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const executables = new HarnessExecutables(dir, db);
+  executables.choose("claude", fake);
+  const binary = await executables.resolve("claude");
   const turn = await new Promise((resolve, reject) => {
     const started = claudeTurn(
-      fake,
+      binary,
       dir,
       null,
       null,
@@ -1600,6 +1607,9 @@ if (process.argv.includes("--resume-session-at")) {
         session: () => {},
         text: () => {},
         approval: () => {},
+        item: () => {},
+        subagent: () => {},
+        todos: () => {},
         confirmed: () => {},
         finish: (error) =>
           error ? reject(new Error(error)) : resolve(started),

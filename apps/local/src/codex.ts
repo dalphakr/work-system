@@ -3,100 +3,15 @@ import {
   execFile,
   spawn,
 } from "node:child_process";
-import { constants } from "node:fs";
-import { access, readdir, readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
+import {
+  type HarnessExecutable,
+  verifiedExecutable,
+} from "./harness-executable.ts";
 import { LocalError } from "./http.ts";
 import { stopProcessGroup } from "./lifetime.ts";
-import { store } from "./projects.ts";
 
-type Harness = "codex" | "claude";
-const executablePreference = (dir: string, name: Harness) =>
-  join(dir, "harness-executables", `${name}.json`);
-async function isExecutableFile(path: string) {
-  if (!isAbsolute(path)) return false;
-  try {
-    await access(path, constants.X_OK);
-    return (await stat(path)).isFile();
-  } catch {
-    return false;
-  }
-}
-export async function chooseExecutable(
-  dir: string,
-  name: Harness,
-  path: string,
-) {
-  if (!(await isExecutableFile(path)))
-    throw new LocalError(
-      "invalid_executable",
-      "Choose an executable file.",
-      400,
-    );
-  await store(executablePreference(dir, name), path);
-  return { ok: true };
-}
-export async function executable(name: Harness, dir?: string) {
-  const override =
-    name === "codex"
-      ? process.env.WORK_SYSTEM_CODEX_PATH
-      : process.env.WORK_SYSTEM_CLAUDE_PATH;
-  const candidates = [
-    dir
-      ? await readFile(executablePreference(dir, name), "utf8")
-          .then((raw) => z.string().parse(JSON.parse(raw)))
-          .catch(() => undefined)
-      : undefined,
-    override,
-    ...(process.env.PATH ?? "")
-      .split(":")
-      .filter(isAbsolute)
-      .map((p) => join(p, name)),
-  ];
-  if (name === "codex")
-    candidates.push(
-      "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
-    );
-  if (name === "claude") {
-    const releases = join(
-      homedir(),
-      "Library",
-      "Application Support",
-      "Claude",
-      "claude-code",
-    );
-    for (const version of (await readdir(releases).catch(() => []))
-      .filter((v) => /^\d+\.\d+\.\d+$/.test(v))
-      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))) {
-      for (const build of (
-        await readdir(join(releases, version)).catch(() => [])
-      ).filter((v) => /^[a-f0-9]+$/.test(v))) {
-        candidates.push(
-          join(
-            releases,
-            version,
-            build,
-            "claude.app",
-            "Contents",
-            "MacOS",
-            "claude",
-          ),
-        );
-      }
-    }
-  }
-  for (const candidate of candidates) {
-    if (candidate && (await isExecutableFile(candidate))) return candidate;
-  }
-  throw new LocalError(
-    "not_found",
-    `${name === "codex" ? "Codex" : "Claude Code"} not found.`,
-    404,
-  );
-}
 // Probe the same executable in the selected cwd. Older CLIs can omit the
 // feature (or the command), and continue with their original launch options.
 const personalFeatures = [
@@ -105,15 +20,22 @@ const personalFeatures = [
 ] as const;
 export type PersonalFeature = (typeof personalFeatures)[number];
 export function personalFeatureOverrides(
-  path: string,
+  binary: HarnessExecutable,
   cwd: string,
   signal: AbortSignal,
 ) {
   return new Promise<PersonalFeature[]>((resolve) => {
     const child = execFile(
-      path,
+      verifiedExecutable(binary, "codex").target,
       ["features", "list"],
-      { cwd, signal, timeout: 5000, maxBuffer: 256 * 1024, encoding: "utf8" },
+      {
+        cwd,
+        shell: false,
+        signal,
+        timeout: 5000,
+        maxBuffer: 256 * 1024,
+        encoding: "utf8",
+      },
       (error, stdout) => {
         if (error) {
           resolve([]);
@@ -165,14 +87,20 @@ export function initializeVersion(result: Fields): string | undefined {
 const versionReads = new Map<string, Promise<string | undefined>>();
 
 function readVersionOnce(
-  path: string,
+  binary: HarnessExecutable,
   cwd: string,
 ): Promise<string | undefined> {
   return new Promise((resolve) => {
     const child = execFile(
-      path,
+      verifiedExecutable(binary).target,
       ["--version"],
-      { cwd, timeout: 5000, maxBuffer: 64 * 1024, encoding: "utf8" },
+      {
+        cwd,
+        shell: false,
+        timeout: 5000,
+        maxBuffer: 64 * 1024,
+        encoding: "utf8",
+      },
       (error, stdout) => {
         if (error) {
           resolve(undefined);
@@ -191,15 +119,14 @@ function readVersionOnce(
  * modification time (04 1-2). Failures are not cached so later inspects retry.
  */
 export async function readHarnessVersion(
-  path: string,
+  binary: HarnessExecutable,
   cwd: string,
 ): Promise<string | undefined> {
-  const file = await stat(path).catch(() => undefined);
-  if (!file) return undefined;
-  const key = `${path}\0${file.mtimeMs}`;
+  const file = verifiedExecutable(binary);
+  const key = `${file.target}\0${file.stamp}`;
   let read = versionReads.get(key);
   if (!read) {
-    read = readVersionOnce(path, cwd).then((version) => {
+    read = readVersionOnce(binary, cwd).then((version) => {
       if (!version) {
         versionReads.delete(key);
         return undefined;
@@ -225,7 +152,7 @@ export class Codex {
   handle: (method: string, params: Fields, id?: RpcId) => void = () => {};
   onExit: () => void = () => {};
   constructor(
-    path: string,
+    binary: HarnessExecutable,
     cwd: string,
     mcp?: Mcp,
     overrides: readonly PersonalFeature[] = [],
@@ -267,7 +194,8 @@ export class Codex {
         "-c",
         'shell_environment_policy.exclude=["WORK_SYSTEM_RUN_TOKEN","WORK_SYSTEM_MODEL_API_KEY"]',
       );
-    this.proc = spawn(path, args, {
+    this.proc = spawn(verifiedExecutable(binary, "codex").target, args, {
+      shell: false,
       cwd,
       env: {
         ...process.env,

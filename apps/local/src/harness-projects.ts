@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { z } from "zod";
-import { Codex, executable, type Fields } from "./codex.ts";
+import { Codex, type Fields } from "./codex.ts";
+import { HarnessExecutables } from "./harness-executable.ts";
 import { LocalError } from "./http.ts";
 import { checkSession } from "./lifetime.ts";
 import { hash, type Projects, store } from "./projects.ts";
@@ -28,6 +29,7 @@ export class HarnessProjects {
   projects: Projects;
   workspace: () => Promise<HarnessTarget | undefined>;
   private readonly workspaceId?: string;
+  private readonly executables: HarnessExecutables;
   private readonly changed: (projectId: string) => void;
   closed = false;
   active = new Set<Codex>();
@@ -37,7 +39,9 @@ export class HarnessProjects {
     workspace: () => Promise<HarnessTarget | undefined>,
     changed: (projectId: string) => void,
     workspaceId?: string,
+    executables = new HarnessExecutables(projects.dir),
   ) {
+    this.executables = executables;
     this.projects = projects;
     this.workspace = workspace;
     this.changed = changed;
@@ -207,9 +211,9 @@ export class HarnessProjects {
       root = folder;
       if (this.closed) return null;
       if (!rpc) {
-        const path = await executable("codex", this.projects.dir);
+        const binary = await this.executables.resolve("codex");
         if (this.closed) return null;
-        rpc = new Codex(path, folder);
+        rpc = new Codex(binary, folder);
         this.active.add(rpc);
         await rpc.initialize();
         if (!(await rpc.rpc("account/read", { refreshToken: false })).account)

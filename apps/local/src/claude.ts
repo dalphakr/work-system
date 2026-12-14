@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import type {
@@ -9,6 +8,10 @@ import type {
   ClaudePermission,
 } from "./claude-requests.ts";
 import type { Fields, Mcp } from "./codex.ts";
+import {
+  type HarnessExecutable,
+  verifiedExecutable,
+} from "./harness-executable.ts";
 import { LocalError } from "./http.ts";
 import { stopProcessGroup } from "./lifetime.ts";
 import type { Skill } from "./prompt-skills.ts";
@@ -130,11 +133,16 @@ function listsFlag(help: string, flag: string) {
   return new RegExp(String.raw`^\s*(?:-\w, )?${flag}(?![\w-])`, "m").test(help);
 }
 
-function readClaudeHelp(path: string) {
+function readClaudeHelp(binary: HarnessExecutable) {
   return new Promise<string | undefined>((resolve) => {
-    const proc = spawn(path, ["--help"], {
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    const proc = spawn(
+      verifiedExecutable(binary, "claude").target,
+      ["--help"],
+      {
+        shell: false,
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
     let help = "";
     const timer = setTimeout(() => proc.kill(), 10_000);
     proc.stdout.on("data", (chunk: Buffer) => {
@@ -156,13 +164,12 @@ function readClaudeHelp(path: string) {
  * file path and modification time (04 1-12). Undefined when --help can't be read,
  * in which case every flag is passed as before.
  */
-export async function claudeFlags(path: string) {
-  const file = await stat(path).catch(() => undefined);
-  if (!file) return undefined;
-  const key = `${path}\0${file.mtimeMs}`;
+export async function claudeFlags(binary: HarnessExecutable) {
+  const file = verifiedExecutable(binary, "claude");
+  const key = `${file.target}\0${file.stamp}`;
   let read = flagReads.get(key);
   if (!read) {
-    read = readClaudeHelp(path).then((help) => {
+    read = readClaudeHelp(binary).then((help) => {
       // Output without --input-format is not Claude Code's option list, so a later run reads it again.
       if (!help || !listsFlag(help, "--input-format")) {
         flagReads.delete(key);
@@ -499,7 +506,7 @@ type SetupRequest = {
 };
 
 export function claudeTurn(
-  path: string,
+  binary: HarnessExecutable,
   cwd: string,
   session: string | null,
   model: string | null,
@@ -587,7 +594,8 @@ export function claudeTurn(
   // Own process group so stopping the run also stops the commands it started.
   // Claude Code 2.1.330 offers TaskCreate and TaskUpdate for its todo list only when tasks are enabled.
   // File checkpointing lets Undo file changes rewind this prompt's file edits later (04 4-14, 4-17).
-  const proc = spawn(path, args, {
+  const proc = spawn(verifiedExecutable(binary, "claude").target, args, {
+    shell: false,
     cwd,
     stdio: "pipe",
     detached: true,
@@ -725,7 +733,7 @@ export function claudeTurn(
         }
         actions.newSession?.();
         fallback = claudeTurn(
-          path,
+          binary,
           cwd,
           null,
           model,
@@ -1471,28 +1479,33 @@ export function claudeTurn(
       )
     ) {
       actions.newSession?.();
-      fallback = claudeTurn(
-        path,
-        cwd,
-        null,
-        model,
-        prompt,
-        mcp,
-        effort,
-        instructions,
-        actions,
-        {
-          parentSessionId: side.parentSessionId,
-          prefix: side.fallbackPrefix,
-          childHistory: side.childHistory,
-        },
-        planMode,
-        supported,
-        undefined,
-        apiKey,
-        fullAccess,
-        extras,
-      );
+      try {
+        fallback = claudeTurn(
+          binary,
+          cwd,
+          null,
+          model,
+          prompt,
+          mcp,
+          effort,
+          instructions,
+          actions,
+          {
+            parentSessionId: side.parentSessionId,
+            prefix: side.fallbackPrefix,
+            childHistory: side.childHistory,
+          },
+          planMode,
+          supported,
+          undefined,
+          apiKey,
+          fullAccess,
+          extras,
+        );
+      } catch {
+        actions.finish("Claude Code could not start.");
+        return;
+      }
       for (const steer of unreadSteers) fallback.steer(steer.id, steer.text);
       return;
     }
@@ -1616,7 +1629,7 @@ export function claudeTurn(
  * it, and confirms the result with compact_boundary (04 4-17).
  */
 export async function claudeCompact(
-  path: string,
+  binary: HarnessExecutable,
   cwd: string,
   session: string,
   model: string | null,
@@ -1639,7 +1652,8 @@ export async function claudeCompact(
     session,
   ];
   if (model) args.push("--model", model);
-  const proc = spawn(path, args, {
+  const proc = spawn(verifiedExecutable(binary, "claude").target, args, {
+    shell: false,
     cwd,
     stdio: "pipe",
     detached: true,
@@ -1764,7 +1778,7 @@ export type ClaudeRewind = z.infer<typeof rewindReply>;
  * the files it would change. A rewind Claude Code refuses rejects with its reason.
  */
 export async function claudeRewind(
-  path: string,
+  binary: HarnessExecutable,
   cwd: string,
   session: string,
   userMessageId: string,
@@ -1772,7 +1786,7 @@ export async function claudeRewind(
   apiKey?: string,
 ): Promise<ClaudeRewind> {
   const proc = spawn(
-    path,
+    verifiedExecutable(binary, "claude").target,
     [
       "-p",
       "--verbose",
@@ -1790,6 +1804,7 @@ export async function claudeRewind(
     ],
     {
       cwd,
+      shell: false,
       stdio: "pipe",
       detached: true,
       env: {
@@ -1861,9 +1876,9 @@ export async function claudeRewind(
   }
 }
 
-export async function inspectClaude(path: string, cwd: string) {
+export async function inspectClaude(binary: HarnessExecutable, cwd: string) {
   const proc = spawn(
-    path,
+    verifiedExecutable(binary, "claude").target,
     [
       "-p",
       "--no-session-persistence",
@@ -1882,7 +1897,7 @@ export async function inspectClaude(path: string, cwd: string) {
       "--mcp-config",
       '{"mcpServers":{}}',
     ],
-    { cwd, stdio: "pipe" },
+    { cwd, shell: false, stdio: "pipe" },
   );
   proc.stderr.resume();
   const lines = createInterface({ input: proc.stdout });

@@ -150,7 +150,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const fromInit = await rt.command("local.agent.inspect", {
     harness: "codex",
   });
+  assert.ok(
+    fromInit &&
+      typeof fromInit === "object" &&
+      "state" in fromInit &&
+      "path" in fromInit &&
+      "version" in fromInit,
+  );
   assert.equal(fromInit.state, "ready");
+  assert.equal(fromInit.path, codexBin);
+  assert.equal("binary" in fromInit, false);
   assert.equal(fromInit.version, "0.171.0-alpha.13.2");
   assert.equal(await countLines(codexVersionLog), 0);
 
@@ -203,7 +212,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const claudeSecond = await rt.command("local.agent.inspect", {
     harness: "claude",
   });
+  assert.ok(
+    claudeFirst &&
+      typeof claudeFirst === "object" &&
+      "state" in claudeFirst &&
+      "path" in claudeFirst &&
+      "version" in claudeFirst,
+  );
   assert.equal(claudeFirst.state, "ready");
+  assert.equal(claudeFirst.path, claudeBin);
+  assert.equal("binary" in claudeFirst, false);
   assert.equal(claudeFirst.version, "2.1.330");
   assert.equal(claudeSecond.version, "2.1.330");
   assert.equal(await countLines(claudeVersionLog), 2);
@@ -790,13 +808,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const entered = new Promise((resolve) => {
     fallbackEntered = resolve;
   });
+  /** @type {Set<"--system-prompt-snapshot">} */
   const supported = new Set(["--system-prompt-snapshot"]);
   let steerWhileRecovering;
   let finishedError;
   let turn;
+  assert.ok(rt.agents);
+  const binary = await rt.agents.executables.resolve("claude");
+  /** @type {Promise<void>} */
   const done = new Promise((resolve) => {
     turn = claudeTurn(
-      claudeBin,
+      binary,
       dir,
       "missing-session",
       null,
@@ -808,6 +830,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         session: () => {},
         text: () => {},
         approval: () => {},
+        item: () => {},
+        subagent: () => {},
+        todos: () => {},
         confirmed: () => {},
         finish: (error) => {
           finishedError = error;

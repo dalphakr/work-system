@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { claudeTurn } from "../src/claude.ts";
+import { HarnessExecutables } from "../src/harness-executable.ts";
 
 test("Claude receives separate API key and MCP credentials for a direct model", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "ws claude token "));
@@ -39,11 +41,17 @@ createInterface({ input: process.stdin }).once("line", () => {
 `,
   );
   await chmod(fake, 0o755);
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const executables = new HarnessExecutables(dir, db);
+  executables.choose("claude", fake);
+  const binary = await executables.resolve("claude");
+  /** @type {ReturnType<typeof claudeTurn> | undefined} */
   let turn;
   const result = await new Promise((resolve, reject) => {
     let text = "";
     turn = claudeTurn(
-      fake,
+      binary,
       dir,
       null,
       null,
@@ -57,6 +65,9 @@ createInterface({ input: process.stdin }).once("line", () => {
           text = value;
         },
         approval: () => {},
+        item: () => {},
+        subagent: () => {},
+        todos: () => {},
         confirmed: () => {},
         finish: (error) => (error ? reject(new Error(error)) : resolve(text)),
       },
@@ -67,6 +78,7 @@ createInterface({ input: process.stdin }).once("line", () => {
       apiKey,
     );
   });
+  assert.ok(turn);
   turn.stop();
   assert.deepEqual(JSON.parse(result), {
     header: "Bearer run-secret",
@@ -80,4 +92,3 @@ createInterface({ input: process.stdin }).once("line", () => {
     },
   });
 });
-

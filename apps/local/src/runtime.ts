@@ -19,7 +19,6 @@ import {
   legacyConnections,
 } from "./agent-registrations.ts";
 import { Agents } from "./agents.ts";
-import { chooseExecutable } from "./codex.ts";
 import { ConversationCache } from "./conversation-cache.ts";
 import {
   applyDeviceChanges,
@@ -347,8 +346,9 @@ export class Runtime {
           migrationId: z.string().min(1).max(128),
         }),
         z.object({ type: z.literal("folder"), path: z.string().min(1) }),
-        z.object({
+        z.strictObject({
           type: z.enum(["codexExecutable", "claudeExecutable"]),
+          requestId: z.string().min(1).max(200).optional(),
           path: z.string().min(1),
         }),
       ])
@@ -533,11 +533,6 @@ export class Runtime {
           .catch(() => []))
           this.watchFolder(projectId, true);
 
-        const models = new PersonalModels(
-          this.projects.dir,
-          this.controller.signal,
-        );
-        this.models = models;
         this.agents = new Agents(
           this.projects,
           server.origin,
@@ -550,6 +545,12 @@ export class Runtime {
               projectId,
             ),
         );
+        const models = new PersonalModels(
+          this.projects.dir,
+          this.controller.signal,
+          this.agents.executables,
+        );
+        this.models = models;
         this.agents.chatGPTPlan = new ChatGPTPlan(
           storage.dir,
           this.controller.signal,
@@ -866,12 +867,17 @@ export class Runtime {
     }
     const projects = this.bound();
     if (message.type === "folder") return projects.grant(message.path);
-    return lifetime.run(this.controller.signal, () =>
-      chooseExecutable(
-        projects.dir,
-        message.type === "codexExecutable" ? "codex" : "claude",
-        message.path,
-      ),
+    // Only the account-bound parent pipe receives the native picker result.
+    const agents = this.agents;
+    if (!agents || agents.projects !== projects)
+      throw new LocalError(
+        "account_required",
+        "Bind a desktop account first.",
+        401,
+      );
+    return agents.executables.choose(
+      message.type === "codexExecutable" ? "codex" : "claude",
+      message.path,
     );
   }
   bound() {
