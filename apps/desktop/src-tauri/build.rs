@@ -78,6 +78,9 @@ fn main() {
         "open_verification",
         "open_external",
     ]);
-    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))
-        .expect("Could not configure desktop permissions");
+    // Resolve the registered permissions and embed the UI in one build step.
+    let attributes = tauri_build::Attributes::new()
+        .app_manifest(commands)
+        .codegen(tauri_build::CodegenContext::new());
+    tauri_build::try_build(attributes).expect("Could not configure the desktop application");
 }

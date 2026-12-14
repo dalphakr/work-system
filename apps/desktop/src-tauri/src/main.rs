@@ -2023,7 +2023,7 @@ fn main() {
                 window.app_handle().exit(0);
             }
         })
-        .build(tauri::generate_context!())
+        .build(tauri::tauri_build_context!())
         .expect("Could not start Work System")
         .run(|app, event| match event {
             tauri::RunEvent::Exit => {
