@@ -8,7 +8,7 @@ Apple Silicon Mac의 저장소 루트에서 실행한다. 서버에 있는 팀�
 | `pnpm release:mac --build-only` | 두 앱과 DMG의 Developer ID 서명, Apple 공증, 서명 연속성 검사, 서버 빌드 소스와 체크섬 생성을 실행한다. GitHub에는 게시하지 않는다. |
 | `pnpm release:mac --publish` | 새로 빌드하고 검증한 뒤 GitHub 초안에 네 파일을 올린다. 검증을 마치면 공개하고 최신 다운로드 주소를 다시 검사한다. |
 
-일반 push, PR, 개발용 빌드는 공개 릴리스를 만들지 않는다. GitHub에서 작업해야 하는 계정은 `dalphakr/work-system`에 쓰기 권한이 필요하다. [공식 다운로드 페이지](https://github.com/dalphakr/work-system/releases/latest)는 두 제품의 고정 파일명을 사용한다. 이 작업은 기존 서버의 앱 내 자동 업데이트 피드를 변경하지 않는다.
+일반 push, PR, 개발용 빌드는 공개 릴리스를 만들지 않는다. 공식 게시 계정은 `@jin-su-choi`다. 배포 명령은 로그인 이름 대신 GitHub의 숫자 계정 ID를 대조한다. 게시 전 릴리스 변경 잠금 설정과 초안 작성자, 파일별 업로더도 확인한다. 암호나 토큰을 다른 사람과 공유하지 않는다. [공식 다운로드 페이지](https://github.com/dalphakr/work-system/releases/latest)는 두 제품의 고정 파일명을 사용한다. 이 작업은 기존 서버의 앱 내 자동 업데이트 피드를 변경하지 않는다.
 
 ## 서명 Mac 준비
 
