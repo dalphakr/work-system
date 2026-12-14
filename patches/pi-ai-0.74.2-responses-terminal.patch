@@ -1,0 +1,69 @@
+diff --git a/dist/providers/openai-responses-shared.js b/dist/providers/openai-responses-shared.js
+index bce312532e6f69ee2bdef2ad7db14cbcb8c0d3b5..006732471746d5595712888ebfa480a9ec803e8a 100644
+--- a/dist/providers/openai-responses-shared.js	
++++ b/dist/providers/openai-responses-shared.js
+@@ -248,6 +248,9 @@ export async function processResponsesStream(openaiStream, output, stream, model
+                 output.content.push(currentBlock);
+                 stream.push({ type: "toolcall_start", contentIndex: blockIndex(), partial: output });
+             }
++            else if (item.type === "web_search_call") {
++                stream.push({ type: "web_search_start", item, partial: output });
++            }
+         }
+         else if (event.type === "response.reasoning_summary_part.added") {
+             if (currentItem && currentItem.type === "reasoning") {
+@@ -422,9 +425,16 @@ export async function processResponsesStream(openaiStream, output, stream, model
+                 currentBlock = null;
+                 stream.push({ type: "toolcall_end", contentIndex: blockIndex(), toolCall, partial: output });
+             }
++            else if (item.type === "web_search_call") {
++                // Work System records hosted web searches in its work log.
++                stream.push({ type: "web_search_end", item, partial: output });
++            }
+         }
+-        else if (event.type === "response.completed") {
++        else if (event.type === "response.completed" || event.type === "response.incomplete") {
+             const response = event.response;
++            if (response?.status !== (event.type === "response.completed" ? "completed" : "incomplete")) {
++                throw new Error("Invalid terminal response status");
++            }
+             if (response?.id) {
+                 output.responseId = response.id;
+             }
+@@ -454,7 +464,9 @@ export async function processResponsesStream(openaiStream, output, stream, model
+             }
+         }
+         else if (event.type === "error") {
+-            throw new Error(`Error Code ${event.code}: ${event.message}` || "Unknown error");
++            // Keep the refusal code and, when the stream gives it, when a usage limit resets.
++            const resetsAt = event.resets_at ?? event.error?.resets_at;
++            throw new Error(`Error Code ${event.code}: ${event.message}` + (typeof resetsAt === "number" ? ` (resets_at=${resetsAt})` : ""));
+         }
+         else if (event.type === "response.failed") {
+             const error = event.response?.error;
+diff --git a/dist/providers/openai-responses.js b/dist/providers/openai-responses.js
+index 0c7ec025b680f6229f041c1cdcb58d17eb33eabf..64f6264877867637bbb32882fbb5f2c67286ff8b 100644
+--- a/dist/providers/openai-responses.js	
++++ b/dist/providers/openai-responses.js
+@@ -51,7 +51,8 @@ export const streamOpenAIResponses = (model, context, options) => {
+                 totalTokens: 0,
+                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+             },
+-            stopReason: "stop",
++            // EOF without a terminal Responses event must not finish the turn.
++            stopReason: "error",
+             timestamp: Date.now(),
+         };
+         try {
+@@ -93,7 +94,10 @@ export const streamOpenAIResponses = (model, context, options) => {
+                 delete block.partialJson;
+             }
+             output.stopReason = options?.signal?.aborted ? "aborted" : "error";
+-            output.errorMessage = error instanceof Error ? error.message : JSON.stringify(error);
++            // The SDK message drops the body fields that say why the provider refused and when a usage limit resets.
++            const body = error?.error?.error ?? error?.error;
++            const code = body?.code ?? body?.type;
++            output.errorMessage = (error instanceof Error ? error.message : JSON.stringify(error)) + (typeof code === "string" ? ` (code=${code})` : "") + (typeof body?.resets_at === "number" ? ` (resets_at=${body.resets_at})` : "");
+             stream.push({ type: "error", reason: output.stopReason, error: output });
+             stream.end();
+         }

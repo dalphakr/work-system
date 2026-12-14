@@ -1,0 +1,542 @@
+{
+  "accordion": {
+    "reason": "포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": ["focus-visible:ring-ring/50"],
+    "oursOnly": ["focus-visible:ring-ring"]
+  },
+  "alert-dialog": {
+    "reason": "팝업 외곽선은 키트의 border 토큰이다(차이 문서 선 색). Dialog와 같은 슬롯 구성을 쓴다(차이 문서 Dialog 슬롯 여백). 팝업이 창 크기에 따라 폭과 위치를 바로 바꾸도록 transition-property를 끈다. 열고 닫는 애니메이션(animate-in/out)은 그대로다(차이 문서 모양과 무관한 차이, 요청과 피드백 41행).",
+    "originalOnly": ["bg-black/10", "ring-foreground/10"],
+    "oursOnly": ["bg-overlay", "ring-border", "transition-none"]
+  },
+  "attachment": {
+    "reason": "포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": ["focus-within:ring-ring/50"],
+    "oursOnly": ["focus-within:ring-ring"]
+  },
+  "avatar": {
+    "reason": "Extra small 크기와 아이콘 유형은 Figma에만 있다(차이 문서 Avatar 구성).",
+    "originalOnly": [
+      "group-data-[size=default]/avatar:[&>svg]:size-2",
+      "group-data-[size=lg]/avatar:[&>svg]:size-2"
+    ],
+    "oursOnly": [
+      "data-[size=xs]:size-5",
+      "group-data-[size=default]/avatar:[&>svg]:size-3",
+      "group-data-[size=default]/avatar:has-[>svg]:size-3.5",
+      "group-data-[size=lg]/avatar:[&>svg]:size-3.5",
+      "group-data-[size=lg]/avatar:[&>svg]:size-5",
+      "group-data-[size=lg]/avatar:has-[>svg]:size-4",
+      "group-data-[size=sm]/avatar:[&>svg]:size-3",
+      "group-data-[size=xs]/avatar:[&>svg]:hidden",
+      "group-data-[size=xs]/avatar:[&>svg]:size-2.5",
+      "group-data-[size=xs]/avatar:leading-3",
+      "group-data-[size=xs]/avatar:size-1.5",
+      "group-data-[size=xs]/avatar:text-[10px]",
+      "group-has-data-[size=xs]/avatar-group:[&>svg]:size-2.5",
+      "group-has-data-[size=xs]/avatar-group:size-5",
+      "group-has-data-[size=xs]/avatar-group:text-xs"
+    ]
+  },
+  "badge": {
+    "reason": "여덟 색과 Destructive 배경(surface), link 없음, 아이콘 옆에서도 줄지 않는 여백(차이 문서 Badge 색). 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": [
+      "[a]:hover:bg-destructive/20",
+      "aria-invalid:ring-destructive/20",
+      "bg-destructive/10",
+      "dark:aria-invalid:ring-destructive/40",
+      "dark:bg-destructive/20",
+      "dark:focus-visible:ring-destructive/40",
+      "focus-visible:ring-[3px]",
+      "focus-visible:ring-destructive/20",
+      "focus-visible:ring-ring/50",
+      "has-data-[icon=inline-end]:pr-1.5",
+      "has-data-[icon=inline-start]:pl-1.5",
+      "hover:underline",
+      "rounded-4xl",
+      "text-primary",
+      "underline-offset-4"
+    ],
+    "oursOnly": [
+      "[a]:hover:opacity-90",
+      "aria-invalid:ring-ring-destructive",
+      "bg-badge-amber",
+      "bg-badge-blue",
+      "bg-badge-green",
+      "bg-badge-indigo",
+      "bg-badge-orange",
+      "bg-badge-pink",
+      "bg-badge-purple",
+      "bg-badge-teal",
+      "bg-destructive-surface",
+      "focus-visible:ring-3",
+      "focus-visible:ring-ring",
+      "focus-visible:ring-ring-destructive",
+      "rounded-full",
+      "text-badge-amber-foreground",
+      "text-badge-blue-foreground",
+      "text-badge-green-foreground",
+      "text-badge-indigo-foreground",
+      "text-badge-orange-foreground",
+      "text-badge-pink-foreground",
+      "text-badge-purple-foreground",
+      "text-badge-teal-foreground"
+    ]
+  },
+  "bubble": {
+    "reason": "포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": ["[button,a]:focus-visible:ring-ring/50"],
+    "oursOnly": ["[button,a]:focus-visible:ring-ring"]
+  },
+  "button-group": {
+    "reason": "구분선 색을 버튼 변형에 맞춘다(차이 문서 Button 추가 변형과 Button Group).",
+    "originalOnly": [],
+    "oursOnly": [
+      "[&>[data-slot=button]~[data-slot=button]]:before:-inset-x-px",
+      "[&>[data-slot=button]~[data-slot=button]]:before:-inset-y-px",
+      "[&>[data-slot=button]~[data-slot=button]]:before:absolute",
+      "[&>[data-slot=button]~[data-slot=button]]:before:bg-(--group-separator,transparent)",
+      "[&>[data-slot=button]~[data-slot=button]]:before:h-px",
+      "[&>[data-slot=button]~[data-slot=button]]:before:left-0",
+      "[&>[data-slot=button]~[data-slot=button]]:before:pointer-events-none",
+      "[&>[data-slot=button]~[data-slot=button]]:before:top-0",
+      "[&>[data-slot=button]~[data-slot=button]]:before:w-px",
+      "[&>[data-slot=button]~[data-slot=button]]:relative"
+    ]
+  },
+  "button": {
+    "reason": "색 변형 묶음(destructive, success, ghost-destructive, ghost-success)의 surface 배경과 불투명도 hover, 그룹 구분선 색(차이 문서 Button 추가 변형). 다크 outline은 Figma의 outline-bg가 다크에서 투명이어서 투명 배경과 foreground 5% hover를 쓴다. 모서리는 radius-md 토큰(원본 min(radius-md, 10px·12px)과 같은 값)이다. 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": [
+      "aria-invalid:ring-destructive/20",
+      "bg-destructive/10",
+      "dark:aria-invalid:border-destructive/50",
+      "dark:aria-invalid:ring-destructive/40",
+      "dark:bg-destructive/20",
+      "dark:bg-input/30",
+      "dark:border-input",
+      "dark:focus-visible:ring-destructive/40",
+      "dark:hover:bg-destructive/30",
+      "dark:hover:bg-input/50",
+      "focus-visible:ring-destructive/20",
+      "focus-visible:ring-ring/50",
+      "hover:bg-destructive/20",
+      "rounded-[min(var(--radius-md),10px)]",
+      "rounded-[min(var(--radius-md),12px)]"
+    ],
+    "oursOnly": [
+      "[--group-separator:color-mix(in_srgb,var(--destructive)_25%,var(--color-destructive-surface))]",
+      "[--group-separator:color-mix(in_srgb,var(--primary-foreground)_20%,var(--primary))]",
+      "[--group-separator:color-mix(in_srgb,var(--success)_25%,var(--color-success-surface))]",
+      "[--group-separator:var(--border)]",
+      "aria-invalid:ring-ring-destructive",
+      "bg-destructive-surface",
+      "bg-success-surface",
+      "dark:bg-transparent",
+      "dark:hover:bg-foreground/5",
+      "focus-visible:border-success",
+      "focus-visible:ring-ring",
+      "focus-visible:ring-ring-destructive",
+      "focus-visible:ring-ring-success",
+      "ghost-destructive",
+      "ghost-success",
+      "hover:bg-destructive-surface",
+      "hover:bg-success-surface",
+      "hover:opacity-90",
+      "rounded-md",
+      "text-success-foreground"
+    ]
+  },
+  "calendar": {
+    "reason": "포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": ["group-data-[focused=true]/day:ring-ring/50"],
+    "oursOnly": ["group-data-[focused=true]/day:ring-ring"]
+  },
+  "card": {
+    "reason": "외곽선과 구분선은 border 토큰, 간격 None과 구분선 옵션이 있다(차이 문서 선 색, Card 간격 옵션).",
+    "originalOnly": ["ring-foreground/10"],
+    "oursOnly": [
+      "data-[size=none]:[--card-spacing:--spacing(0)]",
+      "ring-border"
+    ]
+  },
+  "checkbox": {
+    "reason": "포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": ["focus-visible:ring-ring/50"],
+    "oursOnly": ["focus-visible:ring-ring"]
+  },
+  "code-block": {
+    "reason": "기본 외곽선에 border 토큰을 쓴다(차이 문서 Code Block과 Trace).",
+    "originalOnly": [
+      "[[data-slot=code-block]>&]:*:[button]:ring-foreground/10",
+      "border-input",
+      "dark:bg-input/30",
+      "has-[>[data-slot=code-block-content]:focus-visible]:ring-ring/50"
+    ],
+    "oursOnly": [
+      "[[data-slot=code-block]>&]:*:[button]:ring-border",
+      "border-border",
+      "dark:bg-input-surface",
+      "has-[>[data-slot=code-block-content]:focus-visible]:ring-ring"
+    ]
+  },
+  "combobox": {
+    "reason": "입력 필드 테두리는 border 토큰, 다크 배경은 input-surface다(차이 문서 선 색, Select와 Combobox). 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive). 팝업이 창 크기에 따라 폭과 위치를 바로 바꾸도록 transition-property를 끈다. 열고 닫는 애니메이션(animate-in/out)은 그대로다(차이 문서 모양과 무관한 차이, 요청과 피드백 41행).",
+    "originalOnly": [
+      "border-input",
+      "dark:bg-input/30",
+      "focus-within:ring-ring/50",
+      "ring-foreground/10"
+    ],
+    "oursOnly": [
+      "border-border",
+      "dark:bg-input-surface",
+      "dark:data-[variant=ghost]:bg-transparent",
+      "data-[variant=ghost]:bg-transparent",
+      "data-[variant=ghost]:border-transparent",
+      "data-[variant=ghost]:hover:bg-foreground/5",
+      "focus-within:ring-ring",
+      "ring-border",
+      "transition-none"
+    ]
+  },
+  "context-menu": {
+    "reason": "팝업 외곽선은 키트의 border 토큰이다(차이 문서 선 색). 팝업이 창 크기에 따라 폭과 위치를 바로 바꾸도록 transition-property를 끈다. 열고 닫는 애니메이션(animate-in/out)은 그대로다(차이 문서 모양과 무관한 차이, 요청과 피드백 41행).",
+    "originalOnly": ["ring-foreground/10"],
+    "oursOnly": ["ring-border", "transition-none"]
+  },
+  "dialog": {
+    "reason": "외곽선과 푸터 구분선은 border 토큰, shadow-sm, 슬롯 여백(차이 문서 선 색, 그림자, Dialog 슬롯 여백). 팝업이 창 크기에 따라 폭과 위치를 바로 바꾸도록 transition-property를 끈다. 열고 닫는 애니메이션(animate-in/out)은 그대로다(차이 문서 모양과 무관한 차이, 요청과 피드백 41행).",
+    "originalOnly": ["bg-black/10", "bg-muted/50", "ring-foreground/10"],
+    "oursOnly": [
+      "bg-muted",
+      "bg-overlay",
+      "dialog-body",
+      "dialog-header-actions",
+      "gap-1",
+      "group-has-data-[slot=dialog-body]/dialog-content:m-0",
+      "group-has-data-[slot=dialog-body]/dialog-content:p-4",
+      "group/dialog-content",
+      "has-data-[slot=dialog-body]:gap-0",
+      "has-data-[slot=dialog-body]:p-0",
+      "items-center",
+      "pb-4",
+      "px-4",
+      "ring-border",
+      "shadow-sm",
+      "transition-none"
+    ]
+  },
+  "drawer": {
+    "reason": "안쪽 가장자리 선은 border 토큰, shadow-sm(차이 문서 선 색, 그림자).",
+    "originalOnly": ["bg-black/10"],
+    "oursOnly": [
+      "bg-overlay",
+      "drawer-header-actions",
+      "gap-1",
+      "icon-sm",
+      "items-center",
+      "right-2",
+      "shadow-sm",
+      "sr-only",
+      "top-2"
+    ]
+  },
+  "dropdown-menu": {
+    "reason": "팝업 외곽선은 키트의 border 토큰이다(차이 문서 선 색). 팝업이 창 크기에 따라 폭과 위치를 바로 바꾸도록 transition-property를 끈다. 열고 닫는 애니메이션(animate-in/out)은 그대로다(차이 문서 모양과 무관한 차이, 요청과 피드백 41행).",
+    "originalOnly": ["ring-foreground/10"],
+    "oursOnly": ["ring-border", "transition-none"]
+  },
+  "empty": {
+    "reason": "설명 없이 제목만 있는 빈 상태는 제목을 회색으로 한다 제목 아래 설명이 있으면 shadcn대로 foreground다(P-239, 디자인 요청과 피드백).",
+    "originalOnly": [],
+    "oursOnly": ["[&:has(~[data-slot=empty-description])]:text-foreground"]
+  },
+  "field": {
+    "reason": "포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": [
+      "has-[>[data-slot=field]]:has-[:focus-visible]:ring-ring/50"
+    ],
+    "oursOnly": ["has-[>[data-slot=field]]:has-[:focus-visible]:ring-ring"]
+  },
+  "hover-card": {
+    "reason": "팝업 외곽선은 키트의 border 토큰이다(차이 문서 선 색). 팝업이 창 크기에 따라 폭과 위치를 바로 바꾸도록 transition-property를 끈다. 열고 닫는 애니메이션(animate-in/out)은 그대로다(차이 문서 모양과 무관한 차이, 요청과 피드백 41행).",
+    "originalOnly": ["ring-foreground/10"],
+    "oursOnly": ["ring-border", "transition-none"]
+  },
+  "input-group": {
+    "reason": "입력 필드 테두리는 border 토큰, 다크 배경은 input-surface다(차이 문서 선 색, Select와 Combobox). 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": [
+      "border-input",
+      "dark:bg-input/30",
+      "has-[[data-slot=input-group-control]:focus-visible]:ring-ring/50"
+    ],
+    "oursOnly": [
+      "border-border",
+      "dark:bg-input-surface",
+      "has-[[data-slot=input-group-control]:focus-visible]:ring-ring"
+    ]
+  },
+  "input-otp": {
+    "reason": "입력 필드 테두리는 border 토큰, 다크 배경은 input-surface다(차이 문서 선 색, Select와 Combobox). 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": [
+      "border-input",
+      "dark:bg-input/30",
+      "data-[active=true]:ring-ring/50"
+    ],
+    "oursOnly": [
+      "border-border",
+      "dark:bg-input-surface",
+      "data-[active=true]:ring-ring"
+    ]
+  },
+  "input": {
+    "reason": "입력 필드 테두리는 border 토큰, 다크 배경은 input-surface다(차이 문서 선 색, Select와 Combobox). 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": [
+      "border-input",
+      "dark:bg-input/30",
+      "focus-visible:ring-ring/50"
+    ],
+    "oursOnly": [
+      "border-border",
+      "dark:bg-input-surface",
+      "focus-visible:ring-ring"
+    ]
+  },
+  "item": {
+    "reason": "Outline 테두리는 border 토큰, 가로 배치와 줄 높이(차이 문서 Item 구성).",
+    "originalOnly": [
+      "focus-visible:ring-ring/50",
+      "group-data-[size=xs]/item:gap-0",
+      "group-has-data-[slot=item-description]/item:self-start",
+      "group-has-data-[slot=item-description]/item:translate-y-0.5",
+      "leading-normal",
+      "leading-snug"
+    ],
+    "oursOnly": [
+      "focus-visible:ring-ring",
+      "group-data-[layout=horizontal]/item:flex-1",
+      "group-data-[layout=horizontal]/item:flex-row",
+      "group-data-[layout=horizontal]/item:gap-2",
+      "group-data-[layout=horizontal]/item:items-center",
+      "group-data-[layout=horizontal]/item:line-clamp-1",
+      "group-data-[layout=horizontal]/item:min-w-0",
+      "group-data-[layout=vertical]/item:group-data-[size=xs]/item:gap-0",
+      "group-data-[layout=vertical]/item:group-has-data-[slot=item-description]/item:self-start",
+      "group-data-[layout=vertical]/item:group-has-data-[slot=item-description]/item:translate-y-0.5",
+      "min-w-0"
+    ]
+  },
+  "menubar": {
+    "reason": "팝업 외곽선은 키트의 border 토큰이다(차이 문서 선 색). 팝업이 창 크기에 따라 폭과 위치를 바로 바꾸도록 transition-property를 끈다. 열고 닫는 애니메이션(animate-in/out)은 그대로다(차이 문서 모양과 무관한 차이, 요청과 피드백 41행).",
+    "originalOnly": ["ring-foreground/10"],
+    "oursOnly": ["ring-border", "transition-none"]
+  },
+  "native-select": {
+    "reason": "입력 필드 테두리는 border 토큰, 다크 배경은 input-surface다(차이 문서 선 색, Select와 Combobox). 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": [
+      "border-input",
+      "dark:bg-input/30",
+      "focus-visible:ring-ring/50"
+    ],
+    "oursOnly": [
+      "border-border",
+      "dark:bg-input-surface",
+      "focus-visible:ring-ring"
+    ]
+  },
+  "navigation-menu": {
+    "reason": "팝업 외곽선은 키트의 border 토큰이다(차이 문서 선 색). 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": [
+      "focus-visible:ring-ring/50",
+      "group-data-[viewport=false]/navigation-menu:ring-foreground/10",
+      "ring-foreground/10"
+    ],
+    "oursOnly": [
+      "focus-visible:ring-ring",
+      "group-data-[viewport=false]/navigation-menu:ring-border",
+      "ring-border"
+    ]
+  },
+  "popover": {
+    "reason": "팝업 외곽선은 키트의 border 토큰이다(차이 문서 선 색). 팝업이 창 크기에 따라 폭과 위치를 바로 바꾸도록 transition-property를 끈다. 열고 닫는 애니메이션(animate-in/out)은 그대로다(차이 문서 모양과 무관한 차이, 요청과 피드백 41행).",
+    "originalOnly": ["ring-foreground/10"],
+    "oursOnly": ["ring-border", "transition-none"]
+  },
+  "questionnaire": {
+    "reason": "포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": [
+      "focus-visible:ring-ring/50",
+      "has-[>input:focus-visible]:ring-ring/50"
+    ],
+    "oursOnly": [
+      "focus-visible:ring-ring",
+      "has-[>input:focus-visible]:ring-ring"
+    ]
+  },
+  "radio-group": {
+    "reason": "포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": ["focus-visible:ring-ring/50"],
+    "oursOnly": ["focus-visible:ring-ring"]
+  },
+  "scroll-area": {
+    "reason": "12월 3일 설치본 사진 3의 확정 피드백에 따라 트랙을 투명하게 두고 8px 스크롤 영역과 공통 스크롤바 손잡이 토큰을 쓴다. 포커스 링은 02 기초 토큰을 쓴다.",
+    "originalOnly": [
+      "bg-border",
+      "focus-visible:ring-ring/50",
+      "data-horizontal:h-2.5",
+      "data-vertical:w-2.5"
+    ],
+    "oursOnly": [
+      "bg-(--scrollbar-thumb)",
+      "bg-transparent",
+      "focus-visible:ring-ring",
+      "data-horizontal:h-2",
+      "data-vertical:w-2"
+    ]
+  },
+  "select": {
+    "reason": "입력 필드 테두리는 border 토큰, 다크 배경은 input-surface다(차이 문서 선 색, Select와 Combobox). Ghost와 Large·Extra small 크기는 Figma에만 있다(차이 문서 Select와 Combobox). 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive). 팝업이 창 크기에 따라 폭과 위치를 바로 바꾸도록 transition-property를 끈다. 열고 닫는 애니메이션(animate-in/out)은 그대로다(차이 문서 모양과 무관한 차이, 요청과 피드백 41행).",
+    "originalOnly": [
+      "border-input",
+      "dark:bg-input/30",
+      "data-[size=sm]:rounded-[min(var(--radius-md),10px)]",
+      "focus-visible:ring-ring/50",
+      "ring-foreground/10"
+    ],
+    "oursOnly": [
+      "border-border",
+      "dark:bg-input-surface",
+      "dark:data-[variant=ghost]:bg-transparent",
+      "data-[size=lg]:h-9",
+      "data-[size=sm]:rounded-md",
+      "data-[size=xs]:gap-1",
+      "data-[size=xs]:h-6",
+      "data-[size=xs]:pl-2",
+      "data-[size=xs]:pr-1.5",
+      "data-[size=xs]:rounded-md",
+      "data-[size=xs]:text-xs",
+      "data-[variant=ghost]:bg-transparent",
+      "data-[variant=ghost]:border-transparent",
+      "focus-visible:ring-ring",
+      "ring-border",
+      "transition-none"
+    ]
+  },
+  "sheet": {
+    "reason": "안쪽 가장자리 선은 border 토큰, shadow-sm(차이 문서 선 색, 그림자).",
+    "originalOnly": ["bg-black/10", "shadow-lg"],
+    "oursOnly": [
+      "bg-overlay",
+      "gap-1",
+      "items-center",
+      "shadow-sm",
+      "sheet-header-actions"
+    ]
+  },
+  "sidebar": {
+    "reason": "경계선은 sidebar border 토큰, 메뉴 배지는 공통 Badge다. 메뉴 행 사이에 2px 간격을 둔다(P-182). 차이 문서 Sidebar 구성.",
+    "originalOnly": ["h-5", "min-w-5", "px-1"],
+    "oursOnly": [
+      "[&>[data-slot=badge]]:ml-auto",
+      "gap-0.5",
+      "has-[>[data-slot=badge]]:pr-1"
+    ]
+  },
+  "slider": {
+    "reason": "포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": ["ring-ring/50"],
+    "oursOnly": ["ring-ring"]
+  },
+  "switch": {
+    "reason": "포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": ["focus-visible:ring-ring/50"],
+    "oursOnly": ["focus-visible:ring-ring"]
+  },
+  "tabs": {
+    "reason": "Small·Large 크기와 카운터는 Figma에만 있다(차이 문서 Tabs 크기). 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": [
+      "dark:data-active:bg-input/30",
+      "dark:data-active:border-input",
+      "focus-visible:ring-[3px]",
+      "focus-visible:ring-ring/50"
+    ],
+    "oursOnly": [
+      "bg-[color-mix(in_srgb,var(--foreground)_5%,var(--muted))]",
+      "dark:data-active:bg-input-surface",
+      "dark:data-active:border-border",
+      "data-[variant=line]:group-data-horizontal/tabs:h-7",
+      "data-[variant=line]:p-1",
+      "focus-visible:ring-3",
+      "focus-visible:ring-ring",
+      "font-semibold",
+      "group-data-[size=lg]/tabs-list:[&_svg:not([class*='size-'])]:size-5",
+      "group-data-[size=lg]/tabs-list:gap-2",
+      "group-data-[size=lg]/tabs-list:h-8",
+      "group-data-[size=lg]/tabs-list:px-[9px]",
+      "group-data-[size=lg]/tabs-list:rounded-lg",
+      "group-data-[size=sm]/tabs-list:[&_svg:not([class*='size-'])]:size-3",
+      "group-data-[size=sm]/tabs-list:gap-1",
+      "group-data-[size=sm]/tabs-list:h-3.5",
+      "group-data-[size=sm]/tabs-list:h-5",
+      "group-data-[size=sm]/tabs-list:leading-3.5",
+      "group-data-[size=sm]/tabs-list:min-w-3.5",
+      "group-data-[size=sm]/tabs-list:px-[5px]",
+      "group-data-[size=sm]/tabs-list:py-0",
+      "group-data-[size=sm]/tabs-list:text-[10px]",
+      "group-data-[size=sm]/tabs-list:text-xs",
+      "group-data-horizontal/tabs:h-10",
+      "group-data-horizontal/tabs:h-6",
+      "h-4",
+      "min-w-4",
+      "p-0.5",
+      "p-1",
+      "px-1",
+      "rounded-full",
+      "rounded-xl",
+      "shrink-0",
+      "tabs-counter",
+      "tabular-nums",
+      "text-xs"
+    ]
+  },
+  "textarea": {
+    "reason": "입력 필드 테두리는 border 토큰, 다크 배경은 input-surface다(차이 문서 선 색, Select와 Combobox). 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": [
+      "border-input",
+      "dark:bg-input/30",
+      "focus-visible:ring-ring/50"
+    ],
+    "oursOnly": [
+      "border-border",
+      "dark:bg-input-surface",
+      "focus-visible:ring-ring"
+    ]
+  },
+  "toast": {
+    "reason": "포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": ["focus-visible:ring-ring/50"],
+    "oursOnly": ["focus-visible:ring-ring"]
+  },
+  "toggle": {
+    "reason": "outline 테두리는 border 토큰이다(차이 문서 선 색). 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": ["border-input", "focus-visible:ring-ring/50"],
+    "oursOnly": ["border-border", "focus-visible:ring-ring"]
+  },
+  "tooltip": {
+    "reason": "모양과 무관한 접근성 추가. 팝업에 role=\"tooltip\"을 주고 트리거의 aria-describedby를 팝업에 잇는다(차이 문서 모양과 무관한 차이, #604).",
+    "originalOnly": [],
+    "oursOnly": ["aria-describedby"]
+  },
+  "trace": {
+    "reason": "Running은 공통 Spinner로 표시한다(차이 문서 Code Block과 Trace). 포커스와 오류 링은 02 기초 토큰의 ring 토큰을 쓴다(ring-ring, ring-ring-destructive).",
+    "originalOnly": [
+      "*:has-[>[data-slot=trace-line]]:focus-visible:ring-ring/50",
+      "data-[status=running]:*:data-[slot=trace-title]:shimmer",
+      "focus-visible:ring-ring/50"
+    ],
+    "oursOnly": [
+      "*:has-[>[data-slot=trace-line]]:focus-visible:ring-ring",
+      "focus-visible:ring-ring"
+    ]
+  }
+}

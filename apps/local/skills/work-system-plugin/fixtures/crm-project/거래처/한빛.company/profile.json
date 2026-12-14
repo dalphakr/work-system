@@ -1,0 +1,8 @@
+{
+  "name": "한빛",
+  "status": "Lead",
+  "owner": "Jinsu Choi",
+  "contacts": [
+    { "name": "Han Lee", "email": "hanbit@example.test", "phone": "" }
+  ]
+}

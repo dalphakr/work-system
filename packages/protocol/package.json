@@ -1,0 +1,15 @@
+{
+  "name": "@work-system/protocol",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit && biome check src"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  }
+}

@@ -1,0 +1,575 @@
+/*
+ * The host sends its design tokens as MCP Apps variables (applyContext in
+ * app.js). Each value falls back to a neutral color so the view still reads
+ * when a token is missing. Status colors use the MCP Apps names for info,
+ * success, and warning, and fall back to Work System's Badge colors.
+ */
+:root {
+  color-scheme: light dark;
+  --crm-background: var(--color-background-primary, Canvas);
+  --crm-surface: var(--color-background-secondary, ButtonFace);
+  --crm-text: var(--color-text-primary, CanvasText);
+  --crm-muted: var(--color-text-secondary, GrayText);
+  --crm-border: var(--color-border-primary, ButtonBorder);
+  --crm-radius: var(--border-radius-md, 0.625rem);
+  --crm-hover: color-mix(in srgb, var(--crm-text) 5%, transparent);
+  --crm-ring: color-mix(in srgb, var(--crm-muted) 40%, transparent);
+  --crm-blue: light-dark(#1d4ed8, #60a5fa);
+  --crm-green: light-dark(#15803d, #4ade80);
+  --crm-amber: light-dark(#b45309, #fbbf24);
+  --crm-danger: var(--color-text-danger, light-dark(#dc2626, #f87171));
+  color: var(--crm-text);
+  background: var(--crm-background);
+  font-family: var(--font-sans, system-ui, sans-serif);
+  line-height: 1.5;
+
+  --icon-company: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 21h18M6 21V7l6-3v17m0-11h6v11M8.5 9.5h1m-1 3h1m-1 3h1m5-3h1m-1 3h1'/%3E%3C/svg%3E");
+  --icon-plus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M5 12h14M12 5v14'/%3E%3C/svg%3E");
+  --icon-comment: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M4 5h16v11H10l-6 4z'/%3E%3C/svg%3E");
+  --icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font-size: 0.875rem;
+}
+h1,
+h2,
+p,
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+}
+h1 {
+  min-width: 0;
+  font-size: 1.375rem;
+  line-height: 1.65rem;
+  letter-spacing: -0.5px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+h2 {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+p {
+  overflow-wrap: anywhere;
+}
+ul {
+  list-style: none;
+}
+strong {
+  font-weight: 500;
+}
+.muted {
+  color: var(--crm-muted);
+}
+[role="alert"] {
+  color: var(--crm-danger);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.stack {
+  display: grid;
+  gap: 0.75rem;
+}
+:is(#save-status, #comment-form, #comments):empty {
+  display: none;
+}
+
+/* Surfaces. File follows the reading width of a document; the rest fill the frame. */
+main {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem 1.5rem;
+}
+body[data-surface="file"] main {
+  gap: 2rem;
+  max-width: 50rem;
+  margin-inline: auto;
+  padding: 1.5rem 1.5rem 6rem;
+}
+body:is([data-surface="preview"], [data-surface="card"]) main {
+  padding: 0.75rem;
+}
+
+/* Controls, after the Button, Input, and Textarea of Work System. */
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  height: 2rem;
+  padding: 0 0.5625rem;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius);
+  background: var(--crm-background);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  background: var(--crm-hover);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.primary {
+  border-color: transparent;
+  background: var(--crm-text);
+  color: var(--crm-background);
+}
+button.primary:hover:not(:disabled) {
+  background: var(--crm-text);
+  opacity: 0.9;
+}
+button.ghost {
+  border-color: transparent;
+  background: transparent;
+}
+button:is(.ghost, .small) {
+  height: 1.75rem;
+  border-radius: calc(var(--crm-radius) - 2px);
+}
+input,
+textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius);
+  background: transparent;
+}
+input {
+  height: 2rem;
+  padding: 0 0.625rem;
+}
+textarea {
+  min-height: 7.5rem;
+  padding: 0.5rem 0.625rem;
+  resize: vertical;
+}
+:is(input, textarea):disabled {
+  opacity: 0.5;
+  background: var(--crm-surface);
+}
+:is(button, input, textarea):focus-visible,
+.select:focus-within {
+  outline: 3px solid var(--crm-ring);
+  outline-offset: 0;
+}
+fieldset {
+  display: grid;
+  gap: 2rem;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+/* Icons are masks so they take the text color. */
+.company-icon::before,
+.add::before,
+.comment::before,
+.select::after {
+  content: "";
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+.company-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--crm-radius);
+  background: var(--crm-surface);
+}
+.company-icon::before {
+  --icon: var(--icon-company);
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.add::before {
+  --icon: var(--icon-plus);
+}
+.comment::before {
+  --icon: var(--icon-comment);
+}
+.select::after {
+  --icon: var(--icon-chevron);
+  color: var(--crm-muted);
+}
+
+/* Status Badge and person. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.4375rem;
+  border-radius: 999px;
+  background: var(--crm-surface);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.badge[data-status="Lead"] {
+  color: var(--color-text-info, var(--crm-blue));
+  background: var(
+    --color-background-info,
+    color-mix(in srgb, var(--crm-blue) 15%, var(--crm-background))
+  );
+}
+.badge[data-status="Active"] {
+  color: var(--color-text-success, var(--crm-green));
+  background: var(
+    --color-background-success,
+    color-mix(in srgb, var(--crm-green) 15%, var(--crm-background))
+  );
+}
+.badge[data-status="Paused"] {
+  color: var(--color-text-warning, var(--crm-amber));
+  background: var(
+    --color-background-warning,
+    color-mix(in srgb, var(--crm-amber) 15%, var(--crm-background))
+  );
+}
+.person {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 999px;
+  background: var(--crm-surface);
+  color: var(--crm-muted);
+  font-size: 0.625rem;
+  font-weight: 500;
+}
+.avatar::before {
+  content: attr(data-initial);
+}
+
+/* File: one company. */
+body[data-surface="file"] header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+body[data-surface="file"] header h1 {
+  flex: 1;
+}
+.fields {
+  display: grid;
+  gap: 0.25rem;
+}
+.field {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 0.75rem;
+  row-gap: 0.5rem;
+  padding: 0.5rem;
+  border-radius: var(--crm-radius);
+}
+.field > :is(label, .label) {
+  grid-area: 1 / 1;
+  padding-block-start: 0.375rem;
+  color: var(--crm-muted);
+}
+.field > .comment {
+  grid-area: 1 / 3;
+}
+.field > :not(label, .label, .comment) {
+  grid-column: 2;
+  justify-self: start;
+}
+.field > input {
+  max-width: 14rem;
+}
+.field .value {
+  padding-block-start: 0.375rem;
+}
+.field[data-selected="true"] {
+  background: var(
+    --color-background-warning,
+    color-mix(in srgb, var(--crm-amber) 15%, var(--crm-background))
+  );
+}
+.comment {
+  min-width: 1.75rem;
+  padding: 0 0.375rem;
+}
+.comment[data-count="0"] {
+  opacity: 0;
+}
+.field:hover .comment,
+.comment:focus-visible {
+  opacity: 1;
+}
+.select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 10rem;
+  height: 2rem;
+  padding: 0 0.4375rem 0 0.5625rem;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius);
+}
+.select select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.select:has(select:disabled) {
+  opacity: 0.5;
+}
+.select select:disabled {
+  cursor: default;
+}
+.contacts {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+  width: 100%;
+}
+.contact {
+  display: grid;
+}
+.contact-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  width: 100%;
+}
+.field.notes {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+}
+.field.notes > * {
+  grid-column: 1;
+  justify-self: stretch;
+}
+.field.notes > label {
+  padding: 0;
+  color: inherit;
+  font-weight: 500;
+}
+#comment-form {
+  justify-items: start;
+}
+.comment-list {
+  display: grid;
+  gap: 0.25rem;
+}
+.comment-list button {
+  justify-content: start;
+  min-width: 0;
+  white-space: normal;
+  text-align: start;
+}
+.entry {
+  display: flex;
+  gap: 0.75rem;
+}
+.entry .avatar {
+  width: 1.5rem;
+  height: 1.5rem;
+  font-size: 0.75rem;
+}
+
+/* Preview and the Agent's company card. */
+.summary {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.summary-text {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.summary h1 {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  letter-spacing: normal;
+}
+body[data-surface="card"] .company {
+  display: grid;
+  gap: 0.25rem;
+  padding-block: 0.5rem;
+  border-block-end: 1px solid var(--crm-border);
+}
+
+/* Global: the company list and the Pipeline. */
+body[data-surface="workspace"] header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+header .add {
+  margin-inline-start: auto;
+}
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+}
+.tab {
+  position: relative;
+  padding: 0 0.375rem;
+  border-color: transparent;
+  background: transparent;
+  color: color-mix(in srgb, var(--crm-text) 60%, transparent);
+}
+.tab:hover:not(:disabled) {
+  background: transparent;
+  color: var(--crm-text);
+}
+.tab[aria-pressed="true"] {
+  color: var(--crm-text);
+}
+.tab[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -5px;
+  height: 2px;
+  background: var(--crm-text);
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  padding: 0.5rem;
+  border-block-end: 1px solid var(--crm-border);
+  text-align: start;
+  white-space: nowrap;
+}
+th {
+  height: 2.5rem;
+  padding-block: 0;
+  font-weight: 500;
+}
+tbody tr:last-child td {
+  border-block-end: 0;
+}
+tbody tr {
+  position: relative;
+}
+tbody tr:hover {
+  background: color-mix(in srgb, var(--crm-surface) 50%, transparent);
+}
+:is(th, td).end {
+  text-align: end;
+}
+.row-link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.row-link:hover:not(:disabled) {
+  background: transparent;
+}
+/* The name's button covers the row so the whole row opens the company. */
+.row-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.path {
+  color: var(--crm-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 16rem;
+  gap: 0.75rem;
+  overflow-x: auto;
+}
+.column {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border-radius: var(--crm-radius);
+  background: var(--crm-surface);
+}
+.column h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-inline: 0.25rem;
+}
+button.company {
+  display: grid;
+  justify-content: stretch;
+  justify-items: start;
+  align-items: start;
+  gap: 0.5rem;
+  height: auto;
+  padding: 0.75rem;
+  font-weight: 400;
+  white-space: normal;
+  text-align: start;
+}
+
+/* Floating and Drawer tabs. */
+@media (max-width: 32rem) {
+  main,
+  body[data-surface="file"] main {
+    padding-inline: 1rem;
+  }
+  .field {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0.25rem;
+  }
+  .field > .comment {
+    grid-area: 1 / 2;
+  }
+  .field > :not(label, .label, .comment) {
+    grid-column: 1 / -1;
+  }
+  .contact-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .contact-editor button {
+    justify-self: start;
+  }
+  :is(th, td).wide {
+    display: none;
+  }
+}

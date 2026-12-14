@@ -1,0 +1,26 @@
+{
+  "name": "work-system",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "check": "pnpm -r --workspace-concurrency=2 run check",
+    "typecheck": "pnpm -r --workspace-concurrency=2 run typecheck",
+    "test": "pnpm -r --workspace-concurrency=2 run test",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test:e2e": "python3 scripts/run-exclusive.py sh tests/e2e/run.sh"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "catalog:",
+    "@playwright/test": "catalog:",
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "@work-system/protocol": "workspace:*",
+    "typescript": "catalog:",
+    "ws": "catalog:"
+  }
+}

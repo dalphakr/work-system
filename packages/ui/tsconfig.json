@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "paths": {
+      "@work-system/ui/*": ["./src/*"]
+    }
+  },
+  "include": ["src", ".storybook", "scripts"]
+}

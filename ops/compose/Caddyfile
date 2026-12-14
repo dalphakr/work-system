@@ -1,0 +1,6 @@
+{$WORK_SYSTEM_CADDY_SITE::80} {
+	reverse_proxy server:3000 {
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

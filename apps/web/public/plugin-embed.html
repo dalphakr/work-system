@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<body>
+<script>
+  // Only the second navigation has the host's proof. The first just nominates its window.
+  const [id, proof] = location.hash.slice(1).split("/");
+  let host = window;
+  for (let i = 0; i < Number(new URLSearchParams(location.search).get("depth")) && host !== host.parent; i++)
+    host = host.parent;
+  if (id && host !== window) {
+    if (!proof) host.postMessage({embedClaim:id},location.origin);
+    else {
+      const style = document.createElement("link");
+      style.rel = "stylesheet";
+      style.href = "/build/preview-widget/widget.css";
+      document.head.append(style);
+      const script = document.createElement("script");
+      script.src = "/build/preview-widget/widget.js";
+      script.onload = () => WorkSystemPreviewWidget.bind(host, proof);
+      document.body.append(script);
+    }
+  }
+</script>
+</body>
+</html>

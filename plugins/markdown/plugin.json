@@ -1,0 +1,32 @@
+{
+  "name": "markdown",
+  "version": "0.1.0",
+  "description": "Read and edit Markdown files.",
+  "interface": {
+    "displayName": "Markdown"
+  },
+  "extensions": {
+    "work-system": {
+      "fileTypes": [
+        { "name": "Markdown", "kind": "file", "extension": "md" },
+        { "name": "Markdown", "kind": "file", "extension": "markdown" }
+      ],
+      "screens": [
+        {
+          "type": "file",
+          "extensions": ["md", "markdown"],
+          "resource": "viewer.html"
+        },
+        {
+          "type": "preview",
+          "extensions": ["md", "markdown"],
+          "resource": "preview.html"
+        },
+        {
+          "type": "global",
+          "resource": "global.html"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,491 @@
+import {
+  type UseQueryResult,
+  useQueries,
+  useQuery,
+} from "@tanstack/react-query";
+import { pluginCommands } from "@work-system/protocol/plugins";
+import { groupProjectChanges } from "@work-system/protocol/projects";
+import {
+  type FileTreeAction,
+  type FileTreeTarget,
+  ProjectFilesMenu,
+} from "@work-system/ui/patterns/files/index";
+import { Puzzle } from "lucide-react";
+import {
+  type ComponentProps,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
+import { z } from "zod";
+import { callCommand } from "../../api";
+import type {
+  NavigateOptions,
+  ScreenLocation,
+  Session,
+  SidebarProps,
+} from "../../feature";
+import { useFrameToastManager } from "../../frame-toast";
+import { readStorage, readStorageJson, writeStorage } from "../../storage.ts";
+import {
+  canWriteProjectFiles,
+  hasLocalRuntime,
+  LocalCommandError,
+  listProjects,
+  localCommand,
+  msg,
+} from "./client";
+import { useCurrentFileIssue } from "./current-file-issue";
+import { folderTypeChoices, showNewCustomFile } from "./custom-file-dialog";
+import type { FileTypeChoice } from "./dev-file-types";
+import { useFileActions } from "./file-actions";
+import {
+  fileLoc,
+  fileProjectQuery,
+  fileTreeChanges,
+  fileTreeQuery,
+  locationOf,
+} from "./file-data";
+import { useRemoteFileEvents } from "./file-events";
+import { fileTargets } from "./file-navigation";
+import {
+  currentFilePlugin,
+  newFileLocation,
+  projectResource,
+} from "./file-opening";
+import { FileOpenWith, useFileTypes } from "./file-view-choice";
+
+const dialogActions = new Set<FileTreeAction>([
+  "new-file",
+  "new-folder",
+  "delete",
+  "discard-changes",
+]);
+
+function SidebarFileDialog({
+  action,
+  target,
+  projectId,
+  local,
+  branch,
+  session,
+  navigate,
+  close,
+}: Pick<SidebarProps, "session" | "navigate"> & {
+  action: FileTreeAction;
+  target: FileTreeTarget;
+  projectId: string;
+  local: boolean;
+  branch: string;
+  close: () => void;
+}) {
+  // Share the menu's already-checked project. Live access invalidations keep
+  // this dialog scoped to that project even after the tree is gone.
+  const access = useQuery({
+    ...fileProjectQuery(session, projectId),
+    refetchOnMount: false,
+  });
+  const actions = useFileActions(
+    access.isError ? undefined : access.data,
+    local,
+    branch,
+    session,
+    navigate,
+    true,
+    close,
+  );
+  const start = useEffectEvent(() => actions.act(action, target));
+  useEffect(() => {
+    const controller = new AbortController();
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) start();
+    });
+    return () => controller.abort();
+  }, []);
+  return actions.dialogs;
+}
+
+function FileTypeIcon({
+  type,
+  session,
+}: {
+  type: FileTypeChoice;
+  session: Session;
+}) {
+  const { pluginId, releaseId, kind, extension } = type;
+  const dev = type.dev;
+  const imageAvailable =
+    !dev ||
+    dev.fileTypes.some(
+      (f) =>
+        f.kind === kind && f.extension === extension && (f.icon || dev.icon),
+    );
+  const args = {
+    pluginId,
+    releaseId,
+    kind,
+    extension,
+    expectedMemberId: session.member.id,
+  };
+  const definition = pluginCommands.fileTypeIcon;
+  const icon = useQuery({
+    queryKey: [
+      "file-type-icon",
+      dev ? "dev" : "installed",
+      session.workspace.id,
+      session.member.id,
+      pluginId,
+      releaseId,
+      kind,
+      extension,
+    ],
+    enabled: imageAvailable,
+    staleTime: Infinity,
+    queryFn: async ({ signal }) =>
+      dev
+        ? definition.output.parse(
+            await localCommand("local.plugin.fileTypeIcon", args),
+          )
+        : callCommand(definition, args, signal),
+  });
+  return imageAvailable && icon.data ? (
+    <span
+      aria-hidden="true"
+      className="size-4 shrink-0 bg-current"
+      style={{
+        maskImage: `url("data:image/svg+xml;base64,${icon.data.data}")`,
+        maskSize: "contain",
+        maskRepeat: "no-repeat",
+        maskPosition: "center",
+      }}
+    />
+  ) : (
+    <Puzzle />
+  );
+}
+
+function pref(s: Session, key: string) {
+  return JSON.stringify(["project-files", s.workspace.id, s.member.id, key]);
+}
+function expanded(key: string) {
+  return z.array(z.string()).safeParse(readStorageJson(key)).data ?? [];
+}
+export function FilesSidebar(p: SidebarProps) {
+  useRemoteFileEvents(p.session);
+  const projects = useQuery({
+    queryKey: ["local-projects", p.session.workspace.id, p.session.member.id],
+    queryFn: listProjects,
+  });
+  const [selected, setSelected] = useState(
+    () => readStorage(pref(p.session, "project")) ?? "",
+  );
+  const loc = locationOf(p.location);
+  const current =
+    projects.data?.find((v) => v.id === loc.projectId) ??
+    projects.data?.find((v) => v.id === selected) ??
+    projects.data?.toSorted((a, b) => a.name.localeCompare(b.name))[0];
+  return (
+    <Menu
+      key={current?.id ?? ""}
+      {...p}
+      projects={projects}
+      current={current}
+      choose={(id) => {
+        setSelected(id);
+        writeStorage(pref(p.session, "project"), id);
+        p.navigate(fileLoc(id, ""));
+      }}
+    />
+  );
+}
+
+import type { Project } from "./client";
+
+// A keystroke changes only the search projection of the existing tree.
+function FilterableMenu(
+  props: Omit<
+    ComponentProps<typeof ProjectFilesMenu>,
+    "filter" | "onFilterChange"
+  >,
+) {
+  const [filter, setFilter] = useState("");
+  return (
+    <ProjectFilesMenu
+      {...props}
+      filter={filter}
+      onFilterChange={setFilter}
+      onMove={filter ? undefined : props.onMove}
+    />
+  );
+}
+
+function Menu(
+  p: SidebarProps & {
+    projects: UseQueryResult<Project[]>;
+    current?: Project;
+    choose: (id: string) => void;
+  },
+) {
+  const id = p.current?.id ?? "",
+    key = pref(p.session, `expanded:${id}`);
+  const [folders, setFolders] = useState(() => expanded(key));
+  const at = locationOf(p.location);
+  useEffect(() => {
+    if (at.projectId !== id || !at.folder) return;
+    const parts = at.folder.split("/");
+    setFolders((prev) => {
+      const next = [
+        ...new Set([
+          ...prev,
+          ...parts.map((_, i) => parts.slice(0, i + 1).join("/")),
+        ]),
+      ];
+      writeStorage(key, JSON.stringify(next));
+      return next;
+    });
+  }, [at.folder, at.projectId, id, key]);
+  const [switching, setSwitching] = useState(false);
+  const projects = p.projects.data ?? [];
+  const checkout = useQueries({
+    queries: projects.map((project) => ({
+      queryKey: [
+        "project-checkout",
+        p.session.workspace.id,
+        p.session.member.id,
+        project.id,
+      ],
+      enabled: switching && project.id !== id && hasLocalRuntime(),
+      retry: false,
+      queryFn: async () =>
+        z
+          .object({ branch: z.string() })
+          .parse(
+            await localCommand("local.getStatus", { projectId: project.id }),
+          ),
+    })),
+  });
+  const access = useQuery(fileProjectQuery(p.session, id));
+  const current = access.isError ? undefined : access.data;
+  const tree = useQuery({
+    ...fileTreeQuery(p.session, id),
+    refetchInterval: (q) => (q.state.data?.local ? 2000 : false),
+  });
+  const menuQuery = p.current ? tree : p.projects;
+  const data = current && !tree.isError ? tree.data : undefined;
+  const local = data?.local ?? false,
+    branch = tree.data?.branch ?? p.current?.defaultBranch ?? "";
+  const issue = useCurrentFileIssue(
+    p.session,
+    id,
+    branch,
+    local && branch !== p.current?.defaultBranch,
+  );
+  const notifications = useFrameToastManager();
+  const types = useFileTypes(p.session, id).data?.types ?? [];
+  const paths = data?.paths ?? [];
+  const groups = groupProjectChanges(
+    paths.map((path) => ({ path })),
+    types,
+    [],
+    paths,
+  );
+  const foldersByPath = new Map<string, FileTypeChoice>();
+  for (const group of groups) {
+    if (group.type) foldersByPath.set(group.path, group.type);
+  }
+  const resource = (path: string) =>
+    projectResource(
+      id,
+      path,
+      local,
+      {},
+      foldersByPath.has(path) ? "folder" : "file",
+    );
+  const opening = useRef<{
+    path: string;
+    destination: Promise<ScreenLocation>;
+  } | null>(null);
+  const live = useRef<AbortController | undefined>(undefined);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    live.current = ctrl;
+    return () => ctrl.abort();
+  }, []);
+  const open = (path: string, options?: NavigateOptions) => {
+    const controller = live.current;
+    if (!controller) return;
+    const request = {
+      path,
+      destination: newFileLocation(
+        resource(path),
+        fileLoc(id, path),
+        controller.signal,
+        paths,
+        p.session.member.id,
+      ),
+    };
+    opening.current = request;
+    void request.destination
+      .then((loc) => {
+        if (
+          !controller.signal.aborted &&
+          (opening.current === request || options?.target === "background")
+        )
+          p.navigate(loc, options);
+      })
+      .catch(() => {});
+  };
+  const treeChanges = fileTreeChanges(data, types);
+  const actions = useFileActions(
+    current,
+    local,
+    branch,
+    p.session,
+    p.navigate,
+    true,
+  );
+  return (
+    <>
+      <FilterableMenu
+        onSwitcherOpenChange={setSwitching}
+        projects={projects.map((v, i) => ({
+          id: v.id,
+          key: v.identifier,
+          name: v.name,
+          source: (
+            v.id === id
+              ? local
+              : hasLocalRuntime() && checkout[i]?.isSuccess
+          )
+            ? "local"
+            : "remote",
+          branch:
+            v.id === id
+              ? branch
+              : hasLocalRuntime() && checkout[i]?.isSuccess
+                ? checkout[i].data.branch
+                : v.defaultBranch,
+        }))}
+        currentIssue={issue.data ?? undefined}
+        projectId={id}
+        client={hasLocalRuntime() ? "desktop" : "runtime-disconnected"}
+        state={
+          menuQuery.isPending
+            ? "loading"
+            : menuQuery.error instanceof LocalCommandError &&
+                menuQuery.error.code === "folder_missing"
+              ? "folder-missing"
+              : menuQuery.isError
+                ? "error"
+                : "ready"
+        }
+        errorDescription={menuQuery.error ? msg(menuQuery.error) : undefined}
+        paths={groups.map((g) => g.path)}
+        changes={treeChanges}
+        renderFileIcon={(path) => {
+          const type = foldersByPath.get(path);
+          return type && <FileTypeIcon type={type} session={p.session} />;
+        }}
+        customFileTypes={folderTypeChoices(types)
+          .filter(() => !hasLocalRuntime() || canWriteProjectFiles(current))
+          .map((t) => ({
+            extension: t.extension,
+            name: t.name,
+            icon: <FileTypeIcon type={t} session={p.session} />,
+          }))}
+        onNewCustomFile={(extension, target) => {
+          void showNewCustomFile({
+            session: p.session,
+            navigate: p.navigate,
+            extension,
+            projectId: id,
+            folder: target.kind === "folder" ? target.path : "",
+            signal: live.current?.signal,
+          })
+            .then((result) => {
+              if (result) void tree.refetch();
+            })
+            .catch((e) => notifications?.add({ type: "error", title: msg(e) }));
+        }}
+        renderOpenWith={(path) => (
+          <FileOpenWith
+            resource={resource(path)}
+            currentViewId={currentFilePlugin(resource(path), p.location)}
+            types={types}
+            paths={paths}
+            menu="context"
+            navigate={p.navigate}
+          />
+        )}
+        expandedPaths={folders}
+        onExpandedPathsChange={(list) => {
+          setFolders(list);
+          writeStorage(key, JSON.stringify(list));
+        }}
+        activePath={at.projectId === id ? at.path : undefined}
+        onSelectProject={p.choose}
+        onBrowseProjects={() =>
+          p.navigate({ kind: "projects", title: "Projects" })
+        }
+        onCreateProject={() =>
+          p.navigate({ kind: "project-create", title: "New project" })
+        }
+        retrying={menuQuery.isFetching}
+        onRetry={() => void menuQuery.refetch({ cancelRefetch: false })}
+        onLinkFolder={hasLocalRuntime() ? () => void actions.link() : undefined}
+        onOpenFile={(path, target) =>
+          open(
+            path,
+            target === "background"
+              ? { target: "background", element: "file" }
+              : { element: "file" },
+          )
+        }
+        onKeepFile={(path) => {
+          const req = opening.current;
+          if (req?.path === path)
+            void req.destination
+              .then((loc) => {
+                if (!live.current?.signal.aborted) p.keepOpen?.(loc);
+              })
+              .catch(() => {});
+        }}
+        renamingPath={actions.renaming || undefined}
+        renamePending={actions.renamePending}
+        renameError={actions.renameError || undefined}
+        onRename={actions.onRename}
+        onRenameCancel={actions.onRenameCancel}
+        onMove={actions.onMove}
+        onAction={(action, target) => {
+          if (target.kind === "file" && fileTargets.has(action)) {
+            open(target.path, {
+              element: "file",
+              target: fileTargets.get(action),
+            });
+            return;
+          }
+          const file: FileTreeTarget =
+            target.kind === "file" && foldersByPath.has(target.path)
+              ? { kind: "folder", path: target.path }
+              : target;
+          if (p.showDialog && actions.canWrite && dialogActions.has(action)) {
+            p.showDialog((close, sidebar) => (
+              <SidebarFileDialog
+                action={action}
+                target={file}
+                projectId={id}
+                local={local}
+                branch={branch}
+                session={p.session}
+                navigate={sidebar.navigate}
+                close={close}
+              />
+            ));
+          } else actions.act(action, file);
+        }}
+      />
+      {actions.dialogs}
+    </>
+  );
+}

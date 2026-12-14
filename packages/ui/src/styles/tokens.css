@@ -1,0 +1,284 @@
+/*
+ * Design tokens from the Figma shadcn UI kit library (sMfsZ8xSEiFQa8tuAdtUXQ).
+ * Variable names follow the "shadcn colors" collection. Where Figma differs from
+ * stock base-nova, the Figma value is used.
+ */
+
+:root {
+  /* general */
+  --background: #ffffff;
+  --foreground: #000000;
+  --card: #ffffff;
+  --card-foreground: #0a0a0a;
+  --popover: #ffffff;
+  --popover-foreground: #0a0a0a;
+  --primary: #171717;
+  --primary-foreground: #ffffff;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #171717;
+  --muted: #f5f5f5;
+  --muted-foreground: #737373;
+  --scrollbar-thumb: color-mix(
+    in oklab,
+    var(--muted-foreground) 40%,
+    transparent
+  );
+  --accent: #f5f5f5;
+  --accent-foreground: #000000;
+  --destructive: #dc2626;
+  --success: #16a34a;
+  --success-foreground: #15803d;
+  --border: rgb(0 0 0 / 5%);
+  --input: #e5e5e5;
+  --input-surface: transparent;
+
+  /* Thread opened in the other split (Work-System 319:26013, tw-raw/gray/50). */
+  --thread-selected: #f9fafb;
+
+  /* focus */
+  --ring: #d4d4d4;
+  --ring-destructive: #fecaca;
+  --ring-success: #bbf7d0;
+
+  /* badge */
+  --badge-orange: #ea580c;
+  --badge-orange-foreground: #c2410c;
+  --badge-amber: #d97706;
+  --badge-amber-foreground: #b45309;
+  --badge-green: #16a34a;
+  --badge-green-foreground: #15803d;
+  --badge-teal: #0d9488;
+  --badge-teal-foreground: #0f766e;
+  --badge-blue: #2563eb;
+  --badge-blue-foreground: #1d4ed8;
+  --badge-indigo: #4f46e5;
+  --badge-indigo-foreground: #4338ca;
+  --badge-purple: #9333ea;
+  --badge-purple-foreground: #7e22ce;
+  --badge-pink: #db2777;
+  --badge-pink-foreground: #be185d;
+
+  /* Tinted surfaces lay an 85% layer of this color over a status color. */
+  --tint-layer: #ffffff;
+
+  /* sidebar */
+  --sidebar: #fafafa;
+  --sidebar-foreground: #404040;
+  --sidebar-primary: #404040;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f5f5f5;
+  --sidebar-accent-foreground: #171717;
+  --sidebar-border: rgb(0 0 0 / 5%);
+  --sidebar-ring: #d4d4d4;
+
+  /* overlay behind Dialog, Sheet, and Drawer */
+  --overlay: rgb(0 0 0 / 10%);
+
+  /* charts (stock base-nova; the Figma library has no chart variables) */
+  --chart-1: #f54900;
+  --chart-2: #009689;
+  --chart-3: #104e64;
+  --chart-4: #ffb900;
+  --chart-5: #fe9a00;
+
+  --radius: 0.625rem;
+}
+
+.dark {
+  --background: #0a0a0a;
+  --foreground: #ffffff;
+  --card: #262626;
+  --card-foreground: #ffffff;
+  --popover: #0a0a0a;
+  --popover-foreground: #ffffff;
+  --primary: #e5e5e5;
+  --primary-foreground: #0a0a0a;
+  --secondary: #404040;
+  --secondary-foreground: #f5f5f5;
+  --muted: #171717;
+  --muted-foreground: #a3a3a3;
+  --accent: #171717;
+  --accent-foreground: #f5f5f5;
+  --destructive: #f87171;
+  --success: #4ade80;
+  --success-foreground: #4ade80;
+  --border: rgb(255 255 255 / 5%);
+  --input: #404040;
+  --input-surface: rgb(255 255 255 / 4.5%);
+  --thread-selected: color-mix(in oklab, var(--muted) 50%, transparent);
+
+  --ring: #404040;
+  --ring-destructive: #7f1d1d;
+  --ring-success: #14532d;
+
+  --badge-orange: #fb923c;
+  --badge-orange-foreground: #fb923c;
+  --badge-amber: #fbbf24;
+  --badge-amber-foreground: #fbbf24;
+  --badge-green: #4ade80;
+  --badge-green-foreground: #4ade80;
+  --badge-teal: #2dd4bf;
+  --badge-teal-foreground: #2dd4bf;
+  --badge-blue: #60a5fa;
+  --badge-blue-foreground: #60a5fa;
+  --badge-indigo: #818cf8;
+  --badge-indigo-foreground: #818cf8;
+  --badge-purple: #c084fc;
+  --badge-purple-foreground: #c084fc;
+  --badge-pink: #f472b6;
+  --badge-pink-foreground: #f472b6;
+
+  --tint-layer: #000000;
+
+  --sidebar: #0a0a0a;
+  --sidebar-foreground: #d4d4d4;
+  --sidebar-primary: #525252;
+  --sidebar-primary-foreground: #d4d4d4;
+  --sidebar-accent: #171717;
+  --sidebar-accent-foreground: #f5f5f5;
+  --sidebar-border: rgb(255 255 255 / 5%);
+  --sidebar-ring: #404040;
+}
+
+@theme inline {
+  --font-sans:
+    "Geist Variable", "Pretendard Variable", ui-sans-serif, system-ui,
+    sans-serif;
+  --font-mono:
+    "Geist Mono Variable", ui-monospace, "Pretendard Variable", monospace;
+
+  /* Figma text styles. Pair with font-normal, font-medium, or font-semibold (bold). */
+  --text-paragraph-mini: 0.75rem;
+  --text-paragraph-mini--line-height: 1rem;
+  --text-paragraph-small: 0.875rem;
+  --text-paragraph-small--line-height: 1.25rem;
+  --text-paragraph: 1rem;
+  --text-paragraph--line-height: 1.5rem;
+  --text-paragraph-large: 1.125rem;
+  --text-paragraph-large--line-height: 1.6875rem;
+  --text-heading-1: 2.5rem;
+  --text-heading-1--line-height: 2.5rem;
+  --text-heading-1--letter-spacing: -1.5px;
+  --text-heading-2: 1.625rem;
+  --text-heading-2--line-height: 1.625rem;
+  --text-heading-2--letter-spacing: -1px;
+  --text-heading-3: 1.375rem;
+  --text-heading-3--line-height: 1.65rem;
+  --text-heading-3--letter-spacing: -0.5px;
+  --text-heading-4: 1.125rem;
+  --text-heading-4--line-height: 1.35rem;
+  --text-heading-5: 1rem;
+  --text-heading-5--line-height: 1;
+  --text-caption: 0.8125rem;
+  --text-caption--line-height: 1.28125rem;
+  --text-caption--letter-spacing: 1px;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-surface: color-mix(
+    in srgb,
+    var(--destructive) 15%,
+    var(--tint-layer)
+  );
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-surface: color-mix(
+    in srgb,
+    var(--success) 15%,
+    var(--tint-layer)
+  );
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-input-surface: var(--input-surface);
+  --color-thread-selected: var(--thread-selected);
+  --color-ring: var(--ring);
+  --color-ring-destructive: var(--ring-destructive);
+  --color-ring-success: var(--ring-success);
+  --color-overlay: var(--overlay);
+
+  --color-badge-orange: color-mix(
+    in srgb,
+    var(--badge-orange) 15%,
+    var(--tint-layer)
+  );
+  --color-badge-orange-foreground: var(--badge-orange-foreground);
+  --color-badge-amber: color-mix(
+    in srgb,
+    var(--badge-amber) 15%,
+    var(--tint-layer)
+  );
+  --color-badge-amber-foreground: var(--badge-amber-foreground);
+  --color-badge-green: color-mix(
+    in srgb,
+    var(--badge-green) 15%,
+    var(--tint-layer)
+  );
+  --color-badge-green-foreground: var(--badge-green-foreground);
+  --color-badge-teal: color-mix(
+    in srgb,
+    var(--badge-teal) 15%,
+    var(--tint-layer)
+  );
+  --color-badge-teal-foreground: var(--badge-teal-foreground);
+  --color-badge-blue: color-mix(
+    in srgb,
+    var(--badge-blue) 15%,
+    var(--tint-layer)
+  );
+  --color-badge-blue-foreground: var(--badge-blue-foreground);
+  --color-badge-indigo: color-mix(
+    in srgb,
+    var(--badge-indigo) 15%,
+    var(--tint-layer)
+  );
+  --color-badge-indigo-foreground: var(--badge-indigo-foreground);
+  --color-badge-purple: color-mix(
+    in srgb,
+    var(--badge-purple) 15%,
+    var(--tint-layer)
+  );
+  --color-badge-purple-foreground: var(--badge-purple-foreground);
+  --color-badge-pink: color-mix(
+    in srgb,
+    var(--badge-pink) 15%,
+    var(--tint-layer)
+  );
+  --color-badge-pink-foreground: var(--badge-pink-foreground);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* border radii: radius-md 8, radius-lg 10, radius-xl 14, radius-2xl 16, radius-full 999 */
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: 1rem;
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}

@@ -1,0 +1,31 @@
+{
+  "productName": "Work System",
+  "identifier": "app.work-system.desktop",
+  "version": "0.1.0",
+  "build": {
+    "frontendDist": "../dist/register"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "register",
+        "title": "Work System",
+        "width": 640,
+        "height": 600
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'"
+    },
+    "withGlobalTauri": true
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "15.0"
+    }
+  }
+}

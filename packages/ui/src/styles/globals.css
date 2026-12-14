@@ -1,0 +1,57 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
+@import "./tokens.css";
+
+@source "../";
+
+@custom-variant dark (&:is(.dark *));
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+  html {
+    @apply font-sans;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}
+
+/* Let names and values shrink without clipping the adjacent controls. */
+@utility grid-cols-label-value {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+@utility grid-cols-list-item {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+@utility grid-cols-filter-fields {
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr) auto;
+}
+
+@utility grid-cols-field-action {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+/* Align the controls with the error title above multiline Git output. */
+@layer utilities {
+  [data-slot="toast-content"]:has([data-slot="git-message"]) {
+    @apply items-start;
+
+    > [data-slot="toast-close"] {
+      @apply -mt-1;
+    }
+
+    > [data-slot="toast-icon"] {
+      @apply mt-0.5;
+    }
+  }
+}

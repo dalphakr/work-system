@@ -1,0 +1,18 @@
+@import "@work-system/ui/styles/globals.css";
+
+@layer base {
+  html,
+  body,
+  #root {
+    @apply h-full min-h-0;
+  }
+  #root {
+    @apply flex min-w-0 flex-col;
+  }
+}
+
+/* PdfFileView owns the live page number. Keep its existing node and use
+   the secondary Badge tokens here, outside the scrolling page stack. */
+[data-slot="file-pdf"] > p {
+  @apply pointer-events-none top-4 bottom-auto inline-flex h-5 items-center rounded-full border border-transparent bg-secondary px-2 py-0.5 text-xs font-medium whitespace-nowrap text-secondary-foreground shadow-none ring-0 select-none;
+}

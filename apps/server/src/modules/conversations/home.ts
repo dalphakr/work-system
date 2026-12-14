@@ -1,0 +1,478 @@
+import { members, user } from "@work-system/db/schema/account";
+import {
+  channelMembers,
+  channelReads,
+  channels,
+  conversationPreferences,
+  notifications,
+  savedThreads,
+  threadFollows,
+  threads,
+} from "@work-system/db/schema/conversations";
+import { projects } from "@work-system/db/schema/projects";
+import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { isDataChannel } from "@work-system/protocol/data-channels";
+import { and, count, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import {
+  type CommandContext,
+  CommandError,
+  type Registry,
+} from "../../registry.ts";
+import {
+  channelDisplayName,
+  channelView,
+  direct,
+  missing,
+  requireJoinedChannel,
+  requireThread,
+  visibleDataReview,
+  visibleNotification,
+} from "./access.ts";
+import { setFollow } from "./activity.ts";
+import { feedViews } from "./feed-views.ts";
+import { channelLocationLabel } from "./location.ts";
+import { notificationViews } from "./notification-views.ts";
+import { usesSeparateChannelReads } from "./read-cursor.ts";
+import { markThreadRead } from "./reply-reads.ts";
+import { accessibleChannels, scope } from "./scope.ts";
+import { postedAt } from "./threads.ts";
+import { countsForUnread, unreadThreads } from "./unread.ts";
+
+const ok = { ok: true } as const;
+const changed = (ctx: CommandContext, type: string) =>
+  ctx.emit(type, {}, { type: "member", id: ctx.actor.memberId });
+
+async function followedWhere(ctx: CommandContext, filter: "all" | "unread") {
+  const sub = sql`select 1 from ${threads} child where ${threads.id}=any(child.path) and child.deleted_at is null and ${visibleDataReview(sql`child.data_review_rdb_id`, ctx.actor.memberId)} and (not child.is_private or child.author_id=${ctx.actor.memberId}) and not exists(select 1 from ${threads} a where a.id=any(child.path) and a.is_private and a.author_id<>${ctx.actor.memberId})`;
+  return and(
+    await scope(ctx),
+    eq(threadFollows.userId, ctx.actor.memberId),
+    eq(threadFollows.following, true),
+    sql`exists(${sub}) and not exists(select 1 from ${threadFollows} f where f.user_id=${ctx.actor.memberId} and f.following and f.thread_id=any(${threads.path}))`,
+    filter === "unread"
+      ? sql`exists(select 1 from ${notifications} n join ${threads} t on t.id=n.thread_id where n.user_id=${ctx.actor.memberId} and not n.read and ${countsForUnread(ctx.actor.memberId, sql`n.type`, sql`t.channel_id`)} and ${visibleNotification(ctx.actor.memberId, ctx.actor.workspaceId, sql`n.event_data`)} and t.deleted_at is null and ${visibleDataReview(sql`t.data_review_rdb_id`, ctx.actor.memberId)} and (not t.is_private or t.author_id=${ctx.actor.memberId}) and not exists(select 1 from ${threads} a where a.id=any(t.path) and a.is_private and a.author_id<>${ctx.actor.memberId}) and (t.id=${threads.id} or ${threads.id}=any(t.path)))`
+      : undefined,
+  );
+}
+
+async function listFollowed(
+  ctx: CommandContext,
+  filter: "all" | "unread",
+  offset: number,
+  limit: number,
+) {
+  const items = await ctx.db
+    .select({ row: threads })
+    .from(threadFollows)
+    .innerJoin(threads, eq(threads.id, threadFollows.threadId))
+    .where(await followedWhere(ctx, filter))
+    .orderBy(
+      sql`(select max(coalesce(t.published_at,t.created_at)) from ${threads} t where (t.id=${threads.id} or ${threads.id}=any(t.path)) and t.deleted_at is null and ${visibleDataReview(sql`t.data_review_rdb_id`, ctx.actor.memberId)} and (not t.is_private or t.author_id=${ctx.actor.memberId}) and not exists(select 1 from ${threads} a where a.id=any(t.path) and a.is_private and a.author_id<>${ctx.actor.memberId})) desc`,
+      threads.id,
+    )
+    .offset(offset)
+    .limit(limit);
+  return feedViews(
+    ctx,
+    items.map((i) => i.row),
+  );
+}
+async function sentScope(ctx: CommandContext) {
+  return and(
+    await scope(ctx),
+    eq(threads.authorId, ctx.actor.memberId),
+    isNull(threads.authorAgent),
+    // A cloud Agent's posts aren't its connector's sent posts (P-249).
+    isNull(threads.authorCloudAgentId),
+    ne(threads.type, "activity"),
+  );
+}
+export function registerHome(registry: Registry) {
+  for (const [definition, following] of [
+    [c.follow, true],
+    [c.unfollow, false],
+  ] as const)
+    registry.register(definition, async ({ threadId }, ctx) => {
+      await requireThread(ctx, threadId);
+      await setFollow(ctx, threadId, ctx.actor.memberId, following);
+      await changed(ctx, "follow.updated");
+      return ok;
+    });
+  registry.register(c.followed, ({ filter, offset, limit }, ctx) =>
+    listFollowed(ctx, filter, offset, limit),
+  );
+  registry.register(c.sentChannels, async (_, ctx) => {
+    const rows = await ctx.db
+      .selectDistinct({
+        id: channels.id,
+        name: channels.name,
+        type: channels.type,
+        rdbId: channels.rdbId,
+        project: projects.name,
+      })
+      .from(threads)
+      .innerJoin(channels, eq(channels.id, threads.channelId))
+      .leftJoin(
+        projects,
+        and(
+          eq(projects.id, channels.projectId),
+          eq(projects.workspaceId, ctx.actor.workspaceId),
+        ),
+      )
+      .where(await sentScope(ctx));
+    const dmIds = rows
+      .filter(
+        (room) =>
+          room.type === "dm" ||
+          room.type === "self" ||
+          room.type === "group_dm",
+      )
+      .map((room) => room.id);
+    const people = dmIds.length
+      ? await ctx.db
+          .select({
+            channelId: channelMembers.channelId,
+            id: members.id,
+            name: user.name,
+            active: members.active,
+          })
+          .from(channelMembers)
+          .innerJoin(members, eq(members.id, channelMembers.userId))
+          .innerJoin(user, eq(user.id, members.id))
+          .where(
+            and(
+              eq(members.workspaceId, ctx.actor.workspaceId),
+              inArray(channelMembers.channelId, dmIds),
+            ),
+          )
+          .orderBy(user.name, user.id)
+      : [];
+    const byChannel = new Map<string, typeof people>();
+    for (const person of people) {
+      const group = byChannel.get(person.channelId);
+      if (group) group.push(person);
+      else byChannel.set(person.channelId, [person]);
+    }
+    const labeled = await Promise.all(
+      rows.map(async (room) => {
+        const name = channelDisplayName(
+          room,
+          byChannel.get(room.id) ?? [],
+          ctx.actor.memberId,
+        );
+        return {
+          id: room.id,
+          name: await channelLocationLabel(ctx, room, name, room.project),
+        };
+      }),
+    );
+    return labeled.sort(
+      (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+    );
+  });
+  registry.register(
+    c.sent,
+    async ({ before, offset, limit, channelId, privateOnly }, ctx) => {
+      // The original timestamp only breaks ties. Public views no longer expose it.
+      const [cursor] = before
+        ? await ctx.db
+            .select({ createdAt: threads.createdAt })
+            .from(threads)
+            .innerJoin(channels, eq(threads.channelId, channels.id))
+            .where(
+              and(
+                eq(threads.id, before.id),
+                eq(threads.authorId, ctx.actor.memberId),
+                eq(channels.workspaceId, ctx.actor.workspaceId),
+              ),
+            )
+        : [];
+      if (before && !cursor) missing();
+      const rows = await ctx.db
+        .select()
+        .from(threads)
+        .where(
+          and(
+            await sentScope(ctx),
+            channelId ? eq(threads.channelId, channelId) : undefined,
+            privateOnly ? eq(threads.isPrivate, true) : undefined,
+            before && cursor
+              ? sql`(${postedAt}, ${threads.createdAt}, ${threads.id}) < (${before.postedAt}::timestamptz, ${cursor.createdAt}::timestamptz, ${before.id})`
+              : undefined,
+          ),
+        )
+        .orderBy(desc(postedAt), desc(threads.createdAt), desc(threads.id))
+        .offset(before ? 0 : offset)
+        .limit(limit);
+      return feedViews(ctx, rows);
+    },
+  );
+  registry.register(c.savedCount, async (_, ctx) => {
+    const [result] = await ctx.db
+      .select({ count: count() })
+      .from(savedThreads)
+      .innerJoin(threads, eq(threads.id, savedThreads.threadId))
+      .where(
+        and(
+          await scope(ctx),
+          eq(savedThreads.userId, ctx.actor.memberId),
+          eq(savedThreads.completed, false),
+        ),
+      );
+    return { count: result?.count ?? 0 };
+  });
+  registry.register(c.later, async ({ offset, limit, state }, ctx) => {
+    const rows = await ctx.db
+      .select({ row: threads })
+      .from(savedThreads)
+      .innerJoin(threads, eq(threads.id, savedThreads.threadId))
+      .where(
+        and(
+          await scope(ctx),
+          eq(savedThreads.userId, ctx.actor.memberId),
+          eq(savedThreads.completed, state === "completed"),
+        ),
+      )
+      .orderBy(desc(savedThreads.savedAt), threads.id)
+      .offset(offset)
+      .limit(limit);
+    return feedViews(
+      ctx,
+      rows.map((r) => r.row),
+    );
+  });
+  registry.register(c.save, async ({ threadId }, ctx) => {
+    const t = await requireThread(ctx, threadId);
+    if (!t.deletedAt)
+      await ctx.db
+        .insert(savedThreads)
+        .values({ userId: ctx.actor.memberId, threadId })
+        .onConflictDoNothing();
+    await changed(ctx, "later.updated");
+    return ok;
+  });
+  registry.register(c.unsave, async ({ threadId }, ctx) => {
+    await ctx.db
+      .delete(savedThreads)
+      .where(
+        and(
+          eq(savedThreads.threadId, threadId),
+          eq(savedThreads.userId, ctx.actor.memberId),
+        ),
+      );
+    await changed(ctx, "later.updated");
+    return ok;
+  });
+  registry.register(c.complete, async ({ threadId, completed }, ctx) => {
+    await requireThread(ctx, threadId);
+    await ctx.db
+      .update(savedThreads)
+      .set({ completed })
+      .where(
+        and(
+          eq(savedThreads.threadId, threadId),
+          eq(savedThreads.userId, ctx.actor.memberId),
+        ),
+      );
+    await changed(ctx, "later.updated");
+    return ok;
+  });
+  registry.register(c.getNotice, async ({ id }, ctx) => {
+    const [row] = await ctx.db
+      .select({ note: notifications, thread: threads })
+      .from(notifications)
+      .innerJoin(threads, eq(threads.id, notifications.threadId))
+      .where(
+        and(
+          await scope(ctx),
+          visibleNotification(
+            ctx.actor.memberId,
+            ctx.actor.workspaceId,
+            notifications.eventData,
+          ),
+          eq(notifications.userId, ctx.actor.memberId),
+          eq(notifications.id, id),
+        ),
+      );
+    if (!row) missing();
+    const [view] = await notificationViews(ctx, [
+      { note: row.note, row: row.thread },
+    ]);
+    return view ?? missing();
+  });
+  registry.register(
+    c.notifications,
+    async ({ offset, limit, filter, before }, ctx) => {
+      const rows = await ctx.db
+        .select({ note: notifications, row: threads })
+        .from(notifications)
+        .innerJoin(threads, eq(threads.id, notifications.threadId))
+        .where(
+          and(
+            await scope(ctx),
+            visibleNotification(
+              ctx.actor.memberId,
+              ctx.actor.workspaceId,
+              notifications.eventData,
+            ),
+            eq(notifications.userId, ctx.actor.memberId),
+            before
+              ? sql`(${notifications.createdAt},${notifications.id}) < (${before.at}::timestamptz,${before.id})`
+              : undefined,
+            filter === "unread" ? eq(notifications.read, false) : undefined,
+          ),
+        )
+        .orderBy(desc(notifications.createdAt), desc(notifications.id))
+        .offset(offset)
+        .limit(limit);
+      return notificationViews(ctx, rows);
+    },
+  );
+  for (const [definition, read] of [
+    [c.readNotes, true],
+    [c.unreadNotes, false],
+  ] as const)
+    registry.register(definition, async ({ ids }, ctx) => {
+      await ctx.db
+        .update(notifications)
+        .set({ read })
+        .where(
+          and(
+            eq(notifications.userId, ctx.actor.memberId),
+            inArray(notifications.id, ids),
+          ),
+        );
+      await changed(ctx, "notification.updated");
+      return ok;
+    });
+  registry.register(
+    c.readThread,
+    ({ threadId, lastVisibleReplyId, detailNoticeKeys }, ctx) =>
+      markThreadRead(ctx, threadId, lastVisibleReplyId, detailNoticeKeys),
+  );
+  registry.register(c.readAll, async (_, ctx) => {
+    const ids = (await accessibleChannels(ctx)).map((c) => c.id);
+    await ctx.db
+      .update(channelMembers)
+      .set({
+        lastReadAt: sql`now()`,
+        lastReadCreatedAt: null,
+        lastReadId: null,
+        lastReadExclusive: false,
+      })
+      .where(
+        and(
+          eq(channelMembers.userId, ctx.actor.memberId),
+          inArray(channelMembers.channelId, ids),
+        ),
+      );
+    if (ids.length)
+      await ctx.db
+        .update(channelReads)
+        .set({
+          lastReadAt: sql`now()`,
+          lastReadCreatedAt: null,
+          lastReadId: null,
+          lastReadExclusive: false,
+        })
+        .where(
+          and(
+            eq(channelReads.userId, ctx.actor.memberId),
+            inArray(channelReads.channelId, ids),
+          ),
+        );
+    await ctx.db
+      .update(notifications)
+      .set({ read: true })
+      .where(eq(notifications.userId, ctx.actor.memberId));
+    await changed(ctx, "read.updated");
+    return ok;
+  });
+  registry.register(c.setLevel, async ({ channelId, level }, ctx) => {
+    const channel = await requireJoinedChannel(ctx, channelId);
+    // 05 NS-02, UR-11, UR-12: self, file, and data channels have no notification level.
+    if (
+      channel.type === "self" ||
+      channel.type === "file" ||
+      isDataChannel(channel.type)
+    )
+      throw new CommandError(
+        "invalid_input",
+        "Notification settings are not available for this channel.",
+      );
+    // 05 NS-02: DM and group DM notification level is 'all' (on) or 'muted'.
+    const nextLevel =
+      direct(channel) && level === "mentions" ? ("all" as const) : level;
+    await ctx.db
+      .update(channelMembers)
+      .set({ notificationLevel: nextLevel })
+      .where(
+        and(
+          eq(channelMembers.channelId, channelId),
+          eq(channelMembers.userId, ctx.actor.memberId),
+        ),
+      );
+    await changed(ctx, "channel.memberUpdated");
+    return ok;
+  });
+  registry.register(c.preferences, async (_, ctx) => {
+    const [row] = await ctx.db
+      .select()
+      .from(conversationPreferences)
+      .where(eq(conversationPreferences.userId, ctx.actor.memberId));
+    return row ?? { sendKey: "enter" as const, banner: "all" as const };
+  });
+  registry.register(c.setBanner, async ({ banner }, ctx) => {
+    await ctx.db
+      .insert(conversationPreferences)
+      .values({ userId: ctx.actor.memberId, banner })
+      .onConflictDoUpdate({
+        target: conversationPreferences.userId,
+        set: { banner },
+      });
+    await changed(ctx, "preference.updated");
+    return ok;
+  });
+  registry.register(c.summary, async (_, ctx) => {
+    const { unseen, unreadThreadIds } = await unreadThreads(ctx);
+    const unreadChannelIds = new Set<string>();
+    const counts = [];
+    let home = 0,
+      dm = 0;
+    for (const channel of await accessibleChannels(ctx)) {
+      const row = await channelView(ctx, channel);
+      const notes = unseen.filter((n) => n.channelId === row.id && n.counted);
+      const isDirect = direct(channel);
+      const muted = row.notificationLevel === "muted";
+      if (isDirect) dm += notes.length;
+      else home += notes.length;
+      // 05 UR-11, UR-12: file and data comment panes have no sidebar item or channel badge.
+      if (usesSeparateChannelReads(channel.type)) continue;
+      const unread =
+        muted && !isDirect
+          ? notes.length > 0
+          : row.unread || (isDirect && notes.length > 0);
+      if (row.joined && unread) unreadChannelIds.add(row.id);
+      if (row.joined)
+        counts.push({
+          channelId: row.id,
+          count: muted ? notes.length : row.unreadCount,
+        });
+    }
+    const [followed] = await ctx.db
+      .select({ count: count() })
+      .from(threadFollows)
+      .innerJoin(threads, eq(threads.id, threadFollows.threadId))
+      .where(await followedWhere(ctx, "unread"));
+    return {
+      channels: counts,
+      unreadThreadIds: [...unreadThreadIds],
+      unreadChannelIds: [...unreadChannelIds],
+      notifications: unseen.length,
+      threads: followed?.count ?? 0,
+      home,
+      dm,
+      dock: home + dm,
+    };
+  });
+}

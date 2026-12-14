@@ -1,0 +1,46 @@
+@reference "tailwindcss";
+
+@layer components {
+  /* A context-menu trigger or a live Agent run can wrap the actual post. */
+  .thread-posts
+    > :is(
+      [data-slot="thread-row"],
+      [data-slot="pr-reply"],
+      [data-slot="agent-reply"],
+      [data-slot="activity-row"],
+      [data-slot="nested-reply"],
+      :has(
+        > :is(
+            [data-slot="thread-row"],
+            [data-slot="pr-reply"],
+            [data-slot="agent-reply"],
+            [data-slot="activity-row"],
+            [data-slot="nested-reply"]
+          )
+      ),
+      :has(> [data-thread-link] > [data-slot="agent-reply"])
+    ) {
+    &
+      + :is(
+        [data-slot="thread-row"],
+        [data-slot="pr-reply"],
+        [data-slot="agent-reply"],
+        :has(
+          > :is(
+              [data-slot="thread-row"],
+              [data-slot="pr-reply"],
+              [data-slot="agent-reply"]
+            )
+        ),
+        :has(> [data-thread-link] > [data-slot="agent-reply"])
+      ) {
+      @apply border-t;
+    }
+
+    /* A nested reply stays attached. Consecutive PR activities share a rail. */
+    &:not([data-slot="activity-row"], :has(> [data-slot="activity-row"]))
+      + :is([data-slot="activity-row"], :has(> [data-slot="activity-row"])) {
+      @apply border-t;
+    }
+  }
+}

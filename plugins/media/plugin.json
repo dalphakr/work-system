@@ -1,0 +1,159 @@
+{
+  "name": "media",
+  "version": "0.3.0",
+  "description": "View images and play video and audio.",
+  "interface": {
+    "displayName": "Media"
+  },
+  "extensions": {
+    "work-system": {
+      "fileTypes": [
+        {
+          "name": "Image",
+          "kind": "file",
+          "extension": "png"
+        },
+        {
+          "name": "Image",
+          "kind": "file",
+          "extension": "jpg"
+        },
+        {
+          "name": "Image",
+          "kind": "file",
+          "extension": "jpeg"
+        },
+        {
+          "name": "Image",
+          "kind": "file",
+          "extension": "gif"
+        },
+        {
+          "name": "Image",
+          "kind": "file",
+          "extension": "webp"
+        },
+        {
+          "name": "Image",
+          "kind": "file",
+          "extension": "svg"
+        },
+        {
+          "name": "Image",
+          "kind": "file",
+          "extension": "avif"
+        },
+        {
+          "name": "Image",
+          "kind": "file",
+          "extension": "bmp"
+        },
+        {
+          "name": "Image",
+          "kind": "file",
+          "extension": "ico"
+        },
+        {
+          "name": "Video",
+          "kind": "file",
+          "extension": "mp4"
+        },
+        {
+          "name": "Video",
+          "kind": "file",
+          "extension": "webm"
+        },
+        {
+          "name": "Video",
+          "kind": "file",
+          "extension": "mov"
+        },
+        {
+          "name": "Video",
+          "kind": "file",
+          "extension": "m4v"
+        },
+        {
+          "name": "Audio",
+          "kind": "file",
+          "extension": "mp3"
+        },
+        {
+          "name": "Audio",
+          "kind": "file",
+          "extension": "wav"
+        },
+        {
+          "name": "Audio",
+          "kind": "file",
+          "extension": "m4a"
+        },
+        {
+          "name": "Audio",
+          "kind": "file",
+          "extension": "ogg"
+        },
+        {
+          "name": "Audio",
+          "kind": "file",
+          "extension": "flac"
+        }
+      ],
+      "screens": [
+        {
+          "type": "file",
+          "extensions": [
+            "png",
+            "jpg",
+            "jpeg",
+            "gif",
+            "webp",
+            "svg",
+            "avif",
+            "bmp",
+            "ico",
+            "mp4",
+            "webm",
+            "mov",
+            "m4v",
+            "mp3",
+            "wav",
+            "m4a",
+            "ogg",
+            "flac"
+          ],
+          "resource": "viewer.html"
+        },
+        {
+          "type": "preview",
+          "extensions": [
+            "png",
+            "jpg",
+            "jpeg",
+            "gif",
+            "webp",
+            "svg",
+            "avif",
+            "bmp",
+            "ico",
+            "mp4",
+            "webm",
+            "mov",
+            "m4v",
+            "mp3",
+            "wav",
+            "m4a",
+            "ogg",
+            "flac"
+          ],
+          "resource": "viewer.html",
+          "header": false
+        },
+        {
+          "type": "global",
+          "resource": "global.html"
+        }
+      ]
+    }
+  }
+}

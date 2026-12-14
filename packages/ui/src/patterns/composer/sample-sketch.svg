@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+  <title>Dashboard sketch</title>
+  <rect width="640" height="360" fill="#f4f4f5"/>
+  <rect x="32" y="32" width="160" height="296" rx="8" fill="#e4e4e7"/>
+  <rect x="216" y="32" width="392" height="120" rx="8" fill="#e4e4e7"/>
+  <rect x="216" y="176" width="184" height="152" rx="8" fill="#e4e4e7"/>
+  <rect x="424" y="176" width="184" height="152" rx="8" fill="#e4e4e7"/>
+</svg>

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<style>html,body,iframe{margin:0;width:100%;height:100%;border:0;overflow:hidden;display:block}</style>
+<body>
+<script>
+  let guest, dragTimeout;
+  function restorePointer() {
+    clearTimeout(dragTimeout);
+    if (guest) guest.style.pointerEvents = "";
+  }
+  function takeFileDrag() {
+    if (!guest) return;
+    guest.style.pointerEvents = "none";
+    clearTimeout(dragTimeout);
+    dragTimeout = setTimeout(restorePointer, 1500);
+  }
+  for (const type of ["dragenter", "dragover", "drop"]) {
+    window.addEventListener(type, event => {
+      if (!event.isTrusted || !event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      if (type !== "drop") { takeFileDrag(); return; }
+      restorePointer();
+      parent.postMessage({hostFileDrop:true,files:event.dataTransfer.files,x:event.clientX,y:event.clientY},"*");
+    });
+  }
+  window.addEventListener("dragleave",event=>{ if (!event.relatedTarget) restorePointer(); });
+  window.addEventListener("dragend",restorePointer);
+  window.addEventListener("message", (event) => {
+    const message = event.data;
+    if (guest && event.source === guest.contentWindow && event.origin === "null" && message?.fileDragEntered === true) {
+      takeFileDrag();
+      return;
+    }
+    if (message?.jsonrpc !== "2.0") return;
+    if (event.source === parent) {
+      if (message.method === "ui/notifications/sandbox-resource-ready") {
+        if (guest || typeof message.params?.html !== "string") return;
+        guest = document.createElement("iframe");
+        guest.title = "Plugin content";
+        guest.setAttribute("sandbox", "allow-scripts");
+        guest.setAttribute("referrerpolicy", "no-referrer");
+        guest.setAttribute("allow", "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'");
+        guest.srcdoc = message.params.html;
+        document.body.append(guest);
+      } else if (guest) {
+        guest.contentWindow.postMessage(message, "*");
+      }
+    } else if (guest && event.source === guest.contentWindow && event.origin === "null") {
+      if (typeof message.method === "string" && message.method.startsWith("ui/notifications/sandbox-")) return;
+      parent.postMessage(message, "*");
+    }
+  });
+  parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/sandbox-proxy-ready", params: {} }, "*");
+</script>
+</body>
+</html>

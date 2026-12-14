@@ -1,0 +1,12 @@
+{
+  "backup": {
+    "73": "There isn’t enough disk space to save a workspace backup.",
+    "74": "Work System doesn’t have permission to save the workspace backup.",
+    "75": "Work System couldn’t verify a complete copy of the stopped workspace."
+  },
+  "preflight": {
+    "73": "There isn’t enough disk space to check the update on a copy of your workspace.",
+    "74": "Work System doesn’t have permission to prepare or open the test copy.",
+    "76": "The updated server couldn’t start with a copy of your workspace."
+  }
+}

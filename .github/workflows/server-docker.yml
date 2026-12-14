@@ -1,0 +1,1939 @@
+name: server-docker
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: server-docker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  aws-compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Lint CloudFormation template with cfn-lint
+        run: |
+          set -euo pipefail
+          template="ops/aws/work-system-ec2.yaml"
+          size="$(wc -c < "$template")"
+          echo "[ec2] Template size: ${size} bytes (limit 51200)"
+          if [ "$size" -gt 51200 ]; then
+            echo "[ec2] Template exceeds 51,200-byte direct CloudFormation upload limit." >&2
+            exit 1
+          fi
+          python3 -m pip install --quiet cfn-lint
+          cfn-lint --info "$template"
+          cfn-lint -t "$template" -r us-east-1 ap-northeast-2 eu-west-1
+
+      - name: Validate official Docker Compose configurations and Caddyfiles
+        run: |
+          set -euo pipefail
+          compose_dir="$PWD/ops/compose"
+
+          # 1. Default mode: local PostgreSQL 18 + blocked plugin network + CloudFront viewer header off by default.
+          default_cfg="$(
+            WORK_SYSTEM_HOST_DATA_DIR=/tmp/ws-validate/server \
+            COMPOSE_PROFILES=local-db \
+            POSTGRES_PASSWORD=ci-validate-password \
+              docker compose -f "${compose_dir}/docker-compose.yml" config
+          )"
+          if ! printf '%s\n' "$default_cfg" | grep -q 'WORK_SYSTEM_TRUST_CLOUDFRONT_VIEWER_ADDRESS: "false"'; then
+            echo "Default Compose config must keep WORK_SYSTEM_TRUST_CLOUDFRONT_VIEWER_ADDRESS=false." >&2
+            exit 1
+          fi
+
+          # 2. External RDS mode: postgres service must be excluded when COMPOSE_PROFILES is empty.
+          rds_services="$(
+            WORK_SYSTEM_HOST_DATA_DIR=/tmp/ws-validate/server \
+            COMPOSE_PROFILES= \
+            DATABASE_URL='postgres://u:p@rds.internal:5432/work_system?sslmode=require' \
+              docker compose -f "${compose_dir}/docker-compose.yml" config --services
+          )"
+          if printf '%s\n' "$rds_services" | grep -qx "postgres"; then
+            echo "postgres service must not be active when COMPOSE_PROFILES is empty (RDS mode)." >&2
+            exit 1
+          fi
+
+          # 3. Explicit unblocked plugin network opt-in override (P-153).
+          unblocked_cfg="$(
+            WORK_SYSTEM_HOST_DATA_DIR=/tmp/ws-validate/server \
+            COMPOSE_PROFILES=local-db \
+            POSTGRES_PASSWORD=ci-validate-password \
+              docker compose \
+                -f "${compose_dir}/docker-compose.yml" \
+                -f "${compose_dir}/docker-compose.unblocked-plugins.yml" \
+                config
+          )"
+          if ! printf '%s\n' "$unblocked_cfg" | grep -q 'WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: "1"'; then
+            echo "Unblocked plugin override did not set WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1." >&2
+            exit 1
+          fi
+
+          # 4. Validate both Caddyfiles with Caddy.
+          docker run --rm \
+            -e WORK_SYSTEM_CADDY_SITE=:80 \
+            -v "${compose_dir}/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run --rm \
+            -e WORK_SYSTEM_PUBLIC_HOST=d123456.cloudfront.net \
+            -e WORK_SYSTEM_ORIGIN_GUARD=ci-stack-guard \
+            -v "${compose_dir}/Caddyfile.cloudfront:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      - name: Verify Amazon Linux 2023 Docker CE 26+ installation path
+        run: |
+          set -euo pipefail
+          docker run --rm amazonlinux:2023 bash -ceu '
+            curl -fsSL https://download.docker.com/linux/centos/gpg -o /tmp/k
+            fpr="$(gpg --show-keys --with-colons /tmp/k | awk -F: "/^fpr/{print \$10;exit}")"
+            echo "[al2023] Docker repository key $fpr"
+            test "$fpr" = 060A61C51B558A7F742B77AAC52FEB6B621E9F35
+            rpm --import /tmp/k
+            printf "[docker-ce-stable]\nbaseurl=https://download.docker.com/linux/centos/9/\$basearch/stable\ngpgcheck=1\n" > /etc/yum.repos.d/docker-ce.repo
+            dnf install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+            ver="$(dockerd --version)"
+            echo "[al2023] ${ver}"
+            major="$(printf "%s" "$ver" | sed -nE "s/^Docker version ([0-9]+)\..*/\1/p")"
+            test -n "$major" && [ "$major" -ge 26 ]
+            docker compose version
+          '
+
+      - name: Compute release identity
+        id: release
+        run: |
+          set -euo pipefail
+          count="$(git rev-list --first-parent --count HEAD)"
+          commit="$(git rev-parse HEAD)"
+          echo "version=0.1.${count}" >> "$GITHUB_OUTPUT"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+          echo "build=${commit:0:12}" >> "$GITHUB_OUTPUT"
+
+      - name: Build server Docker image
+        run: |
+          set -euo pipefail
+          docker build \
+            --build-arg "WORK_SYSTEM_RELEASE_VERSION=${{ steps.release.outputs.version }}" \
+            --build-arg "WORK_SYSTEM_RELEASE_COMMIT=${{ steps.release.outputs.commit }}" \
+            -t work-system-server:ci \
+            .
+
+      - name: Verify official Compose stack (healthz, Postgres persistence, plugin network isolation)
+        run: |
+          set -euo pipefail
+          compose_dir="$PWD/ops/compose"
+          work_dir="$(mktemp -d)"
+          project="ws-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          probe_pid=""
+          modelstub_cid=""
+
+          read -r http_port https_port host_probe_port <<EOF
+          $(python3 -c '
+          import socket
+          socks = []
+          ports = []
+          for _ in range(3):
+              s = socket.socket()
+              s.bind(("0.0.0.0", 0))
+              ports.append(s.getsockname()[1])
+              socks.append(s)
+          for s in socks:
+              s.close()
+          print(*ports)
+          ')
+          EOF
+
+          cleanup() {
+            [ -n "$probe_pid" ] && kill "$probe_pid" >/dev/null 2>&1 || true
+            [ -n "$modelstub_cid" ] && docker rm -f "$modelstub_cid" >/dev/null 2>&1 || true
+            docker compose -p "$project" -f "${compose_dir}/docker-compose.yml" --env-file "${work_dir}/.env" down -v --remove-orphans >/dev/null 2>&1 || true
+            sudo rm -rf "$work_dir" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          mkdir -p "${work_dir}/server/plugin-runtime" "${work_dir}/postgres" "${work_dir}/caddy/data" "${work_dir}/caddy/config"
+          sudo chown -R 1000:1000 "${work_dir}/server"
+
+          plugin_image="node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb"
+          cat > "${work_dir}/.env" <<EOF
+          WORK_SYSTEM_IMAGE=work-system-server:ci
+          WORK_SYSTEM_PUBLIC_URL=https://d123456.cloudfront.net
+          WORK_SYSTEM_PUBLIC_HOST=d123456.cloudfront.net
+          WORK_SYSTEM_CADDYFILE=Caddyfile.cloudfront
+          WORK_SYSTEM_CADDY_SITE=:80
+          WORK_SYSTEM_ORIGIN_GUARD=ci-stack-guard
+          WORK_SYSTEM_HTTP_PORT=${http_port}
+          WORK_SYSTEM_HTTPS_PORT=${https_port}
+          WORK_SYSTEM_TRUSTED_PROXIES=172.30.241.0/24
+          WORK_SYSTEM_TRUST_CLOUDFRONT_VIEWER_ADDRESS=true
+          COMPOSE_PROFILES=local-db
+          POSTGRES_USER=work_system
+          POSTGRES_PASSWORD=ci-compose-password
+          POSTGRES_DB=work_system
+          DATABASE_URL=
+          WORK_SYSTEM_HOST_DATA_DIR=${work_dir}/server
+          WORK_SYSTEM_POSTGRES_DIR=${work_dir}/postgres
+          WORK_SYSTEM_CADDY_DATA_DIR=${work_dir}/caddy/data
+          WORK_SYSTEM_CADDY_CONFIG_DIR=${work_dir}/caddy/config
+          WORK_SYSTEM_PLUGIN_IMAGE=${plugin_image}
+          WORK_SYSTEM_PLUGIN_OCI_NETWORK=work-system-plugin-isolated
+          WORK_SYSTEM_PLUGIN_DATA_VOLUME=work-system-plugin-runtime
+          WORK_SYSTEM_PLUGIN_BRIDGE=br-ws-plugin
+          WORK_SYSTEM_PLUGIN_SUBNET=172.30.240.0/24
+          WORK_SYSTEM_INTERNAL_NETWORK=work-system-internal
+          WORK_SYSTEM_INTERNAL_SUBNET=172.30.241.0/24
+          WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=0
+          EOF
+
+          compose() {
+            docker compose -p "$project" -f "${compose_dir}/docker-compose.yml" --env-file "${work_dir}/.env" "$@"
+          }
+
+          wait_healthz() {
+            local base="http://127.0.0.1:${http_port}"
+            for _ in $(seq 1 120); do
+              if curl -fsS --max-time 2 "${base}/healthz" | jq -e '.ok == true' >/dev/null 2>&1; then
+                return 0
+              fi
+              sleep 0.5
+            done
+            echo "[compose] Timed out waiting for ${base}/healthz 200." >&2
+            compose logs >&2 || true
+            return 1
+          }
+
+          # 1. Start full stack and verify /healthz, CloudFront origin guard redirect,
+          #    HTTPS notice page, trusted proxy headers, serverPlugins.available=true, and first-owner setup.
+          compose up -d
+          wait_healthz
+          echo "[compose] GET /healthz via Caddy -> 200"
+
+          base="http://127.0.0.1:${http_port}"
+          direct_status="$(curl -sS -o /dev/null -w '%{http_code}' "${base}/")"
+          if [ "$direct_status" != "308" ]; then
+            echo "[compose] Expected direct IP GET / without origin guard to return 308, got ${direct_status}." >&2
+            exit 1
+          fi
+          echo "[compose] Direct IP GET / without CloudFront origin guard -> 308 redirect verified"
+
+          notice_html="$(curl -fsS -H 'X-Work-System-Origin-Guard: ci-stack-guard' "${base}/")"
+          printf '%s' "$notice_html" | grep -Fq "Work System is a desktop app."
+          printf '%s' "$notice_html" | grep -Fq "worksystem://open?url=https%3A%2F%2Fd123456.cloudfront.net%2F"
+          echo "[compose] GET / via CloudFront+Caddy -> HTTPS app notice verified"
+
+          info_before="$(curl -fsS -X POST \
+            -H 'content-type: application/json' \
+            -H 'X-Work-System-Origin-Guard: ci-stack-guard' \
+            -H 'Origin: https://d123456.cloudfront.net' \
+            -d '{}' \
+            "${base}/api/commands/server.getInfo")"
+          printf '%s' "$info_before" | jq -e '.setupRequired == true and .setup_state == "owner_required" and .setupCodeRequired == true and .serverPlugins.available == true' >/dev/null
+          echo "[compose] server.getInfo -> owner_required, setupCodeRequired=true, serverPlugins.available=true"
+
+          setup_code="$(compose logs server 2>&1 | sed -n 's/.*WORK_SYSTEM_SETUP_CODE=//p' | tail -n 1 | tr -d '\r')"
+          if [ -z "$setup_code" ]; then
+            echo "[compose] Failed to extract WORK_SYSTEM_SETUP_CODE from server logs." >&2
+            compose logs server >&2 || true
+            exit 1
+          fi
+
+          owner_headers="${work_dir}/owner.headers"
+          owner_res="$(curl -fsS -D "$owner_headers" -X POST \
+            -H 'content-type: application/json' \
+            -H 'X-Work-System-Origin-Guard: ci-stack-guard' \
+            -H 'Origin: https://d123456.cloudfront.net' \
+            -d "{\"workspaceName\":\"CI Compose Workspace\",\"name\":\"Owner\",\"email\":\"owner@example.test\",\"password\":\"ci-password-1234\",\"setupCode\":\"${setup_code}\"}" \
+            "${base}/api/commands/setup.createOwner")"
+          printf '%s' "$owner_res" | jq -e '.workspace.name == "CI Compose Workspace" and .member.role == "owner"' >/dev/null
+          if ! grep -iE '^set-cookie:.*session_token=.*;\s*secure' "$owner_headers" >/dev/null; then
+            echo "[compose] Expected Secure session cookie via HTTPS reverse proxy." >&2
+            cat "$owner_headers" >&2
+            exit 1
+          fi
+          echo "[compose] First owner created via WORK_SYSTEM_SETUP_CODE with Secure session cookie"
+
+          # 1b. Verify CloudFront-Viewer-Address isolates sign-in rate limiting per viewer IP behind Caddy.
+          for i in $(seq 1 10); do
+            attempt="$(curl -sS -w '\n%{http_code}' -X POST \
+              -H 'content-type: application/json' \
+              -H 'X-Work-System-Origin-Guard: ci-stack-guard' \
+              -H 'Origin: https://d123456.cloudfront.net' \
+              -H 'CloudFront-Viewer-Address: 198.51.100.7:46532' \
+              -d "{\"email\":\"wrong${i}@example.test\",\"password\":\"bad-password\"}" \
+              "${base}/api/commands/auth.signIn")"
+            attempt_code="$(printf '%s\n' "$attempt" | tail -n 1)"
+            attempt_body="$(printf '%s\n' "$attempt" | sed '$d')"
+            if [ "$attempt_code" != "401" ] || ! printf '%s' "$attempt_body" | jq -e '.error.code == "invalid_credentials"' >/dev/null; then
+              echo "[compose] Expected 401 invalid_credentials on attempt ${i}, got ${attempt_code}: ${attempt_body}" >&2
+              exit 1
+            fi
+          done
+          blocked="$(curl -sS -w '\n%{http_code}' -X POST \
+            -H 'content-type: application/json' \
+            -H 'X-Work-System-Origin-Guard: ci-stack-guard' \
+            -H 'Origin: https://d123456.cloudfront.net' \
+            -H 'CloudFront-Viewer-Address: 198.51.100.7:51000' \
+            -d '{"email":"wrong11@example.test","password":"bad-password"}' \
+            "${base}/api/commands/auth.signIn")"
+          blocked_code="$(printf '%s\n' "$blocked" | tail -n 1)"
+          blocked_body="$(printf '%s\n' "$blocked" | sed '$d')"
+          if [ "$blocked_code" != "429" ] || ! printf '%s' "$blocked_body" | jq -e '.error.code == "rate_limited"' >/dev/null; then
+            echo "[compose] Expected 429 rate_limited on 11th attempt for same viewer IP, got ${blocked_code}: ${blocked_body}" >&2
+            exit 1
+          fi
+          other_viewer="$(curl -sS -w '\n%{http_code}' -X POST \
+            -H 'content-type: application/json' \
+            -H 'X-Work-System-Origin-Guard: ci-stack-guard' \
+            -H 'Origin: https://d123456.cloudfront.net' \
+            -H 'CloudFront-Viewer-Address: 198.51.100.8:46532' \
+            -d '{"email":"other-viewer@example.test","password":"bad-password"}' \
+            "${base}/api/commands/auth.signIn")"
+          other_code="$(printf '%s\n' "$other_viewer" | tail -n 1)"
+          other_body="$(printf '%s\n' "$other_viewer" | sed '$d')"
+          if [ "$other_code" != "401" ] || ! printf '%s' "$other_body" | jq -e '.error.code == "invalid_credentials"' >/dev/null; then
+            echo "[compose] Expected different CloudFront-Viewer-Address not to share rate limit, got ${other_code}: ${other_body}" >&2
+            exit 1
+          fi
+          echo "[compose] CloudFront-Viewer-Address per-viewer sign-in rate limiting verified via Caddy"
+
+          # 2. Recreate all containers (down without -v, then up) and verify Postgres + /data persistence.
+          compose down
+          compose up -d
+          wait_healthz
+
+          info_after="$(curl -fsS -X POST \
+            -H 'content-type: application/json' \
+            -H 'X-Work-System-Origin-Guard: ci-stack-guard' \
+            -H 'Origin: https://d123456.cloudfront.net' \
+            -d '{}' \
+            "${base}/api/commands/server.getInfo")"
+          printf '%s' "$info_after" | jq -e '.setupRequired == false and .workspace.name == "CI Compose Workspace"' >/dev/null
+          pg_count="$(compose exec -T postgres psql -U work_system -d work_system -tAc "SELECT count(*) FROM ws_workspace WHERE name = 'CI Compose Workspace';")"
+          if [ "$pg_count" != "1" ]; then
+            echo "[compose] Expected persisted workspace row in PostgreSQL, got: ${pg_count}" >&2
+            exit 1
+          fi
+          echo "[compose] PostgreSQL & /data persistence across container recreation verified"
+
+          # 3. Start a real HTTP listener on the host to prove plugin containers cannot reach host addresses.
+          python3 -m http.server "$host_probe_port" --bind 0.0.0.0 >/dev/null 2>&1 &
+          probe_pid="$!"
+          sleep 1
+          host_primary_ip="$(ip -4 route get 1.1.1.1 | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}')"
+          curl -fsS --max-time 2 "http://127.0.0.1:${host_probe_port}/" >/dev/null
+          curl -fsS --max-time 2 "http://${host_primary_ip}:${host_probe_port}/" >/dev/null
+          echo "[compose] Host probe listener active on ${host_primary_ip}:${host_probe_port} and 172.30.240.1:${host_probe_port}"
+
+          # 4. Verify plugin-proxy logged its startup /version check and rejects unauthorized
+          #    requests (host Binds, Mounts type=bind, traversal/absolute/symlink Subpaths) from server.
+          proxy_logs="$(compose logs plugin-proxy 2>&1)"
+          if ! printf '%s\n' "$proxy_logs" | grep -Fq "volume Subpath supported."; then
+            echo "[compose] Expected plugin-proxy startup /version check log." >&2
+            printf '%s\n' "$proxy_logs" >&2
+            exit 1
+          fi
+          echo "[compose] plugin-proxy startup /version check verified in logs"
+
+          plugin_uuid="11111111-2222-3333-4444-555555555555"
+          symlink_uuid="66666666-7777-8888-9999-000000000000"
+          pkg_dir="${work_dir}/server/plugin-runtime/release-ci/package"
+          data_dir="${work_dir}/server/plugin-runtime/data/${plugin_uuid}"
+          sudo mkdir -p "$pkg_dir" "$data_dir"
+          sudo ln -sfn /etc "${work_dir}/server/plugin-runtime/data/${symlink_uuid}"
+          sudo chown -h 1000:1000 "${work_dir}/server/plugin-runtime/data/${symlink_uuid}"
+
+          compose exec -T server node --input-type=module -e '
+            import assert from "node:assert/strict";
+            const createUrl = "http://plugin-proxy:2375/containers/create?name=work-system-plugin-11111111-2222-3333-4444-555555555555";
+            const baseHost = {
+              AutoRemove: true,
+              ReadonlyRootfs: true,
+              CapDrop: ["ALL"],
+              SecurityOpt: ["no-new-privileges"],
+              PidsLimit: 64,
+              Memory: 268435456,
+              NetworkMode: "work-system-plugin-isolated",
+            };
+            const volMount = (Target, Subpath, ReadOnly) => ({
+              Type: "volume",
+              Source: "work-system-plugin-runtime",
+              Target,
+              ReadOnly,
+              VolumeOptions: { Subpath },
+            });
+            const postCreate = (HostConfig) =>
+              fetch(createUrl, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  Image: process.env.WORK_SYSTEM_PLUGIN_IMAGE,
+                  User: "1000:1000",
+                  HostConfig,
+                }),
+              });
+
+            assert.equal((await fetch("http://plugin-proxy:2375/containers/json")).status, 403);
+            assert.equal((await postCreate({
+              ...baseHost,
+              Privileged: true,
+              Mounts: [
+                volMount("/package", "release-ci/package", true),
+                volMount("/data", "data/11111111-2222-3333-4444-555555555555", false),
+              ],
+            })).status, 403);
+            assert.equal((await postCreate({
+              ...baseHost,
+              Binds: [
+                "/data/plugin-runtime/release-ci/package:/package:ro",
+                "/data/plugin-runtime/data/11111111-2222-3333-4444-555555555555:/data:rw",
+              ],
+            })).status, 403);
+            assert.equal((await postCreate({
+              ...baseHost,
+              Mounts: [
+                { Type: "bind", Source: "/etc", Target: "/package", ReadOnly: true },
+                volMount("/data", "data/11111111-2222-3333-4444-555555555555", false),
+              ],
+            })).status, 403);
+            assert.equal((await postCreate({
+              ...baseHost,
+              Mounts: [
+                volMount("/package", "../auth.secret", true),
+                volMount("/data", "data/11111111-2222-3333-4444-555555555555", false),
+              ],
+            })).status, 403);
+            assert.equal((await postCreate({
+              ...baseHost,
+              Mounts: [
+                volMount("/package", "/release-ci/package", true),
+                volMount("/data", "data/11111111-2222-3333-4444-555555555555", false),
+              ],
+            })).status, 403);
+            assert.equal((await postCreate({
+              ...baseHost,
+              Mounts: [
+                volMount("/package", "release-ci/package", true),
+                volMount("/data", "data/66666666-7777-8888-9999-000000000000", false),
+              ],
+            })).status, 403);
+            console.log("[compose] plugin-proxy Subpath and host-bind rejection verified from server container");
+          '
+
+          # 5. Launch a real isolated plugin container via /usr/local/bin/work-system-plugin-oci
+          #    from inside the server container using Docker Engine 26+ volume Subpath mounts and verify:
+          #    - stdio hijack works, /data is writable, /package is read-only
+          #    - 169.254.169.254 (metadata), host gateway (172.30.240.1), host primary IP, and
+          #      internal Compose services (postgres, plugin-proxy) are ALL unreachable
+          #    - external internet connectivity remains open (P-150)
+          sudo tee "${pkg_dir}/probe.mjs" >/dev/null <<'PROBE_EOF'
+          import assert from "node:assert/strict";
+          import { writeFileSync } from "node:fs";
+          import net from "node:net";
+
+          function tcpConnect(host, port, timeoutMs = 2000) {
+            return new Promise((resolve) => {
+              const sock = net.connect({ host, port });
+              let done = false;
+              const finish = (ok, reason) => {
+                if (done) return;
+                done = true;
+                sock.destroy();
+                resolve({ ok, reason });
+              };
+              sock.setTimeout(timeoutMs, () => finish(false, "timeout"));
+              sock.once("connect", () => finish(true, "connected"));
+              sock.once("error", (err) => finish(false, err.code || err.message));
+            });
+          }
+
+          // Verify filesystem isolation (/data writable, /package read-only).
+          writeFileSync("/data/ok.txt", "persisted");
+          assert.throws(() => writeFileSync("/package/fail.txt", "nope"));
+
+          const hostIp = process.env.HOST_PRIMARY_IP;
+          const hostPort = Number(process.env.HOST_PROBE_PORT);
+          const proxyIp = process.env.PROXY_INTERNAL_IP;
+
+          const checks = [
+            ["metadata-169.254.169.254", await tcpConnect("169.254.169.254", 80)],
+            ["host-bridge-gateway", await tcpConnect("172.30.240.1", hostPort)],
+            ["host-primary-ip", await tcpConnect(hostIp, hostPort)],
+            ["internal-plugin-proxy", await tcpConnect(proxyIp, 2375)],
+          ];
+          for (const [label, res] of checks) {
+            assert.equal(res.ok, false, `Expected ${label} to be blocked, got: ${JSON.stringify(res)}`);
+          }
+
+          // Verify general internet egress still works (P-150).
+          const internet = await tcpConnect("1.1.1.1", 443, 5000);
+          assert.equal(internet.ok, true, `Expected internet egress to work, got: ${JSON.stringify(internet)}`);
+
+          // Echo stdin to prove interactive MCP stdio hijack works end-to-end.
+          const chunks = [];
+          for await (const chunk of process.stdin) chunks.push(chunk);
+          process.stdout.write(JSON.stringify({
+            ok: true,
+            echo: Buffer.concat(chunks).toString("utf8").trim(),
+            blocked: checks.map(([label, res]) => ({ label, reason: res.reason })),
+          }) + "\n");
+          PROBE_EOF
+          sudo chown -R 1000:1000 "${work_dir}/server/plugin-runtime"
+
+          proxy_internal_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q plugin-proxy)")"
+          plugin_out="$(
+            printf 'hello-plugin-stdio\n' | compose exec -T \
+              -e "HOST_PRIMARY_IP=${host_primary_ip}" \
+              -e "HOST_PROBE_PORT=${host_probe_port}" \
+              -e "PROXY_INTERNAL_IP=${proxy_internal_ip}" \
+              server /usr/local/bin/work-system-plugin-oci \
+              run --rm -i \
+              --name "work-system-plugin-${plugin_uuid}" \
+              --pull=never \
+              --read-only \
+              --cap-drop=ALL \
+              --security-opt=no-new-privileges \
+              --pids-limit=64 \
+              --memory=256m \
+              --network=work-system-plugin-isolated \
+              --user 1000:1000 \
+              --volume /data/plugin-runtime/release-ci/package:/package:ro \
+              --volume "/data/plugin-runtime/data/${plugin_uuid}:/data:rw" \
+              --workdir /package \
+              --env HOST_PRIMARY_IP \
+              --env HOST_PROBE_PORT \
+              --env PROXY_INTERNAL_IP \
+              --entrypoint /usr/bin/env \
+              "$plugin_image" \
+              node /package/probe.mjs
+          )"
+          echo "[compose] Plugin probe output: ${plugin_out}"
+          printf '%s' "$plugin_out" | jq -e '.ok == true and .echo == "hello-plugin-stdio"' >/dev/null
+          if [ "$(cat "${data_dir}/ok.txt")" != "persisted" ]; then
+            echo "[compose] Expected /data/ok.txt written by plugin container." >&2
+            exit 1
+          fi
+
+          # 6. Verify direct --mount type=volume,...,volume-subpath=... round-trip as well.
+          subpath_out="$(
+            compose exec -T server /usr/local/bin/work-system-plugin-oci \
+              run --rm -i \
+              --name "work-system-plugin-${plugin_uuid}" \
+              --pull=never \
+              --read-only \
+              --cap-drop=ALL \
+              --security-opt=no-new-privileges \
+              --pids-limit=64 \
+              --memory=256m \
+              --network=work-system-plugin-isolated \
+              --user 1000:1000 \
+              --mount "type=volume,src=work-system-plugin-runtime,dst=/package,volume-subpath=release-ci/package,readonly" \
+              --mount "type=volume,src=work-system-plugin-runtime,dst=/data,volume-subpath=data/${plugin_uuid}" \
+              --workdir /package \
+              --entrypoint /usr/bin/env \
+              "$plugin_image" \
+              node --input-type=module -e 'import { readFileSync, writeFileSync } from "node:fs"; writeFileSync("/data/subpath.txt", readFileSync("/data/ok.txt", "utf8") + ":subpath"); console.log("SUBPATH_ROUNDTRIP_OK");'
+          )"
+          if [ "$subpath_out" != "SUBPATH_ROUNDTRIP_OK" ] || [ "$(cat "${data_dir}/subpath.txt")" != "persisted:subpath" ]; then
+            echo "[compose] Expected volume Subpath round-trip to persist /data/subpath.txt, got: ${subpath_out}" >&2
+            exit 1
+          fi
+          echo "[compose] Server-run plugin container volume Subpath & isolation verified end-to-end"
+
+          # 7. Verify real Work System server HTTP path (plugin.add -> inspectRuntime,
+          #    plugin.open + plugin.callTool -> withRuntime) under default WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=0:
+          #    no local-network warning in startup logs, and plugin container cannot reach host/link-local/internal.
+          blocked_server_logs="$(compose logs server 2>&1)"
+          if printf '%s\n' "$blocked_server_logs" | grep -Fq "WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1"; then
+            echo "[compose] Unexpected WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1 warning in default blocked mode." >&2
+            printf '%s\n' "$blocked_server_logs" >&2
+            exit 1
+          fi
+
+          owner_cookie="$(tr -d '\r' < "$owner_headers" | sed -nE 's/^[Ss]et-[Cc]ookie:[[:space:]]*([^;]*session_token=[^;[:space:]]+).*/\1/p' | tail -n 1)"
+          if [ -z "$owner_cookie" ]; then
+            echo "[compose] Failed to extract owner session_token cookie." >&2
+            cat "$owner_headers" >&2
+            exit 1
+          fi
+
+          modelstub_cid="$(docker run -d \
+            --network work-system-internal \
+            --network-alias modelstub \
+            "$plugin_image" \
+            node --input-type=module -e '
+              import { createServer } from "node:http";
+              createServer((_req, res) => {
+                res.setHeader("content-type", "application/json");
+                res.end(JSON.stringify({ data: [{ id: "ci-model" }] }));
+              }).listen(18080, "0.0.0.0");
+            ')"
+          sleep 1
+
+          make_probe_plugin_zip() {
+            local pname="$1"
+            local tmpdir
+            tmpdir="$(mktemp -d)"
+            cat > "${tmpdir}/plugin.json" <<PLUGIN_JSON
+          {
+            "name": "${pname}",
+            "version": "1.0.0",
+            "description": "Linux local network probe plugin",
+            "mcpServers": {
+              "probe": {
+                "command": "node",
+                "args": ["server.mjs"]
+              }
+            }
+          }
+          PLUGIN_JSON
+            cat > "${tmpdir}/server.mjs" <<'PLUGIN_SERVER'
+          import net from "node:net";
+          import { createInterface } from "node:readline";
+
+          function tcpConnect(host, port, timeoutMs = 2500) {
+            return new Promise((resolve) => {
+              const sock = net.connect({ host, port });
+              let settled = false;
+              const finish = (ok, reason) => {
+                if (settled) return;
+                settled = true;
+                sock.destroy();
+                resolve({ ok, reason });
+              };
+              sock.setTimeout(timeoutMs, () => finish(false, "timeout"));
+              sock.once("connect", () => finish(true, "connected"));
+              sock.once("error", (err) => finish(false, err.code || err.message));
+            });
+          }
+
+          for await (const line of createInterface({ input: process.stdin })) {
+            const { id, method, params } = JSON.parse(line);
+            if (id === undefined) continue;
+            let result = {};
+            if (method === "initialize") {
+              result = {
+                protocolVersion: "2025-11-25",
+                serverInfo: { name: "local-net-probe", version: "1.0.0" },
+              };
+            } else if (method === "tools/list") {
+              result = {
+                tools: [
+                  {
+                    name: "home",
+                    inputSchema: { type: "object" },
+                    _meta: {
+                      ui: { resourceUri: "ui://app/home.html", visibility: ["app"] },
+                      "openai/ui": { entrypoints: [{ type: "global" }] },
+                    },
+                  },
+                  {
+                    name: "probe",
+                    inputSchema: {
+                      type: "object",
+                      properties: {
+                        host: { type: "string" },
+                        port: { type: "number" },
+                      },
+                      required: ["host", "port"],
+                    },
+                    _meta: { ui: { visibility: ["app"] } },
+                  },
+                ],
+              };
+            } else if (method === "resources/read") {
+              result = {
+                contents: [
+                  {
+                    uri: "ui://app/home.html",
+                    mimeType: "text/html;profile=mcp-app",
+                    text: "<!doctype html><p>ok</p>",
+                  },
+                ],
+              };
+            } else if (method === "tools/call" && params?.name === "probe") {
+              const targetHost = String(params.arguments?.host ?? "");
+              const targetPort = Number(params.arguments?.port ?? 0);
+              const res = await tcpConnect(targetHost, targetPort);
+              result = { content: [], structuredContent: res };
+            }
+            console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+          }
+          PLUGIN_SERVER
+            python3 -c '
+          import os, sys, zipfile
+          root = sys.argv[1]
+          with zipfile.ZipFile(os.path.join(root, "plugin.zip"), "w", zipfile.ZIP_DEFLATED) as zf:
+              for name in ("plugin.json", "server.mjs"):
+                  zf.write(os.path.join(root, name), arcname=name)
+          ' "$tmpdir"
+            base64 -w 0 "${tmpdir}/plugin.zip"
+            rm -rf "$tmpdir"
+          }
+
+          probe_zip_b64="$(make_probe_plugin_zip "local-net-probe")"
+          probe2_zip_b64="$(make_probe_plugin_zip "local-net-probe-unblocked")"
+          plugin_id_file="${work_dir}/probe.plugin.id"
+
+          BASE_URL="$base" \
+          OWNER_COOKIE="$owner_cookie" \
+          HOST_PRIMARY_IP="$host_primary_ip" \
+          HOST_PROBE_PORT="$host_probe_port" \
+          PROXY_INTERNAL_IP="$proxy_internal_ip" \
+          PLUGIN_ZIP_B64="$probe_zip_b64" \
+          PLUGIN_ID_FILE="$plugin_id_file" \
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import { randomUUID } from "node:crypto";
+              import { writeFileSync } from "node:fs";
+
+              const base = process.env.BASE_URL;
+              const post = async (name, body) => {
+                const res = await fetch(`${base}/api/commands/${name}`, {
+                  method: "POST",
+                  headers: {
+                    "content-type": "application/json",
+                    "x-work-system-origin-guard": "ci-stack-guard",
+                    origin: "https://d123456.cloudfront.net",
+                    cookie: process.env.OWNER_COOKIE,
+                  },
+                  body: JSON.stringify(body),
+                });
+                return { status: res.status, value: await res.json() };
+              };
+
+              const model = await post("aiModel.create", {
+                provider: "compatible",
+                method: "local_llm",
+                scope: "workspace",
+                baseUrl: "http://modelstub:18080/v1",
+                models: [{ modelId: "ci-model", alias: "CI Model" }],
+              });
+              assert.equal(model.status, 200, JSON.stringify(model.value));
+
+              const zipBytes = Buffer.from(process.env.PLUGIN_ZIP_B64, "base64");
+              const uploadId = randomUUID();
+              const up = await post("attachment.upload", {
+                id: uploadId,
+                offset: 0,
+                size: zipBytes.length,
+                name: "local-net-probe.zip",
+                data: zipBytes.toString("base64"),
+              });
+              assert.equal(up.status, 200, JSON.stringify(up.value));
+
+              const added = await post("plugin.add", {
+                source: "package",
+                uploadId,
+                runOn: "server",
+                env: {},
+              });
+              assert.equal(added.status, 200, JSON.stringify(added.value));
+              assert.equal(added.value.runOn, "server");
+              writeFileSync(process.env.PLUGIN_ID_FILE, added.value.id);
+
+              const opened = await post("plugin.open", {
+                pluginId: added.value.id,
+                entrypoint: "global",
+              });
+              assert.equal(opened.status, 200, JSON.stringify(opened.value));
+
+              const probe = async (host, port) => {
+                const res = await post("plugin.callTool", {
+                  viewId: opened.value.viewId,
+                  name: "probe",
+                  arguments: { host, port },
+                });
+                assert.equal(res.status, 200, JSON.stringify(res.value));
+                return res.value.structuredContent;
+              };
+
+              const hostPort = Number(process.env.HOST_PROBE_PORT);
+              for (const [label, host, port] of [
+                ["host-primary-ip", process.env.HOST_PRIMARY_IP, hostPort],
+                ["host-bridge-gateway", "172.30.240.1", hostPort],
+                ["metadata-169.254.169.254", "169.254.169.254", 80],
+                ["internal-plugin-proxy", process.env.PROXY_INTERNAL_IP, 2375],
+              ]) {
+                const res = await probe(host, port);
+                assert.equal(res.ok, false, `Expected ${label} blocked in default server-run plugin, got ${JSON.stringify(res)}`);
+              }
+
+              const internet = await probe("1.1.1.1", 443);
+              assert.equal(internet.ok, true, `Expected internet egress allowed, got ${JSON.stringify(internet)}`);
+              console.log("[compose] Real server HTTP plugin.add/plugin.open/plugin.callTool blocked-network check passed");
+            '
+
+          docker rm -f "$modelstub_cid" >/dev/null 2>&1 || true
+          modelstub_cid=""
+
+          # 8. Switch Compose stack to official WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1 opt-in override:
+          #    verify server/proxy/firewall startup warning logs and confirm real server-run plugin
+          #    reaches the runner's open host port.
+          compose down
+          docker compose -p "$project" \
+            -f "${compose_dir}/docker-compose.yml" \
+            -f "${compose_dir}/docker-compose.unblocked-plugins.yml" \
+            --env-file "${work_dir}/.env" \
+            up -d
+          wait_healthz
+
+          unblocked_server_logs="$(compose logs server 2>&1)"
+          if ! printf '%s\n' "$unblocked_server_logs" | grep -Fq "Server-run plugins can reach host and link-local addresses because WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1."; then
+            echo "[compose] Missing server startup warning for WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1." >&2
+            printf '%s\n' "$unblocked_server_logs" >&2
+            exit 1
+          fi
+          unblocked_proxy_logs="$(compose logs plugin-proxy 2>&1)"
+          if ! printf '%s\n' "$unblocked_proxy_logs" | grep -Fq "WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1"; then
+            echo "[compose] Missing plugin-proxy startup warning for WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1." >&2
+            printf '%s\n' "$unblocked_proxy_logs" >&2
+            exit 1
+          fi
+          unblocked_firewall_logs="$(compose logs plugin-firewall 2>&1)"
+          if ! printf '%s\n' "$unblocked_firewall_logs" | grep -Fq "WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1"; then
+            echo "[compose] Missing plugin-firewall startup warning for WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1." >&2
+            printf '%s\n' "$unblocked_firewall_logs" >&2
+            exit 1
+          fi
+          echo "[compose] WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1 startup warnings verified (server, plugin-proxy, plugin-firewall)"
+
+          BASE_URL="$base" \
+          OWNER_COOKIE="$owner_cookie" \
+          HOST_PRIMARY_IP="$host_primary_ip" \
+          HOST_PROBE_PORT="$host_probe_port" \
+          PLUGIN_ID="$(cat "$plugin_id_file")" \
+          PLUGIN2_ZIP_B64="$probe2_zip_b64" \
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import { randomUUID } from "node:crypto";
+
+              const base = process.env.BASE_URL;
+              const post = async (name, body) => {
+                const res = await fetch(`${base}/api/commands/${name}`, {
+                  method: "POST",
+                  headers: {
+                    "content-type": "application/json",
+                    "x-work-system-origin-guard": "ci-stack-guard",
+                    origin: "https://d123456.cloudfront.net",
+                    cookie: process.env.OWNER_COOKIE,
+                  },
+                  body: JSON.stringify(body),
+                });
+                return { status: res.status, value: await res.json() };
+              };
+
+              const info = await post("server.getInfo", {});
+              assert.equal(info.status, 200, JSON.stringify(info.value));
+              assert.deepEqual(info.value.serverPlugins, { available: true, reason: null });
+
+              const list = await post("plugin.list", {});
+              assert.equal(list.status, 200, JSON.stringify(list.value));
+              assert.deepEqual(list.value.serverPlugins, { available: true, reason: null });
+
+              const opened = await post("plugin.open", {
+                pluginId: process.env.PLUGIN_ID,
+                entrypoint: "global",
+              });
+              assert.equal(opened.status, 200, JSON.stringify(opened.value));
+
+              const hostRes = await post("plugin.callTool", {
+                viewId: opened.value.viewId,
+                name: "probe",
+                arguments: {
+                  host: process.env.HOST_PRIMARY_IP,
+                  port: Number(process.env.HOST_PROBE_PORT),
+                },
+              });
+              assert.equal(hostRes.status, 200, JSON.stringify(hostRes.value));
+              assert.equal(
+                hostRes.value.structuredContent?.ok,
+                true,
+                `Expected host port reachable with WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1, got ${JSON.stringify(hostRes.value)}`,
+              );
+
+              // Also verify fresh plugin.add (inspectRuntime) works in unblocked mode.
+              const zipBytes = Buffer.from(process.env.PLUGIN2_ZIP_B64, "base64");
+              const uploadId = randomUUID();
+              const up = await post("attachment.upload", {
+                id: uploadId,
+                offset: 0,
+                size: zipBytes.length,
+                name: "local-net-probe-unblocked.zip",
+                data: zipBytes.toString("base64"),
+              });
+              assert.equal(up.status, 200, JSON.stringify(up.value));
+              const added2 = await post("plugin.add", {
+                source: "package",
+                uploadId,
+                runOn: "server",
+                env: {},
+              });
+              assert.equal(added2.status, 200, JSON.stringify(added2.value));
+              assert.equal(added2.value.runOn, "server");
+              console.log("[compose] Real server HTTP WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1 host reachability & inspectRuntime verified");
+            '
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute release identity
+        id: release
+        run: |
+          set -euo pipefail
+          count="$(git rev-list --first-parent --count HEAD)"
+          commit="$(git rev-parse HEAD)"
+          echo "version=0.1.${count}" >> "$GITHUB_OUTPUT"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+          echo "build=${commit:0:12}" >> "$GITHUB_OUTPUT"
+
+      - name: Build server Docker image
+        run: |
+          set -euo pipefail
+          docker build \
+            --build-arg "WORK_SYSTEM_RELEASE_VERSION=${{ steps.release.outputs.version }}" \
+            --build-arg "WORK_SYSTEM_RELEASE_COMMIT=${{ steps.release.outputs.commit }}" \
+            -t work-system-server:ci \
+            .
+
+      - name: Verify bundled Codex CLI
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint codex work-system-server:ci --version
+
+      - name: Verify server container startup (embedded PostgreSQL and external PostgreSQL)
+        env:
+          EXPECTED_VERSION: ${{ steps.release.outputs.version }}
+          EXPECTED_BUILD: ${{ steps.release.outputs.build }}
+        run: |
+          set -euo pipefail
+
+          probe_server() {
+            local label="$1"
+            local cid="$2"
+            local port
+            port="$(docker port "$cid" 3000/tcp | head -n 1 | awk -F: '{print $NF}')"
+            if [ -z "$port" ]; then
+              echo "[$label] Failed to resolve published port." >&2
+              docker logs "$cid" >&2 || true
+              return 1
+            fi
+
+            local base="http://127.0.0.1:${port}"
+            local ready=0
+            local body_file
+            body_file="$(mktemp)"
+
+            for _ in $(seq 1 120); do
+              if [ "$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null || echo false)" != "true" ]; then
+                echo "[$label] Server container exited before readiness." >&2
+                docker logs "$cid" >&2 || true
+                rm -f "$body_file"
+                return 1
+              fi
+              local status
+              status="$(curl -sS -o "$body_file" -w '%{http_code}' --max-time 2 "${base}/healthz" || echo 000)"
+              if [ "$status" = "200" ]; then
+                ready=1
+                break
+              fi
+              sleep 0.5
+            done
+
+            if [ "$ready" != "1" ]; then
+              echo "[$label] Timed out waiting for /healthz 200." >&2
+              docker logs "$cid" >&2 || true
+              rm -f "$body_file"
+              return 1
+            fi
+
+            if ! jq -e '.ok == true' "$body_file" >/dev/null; then
+              echo "[$label] Unexpected /healthz response: $(cat "$body_file")" >&2
+              rm -f "$body_file"
+              return 1
+            fi
+            echo "[$label] GET /healthz -> 200 $(cat "$body_file")"
+
+            local notice_status
+            notice_status="$(curl -sS -o "$body_file" -w '%{http_code}' --max-time 5 "${base}/")"
+            if [ "$notice_status" != "200" ]; then
+              echo "[$label] Expected GET / 200, got ${notice_status}." >&2
+              docker logs "$cid" >&2 || true
+              rm -f "$body_file"
+              return 1
+            fi
+            if ! grep -Fq "Work System is a desktop app." "$body_file" || ! grep -Fq "worksystem://open?url=" "$body_file"; then
+              echo "[$label] GET / did not return the expected app notice page." >&2
+              cat "$body_file" >&2
+              rm -f "$body_file"
+              return 1
+            fi
+            echo "[$label] GET / -> 200 (app notice page verified)"
+
+            local info_status
+            info_status="$(curl -sS -o "$body_file" -w '%{http_code}' --max-time 5 \
+              -X POST \
+              -H 'content-type: application/json' \
+              -d '{}' \
+              "${base}/api/commands/server.getInfo")"
+            if [ "$info_status" != "200" ]; then
+              echo "[$label] Expected POST /api/commands/server.getInfo 200, got ${info_status}." >&2
+              cat "$body_file" >&2
+              docker logs "$cid" >&2 || true
+              rm -f "$body_file"
+              return 1
+            fi
+            if ! jq -e --arg v "$EXPECTED_VERSION" --arg b "$EXPECTED_BUILD" '.version == $v and .build == $b and .serverPlugins.available == false and (.serverPlugins.reason | type == "string" and length > 0)' "$body_file" >/dev/null; then
+              echo "[$label] Unexpected server.getInfo payload: $(cat "$body_file")" >&2
+              rm -f "$body_file"
+              return 1
+            fi
+            echo "[$label] POST /api/commands/server.getInfo -> 200 (version=${EXPECTED_VERSION}, build=${EXPECTED_BUILD}, serverPlugins.available=false)"
+            rm -f "$body_file"
+          }
+
+          embedded_cid=""
+          embedded_vol=""
+          ext_net=""
+          pg_cid=""
+          ext_cid=""
+          ext_vol=""
+
+          cleanup() {
+            for cid in "$embedded_cid" "$ext_cid" "$pg_cid"; do
+              [ -n "$cid" ] && docker rm -f "$cid" >/dev/null 2>&1 || true
+            done
+            for vol in "$embedded_vol" "$ext_vol"; do
+              [ -n "$vol" ] && docker volume rm -f "$vol" >/dev/null 2>&1 || true
+            done
+            [ -n "$ext_net" ] && docker network rm "$ext_net" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          # 1. Embedded PostgreSQL startup (no DATABASE_URL)
+          embedded_vol="ws-docker-embedded-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker volume create "$embedded_vol" >/dev/null
+          embedded_cid="$(docker run -d \
+            -p 127.0.0.1::3000 \
+            -v "${embedded_vol}:/data" \
+            work-system-server:ci)"
+          probe_server "embedded-postgres" "$embedded_cid"
+          docker stop -t 20 "$embedded_cid" >/dev/null
+          docker rm -f "$embedded_cid" >/dev/null
+          embedded_cid=""
+
+          # 2. External PostgreSQL 18 startup (DATABASE_URL)
+          ext_net="ws-docker-net-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          ext_vol="ws-docker-external-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker network create "$ext_net" >/dev/null
+          docker volume create "$ext_vol" >/dev/null
+          pg_cid="$(docker run -d \
+            --network "$ext_net" \
+            --network-alias pg \
+            -e POSTGRES_USER=work_system \
+            -e POSTGRES_PASSWORD=ci-password \
+            -e POSTGRES_DB=work_system \
+            postgres:18)"
+          pg_ready=0
+          for _ in $(seq 1 60); do
+            if docker exec "$pg_cid" pg_isready -U work_system -d work_system >/dev/null 2>&1; then
+              pg_ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$pg_ready" != "1" ]; then
+            echo "[external-postgres] Timed out waiting for postgres:18." >&2
+            docker logs "$pg_cid" >&2 || true
+            exit 1
+          fi
+          ext_cid="$(docker run -d \
+            --network "$ext_net" \
+            -p 127.0.0.1::3000 \
+            -v "${ext_vol}:/data" \
+            -e DATABASE_URL=postgres://work_system:ci-password@pg:5432/work_system \
+            work-system-server:ci)"
+          probe_server "external-postgres" "$ext_cid"
+          docker stop -t 20 "$ext_cid" >/dev/null
+
+      - name: Verify standalone mode (trusted proxy headers and server-run plugin rejection)
+        run: |
+          set -euo pipefail
+
+          trusted_net="ws-docker-trusted-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          untrusted_net="ws-docker-untrusted-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          standalone_vol="ws-docker-standalone-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          server_cid=""
+          plugin_tmp=""
+
+          cleanup() {
+            [ -n "$server_cid" ] && docker rm -f "$server_cid" >/dev/null 2>&1 || true
+            [ -n "$plugin_tmp" ] && rm -rf "$plugin_tmp" || true
+            docker volume rm -f "$standalone_vol" >/dev/null 2>&1 || true
+            docker network rm "$trusted_net" >/dev/null 2>&1 || true
+            docker network rm "$untrusted_net" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker network create "$trusted_net" >/dev/null
+          docker network create "$untrusted_net" >/dev/null
+          trusted_cidr="$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$trusted_net")"
+          echo "[standalone] Trusted proxy CIDR: ${trusted_cidr}"
+
+          docker volume create "$standalone_vol" >/dev/null
+          server_cid="$(docker run -d \
+            --network "$trusted_net" \
+            --network-alias server \
+            -p 127.0.0.1::3000 \
+            -v "${standalone_vol}:/data" \
+            -e WORK_SYSTEM_PUBLIC_URL=https://workspace.example.test \
+            -e "WORK_SYSTEM_TRUSTED_PROXIES=${trusted_cidr}" \
+            work-system-server:ci)"
+          docker network connect --alias server "$untrusted_net" "$server_cid"
+
+          host_port="$(docker port "$server_cid" 3000/tcp | head -n 1 | awk -F: '{print $NF}')"
+          ready=0
+          for _ in $(seq 1 120); do
+            if [ "$(docker inspect -f '{{.State.Running}}' "$server_cid" 2>/dev/null || echo false)" != "true" ]; then
+              echo "[standalone] Server container exited before readiness." >&2
+              docker logs "$server_cid" >&2 || true
+              exit 1
+            fi
+            if curl -fsS --max-time 2 "http://127.0.0.1:${host_port}/healthz" | jq -e '.ok == true' >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" != "1" ]; then
+            echo "[standalone] Timed out waiting for /healthz 200." >&2
+            docker logs "$server_cid" >&2 || true
+            exit 1
+          fi
+          echo "[standalone] GET /healthz -> 200"
+
+          logs="$(docker logs "$server_cid" 2>&1)"
+          if ! printf '%s\n' "$logs" | grep -Fq "Server-run plugins disabled:"; then
+            echo "[standalone] Missing startup warning for disabled server-run plugins." >&2
+            printf '%s\n' "$logs" >&2
+            exit 1
+          fi
+          setup_code="$(printf '%s\n' "$logs" | sed -n 's/^WORK_SYSTEM_SETUP_CODE=//p' | tail -n 1)"
+          if [ -z "$setup_code" ]; then
+            echo "[standalone] Failed to read WORK_SYSTEM_SETUP_CODE from logs." >&2
+            exit 1
+          fi
+
+          # Build a minimal plugin ZIP with an MCP server to verify server-run rejection vs device acceptance.
+          plugin_tmp="$(mktemp -d)"
+          cat > "${plugin_tmp}/plugin.json" <<'EOF'
+          {
+            "name": "standalone-probe",
+            "version": "1.0.0",
+            "description": "Standalone runtime verification plugin",
+            "mcpServers": {
+              "probe": {
+                "command": "node",
+                "args": ["server.mjs"]
+              }
+            }
+          }
+          EOF
+          cat > "${plugin_tmp}/server.mjs" <<'EOF'
+          console.error("unused");
+          EOF
+          python3 -c '
+          import os, sys, zipfile
+          root = sys.argv[1]
+          with zipfile.ZipFile(os.path.join(root, "plugin.zip"), "w", zipfile.ZIP_DEFLATED) as zf:
+              for name in ("plugin.json", "server.mjs"):
+                  zf.write(os.path.join(root, name), arcname=name)
+          ' "$plugin_tmp"
+          plugin_zip_b64="$(base64 -w 0 "${plugin_tmp}/plugin.zip")"
+
+          # 1. Verify trusted proxy network: HTTPS origin, X-Forwarded-For client extraction,
+          #    forged X-Forwarded-Host rejection, built-in plugins, server-run plugin rejection (503 plugin_unavailable),
+          #    and device-run plugin acceptance.
+          docker run --rm \
+            --network "$trusted_net" \
+            --network-alias modelstub \
+            -e "SETUP_CODE=${setup_code}" \
+            -e "PLUGIN_ZIP_B64=${plugin_zip_b64}" \
+            node:22-bookworm-slim \
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import { randomUUID } from "node:crypto";
+              import { once } from "node:events";
+              import { createServer } from "node:http";
+
+              const base = "http://server:3000";
+              const publicOrigin = "https://workspace.example.test";
+              const publicHost = "workspace.example.test";
+
+              const modelStub = createServer((_req, res) => {
+                res.setHeader("content-type", "application/json");
+                res.end(JSON.stringify({ data: [{ id: "ci-model" }] }));
+              }).listen(18080, "0.0.0.0");
+              await once(modelStub, "listening");
+
+              try {
+                // App notice uses configured HTTPS public origin via trusted non-loopback proxy.
+                const noticeRes = await fetch(`${base}/`, {
+                  headers: { "x-forwarded-host": publicHost },
+                });
+                assert.equal(noticeRes.status, 200);
+                const noticeHtml = await noticeRes.text();
+                assert.ok(
+                  noticeHtml.includes("worksystem://open?url=https%3A%2F%2Fworkspace.example.test%2F"),
+                  `Expected HTTPS worksystem URL in notice page: ${noticeHtml}`,
+                );
+
+                let cookie = "";
+                const post = async (name, body, extraHeaders = {}) => {
+                  const res = await fetch(`${base}/api/commands/${name}`, {
+                    method: "POST",
+                    headers: {
+                      "content-type": "application/json",
+                      origin: publicOrigin,
+                      "x-forwarded-host": publicHost,
+                      "x-forwarded-for": "198.51.100.1, 203.0.113.10",
+                      ...(cookie ? { cookie } : {}),
+                      ...extraHeaders,
+                    },
+                    body: JSON.stringify(body),
+                  });
+                  const setCookie = res.headers
+                    .getSetCookie()
+                    .find((value) => value.includes("session_token="));
+                  if (setCookie) {
+                    assert.match(setCookie, /;\s*Secure(?:;|$)/i);
+                    assert.match(setCookie, /;\s*HttpOnly(?:;|$)/i);
+                    cookie = setCookie.split(";")[0];
+                  }
+                  return { status: res.status, value: await res.json() };
+                };
+
+                // Trusted proxy + matching Origin succeeds and reports serverPlugins unavailable.
+                const info = await post("server.getInfo", {});
+                assert.equal(info.status, 200);
+                assert.equal(info.value.setupCodeRequired, true);
+                assert.equal(info.value.serverPlugins?.available, false);
+                assert.ok(info.value.serverPlugins?.reason);
+
+                // Mismatched Origin and forged X-Forwarded-Host are rejected with 403.
+                const badOrigin = await post("server.getInfo", {}, { origin: "https://evil.example.test" });
+                assert.equal(badOrigin.status, 403);
+                const forgedHost = await post(
+                  "server.getInfo",
+                  {},
+                  { origin: "https://evil.example.test", "x-forwarded-host": "evil.example.test" },
+                );
+                assert.equal(forgedHost.status, 403);
+
+                // Initialize owner and add synthetic local model.
+                const owner = await post("setup.createOwner", {
+                  workspaceName: "CI Standalone",
+                  name: "Owner",
+                  email: "owner@example.test",
+                  password: "ci-password-1234",
+                  setupCode: process.env.SETUP_CODE,
+                });
+                assert.equal(owner.status, 200, JSON.stringify(owner.value));
+                assert.ok(cookie, "Expected Secure session cookie");
+
+                const model = await post("aiModel.create", {
+                  provider: "compatible",
+                  method: "local_llm",
+                  scope: "workspace",
+                  baseUrl: "http://modelstub:18080/v1",
+                  models: [{ modelId: "ci-model", alias: "CI Model" }],
+                });
+                assert.equal(model.status, 200, JSON.stringify(model.value));
+
+                // plugin.list reports serverPlugins unavailable and includes built-in plugins.
+                const list = await post("plugin.list", {});
+                assert.equal(list.status, 200, JSON.stringify(list.value));
+                assert.equal(list.value.serverPlugins?.available, false);
+                const builtIns = list.value.plugins.filter((p) => p.builtIn).map((p) => p.name).sort();
+                assert.deepEqual(builtIns, ["markdown", "media", "pdf"]);
+
+                // Upload plugin ZIP and verify server-run install is rejected with 503 plugin_unavailable.
+                const zipBytes = Buffer.from(process.env.PLUGIN_ZIP_B64, "base64");
+                const uploadId = randomUUID();
+                const uploaded = await post("attachment.upload", {
+                  id: uploadId,
+                  offset: 0,
+                  size: zipBytes.length,
+                  name: "standalone-probe.zip",
+                  data: zipBytes.toString("base64"),
+                });
+                assert.equal(uploaded.status, 200, JSON.stringify(uploaded.value));
+
+                const rejected = await post("plugin.add", {
+                  source: "package",
+                  uploadId,
+                  runOn: "server",
+                  env: {},
+                });
+                assert.equal(rejected.status, 503, JSON.stringify(rejected.value));
+                assert.equal(rejected.value.error?.code, "plugin_unavailable");
+                assert.ok(rejected.value.error?.message?.length > 0);
+
+                // Device-run install of the same plugin succeeds.
+                const added = await post("plugin.add", {
+                  source: "package",
+                  uploadId,
+                  runOn: "device",
+                  env: {},
+                });
+                assert.equal(added.status, 200, JSON.stringify(added.value));
+                assert.equal(added.value.runOn, "device");
+
+                // Verify X-Forwarded-For uses real right-hand client IP for sign-in rate limiting.
+                for (let i = 0; i < 10; i++) {
+                  const attempt = await post(
+                    "auth.signIn",
+                    { email: `wrong${i}@example.test`, password: "bad-password" },
+                    { cookie: "", "x-forwarded-for": "198.51.100.1, 203.0.113.50" },
+                  );
+                  assert.equal(attempt.value.error?.code, "invalid_credentials");
+                }
+                const blocked = await post(
+                  "auth.signIn",
+                  { email: "wrong-more@example.test", password: "bad-password" },
+                  { cookie: "", "x-forwarded-for": "198.51.100.1, 203.0.113.50" },
+                );
+                assert.equal(blocked.status, 429);
+                assert.equal(blocked.value.error?.code, "rate_limited");
+                const otherClient = await post(
+                  "auth.signIn",
+                  { email: "other-client@example.test", password: "bad-password" },
+                  { cookie: "", "x-forwarded-for": "198.51.100.1, 203.0.113.51" },
+                );
+                assert.equal(otherClient.value.error?.code, "invalid_credentials");
+
+                console.log("[standalone] Trusted proxy & server plugin rejection checks passed.");
+              } finally {
+                modelStub.close();
+              }
+            '
+
+          # 2. Verify untrusted network peer cannot spoof X-Forwarded-Host to select HTTPS public URL.
+          docker run --rm \
+            --network "$untrusted_net" \
+            node:22-bookworm-slim \
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+
+              const base = "http://server:3000";
+              const noticeRes = await fetch(`${base}/`, {
+                headers: { "x-forwarded-host": "workspace.example.test" },
+              });
+              assert.equal(noticeRes.status, 200);
+              const html = await noticeRes.text();
+              assert.ok(
+                !html.includes("https%3A%2F%2Fworkspace.example.test"),
+                `Untrusted peer must not select HTTPS public origin: ${html}`,
+              );
+
+              const forged = await fetch(`${base}/api/commands/server.getInfo`, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  origin: "https://workspace.example.test",
+                  "x-forwarded-host": "workspace.example.test",
+                },
+                body: "{}",
+              });
+              assert.equal(forged.status, 403);
+              console.log("[standalone] Untrusted peer header rejection checks passed.");
+            '
+
+          docker stop -t 20 "$server_cid" >/dev/null
+
+  linux-plugin-local-network:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.18
+          cache: pnpm
+
+      - name: Install server dependencies
+        run: pnpm --filter @work-system/server... install --frozen-lockfile
+
+      - name: Verify direct Linux OCI WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK and startup warning log
+        run: |
+          set -euo pipefail
+          plugin_image="node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb"
+          oci_net="ws-ci-oci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          oci_bridge="br-ws-oci-ci"
+          oci_subnet="172.30.242.0/24"
+          work_dir="$(mktemp -d)"
+          pg_cid=""
+
+          cleanup() {
+            [ -n "$pg_cid" ] && docker rm -f "$pg_cid" >/dev/null 2>&1 || true
+            docker run --rm --network host --cap-add NET_ADMIN \
+              -e "WORK_SYSTEM_PLUGIN_BRIDGE=${oci_bridge}" \
+              -e "WORK_SYSTEM_PLUGIN_SUBNET=${oci_subnet}" \
+              -e "WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1" \
+              -e "WORK_SYSTEM_PLUGIN_FIREWALL_READY_FILE=/tmp/ready" \
+              -v "$PWD/ops/compose/setup-plugin-firewall.sh:/usr/local/bin/setup-plugin-firewall.sh:ro" \
+              --entrypoint /bin/sh \
+              alpine:3.21 /usr/local/bin/setup-plugin-firewall.sh >/dev/null 2>&1 || true
+            docker network rm "$oci_net" >/dev/null 2>&1 || true
+            rm -rf "$work_dir" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker pull "$plugin_image"
+
+          # Create a real blocked bridge network using the official firewall script.
+          docker network create \
+            --driver bridge \
+            --opt "com.docker.network.bridge.name=${oci_bridge}" \
+            --opt "com.docker.network.bridge.enable_icc=false" \
+            --subnet "$oci_subnet" \
+            "$oci_net" >/dev/null
+
+          docker run --rm --network host --cap-add NET_ADMIN \
+            -e "WORK_SYSTEM_PLUGIN_BRIDGE=${oci_bridge}" \
+            -e "WORK_SYSTEM_PLUGIN_SUBNET=${oci_subnet}" \
+            -e "WORK_SYSTEM_INTERNAL_SUBNET=172.30.243.0/24" \
+            -e "WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=0" \
+            -e "WORK_SYSTEM_PLUGIN_FIREWALL_READY_FILE=/tmp/ready" \
+            -v "$PWD/ops/compose/setup-plugin-firewall.sh:/usr/local/bin/setup-plugin-firewall.sh:ro" \
+            --entrypoint /bin/sh \
+            alpine:3.21 /usr/local/bin/setup-plugin-firewall.sh
+
+          host_primary_ip="$(ip -4 route get 1.1.1.1 | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}')"
+          echo "[linux-oci] Runner primary IP: ${host_primary_ip}, blocked network: ${oci_net} (${oci_bridge})"
+
+          # 1. Run @work-system/plugin-runtime and @work-system/server plugin-local-network tests
+          #    directly against /usr/bin/docker.
+          WORK_SYSTEM_PLUGIN_OCI=/usr/bin/docker \
+          WORK_SYSTEM_PLUGIN_IMAGE="$plugin_image" \
+            pnpm --filter @work-system/plugin-runtime test
+
+          WORK_SYSTEM_TEST_LINUX_OCI=1 \
+          WORK_SYSTEM_TEST_HOST_IP="$host_primary_ip" \
+          WORK_SYSTEM_PLUGIN_OCI=/usr/bin/docker \
+          WORK_SYSTEM_PLUGIN_IMAGE="$plugin_image" \
+          WORK_SYSTEM_PLUGIN_OCI_NETWORK="$oci_net" \
+            pnpm --filter @work-system/server exec node --import tsx --test test/plugin-local-network.test.mjs
+
+          # 2. Verify real server process (apps/server/src/start.ts) startup warning logs and
+          #    server.getInfo capability with direct /usr/bin/docker in all three modes.
+          pg_cid="$(docker run -d \
+            -p 127.0.0.1::5432 \
+            -e POSTGRES_USER=work_system \
+            -e POSTGRES_PASSWORD=ci-oci-password \
+            -e POSTGRES_DB=work_system \
+            postgres:18)"
+          pg_ready=0
+          for _ in $(seq 1 60); do
+            if docker exec "$pg_cid" pg_isready -U work_system -d work_system >/dev/null 2>&1; then
+              pg_ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$pg_ready" != "1" ]; then
+            echo "[linux-oci] Timed out waiting for postgres:18." >&2
+            docker logs "$pg_cid" >&2 || true
+            exit 1
+          fi
+          pg_port="$(docker port "$pg_cid" 5432/tcp | head -n 1 | awk -F: '{print $NF}')"
+          db_url="postgres://work_system:ci-oci-password@127.0.0.1:${pg_port}/work_system"
+
+          check_server_boot() {
+            local label="$1"
+            local oci_net_val="$2"
+            local allow_val="$3"
+            local expected_avail="$4"
+            local expect_allow_warn="$5"
+            local expect_disabled_warn="$6"
+            local data_dir="${work_dir}/srv-${label}"
+            local log_file="${work_dir}/srv-${label}.log"
+            mkdir -p "$data_dir"
+
+            local pid=""
+            (
+              unset WORK_SYSTEM_PLUGIN_OCI_NETWORK WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK
+              export HOST=127.0.0.1
+              export PORT=0
+              export WORK_SYSTEM_DATA_DIR="$data_dir"
+              export DATABASE_URL="$db_url"
+              export WORK_SYSTEM_PLUGIN_OCI=/usr/bin/docker
+              export WORK_SYSTEM_PLUGIN_IMAGE="$plugin_image"
+              if [ -n "$oci_net_val" ]; then
+                export WORK_SYSTEM_PLUGIN_OCI_NETWORK="$oci_net_val"
+              fi
+              if [ -n "$allow_val" ]; then
+                export WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK="$allow_val"
+              fi
+              exec pnpm --filter @work-system/server exec tsx src/start.ts
+            ) >"$log_file" 2>&1 &
+            pid="$!"
+
+            local url=""
+            for _ in $(seq 1 60); do
+              url="$(sed -n 's/^WORK_SYSTEM_URL=//p' "$log_file" | tail -n 1)"
+              if [ -n "$url" ]; then
+                break
+              fi
+              if ! kill -0 "$pid" 2>/dev/null; then
+                echo "[linux-oci:${label}] Server exited prematurely." >&2
+                cat "$log_file" >&2
+                return 1
+              fi
+              sleep 0.5
+            done
+            if [ -z "$url" ]; then
+              echo "[linux-oci:${label}] Timed out waiting for WORK_SYSTEM_URL." >&2
+              kill -TERM "$pid" 2>/dev/null || true
+              cat "$log_file" >&2
+              return 1
+            fi
+
+            local info
+            info="$(curl -fsS -X POST -H 'content-type: application/json' -d '{}' "${url}/api/commands/server.getInfo")"
+            kill -TERM "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+
+            printf '%s' "$info" | jq -e --argjson avail "$expected_avail" '.serverPlugins.available == $avail' >/dev/null || {
+              echo "[linux-oci:${label}] Unexpected server.getInfo: ${info}" >&2
+              cat "$log_file" >&2
+              return 1
+            }
+
+            local allow_msg="Server-run plugins can reach host and link-local addresses because WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=1."
+            if [ "$expect_allow_warn" = "yes" ]; then
+              grep -Fq "$allow_msg" "$log_file" || {
+                echo "[linux-oci:${label}] Expected allow-local-network warning in startup log." >&2
+                cat "$log_file" >&2
+                return 1
+              }
+            else
+              if grep -Fq "$allow_msg" "$log_file"; then
+                echo "[linux-oci:${label}] Unexpected allow-local-network warning in startup log." >&2
+                cat "$log_file" >&2
+                return 1
+              fi
+            fi
+
+            if [ "$expect_disabled_warn" = "yes" ]; then
+              grep -Fq "Server-run plugins disabled:" "$log_file" || {
+                echo "[linux-oci:${label}] Expected disabled warning in startup log." >&2
+                cat "$log_file" >&2
+                return 1
+              }
+            else
+              if grep -Fq "Server-run plugins disabled:" "$log_file"; then
+                echo "[linux-oci:${label}] Unexpected disabled warning in startup log." >&2
+                cat "$log_file" >&2
+                return 1
+              fi
+            fi
+
+            echo "[linux-oci:${label}] Verified server.getInfo (available=${expected_avail}) and startup warning logs"
+          }
+
+          check_server_boot "missing-network" "" "" "false" "no" "yes"
+          check_server_boot "blocked-network" "$oci_net" "" "true" "no" "no"
+          check_server_boot "allow-local-network" "" "1" "true" "yes" "no"
+
+  aws-fargate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Lint Fargate CloudFormation template with cfn-lint
+        run: |
+          set -euo pipefail
+          template="ops/aws/work-system-fargate.yaml"
+          size="$(wc -c < "$template")"
+          echo "[fargate] Template size: ${size} bytes (limit 51200)"
+          if [ "$size" -gt 51200 ]; then
+            echo "[fargate] Template exceeds 51,200-byte direct CloudFormation upload limit." >&2
+            exit 1
+          fi
+          python3 -m pip install --quiet cfn-lint
+          cfn-lint --info "$template"
+          cfn-lint -t "$template" -r us-east-1 ap-northeast-2 eu-west-1
+
+      - name: Compute release identity
+        id: release
+        run: |
+          set -euo pipefail
+          count="$(git rev-list --first-parent --count HEAD)"
+          commit="$(git rev-parse HEAD)"
+          echo "version=0.1.${count}" >> "$GITHUB_OUTPUT"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+          echo "build=${commit:0:12}" >> "$GITHUB_OUTPUT"
+
+      - name: Build server Docker image
+        run: |
+          set -euo pipefail
+          docker build \
+            --build-arg "WORK_SYSTEM_RELEASE_VERSION=${{ steps.release.outputs.version }}" \
+            --build-arg "WORK_SYSTEM_RELEASE_COMMIT=${{ steps.release.outputs.commit }}" \
+            -t work-system-server:ci \
+            .
+
+      - name: Verify Fargate runtime contract (credential-free DATABASE_URL + PGUSER/PGPASSWORD, CloudFront Host via ALB, WebSocket ping, container replacement)
+        run: |
+          set -euo pipefail
+          work_dir="$(mktemp -d)"
+          alb_net="ws-fargate-alb-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          db_net="ws-fargate-db-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          pg_cid=""
+          srv_cid=""
+
+          cleanup() {
+            [ -n "$srv_cid" ] && docker rm -f "$srv_cid" >/dev/null 2>&1 || true
+            [ -n "$pg_cid" ] && docker rm -f "$pg_cid" >/dev/null 2>&1 || true
+            docker network rm "$alb_net" >/dev/null 2>&1 || true
+            docker network rm "$db_net" >/dev/null 2>&1 || true
+            sudo rm -rf "$work_dir" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          # Simulate EFS Access Point (/server-data owned by 1000:1000, mode 0700).
+          mkdir -p "${work_dir}/efs-server-data"
+          sudo chown 1000:1000 "${work_dir}/efs-server-data"
+          sudo chmod 0700 "${work_dir}/efs-server-data"
+
+          docker network create "$alb_net" >/dev/null
+          docker network create "$db_net" >/dev/null
+          alb_cidr="$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$alb_net")"
+          echo "[fargate] Simulated ALB subnet CIDR: ${alb_cidr}"
+
+          # Start PostgreSQL 18 on isolated DB network (simulating RDS in private subnets).
+          pg_cid="$(docker run -d \
+            --network "$db_net" \
+            --network-alias rds \
+            -e POSTGRES_USER=work_system \
+            -e POSTGRES_PASSWORD=ci-fargate-secret-pw \
+            -e POSTGRES_DB=work_system \
+            postgres:18)"
+          pg_ready=0
+          for _ in $(seq 1 60); do
+            if docker exec "$pg_cid" pg_isready -U work_system -d work_system >/dev/null 2>&1; then
+              pg_ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$pg_ready" != "1" ]; then
+            echo "[fargate] Timed out waiting for postgres:18." >&2
+            docker logs "$pg_cid" >&2 || true
+            exit 1
+          fi
+
+          start_task() {
+            local cid
+            cid="$(docker run -d \
+              --user 1000:1000 \
+              --cap-drop=ALL \
+              --network "$alb_net" \
+              --network-alias server \
+              -v "${work_dir}/efs-server-data:/data" \
+              -e NODE_ENV=production \
+              -e HOST=0.0.0.0 \
+              -e PORT=3000 \
+              -e WORK_SYSTEM_DATA_DIR=/data \
+              -e DATABASE_URL=postgres://rds:5432/work_system \
+              -e PGUSER=work_system \
+              -e PGPASSWORD=ci-fargate-secret-pw \
+              -e WORK_SYSTEM_PUBLIC_URL=https://d123456.cloudfront.net \
+              -e "WORK_SYSTEM_TRUSTED_PROXIES=${alb_cidr}" \
+              work-system-server:ci)"
+            docker network connect "$db_net" "$cid"
+            echo "$cid"
+          }
+
+          wait_healthy() {
+            local cid="$1"
+            for _ in $(seq 1 120); do
+              if [ "$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null || echo false)" != "true" ]; then
+                echo "[fargate] Task exited before readiness." >&2
+                docker logs "$cid" >&2 || true
+                return 1
+              fi
+              if docker run --rm --network "$alb_net" node:22-bookworm-slim \
+                node -e "fetch('http://server:3000/healthz').then(r=>r.json()).then(j=>process.exit(j.ok?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+                return 0
+              fi
+              sleep 0.5
+            done
+            echo "[fargate] Timed out waiting for /healthz 200." >&2
+            docker logs "$cid" >&2 || true
+            return 1
+          }
+
+          # 1. Start first Fargate task and wait for /healthz.
+          srv_cid="$(start_task)"
+          wait_healthy "$srv_cid"
+          echo "[fargate] Task #1 healthy on /healthz"
+
+          if sudo test -e "${work_dir}/efs-server-data/postgres"; then
+            echo "[fargate] Embedded Postgres directory must not exist on EFS when DATABASE_URL is set." >&2
+            exit 1
+          fi
+          if ! sudo test -f "${work_dir}/efs-server-data/auth.secret"; then
+            echo "[fargate] Expected auth.secret in /data." >&2
+            exit 1
+          fi
+
+          setup_code="$(docker logs "$srv_cid" 2>&1 | sed -n 's/^WORK_SYSTEM_SETUP_CODE=//p' | tail -n 1 | tr -d '\r')"
+          if [ -z "$setup_code" ]; then
+            echo "[fargate] Missing WORK_SYSTEM_SETUP_CODE in container logs." >&2
+            docker logs "$srv_cid" >&2 || true
+            exit 1
+          fi
+
+          # 2. Simulate CloudFront AllViewer -> ALB forwarding viewer Host: d123456.cloudfront.net
+          #    without X-Forwarded-Host, verify HTTPS notice, first-owner setup, serverPlugins=false,
+          #    and real 25s WebSocket ping/pong keepalive.
+          cookie_file="${work_dir}/session.cookie"
+          docker run --rm \
+            --network "$alb_net" \
+            -e "SETUP_CODE=${setup_code}" \
+            node:22-bookworm-slim \
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import { createHash, randomBytes } from "node:crypto";
+              import http from "node:http";
+
+              const publicHost = "d123456.cloudfront.net";
+              const publicOrigin = `https://${publicHost}`;
+
+              function req(method, path, headers = {}, body = undefined) {
+                return new Promise((resolve, reject) => {
+                  const r = http.request(
+                    { hostname: "server", port: 3000, method, path, headers: { host: publicHost, ...headers } },
+                    (res) => {
+                      const chunks = [];
+                      res.on("data", (c) => chunks.push(c));
+                      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+                    },
+                  );
+                  r.on("error", reject);
+                  if (body !== undefined) r.write(body);
+                  r.end();
+                });
+              }
+
+              // Notice page builds HTTPS worksystem:// URL from Host via trusted ALB subnet.
+              const notice = await req("GET", "/");
+              assert.equal(notice.status, 200);
+              assert.ok(notice.body.includes("worksystem://open?url=https%3A%2F%2Fd123456.cloudfront.net%2F"), notice.body);
+
+              // server.getInfo reports owner_required, setupCodeRequired, and serverPlugins disabled.
+              const info = await req("POST", "/api/commands/server.getInfo", { "content-type": "application/json", origin: publicOrigin }, "{}");
+              assert.equal(info.status, 200, info.body);
+              const infoJson = JSON.parse(info.body);
+              assert.equal(infoJson.setup_state, "owner_required");
+              assert.equal(infoJson.setupCodeRequired, true);
+              assert.equal(infoJson.serverPlugins?.available, false);
+
+              // First-owner creation returns Secure HttpOnly session cookie.
+              const owner = await req(
+                "POST",
+                "/api/commands/setup.createOwner",
+                { "content-type": "application/json", origin: publicOrigin },
+                JSON.stringify({
+                  workspaceName: "CI Fargate Workspace",
+                  name: "Owner",
+                  email: "owner@example.test",
+                  password: "ci-password-1234",
+                  setupCode: process.env.SETUP_CODE,
+                  client: "desktop",
+                }),
+              );
+              assert.equal(owner.status, 200, owner.body);
+              const setCookies = owner.headers["set-cookie"] ?? [];
+              const sessionSet = setCookies.find((c) => c.includes("session_token="));
+              assert.ok(sessionSet, `Missing session_token cookie: ${JSON.stringify(setCookies)}`);
+              assert.match(sessionSet, /;\s*Secure(?:;|$)/i);
+              assert.match(sessionSet, /;\s*HttpOnly(?:;|$)/i);
+              const cookie = sessionSet.split(";")[0];
+
+              // Real RFC 6455 WebSocket upgrade via trusted ALB subnet + Host: d123456.cloudfront.net
+              // waiting for events.ready and the 25s server-side ping frame.
+              await new Promise((resolve, reject) => {
+                const key = randomBytes(16).toString("base64");
+                const expectedAccept = createHash("sha1")
+                  .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+                  .digest("base64");
+                const upgradeReq = http.request({
+                  hostname: "server",
+                  port: 3000,
+                  path: "/ws?after=0&from=latest",
+                  headers: {
+                    host: publicHost,
+                    origin: publicOrigin,
+                    cookie,
+                    upgrade: "websocket",
+                    connection: "Upgrade",
+                    "sec-websocket-key": key,
+                    "sec-websocket-version": "13",
+                  },
+                });
+                const timeout = setTimeout(() => reject(new Error("Timed out waiting for WebSocket ping frame")), 32000);
+                upgradeReq.on("upgrade", (res, socket, head) => {
+                  try {
+                    assert.equal(res.statusCode, 101);
+                    assert.equal(res.headers["sec-websocket-accept"], expectedAccept);
+                  } catch (err) {
+                    clearTimeout(timeout);
+                    socket.destroy();
+                    reject(err);
+                    return;
+                  }
+                  let buf = Buffer.from(head);
+                  let sawReady = false;
+                  let sawPing = false;
+                  const parse = () => {
+                    while (buf.length >= 2) {
+                      const opcode = buf[0] & 0x0f;
+                      let len = buf[1] & 0x7f;
+                      let offset = 2;
+                      if (len === 126) {
+                        if (buf.length < 4) return;
+                        len = buf.readUInt16BE(2);
+                        offset = 4;
+                      } else if (len === 127) {
+                        if (buf.length < 10) return;
+                        len = Number(buf.readBigUInt64BE(2));
+                        offset = 10;
+                      }
+                      if (buf.length < offset + len) return;
+                      const payload = buf.subarray(offset, offset + len);
+                      buf = buf.subarray(offset + len);
+                      if (opcode === 0x01) {
+                        const msg = JSON.parse(payload.toString("utf8"));
+                        if (msg.type === "events.ready") sawReady = true;
+                      } else if (opcode === 0x09) {
+                        sawPing = true;
+                        // Reply with masked pong frame (opcode 0x0a).
+                        const mask = randomBytes(4);
+                        const masked = Buffer.alloc(payload.length);
+                        for (let i = 0; i < payload.length; i++) masked[i] = payload[i] ^ mask[i % 4];
+                        socket.write(Buffer.concat([Buffer.from([0x8a, 0x80 | payload.length]), mask, masked]));
+                        if (sawReady && sawPing) {
+                          clearTimeout(timeout);
+                          socket.end();
+                          resolve();
+                          return;
+                        }
+                      }
+                    }
+                  };
+                  socket.on("data", (chunk) => {
+                    buf = Buffer.concat([buf, chunk]);
+                    parse();
+                  });
+                  socket.on("error", (err) => {
+                    clearTimeout(timeout);
+                    reject(err);
+                  });
+                  parse();
+                });
+                upgradeReq.on("response", (res) => {
+                  clearTimeout(timeout);
+                  reject(new Error(`Expected 101 WebSocket upgrade, got ${res.statusCode}`));
+                });
+                upgradeReq.on("error", (err) => {
+                  clearTimeout(timeout);
+                  reject(err);
+                });
+                upgradeReq.end();
+              });
+
+              process.stdout.write(cookie);
+            ' > "$cookie_file"
+
+          session_cookie="$(cat "$cookie_file")"
+          echo "[fargate] First-owner setup, CloudFront Host origin, and live 25s WebSocket ping verified"
+
+          # 3. Simulate Fargate container replacement (stop-then-start with same EFS /data and RDS).
+          docker stop -t 20 "$srv_cid" >/dev/null
+          docker rm -f "$srv_cid" >/dev/null
+          srv_cid="$(start_task)"
+          wait_healthy "$srv_cid"
+          echo "[fargate] Replacement Task #2 healthy on /healthz"
+
+          docker run --rm \
+            --network "$alb_net" \
+            -e "SESSION_COOKIE=${session_cookie}" \
+            node:22-bookworm-slim \
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import http from "node:http";
+
+              const publicHost = "d123456.cloudfront.net";
+              const publicOrigin = `https://${publicHost}`;
+
+              function post(path, body, extra = {}) {
+                return new Promise((resolve, reject) => {
+                  const r = http.request(
+                    {
+                      hostname: "server",
+                      port: 3000,
+                      method: "POST",
+                      path,
+                      headers: {
+                        host: publicHost,
+                        origin: publicOrigin,
+                        "content-type": "application/json",
+                        ...extra,
+                      },
+                    },
+                    (res) => {
+                      const chunks = [];
+                      res.on("data", (c) => chunks.push(c));
+                      res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+                    },
+                  );
+                  r.on("error", reject);
+                  r.write(JSON.stringify(body));
+                  r.end();
+                });
+              }
+
+              const info = await post("/api/commands/server.getInfo", {});
+              assert.equal(info.status, 200);
+              assert.equal(info.body.setupRequired, false);
+              assert.equal(info.body.workspace?.name, "CI Fargate Workspace");
+              assert.equal(info.body.serverPlugins?.available, false);
+
+              // Session created before container replacement must remain valid (proves EFS auth.secret + RDS persisted).
+              const me = await post("/api/commands/me.get", {}, { cookie: process.env.SESSION_COOKIE });
+              assert.equal(me.status, 200, JSON.stringify(me.body));
+              assert.equal(me.body.member?.role, "owner");
+              console.log("[fargate] Workspace, session, and auth.secret persistence across container replacement verified");
+            '
+
+          docker stop -t 20 "$srv_cid" >/dev/null

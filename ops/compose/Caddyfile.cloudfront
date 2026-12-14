@@ -1,0 +1,24 @@
+{
+	auto_https off
+}
+
+:80 {
+	handle /healthz {
+		reverse_proxy server:3000
+	}
+
+	@from_cloudfront {
+		header X-Work-System-Origin-Guard {$WORK_SYSTEM_ORIGIN_GUARD}
+	}
+
+	handle @from_cloudfront {
+		reverse_proxy server:3000 {
+			header_up X-Forwarded-Host {$WORK_SYSTEM_PUBLIC_HOST}
+			header_up X-Forwarded-Proto https
+		}
+	}
+
+	handle {
+		redir https://{$WORK_SYSTEM_PUBLIC_HOST}{uri} 308
+	}
+}

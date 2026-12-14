@@ -1,0 +1,353 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { pluginCommands as c } from "@work-system/protocol/plugins";
+import { projectCommands } from "@work-system/protocol/projects";
+import {
+  AddPluginDialog,
+  type AddPluginReview,
+  initialAddPluginValues,
+  type PluginRunOn,
+} from "@work-system/ui/patterns/plugin/plugin-dialogs";
+import { useEffect, useRef, useState } from "react";
+import { CommandError } from "../../api";
+import type { SidebarProps } from "../../feature";
+import { catalogKey, useServerPluginsCapability } from "./catalog-data";
+import type { PluginItem } from "./gateway";
+import { declaredHome } from "./home-status";
+import {
+  type InspectedPlugin as InspectedPackage,
+  inspectPackage,
+  type PackageUpload,
+  selectPackage,
+} from "./package-install";
+import {
+  canAddRemote,
+  inspectRemote,
+  remoteConnection,
+} from "./remote-install";
+import { useRemoteLogin } from "./remote-login";
+
+type InspectedPlugin =
+  | InspectedPackage
+  | Awaited<ReturnType<typeof inspectRemote>>;
+function reviewOf({ metadata }: InspectedPlugin): AddPluginReview {
+  const names = {
+    global: "Home",
+    thread: "Thread",
+    file: "File",
+    preview: "Preview",
+  };
+  const entryPoints = metadata.entrypoints.map(({ type, extensions }) =>
+    extensions.length
+      ? names[type] +
+        " (" +
+        extensions.map((extension) => `.${extension}`).join(", ") +
+        ")"
+      : names[type],
+  );
+  // A package menu declares routes into Global before its stdio tools start.
+  if (
+    metadata.source !== "remote" &&
+    metadata.runOn !== null &&
+    metadata.menu.length &&
+    !entryPoints.includes(names.global)
+  )
+    entryPoints.unshift(names.global);
+  const connection =
+    metadata.source === "remote" && metadata.requiresOAuth
+      ? remoteConnection(metadata.connection)
+      : undefined;
+  return {
+    plugin: { name: metadata.name, displayName: metadata.displayName },
+    version: metadata.version,
+    entryPoints,
+    fileTypes: metadata.fileTypes,
+    domains: [...new Set(Object.values(metadata.csp).flat())],
+    skillCount: metadata.skillCount,
+    noHomeExtension:
+      declaredHome(metadata) === "absent"
+        ? metadata.fileTypes[0]?.extension
+        : undefined,
+    kind:
+      metadata.source === "remote"
+        ? "remote"
+        : metadata.runOn === null
+          ? "screens"
+          : "package",
+    connection,
+    secretKeys: metadata.envKeys,
+  };
+}
+
+export function InstallPlugin(
+  p: SidebarProps & {
+    close: () => void;
+    onAdded: (plugin: PluginItem) => void;
+  },
+) {
+  const client = useQueryClient();
+  const key = catalogKey(p.session);
+  const [values, setValues] = useState(initialAddPluginValues);
+  const [selection, setSelection] = useState<PackageUpload>();
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
+  const [chosenLocation, setRunOn] = useState<PluginRunOn>();
+  const serverCapability = useServerPluginsCapability(p.session);
+  const serverPluginsUnavailable = serverCapability.data?.available === false;
+  const serverUnavailableReason = serverPluginsUnavailable
+    ? (serverCapability.data?.reason ?? "")
+    : undefined;
+  const input = useRef<HTMLInputElement>(null);
+  const inspecting = useRef<AbortController>(null);
+  useEffect(() => () => inspecting.current?.abort(), []);
+  const projects = useQuery({
+    queryKey: ["plugin-projects", p.session.workspace.id, p.session.member.id],
+    enabled: values.source === "project",
+    queryFn: ({ signal }) => p.command(projectCommands.browse, {}, signal),
+  });
+  const { projectId, folderPath } = values;
+  const paths = useQuery({
+    queryKey: [...key, "candidates", projectId],
+    enabled: values.source === "project" && !!projectId,
+    queryFn: ({ signal }) =>
+      p.command(c.listCandidates, { projectId: projectId ?? "" }, signal),
+  });
+  const inspect = useMutation({
+    mutationFn: async (signal: AbortSignal): Promise<InspectedPlugin> => {
+      if (values.source === "package") {
+        if (!selection) throw new Error("Choose a .zip file.");
+        return inspectPackage(p, selection, signal);
+      }
+      if (values.source === "remote")
+        return inspectRemote(
+          p.command,
+          values.serverUrl,
+          values.remoteName,
+          signal,
+        );
+      if (!projectId || folderPath === null)
+        throw new Error("Choose a project folder.");
+      const metadata = await p.command(
+        c.inspect,
+        { projectId, path: folderPath },
+        signal,
+      );
+      if (metadata.source !== "project" || metadata.projectId !== projectId)
+        throw new Error("The server did not verify this project folder.");
+      return {
+        metadata,
+        source: {
+          projectId,
+          path: metadata.path,
+          commitSha: metadata.commitSha,
+        },
+      };
+    },
+    onError: (error, signal) => {
+      if (
+        !signal.aborted &&
+        values.source === "remote" &&
+        error instanceof CommandError &&
+        error.code === "name_taken"
+      )
+        setValues((current) => ({
+          ...current,
+          remoteName: current.remoteName ?? "",
+        }));
+    },
+  });
+  const remote =
+    inspect.data?.metadata.source === "remote" ? inspect.data : undefined;
+  const remoteReview = useQuery({
+    queryKey: [
+      ...key,
+      "draft-connection",
+      values.serverUrl,
+      values.remoteName ?? "",
+    ],
+    enabled: !!remote && !!remote.metadata.requiresOAuth,
+    initialData: remote,
+    gcTime: 0,
+    staleTime: Infinity,
+    refetchOnWindowFocus: "always",
+    queryFn: ({ signal }) =>
+      inspectRemote(p.command, values.serverUrl, values.remoteName, signal),
+  });
+  const inspected =
+    remote && remoteReview.data ? remoteReview.data : inspect.data;
+  const defaultRunOn = serverPluginsUnavailable
+    ? "device"
+    : (inspected?.metadata.runOn ?? "device");
+  const runOn: PluginRunOn =
+    serverPluginsUnavailable && chosenLocation === "server"
+      ? "device"
+      : (chosenLocation ?? defaultRunOn);
+  const login = useRemoteLogin(
+    p.command,
+    remote?.metadata.requiresOAuth
+      ? { url: values.serverUrl.trim() }
+      : undefined,
+    inspected?.metadata.connection?.connected === true,
+    async () => {
+      const result = await remoteReview.refetch({ throwOnError: true });
+      return result.data?.metadata.connection?.connected === true;
+    },
+  );
+  const add = useMutation({
+    mutationFn: async (inspected: InspectedPlugin) => {
+      if (
+        "source" in inspected.source &&
+        inspected.source.source === "remote"
+      ) {
+        if (!canAddRemote(inspected.metadata))
+          throw new Error(
+            "Connect your account before adding this MCP server.",
+          );
+        return p.command(c.add, inspected.source);
+      }
+      return p.command(c.add, {
+        ...inspected.source,
+        ...(inspected.metadata.runOn !== null ? { runOn } : {}),
+        env:
+          inspected.metadata.runOn !== null && runOn === "server"
+            ? secrets
+            : {},
+      });
+    },
+    onError: (error, inspected) => {
+      if (
+        error instanceof CommandError &&
+        error.code === "plugin_unavailable"
+      ) {
+        void client.invalidateQueries({ queryKey: key });
+      }
+      if (
+        "source" in inspected.source &&
+        inspected.source.source === "remote" &&
+        error instanceof CommandError &&
+        error.code === "name_taken"
+      ) {
+        const name = inspected.source.name;
+        inspect.reset();
+        setValues((current) => ({ ...current, remoteName: name }));
+      }
+    },
+    onSuccess: (added) => {
+      void client.invalidateQueries({ queryKey: key });
+      p.close();
+      p.onAdded(added);
+    },
+  });
+  function resetReview() {
+    inspecting.current?.abort();
+    client.removeQueries({
+      queryKey: [
+        ...key,
+        "draft-connection",
+        values.serverUrl,
+        values.remoteName ?? "",
+      ],
+    });
+    inspect.reset();
+    add.reset();
+    setSecrets({});
+    setRunOn(undefined);
+  }
+  function choose(file: File) {
+    resetReview();
+    setSelection(selectPackage(file));
+    setValues({
+      ...values,
+      source: "package",
+      packageFile: { name: file.name, size: file.size },
+    });
+  }
+  function close() {
+    if (!add.isPending) {
+      inspecting.current?.abort();
+      p.close();
+    }
+  }
+  const sourceError =
+    inspect.error ??
+    add.error ??
+    (values.source === "project" ? (projects.error ?? paths.error) : null);
+  return (
+    <>
+      <input
+        ref={input}
+        hidden
+        type="file"
+        accept=".zip,application/zip"
+        aria-label="Package ZIP"
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = "";
+          if (file) choose(file);
+        }}
+      />
+      <AddPluginDialog
+        open
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+        workspaceName={p.session.workspace.name}
+        content={
+          inspected
+            ? {
+                step: "review",
+                review: reviewOf(inspected),
+                runOn,
+                secrets,
+                starting: add.isPending,
+                startError:
+                  (add.error?.message ?? login.error) ||
+                  remoteReview.error?.message,
+              }
+            : {
+                step: "source",
+                values,
+                projects: projects.data?.projects ?? [],
+                folders: paths.data?.paths ?? null,
+                checking: inspect.isPending,
+                problems: sourceError ? [sourceError.message] : [],
+              }
+        }
+        onValuesChange={(next) => {
+          resetReview();
+          setValues(
+            next.serverUrl !== values.serverUrl
+              ? { ...next, remoteName: undefined }
+              : next,
+          );
+        }}
+        onChooseFile={() => input.current?.click()}
+        onDropFile={choose}
+        onCancel={close}
+        onContinue={() => {
+          inspecting.current?.abort();
+          const controller = new AbortController();
+          inspecting.current = controller;
+          inspect.mutate(controller.signal);
+        }}
+        onConnect={() => void login.connect()}
+        onBack={resetReview}
+        onSecretsChange={(next) => {
+          add.reset();
+          setSecrets(next);
+        }}
+        serverUnavailableReason={serverUnavailableReason}
+        onRunOnChange={(next) => {
+          add.reset();
+          if (next === "server" && serverPluginsUnavailable) {
+            setRunOn("device");
+            return;
+          }
+          setRunOn(next);
+          setSecrets({});
+        }}
+        onAdd={() => {
+          if (inspected) add.mutate(inspected);
+        }}
+      />
+    </>
+  );
+}

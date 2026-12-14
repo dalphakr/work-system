@@ -1,0 +1,54 @@
+{
+  "name": "@work-system/editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "sideEffects": [
+    "./src/styles.css"
+  ],
+  "scripts": {
+    "check": "pnpm run typecheck && pnpm run lint && pnpm test",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-transform-types --test attachment-uploads.test.mjs image-source.test.mjs file-mentions.test.mjs host-picker.test.mjs link-input.test.mjs conversation-links.test.mjs markdown-roundtrip.test.mjs slash-format-toolbar.test.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "biome check package.json tsconfig.json src attachment-uploads.test.mjs image-source.test.mjs file-mentions.test.mjs host-picker.test.mjs link-input.test.mjs conversation-links.test.mjs markdown-roundtrip.test.mjs slash-format-toolbar.test.mjs"
+  },
+  "dependencies": {
+    "@base-ui/react": "catalog:",
+    "@tiptap/core": "catalog:",
+    "@tiptap/extension-code-block-lowlight": "^3.35.0",
+    "@tiptap/extension-details": "3.35.0",
+    "@tiptap/extension-drag-handle-react": "3.35.0",
+    "@tiptap/extension-image": "^3.35.0",
+    "@tiptap/extension-link": "3.35.0",
+    "@tiptap/extension-list": "^3.35.0",
+    "@tiptap/extension-placeholder": "^3.35.0",
+    "@tiptap/extension-table": "^3.35.0",
+    "@tiptap/pm": "catalog:",
+    "@tiptap/react": "catalog:",
+    "@tiptap/starter-kit": "catalog:",
+    "@work-system/markdown": "workspace:*",
+    "@work-system/protocol": "workspace:*",
+    "@work-system/ui": "workspace:*",
+    "mdast-util-to-markdown": "2.2.4",
+    "mdast-util-to-string": "4.0.0",
+    "lowlight": "^3.3.0",
+    "lucide-react": "catalog:",
+    "remark-frontmatter": "^5.0.0",
+    "remark-gfm": "catalog:",
+    "remark-parse": "^11.0.0",
+    "remark-stringify": "^11.0.0",
+    "unified": "^11.0.5"
+  },
+  "peerDependencies": {
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "devDependencies": {
+    "@types/mdast": "^4.0.4",
+    "@types/react": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "productName": "Work System Server",
+  "identifier": "app.work-system.integrated",
+  "build": {
+    "beforeBuildCommand": "node scripts/prepare.mjs --integrated"
+  }
+}

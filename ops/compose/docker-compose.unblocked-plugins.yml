@@ -1,0 +1,12 @@
+# Opt-in, default OFF (P-153, 07 PX-03): plugins may reach host and link-local. See README.
+
+services:
+  plugin-firewall:
+    environment:
+      WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: "1"
+  plugin-proxy:
+    environment:
+      WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: "1"
+  server:
+    environment:
+      WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: "1"

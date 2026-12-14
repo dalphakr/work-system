@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Media</title>
+<!--work-system-ui-tokens--><style>
+:root { color-scheme: light dark; font-family: var(--font-sans,"Geist Variable","Pretendard Variable",system-ui,sans-serif); background: var(--color-background-primary, Canvas); color: var(--color-text-primary, CanvasText) }
+body { font-size: var(--text-paragraph-small,.875rem); line-height: var(--text-paragraph-small--line-height,1.25rem); min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; margin: 0 auto; max-width: 70rem; padding: 1rem }
+input, button { font: inherit; color: inherit }
+input { box-sizing: border-box; width: 100%; height: 2rem; padding: .5rem .75rem; background: transparent; border: 1px solid var(--color-border-primary, GrayText); border-radius: var(--radius-md,.5rem) }
+input::placeholder { color: var(--color-text-secondary, GrayText) }
+#status:empty { display: none }
+#status.empty { flex: 1; display: grid; place-items: center; margin: 0; text-align: center; overflow-wrap: anywhere; color: var(--color-text-primary, CanvasText); font-size: 1rem; font-weight: 500 }
+#retry { align-self: center }
+h2 { font-size: 1rem; margin: 1.5rem 0 .5rem }
+.entry { display: flex; align-items: center; gap: .5rem }
+.file { min-width: 0; flex: 1; display: grid; grid-template-columns: 40px minmax(0,1fr); align-items: center; gap: .75rem; text-align: start; background: transparent; padding: .5rem .25rem; border: 0; cursor: pointer }
+.file:hover, .file:focus-visible { background: var(--color-background-secondary, color-mix(in srgb, currentColor 7%, transparent)) }
+.thumb { width: 40px; height: 40px; display: grid; place-items: center; overflow: hidden }
+.thumb img { width: 100%; height: 100%; object-fit: cover }
+.name, .path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.name {font-weight:500}
+button:not(.file) {font: inherit; font-weight: 500; padding-inline: .75rem; height: 2rem; border-radius: var(--radius-md,.5rem); border: 1px solid var(--border); background: var(--background); color: var(--foreground); cursor: pointer}
+.file > span { min-width:0 }
+.path, time, [role=status] { font-size: var(--text-paragraph-mini,.75rem); line-height:var(--text-paragraph-mini--line-height,1rem); color: var(--color-text-secondary, GrayText) }
+.skeleton { height: 2.5rem; margin-block: .5rem; background: var(--color-background-secondary, color-mix(in srgb, currentColor 7%, transparent)); border-radius: var(--radius-sm,.375rem) }
+@media(max-width: 30rem) { .entry {flex-wrap:wrap} .file {padding-inline:0} }
+</style></head><body>
+<input id="search" type="search" placeholder="Search by name" aria-label="Search by name">
+<main id="groups" aria-label="Media files"></main><p id="status" role="status"></p><button id="retry" type="button" hidden>Try again</button>
+<script>
+"use strict";
+const search = document.querySelector("#search"),
+  groups = document.querySelector("#groups"),
+  statusText = document.querySelector("#status"),
+  retry = document.querySelector("#retry");
+const imageExtensions = "png jpg jpeg gif webp svg avif bmp ico".split(" ");
+const videoExtensions = "mp4 webm mov m4v".split(" ");
+const extensions = [
+  ...imageExtensions,
+  ...videoExtensions,
+  ..."mp3 wav m4a ogg flac".split(" "),
+];
+const pending = new Map(),
+  files = new Map(),
+  failures = new Set();
+let loading = false,
+  epoch = 0,
+  domRevision = 0,
+  nextId = 0,
+  origin,
+  closed = false;
+function send(m) {
+  window.parent.postMessage(
+    { jsonrpc: "2.0", ...m },
+    origin && origin !== "null" ? origin : "*",
+  );
+}
+function request(method, params) {
+  if (closed) return Promise.reject(Error("View closed"));
+  const id = ++nextId;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(Error("Host timed out"));
+    }, 15000);
+    pending.set(id, { resolve, reject, timer, method });
+    send({ id, method, params });
+  });
+}
+function node(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function extension(name) {
+  return name.split(".").at(-1).toLowerCase();
+}
+function icon(ext) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [key, value] of Object.entries({
+    viewBox: "0 0 24 24",
+    width: "20",
+    height: "20",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "1.5",
+    "aria-hidden": "true",
+  }))
+    svg.setAttribute(key, value);
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute(
+    "d",
+    videoExtensions.includes(ext)
+      ? "M3 4h18v16H3z M7 4v16m10-16v16M3 8h4m-4 8h4m10-8h4m-4 8h4"
+      : imageExtensions.includes(ext)
+        ? "M3 4h18v16H3z M4 18l6-7 4 4 3-3 4 5"
+        : "M8 18a3 3 0 1 1-3-3h3V6l11-2v12a3 3 0 1 1-3-3h3M8 9l11-2",
+  );
+  svg.append(path);
+  return svg;
+}
+const thumbnailLoads = new WeakMap();
+const visibleThumbnails =
+  typeof IntersectionObserver === "function"
+    ? new IntersectionObserver((entries) => {
+        for (const entry of entries)
+          if (entry.isIntersecting) {
+            visibleThumbnails.unobserve(entry.target);
+            thumbnailLoads.get(entry.target)?.();
+          }
+      })
+    : undefined;
+function clearRows() {
+  visibleThumbnails?.disconnect();
+  domRevision++;
+  for (const img of groups.querySelectorAll("img")) {
+    img.onerror = null;
+    img.removeAttribute("src");
+  }
+  groups.replaceChildren();
+}
+function makeRow(row) {
+  const rev = domRevision,
+    ext = extension(row.name);
+  const entry = node("div", "entry"),
+    button = node("button", "file"),
+    thumb = node("span", "thumb");
+  button.type = "button";
+  thumb.append(icon(ext));
+  const detail = node("span");
+  const name = node("span", "name", row.name);
+  name.title=row.name;
+  const path=node("span","path");
+  const parent=row.path.split("/").slice(0,-1).join("/")||row.projectName;
+  const date=node("time","",new Date(row.modifiedAt).toLocaleDateString());
+  date.dateTime=row.modifiedAt;
+  path.append(date," · "+parent);
+  path.title=date.textContent+" · "+parent;
+  detail.append(name,path);
+  button.append(thumb,detail);
+  entry.append(button);
+  const current = () => !closed && rev === domRevision && button.isConnected;
+  const open = (gesture) => {
+    if (current())
+      void request("work-system/open", {
+        target: row.location,
+        element: "fileRow",
+        gesture,
+      }).catch(() => {
+        if (current()) statusText.textContent = "Couldn't open file";
+      });
+  };
+  let longPress = false,
+    timer;
+  button.onpointerdown = (e) => {
+    longPress = false;
+    if (e.button === 0)
+      timer = setTimeout(() => {
+        longPress = true;
+        open("longPress");
+      }, 500);
+  };
+  button.onpointerup =
+    button.onpointercancel =
+    button.onpointerleave =
+      () => clearTimeout(timer);
+  button.onclick = (e) => {
+    if (!longPress)
+      open(
+        !e.detail
+          ? "keyboard"
+          : e.metaKey || e.ctrlKey || e.shiftKey || e.altKey
+            ? "modifierClick"
+            : "click",
+      );
+    longPress = false;
+  };
+  button.onauxclick = (e) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      open("middleClick");
+    }
+  };
+  if (imageExtensions.includes(ext)) {
+    const again = node("button", "", "Try again");
+    again.type = "button";
+    again.title="Couldn't load the preview.";
+    thumb.setAttribute("aria-hidden","true");
+    again.setAttribute("aria-label","Try again: "+row.name);
+    again.hidden = true;
+    entry.append(again);
+    const preview = async () => {
+      again.hidden = true;
+      try {
+        const result = await request("work-system/resources/mediaUrl", {
+          uri: row.resourceUri,
+        });
+        if (!current()) return;
+        const url = new URL(result.url);
+        if (
+          !["https:", "http:"].includes(url.protocol) ||
+          url.username ||
+          url.password ||
+          !(Date.parse(result.expiresAt) > Date.now())
+        )
+          throw Error();
+        const image = node("img");
+        image.alt = "";
+        image.loading = "lazy";
+        image.onerror = () => {
+          if (current()) {
+            thumb.replaceChildren(icon(ext));
+            again.hidden = false;
+          }
+        };
+        thumb.replaceChildren(image);
+        image.src = url.href;
+      } catch {
+        if (current()) again.hidden = false;
+      }
+    };
+    again.onclick = preview;
+    if (visibleThumbnails) {
+      thumbnailLoads.set(thumb, () => {
+        if (current()) void preview();
+      });
+      visibleThumbnails.observe(thumb);
+    } else
+      queueMicrotask(() => {
+        if (current()) void preview();
+      });
+  }
+  return entry;
+}
+function render() {
+  clearRows();
+  const query = search.value.trim().normalize("NFC").toLowerCase(),
+    projects = new Map();
+  const rows = Array.from(files.values()).flat();
+  for (const row of rows) {
+    if (!row.name.normalize("NFC").toLowerCase().includes(query)) continue;
+    const group = projects.get(row.projectId) ?? [];
+    group.push(row);
+    projects.set(row.projectId, group);
+  }
+  for (const group of [...projects.values()].sort((a, b) =>
+    a[0].projectName.localeCompare(b[0].projectName),
+  )) {
+    groups.append(node("h2", "", group[0].projectName));
+    group.sort(
+      (a, b) =>
+        Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt) ||
+        a.path.localeCompare(b.path),
+    );
+    for (const row of group) groups.append(makeRow(row));
+  }
+  retry.hidden = !failures.size;
+  statusText.className = !failures.size && !projects.size ? "empty" : "";
+  statusText.textContent = failures.size
+    ? failures.size === extensions.length
+      ? "Couldn't load files"
+      : "Couldn't load some files"
+    : rows.length === 0
+      ? "No media files yet"
+      : !projects.size
+        ? 'No files match "' + search.value.trim() + '"'
+        : "";
+}
+function accept(row, ext) {
+  const target = row?.location;
+  return (
+    typeof row?.name === "string" &&
+    extension(row.name) === ext &&
+    row.kind === "file" &&
+    typeof row.projectName === "string" &&
+    typeof row.projectId === "string" &&
+    typeof row.path === "string" &&
+    Number.isFinite(Date.parse(row.modifiedAt)) &&
+    typeof row.resourceUri === "string" &&
+    row.resourceUri.startsWith("ws-file://") &&
+    target?.type === "file" &&
+    target.projectId === row.projectId &&
+    target.path === row.path &&
+    ["local", "remote"].includes(row.source) &&
+    target.source === row.source
+  );
+}
+async function load(retryOnly = false) {
+  const generation = ++epoch,
+    todo = retryOnly ? [...failures] : [...extensions];
+  loading = true;
+  showLoading();
+  if (!retryOnly) {
+    files.clear();
+    failures.clear();
+  }
+  async function worker() {
+    for (
+      let ext = todo.shift();
+      ext && !closed && generation === epoch;
+      ext = todo.shift()
+    ) {
+      try {
+        const result = await request("work-system/command", {
+          name: "customFile.list",
+          input: { extension: ext, kind: "file" },
+        });
+        if (closed || generation !== epoch) return;
+        if (
+          !Array.isArray(result.items) ||
+          !result.items.every((row) => accept(row, ext))
+        )
+          throw Error();
+        files.set(ext, result.items);
+        failures.delete(ext);
+      } catch {
+        if (generation === epoch && !closed) {
+          files.delete(ext);
+          failures.add(ext);
+        }
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  if (!closed && generation === epoch) {
+    loading = false;
+    render();
+  }
+}
+const appearanceVariables = [
+  "--font-sans","--color-background-primary", "--color-background-secondary",
+  "--color-text-primary", "--color-text-secondary", "--color-border-primary",
+];
+function applyAppearance(context) {
+  if (!context) return;
+  const style = document.documentElement.style;
+  if (context.theme === "light" || context.theme === "dark") style.colorScheme = context.theme;
+  if ("styles" in context) {
+    for (const name of appearanceVariables) {
+      const value = context.styles?.variables?.[name];
+      if (typeof value === "string" && value) style.setProperty(name, value);
+      else style.removeProperty(name);
+    }
+  }
+}
+function teardown() {
+  closed = true;
+  epoch++;
+  clearRows();
+  files.clear();
+  failures.clear();
+  statusText.textContent = "";
+  for (const p of pending.values()) {
+    clearTimeout(p.timer);
+    p.reject(Error("View closed"));
+  }
+  pending.clear();
+}
+window.addEventListener("message", (event) => {
+  if (
+    closed ||
+    event.source !== window.parent ||
+    (origin !== undefined && origin !== event.origin)
+  )
+    return;
+  const msg = event.data;
+  if (msg?.jsonrpc !== "2.0") return;
+  if (msg.method) {
+    if (origin === undefined) return;
+    if (msg.method === "ui/resource-teardown") {
+      if (msg.id !== undefined) send({ id: msg.id, result: {} });
+      teardown();
+    } else if (msg.method === "ui/notifications/host-context-changed") {
+      const fields = Object.keys(msg.params ?? {});
+      applyAppearance(msg.params);
+      if (!fields.length || fields.some((name) => !["theme", "styles", "containerDimensions", "displayMode", "availableDisplayModes"].includes(name))) void load();
+    } else if (msg.method === "work-system/notifications/query-invalidated") void load();
+    else if (msg.id !== undefined)
+      send(
+        msg.method === "ping"
+          ? { id: msg.id, result: {} }
+          : {
+              id: msg.id,
+              error: { code: -32601, message: "Method not found" },
+            },
+      );
+    return;
+  }
+  const p = pending.get(msg.id);
+  if (!p) return;
+  if (p.method === "ui/initialize" && msg.result) origin = event.origin;
+  pending.delete(msg.id);
+  clearTimeout(p.timer);
+  if (msg.error) p.reject(Error("Host request failed"));
+  else p.resolve(msg.result);
+});
+function showLoading() {
+  clearRows();
+  statusText.textContent = "";
+  statusText.className = "";
+  retry.hidden = true;
+  for (let i = 0; i < 6; i++) groups.append(node("div", "skeleton"));
+}
+async function initialize() {
+  showLoading();
+  try {
+    const result = await request("ui/initialize", {
+      protocolVersion: "2026-01-26",
+      appInfo: { name: "Media", version: "0.3.0" },
+      appCapabilities: {},
+    });
+    if (closed) return;
+    applyAppearance(result.hostContext);
+    send({ method: "ui/notifications/initialized" });
+    await load();
+  } catch {
+    if (!closed) {
+      clearRows();
+      statusText.textContent = "Couldn't load files";
+      retry.hidden = false;
+    }
+  }
+}
+retry.onclick = () => {
+  if (origin === undefined) void initialize();
+  else void load(true);
+};
+// Never dismiss the initialization retry or announce an empty result for
+// a listing that has not finished. The next render uses the latest input.
+search.oninput = () => {
+  if (!closed && origin !== undefined && !loading) render();
+};
+window.addEventListener("pagehide", teardown, { once: true });
+void initialize();
+</script></body></html>

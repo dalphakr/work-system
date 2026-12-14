@@ -1,0 +1,22 @@
+{
+  "name": "@work-system/plugin-runtime",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit && biome check src test && pnpm run test",
+    "test": "node --test --test-concurrency=1 test/*.mjs"
+  },
+  "dependencies": {
+    "@work-system/protocol": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  }
+}

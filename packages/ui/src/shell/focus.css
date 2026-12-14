@@ -1,0 +1,15 @@
+/* The kit's light ring blends into the sidebar and white tab frames. */
+@layer components {
+  :where([data-slot="sidebar"][data-layout], [data-slot="sidebar-items"]):not(
+    :where(.dark, .dark *)
+  ) {
+    --sidebar-ring: var(--muted-foreground);
+    --ring: var(--muted-foreground);
+  }
+
+  :where([data-slot="tab-header"] nav[aria-label="Breadcrumb"]):not(
+    :where(.dark, .dark *)
+  ) {
+    --ring: var(--muted-foreground);
+  }
+}

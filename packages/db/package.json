@@ -1,0 +1,56 @@
+{
+  "name": "@work-system/db",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema/*": "./src/schema/*.ts",
+    "./external-document-read": "./src/external-document-read.ts",
+    "./external-metric-read": "./src/external-metric-read.ts",
+    "./external-rdb": "./src/external-rdb.ts",
+    "./fixed-row-source": "./src/fixed-row-source.ts",
+    "./connection": "./src/connection.ts",
+    "./consume-member-query": "./src/consume-member-query.ts",
+    "./ordinary-ddl-read": "./src/ordinary-ddl-read.ts",
+    "./structured-read": "./src/check-structured-read.ts",
+    "./original-row-edits": "./src/original-row-edits.ts",
+    "./apply-original-table-create": "./src/apply-original-table-create.ts",
+    "./apply-original-inserts": "./src/apply-original-inserts.ts",
+    "./row-preview": "./src/row-preview.ts",
+    "./cascade-preview": "./src/cascade-preview.ts",
+    "./table-rename": "./src/table-rename.ts",
+    "./table-column-alter": "./src/table-column-alter.ts",
+    "./schema-create": "./src/schema-create.ts",
+    "./schema-edit": "./src/schema-edit.ts",
+    "./table-index": "./src/table-index.ts",
+    "./table-drop": "./src/table-drop.ts",
+    "./table-column-drop": "./src/table-column-drop.ts",
+    "./table-column-add": "./src/table-column-add.ts",
+    "./column-backfill": "./src/column-backfill.ts",
+    "./table-comment": "./src/table-comment.ts",
+    "./table-create-preview": "./src/table-create-preview.ts",
+    "./view-ddl": "./src/view-ddl.ts",
+    "./write-overlay": "./src/write-overlay.ts",
+    "./sql-update-preview": "./src/sql-update-preview.ts",
+    "./sql-policy": "./src/sql-policy.ts",
+    "./sql-ddl": "./src/sql-ddl.ts",
+    "./migrate": "./src/migrate.ts",
+    "./schema": "./src/schema/index.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit && biome check src test && pnpm run test",
+    "test": "node --import tsx --test --test-concurrency=1 test/*.test.mjs"
+  },
+  "dependencies": {
+    "@work-system/protocol": "workspace:*",
+    "@types/node": "catalog:",
+    "drizzle-kit": "catalog:",
+    "drizzle-orm": "catalog:",
+    "embedded-postgres": "18.7.0-beta.19",
+    "libpg-query": "18.3.0",
+    "postgres": "catalog:"
+  },
+  "devDependencies": {
+    "tsx": "catalog:"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "crm",
+  "version": "0.1.0",
+  "description": "Manage customer profiles stored in Company files.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "CRM",
+        "shortDescription": "Customer records and pipeline",
+        "composerIcon": "./assets/company.svg"
+      }
+    },
+    "work-system": {
+      "runOn": "device",
+      "fileTypes": [
+        {
+          "extension": "company",
+          "kind": "folder",
+          "name": "Company",
+          "icon": "assets/company.svg",
+          "template": "templates/company",
+          "required": ["profile.json", "entity.json"]
+        }
+      ],
+      "menu": [
+        { "title": "Pipeline", "icon": "columns-3", "path": "/pipeline" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "@work-system/markdown-screen",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc -p tsconfig.json && biome check package.json plugin.json tsconfig.json build.mjs block-transfer.ts block-transfer.test.mjs asset-operations.ts asset-operations.test.mjs bridge.ts comment-surface.tsx comments.ts comments.test.mjs document-query.tsx file-resource.ts file-position.ts file-position.test.mjs file-sync.ts file-sync.test.mjs file-transition.ts file-transition.test.mjs global-resource.ts global-resource.test.mjs global.tsx picker.ts picker.test.mjs project-markdown.ts references.tsx viewer.tsx viewer.css && pnpm test",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-transform-types --test --test-concurrency=1 block-transfer.test.mjs asset-operations.test.mjs comments.test.mjs file-position.test.mjs file-sync.test.mjs file-transition.test.mjs global-resource.test.mjs picker.test.mjs"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "@work-system/editor": "workspace:*",
+    "@work-system/markdown": "workspace:*",
+    "@work-system/protocol": "workspace:*",
+    "@work-system/ui": "workspace:*",
+    "lucide-react": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

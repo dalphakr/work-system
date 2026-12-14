@@ -1,0 +1,43 @@
+# Version control, local agent metadata, and OS artifacts
+.git
+.gitignore
+.codex
+.DS_Store
+
+# Installed dependencies and generated outputs
+**/node_modules
+**/dist
+**/build
+**/target
+storybook-static
+coverage
+playwright-report
+test-results
+*.tsbuildinfo
+
+# Local secrets and runtime state
+.env
+.env.*
+!.env.example
+.data
+
+# Workspace packages not shipped in the server image (keep package.json for frozen-lockfile)
+apps/desktop/*
+!apps/desktop/package.json
+apps/local/*
+!apps/local/package.json
+apps/web/*
+!apps/web/package.json
+!apps/web/oauth.html
+!apps/web/src
+!apps/web/tsconfig.json
+!apps/web/vite.oauth.config.mjs
+packages/ui/.storybook
+
+# Documentation, CI workflows, host scripts, and E2E suites
+.github
+docs
+scripts
+tests
+AGENTS.md
+README.md

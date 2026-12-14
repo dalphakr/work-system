@@ -1,0 +1,20 @@
+import "@work-system/ui/styles/globals.css";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createRoot } from "react-dom/client";
+import { Application } from "./application";
+import { ExternalLinkNotices } from "./external-link-notices";
+import { featureModules } from "./features";
+import { limitNativeContextMenu } from "./native-context-menu";
+
+const root = document.getElementById("root");
+if (!root) throw new Error("The application root is missing.");
+limitNativeContextMenu(window);
+const client = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+});
+createRoot(root).render(
+  <QueryClientProvider client={client}>
+    <Application features={featureModules} />
+    <ExternalLinkNotices />
+  </QueryClientProvider>,
+);

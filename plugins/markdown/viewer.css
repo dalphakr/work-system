@@ -1,0 +1,70 @@
+@import "tailwindcss";
+@import "@work-system/ui/styles/tokens.css";
+
+@source "../../packages/editor/src";
+@source "../../packages/ui/src";
+
+/* Same as the app: dark styles follow the .dark class, not the system setting. */
+@custom-variant dark (&:is(.dark *));
+
+/* 06 file tab: a raw source block carries a label at its top right.
+   The block's inner code also has the raw class, so only the pre gets the label. */
+[data-markdown-file] pre.work-markdown-raw::before {
+  content: "Markdown source";
+  display: block;
+  color: var(--muted-foreground);
+  font-family: var(--font-sans, sans-serif);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--text-xs--line-height);
+  text-align: end;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+::highlight(ws-file-comment) {
+  background-color: var(--badge-amber);
+}
+
+::highlight(ws-private-file-comment) {
+  background-color: var(--badge-amber);
+  text-decoration: underline dotted;
+}
+
+::highlight(ws-file-comment-focus) {
+  background-color: var(--secondary);
+  text-decoration: underline;
+}
+
+/* Keep comment hover tooltips click-through on Base UI's Positioner wrapper too. */
+[data-slot="tooltip-content"][data-work-system-comment-tooltip],
+:has(> [data-slot="tooltip-content"][data-work-system-comment-tooltip]) {
+  pointer-events: none;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans text-paragraph-small;
+  }
+}
+
+[data-markdown-file] .work-markdown-body {
+  @apply text-paragraph-small;
+}
+
+[data-markdown-file] .work-markdown-body h1 {
+  @apply text-heading-1;
+}
+[data-markdown-file] .work-markdown-body h2 {
+  @apply text-heading-2;
+}
+[data-markdown-file] .work-markdown-body h3 {
+  @apply text-heading-3;
+}
+[data-markdown-file] .work-markdown-body h4 {
+  @apply text-heading-4;
+}

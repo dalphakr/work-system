@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "board",
+  "version": "0.1.0",
+  "description": "Track cards in Board files stored as SQLite.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Board",
+        "shortDescription": "Cards in Todo, Doing, and Done"
+      }
+    },
+    "work-system": {
+      "fileTypes": [
+        {
+          "extension": "board",
+          "kind": "folder",
+          "name": "Board",
+          "template": "templates/board",
+          "required": ["board.db"]
+        }
+      ]
+    }
+  }
+}

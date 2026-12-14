@@ -1,0 +1,24 @@
+{
+  "identifier": "registration",
+  "windows": [
+    "register"
+  ],
+  "permissions": [
+    "allow-connect",
+    "allow-last-workspace",
+    "allow-take-received-addresses",
+    "allow-registration-list",
+    "allow-select-registration",
+    "allow-manage-registrations",
+    "allow-count-local-work",
+    "allow-remove-if-unchanged",
+    "allow-back-to-workspace",
+    "allow-embedded-status",
+    "allow-embedded-origin",
+    "allow-embedded-retry",
+    "allow-embedded-open-log",
+    "allow-update-server-address",
+    "allow-resolve-address-link",
+    "allow-open-add-workspace"
+  ]
+}

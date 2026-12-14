@@ -1,0 +1,32 @@
+{
+  "name": "@work-system/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "check": "tsc --noEmit && cargo fmt --manifest-path src-tauri/Cargo.toml --check && biome check native register scripts test && node --test --test-concurrency=1 test/*.mjs",
+    "build": "node scripts/build-release.mjs",
+    "native:check": "pnpm run register:build && cargo clippy --locked --manifest-path src-tauri/Cargo.toml -j 2 -- -D warnings",
+    "register:build": "vite build register --config register/vite.config.ts"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "catalog:",
+    "esbuild": "0.28.2",
+    "@work-system/local": "workspace:*",
+    "@tauri-apps/api": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "@tailwindcss/vite": "catalog:",
+    "ws": "catalog:",
+    "tailwindcss": "catalog:",
+    "@work-system/ui": "workspace:*",
+    "@work-system/web": "workspace:*"
+  }
+}

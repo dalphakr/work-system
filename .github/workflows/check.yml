@@ -1,0 +1,73 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      managed_server_sha:
+        description: "Isolated managed-serve acceptance on the specified reviewed server SHA"
+        type: string
+        required: false
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # Automatic runs start once the repository is public. Until then, run it from the Actions tab.
+    if: ${{ !inputs.managed_server_sha && (!github.event.repository.private || github.event_name == 'workflow_dispatch') }}
+    # Plugin isolation and image decoding in apps/local use macOS system tools, like the shipped app.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.18
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install YAML parser for the AWS template checks
+        run: python3 -m pip install PyYAML==6.0.3
+      - run: pnpm install --frozen-lockfile
+      # packages/ui and packages/editor depend on each other, so run checks without topological sort.
+      - run: pnpm -r --no-sort --workspace-concurrency=2 run check
+
+  managed-serve:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.managed_server_sha != '' }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require a pinned server revision
+        env:
+          SERVER_SHA: ${{ inputs.managed_server_sha }}
+        run: '[[ "$SERVER_SHA" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.managed_server_sha }}
+          path: product
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.18
+      - run: pnpm --filter @work-system/server... install --frozen-lockfile
+        working-directory: product
+      - name: Exercise the actual supervisor, Node server and embedded PostgreSQL under a disposable UID
+        env:
+          SERVER_SHA: ${{ inputs.managed_server_sha }}
+          HOSTED: ${{ runner.environment }}
+        run: |
+          sudo env RUNNER_ENVIRONMENT="$HOSTED" /usr/bin/python3 -I ops/tests/managed-macos.py \
+            "$PWD" "$PWD/product" "$SERVER_SHA" "$(command -v node)" "$(command -v pnpm)"

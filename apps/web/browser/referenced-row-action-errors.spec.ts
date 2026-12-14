@@ -1,0 +1,747 @@
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import { postId } from "../../../apps/local/src/post-id.ts";
+import { trackOriginalTables } from "../../../packages/db/src/original-row-edits.ts";
+import { previewDarkTokens } from "./dark-preview";
+import { openSession } from "./device-data-session";
+import { inspectSkippedChanges, skippedChanges } from "./history-skipped";
+import { withInsertFixture } from "./table-insert.fixture.mjs";
+
+if (existsSync("/Applications/Google Chrome.app"))
+  test.use({ channel: "chrome" });
+
+// Window widths whose Tab Area is 1124, 710 and 480 (02 S-01).
+const widths = [
+  [1424, 1124],
+  [1014, 710],
+  [784, 480],
+] as const;
+
+function dataRow(page: Page, id: string) {
+  return page
+    .locator('[data-slot="table-screen"] [data-slot="data-row"]')
+    .filter({
+      has: page
+        .locator('[data-slot="data-cell"][data-column="id"]')
+        .getByText(id, { exact: true }),
+    });
+}
+
+function cell(page: Page, id: string, column: string) {
+  return dataRow(page, id).locator(
+    `[data-slot="data-cell"][data-column="${column}"]`,
+  );
+}
+
+async function dismissToasts(page: Page) {
+  const toasts = page.locator('[data-slot="toast"]');
+  for (let count = await toasts.count(); count > 0; count--) {
+    const current = toasts.last();
+    if (await current.isVisible()) {
+      await current.locator('[data-slot="toast-close"]').click();
+    }
+    await expect.poll(() => toasts.count()).toBeLessThan(count);
+  }
+  await expect(toasts).toHaveCount(0);
+}
+
+async function readToast(page: Page) {
+  const toast = page.locator('[data-slot="toast"]').last();
+  await expect(toast).toBeVisible();
+  const title = (
+    await toast.locator('[data-slot="toast-title"]').textContent()
+  )?.trim();
+  const description = (
+    await toast.locator('[data-slot="toast-description"]').textContent()
+  )?.trim();
+  const actions = await toast.locator('[data-slot="toast-action"]').count();
+  return { toast, title, description, actions };
+}
+
+async function measureFrame(page: Page) {
+  return page.evaluate(() => {
+    const frame = document.querySelector('[data-slot="tab-frame"]');
+    const screen =
+      document.querySelector('[data-slot="table-screen"]') ??
+      document.querySelector('[data-slot="table-history"]');
+    return {
+      windowWidth: window.innerWidth,
+      tabFrameWidth: frame
+        ? Math.round(frame.getBoundingClientRect().width)
+        : null,
+      screenWidth: screen
+        ? Math.round(screen.getBoundingClientRect().width)
+        : null,
+    };
+  });
+}
+
+async function setSelectedRows(page: Page, targetIds: readonly string[]) {
+  const rows = page.locator(
+    '[data-slot="table-screen"] [data-slot="data-row"]',
+  );
+  const count = await rows.count();
+  for (let i = 0; i < count; i++) {
+    const row = rows.nth(i);
+    const id = (
+      await row
+        .locator('[data-slot="data-cell"][data-column="id"]')
+        .textContent()
+    )?.trim();
+    const want = id !== undefined && targetIds.includes(id);
+    const checkbox = row.getByRole("checkbox");
+    const checked = (await checkbox.getAttribute("aria-checked")) === "true";
+    if (checked !== want) await checkbox.click();
+  }
+  const toolbar = page.locator('[data-slot="table-toolbar"]');
+  if (targetIds.length > 0) {
+    await expect(toolbar).toContainText(`${targetIds.length} selected`);
+  }
+}
+
+async function chooseBranch(page: Page, database: string, branchKey: string) {
+  await page.goto(database);
+  const picker = page.locator('[data-slot="data-branch-selector"]').first();
+  if (!(await picker.isVisible()))
+    await page
+      .getByRole("button", { name: "Structured Data", exact: true })
+      .first()
+      .click();
+  await picker.getByRole("button").first().click();
+  await page.getByPlaceholder("Search issues").fill(branchKey);
+  await page.getByRole("option", { name: new RegExp(branchKey) }).click();
+  await expect(picker.getByRole("button")).toContainText(branchKey);
+}
+
+test("08 DE-02 P-284 referenced row failure toasts and P-279 pre-tracking Revert conflict dialog", async ({
+  browser,
+}, info) => {
+  test.setTimeout(180_000);
+  const customOutput = process.env.WORK_SYSTEM_QA_OUTPUT;
+  const shotDir = customOutput ? join(customOutput, "screenshots") : undefined;
+  if (shotDir) await mkdir(shotDir, { recursive: true });
+  const shotPath = (name: string) =>
+    shotDir ? join(shotDir, name) : info.outputPath(name);
+
+  await withInsertFixture(
+    async ({ a, b, rdb, db, branch, origin, channelId, author, invoke }) => {
+      // 1. Seed P-279 pre-tracking table and merge an insert BEFORE row tracking.
+      await db.$client.begin(async (tx) => {
+        await tx`set local role ws_sql_writer`;
+        await tx`
+          create table public.p279_plain (
+            id bigint generated by default as identity primary key,
+            name text not null
+          )`;
+        await tx`insert into public.p279_plain(id, name) values (1, 'Initial')`;
+        await tx`select setval(pg_get_serial_sequence('public.p279_plain', 'id'), 1, true)`;
+        await tx`grant select on public.p279_plain to ws_sql_reader`;
+      });
+      await invoke(a, "rdb.refreshStructure", { rdbId: rdb });
+
+      const localCommand = async (
+        name: string,
+        input: Record<string, unknown>,
+      ) => {
+        const res = await fetch(
+          `${author.discovery.baseUrl}/api/commands/${name}`,
+          {
+            method: "POST",
+            headers: {
+              Origin: origin,
+              Authorization: `Bearer ${author.discovery.token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(input),
+          },
+        );
+        const body = await res.json();
+        expect(res.status, JSON.stringify(body)).toBe(200);
+        return body;
+      };
+
+      const mergePlainInsert = async (id: number, label: string) => {
+        const { threadId } = await invoke(a, "projects.issue.create", {
+          channelId,
+          title: `Insert ${label}`,
+          body: `Seed ${label}`,
+        });
+        const scope = {
+          rdb,
+          branch: threadId,
+          expectedMemberId: a.id,
+          expectedWorkspaceId: rdb,
+        };
+        const snap = await localCommand("local.data.getChanges", scope);
+        const { changes } = await invoke(a, "row.insert", {
+          rdb,
+          branch: threadId,
+          schema: "public",
+          table: "p279_plain",
+          values: { id: String(id), name: label },
+          local_changes: snap.changes,
+        });
+        await localCommand("local.data.record", {
+          ...scope,
+          requestId: postId(),
+          baseHash: snap.hash,
+          changes,
+        });
+        const afterRecord = await localCommand("local.data.getChanges", scope);
+        const pull = await localCommand("local.data.upload", {
+          ...scope,
+          baseHash: afterRecord.hash,
+          targetIds: [
+            ...new Set(
+              afterRecord.changes.map((c: { targetId: string }) => c.targetId),
+            ),
+          ],
+          destination: "create_pull_request",
+          draft: false,
+          body: label,
+        });
+        await invoke(b, "thread.create", {
+          id: postId(),
+          parentThreadId: pull.requestId,
+          body: "Approved",
+          review: { data_version: pull.dataVersion, verdict: "approve" },
+        });
+        const merged = await invoke(b, "pullRequest.merge", {
+          pullRequestId: pull.requestId,
+          expectedDataVersion: pull.dataVersion,
+        });
+        expect(merged.state).toBe("merged");
+      };
+
+      // Merged before row tracking exists on public.p279_plain.
+      await mergePlainInsert(20, "Seed 20 before tracking");
+
+      // 2. Seed P-284 FK tables (NO ACTION, RESTRICT, CASCADE, SET NULL, SET DEFAULT, mixed, unreferenced).
+      await db.$client.begin(async (tx) => {
+        await tx`set local role ws_sql_writer`;
+        await tx`
+          create table public.p284_accounts (
+            id bigint generated by default as identity primary key,
+            name text not null
+          )`;
+        await tx`
+          create table public.p284_deals (
+            id bigint generated by default as identity primary key,
+            account_id bigint references public.p284_accounts(id) on delete no action on update no action,
+            title text not null
+          )`;
+        await tx`
+          create table public.p284_restrict (
+            id bigint generated by default as identity primary key,
+            account_id bigint references public.p284_accounts(id) on delete restrict on update restrict
+          )`;
+        await tx`
+          create table public.p284_cascade (
+            id bigint generated by default as identity primary key,
+            account_id bigint references public.p284_accounts(id) on delete cascade on update cascade
+          )`;
+        await tx`
+          create table public.p284_setnull (
+            id bigint generated by default as identity primary key,
+            account_id bigint references public.p284_accounts(id) on delete set null on update set null
+          )`;
+        await tx`
+          create table public.p284_setdefault (
+            id bigint generated by default as identity primary key,
+            account_id bigint default 1 references public.p284_accounts(id) on delete set default on update set default
+          )`;
+        await tx`
+          insert into public.p284_accounts(id, name) values
+            (1, 'Acme'),
+            (2, 'Globex'),
+            (3, 'Soylent'),
+            (4, 'Umbrella'),
+            (5, 'Wayne'),
+            (6, 'Stark'),
+            (7, 'Initech')`;
+        await tx`select setval(pg_get_serial_sequence('public.p284_accounts', 'id'), 7, true)`;
+        await tx`insert into public.p284_deals(id, account_id, title) values (10, 1, 'Renewal'), (11, 6, 'Mixed')`;
+        await tx`insert into public.p284_restrict(id, account_id) values (20, 2)`;
+        await tx`insert into public.p284_cascade(id, account_id) values (30, 3), (31, 6)`;
+        await tx`insert into public.p284_setnull(id, account_id) values (40, 4)`;
+        await tx`insert into public.p284_setdefault(id, account_id) values (50, 5)`;
+        await tx`grant select on public.p284_accounts, public.p284_deals, public.p284_restrict, public.p284_cascade, public.p284_setnull, public.p284_setdefault to ws_sql_reader`;
+      });
+
+      // Enable row tracking for all existing tables (including p279_plain and p284_accounts).
+      const trackingPass = await trackOriginalTables(db.$client);
+      expect(trackingPass.skipped).toEqual({
+        busy: 0,
+        unsupported: 0,
+        failed: 0,
+      });
+
+      // Merged AFTER row tracking exists on public.p279_plain (for contrast).
+      await mergePlainInsert(21, "Seed 21 after tracking");
+      await invoke(a, "rdb.refreshStructure", { rdbId: rdb });
+
+      const context = await browser.newContext({
+        viewport: { width: 1424, height: 900 },
+      });
+      const receipt: Record<string, unknown> = {
+        scenarios: {},
+        widths: [],
+        revertDialog: {},
+      };
+      const scenarios = receipt.scenarios as Record<string, unknown>;
+      const measuredWidths = receipt.widths as Array<Record<string, unknown>>;
+      const problems: string[] = [];
+
+      try {
+        const page = await openSession(
+          context,
+          origin,
+          a.state.headers,
+          author.discovery,
+        );
+        page.on("pageerror", (error) => problems.push(error.message));
+
+        const database = `${origin}/data/workspace`;
+        await chooseBranch(page, database, "FLOW-001");
+        await page.goto(
+          `${database}/schemas/public/tables/p284_accounts?branch=FLOW-001`,
+        );
+        await expect(dataRow(page, "1")).toBeVisible();
+
+        const toolbar = page.locator('[data-slot="table-toolbar"]');
+        const triggerDelete = async () => {
+          const response = page.waitForResponse(
+            (res) =>
+              res.request().method() === "POST" &&
+              res.url().endsWith("/api/commands/row.delete") &&
+              res.status() === 409,
+          );
+          await toolbar
+            .getByRole("button", { name: "Delete rows", exact: true })
+            .click();
+          const res = await response;
+          expect(res.status()).toBe(409);
+          return readToast(page);
+        };
+
+        // Scenario A: Single-row RESTRICT delete failure
+        await setSelectedRows(page, ["2"]);
+        const singleRestrict = await triggerDelete();
+        expect(singleRestrict.title).toBe("Couldn't delete the row.");
+        expect(singleRestrict.description).toBe(
+          "Rows in other tables refer to this row.",
+        );
+        expect(singleRestrict.actions).toBe(0);
+        await expect(toolbar).toContainText("1 selected");
+        expect((await author.list()).changes).toHaveLength(0);
+        await page.waitForTimeout(250);
+        await page.screenshot({
+          path: shotPath("single-delete-restrict-1124-light.png"),
+          animations: "disabled",
+        });
+        scenarios.singleDeleteRestrict = {
+          selectedIds: ["2"],
+          selectedText: "1 selected",
+          title: singleRestrict.title,
+          description: singleRestrict.description,
+          recordedChangesCount: (await author.list()).changes.length,
+        };
+        await dismissToasts(page);
+
+        // Scenario B: Single-row NO ACTION + CASCADE mixed delete failure (NO ACTION wins)
+        await setSelectedRows(page, ["6"]);
+        const singleMixed = await triggerDelete();
+        expect(singleMixed.title).toBe("Couldn't delete the row.");
+        expect(singleMixed.description).toBe(
+          "Rows in other tables refer to this row.",
+        );
+        expect(singleMixed.actions).toBe(0);
+        expect((await author.list()).changes).toHaveLength(0);
+        scenarios.singleDeleteMixed = {
+          selectedIds: ["6"],
+          selectedText: "1 selected",
+          title: singleMixed.title,
+          description: singleMixed.description,
+          recordedChangesCount: (await author.list()).changes.length,
+        };
+        await dismissToasts(page);
+
+        // Scenario C: Single-row CASCADE delete succeeds in P-284 2b and records both parent and child
+        await setSelectedRows(page, ["3"]);
+        const cascadeDeleteRes = page.waitForResponse(
+          (res) =>
+            res.request().method() === "POST" &&
+            res.url().endsWith("/api/commands/row.delete"),
+        );
+        await toolbar
+          .getByRole("button", { name: "Delete rows", exact: true })
+          .click();
+        expect((await cascadeDeleteRes).status()).toBe(200);
+        await expect
+          .poll(async () => (await author.list()).changes.length)
+          .toBe(2);
+        const cascadeRecorded = (await author.list()).changes;
+        expect(
+          cascadeRecorded
+            .map((c: { tableName?: string }) => c.tableName)
+            .sort(),
+        ).toEqual(["p284_accounts", "p284_cascade"]);
+        await page.waitForTimeout(250);
+        await page.screenshot({
+          path: shotPath("single-delete-cascade-ok-1124-light.png"),
+          animations: "disabled",
+        });
+        scenarios.singleDeleteCascade = {
+          selectedIds: ["3"],
+          recordedChangesCount: cascadeRecorded.length,
+          recordedTables: cascadeRecorded
+            .map((c: { tableName?: string }) => c.tableName)
+            .sort(),
+        };
+        // Discard recorded cascade changes so subsequent error scenarios start clean.
+        {
+          const snap = await author.list();
+          await localCommand("local.data.discard", {
+            rdb,
+            branch,
+            expectedMemberId: a.id,
+            expectedWorkspaceId: rdb,
+            requestId: postId(),
+            baseHash: snap.hash,
+            changes: snap.changes.map((c: { id: string; version: number }) => ({
+              id: c.id,
+              version: c.version,
+            })),
+          });
+          await page.reload();
+          await expect(dataRow(page, "3")).toBeVisible();
+        }
+
+        // Scenario D: Multi-row (2 rows) RESTRICT + unreferenced delete failure across 3 standard widths x light/dark (atomic: 0 recorded)
+        await setSelectedRows(page, ["7", "2"]);
+        for (const dark of [false, true]) {
+          const theme = dark ? "dark" : "light";
+          await previewDarkTokens(page, dark);
+          await expect(toolbar, `after applying ${theme} tokens`).toContainText(
+            "2 selected",
+          );
+          for (const [windowWidth, tabLabel] of widths) {
+            const preview = `${theme} at ${windowWidth}px`;
+            await page.setViewportSize({ width: windowWidth, height: 900 });
+            await expect(toolbar, `after resizing to ${preview}`).toContainText(
+              "2 selected",
+            );
+            const multiRestrict = await triggerDelete();
+            expect(multiRestrict.title).toBe("Couldn't delete 2 rows.");
+            expect(multiRestrict.description).toBe(
+              "Rows in other tables refer to this row.",
+            );
+            expect(multiRestrict.actions).toBe(0);
+            await expect(toolbar).toContainText("2 selected");
+            const recorded = (await author.list()).changes.length;
+            expect(recorded).toBe(0);
+            await page.waitForTimeout(250);
+            const shot = `after-multi-delete-restrict-${tabLabel}-${dark ? "dark" : "light"}.png`;
+            await page.screenshot({
+              path: shotPath(shot),
+              animations: "disabled",
+            });
+            const frame = await measureFrame(page);
+            measuredWidths.push({
+              scenario: "multiDeleteRestrict",
+              theme: dark ? "dark" : "light",
+              expectedTab: tabLabel,
+              ...frame,
+              title: multiRestrict.title,
+              description: multiRestrict.description,
+              recordedChangesCount: recorded,
+              screenshot: `screenshots/${shot}`,
+            });
+            await dismissToasts(page);
+            await expect(
+              toolbar,
+              `after dismissing the toast at ${preview}`,
+            ).toContainText("2 selected");
+            if (!dark && windowWidth === 1424) {
+              scenarios.multiDeleteRestrict = {
+                selectedIds: ["7", "2"],
+                selectedText: "2 selected",
+                title: multiRestrict.title,
+                description: multiRestrict.description,
+                recordedChangesCount: recorded,
+              };
+            }
+          }
+        }
+        await previewDarkTokens(page, false);
+        await page.setViewportSize({ width: 1424, height: 900 });
+        await dismissToasts(page);
+        await setSelectedRows(page, []);
+
+        // Scenario F: Referenced key change — RESTRICT ("Couldn't change id.")
+        const triggerKeyUpdate = async (rowId: string, nextValue: string) => {
+          const row = dataRow(page, rowId);
+          const rowKey = await row.getAttribute("data-row-key");
+          expect(rowKey).toBeTruthy();
+          const begin = page.waitForResponse(
+            (res) =>
+              res.request().method() === "POST" &&
+              res.url().endsWith("/api/commands/row.beginEdit"),
+          );
+          await cell(page, rowId, "id").dblclick();
+          expect((await begin).ok()).toBe(true);
+          const editor = page
+            .locator(
+              `[data-slot="table-screen"] [data-slot="data-row"][data-row-key="${rowKey}"] [data-slot="data-cell"][data-column="id"] input`,
+            )
+            .first();
+          await expect(editor).toBeVisible();
+          const updating = page.waitForResponse(
+            (res) =>
+              res.request().method() === "POST" &&
+              res.url().endsWith("/api/commands/row.update") &&
+              res.status() === 409,
+          );
+          await editor.fill(nextValue);
+          await editor.press("Enter");
+          expect((await updating).status()).toBe(409);
+          return { editor, toast: await readToast(page) };
+        };
+
+        const keyRestrict = await triggerKeyUpdate("2", "200");
+        expect(keyRestrict.toast.title).toBe("Couldn't change id.");
+        expect(keyRestrict.toast.description).toBe(
+          "Rows in other tables refer to this row.",
+        );
+        expect(keyRestrict.toast.actions).toBe(0);
+        expect((await author.list()).changes).toHaveLength(0);
+        await page.waitForTimeout(250);
+        await page.screenshot({
+          path: shotPath("key-change-restrict-1124-light.png"),
+          animations: "disabled",
+        });
+        scenarios.keyChangeRestrict = {
+          rowId: "2",
+          column: "id",
+          attemptedValue: "200",
+          title: keyRestrict.toast.title,
+          description: keyRestrict.toast.description,
+          recordedChangesCount: (await author.list()).changes.length,
+        };
+        await keyRestrict.editor.press("Escape");
+        await dismissToasts(page);
+
+        // Scenario G: Referenced key change — CASCADE succeeds in P-284 2b and records both parent and child
+        {
+          const row = dataRow(page, "3");
+          const rowKey = await row.getAttribute("data-row-key");
+          expect(rowKey).toBeTruthy();
+          const begin = page.waitForResponse(
+            (res) =>
+              res.request().method() === "POST" &&
+              res.url().endsWith("/api/commands/row.beginEdit"),
+          );
+          await cell(page, "3", "id").dblclick();
+          expect((await begin).ok()).toBe(true);
+          const editor = page
+            .locator(
+              `[data-slot="table-screen"] [data-slot="data-row"][data-row-key="${rowKey}"] [data-slot="data-cell"][data-column="id"] input`,
+            )
+            .first();
+          await expect(editor).toBeVisible();
+          const updating = page.waitForResponse(
+            (res) =>
+              res.request().method() === "POST" &&
+              res.url().endsWith("/api/commands/row.update"),
+          );
+          await editor.fill("300");
+          await editor.press("Enter");
+          expect((await updating).status()).toBe(200);
+          await expect
+            .poll(async () => (await author.list()).changes.length)
+            .toBe(2);
+          const updRecorded = (await author.list()).changes;
+          expect(
+            updRecorded.map((c: { tableName?: string }) => c.tableName).sort(),
+          ).toEqual(["p284_accounts", "p284_cascade"]);
+          scenarios.keyChangeCascade = {
+            rowId: "3",
+            column: "id",
+            updatedValue: "300",
+            recordedChangesCount: updRecorded.length,
+          };
+          const snap = await author.list();
+          await localCommand("local.data.discard", {
+            rdb,
+            branch,
+            expectedMemberId: a.id,
+            expectedWorkspaceId: rdb,
+            requestId: postId(),
+            baseHash: snap.hash,
+            changes: snap.changes.map((c: { id: string; version: number }) => ({
+              id: c.id,
+              version: c.version,
+            })),
+          });
+        }
+
+        // Scenario H: P-279 Revert Dialog for pre-tracking change shows conflict
+        await page.goto(
+          `${database}/schemas/public/tables/p279_plain?branch=FLOW-001`,
+        );
+        await expect(dataRow(page, "20")).toBeVisible();
+        await page
+          .getByRole("main")
+          .getByRole("button", { name: "History", exact: true })
+          .click();
+        const historyItems = page.locator('[data-slot="data-history-item"]');
+        await expect(historyItems).toHaveCount(2);
+
+        const preTrackingItem = historyItems.filter({
+          hasText: "Seed 20 before tracking",
+        });
+        await expect(preTrackingItem).toHaveCount(1);
+        await preTrackingItem
+          .getByRole("button", { name: "More", exact: true })
+          .click();
+        const revertPre = page.getByRole("menuitem", {
+          name: "Revert",
+          exact: true,
+        });
+        await expect(revertPre).toBeEnabled();
+        const revertResponse = page.waitForResponse(
+          (res) =>
+            res.request().method() === "POST" &&
+            res.url().endsWith("/api/commands/dataHistory.revert"),
+        );
+        await revertPre.click();
+        const revertRes = await revertResponse;
+        expect(revertRes.ok()).toBe(true);
+        const revertPayload = await revertRes.json();
+        expect(revertPayload.changes).toHaveLength(0);
+        expect(revertPayload.conflicts).toHaveLength(1);
+
+        const dialog = page.getByRole("dialog", {
+          name: "Revert history changes",
+        });
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByText("Branch: FLOW-001")).toBeVisible();
+        await expect(
+          dialog.getByText("public.p279_plain", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          skippedChanges(dialog)
+            .locator("summary")
+            .filter({ hasText: "1 will be skipped." }),
+        ).toBeVisible();
+        await expect(
+          skippedChanges(dialog)
+            .locator("summary")
+            .filter({ hasText: "0 changes will be added." }),
+        ).toBeVisible();
+        await inspectSkippedChanges(dialog, "Seed 20 before tracking");
+        await expect(
+          dialog.getByRole("region", { name: "Reverse changes" }),
+        ).toHaveCount(0);
+        await expect(
+          dialog.getByRole("button", { name: "Add to local changes" }),
+        ).toHaveCount(0);
+        await expect(
+          dialog.getByRole("button", { name: "Close", exact: true }),
+        ).toBeVisible();
+        expect((await author.list()).changes).toHaveLength(0);
+
+        const revertShots: Array<Record<string, unknown>> = [];
+        for (const dark of [false, true]) {
+          await previewDarkTokens(page, dark);
+          for (const [windowWidth, tabLabel] of widths) {
+            await page.setViewportSize({ width: windowWidth, height: 900 });
+            await page.waitForTimeout(200);
+            const shot = `revert-pre-tracking-conflict-${tabLabel}-${dark ? "dark" : "light"}.png`;
+            await page.screenshot({
+              path: shotPath(shot),
+              animations: "disabled",
+            });
+            revertShots.push({
+              theme: dark ? "dark" : "light",
+              expectedTab: tabLabel,
+              ...(await measureFrame(page)),
+              screenshot: `screenshots/${shot}`,
+            });
+          }
+        }
+        await previewDarkTokens(page, false);
+        await page.setViewportSize({ width: 1424, height: 900 });
+        await dialog
+          .getByRole("button", { name: "Close", exact: true })
+          .click();
+        await expect(dialog).toHaveCount(0);
+
+        // Contrast: post-tracking History item reverts cleanly without conflicts.
+        const postTrackingItem = historyItems.filter({
+          hasText: "Seed 21 after tracking",
+        });
+        await expect(postTrackingItem).toHaveCount(1);
+        await postTrackingItem
+          .getByRole("button", { name: "More", exact: true })
+          .click();
+        await page
+          .getByRole("menuitem", { name: "Revert", exact: true })
+          .click();
+        await expect(dialog).toBeVisible();
+        await expect(
+          dialog.getByRole("region", { name: "Reverse changes" }),
+        ).toContainText("Seed 21 after tracking");
+        await expect(skippedChanges(dialog)).toHaveCount(0);
+        await expect(
+          dialog.getByRole("button", { name: "Add to local changes" }),
+        ).toBeEnabled();
+        await page.waitForTimeout(200);
+        await page.screenshot({
+          path: shotPath("revert-post-tracking-ok-1124-light.png"),
+          animations: "disabled",
+        });
+        await dialog
+          .getByRole("button", { name: "Cancel", exact: true })
+          .click();
+        expect((await author.list()).changes).toHaveLength(0);
+
+        receipt.revertDialog = {
+          preTracking: {
+            branch: "FLOW-001",
+            target: "public.p279_plain",
+            serverChanges: revertPayload.changes.length,
+            serverConflicts: revertPayload.conflicts.length,
+            alertTitle: "1 conflict",
+            alertDescription: "These changes will be skipped.",
+            hasReverseChangesRegion: false,
+            hasAddButton: false,
+            recordedChangesCount: (await author.list()).changes.length,
+            captures: revertShots,
+          },
+          postTrackingContrast: {
+            item: "Seed 21 after tracking",
+            hasReverseChangesRegion: true,
+            hasConflictsRegion: false,
+            addButtonEnabled: true,
+            screenshot: "screenshots/revert-post-tracking-ok-1124-light.png",
+          },
+        };
+        receipt.pageErrors = problems;
+        expect(problems).toEqual([]);
+
+        if (customOutput) {
+          await writeFile(
+            join(customOutput, "after-receipt.json"),
+            JSON.stringify(receipt, null, 2),
+          );
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    { readerIsMember: true },
+  );
+});

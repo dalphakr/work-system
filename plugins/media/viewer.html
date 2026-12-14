@@ -1,0 +1,728 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Media</title>
+    <!--work-system-ui-tokens-->
+    <style>
+    :root {
+      color-scheme: light dark;
+      font-family: var(--font-sans,"Geist Variable","Pretendard Variable",system-ui,sans-serif);
+    }
+    body { font-size: var(--text-paragraph-small,.875rem); line-height: var(--text-paragraph-small--line-height,1.25rem);
+      margin: 0;
+    }
+    main {
+      display: grid;
+      justify-items: center;
+      overflow: auto;
+    }
+    main.file:has(> :is(audio, video, .native-audio, .native-video)) {
+      min-height: 100vh;
+      align-items: center;
+    }
+    audio,
+    img,
+    video {
+      display: block;
+      max-width: 100%;
+      max-height: var(--media-height, 100vh);
+    }
+    main:not(.file):has(> button.image) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    main:not(.file) img {
+      /* The host sizes an inline frame from its content. */
+      max-height: var(--media-height, none);
+    }
+    .native-audio {
+      width: min(300px, 100%);
+      /* Native audio controls (54px) and the host's Volume row (24px). */
+      height: min(78px, var(--media-height, 78px));
+    }
+    main.file > .native-audio {
+      max-height: 100vh;
+    }
+    .native-video {
+      aspect-ratio: var(--ratio, 2);
+      width: min(100%, var(--video-width, 300px), calc(var(--media-height, 100vh) * var(--ratio, 2)));
+    }
+    button.image {
+      display: block;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      max-width: 100%;
+      cursor: zoom-in;
+    }
+    /* Keep both axes in the same scroller. A hidden WebKit frame can
+       reset the document offset independently of the image viewport. */
+    main.file:has(> button.image[aria-pressed="true"]) {
+      max-height: 100vh;
+    }
+    button.image[aria-pressed="true"] {
+      max-width: none;
+      justify-self: start;
+      cursor: grab;
+    }
+    button.image[aria-pressed="true"] img {
+      max-width: none;
+      max-height: none;
+    }
+    button.image[aria-pressed="true"]:active { cursor:grabbing }
+    main.file:has(>button.image[aria-pressed="false"]) {
+      height:100vh;
+      align-items:center;
+      grid-template-columns:minmax(0,1fr);
+    }
+    #image-info { position:fixed; top:.5rem; right:.5rem; pointer-events:none; background:var(--secondary); color:var(--secondary-foreground); border-radius:var(--radius-md); padding:.25rem .5rem; font-size:var(--text-paragraph-mini); }
+    #failure { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:.5rem; min-height:100vh; text-align:center; padding:1rem; box-sizing:border-box; }
+    #failure p { margin:0; color:var(--muted-foreground); overflow-wrap:anywhere }
+    #failure button { font: inherit; font-weight: 500; padding-inline: .75rem; height: 2rem; border-radius: var(--radius-md,.5rem); border: 1px solid var(--border); background: var(--background); color: var(--foreground); cursor: pointer }
+    button.image[data-media-open-image] {
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    button:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    [hidden], #failure[hidden] {
+      display: none;
+    }
+    </style>
+  </head>
+  <body>
+    <main aria-label="Media"></main>
+    <span id="image-info" hidden></span>
+    <section id="failure" hidden>
+    <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 2v2"/></svg>
+    <strong>Couldn't load this file.</strong>
+    <p role="status" hidden></p>
+    <button type="button" id="retry" hidden>Try again</button></section>
+    <script>
+    // File and Preview share one self-contained resource in the sandboxed iframe.
+    const view = document.querySelector("main");
+    const failure=document.querySelector("#failure");
+    const info=document.querySelector("#image-info");
+    // A decoded SVG can have browser-supplied dimensions even with only a viewBox.
+    // Check the root of this image's bytes, without building a document or following links.
+    const sizedSvgs = new WeakSet();
+    function checkSvgDimensions(image, bytes) {
+      sizedSvgs.delete(image);
+      const text = new TextDecoder().decode(bytes.subarray(0, 65536));
+      // Skip comments, processing instructions and simple doctypes as text only.
+      const preamble = /\s*(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s+svg\s(?:[^'">\[]|"[^"]*"|'[^']*')*>)/y;
+      let offset = 0;
+      while (preamble.test(text)) offset = preamble.lastIndex;
+      const root = /^\s*<(?:(\w[\w.-]*):)?svg(?=\s)/.exec(text.slice(offset));
+      if (!root) return;
+      const attribute = /\s+([^\s=/>]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y;
+      offset += root[0].length;
+      attribute.lastIndex = offset;
+      const namespace = root[1] ? "xmlns:" + root[1] : "xmlns";
+      let svg = false;
+      const dimensions = new Set();
+      let match;
+      while ((match = attribute.exec(text))) {
+        offset = attribute.lastIndex;
+        const name = match[1];
+        const raw = match[2] ?? match[3];
+        if (name === namespace) svg = raw === "http://www.w3.org/2000/svg";
+        if (name !== "width" && name !== "height") continue;
+        const length = /^\+?((?:\d*\.)?\d+(?:e[+-]?\d+)?)(?:px|in|cm|mm|q|pt|pc)?$/i.exec(raw.trim());
+        const value = Number(length?.[1]);
+        if (!Number.isFinite(value) || value <= 0 || dimensions.has(name)) return;
+        dimensions.add(name);
+      }
+      if (svg && dimensions.size === 2 && /^\s*\/?>/.test(text.slice(offset))) sizedSvgs.add(image);
+    }
+    function reportImage(image,bytes,extension) {
+      if(!view.classList.contains("file"))return;
+      const parts=[];
+      if((extension!=="svg" || sizedSvgs.has(image)) && image.naturalWidth && image.naturalHeight)
+        parts.push(image.naturalWidth+" × "+image.naturalHeight);
+      if(Number.isSafeInteger(bytes)&&bytes>=0) {
+        const unit=bytes>=1024**2?"MB":bytes>=1024?"KB":"B";
+        const value=bytes/(unit==="MB"?1024**2:unit==="KB"?1024:1);
+        parts.push(Number(value.toFixed(value<10?1:0))+" "+unit);
+      }
+      info.textContent=parts.join(" · ");
+      info.hidden=!parts.length;
+    }
+    const statusText = document.querySelector("[role=status]");
+    const retry = document.querySelector("#retry");
+    const requests = new Map();
+    let origin,
+      nextId = 0,
+      file,
+      generation = 0,
+      renewTimer,
+      restoring,
+      releasePosition,
+      imageHoldTimer,
+      imageUrl,
+      surface,
+      disposed = false;
+
+    function send(message) {
+      window.parent.postMessage(
+        { jsonrpc: "2.0", ...message },
+        origin && origin !== "null" ? origin : "*",
+      );
+    }
+    function request(method, params) {
+      const id = ++nextId;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          requests.delete(id);
+          reject(new Error("The workspace did not respond."));
+        }, 15000);
+        requests.set(id, { method, resolve, reject, timer });
+        send({ id, method, params });
+      });
+    }
+    function showError(message) {
+      info.hidden=true;
+      failure.hidden=false;
+      view.hidden=true;
+      statusText.textContent = message;
+      statusText.hidden = false;
+      retry.hidden = false;
+    }
+    // Follow the host's theme, not the system's. A frame whose color scheme
+    // differs from the host's draws an opaque canvas around the media.
+    function applyTheme(context) {
+      const font = context?.styles?.variables?.["--font-sans"];
+      if (font) document.documentElement.style.setProperty("--font-sans",font);
+      if (context?.theme === "light" || context?.theme === "dark")
+        document.documentElement.style.colorScheme = context.theme;
+    }
+    function releaseImageUrl() {
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      imageUrl = undefined;
+    }
+    function clearMedia() {
+      info.hidden=true;
+      restoring = undefined;
+      releasePosition?.();
+      releasePosition = undefined;
+      clearTimeout(imageHoldTimer);
+      if (surface) {
+        const { uri, slot } = surface;
+        surface = undefined;
+        observer.unobserve(slot);
+        void request("work-system/resources/mediaSurface", { uri, bounds: null }).catch(() => {});
+      }
+      releaseImageUrl();
+      clearTimeout(renewTimer);
+      const player = view.querySelector("audio, video");
+      if (player) {
+        player.onloadedmetadata = player.onerror = null;
+        player.pause();
+        player.removeAttribute("src");
+        player.load();
+      }
+      const image = view.querySelector("img");
+      if (image) {
+        image.onerror = image.onload = null;
+        image.removeAttribute("src");
+      }
+      view.replaceChildren();
+    }
+    function positionSurface(force = false) {
+      const current = surface;
+      if (!current) return;
+      const { x, y, width, height } = current.slot.getBoundingClientRect();
+      const bounds = width > 0 && height > 0 ? { x, y, width, height } : null;
+      const signature = JSON.stringify(bounds);
+      if (!force && signature === current.position) return;
+      current.position = signature;
+      const sequence = ++current.sequence;
+      const params = bounds ? { uri: current.uri, kind: file.kind, bounds } : { uri: current.uri, bounds: null };
+      void request("work-system/resources/mediaSurface", params).catch(error => {
+        if (surface !== current || sequence !== current.sequence) return;
+        clearMedia();
+        showError(error.message || "Media unavailable.");
+      });
+    }
+    function showNativeSurface() {
+      if (!surface) {
+        clearMedia();
+        const slot = document.createElement("div");
+        slot.className = "native-" + file.kind;
+        slot.setAttribute("aria-hidden", "true");
+        view.replaceChildren(slot);
+        surface = { uri: file.resourceUri, slot, sequence: 0 };
+        observer.observe(slot);
+      }
+      // A renewed ticket must be applied even when the layout hasn't moved.
+      positionSurface(true);
+    }
+    function selectFile(input) {
+      if (
+        !input ||
+        typeof input.name !== "string" ||
+        !/^(?:ws-file|attachment):\/\//.test(input.resourceUri)
+      ) {
+        generation++;
+        file = undefined;
+        clearMedia();
+        showError("The workspace did not provide a media file.");
+        retry.hidden = true;
+        return;
+      }
+      const kind = /\.(mp3|wav|m4a|ogg|flac)$/i.test(input.name) ? "audio"
+        : /\.(mp4|webm|mov|m4v)$/i.test(input.name) ? "video"
+        : /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(input.name) ? "image"
+        : null;
+      if (!kind) {
+        generation++;
+        file = undefined;
+        clearMedia();
+        showError("This media format is not supported.");
+        retry.hidden = true;
+        return;
+      }
+      if (file?.resourceUri !== input.resourceUri || file.kind !== kind) clearMedia();
+      file = { name: input.name, resourceUri: input.resourceUri, kind };
+      void load();
+    }
+    // Workspace attachments can use a host player. A local Git stream plays
+    // in the guest and keeps the same per-visit settings without its URL.
+    function rememberPlayback(player) {
+      if (!view.classList.contains("file") || !window.openai) return;
+      const state = window.openai;
+      const update = () => {
+        if (disposed || !player.isConnected || !player.readyState || restoring) return;
+        const value = { type: "media", time: player.ended ? 0 : player.currentTime,
+          rate: player.playbackRate, volume: player.volume, muted: player.muted };
+        if (JSON.stringify(value) !== JSON.stringify(state.widgetState))
+          void state.setWidgetState(value).catch(() => {});
+      };
+      player.ontimeupdate = player.onpause = player.onseeked =
+        player.onratechange = player.onvolumechange = update;
+      const saved = state.widgetState;
+      if (saved?.type !== "media" || !Number.isFinite(saved.time) ||
+          !Number.isFinite(saved.rate) || saved.rate < .0625 || saved.rate > 16 ||
+          !Number.isFinite(saved.volume) || saved.volume < 0 || saved.volume > 1 ||
+          typeof saved.muted !== "boolean") return;
+      player.muted = saved.muted;
+      player.volume = saved.volume;
+      player.playbackRate = saved.rate;
+      if (saved.time > 0 && saved.time < player.duration) player.currentTime = saved.time;
+    }
+    function enableImageZoom(button, image) {
+      // PB-08 belongs to the exact file tab. An inline preview is transient.
+      const state = view.classList.contains("file") ? window.openai : undefined;
+      const saved = state?.widgetState;
+      const uri = file.resourceUri;
+      const current = () => button.isConnected && !disposed && file?.resourceUri === uri;
+      const fraction = (n) => Number.isFinite(n) && n >= 0 && n <= 1;
+      let restoringZoom = saved?.type === "image" && saved.actual &&
+        fraction(saved.x) && fraction(saved.y);
+      const remember = () => {
+        if (!state || !current() || restoringZoom) return;
+        const rect = image.getBoundingClientRect();
+        if (!rect.width || !rect.height || !innerWidth || !innerHeight) return;
+        const center = (start, size, viewport) =>
+          (Math.min(size, viewport) / 2 - start) / size;
+        const x = center(rect.left, rect.width, innerWidth);
+        const y = center(rect.top, rect.height, innerHeight);
+        const value = actual() ? { type: "image", actual: true,
+          x: rect.width > innerWidth ? x : .5, y: rect.height > innerHeight ? y : .5 } : null;
+        if (value && (!fraction(value.x) || !fraction(value.y))) return;
+        if (JSON.stringify(value) !== JSON.stringify(state.widgetState))
+          void state.setWidgetState(value).catch(() => {});
+      };
+      const actual = () => button.getAttribute("aria-pressed") === "true";
+      const scrollBy = (dx, dy) => {
+        // An inline preview may still overflow the document.
+        const left = view.scrollLeft, top = view.scrollTop;
+        view.scrollBy(dx, dy);
+        window.scrollBy(dx - (view.scrollLeft - left), dy - (view.scrollTop - top));
+      };
+      function setActual(enabled, event) {
+        const before = image.getBoundingClientRect();
+        button.setAttribute("aria-pressed", String(enabled));
+        button.setAttribute("aria-label", enabled ? "Fit to window" : "Show actual size");
+        if (!enabled || !before.width || !before.height) {
+          if (!enabled) remember();
+          return;
+        }
+        const x = event.detail ? event.clientX : before.left + before.width / 2;
+        const y = event.detail ? event.clientY : before.top + before.height / 2;
+        const after = image.getBoundingClientRect();
+        // Keep the clicked point under the pointer, including a letterboxed image.
+        scrollBy(
+          after.left + (x - before.left) * after.width / before.width - x,
+          after.top + (y - before.top) * after.height / before.height - y,
+        );
+        remember();
+      }
+      setActual(false);
+      const restore = () => {
+        if (!restoringZoom || !current() || !image.naturalWidth || !innerWidth || !innerHeight) return;
+        button.setAttribute("aria-pressed", "true");
+        button.setAttribute("aria-label", "Fit to window");
+        const rect = image.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        scrollBy(rect.left + saved.x * rect.width - innerWidth / 2,
+          rect.top + saved.y * rect.height - innerHeight / 2);
+        restoringZoom = false;
+      };
+      image.addEventListener("load", restore);
+      if (state) {
+        const watch = new AbortController();
+        window.addEventListener("scroll", remember, { capture: true, signal: watch.signal });
+        window.addEventListener("resize", restore, { signal: watch.signal });
+        releasePosition = () => watch.abort();
+      }
+      let drag, moved = false;
+      image.draggable = false;
+      button.onpointerdown = (event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        moved = false;
+        if (!actual() || event.pointerType === "touch") return;
+        drag = { id: event.pointerId, x: Math.round(event.clientX), y: Math.round(event.clientY) };
+        button.setPointerCapture(drag.id);
+      };
+      button.onpointermove = (event) => {
+        if (event.pointerId !== drag?.id || !actual()) return;
+        // Use rounded endpoints so fractional moves add up to the full drag.
+        const x = Math.round(event.clientX), y = Math.round(event.clientY);
+        const dx = drag.x - x, dy = drag.y - y;
+        if (!moved && Math.hypot(dx, dy) < 4) return;
+        moved = true;
+        scrollBy(dx, dy);
+        remember();
+        drag.x = x;
+        drag.y = y;
+      };
+      button.onlostpointercapture = () => { drag = undefined; };
+      button.onclick = (event) => {
+        if (!event.detail || !moved) setActual(!actual(), event);
+        moved = false;
+      };
+      button.onkeydown = (event) => {
+        if (!actual() || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key === "Escape") setActual(false);
+        else {
+          const delta = { ArrowLeft: [-64, 0], ArrowRight: [64, 0], ArrowUp: [0, -64], ArrowDown: [0, 64] }[event.key];
+          if (!delta) return;
+          scrollBy(...delta);
+          remember();
+        }
+        event.preventDefault();
+        event.stopPropagation();
+      };
+    }
+    function imageButton(posted) {
+      const uri = file.resourceUri;
+      const previous = view.querySelector("button.image");
+      if (previous && previous.hasAttribute("data-media-open-image") === posted) return previous;
+      clearTimeout(imageHoldTimer);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "image";
+      const image = document.createElement("img");
+      button.append(image);
+      if (posted) {
+        button.setAttribute("data-media-open-image", uri);
+        button.setAttribute("aria-label", "Open " + file.name);
+        image.draggable = false;
+        const open = (gesture) => {
+          if (disposed || !button.isConnected || file?.resourceUri !== uri) return;
+          void request("work-system/open", { element: "image", target: uri, gesture }).catch(error => {
+            if (button.isConnected) showError(error.message);
+          });
+        };
+        let held = false, startX, startY;
+        const cancelHold = () => clearTimeout(imageHoldTimer);
+        button.addEventListener("pointerdown", event => {
+          cancelHold();
+          held = false;
+          if (event.button !== 0 || !event.isPrimary) return;
+          startX = event.clientX;
+          startY = event.clientY;
+          imageHoldTimer = setTimeout(() => { held = true; open("longPress"); }, 500);
+        });
+        button.addEventListener("pointermove", event => {
+          if (Math.hypot(event.clientX - startX, event.clientY - startY) > 8) cancelHold();
+        });
+        for (const type of ["pointerup", "pointercancel", "pointerleave", "blur"])
+          button.addEventListener(type, cancelHold);
+        button.onclick = (event) => {
+          if (!held) open(!event.detail ? "keyboard" : event.ctrlKey || event.metaKey ? "modifierClick" : "click");
+          held = false;
+        };
+        button.onauxclick = (event) => {
+          if (event.button === 1) { event.preventDefault(); open("middleClick"); }
+        };
+      } else {
+        enableImageZoom(button, image);
+      }
+      view.replaceChildren(button);
+      return button;
+    }
+    function decodeBytes(base64) {
+      if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(base64);
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    }
+    // ImageIO rejects some rectangular ICOs whose frames are ordinary PNGs.
+    function largestIconPng(bytes) {
+      if (bytes.length < 6) return;
+      const header = new DataView(bytes.buffer);
+      const count = header.getUint16(4, true);
+      const directoryEnd = 6 + count * 16;
+      if (header.getUint16(0, true) !== 0 || header.getUint16(2, true) !== 1 || directoryEnd > bytes.length) return;
+      let best;
+      for (let at = 6; at < directoryEnd; at += 16) {
+        const width = bytes[at] || 256, height = bytes[at + 1] || 256;
+        const length = header.getUint32(at + 8, true), start = header.getUint32(at + 12, true);
+        if (length < 33 || start < directoryEnd || start + length > bytes.length) continue;
+        // PNG signature, 13-byte IHDR, and dimensions matching this directory entry.
+        if (header.getUint32(start) !== 0x89504e47 || header.getUint32(start + 4) !== 0x0d0a1a0a ||
+            header.getUint32(start + 8) !== 13 || header.getUint32(start + 12) !== 0x49484452 ||
+            header.getUint32(start + 16) !== width || header.getUint32(start + 20) !== height) continue;
+        if (!best || width * height > best.area) best = { start, length, area: width * height };
+      }
+      if (best) return new Blob([bytes.subarray(best.start, best.start + best.length)], { type: "image/png" });
+    }
+    async function load() {
+      const attempt = ++generation;
+      clearTimeout(renewTimer);
+      failure.hidden=true;
+      view.hidden=false;
+      statusText.hidden = retry.hidden = true;
+      try {
+        const result = await request("work-system/resources/mediaUrl", {
+          uri: file.resourceUri,
+        });
+        if (disposed || attempt !== generation) return;
+        const url = new URL(result.url);
+        const ttl = Date.parse(result.expiresAt) - Date.now();
+        if (
+          !["http:", "https:"].includes(url.protocol) ||
+          url.username ||
+          url.password ||
+          !(ttl > 0)
+        )
+          throw new Error("The workspace returned an unavailable media URL.");
+
+        if (result.nativeSurface === true && (file.kind === "audio" || file.kind === "video")) {
+          showNativeSurface();
+        } else if (file.kind === "audio" || file.kind === "video") {
+          if (surface) clearMedia();
+          const tag = file.kind;
+          const player = view.querySelector(tag) ?? document.createElement(tag);
+          // A repeated renewal can arrive while src is being replaced, when
+          // the browser temporarily reports 0 seconds and paused playback.
+          if (player.getAttribute("src") && !restoring) {
+            restoring = {
+              time: player.currentTime,
+              playing: !player.paused && !player.ended,
+              rate: player.playbackRate,
+            };
+          }
+          player.controls = true;
+          if (tag === "video") player.playsInline = true;
+          player.preload = "metadata";
+          player.setAttribute("aria-label", file.name);
+          player.onloadedmetadata = () => {
+            if (disposed || attempt !== generation || !player.isConnected) return;
+            const resume = restoring;
+            restoring = undefined;
+            if (!resume) return rememberPlayback(player);
+            if (resume.time > 0) player.currentTime = resume.time;
+            player.playbackRate = resume.rate;
+            if (resume.playing) void player.play().catch(() => {});
+          };
+          player.onerror = () => {
+            if (disposed || attempt !== generation || !player.isConnected) return;
+            clearMedia();
+            showError(`The ${tag} could not be loaded.`);
+          };
+          if (!player.isConnected) view.replaceChildren(player);
+          player.src = url.href;
+        } else {
+          const button = imageButton(result.openPostedImage === true &&
+            !view.classList.contains("file") && file.resourceUri.startsWith("attachment://"));
+          const image = button.querySelector("img");
+          image.alt = file.name;
+          const uri = file.resourceUri;
+          const extension = file.name.split(".").at(-1).toLowerCase();
+          const resourceMime = {
+            png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
+            webp: "image/webp", svg: "image/svg+xml", avif: "image/avif",
+            bmp: "image/bmp", ico: "image/x-icon",
+          }[extension];
+          const icon = extension === "ico";
+          const current = () => !disposed && attempt === generation && image.isConnected;
+          const fail = () => {
+            if (!current()) return;
+            clearMedia();
+            showError("The image could not be loaded.");
+          };
+          const showResourceImage = async () => {
+            const result = await request("resources/read", { uri });
+            if (!current()) return;
+            const item = result.contents?.find(item => item.uri === uri);
+            if (!item || (!icon && item.mimeType !== resourceMime)) throw new Error("Invalid image resource.");
+            const bytes = typeof item.blob === "string" ? decodeBytes(item.blob)
+              : extension === "svg" && typeof item.text === "string" ? new TextEncoder().encode(item.text) : null;
+            if (!bytes || bytes.byteLength > 20 * 1024 ** 2) throw new Error("Invalid image resource.");
+            if (extension === "svg" && view.classList.contains("file")) checkSvgDimensions(image, bytes);
+            const blob = (icon && largestIconPng(bytes)) || new Blob([bytes], { type: resourceMime });
+            releaseImageUrl();
+            imageUrl = URL.createObjectURL(blob);
+            image.src = imageUrl;
+          };
+          image.onload=()=>{if(current())reportImage(image,result.byteSize,extension)};
+          image.onerror = fail;
+          const readProjectPng = extension === "png" && uri.startsWith("ws-file://") &&
+            (!view.classList.contains("file") || new URL(uri).searchParams.has("ref"));
+          // For a File SVG, use the same granted bytes for metadata and display instead of a second fetch.
+          const readSvg = extension === "svg" && (view.classList.contains("file") || uri.startsWith("attachment://"));
+          if (readSvg || (uri.startsWith("attachment://") && extension === "png") || readProjectPng) {
+            // The sandboxed image request has no workspace session. Read through this view's grant.
+            await showResourceImage();
+            if (!current()) return;
+          } else {
+            // The desktop viewer can render the issued URL directly. Read
+            // the same resource once only if this image request fails.
+            if (resourceMime) {
+              image.onerror = () => {
+                if (!current()) return;
+                image.onerror = fail;
+                void showResourceImage().catch(fail);
+              };
+            }
+            releaseImageUrl();
+            image.src = url.href;
+          }
+        }
+        renewTimer = setTimeout(load, ttl - Math.min(30000, ttl / 2));
+      } catch (error) {
+        if (!disposed && attempt === generation) {
+          clearMedia();
+          showError(error.message || "Media unavailable.");
+        }
+      }
+    }
+    function teardown() {
+      if (disposed) return;
+      disposed = true;
+      generation++;
+      clearMedia();
+      observer.disconnect();
+      for (const call of requests.values()) {
+        clearTimeout(call.timer);
+        call.reject(new Error("View closed."));
+      }
+      requests.clear();
+    }
+    window.addEventListener("message", (event) => {
+      if (
+        event.source !== window.parent ||
+        (origin !== undefined && event.origin !== origin)
+      )
+        return;
+      const msg = event.data;
+      if (msg?.jsonrpc !== "2.0" || disposed) return;
+      if (typeof msg.method === "string") {
+        if (origin === undefined) return;
+        if (msg.method === "ui/resource-teardown") {
+          teardown();
+          if (msg.id !== undefined) send({ id: msg.id, result: {} });
+        } else if (msg.method === "ui/notifications/host-context-changed") {
+          applyTheme(msg.params);
+        } else if (msg.method === "ui/notifications/tool-input") {
+          const input = msg.params?.arguments;
+          const length = (n) => Number.isFinite(n) && n > 0 ? n + "px" : "";
+          view.style.maxWidth = length(input?.size?.width);
+          view.style.setProperty("--media-height", length(input?.size?.height));
+          selectFile(input?.file);
+        } else if (
+          msg.method === "work-system/notifications/media-state" &&
+          surface && msg.params?.uri === surface.uri
+        ) {
+          if (msg.params.state === "error") {
+            clearMedia();
+            showError(`The ${file.kind} could not be loaded.`);
+          } else if (msg.params.state === "loaded" && file.kind === "video") {
+            const { width, height } = msg.params;
+            if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+              surface.slot.style.setProperty("--video-width", width + "px");
+              surface.slot.style.setProperty("--ratio", String(width / height));
+            }
+          }
+        } else if (
+          msg.method === "notifications/resources/updated" &&
+          file &&
+          msg.params?.uri === file.resourceUri
+        ) {
+          void load();
+        } else if (msg.id !== undefined) {
+          if (msg.method === "ping") send({ id: msg.id, result: {} });
+          else
+            send({
+              id: msg.id,
+              error: { code: -32601, message: "Method not found" },
+            });
+        }
+        return;
+      }
+      const call = requests.get(msg.id);
+      if (!call) return;
+      if (call.method === "ui/initialize" && msg.result) origin = event.origin;
+      requests.delete(msg.id);
+      clearTimeout(call.timer);
+      if (msg.error) call.reject(new Error(msg.error.message));
+      else call.resolve(msg.result);
+    });
+    const observer = new ResizeObserver(() => {
+      if (disposed) return;
+      positionSurface();
+      const height = Math.ceil(view.getBoundingClientRect().height);
+      if (origin !== undefined && height > 0)
+        send({
+          method: "ui/notifications/size-changed",
+          params: {
+            height,
+            width: view.clientWidth,
+          },
+        });
+    });
+    observer.observe(view);
+    // The host clamps bounds to the iframe. Reapply them when the iframe grows.
+    window.addEventListener("resize", () => positionSurface(true));
+    window.addEventListener("scroll", () => positionSurface(), true);
+    window.addEventListener("pagehide", teardown, { once: true });
+    async function initialize() {
+      try {
+        const result = await request("ui/initialize", {
+          protocolVersion: "2026-01-26",
+          appInfo: { name: "Media", version: "0.3.0" },
+          appCapabilities: {},
+        });
+        if (disposed) return;
+        applyTheme(result?.hostContext);
+        if (result?.hostContext?.displayMode === "fullscreen") view.classList.add("file");
+        send({ method: "ui/notifications/initialized" });
+      } catch (error) {
+        if (!disposed) showError(error.message);
+      }
+    }
+    retry.onclick = () => {
+      if (file) void load();
+      else if (origin === undefined) void initialize();
+    };
+    void initialize();
+    </script>
+  </body>
+</html>

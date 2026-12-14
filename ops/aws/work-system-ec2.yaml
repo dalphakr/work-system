@@ -1,0 +1,848 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Work System on EC2 (Compose, EBS/RDS, HTTPS, isolated plugins; P-153, P-208).
+
+Parameters:
+  InstanceType:
+    Type: String
+    Default: t3.medium
+    AllowedValues: [t3.small, t3.medium, t3.large, t3a.medium, t3a.large, m6i.large, m7i.large]
+    Description: EC2 x86_64 instance type.
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Description: AL2023 x86_64 AMI SSM parameter.
+  KeyName:
+    Type: String
+    Default: ""
+    Description: Optional SSH key pair (leave empty for SSM only).
+  AllowedSshCidr:
+    Type: String
+    Default: ""
+    AllowedPattern: '^(?:|\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})$'
+    ConstraintDescription: Empty or IPv4 CIDR.
+    Description: Optional SSH IPv4 CIDR (with KeyName).
+  VpcCidr:
+    Type: String
+    Default: 10.42.0.0/16
+    AllowedPattern: '^\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}$'
+    Description: VPC IPv4 CIDR.
+  DomainName:
+    Type: String
+    Default: ""
+    Description: Optional custom domain (Caddy TLS); empty uses CloudFront HTTPS.
+  HostedZoneId:
+    Type: String
+    Default: ""
+    Description: Optional Route 53 Hosted Zone ID for DomainName A record.
+  AcmeEmail:
+    Type: String
+    Default: ""
+    Description: Optional Let's Encrypt email (custom domain).
+  ServerImageRepository:
+    Type: String
+    Default: ghcr.io/jin-su-choi/work-system-server
+    Description: Server image repository (Q-60).
+  ServerImageTag:
+    Type: String
+    Default: latest
+    Description: Server image tag.
+  RegistryAuthSecretArn:
+    Type: String
+    Default: ""
+    Description: Optional registry pull secret ARN ({"username","password"}).
+  DesktopDownloadUrl:
+    Type: String
+    Default: ""
+    Description: Optional macOS installer HTTPS URL.
+  ServerSecretsArn:
+    Type: String
+    Default: ""
+    Description: Optional JSON secret (database, SQL roles, SMTP).
+  DataVolumeSizeGb:
+    Type: Number
+    Default: 30
+    MinValue: 10
+    MaxValue: 16384
+    Description: Persistent EBS gp3 size (GiB).
+  DataVolumeSnapshotId:
+    Type: String
+    Default: ""
+    Description: Optional EBS snapshot ID to restore (new stacks only).
+  PluginRuntimeImage:
+    Type: String
+    Default: node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+    AllowedPattern: '^[-a-zA-Z0-9./:_]+@sha256:[a-f0-9]{64}$'
+    ConstraintDescription: Must be sha256 digest-pinned.
+    Description: Digest-pinned OCI image for server-run plugins.
+  AllowUnblockedPluginNetwork:
+    Type: String
+    Default: "false"
+    AllowedValues: ["false", "true"]
+    Description: P-153 opt-in; true disables plugin local/IMDS firewall blocking.
+  SmtpFrom:
+    Type: String
+    Default: ""
+    Description: Optional SMTP sender email.
+
+Conditions:
+  IsUsEast1: !Equals [!Ref "AWS::Region", "us-east-1"]
+  HasKeyName: !Not [!Equals [!Ref KeyName, ""]]
+  EnableSsh: !And [!Condition HasKeyName, !Not [!Equals [!Ref AllowedSshCidr, ""]]]
+  HasCustomDomain: !Not [!Equals [!Ref DomainName, ""]]
+  UseCloudFront: !Not [!Condition HasCustomDomain]
+  CreateDnsRecord: !And [!Condition HasCustomDomain, !Not [!Equals [!Ref HostedZoneId, ""]]]
+  HasDataSnapshot: !Not [!Equals [!Ref DataVolumeSnapshotId, ""]]
+  HasRegistryAuthSecret: !Not [!Equals [!Ref RegistryAuthSecretArn, ""]]
+  HasServerSecrets: !Not [!Equals [!Ref ServerSecretsArn, ""]]
+  HasStackSecrets: !Or [!Condition HasRegistryAuthSecret, !Condition HasServerSecrets, !Condition UseCloudFront]
+  AllowLocalNetwork: !Equals [!Ref AllowUnblockedPluginNetwork, "true"]
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-vpc"}]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-igw"}]
+
+  VpcGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Select [0, !Cidr [!Ref VpcCidr, 4, 8]]
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-public-subnet"}]
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-public-rt"}]
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  CloudFrontPrefixListRole:
+    Type: AWS::IAM::Role
+    Condition: UseCloudFront
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+      Policies:
+        - PolicyName: DescribeCloudFrontPrefixList
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ec2:DescribeManagedPrefixLists
+                Resource: "*"
+
+  CloudFrontPrefixListFunction:
+    Type: AWS::Lambda::Function
+    Condition: UseCloudFront
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 30
+      Role: !GetAtt CloudFrontPrefixListRole.Arn
+      Code:
+        ZipFile: |
+          import boto3
+          import cfnresponse
+          N = "com.amazonaws.global.cloudfront.origin-facing"
+          def handler(e, c):
+            pid = e.get("PhysicalResourceId")
+            try:
+              if e["RequestType"] == "Delete":
+                cfnresponse.send(e, c, cfnresponse.SUCCESS, {}, pid)
+                return
+              pls = boto3.client("ec2").describe_managed_prefix_lists(Filters=[{"Name": "prefix-list-name", "Values": [N]}])["PrefixLists"]
+              if not pls:
+                raise RuntimeError(N + " not found")
+              pl = pls[0]["PrefixListId"]
+              cfnresponse.send(e, c, cfnresponse.SUCCESS, {"PrefixListId": pl}, pl)
+            except Exception as ex:
+              cfnresponse.send(e, c, cfnresponse.FAILED, {"Error": str(ex)}, pid)
+
+  CloudFrontPrefixList:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: UseCloudFront
+    Properties:
+      ServiceToken: !GetAtt CloudFrontPrefixListFunction.Arn
+
+  ServerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Work System EC2 ingress
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - !If
+          - HasCustomDomain
+          - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            CidrIp: 0.0.0.0/0
+            Description: HTTP for ACME and HTTPS redirect
+          - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            SourcePrefixListId: !GetAtt CloudFrontPrefixList.PrefixListId
+            Description: HTTP from CloudFront prefix list only
+      SecurityGroupEgress:
+        - IpProtocol: "-1"
+          CidrIp: 0.0.0.0/0
+          Description: Outbound traffic
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-sg"}]
+
+  ServerHttpsIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasCustomDomain
+    Properties:
+      GroupId: !Ref ServerSecurityGroup
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      CidrIp: 0.0.0.0/0
+      Description: HTTPS for custom domain
+
+  ServerSshIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: EnableSsh
+    Properties:
+      GroupId: !Ref ServerSecurityGroup
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+      CidrIp: !Ref AllowedSshCidr
+      Description: Optional SSH
+
+  OriginGuardSecret:
+    Type: AWS::SecretsManager::Secret
+    Condition: UseCloudFront
+    Properties:
+      Description: !Sub "CloudFront origin guard for ${AWS::StackName}"
+      GenerateSecretString:
+        SecretStringTemplate: "{}"
+        GenerateStringKey: guard
+        PasswordLength: 40
+        ExcludePunctuation: true
+
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEC2ContainerRegistryPullOnly"
+      Policies:
+        - PolicyName: CfnInitReadMetadata
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: cloudformation:DescribeStackResource
+                Resource: !Ref AWS::StackId
+        - !If
+          - HasStackSecrets
+          - PolicyName: ReadStackSecrets
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: secretsmanager:GetSecretValue
+                  Resource:
+                    - !If [UseCloudFront, !Ref OriginGuardSecret, !Ref AWS::NoValue]
+                    - !If [HasRegistryAuthSecret, !Ref RegistryAuthSecretArn, !Ref AWS::NoValue]
+                    - !If [HasServerSecrets, !Ref ServerSecretsArn, !Ref AWS::NoValue]
+          - !Ref AWS::NoValue
+
+  ServerInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ServerRole]
+
+  ServerEip:
+    Type: AWS::EC2::EIP
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      Domain: vpc
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-eip"}]
+
+  CloudFrontDistribution:
+    Type: AWS::CloudFront::Distribution
+    Condition: UseCloudFront
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub "Work System HTTPS for ${AWS::StackName}"
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+        Origins:
+          - Id: WorkSystemOrigin
+            DomainName: !Sub
+              - "ec2-${HyphenIp}.${Suffix}"
+              - HyphenIp: !Join ["-", !Split [".", !Ref ServerEip]]
+                Suffix: !If [IsUsEast1, compute-1.amazonaws.com, !Sub "${AWS::Region}.compute.amazonaws.com"]
+            CustomOriginConfig:
+              HTTPPort: 80
+              OriginProtocolPolicy: http-only
+              OriginReadTimeout: 60
+              OriginKeepaliveTimeout: 60
+            OriginCustomHeaders:
+              - HeaderName: X-Work-System-Origin-Guard
+                HeaderValue: !Sub "{{resolve:secretsmanager:${OriginGuardSecret}:SecretString:guard}}"
+        DefaultCacheBehavior:
+          TargetOriginId: WorkSystemOrigin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          OriginRequestPolicyId: 33f36d7e-f396-46d9-90e0-52428a34d9dc
+
+  DataVolume:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      VolumeType: gp3
+      Encrypted: true
+      Size: !Ref DataVolumeSizeGb
+      SnapshotId: !If [HasDataSnapshot, !Ref DataVolumeSnapshotId, !Ref AWS::NoValue]
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-data"}]
+
+  ServerInstance:
+    Type: AWS::EC2::Instance
+    Metadata:
+      AWS::CloudFormation::Init:
+        config:
+          files:
+            /opt/work-system/docker-compose.yml:
+              mode: "000644"
+              owner: root
+              group: root
+              content: |
+                # Work System Compose stack. See ops/aws/README.md.
+
+                services:
+                  postgres:
+                    image: postgres:18
+                    profiles: ["local-db"]
+                    restart: unless-stopped
+                    environment:
+                      POSTGRES_USER: ${POSTGRES_USER:-work_system}
+                      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+                      POSTGRES_DB: ${POSTGRES_DB:-work_system}
+                      PGDATA: /var/lib/postgresql/data/pgdata
+                    volumes:
+                      - ${WORK_SYSTEM_POSTGRES_DIR:-./data/postgres}:/var/lib/postgresql/data
+                    networks:
+                      - internal
+                    healthcheck:
+                      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-work_system} -d ${POSTGRES_DB:-work_system}"]
+                      interval: 10s
+                      timeout: 5s
+                      retries: 10
+                      start_period: 15s
+
+                  # Creates the plugin bridge for plugin-firewall.
+                  plugin-network-init:
+                    image: alpine:3.21
+                    restart: "no"
+                    command: ["/bin/true"]
+                    networks:
+                      - plugin-isolated
+
+                  # Blocks plugin egress to host, IMDS, loopback and internal nets (P-153).
+                  plugin-firewall:
+                    image: alpine:3.21
+                    restart: "no"
+                    depends_on:
+                      plugin-network-init:
+                        condition: service_completed_successfully
+                    network_mode: host
+                    cap_add:
+                      - NET_ADMIN
+                    environment:
+                      WORK_SYSTEM_PLUGIN_BRIDGE: ${WORK_SYSTEM_PLUGIN_BRIDGE:-br-ws-plugin}
+                      WORK_SYSTEM_PLUGIN_SUBNET: ${WORK_SYSTEM_PLUGIN_SUBNET:-172.30.240.0/24}
+                      WORK_SYSTEM_INTERNAL_SUBNET: ${WORK_SYSTEM_INTERNAL_SUBNET:-172.30.241.0/24}
+                      WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: ${WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK:-0}
+                    volumes:
+                      - ./setup-plugin-firewall.sh:/usr/local/bin/setup-plugin-firewall.sh:ro
+                      - plugin-firewall-state:/state
+                    entrypoint: ["/bin/sh", "/usr/local/bin/setup-plugin-firewall.sh"]
+
+                  # Sole docker.sock holder; passes only work-system-plugin-* sandboxes.
+                  plugin-proxy:
+                    image: ${WORK_SYSTEM_PLUGIN_IMAGE:-node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb}
+                    restart: unless-stopped
+                    depends_on:
+                      plugin-firewall:
+                        condition: service_completed_successfully
+                    environment:
+                      DOCKER_SOCKET_PATH: /var/run/docker.sock
+                      PROXY_BIND_HOST: 0.0.0.0
+                      PROXY_PORT: "2375"
+                      ALLOWED_PLUGIN_IMAGE: ${WORK_SYSTEM_PLUGIN_IMAGE:-node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb}
+                      ALLOWED_PLUGIN_NETWORK: ${WORK_SYSTEM_PLUGIN_OCI_NETWORK:-work-system-plugin-isolated}
+                      ALLOWED_PLUGIN_DATA_VOLUME: ${WORK_SYSTEM_PLUGIN_DATA_VOLUME:-work-system-plugin-runtime}
+                      PLUGIN_DATA_VOLUME_DIR: /plugin-runtime
+                      WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: ${WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK:-0}
+                    volumes:
+                      - /var/run/docker.sock:/var/run/docker.sock
+                      - ./plugin-proxy.mjs:/opt/work-system/plugin-proxy.mjs:ro
+                      - plugin-firewall-state:/run/work-system-plugin-firewall:ro
+                      - plugin-runtime-data:/plugin-runtime:ro
+                    command: ["node", "/opt/work-system/plugin-proxy.mjs"]
+                    networks:
+                      - internal
+                    healthcheck:
+                      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:2375/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+                      interval: 10s
+                      timeout: 5s
+                      retries: 6
+                      start_period: 5s
+
+                  server:
+                    stop_grace_period: 90s
+                    image: ${WORK_SYSTEM_IMAGE:-ghcr.io/jin-su-choi/work-system-server:latest}
+                    restart: unless-stopped
+                    depends_on:
+                      postgres:
+                        condition: service_healthy
+                        required: false
+                      plugin-proxy:
+                        condition: service_healthy
+                    environment:
+                      NODE_ENV: production
+                      HOST: 0.0.0.0
+                      PORT: "3000"
+                      WORK_SYSTEM_DATA_DIR: /data
+                      DATABASE_URL: ${DATABASE_URL:-}
+                      WORK_SYSTEM_SQL_SANDBOX_PASSWORD: ${WORK_SYSTEM_SQL_SANDBOX_PASSWORD:-}
+                      WORK_SYSTEM_ANCHOR_CLEANUP_PASSWORD: ${WORK_SYSTEM_ANCHOR_CLEANUP_PASSWORD:-}
+                      WORK_SYSTEM_PUBLIC_URL: ${WORK_SYSTEM_PUBLIC_URL:-}
+                      WORK_SYSTEM_TRUSTED_PROXIES: ${WORK_SYSTEM_TRUSTED_PROXIES:-172.30.241.0/24}
+                      WORK_SYSTEM_TRUST_CLOUDFRONT_VIEWER_ADDRESS: ${WORK_SYSTEM_TRUST_CLOUDFRONT_VIEWER_ADDRESS:-false}
+                      WORK_SYSTEM_DESKTOP_DOWNLOAD_URL: ${WORK_SYSTEM_DESKTOP_DOWNLOAD_URL:-}
+                      SMTP_URL: ${SMTP_URL:-}
+                      SMTP_FROM: ${SMTP_FROM:-}
+                      WORK_SYSTEM_PLUGIN_OCI: /usr/local/bin/work-system-plugin-oci
+                      WORK_SYSTEM_PLUGIN_IMAGE: ${WORK_SYSTEM_PLUGIN_IMAGE:-node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb}
+                      WORK_SYSTEM_PLUGIN_OCI_NETWORK: ${WORK_SYSTEM_PLUGIN_OCI_NETWORK:-work-system-plugin-isolated}
+                      WORK_SYSTEM_PLUGIN_DATA_VOLUME: ${WORK_SYSTEM_PLUGIN_DATA_VOLUME:-work-system-plugin-runtime}
+                      WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: ${WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK:-0}
+                    volumes:
+                      - ${WORK_SYSTEM_HOST_DATA_DIR:?Set WORK_SYSTEM_HOST_DATA_DIR}:/data
+                      - plugin-runtime-data:/data/plugin-runtime
+                      - ./plugin-oci.mjs:/usr/local/bin/work-system-plugin-oci:ro
+                    networks:
+                      - internal
+                    healthcheck:
+                      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+                      interval: 15s
+                      timeout: 5s
+                      retries: 10
+                      start_period: 30s
+
+                  caddy:
+                    image: caddy:2-alpine
+                    restart: unless-stopped
+                    depends_on:
+                      server:
+                        condition: service_healthy
+                    ports:
+                      - "${WORK_SYSTEM_HTTP_PORT:-80}:80"
+                      - "${WORK_SYSTEM_HTTPS_PORT:-443}:443"
+                    environment:
+                      WORK_SYSTEM_CADDY_SITE: ${WORK_SYSTEM_CADDY_SITE:-:80}
+                      ACME_EMAIL: ${ACME_EMAIL:-}
+                      WORK_SYSTEM_PUBLIC_HOST: ${WORK_SYSTEM_PUBLIC_HOST:-}
+                      WORK_SYSTEM_ORIGIN_GUARD: ${WORK_SYSTEM_ORIGIN_GUARD:-}
+                    volumes:
+                      - ./${WORK_SYSTEM_CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro
+                      - ${WORK_SYSTEM_CADDY_DATA_DIR:-./data/caddy/data}:/data
+                      - ${WORK_SYSTEM_CADDY_CONFIG_DIR:-./data/caddy/config}:/config
+                    networks:
+                      - internal
+
+                networks:
+                  internal:
+                    name: ${WORK_SYSTEM_INTERNAL_NETWORK:-work-system-internal}
+                    driver: bridge
+                    ipam:
+                      config:
+                        - subnet: ${WORK_SYSTEM_INTERNAL_SUBNET:-172.30.241.0/24}
+                  plugin-isolated:
+                    name: ${WORK_SYSTEM_PLUGIN_OCI_NETWORK:-work-system-plugin-isolated}
+                    driver: bridge
+                    driver_opts:
+                      com.docker.network.bridge.name: ${WORK_SYSTEM_PLUGIN_BRIDGE:-br-ws-plugin}
+                      com.docker.network.bridge.enable_icc: "false"
+                    ipam:
+                      config:
+                        - subnet: ${WORK_SYSTEM_PLUGIN_SUBNET:-172.30.240.0/24}
+
+                volumes:
+                  plugin-firewall-state:
+                  plugin-runtime-data:
+                    name: ${WORK_SYSTEM_PLUGIN_DATA_VOLUME:-work-system-plugin-runtime}
+                    driver: local
+                    driver_opts:
+                      type: none
+                      o: bind
+                      device: ${WORK_SYSTEM_HOST_DATA_DIR:?Set WORK_SYSTEM_HOST_DATA_DIR}/plugin-runtime
+            /opt/work-system/docker-compose.unblocked-plugins.yml:
+              mode: "000644"
+              owner: root
+              group: root
+              content: |
+                # Opt-in, default OFF (P-153, 07 PX-03): plugins may reach host and link-local. See README.
+
+                services:
+                  plugin-firewall:
+                    environment:
+                      WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: "1"
+                  plugin-proxy:
+                    environment:
+                      WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: "1"
+                  server:
+                    environment:
+                      WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: "1"
+            /opt/work-system/Caddyfile:
+              mode: "000644"
+              owner: root
+              group: root
+              content: |
+                {$WORK_SYSTEM_CADDY_SITE::80} {
+                	reverse_proxy server:3000 {
+                		header_up X-Forwarded-Host {host}
+                		header_up X-Forwarded-Proto {scheme}
+                	}
+                }
+            /opt/work-system/Caddyfile.cloudfront:
+              mode: "000644"
+              owner: root
+              group: root
+              content: |
+                {
+                	auto_https off
+                }
+
+                :80 {
+                	handle /healthz {
+                		reverse_proxy server:3000
+                	}
+
+                	@from_cloudfront {
+                		header X-Work-System-Origin-Guard {$WORK_SYSTEM_ORIGIN_GUARD}
+                	}
+
+                	handle @from_cloudfront {
+                		reverse_proxy server:3000 {
+                			header_up X-Forwarded-Host {$WORK_SYSTEM_PUBLIC_HOST}
+                			header_up X-Forwarded-Proto https
+                		}
+                	}
+
+                	handle {
+                		redir https://{$WORK_SYSTEM_PUBLIC_HOST}{uri} 308
+                	}
+                }
+            /opt/work-system/plugin-helpers.tar.gz:
+              mode: "000644"
+              owner: root
+              group: root
+              encoding: base64
+              content: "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"
+            /opt/work-system/stack-config.env:
+              mode: "000600"
+              owner: root
+              group: root
+              content: !Sub
+                - |
+                  AWS_REGION=${AWS::Region}
+                  DATA_VOLUME_ID=${DataVolume}
+                  WORK_SYSTEM_IMAGE=${ServerImageRepository}:${ServerImageTag}
+                  REGISTRY_AUTH_SECRET_ARN=${RegistryAuthSecretArn}
+                  SERVER_SECRETS_ARN=${ServerSecretsArn}
+                  WORK_SYSTEM_PUBLIC_URL=https://${PublicHost}
+                  WORK_SYSTEM_PUBLIC_HOST=${PublicHost}
+                  WORK_SYSTEM_CADDYFILE=${CaddyfileName}
+                  WORK_SYSTEM_CADDY_SITE=${CaddySite}
+                  ORIGIN_GUARD_SECRET_ARN=${OriginGuardSecretArn}
+                  WORK_SYSTEM_TRUST_CLOUDFRONT_VIEWER_ADDRESS=${TrustCloudFrontViewerAddress}
+                  ACME_EMAIL=${AcmeEmail}
+                  WORK_SYSTEM_DESKTOP_DOWNLOAD_URL=${DesktopDownloadUrl}
+                  WORK_SYSTEM_PLUGIN_IMAGE=${PluginRuntimeImage}
+                  WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=${AllowLocalNetworkFlag}
+                  SMTP_FROM=${SmtpFrom}
+                - PublicHost: !If [HasCustomDomain, !Ref DomainName, !GetAtt CloudFrontDistribution.DomainName]
+                  CaddyfileName: !If [HasCustomDomain, "Caddyfile", "Caddyfile.cloudfront"]
+                  CaddySite: !If [HasCustomDomain, !Ref DomainName, ":80"]
+                  OriginGuardSecretArn: !If [UseCloudFront, !Ref OriginGuardSecret, ""]
+                  TrustCloudFrontViewerAddress: !If [UseCloudFront, "true", "false"]
+                  AllowLocalNetworkFlag: !If [AllowLocalNetwork, "1", "0"]
+            /opt/work-system/bootstrap.sh:
+              mode: "000755"
+              owner: root
+              group: root
+              content: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                source /opt/work-system/stack-config.env
+                sec() { aws secretsmanager get-secret-value --region "$AWS_REGION" --secret-id "$1" --query SecretString --output text; }
+                SERVER_SECRETS='{}'
+                WORK_SYSTEM_ORIGIN_GUARD=""
+                if [ -n "$ORIGIN_GUARD_SECRET_ARN" ]; then
+                  WORK_SYSTEM_ORIGIN_GUARD="$(sec "$ORIGIN_GUARD_SECRET_ARN" | jq -er '.guard')"
+                  [ -n "$WORK_SYSTEM_ORIGIN_GUARD" ]
+                fi
+                if [ -n "$SERVER_SECRETS_ARN" ]; then
+                  SERVER_SECRETS="$(sec "$SERVER_SECRETS_ARN")"
+                fi
+                tar -xzf /opt/work-system/plugin-helpers.tar.gz -C /opt/work-system
+                chmod 0644 /opt/work-system/plugin-proxy.mjs
+                chmod 0755 /opt/work-system/plugin-oci.mjs /opt/work-system/setup-plugin-firewall.sh
+
+                VOL_NO_DASH="${DATA_VOLUME_ID//-/}"
+                DEV=""
+                for _ in $(seq 1 90); do
+                  for candidate in /sys/block/nvme*/device/serial; do
+                    [ -f "$candidate" ] || continue
+                    if [ "$(tr -d ' \n' < "$candidate")" = "$VOL_NO_DASH" ]; then
+                      DEV="/dev/$(basename "$(dirname "$(dirname "$candidate")")")"
+                      break 2
+                    fi
+                  done
+                  for fallback in /dev/xvdf /dev/sdf; do
+                    if [ -b "$fallback" ]; then
+                      DEV="$fallback"
+                      break 2
+                    fi
+                  done
+                  sleep 2
+                done
+                if [ -z "$DEV" ]; then
+                  echo "Timed out waiting for EBS data volume $DATA_VOLUME_ID" >&2
+                  exit 1
+                fi
+
+                if ! blkid "$DEV" >/dev/null 2>&1; then
+                  mkfs.ext4 -L work-system-data "$DEV"
+                fi
+                mkdir -p /mnt/work-system-data
+                if ! mountpoint -q /mnt/work-system-data; then
+                  mount "$DEV" /mnt/work-system-data
+                fi
+                UUID="$(blkid -s UUID -o value "$DEV")"
+                if ! grep -q "UUID=$UUID " /etc/fstab; then
+                  echo "UUID=$UUID /mnt/work-system-data ext4 defaults,nofail 0 2" >> /etc/fstab
+                fi
+
+                mkdir -p /mnt/work-system-data/{server/plugin-runtime,caddy/data,caddy/config,config,downloads}
+                chown -R 1000:1000 /mnt/work-system-data/server /mnt/work-system-data/downloads
+
+                PG_ENV=/mnt/work-system-data/config/postgres.env
+                if [ ! -f "$PG_ENV" ]; then
+                  umask 077
+                  printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > "$PG_ENV"
+                fi
+                chmod 600 "$PG_ENV"
+                source "$PG_ENV"
+                COMPOSE_PROFILES=""
+                if [ -d /mnt/work-system-data/postgres/pgdata ] && ! jq -e '.DATABASE_URL // empty | length > 0' <<<"$SERVER_SECRETS" >/dev/null; then
+                  COMPOSE_PROFILES=local-db
+                fi
+
+                REG_HOST="${WORK_SYSTEM_IMAGE%%/*}"
+                if [ -n "$REGISTRY_AUTH_SECRET_ARN" ]; then
+                  SECRET_JSON="$(sec "$REGISTRY_AUTH_SECRET_ARN")"
+                  REG_USER="$(printf '%s' "$SECRET_JSON" | jq -r '.username')"
+                  REG_PASS="$(printf '%s' "$SECRET_JSON" | jq -r '.password')"
+                  printf '%s' "$REG_PASS" | docker login "$REG_HOST" -u "$REG_USER" --password-stdin
+                elif [[ $REG_HOST == *.dkr.ecr.* ]]; then
+                  mkdir -p /root/.docker
+                  printf '{"credHelpers":{"%s":"ecr-login"}}' "$REG_HOST" >/root/.docker/config.json
+                fi
+
+                if [ -n "$ACME_EMAIL" ] && [ "$WORK_SYSTEM_CADDYFILE" = "Caddyfile" ]; then
+                  { printf '{\n\temail %s\n}\n\n' "$ACME_EMAIL"; cat /opt/work-system/Caddyfile; } > /opt/work-system/Caddyfile.acme
+                  WORK_SYSTEM_CADDYFILE="Caddyfile.acme"
+                fi
+                umask 077
+                cat > /opt/work-system/.env <<EOF
+                WORK_SYSTEM_IMAGE=$WORK_SYSTEM_IMAGE
+                WORK_SYSTEM_PUBLIC_URL=$WORK_SYSTEM_PUBLIC_URL
+                WORK_SYSTEM_PUBLIC_HOST=$WORK_SYSTEM_PUBLIC_HOST
+                WORK_SYSTEM_CADDYFILE=$WORK_SYSTEM_CADDYFILE
+                WORK_SYSTEM_CADDY_SITE=$WORK_SYSTEM_CADDY_SITE
+                WORK_SYSTEM_ORIGIN_GUARD=$WORK_SYSTEM_ORIGIN_GUARD
+                ACME_EMAIL=$ACME_EMAIL
+                WORK_SYSTEM_TRUSTED_PROXIES=172.30.241.0/24
+                WORK_SYSTEM_TRUST_CLOUDFRONT_VIEWER_ADDRESS=$WORK_SYSTEM_TRUST_CLOUDFRONT_VIEWER_ADDRESS
+                COMPOSE_PROFILES=$COMPOSE_PROFILES
+                POSTGRES_USER=work_system
+                POSTGRES_PASSWORD=$POSTGRES_PASSWORD
+                POSTGRES_DB=work_system
+                WORK_SYSTEM_HOST_DATA_DIR=/mnt/work-system-data/server
+                WORK_SYSTEM_POSTGRES_DIR=/mnt/work-system-data/postgres
+                WORK_SYSTEM_CADDY_DATA_DIR=/mnt/work-system-data/caddy/data
+                WORK_SYSTEM_CADDY_CONFIG_DIR=/mnt/work-system-data/caddy/config
+                WORK_SYSTEM_PLUGIN_IMAGE=$WORK_SYSTEM_PLUGIN_IMAGE
+                WORK_SYSTEM_PLUGIN_OCI_NETWORK=work-system-plugin-isolated
+                WORK_SYSTEM_PLUGIN_DATA_VOLUME=work-system-plugin-runtime
+                WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK=$WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK
+                WORK_SYSTEM_DESKTOP_DOWNLOAD_URL=$WORK_SYSTEM_DESKTOP_DOWNLOAD_URL
+                SMTP_FROM=$SMTP_FROM
+                EOF
+                if [ "$COMPOSE_PROFILES" = local-db ]; then
+                  echo "DATABASE_URL=postgres://work_system:$POSTGRES_PASSWORD@postgres:5432/work_system" >> /opt/work-system/.env
+                fi
+                jq -r 'to_entries[] | select(.key | IN("DATABASE_URL","SMTP_URL","WORK_SYSTEM_SQL_SANDBOX_PASSWORD","WORK_SYSTEM_ANCHOR_CLEANUP_PASSWORD")) | "\(.key)=\((.value // "") | @json | gsub("\\$"; "$$"))"' <<<"$SERVER_SECRETS" >> /opt/work-system/.env
+
+                COMPOSE_ARGS="-f /opt/work-system/docker-compose.yml"
+                if [ "$WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK" = "1" ]; then
+                  COMPOSE_ARGS="$COMPOSE_ARGS -f /opt/work-system/docker-compose.unblocked-plugins.yml"
+                fi
+                cat > /etc/systemd/system/work-system.service <<EOF
+                [Unit]
+                Description=Work System Docker Compose Stack
+                After=docker.service network-online.target
+                Requires=docker.service
+
+                [Service]
+                Type=oneshot
+                RemainAfterExit=yes
+                WorkingDirectory=/opt/work-system
+                ExecStart=/usr/bin/docker compose $COMPOSE_ARGS up -d --remove-orphans
+                ExecReload=/usr/bin/docker compose $COMPOSE_ARGS up -d --remove-orphans
+                ExecStop=/usr/bin/docker compose $COMPOSE_ARGS down
+                TimeoutStopSec=180
+
+                [Install]
+                WantedBy=multi-user.target
+                EOF
+                systemctl daemon-reload
+                systemctl enable work-system.service
+                systemctl reload-or-restart work-system.service
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref ServerInstanceProfile
+      KeyName: !If [HasKeyName, !Ref KeyName, !Ref AWS::NoValue]
+      SubnetId: !Ref PublicSubnet
+      SecurityGroupIds:
+        - !Ref ServerSecurityGroup
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 20
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+      UserData:
+        Fn::Base64: !Sub |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          dnf update -y
+          dnf install -y aws-cfn-bootstrap jq iptables-nft amazon-ecr-credential-helper
+          curl -fsSL https://download.docker.com/linux/centos/gpg -o /tmp/k
+          [ "$(gpg --show-keys --with-colons /tmp/k|awk -F: '/^fpr/{print $10;exit}')" = 060A61C51B558A7F742B77AAC52FEB6B621E9F35 ]
+          rpm --import /tmp/k
+          printf '[docker-ce-stable]\nbaseurl=https://download.docker.com/linux/centos/9/$basearch/stable\ngpgcheck=1\n' >/etc/yum.repos.d/docker-ce.repo
+          dnf install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+          systemctl enable --now docker
+          /opt/aws/bin/cfn-init -v --stack "${AWS::StackName}" --resource ServerInstance --region "${AWS::Region}"
+          /opt/work-system/bootstrap.sh
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-server"}]
+
+  DataVolumeAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Properties:
+      Device: /dev/sdf
+      InstanceId: !Ref ServerInstance
+      VolumeId: !Ref DataVolume
+
+  ServerEipAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt ServerEip.AllocationId
+      InstanceId: !Ref ServerInstance
+
+  DnsRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: CreateDnsRecord
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!Ref ServerEip]
+
+Outputs:
+  WorkspaceUrl:
+    Description: HTTPS URL for Work System app.
+    Value: !If
+      - HasCustomDomain
+      - !Sub "https://${DomainName}"
+      - !Sub "https://${CloudFrontDistribution.DomainName}"
+  HttpsMode:
+    Description: Active HTTPS mode.
+    Value: !If [HasCustomDomain, "CustomDomain-LetsEncrypt", "CloudFront-DefaultDomain"]
+  ElasticIp:
+    Description: Elastic IP.
+    Value: !Ref ServerEip
+  InstanceId:
+    Description: EC2 instance ID.
+    Value: !Ref ServerInstance
+  DataVolumeId:
+    Description: Persistent EBS data volume ID (Retain).
+    Value: !Ref DataVolume
+  SetupCodeCommand:
+    Description: Command to read WORK_SYSTEM_SETUP_CODE (02 A-03).
+    Value: !Sub "aws ssm start-session --target ${ServerInstance} # then: cd /opt/work-system && sudo docker compose logs server | grep WORK_SYSTEM_SETUP_CODE"

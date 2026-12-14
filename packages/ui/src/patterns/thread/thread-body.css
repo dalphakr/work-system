@@ -1,0 +1,84 @@
+@reference "../../styles/globals.css";
+
+@layer utilities {
+  /* Widget roots take part in block spacing. Their children own their layout,
+     including when the widget itself is the post's only div. */
+  @scope ([data-slot="thread-body"]) to (
+    :is(
+        [data-slot="query-block"],
+        [data-slot="query-block-editor"],
+        [data-slot="evidence-component"],
+        [data-slot="evidence-input"]
+      )
+      > *
+  ) {
+    :scope > * + *,
+    :scope > div:only-child > * + * {
+      @apply mt-3.5;
+    }
+    :scope ol {
+      @apply list-decimal ps-5.25;
+    }
+    :scope ul {
+      @apply list-disc ps-5.25;
+    }
+    :scope li :is(ol, ul) {
+      @apply mt-0;
+    }
+    :scope :is(h1, h2, h3, h4, h5, h6) {
+      @apply text-heading-4 font-medium;
+    }
+    :scope strong {
+      @apply font-semibold;
+    }
+    :scope a {
+      @apply underline underline-offset-4;
+    }
+    /* A sent skill stays inert over the app's full-width thread link. */
+    :scope [data-slot="composer-skill-chip"] {
+      @apply pointer-events-auto;
+    }
+    :scope code {
+      @apply font-mono;
+    }
+    :scope pre {
+      @apply overflow-x-auto rounded-lg border border-border p-2.5 text-xs;
+    }
+    :scope blockquote {
+      @apply border-l border-border ps-4 text-muted-foreground;
+    }
+    :scope :is(.contains-task-list, [data-type="taskList"]) {
+      @apply list-none ps-0;
+    }
+    :scope .task-list-item > input {
+      @apply me-2;
+    }
+    :scope [data-type="taskList"] > li {
+      @apply flex gap-2;
+    }
+    :scope summary {
+      @apply cursor-pointer;
+    }
+    :scope details > :not(summary) {
+      @apply mt-2 ms-5.25;
+    }
+    :scope table {
+      @apply max-w-full border-collapse;
+    }
+    :scope :is(th, td) {
+      @apply border border-border px-2 py-1;
+    }
+    :scope th {
+      @apply bg-muted text-left font-medium;
+    }
+    :scope img {
+      @apply h-auto max-h-90 w-auto max-w-full rounded-lg;
+    }
+    :scope hr {
+      @apply border-border;
+    }
+    :scope mark {
+      @apply rounded-sm bg-badge-amber px-0.5 text-foreground;
+    }
+  }
+}

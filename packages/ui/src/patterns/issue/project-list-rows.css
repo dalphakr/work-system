@@ -1,0 +1,328 @@
+@reference "../../styles/globals.css";
+
+/* The width is the list inside the frame, including in the split and Drawer. */
+[data-slot="issue-group"] {
+  container-name: project-list;
+}
+
+/* Review disclosure follows the frame, before the list's horizontal padding. */
+[data-slot="reviews-screen"] {
+  container: reviews-frame / inline-size;
+  min-width: 0;
+}
+
+[data-measure-issue-id]::before {
+  content: attr(data-measure-issue-id);
+}
+
+@container project-list (width >= 0px) {
+  [data-slot="issue-row"] {
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
+    column-gap: 0;
+  }
+
+  [data-slot="pull-request-row"] {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    column-gap: 0;
+  }
+
+  :is([data-slot="issue-meta"], [data-slot="pull-request-meta"]) {
+    display: contents;
+  }
+
+  [data-slot="list-row-icons"] {
+    grid-area: 1 / 1;
+  }
+
+  [data-list-row-id] {
+    grid-area: 1 / 2;
+    margin-inline: --spacing(2);
+  }
+
+  [data-slot="list-row-title"] {
+    grid-area: 1 / 3;
+  }
+
+  [data-slot="issue-row"] [data-list-row-id] {
+    inline-size: var(--project-issue-id-width, auto);
+  }
+
+  [data-slot="issue-row"][data-has-badges] [data-slot="list-row-title"] {
+    grid-column-end: 6;
+  }
+
+  [data-slot="issue-row"][data-has-badges]:where(
+      :not(:has([data-slot="issue-assignee"]))
+    )
+    [data-slot="list-row-title"] {
+    grid-column-end: -1;
+  }
+
+  [data-slot="issue-status-slot"] {
+    display: contents;
+  }
+
+  [data-slot="issue-status"] {
+    grid-area: 2 / 3 / auto / 7;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    margin-inline: 0;
+  }
+
+  [data-slot="issue-assignee"] {
+    grid-area: 1 / 6;
+  }
+
+  [data-slot="issue-due"] {
+    grid-area: 1 / 5;
+    margin-inline-start: --spacing(2);
+  }
+
+  [data-slot="issue-due"]:empty {
+    display: none;
+  }
+
+  [data-slot="issue-row"][data-has-badges] [data-slot="issue-due"] {
+    grid-area: 2 / 5 / auto / 7;
+  }
+
+  [data-slot="issue-row"][data-has-badges]:has(
+      [data-slot="issue-due"]:not(:empty)
+    )
+    [data-slot="issue-status"] {
+    grid-column-end: 5;
+  }
+
+  [data-slot="issue-ended"] {
+    grid-area: 1 / 5;
+    justify-self: end;
+    margin-inline-start: --spacing(2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  [data-slot="issue-optional-badges"] {
+    min-inline-size: 0;
+    flex-wrap: wrap;
+    gap: --spacing(1) --spacing(2);
+    max-block-size: --spacing(5);
+    overflow: clip;
+  }
+
+  [data-slot="issue-private"] {
+    order: 1;
+  }
+
+  [data-slot="pull-request-status-slot"] {
+    grid-area: 2 / 3 / auto / 5;
+    flex-wrap: nowrap;
+  }
+}
+
+@container project-list (width >= 720px) {
+  [data-slot="issue-row"][data-list-size="standard"]
+    [data-slot="list-row-title"] {
+    grid-column-end: auto;
+  }
+
+  [data-slot="pull-request-row"][data-list-size="standard"] [data-list-row-id] {
+    min-inline-size: --spacing(24);
+  }
+
+  [data-slot="issue-row"][data-list-size="standard"]
+    [data-slot="issue-status"] {
+    grid-area: 1 / 4;
+    margin-inline-start: --spacing(2);
+  }
+
+  [data-slot="issue-row"][data-list-size="standard"]
+    [data-slot="issue-status-slot"]
+    [data-slot="issue-due"] {
+    grid-area: 1 / 5;
+  }
+
+  [data-slot="pull-request-row"][data-list-size="standard"]
+    [data-slot="pull-request-status-slot"] {
+    display: grid;
+    /* Same tracks as the approved grid-cols-pull-request-status utility. */
+    grid-template-columns:
+      auto clamp(--spacing(16), 12cqw, --spacing(28))
+      --spacing(22) --spacing(26);
+    grid-area: 1 / 4;
+    margin-inline-start: --spacing(2);
+  }
+
+  [data-slot="pull-request-row"][data-list-size="standard"]
+    :is(
+      [data-slot="review-row-extras"],
+      [data-slot="review-row-detail-track"]
+    ) {
+    display: contents;
+  }
+
+  [data-slot="pull-request-row"][data-list-size="standard"]
+    [data-slot="review-row-people"] {
+    grid-column: 2;
+  }
+
+  [data-slot="pull-request-row"][data-list-size="standard"]
+    [data-slot="review-row-counts"] {
+    grid-column: 3;
+    margin-inline-start: 0;
+  }
+
+  [data-slot="pull-request-row"][data-list-size="standard"] .review-row-time {
+    grid-column: 4;
+  }
+}
+
+@container project-list (width < 360px) {
+  [data-slot="issue-row"] {
+    grid-template-columns: max-content minmax(0, 1fr) auto auto;
+  }
+
+  [data-slot="issue-row"] [data-list-row-id] {
+    grid-area: 2 / 1;
+    margin-inline-start: 0;
+  }
+
+  [data-slot="issue-row"] [data-slot="list-row-title"] {
+    grid-area: 1 / 2;
+  }
+
+  [data-slot="issue-row"][data-has-badges] [data-slot="list-row-title"] {
+    grid-column-end: 4;
+  }
+
+  [data-slot="issue-row"][data-has-badges]:where(
+      :not(:has([data-slot="issue-assignee"]))
+    )
+    [data-slot="list-row-title"] {
+    grid-column-end: -1;
+  }
+
+  [data-slot="issue-status"] {
+    grid-area: 2 / 2 / auto / 5;
+  }
+
+  [data-slot="issue-row"][data-has-badges]:has(
+      [data-slot="issue-due"]:not(:empty)
+    )
+    [data-slot="issue-status"] {
+    grid-column-end: 3;
+  }
+
+  [data-slot="issue-assignee"] {
+    grid-area: 1 / 4;
+  }
+
+  [data-slot="issue-due"] {
+    grid-area: 1 / 3;
+  }
+
+  [data-slot="issue-row"][data-has-badges] [data-slot="issue-due"] {
+    grid-area: 2 / 3 / auto / 5;
+  }
+
+  [data-slot="issue-ended"] {
+    grid-area: 1 / 3;
+  }
+}
+
+[data-review-fit]:not([data-review-fit="full"])
+  [data-slot="review-row-people"]
+  [data-reviewer-overflow] {
+  display: none;
+}
+
+[data-review-fit]:not([data-review-fit="full"])
+  [data-slot="review-row-people"]
+  [data-slot="avatar-group-count"] {
+  display: flex;
+}
+
+[data-review-fit="icons"]
+  [data-slot="review-row-badge"]
+  [data-slot="review-summary-label"] {
+  @apply sr-only;
+}
+
+[data-review-fit="icons"]
+  [data-slot="review-row-badge"]
+  [data-slot="review-summary-badge"] {
+  padding-inline: --spacing(1);
+}
+
+@container reviews-frame (width < 360px) {
+  [data-slot="pull-request-row"] {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  [data-slot="pull-request-row"] [data-list-row-id] {
+    display: none;
+  }
+
+  [data-slot="pull-request-row"] [data-slot="list-row-title"] {
+    grid-area: 1 / 2;
+  }
+
+  [data-slot="pull-request-status-slot"] {
+    grid-area: 2 / 1 / auto / -1;
+    column-gap: --spacing(1);
+  }
+
+  [data-slot="review-row-narrow-id"] {
+    display: block;
+  }
+}
+
+@container reviews-frame (width < 240px) {
+  [data-slot="review-row-badge"] [data-slot="review-summary-label"] {
+    @apply sr-only;
+  }
+
+  [data-slot="review-row-badge"] [data-slot="review-summary-badge"] {
+    padding-inline: --spacing(1);
+  }
+
+  [data-slot="pull-request-groups"],
+  [data-slot="section-tabs"] {
+    padding-inline: --spacing(2);
+  }
+
+  [data-slot="section-tabs"] :is([data-slot="tabs"], [data-slot="tabs-list"]) {
+    width: 100%;
+    min-width: 0;
+    overflow: visible;
+  }
+
+  [data-slot="section-tabs"] [data-slot="tabs-trigger"] {
+    min-width: 0;
+    column-gap: --spacing(1);
+    padding-inline: --spacing(1);
+  }
+
+  [data-slot="review-row-extras"] {
+    display: none;
+  }
+
+  [data-slot="pr-timestamp-full"] {
+    @apply sr-only;
+  }
+
+  [data-slot="review-row-narrow-id"] {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .review-row-time {
+    min-width: 0;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  [data-slot="pr-timestamp-compact"] {
+    display: inline;
+  }
+}

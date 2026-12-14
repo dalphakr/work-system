@@ -1,0 +1,674 @@
+import {
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { accountCommands } from "@work-system/protocol/account";
+import {
+  grantCommands,
+  managementCommands as manage,
+  type Project,
+  projectCommands as projects,
+} from "@work-system/protocol/projects";
+import { AlertDialog } from "@work-system/ui/components/ui/alert-dialog";
+import { AddMembersDialog } from "@work-system/ui/patterns/project/add-members-dialog";
+import {
+  BrowseProjectsDialog,
+  type BrowseProjectsSection,
+} from "@work-system/ui/patterns/project/browse-projects-dialog";
+import {
+  ArchiveProjectDialogContent,
+  ChangeVisibilityDialogContent,
+  DeleteProjectDialogContent,
+  LeaveProjectDialogContent,
+  RemoveMemberDialogContent,
+} from "@work-system/ui/patterns/project/project-alert-dialogs";
+import {
+  type ProjectLocalFolder,
+  type ProjectRemainingAccess,
+  type ProjectSettingsContent,
+  ProjectSettingsScreen,
+} from "@work-system/ui/screens/project-settings/project-settings-screen";
+import { TabHeader } from "@work-system/ui/shell/tab-header";
+import { SettingsIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { z } from "zod";
+import { CommandError } from "../../api";
+import type { ScreenProps } from "../../feature";
+import {
+  FrameHeader,
+  frameLayouts,
+  useFramePlacement,
+} from "../../frame-header";
+import { useFrameToastManager } from "../../frame-toast";
+import {
+  connectProjectFolder,
+  hasLocalRuntime,
+  LocalCommandError,
+  localCommand,
+} from "../local/client";
+import { isRereading, projectKey, useAction, useData } from "./data";
+import { useGitHubConnected } from "./github-gate";
+import {
+  projectDestination,
+  projectSettingsTitle,
+} from "./project-destination";
+
+export { projectSettingsTitle };
+
+function useProjectAction(p: ScreenProps, operation: "join" | "unarchive") {
+  const client = useQueryClient();
+  const projectQueries = projectKey(p);
+  const mutationKey = [...projectQueries, "management", operation];
+  const pendingProjects = useMutationState({
+    filters: { mutationKey, exact: true, status: "pending" },
+    select: ({ state }) => state.variables,
+  });
+  const mutation = useMutation({
+    mutationKey,
+    mutationFn: (projectId: string) =>
+      operation === "join"
+        ? p.command(manage.join, { projectId })
+        : p.command(manage.archive, { projectId, archived: false }),
+    onSuccess: () => client.invalidateQueries({ queryKey: projectQueries }),
+  });
+  return {
+    isPending: (projectId: string) => pendingProjects.includes(projectId),
+    error: mutation.error,
+    projectId: mutation.variables,
+    run: (projectId: string) => {
+      const pending = client.isMutating({
+        mutationKey,
+        exact: true,
+        predicate: ({ state }) => state.variables === projectId,
+      });
+      if (!pending) mutation.mutate(projectId);
+    },
+  };
+}
+
+export function Browse(p: ScreenProps) {
+  const notices = useFrameToastManager();
+  const [section, setSection] = useState<BrowseProjectsSection>("active"),
+    [query, setQuery] = useState(""),
+    [deleting, setDeleting] = useState<Project | null>(null),
+    [confirmation, setConfirmation] = useState("");
+  const q = useData(p, projects.browse, { archived: section === "archived" }),
+    action = useAction(p);
+  const join = useProjectAction(p, "join");
+  const unarchive = useProjectAction(p, "unarchive");
+  useEffect(() => {
+    if (action.error)
+      notices?.add({ type: "error", title: action.error.message });
+  }, [action.error, notices]);
+  const results =
+    q.data?.projects.filter((pr) =>
+      [pr.name, pr.repository, pr.identifier].some((v) =>
+        v.toLowerCase().includes(query.trim().toLowerCase()),
+      ),
+    ) ?? [];
+  return (
+    <>
+      <BrowseProjectsDialog
+        open
+        onOpenChange={(v) => {
+          if (!v && !deleting) p.dismissDialog?.();
+        }}
+        section={section}
+        onSectionChange={setSection}
+        query={query}
+        onQueryChange={setQuery}
+        projects={results}
+        status={q.isError ? "error" : q.isPending ? "loading" : "ready"}
+        actionError={
+          (section === "active" ? join.error : unarchive.error)?.message
+        }
+        retrying={q.isFetching}
+        onRetry={() => void q.refetch({ cancelRefetch: false })}
+        onOpenProject={(id) => {
+          const project = results.find((pr) => pr.id === id);
+          if (!project) return;
+          p.navigate(projectDestination(project));
+        }}
+        onJoin={join.run}
+        isJoining={join.isPending}
+        onUnarchive={unarchive.run}
+        isUnarchiving={unarchive.isPending}
+        onDelete={(id) => {
+          setDeleting(results.find((pr) => pr.id === id) ?? null);
+          setConfirmation("");
+        }}
+        onNewProject={() =>
+          p.navigate({ kind: "project-create", title: "New project" })
+        }
+      />
+      {deleting && (
+        <AlertDialog
+          open
+          onOpenChange={(v) => {
+            if (!v) setDeleting(null);
+          }}
+        >
+          <DeleteProjectDialogContent
+            projectName={deleting.name}
+            confirmName={confirmation}
+            onConfirmNameChange={setConfirmation}
+            onConfirm={() =>
+              action.mutate(async () => {
+                const deletedId = deleting.id;
+                await p.command(manage.delete, {
+                  projectId: deletedId,
+                  confirmName: confirmation,
+                });
+                if (hasLocalRuntime())
+                  await localCommand("local.disconnectFolder", {
+                    projectId: deletedId,
+                  }).catch(() => {});
+                setDeleting(null);
+              })
+            }
+          />
+        </AlertDialog>
+      )}
+    </>
+  );
+}
+
+type Confirmation =
+  | "archive"
+  | "leave"
+  | "delete"
+  | { visibility: Project["visibility"] }
+  | { remove: string };
+const permission = z.enum(["read", "triage", "write", "maintain", "admin"]);
+function projectReadDenied(error: unknown) {
+  return (
+    error instanceof CommandError && [401, 403, 404].includes(error.status)
+  );
+}
+
+export function ProjectDetail(p: ScreenProps) {
+  const layout = frameLayouts(useFramePlacement());
+  const client = useQueryClient();
+  const projectId = p.location.id ?? "",
+    q = useData(p, projects.get, { projectId }),
+    action = useAction(p),
+    pr = q.isSuccess && !isRereading(q) ? q.data : undefined;
+  const join = useProjectAction(p, "join");
+  const unarchive = useProjectAction(p, "unarchive");
+  const membershipError =
+    (join.projectId === projectId && join.error) ||
+    (unarchive.projectId === projectId && unarchive.error);
+  const admin = pr?.role === "owner" || pr?.role === "admin";
+  const roster = useData(
+      p,
+      accountCommands.listMembers,
+      { includeDeactivated: true },
+      !!pr,
+    ),
+    linked = useData(p, manage.accounts, {}, !!pr && admin);
+  const grants = useData(p, grantCommands.list, { projectId }, admin),
+    repo = useData(p, grantCommands.repository, { projectId }, !!pr);
+  const noAccess = projectReadDenied(q.error) || projectReadDenied(repo.error);
+  const githubUnavailable =
+    repo.error instanceof CommandError &&
+    repo.error.code === "github_unreachable";
+  const repositoryAccessible =
+    repo.error instanceof CommandError &&
+    repo.error.code === "github_app_missing"
+      ? false
+      : repo.isSuccess && !isRereading(repo)
+        ? repo.data.accessible
+        : null;
+  const canUseFolder =
+    !!pr?.role &&
+    pr.access === "granted" &&
+    !noAccess &&
+    (repo.isFetchedAfterMount || repositoryAccessible === true) &&
+    (!repo.isError || githubUnavailable) &&
+    repositoryAccessible !== false &&
+    repo.data?.accessible !== false;
+  const desktop = hasLocalRuntime();
+  const folder = useQuery({
+    queryKey: [...projectKey(p), "settings-folder", projectId],
+    enabled: desktop && canUseFolder,
+    retry: false,
+    refetchInterval: 15000,
+    queryFn: async ({ signal }): Promise<ProjectLocalFolder> => {
+      try {
+        const info = z
+          .object({ branch: z.string(), folderPath: z.string().min(1) })
+          .parse(await localCommand("local.getStatus", { projectId }, signal));
+        return {
+          state: "linked",
+          path: info.folderPath,
+          branch: info.branch || "Detached HEAD",
+        };
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof LocalCommandError) {
+          if (error.code === "not_connected") return { state: "unlinked" };
+          if (error.code === "folder_missing")
+            return { state: "not-found", path: error.folderPath ?? "" };
+          if (error.code === "runtime_unavailable")
+            return { state: "runtime-disconnected" };
+        }
+        return { state: "error" };
+      }
+    },
+  });
+  const [draftName, setName] = useState<{
+      projectId: string;
+      name: string;
+    } | null>(null),
+    [confirmation, setConfirmation] = useState<Confirmation | null>(null),
+    [confirmName, setConfirmName] = useState(""),
+    [adding, setAdding] = useState(false),
+    [invitees, setInvitees] = useState<string[]>([]);
+  const folderPicker = useRef<AbortController>(null);
+  useLayoutEffect(
+    () => () => folderPicker.current?.abort(),
+    [projectId, canUseFolder],
+  );
+  const projectQueries = projectKey(p);
+  const renameKey = [...projectQueries, "settings-name", projectId];
+  const accessKey = [
+    ...projectQueries,
+    "settings-repository-access",
+    projectId,
+  ];
+  const pendingNames = useMutationState({
+    filters: { mutationKey: renameKey, exact: true, status: "pending" },
+    select: ({ state }) => state.variables,
+  });
+  const pendingMembers = useMutationState({
+    filters: { mutationKey: accessKey, exact: true, status: "pending" },
+    select: ({ state }) => state.variables,
+  });
+  const activeDraft = draftName?.projectId === projectId ? draftName : null;
+  const rename = useMutation({
+    mutationKey: renameKey,
+    mutationFn: (draft: { projectId: string; name: string }) =>
+      p.command(manage.update, draft),
+    onSuccess: async (_, draft) => {
+      await client.invalidateQueries({ queryKey: projectQueries });
+      setName((current) => (current === draft ? null : current));
+    },
+  });
+  const retryAccess = useMutation({
+    mutationKey: accessKey,
+    mutationFn: (userId: string) =>
+      p.command(grantCommands.retry, { projectId, userId }),
+    onSuccess: () => client.invalidateQueries({ queryKey: projectQueries }),
+  });
+  const connected = useGitHubConnected();
+  const person = (id: string) => {
+    const m = roster.data?.members.find((m) => m.id === id);
+    return { name: m?.name ?? id, avatarSrc: m?.avatar ?? undefined };
+  };
+  const remaining: ProjectRemainingAccess[] = [];
+  for (const g of grants.data?.grants ?? []) {
+    if (pr?.members.some((m) => m.userId === g.memberId)) continue;
+    const direct = permission.safeParse(g.directPermission),
+      access = g.inherited
+        ? "organization"
+        : direct.success
+          ? direct.data
+          : null;
+    if (access)
+      remaining.push({ id: g.memberId, person: person(g.memberId), access });
+  }
+  function close() {
+    setConfirmation(null);
+    setConfirmName("");
+  }
+  const content: ProjectSettingsContent = noAccess
+    ? { state: "no-access" }
+    : q.isError ||
+        (repo.isError &&
+          !githubUnavailable &&
+          repositoryAccessible !== false) ||
+        roster.isError
+      ? {
+          state: "error",
+          retrying: q.isFetching || repo.isFetching || roster.isFetching,
+          onRetry: () => {
+            void q.refetch();
+            if (pr) void repo.refetch();
+            void roster.refetch();
+          },
+        }
+      : !pr || !roster.data
+        ? { state: "loading" }
+        : {
+            state: "ready",
+            project: { ...pr, repositoryAccessible },
+            repositoryError: githubUnavailable
+              ? {
+                  retrying: repo.isFetching,
+                  onRetry: () => void repo.refetch({ cancelRefetch: false }),
+                }
+              : undefined,
+            repositoryNotice:
+              repositoryAccessible === null && !githubUnavailable ? (
+                <span role="status" className="text-sm text-muted-foreground">
+                  Checking repository access…
+                </span>
+              ) : undefined,
+            members: pr.members.map((m) => ({
+              id: m.userId,
+              person: person(m.userId),
+              githubLogin: m.githubLogin ?? null,
+              role: m.role,
+              access: m.access,
+              isViewer: m.userId === p.session.member.id,
+              retryingAccess: pendingMembers.includes(m.userId),
+              accessError:
+                retryAccess.variables === m.userId
+                  ? retryAccess.error?.message
+                  : undefined,
+            })),
+            localFolder: canUseFolder
+              ? desktop
+                ? (folder.data ?? { state: "loading" })
+                : { state: "runtime-disconnected" }
+              : undefined,
+            remainingAccess: remaining,
+          };
+  const { setTitle } = p;
+  const tabTitle = noAccess
+    ? "Project settings"
+    : pr
+      ? projectSettingsTitle(pr.name)
+      : undefined;
+  useLayoutEffect(() => {
+    if (tabTitle && p.location.title !== tabTitle) setTitle(tabTitle);
+  }, [p.location.title, setTitle, tabTitle]);
+  const ready = content.state === "ready";
+  const canManageMembers =
+    ready && repositoryAccessible === true && !!pr && admin && !pr.archived;
+  const canConfirm =
+    ready &&
+    !!pr?.role &&
+    (confirmation === "leave"
+      ? pr.role !== "owner" && !pr.archived && repositoryAccessible === true
+      : confirmation === "delete"
+        ? pr.role === "owner" && pr.archived && repositoryAccessible === true
+        : admin &&
+          !pr.archived &&
+          (confirmation === "archive" || repositoryAccessible === true));
+  useEffect(() => {
+    if (!canManageMembers) {
+      setAdding(false);
+      setInvitees([]);
+    }
+  }, [canManageMembers, projectId]);
+  useEffect(() => {
+    if (!canConfirm) {
+      setConfirmation(null);
+      setConfirmName("");
+    }
+  }, [canConfirm, projectId]);
+  const changeRole = (userId: string, role: "admin" | "member" | null) =>
+    p.command(manage.changeMember, { projectId, userId, role });
+  const eligible =
+    roster.data?.members.filter(
+      (m) => m.active && !pr?.members.some((pm) => pm.userId === m.id),
+    ) ?? [];
+  const leave = () =>
+    action.mutate(async () => {
+      await p.command(manage.leave, { projectId });
+      close();
+      p.navigate({ kind: "projects" });
+    });
+  const link = () => {
+    if (!pr || !canUseFolder || folderPicker.current) return;
+    const picker = new AbortController();
+    folderPicker.current = picker;
+    action.mutate(async () => {
+      try {
+        await connectProjectFolder(
+          pr,
+          "existing",
+          false,
+          (run) =>
+            connected(async () => {
+              const current = await p.command(
+                projects.get,
+                { projectId },
+                picker.signal,
+              );
+              if (!current.role || current.access !== "granted")
+                throw new Error("You no longer have access to this project.");
+              picker.signal.throwIfAborted();
+              return run();
+            }),
+          {
+            existingOnly: repositoryAccessible !== true,
+            signal: picker.signal,
+          },
+        );
+        if (!picker.signal.aborted) await folder.refetch();
+      } finally {
+        folderPicker.current = null;
+      }
+    });
+  };
+  return (
+    <>
+      <ProjectSettingsScreen
+        layout={layout.body}
+        header={
+          <FrameHeader>
+            <TabHeader
+              layout={layout.header}
+              path={!noAccess && pr ? [pr.name] : []}
+              current={{ label: "Settings", icon: <SettingsIcon /> }}
+            />
+          </FrameHeader>
+        }
+        content={content}
+        workspaceName={p.session.workspace.name}
+        nameDraft={activeDraft?.name ?? pr?.name ?? ""}
+        onNameDraftChange={(name) => {
+          rename.reset();
+          setName({ projectId, name });
+        }}
+        savingName={pendingNames.length > 0}
+        nameError={
+          rename.variables?.projectId === projectId
+            ? rename.error?.message
+            : undefined
+        }
+        onSaveName={() => {
+          const name = activeDraft?.name.trim();
+          if (
+            activeDraft &&
+            name &&
+            name !== pr?.name &&
+            !client.isMutating({ mutationKey: renameKey, exact: true })
+          )
+            rename.mutate(activeDraft);
+        }}
+        onOpenRepository={() => {
+          if (pr)
+            window.open(
+              `https://github.com/${pr.repository}`,
+              "_blank",
+              "noopener,noreferrer",
+            );
+        }}
+        onOpenWorkspaceSettings={() =>
+          window.dispatchEvent(
+            new CustomEvent("work-system:open-settings", {
+              detail: { section: "workspace-github" },
+            }),
+          )
+        }
+        onJoin={() => join.run(projectId)}
+        joining={join.isPending(projectId)}
+        onVisibilityChange={(visibility) => setConfirmation({ visibility })}
+        onAddMembers={() => {
+          setInvitees([]);
+          setAdding(true);
+        }}
+        onRoleChange={(id, role) => action.mutate(() => changeRole(id, role))}
+        onRemoveMember={(id) => setConfirmation({ remove: id })}
+        onRetryAccess={(userId) => {
+          const waiting = client.isMutating({
+            mutationKey: accessKey,
+            exact: true,
+            predicate: ({ state }) => state.variables === userId,
+          });
+          if (!waiting) retryAccess.mutate(userId);
+        }}
+        onAcceptInvitation={() => {
+          if (pr?.invitationUrl)
+            window.open(pr.invitationUrl, "_blank", "noopener,noreferrer");
+          else
+            action.mutate(() => p.command(grantCommands.accept, { projectId }));
+        }}
+        retryingFolder={folder.isFetching}
+        onRetryFolder={() => {
+          if (desktop && canUseFolder)
+            void folder.refetch({ cancelRefetch: false });
+        }}
+        onLinkFolder={link}
+        onChangeFolder={link}
+        onUnlinkFolder={() =>
+          action.mutate(async () => {
+            await localCommand("local.disconnectFolder", { projectId });
+            await folder.refetch();
+          })
+        }
+        onRevealFolder={() =>
+          action.mutate(() => localCommand("local.revealFolder", { projectId }))
+        }
+        onLeave={() => {
+          if (pr?.visibility === "private") setConfirmation("leave");
+          else leave();
+        }}
+        onArchive={() => setConfirmation("archive")}
+        onUnarchive={() => unarchive.run(projectId)}
+        unarchiving={unarchive.isPending(projectId)}
+        onDelete={() => {
+          setConfirmName("");
+          setConfirmation("delete");
+        }}
+      />
+      {action.error && ready && <p role="alert">{action.error.message}</p>}
+      {membershipError && ready && (
+        <p role="alert">{membershipError.message}</p>
+      )}
+      {pr && canManageMembers && (
+        <AddMembersDialog
+          open={adding}
+          onOpenChange={setAdding}
+          projectName={pr.name}
+          options={eligible.map((m) => ({
+            id: m.id,
+            person: person(m.id),
+            // Members stay unselectable without a label until GitHub links are read (P-301).
+            unavailable:
+              linked.isPending || isRereading(linked)
+                ? ""
+                : linked.data?.memberIds.includes(m.id)
+                  ? undefined
+                  : "GitHub not connected",
+          }))}
+          value={invitees}
+          onValueChange={setInvitees}
+          adding={action.isPending}
+          onCancel={() => setAdding(false)}
+          onAdd={() =>
+            action.mutate(async () => {
+              await p.command(manage.addMembers, {
+                projectId,
+                memberIds: invitees,
+              });
+              setAdding(false);
+            })
+          }
+        />
+      )}
+      {pr && confirmation && canConfirm && (
+        <AlertDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+        >
+          {typeof confirmation === "object" && "visibility" in confirmation && (
+            <ChangeVisibilityDialogContent
+              projectName={pr.name}
+              workspaceName={p.session.workspace.name}
+              visibility={confirmation.visibility}
+              membersLosingAccess={eligible.length}
+              onConfirm={() =>
+                action.mutate(async () => {
+                  await p.command(manage.update, {
+                    projectId,
+                    visibility: confirmation.visibility,
+                  });
+                  close();
+                })
+              }
+            />
+          )}
+          {typeof confirmation === "object" && "remove" in confirmation && (
+            <RemoveMemberDialogContent
+              memberName={person(confirmation.remove).name}
+              projectName={pr.name}
+              visibility={pr.visibility}
+              onConfirm={() =>
+                action.mutate(async () => {
+                  await changeRole(confirmation.remove, null);
+                  close();
+                })
+              }
+            />
+          )}
+          {confirmation === "leave" && (
+            <LeaveProjectDialogContent
+              projectName={pr.name}
+              onConfirm={leave}
+            />
+          )}
+          {confirmation === "archive" && (
+            <ArchiveProjectDialogContent
+              projectName={pr.name}
+              onConfirm={() =>
+                action.mutate(async () => {
+                  await p.command(manage.archive, {
+                    projectId,
+                    archived: true,
+                  });
+                  close();
+                })
+              }
+            />
+          )}
+          {confirmation === "delete" && (
+            <DeleteProjectDialogContent
+              projectName={pr.name}
+              confirmName={confirmName}
+              onConfirmNameChange={setConfirmName}
+              onConfirm={() =>
+                action.mutate(async () => {
+                  await p.command(manage.delete, { projectId, confirmName });
+                  if (hasLocalRuntime())
+                    await localCommand("local.disconnectFolder", {
+                      projectId,
+                    }).catch(() => {});
+                  close();
+                  p.navigate({ kind: "projects" });
+                })
+              }
+            />
+          )}
+        </AlertDialog>
+      )}
+    </>
+  );
+}

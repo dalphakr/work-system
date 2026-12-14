@@ -1,0 +1,1175 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { trackOriginalTables } from "@work-system/db/original-row-edits";
+import { channelMembers, threads } from "@work-system/db/schema/conversations";
+import { projectIssues, projectMembers } from "@work-system/db/schema/projects";
+import { countDataRows } from "@work-system/protocol/data-row-count";
+import { exerciseRowPreview } from "./row-preview.fixture.mjs";
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// P-285 / Q-70 (08 DV-05, DV-08, DV-09, DV-20, DV-21): adding an identity or
+// gen_random_uuid() column to a populated table confirms per-row values at
+// record time, preserves them across device preview, PR review/search/reference,
+// PR merge, Original apply, and idempotent retries, rejects DV-21 row
+// replacement/drift conflicts, and advances the identity sequence afterwards.
+test("P-285 confirms generated identity and UUID backfill values across preview, PR review, merge, Original apply, conflicts, and legacy records", async (t) => {
+  await exerciseRowPreview(
+    t,
+    undefined,
+    async ({ a, b, db, invoke, rdb, projectId, channelId }) => {
+      const pg = db.$client;
+      await trackOriginalTables(pg);
+      const uuid7 = async () => (await pg`select uuidv7()::text as id`)[0].id;
+      for (const who of [a, b]) {
+        await db
+          .insert(projectMembers)
+          .values({ projectId, userId: who.id, role: "member" })
+          .onConflictDoNothing();
+        await db
+          .insert(channelMembers)
+          .values({ channelId, userId: who.id })
+          .onConflictDoNothing();
+      }
+      let seq = 0;
+      let issueNumber = 100;
+      const record = async (
+        { branch: _branch, ...change },
+        targetId,
+        by = a.id,
+      ) => {
+        const normalized = { ...change };
+        if (Array.isArray(normalized.primaryKey)) {
+          if (normalized.primaryKey.length) {
+            normalized.primaryKey = Object.fromEntries(
+              normalized.primaryKey.map((name) => [
+                name,
+                normalized.after[name],
+              ]),
+            );
+          } else {
+            delete normalized.primaryKey;
+          }
+        }
+        return {
+          ...normalized,
+          ...((change.op === "insert" ||
+            change.op === "update" ||
+            change.op === "delete") && { targetKind: "table" }),
+          id: randomUUID(),
+          targetId: targetId ?? change.targetId ?? (await uuid7()),
+          seq: ++seq,
+          version: 1,
+          recordedBy: by,
+          recordedAgent: null,
+          recordedAt: new Date().toISOString(),
+        };
+      };
+      const createIssue = async (title) => {
+        const id = await uuid7();
+        await db.insert(threads).values({
+          id,
+          isPrivate: false,
+          rootId: id,
+          path: [],
+          authorId: a.id,
+          channelId,
+          body: title,
+        });
+        await db.insert(projectIssues).values({
+          threadId: id,
+          projectId,
+          number: ++issueNumber,
+          title,
+        });
+        return id;
+      };
+      const createTrackedTable = async (table, columns, seedSql) => {
+        await invoke(a, "rdb.update", { rdbId: rdb, require_review: false });
+        const created = await record(
+          (
+            await invoke(a, "table.create", {
+              rdb,
+              branch: "original",
+              local_changes: [],
+              schema: "public",
+              table,
+              columns,
+            })
+          ).changes[0],
+        );
+        const applied = await invoke(a, "data.apply", {
+          rdb,
+          requestId: await uuid7(),
+          dataChanges: [created],
+        });
+        assert.equal(applied.state, "applied");
+        if (seedSql) {
+          await pg.begin(async (c) => {
+            await c`set local role ws_sql_writer`;
+            await c.unsafe(seedSql);
+          });
+        }
+        await invoke(a, "rdb.update", { rdbId: rdb, require_review: true });
+      };
+      const openDataPull = async (issueId, title, dataChanges) => {
+        const prId = await uuid7();
+        await invoke(a, "thread.create", {
+          id: prId,
+          parentThreadId: issueId,
+          body: title,
+          visibility: "public",
+          pull_request: { draft: false, title, data_changes: dataChanges },
+        });
+        return prId;
+      };
+      const approveAndMerge = async (prId, dataVersion = 1) => {
+        await invoke(b, "thread.create", {
+          id: await uuid7(),
+          parentThreadId: prId,
+          body: "Approved",
+          visibility: "public",
+          review: { verdict: "approve", data_version: dataVersion },
+        });
+        return invoke(b, "pullRequest.merge", {
+          pullRequestId: prId,
+          expectedDataVersion: dataVersion,
+        });
+      };
+
+      // 1. Issue PR: generated by default as identity on populated table (b3)
+      await createTrackedTable(
+        "add_identity_tbl",
+        [
+          { name: "code", type: "text", primaryKey: true },
+          { name: "name", type: "text", nullable: false },
+        ],
+        `insert into public.add_identity_tbl(code,name) values ('a','First'),('b','Second'),('c','Third')`,
+      );
+      const idIssue = await createIssue("Add identity column");
+      const idCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: idIssue,
+        local_changes: [],
+        schema: "public",
+        table: "add_identity_tbl",
+        addColumn: {
+          name: "seq_id",
+          type: "bigint",
+          defaultValue: "generated by default as identity",
+          nullable: false,
+          unique: true,
+        },
+        includeTargetId: true,
+      });
+      const idBackfill = idCalc.changes[0].after.backfill;
+      assert.ok(idBackfill);
+      assert.equal(idBackfill.rows.length, 3);
+      assert.deepEqual(
+        idBackfill.rows.map((r) => [r.rowKey.oldValues[0].text, r.value]),
+        [
+          ["a", { type: "int8", text: "1" }],
+          ["b", { type: "int8", text: "2" }],
+          ["c", { type: "int8", text: "3" }],
+        ],
+      );
+      const idRecorded = await record(idCalc.changes[0]);
+      assert.equal(countDataRows([idRecorded]), 3);
+
+      // A's device preview across default sort, reverse sort, filter, and SQL query
+      const aIdRowsAsc = await invoke(a, "table.rows", {
+        rdb,
+        branch: idIssue,
+        local_changes: [idRecorded],
+        schema: "public",
+        table: "add_identity_tbl",
+      });
+      assert.deepEqual(
+        aIdRowsAsc.rows.map((r) => [r.values.code, r.values.seq_id]),
+        [
+          ["a", "1"],
+          ["b", "2"],
+          ["c", "3"],
+        ],
+      );
+      const aIdRowsDesc = await invoke(a, "table.rows", {
+        rdb,
+        branch: idIssue,
+        local_changes: [idRecorded],
+        schema: "public",
+        table: "add_identity_tbl",
+        sort: { column: "name", direction: "desc" },
+      });
+      assert.deepEqual(
+        aIdRowsDesc.rows.map((r) => [r.values.code, r.values.seq_id]),
+        [
+          ["c", "3"],
+          ["b", "2"],
+          ["a", "1"],
+        ],
+      );
+      const aIdFiltered = await invoke(a, "table.rows", {
+        rdb,
+        branch: idIssue,
+        local_changes: [idRecorded],
+        schema: "public",
+        table: "add_identity_tbl",
+        filters: [{ column: "seq_id", operator: "=", value: "2" }],
+      });
+      assert.deepEqual(
+        aIdFiltered.rows.map((r) => [r.values.code, r.values.seq_id]),
+        [["b", "2"]],
+      );
+      const aIdSql = await invoke(a, "data.query", {
+        query_id: await uuid7(),
+        rdb,
+        branch: idIssue,
+        local_changes: [idRecorded],
+        sql: "select code, name, seq_id from public.add_identity_tbl where seq_id = 2",
+      });
+      assert.deepEqual(aIdSql.rows, [["b", "Second", "2"]]);
+
+      // Upload to PR -> B sees exact same values, can filter & query by seq_id
+      const idPr = await openDataPull(idIssue, "Add seq_id", [idRecorded]);
+      const bIdRows = await invoke(b, "table.rows", {
+        rdb,
+        branch: idIssue,
+        local_changes: [],
+        schema: "public",
+        table: "add_identity_tbl",
+      });
+      assert.deepEqual(
+        bIdRows.rows.map((r) => [r.values.code, r.values.seq_id]),
+        [
+          ["a", "1"],
+          ["b", "2"],
+          ["c", "3"],
+        ],
+      );
+      const bIdFilter = await invoke(b, "table.rows", {
+        rdb,
+        branch: idIssue,
+        local_changes: [],
+        schema: "public",
+        table: "add_identity_tbl",
+        filters: [{ column: "seq_id", operator: "=", value: "3" }],
+      });
+      assert.deepEqual(
+        bIdFilter.rows.map((r) => [r.values.code, r.values.seq_id]),
+        [["c", "3"]],
+      );
+      const bIdSql = await invoke(b, "data.query", {
+        query_id: await uuid7(),
+        rdb,
+        branch: idIssue,
+        local_changes: [],
+        sql: "select code, seq_id from public.add_identity_tbl where seq_id = 3",
+      });
+      assert.deepEqual(bIdSql.rows, [["c", "3"]]);
+
+      const idSummary = await invoke(b, "pullRequest.getDataChanges", {
+        pullRequestId: idPr,
+        includeReviewState: true,
+        includeConflicts: true,
+      });
+      assert.equal(idSummary.databases[0].targets[0].conflictCount, 0);
+
+      const idMerged = await approveAndMerge(idPr, 1);
+      assert.equal(idMerged.state, "merged");
+      // Idempotent retry returns the same applyId
+      const idMergedRetry = await invoke(b, "pullRequest.merge", {
+        pullRequestId: idPr,
+        expectedDataVersion: 1,
+      });
+      assert.equal(idMergedRetry.applyId, idMerged.applyId);
+
+      // Original table has the exact confirmed values
+      const origIdRows = await invoke(b, "table.rows", {
+        rdb,
+        branch: "original",
+        local_changes: [],
+        schema: "public",
+        table: "add_identity_tbl",
+      });
+      assert.deepEqual(
+        origIdRows.rows.map((r) => [r.values.code, r.values.seq_id]),
+        [
+          ["a", "1"],
+          ["b", "2"],
+          ["c", "3"],
+        ],
+      );
+      // Next auto-generated identity does NOT collide with 1..3
+      const [insertedNext] = await pg.begin(async (c) => {
+        await c`set local role ws_sql_writer`;
+        return c`insert into public.add_identity_tbl(code,name) values ('d','Fourth') returning seq_id::text as seq_id`;
+      });
+      assert.equal(insertedNext.seq_id, "4");
+
+      // 2. Issue PR: default gen_random_uuid() + reference path + Entity detail (b4)
+      await createTrackedTable(
+        "add_uuid_tbl",
+        [
+          { name: "id", type: "integer", primaryKey: true },
+          { name: "name", type: "text", nullable: false },
+        ],
+        `insert into public.add_uuid_tbl(id,name) values (1,'One'),(2,'Two')`,
+      );
+      await createTrackedTable("audit_refs", [
+        { name: "id", type: "integer", primaryKey: true },
+        { name: "target_token", type: "uuid", nullable: false },
+        { name: "note", type: "text", nullable: false },
+      ]);
+      // Create an Entity on add_uuid_tbl(id)
+      await invoke(a, "rdb.update", { rdbId: rdb, require_review: false });
+      const entitySave = await invoke(a, "entity.save", {
+        rdb,
+        branch: "original",
+        local_changes: [],
+        name: "uuid_item",
+        definition: {
+          display_name: "UUID Item",
+          description: "",
+          synonyms: [],
+          key_schema: "public",
+          key_table: "add_uuid_tbl",
+          key_columns: ["id"],
+          label_column: "name",
+        },
+      });
+      const entityRec = await record(entitySave.changes[0]);
+      assert.equal(
+        (
+          await invoke(a, "data.apply", {
+            rdb,
+            requestId: await uuid7(),
+            dataChanges: [entityRec],
+          })
+        ).state,
+        "applied",
+      );
+      await invoke(a, "rdb.update", { rdbId: rdb, require_review: true });
+
+      const uuidIssue = await createIssue("Add UUID column and reference it");
+      const uuidCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: uuidIssue,
+        local_changes: [],
+        schema: "public",
+        table: "add_uuid_tbl",
+        addColumn: {
+          name: "token",
+          type: "uuid",
+          defaultValue: "gen_random_uuid()",
+          nullable: false,
+          unique: true,
+        },
+        includeTargetId: true,
+      });
+      const uuidBackfill = uuidCalc.changes[0].after.backfill;
+      assert.ok(uuidBackfill);
+      assert.equal(uuidBackfill.rows.length, 2);
+      const token1 = uuidBackfill.rows[0].value.text;
+      const token2 = uuidBackfill.rows[1].value.text;
+      assert.match(token1, UUID_RE);
+      assert.match(token2, UUID_RE);
+      assert.notEqual(token1, token2);
+      const uuidRecorded = await record(uuidCalc.changes[0]);
+
+      // Reference token2 in audit_refs on the same Issue branch
+      const refInsCalc = await invoke(a, "row.insert", {
+        rdb,
+        branch: uuidIssue,
+        local_changes: [uuidRecorded],
+        schema: "public",
+        table: "audit_refs",
+        values: { id: "10", target_token: token2, note: "points to Two" },
+      });
+      const refInsRec = await record(refInsCalc.changes[0]);
+
+      // A's previews (table.rows reverse sort, filter, SQL, entity.get) keep exact UUIDs
+      const aUuidDesc = await invoke(a, "table.rows", {
+        rdb,
+        branch: uuidIssue,
+        local_changes: [uuidRecorded, refInsRec],
+        schema: "public",
+        table: "add_uuid_tbl",
+        sort: { column: "id", direction: "desc" },
+      });
+      assert.deepEqual(
+        aUuidDesc.rows.map((r) => [r.values.id, r.values.token]),
+        [
+          ["2", token2],
+          ["1", token1],
+        ],
+      );
+      const aEntity = await invoke(a, "entity.get", {
+        rdb,
+        branch: uuidIssue,
+        local_changes: [uuidRecorded, refInsRec],
+        entity: "uuid_item",
+        key: ["2"],
+      });
+      assert.equal(aEntity.state, "ready");
+      assert.equal(aEntity.row.values.token, token2);
+
+      // Upload both changes -> B searches by token2, checks entity.get, merges
+      const uuidPr = await openDataPull(uuidIssue, "Add token and ref", [
+        uuidRecorded,
+        refInsRec,
+      ]);
+      const bUuidFilter = await invoke(b, "table.rows", {
+        rdb,
+        branch: uuidIssue,
+        local_changes: [],
+        schema: "public",
+        table: "add_uuid_tbl",
+        filters: [{ column: "token", operator: "=", value: token2 }],
+      });
+      assert.deepEqual(
+        bUuidFilter.rows.map((r) => [
+          r.values.id,
+          r.values.name,
+          r.values.token,
+        ]),
+        [["2", "Two", token2]],
+      );
+      const bEntity = await invoke(b, "entity.get", {
+        rdb,
+        branch: uuidIssue,
+        local_changes: [],
+        entity: "uuid_item",
+        key: ["2"],
+      });
+      assert.equal(bEntity.row.values.token, token2);
+
+      const uuidMerged = await approveAndMerge(uuidPr, 1);
+      assert.equal(uuidMerged.state, "merged");
+
+      // After merge: original values match exactly, and join with audit_refs finds row 2
+      const joined = await pg`
+        select u.id::text as id, u.name, u.token::text as token, a.note
+        from public.add_uuid_tbl u
+        join public.audit_refs a on a.target_token = u.token`;
+      assert.deepEqual(
+        joined.map((r) => [r.id, r.name, r.token, r.note]),
+        [["2", "Two", token2, "points to Two"]],
+      );
+      const [insertedUuid] = await pg.begin(async (c) => {
+        await c`set local role ws_sql_writer`;
+        return c`insert into public.add_uuid_tbl(id,name) values (3,'Three') returning token::text as token`;
+      });
+      assert.match(insertedUuid.token, UUID_RE);
+      assert.notEqual(insertedUuid.token, token1);
+      assert.notEqual(insertedUuid.token, token2);
+
+      // 3. Original branch Apply (require_review: false) for both identity and UUID + idempotent retry
+      await createTrackedTable(
+        "orig_apply_tbl",
+        [
+          { name: "id", type: "integer", primaryKey: true },
+          { name: "label", type: "text", nullable: false },
+        ],
+        `insert into public.orig_apply_tbl(id,label) values (10,'Ten'),(20,'Twenty')`,
+      );
+      await invoke(a, "rdb.update", { rdbId: rdb, require_review: false });
+      const origIdCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: "original",
+        local_changes: [],
+        schema: "public",
+        table: "orig_apply_tbl",
+        addColumn: {
+          name: "seq_no",
+          type: "bigint",
+          defaultValue: "generated by default as identity",
+          nullable: false,
+        },
+        includeTargetId: true,
+      });
+      const origIdRec = await record(origIdCalc.changes[0]);
+      const origUuidCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: "original",
+        local_changes: [origIdRec],
+        schema: "public",
+        table: "orig_apply_tbl",
+        addColumn: {
+          name: "ext_id",
+          type: "uuid",
+          defaultValue: "gen_random_uuid()",
+          nullable: false,
+        },
+        includeTargetId: true,
+      });
+      const origUuidRec = await record(
+        origUuidCalc.changes[0],
+        origIdRec.targetId,
+      );
+      // DV-09 deduplicates two generated columns on the same 2 rows -> 2 rows, not 4
+      assert.equal(countDataRows([origIdRec, origUuidRec]), 2);
+
+      const expectedExt10 = origUuidRec.after.backfill.rows[0].value.text;
+      const expectedExt20 = origUuidRec.after.backfill.rows[1].value.text;
+      // Preview on Original with local_changes
+      const origPreview = await invoke(a, "table.rows", {
+        rdb,
+        branch: "original",
+        includeEditSource: true,
+        local_changes: [origIdRec, origUuidRec],
+        schema: "public",
+        table: "orig_apply_tbl",
+      });
+      assert.deepEqual(
+        origPreview.rows.map((r) => [
+          r.values.id,
+          r.values.seq_no,
+          r.values.ext_id,
+        ]),
+        [
+          ["10", "1", expectedExt10],
+          ["20", "2", expectedExt20],
+        ],
+      );
+      const applyReqId = await uuid7();
+      const applyRes = await invoke(a, "data.apply", {
+        rdb,
+        requestId: applyReqId,
+        dataChanges: [origIdRec, origUuidRec],
+      });
+      assert.equal(applyRes.state, "applied");
+      // Idempotent retry
+      const applyRetry = await invoke(a, "data.apply", {
+        rdb,
+        requestId: applyReqId,
+        dataChanges: [origIdRec, origUuidRec],
+      });
+      assert.equal(applyRetry.state, "applied");
+      assert.equal(applyRetry.history.id, applyRes.history.id);
+
+      const appliedRows = await pg`
+        select id::text as id, seq_no::text as seq_no, ext_id::text as ext_id
+        from public.orig_apply_tbl order by id`;
+      assert.deepEqual(
+        appliedRows.map((r) => [r.id, r.seq_no, r.ext_id]),
+        [
+          ["10", "1", expectedExt10],
+          ["20", "2", expectedExt20],
+        ],
+      );
+      const [nextOrigSeq] = await pg.begin(async (c) => {
+        await c`set local role ws_sql_writer`;
+        return c`insert into public.orig_apply_tbl(id,label) values (30,'Thirty') returning seq_no::text as seq_no`;
+      });
+      assert.equal(nextOrigSeq.seq_no, "3");
+
+      // 4. Prior branch INSERT + DELETE before addColumn(identity)
+      await createTrackedTable(
+        "prior_rows_tbl",
+        [
+          { name: "id", type: "integer", primaryKey: true },
+          { name: "name", type: "text", nullable: false },
+        ],
+        `insert into public.prior_rows_tbl(id,name) values (1,'Keep'),(2,'Drop')`,
+      );
+      const priorIssue = await createIssue("Prior insert/delete then identity");
+      const ins3Calc = await invoke(a, "row.insert", {
+        rdb,
+        branch: priorIssue,
+        local_changes: [],
+        schema: "public",
+        table: "prior_rows_tbl",
+        values: { id: "3", name: "AddedBefore" },
+      });
+      const ins3Rec = await record(ins3Calc.changes[0]);
+      const priorRead = await invoke(a, "table.rows", {
+        rdb,
+        branch: priorIssue,
+        local_changes: [ins3Rec],
+        schema: "public",
+        table: "prior_rows_tbl",
+        includeEditSource: true,
+      });
+      const row2 = priorRead.rows.find((r) => r.values.id === "2");
+      const beginDel2 = await invoke(a, "row.beginEdit", {
+        rdb,
+        branch: priorIssue,
+        local_changes: [ins3Rec],
+        schema: "public",
+        table: "prior_rows_tbl",
+        relationOid: priorRead.relationOid,
+        row_key: row2.rowKey,
+        editStamp: row2.editStamp,
+      });
+      const del2Calc = await invoke(a, "row.delete", {
+        rdb,
+        branch: priorIssue,
+        local_changes: [ins3Rec],
+        schema: "public",
+        table: "prior_rows_tbl",
+        relationOid: priorRead.relationOid,
+        row_key: row2.rowKey,
+        originalRowId: beginDel2.originalRowId,
+        before: beginDel2.before,
+      });
+      const del2Rec = await record(del2Calc.changes[0], ins3Rec.targetId);
+      const afterPriorAddCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: priorIssue,
+        local_changes: [ins3Rec, del2Rec],
+        schema: "public",
+        table: "prior_rows_tbl",
+        addColumn: {
+          name: "seq_id",
+          type: "bigint",
+          defaultValue: "generated by default as identity",
+          nullable: false,
+        },
+        includeTargetId: true,
+      });
+      const afterPriorAddRec = await record(
+        afterPriorAddCalc.changes[0],
+        ins3Rec.targetId,
+      );
+      assert.deepEqual(
+        afterPriorAddRec.after.backfill.rows.map((r) => [
+          r.rowKey.oldValues[0].text,
+          Boolean(r.originalRowId),
+          Boolean(r.insertChangeId),
+          r.value.text,
+        ]),
+        [
+          ["1", true, false, "1"],
+          ["3", false, true, "2"],
+        ],
+      );
+      const priorPreview = await invoke(a, "table.rows", {
+        rdb,
+        branch: priorIssue,
+        local_changes: [ins3Rec, del2Rec, afterPriorAddRec],
+        schema: "public",
+        table: "prior_rows_tbl",
+      });
+      assert.deepEqual(
+        priorPreview.rows.map((r) => [
+          r.values.id,
+          r.values.seq_id,
+          r.branch_status,
+        ]),
+        [
+          ["1", "1", null],
+          ["2", null, "deleted"],
+          ["3", "2", "added"],
+        ],
+      );
+      const priorPr = await openDataPull(priorIssue, "Prior rows + identity", [
+        ins3Rec,
+        del2Rec,
+        afterPriorAddRec,
+      ]);
+      const priorMerged = await approveAndMerge(priorPr, 1);
+      assert.equal(priorMerged.state, "merged");
+      const priorFinal = await pg`
+        select id::text as id, name, seq_id::text as seq_id
+        from public.prior_rows_tbl order by id`;
+      assert.deepEqual(
+        priorFinal.map((r) => [r.id, r.name, r.seq_id]),
+        [
+          ["1", "Keep", "1"],
+          ["3", "AddedBefore", "2"],
+        ],
+      );
+      const [priorNextSeq] = await pg.begin(async (c) => {
+        await c`set local role ws_sql_writer`;
+        return c`insert into public.prior_rows_tbl(id,name) values (4,'After') returning seq_id::text as seq_id`;
+      });
+      assert.equal(priorNextSeq.seq_id, "3");
+
+      // 5. DV-21 Conflict controls: same-key replacement, new original row, non-key update preservation
+      await createTrackedTable(
+        "conflict_replace_tbl",
+        [
+          { name: "id", type: "integer", primaryKey: true },
+          { name: "name", type: "text", nullable: false },
+        ],
+        `insert into public.conflict_replace_tbl(id,name) values (1,'Original'),(2,'Second')`,
+      );
+      const repIssue = await createIssue("Conflict same-key replacement");
+      const repCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: repIssue,
+        local_changes: [],
+        schema: "public",
+        table: "conflict_replace_tbl",
+        addColumn: {
+          name: "token",
+          type: "uuid",
+          defaultValue: "gen_random_uuid()",
+          nullable: false,
+        },
+        includeTargetId: true,
+      });
+      const repRec = await record(repCalc.changes[0]);
+      const repPr = await openDataPull(repIssue, "Replacement conflict", [
+        repRec,
+      ]);
+      // Replace row id=1 with the exact same key and values on original!
+      await pg.begin(async (c) => {
+        await c`set local role ws_sql_writer`;
+        await c`delete from public.conflict_replace_tbl where id = 1`;
+        await c`insert into public.conflict_replace_tbl(id,name) values (1,'Original')`;
+      });
+      await assert.rejects(
+        () =>
+          invoke(b, "table.rows", {
+            rdb,
+            branch: repIssue,
+            local_changes: [],
+            schema: "public",
+            table: "conflict_replace_tbl",
+          }),
+        (err) => err.code === "conflict",
+      );
+      const repSummary = await invoke(b, "pullRequest.getDataChanges", {
+        pullRequestId: repPr,
+        includeReviewState: true,
+        includeConflicts: true,
+      });
+      assert.equal(repSummary.databases[0].targets[0].conflictCount, 1);
+      await invoke(b, "thread.create", {
+        id: await uuid7(),
+        parentThreadId: repPr,
+        body: "Approve anyway",
+        visibility: "public",
+        review: { verdict: "approve", data_version: 1 },
+      });
+      await assert.rejects(
+        () =>
+          invoke(b, "pullRequest.merge", {
+            pullRequestId: repPr,
+            expectedDataVersion: 1,
+          }),
+        (err) => err.code === "not_mergeable",
+      );
+
+      // Non-key column update on original preserves row lifetime and still merges!
+      await createTrackedTable(
+        "nonkey_update_tbl",
+        [
+          { name: "id", type: "integer", primaryKey: true },
+          { name: "name", type: "text", nullable: false },
+        ],
+        `insert into public.nonkey_update_tbl(id,name) values (1,'Before')`,
+      );
+      const nkIssue = await createIssue("Non-key update concurrent");
+      const nkCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: nkIssue,
+        local_changes: [],
+        schema: "public",
+        table: "nonkey_update_tbl",
+        addColumn: {
+          name: "token",
+          type: "uuid",
+          defaultValue: "gen_random_uuid()",
+          nullable: false,
+        },
+        includeTargetId: true,
+      });
+      const nkRec = await record(nkCalc.changes[0]);
+      const nkToken = nkRec.after.backfill.rows[0].value.text;
+      const nkPr = await openDataPull(nkIssue, "Non-key update", [nkRec]);
+      await pg.begin(async (c) => {
+        await c`set local role ws_sql_writer`;
+        await c`update public.nonkey_update_tbl set name = 'UpdatedOnOriginal' where id = 1`;
+      });
+      const nkMerged = await approveAndMerge(nkPr, 1);
+      assert.equal(nkMerged.state, "merged");
+      const [nkFinal] =
+        await pg`select name, token::text as token from public.nonkey_update_tbl where id = 1`;
+      assert.deepEqual(
+        [nkFinal.name, nkFinal.token],
+        ["UpdatedOnOriginal", nkToken],
+      );
+
+      // 6. Legacy format (no after.backfill) on populated vs empty table
+      await createTrackedTable(
+        "legacy_pop_tbl",
+        [
+          { name: "id", type: "integer", primaryKey: true },
+          { name: "name", type: "text", nullable: false },
+        ],
+        `insert into public.legacy_pop_tbl(id,name) values (1,'LegacyRow')`,
+      );
+      const legIssue = await createIssue("Legacy without backfill");
+      const legCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: legIssue,
+        local_changes: [],
+        schema: "public",
+        table: "legacy_pop_tbl",
+        addColumn: {
+          name: "token",
+          type: "uuid",
+          defaultValue: "gen_random_uuid()",
+          nullable: false,
+        },
+        includeTargetId: true,
+      });
+      const { backfill: _strip, ...legacyAfter } = legCalc.changes[0].after;
+      const legacyRec = await record({
+        ...legCalc.changes[0],
+        after: legacyAfter,
+      });
+      await assert.rejects(
+        () =>
+          invoke(a, "table.rows", {
+            rdb,
+            branch: legIssue,
+            local_changes: [legacyRec],
+            schema: "public",
+            table: "legacy_pop_tbl",
+          }),
+        (err) => err.code === "invalid_input",
+      );
+      const legPr = await openDataPull(legIssue, "Legacy populated PR", [
+        legacyRec,
+      ]);
+      const legSummary = await invoke(b, "pullRequest.getDataChanges", {
+        pullRequestId: legPr,
+        includeReviewState: true,
+        includeConflicts: true,
+      });
+      assert.equal(legSummary.databases[0].targets[0].conflictCount, 1);
+      await invoke(b, "thread.create", {
+        id: await uuid7(),
+        parentThreadId: legPr,
+        body: "Approve legacy",
+        visibility: "public",
+        review: { verdict: "approve", data_version: 1 },
+      });
+      await assert.rejects(
+        () =>
+          invoke(b, "pullRequest.merge", {
+            pullRequestId: legPr,
+            expectedDataVersion: 1,
+          }),
+        (err) => err.code === "not_mergeable",
+      );
+
+      // 7. Empty unkeyed table adding identity PK -> works; inserting row before merge conflicts
+      await createTrackedTable("empty_unkeyed_tbl", [
+        { name: "label", type: "text" },
+      ]);
+      const emptyIssue = await createIssue("Add identity PK to empty table");
+      const emptyCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: emptyIssue,
+        local_changes: [],
+        schema: "public",
+        table: "empty_unkeyed_tbl",
+        addColumn: {
+          name: "id",
+          type: "bigint",
+          defaultValue: "generated by default as identity",
+          nullable: false,
+          primaryKey: true,
+        },
+        includeTargetId: true,
+      });
+      assert.deepEqual(emptyCalc.changes[0].after.backfill, { rows: [] });
+      const emptyRec = await record(emptyCalc.changes[0]);
+      const emptyPreview = await invoke(a, "table.rows", {
+        rdb,
+        branch: emptyIssue,
+        local_changes: [emptyRec],
+        schema: "public",
+        table: "empty_unkeyed_tbl",
+      });
+      assert.deepEqual(emptyPreview.rows, []);
+      const emptyPr = await openDataPull(emptyIssue, "Empty PK add", [
+        emptyRec,
+      ]);
+      const emptyMerged = await approveAndMerge(emptyPr, 1);
+      assert.equal(emptyMerged.state, "merged");
+      const [emptyNext] = await pg.begin(async (c) => {
+        await c`set local role ws_sql_writer`;
+        return c`insert into public.empty_unkeyed_tbl(label) values ('First') returning id::text as id`;
+      });
+      assert.equal(emptyNext.id, "1");
+
+      // 8. Mid-flight original INSERT conflict (both PR merge and Original data.apply)
+      await createTrackedTable(
+        "conflict_insert_tbl",
+        [
+          { name: "id", type: "integer", primaryKey: true },
+          { name: "name", type: "text", nullable: false },
+        ],
+        `insert into public.conflict_insert_tbl(id,name) values (1,'Alpha')`,
+      );
+      const insDriftIssue = await createIssue("Conflict new original row");
+      const insDriftCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: insDriftIssue,
+        local_changes: [],
+        schema: "public",
+        table: "conflict_insert_tbl",
+        addColumn: {
+          name: "seq_id",
+          type: "bigint",
+          defaultValue: "generated by default as identity",
+          nullable: false,
+        },
+        includeTargetId: true,
+      });
+      const insDriftRec = await record(insDriftCalc.changes[0]);
+      const insDriftPr = await openDataPull(insDriftIssue, "New row drift", [
+        insDriftRec,
+      ]);
+      // Insert a new row on original after recording backfill
+      await pg.begin(async (c) => {
+        await c`set local role ws_sql_writer`;
+        await c`insert into public.conflict_insert_tbl(id,name) values (2,'ConcurrentInsert')`;
+      });
+      await assert.rejects(
+        () =>
+          invoke(b, "table.rows", {
+            rdb,
+            branch: insDriftIssue,
+            local_changes: [],
+            schema: "public",
+            table: "conflict_insert_tbl",
+          }),
+        (err) => err.code === "conflict",
+      );
+      const insDriftSummary = await invoke(b, "pullRequest.getDataChanges", {
+        pullRequestId: insDriftPr,
+        includeReviewState: true,
+        includeConflicts: true,
+      });
+      assert.equal(insDriftSummary.databases[0].targets[0].conflictCount, 1);
+      await invoke(b, "thread.create", {
+        id: await uuid7(),
+        parentThreadId: insDriftPr,
+        body: "Approve drift",
+        visibility: "public",
+        review: { verdict: "approve", data_version: 1 },
+      });
+      await assert.rejects(
+        () =>
+          invoke(b, "pullRequest.merge", {
+            pullRequestId: insDriftPr,
+            expectedDataVersion: 1,
+          }),
+        (err) => err.code === "not_mergeable",
+      );
+      // Original branch data.apply also detects the mid-flight insert conflict
+      await invoke(a, "rdb.update", { rdbId: rdb, require_review: false });
+      const origDriftRes = await invoke(a, "data.apply", {
+        rdb,
+        requestId: await uuid7(),
+        dataChanges: [insDriftRec],
+      });
+      assert.equal(origDriftRes.state, "conflicts");
+      const driftCols = await pg`
+        select column_name from information_schema.columns
+        where table_schema = 'public' and table_name = 'conflict_insert_tbl'
+        order by ordinal_position`;
+      assert.deepEqual(
+        driftCols.map((c) => c.column_name),
+        ["id", "name"],
+      );
+      await invoke(a, "rdb.update", { rdbId: rdb, require_review: true });
+
+      // 9. Legacy format (no after.backfill) on EMPTY table still succeeds
+      await createTrackedTable("legacy_empty_tbl", [
+        { name: "id", type: "integer", primaryKey: true },
+        { name: "name", type: "text", nullable: false },
+      ]);
+      const legEmptyIssue = await createIssue("Legacy empty without backfill");
+      const legEmptyCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: legEmptyIssue,
+        local_changes: [],
+        schema: "public",
+        table: "legacy_empty_tbl",
+        addColumn: {
+          name: "token",
+          type: "uuid",
+          defaultValue: "gen_random_uuid()",
+          nullable: false,
+        },
+        includeTargetId: true,
+      });
+      const { backfill: _stripEmpty, ...legEmptyAfter } =
+        legEmptyCalc.changes[0].after;
+      const legEmptyRec = await record({
+        ...legEmptyCalc.changes[0],
+        after: legEmptyAfter,
+      });
+      const legEmptyPreview = await invoke(a, "table.rows", {
+        rdb,
+        branch: legEmptyIssue,
+        local_changes: [legEmptyRec],
+        schema: "public",
+        table: "legacy_empty_tbl",
+      });
+      assert.deepEqual(legEmptyPreview.rows, []);
+      const legEmptyPr = await openDataPull(legEmptyIssue, "Legacy empty PR", [
+        legEmptyRec,
+      ]);
+      const legEmptyMerged = await approveAndMerge(legEmptyPr, 1);
+      assert.equal(legEmptyMerged.state, "merged");
+
+      // 10. Stacked non-generated addColumn + alterColumn -> addColumn(generated)
+      await createTrackedTable(
+        "stacked_ddl_gen_tbl",
+        [
+          { name: "id", type: "integer", primaryKey: true },
+          { name: "label", type: "text", nullable: false },
+        ],
+        `insert into public.stacked_ddl_gen_tbl(id,label) values (1,'One'),(2,'Two')`,
+      );
+      const stackIssue = await createIssue("Stack plain + alter + generated");
+      const plainAddCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: stackIssue,
+        local_changes: [],
+        schema: "public",
+        table: "stacked_ddl_gen_tbl",
+        addColumn: {
+          name: "note",
+          type: "text",
+          nullable: true,
+        },
+        includeTargetId: true,
+      });
+      const plainAddRec = await record(plainAddCalc.changes[0]);
+      const alterColCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: stackIssue,
+        local_changes: [plainAddRec],
+        schema: "public",
+        table: "stacked_ddl_gen_tbl",
+        column: "note",
+        alterColumn: {
+          defaultValue: "'draft'",
+        },
+      });
+      const alterColRec = await record(
+        alterColCalc.changes[0],
+        plainAddRec.targetId,
+      );
+      const genAfterAlterCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: stackIssue,
+        local_changes: [plainAddRec, alterColRec],
+        schema: "public",
+        table: "stacked_ddl_gen_tbl",
+        addColumn: {
+          name: "seq_id",
+          type: "bigint",
+          defaultValue: "generated by default as identity",
+          nullable: false,
+        },
+        includeTargetId: true,
+      });
+      const genAfterAlterRec = await record(
+        genAfterAlterCalc.changes[0],
+        plainAddRec.targetId,
+      );
+      assert.deepEqual(
+        genAfterAlterRec.after.backfill.rows.map((r) => [
+          r.rowKey.oldValues[0].text,
+          r.value.text,
+        ]),
+        [
+          ["1", "1"],
+          ["2", "2"],
+        ],
+      );
+      const stackPr = await openDataPull(
+        stackIssue,
+        "Stack plain + alter + identity",
+        [plainAddRec, alterColRec, genAfterAlterRec],
+      );
+      const stackMerged = await approveAndMerge(stackPr, 1);
+      assert.equal(stackMerged.state, "merged");
+      const stackFinal = await pg`
+        select id::text as id, seq_id::text as seq_id
+        from public.stacked_ddl_gen_tbl order by id`;
+      assert.deepEqual(
+        stackFinal.map((r) => [r.id, r.seq_id]),
+        [
+          ["1", "1"],
+          ["2", "2"],
+        ],
+      );
+
+      // 11. Unkeyed populated table rejects generated backfill cleanly (DV-21)
+      await createTrackedTable(
+        "unkeyed_pop_tbl",
+        [{ name: "label", type: "text" }],
+        `insert into public.unkeyed_pop_tbl(label) values ('RowA')`,
+      );
+      const unkeyedIssue = await createIssue("Unkeyed populated rejection");
+      await assert.rejects(
+        () =>
+          invoke(a, "table.alter", {
+            rdb,
+            branch: unkeyedIssue,
+            local_changes: [],
+            schema: "public",
+            table: "unkeyed_pop_tbl",
+            addColumn: {
+              name: "id",
+              type: "bigint",
+              defaultValue: "generated by default as identity",
+              nullable: false,
+            },
+            includeTargetId: true,
+          }),
+        (err) => err.code === "invalid_input",
+      );
+
+      // 12. data.execute can filter by confirmed generated UUID value
+      await createTrackedTable(
+        "exec_uuid_tbl",
+        [
+          { name: "id", type: "integer", primaryKey: true },
+          { name: "name", type: "text", nullable: false },
+        ],
+        `insert into public.exec_uuid_tbl(id,name) values (1,'Alpha'),(2,'Beta')`,
+      );
+      const execIssue = await createIssue("Execute update by confirmed UUID");
+      const execAddCalc = await invoke(a, "table.alter", {
+        rdb,
+        branch: execIssue,
+        local_changes: [],
+        schema: "public",
+        table: "exec_uuid_tbl",
+        addColumn: {
+          name: "token",
+          type: "uuid",
+          defaultValue: "gen_random_uuid()",
+          nullable: false,
+        },
+        includeTargetId: true,
+      });
+      const execAddRec = await record(execAddCalc.changes[0]);
+      const execToken2 = execAddRec.after.backfill.rows[1].value.text;
+      const execRes = await invoke(a, "data.execute", {
+        query_id: await uuid7(),
+        rdb,
+        branch: execIssue,
+        local_changes: [execAddRec],
+        sql: `update public.exec_uuid_tbl set name = 'BetaUpdated' where token = '${execToken2}'`,
+      });
+      assert.equal(execRes.changes.length, 1);
+      assert.equal(execRes.changes[0].before.token.text, execToken2);
+      assert.equal(execRes.changes[0].after.name.text, "BetaUpdated");
+    },
+  );
+});

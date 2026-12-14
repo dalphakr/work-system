@@ -1,0 +1,657 @@
+.work-markdown-body {
+  --ordered-style: decimal;
+  --ordered-next: lower-alpha;
+  --ordered-last: lower-roman;
+  --markdown-color-brown: color-mix(
+    in srgb,
+    var(--badge-orange-foreground) 45%,
+    var(--muted-foreground)
+  );
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.work-markdown-body > * + * {
+  margin-block-start: calc(var(--spacing) * 2);
+}
+
+.work-markdown-body :is(ul, ol) {
+  padding-inline-start: calc(var(--spacing) * 6);
+}
+
+.work-markdown-body ul:not(.contains-task-list, [data-type="taskList"]) {
+  list-style: disc;
+}
+
+/* Capture this level's rotation before passing it through the list item.
+ * Intervening quotes and unordered lists inherit it without advancing it. */
+.work-markdown-body ol {
+  --ordered-style-at-list: var(--ordered-style);
+  --ordered-next-at-list: var(--ordered-next);
+  --ordered-last-at-list: var(--ordered-last);
+  list-style-type: var(--ordered-style-at-list);
+}
+
+@counter-style work-hangul {
+  system: alphabetic;
+  symbols: "가" "나" "다" "라" "마" "바" "사" "아" "자" "차" "카" "타" "파" "하";
+  suffix: ". ";
+}
+
+.work-markdown-body ol[data-ordered-type="1"] {
+  list-style-type: decimal;
+}
+.work-markdown-body ol[data-ordered-type="a"] {
+  list-style-type: lower-alpha;
+}
+.work-markdown-body ol[data-ordered-type="A"] {
+  list-style-type: upper-alpha;
+}
+.work-markdown-body ol[data-ordered-type="i"] {
+  list-style-type: lower-roman;
+}
+.work-markdown-body ol[data-ordered-type="I"] {
+  list-style-type: upper-roman;
+}
+.work-markdown-body ol[data-format="hangul"] {
+  list-style-type: work-hangul;
+}
+
+.work-markdown-body ol > li {
+  --ordered-style: var(--ordered-next-at-list);
+  --ordered-next: var(--ordered-last-at-list);
+  --ordered-last: var(--ordered-style-at-list);
+}
+
+.work-markdown-body :is(.contains-task-list, [data-type="taskList"]) {
+  list-style: none;
+}
+
+.work-markdown-body
+  :is([data-type="taskItem"][data-checked], li[data-task-status]) {
+  display: flex;
+  gap: calc(var(--spacing) * 2);
+}
+
+.work-markdown-body
+  :is([data-type="taskItem"][data-checked], li[data-task-status])
+  > div {
+  min-width: 0;
+}
+
+.work-markdown-body .work-task-status {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: calc(var(--spacing) * 4);
+  block-size: calc(var(--spacing) * 4);
+  border: 1px solid var(--input);
+  border-radius: calc(var(--spacing));
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.work-markdown-body :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 600;
+}
+
+.work-markdown-body h1 {
+  font-size: var(--text-2xl);
+}
+.work-markdown-body h2 {
+  font-size: var(--text-xl);
+}
+.work-markdown-body h3 {
+  font-size: var(--text-lg);
+}
+
+.work-markdown-body a {
+  text-decoration: underline;
+}
+
+.work-markdown-body [data-markdown-tag] {
+  color: var(--accent-foreground);
+  background-color: var(--accent);
+  border-radius: var(--radius-sm);
+}
+
+.work-markdown-body [data-markdown-project-issue][role="link"],
+.work-markdown-body
+  [data-markdown-project-issue]
+  > button[data-markdown-host-target] {
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.work-markdown-body blockquote {
+  border-inline-start: 2px solid var(--input);
+  padding-inline-start: calc(var(--spacing) * 3);
+  color: var(--muted-foreground);
+}
+
+.work-markdown-body :is(pre, code) {
+  font-family: var(--font-mono, monospace);
+}
+
+.work-markdown-body pre {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.work-markdown-body :not(pre) > code,
+.work-markdown-raw,
+.work-markdown-body .ProseMirror-selectednode {
+  background: var(--muted);
+}
+
+.work-markdown-body kbd:not([data-slot="kbd"]) {
+  display: inline;
+  border: 1px solid var(--input);
+  border-radius: calc(var(--radius) * 0.6);
+  padding: calc(var(--spacing) * 0.25) calc(var(--spacing) * 1);
+  background: var(--muted);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.work-markdown-body :is(strong, b) kbd:not([data-slot="kbd"]) {
+  font-weight: inherit;
+}
+
+.work-markdown-body [data-markdown-color="gray"] {
+  color: var(--muted-foreground);
+}
+.work-markdown-body [data-markdown-color="brown"] {
+  color: var(--markdown-color-brown);
+}
+.work-markdown-body [data-markdown-color="orange"] {
+  color: var(--badge-orange-foreground);
+}
+.work-markdown-body [data-markdown-color="yellow"] {
+  color: var(--badge-amber-foreground);
+}
+.work-markdown-body [data-markdown-color="green"] {
+  color: var(--badge-green-foreground);
+}
+.work-markdown-body [data-markdown-color="blue"] {
+  color: var(--badge-blue-foreground);
+}
+.work-markdown-body [data-markdown-color="purple"] {
+  color: var(--badge-purple-foreground);
+}
+.work-markdown-body [data-markdown-color="pink"] {
+  color: var(--badge-pink-foreground);
+}
+.work-markdown-body [data-markdown-color="red"] {
+  color: var(--destructive);
+}
+
+.work-markdown-body :is(span[data-markdown-bg], mark) {
+  border-radius: calc(var(--radius) * 0.4);
+  padding-inline: calc(var(--spacing) * 0.5);
+  box-decoration-break: clone;
+}
+.work-markdown-body mark {
+  background-color: color-mix(
+    in srgb,
+    var(--badge-amber) 15%,
+    var(--tint-layer)
+  );
+  color: inherit;
+}
+.work-markdown-body :is(p, div)[data-markdown-bg] {
+  border-radius: calc(var(--radius) * 0.6);
+  padding: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
+}
+.work-markdown-body [data-markdown-bg="gray"] {
+  background-color: color-mix(
+    in srgb,
+    var(--muted-foreground) 15%,
+    var(--tint-layer)
+  );
+}
+.work-markdown-body [data-markdown-bg="brown"] {
+  background-color: color-mix(
+    in srgb,
+    var(--markdown-color-brown) 15%,
+    var(--tint-layer)
+  );
+}
+.work-markdown-body [data-markdown-bg="orange"] {
+  background-color: color-mix(
+    in srgb,
+    var(--badge-orange) 15%,
+    var(--tint-layer)
+  );
+}
+.work-markdown-body [data-markdown-bg="yellow"] {
+  background-color: color-mix(
+    in srgb,
+    var(--badge-amber) 15%,
+    var(--tint-layer)
+  );
+}
+.work-markdown-body [data-markdown-bg="green"] {
+  background-color: color-mix(
+    in srgb,
+    var(--badge-green) 15%,
+    var(--tint-layer)
+  );
+}
+.work-markdown-body [data-markdown-bg="blue"] {
+  background-color: color-mix(
+    in srgb,
+    var(--badge-blue) 15%,
+    var(--tint-layer)
+  );
+}
+.work-markdown-body [data-markdown-bg="purple"] {
+  background-color: color-mix(
+    in srgb,
+    var(--badge-purple) 15%,
+    var(--tint-layer)
+  );
+}
+.work-markdown-body [data-markdown-bg="pink"] {
+  background-color: color-mix(
+    in srgb,
+    var(--badge-pink) 15%,
+    var(--tint-layer)
+  );
+}
+.work-markdown-body [data-markdown-bg="red"] {
+  background-color: color-mix(
+    in srgb,
+    var(--destructive) 15%,
+    var(--tint-layer)
+  );
+}
+
+.work-markdown-body :is(pre, .work-markdown-table, .tableWrapper),
+.work-markdown-math {
+  overflow: auto;
+}
+
+.work-markdown-raw {
+  border-radius: var(--radius);
+  padding: calc(var(--spacing) * 2);
+  white-space: pre-wrap;
+}
+
+/* The code inside a raw block also has the class. Its inline padding would
+   paint over the wrapped line above. */
+.work-markdown-raw .work-markdown-raw {
+  padding: 0;
+}
+
+@scope (.work-markdown-body) to (
+  [data-slot="query-block"],
+  [data-slot="query-block-editor"],
+  [data-slot="evidence-component"]
+) {
+  table {
+    border-collapse: collapse;
+  }
+
+  :is(th, td) {
+    border: 1px solid var(--input);
+    padding: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
+  }
+}
+
+.work-markdown-body img {
+  height: auto;
+  max-width: 100%;
+}
+
+.work-markdown-diagram {
+  display: block;
+  height: auto;
+  max-width: 100%;
+  border-radius: var(--radius);
+  background-color: var(--color-white, white);
+}
+
+.work-markdown-file {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 1);
+  border-radius: var(--radius);
+  padding-inline: calc(var(--spacing) * 1);
+  background: var(--muted);
+  color: var(--foreground);
+  cursor: pointer;
+}
+
+.work-markdown-body .work-markdown-mention {
+  display: inline;
+  border-radius: calc(var(--radius) * 0.6);
+  padding-inline: calc(var(--spacing) * 1);
+  background: var(--muted);
+  color: var(--foreground);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.work-markdown-body .work-markdown-mention[data-member-mention-self] {
+  background: color-mix(in srgb, var(--badge-amber) 15%, var(--tint-layer));
+  color: var(--badge-amber-foreground);
+}
+
+.work-markdown-body .task-list-item > input[type="checkbox"]:not(:disabled) {
+  cursor: pointer;
+}
+
+.work-markdown-body .hljs-keyword,
+.work-markdown-body .hljs-literal {
+  color: var(--chart-1);
+}
+
+.work-markdown-body .hljs-string,
+.work-markdown-body .hljs-number {
+  color: var(--chart-2);
+}
+
+.work-markdown-body .hljs-title,
+.work-markdown-body .hljs-type,
+.work-markdown-body .hljs-built_in {
+  color: var(--chart-3);
+}
+
+.work-markdown-body .hljs-comment {
+  color: var(--muted-foreground);
+}
+
+.work-markdown-properties {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: calc(var(--spacing) * 2);
+}
+.work-markdown-properties summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.work-markdown-properties :is(td, th) {
+  white-space: pre-wrap;
+  text-align: start;
+  vertical-align: top;
+}
+.work-markdown-properties textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+.work-markdown-properties textarea[aria-invalid="true"] {
+  outline: 1px solid var(--destructive);
+}
+
+.work-callout {
+  --callout-ink: var(--badge-blue-foreground);
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+  border-inline-start: 2px solid var(--callout-ink);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--callout-ink) 9%, var(--background));
+}
+.work-callout:is([data-callout="abstract"], [data-callout="tip"]) {
+  --callout-ink: var(--badge-teal-foreground);
+}
+.work-callout[data-callout="success"] {
+  --callout-ink: var(--success-foreground);
+}
+.work-callout:is([data-callout="question"], [data-callout="warning"]) {
+  --callout-ink: var(--badge-amber-foreground);
+}
+.work-callout:is(
+  [data-callout="failure"],
+  [data-callout="danger"],
+  [data-callout="bug"]
+) {
+  --callout-ink: var(--destructive);
+}
+.work-callout[data-callout="example"] {
+  --callout-ink: var(--badge-purple-foreground);
+}
+.work-callout[data-callout="quote"] {
+  --callout-ink: var(--muted-foreground);
+}
+.work-callout-heading,
+.work-callout-control,
+[data-callout-title] {
+  color: var(--callout-ink);
+  font-weight: 600;
+}
+.work-callout-icon,
+.work-callout-chevron {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: text-bottom;
+}
+.work-callout-heading .work-callout-icon {
+  margin-inline-end: var(--spacing);
+}
+summary.work-callout-heading,
+.work-callout-control button {
+  cursor: pointer;
+}
+.work-callout-editor {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--spacing);
+}
+.work-callout-control button[aria-expanded="true"] .work-callout-chevron {
+  transform: rotate(90deg);
+}
+.work-callout-editor[data-collapsed]
+  > .work-callout-content
+  > [data-node-view-content-react]
+  > :not(:first-child) {
+  display: none;
+}
+[data-callout-title]:is(:empty, :has(> br:only-child))::before {
+  content: attr(data-empty-label);
+  float: inline-start;
+  height: 0;
+  pointer-events: none;
+}
+
+.work-markdown-body [data-paragraph-children] > :not(:first-child) {
+  margin-inline-start: calc(var(--spacing) * 4);
+}
+.work-markdown-block-error > [role="alert"] {
+  color: var(--destructive);
+  font-size: var(--text-sm);
+}
+
+.work-markdown-block-status {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+
+.work-markdown-map,
+.work-markdown-model {
+  position: relative;
+  isolation: isolate;
+  block-size: calc(var(--spacing) * 80);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: var(--card);
+}
+
+.work-markdown-map.leaflet-container {
+  background-color: var(--card);
+  font: inherit;
+}
+
+.work-markdown-map .work-markdown-map-land {
+  fill: var(--muted);
+  fill-opacity: 1;
+  stroke: var(--input);
+  stroke-width: 0.5;
+}
+
+.work-markdown-map .work-markdown-map-shape {
+  fill: var(--chart-2);
+  fill-opacity: 0.25;
+  stroke: var(--chart-2);
+  stroke-width: 2;
+}
+
+.work-markdown-map .leaflet-popup-content th {
+  padding-inline-end: calc(var(--spacing) * 2);
+  text-align: start;
+  font-weight: 600;
+}
+
+.work-markdown-model {
+  cursor: grab;
+  touch-action: none;
+}
+
+.work-markdown-model canvas {
+  display: block;
+}
+
+.work-markdown-query,
+.work-markdown-base,
+.work-markdown-file-embed {
+  display: grid;
+  gap: calc(var(--spacing) * 2);
+  margin: 0;
+}
+
+.work-markdown-query-result {
+  display: grid;
+  justify-items: start;
+  gap: calc(var(--spacing));
+}
+
+.work-markdown-query-result > p {
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+
+.work-markdown-query-result mark {
+  border-radius: var(--radius-sm);
+  background-color: var(--badge-amber);
+  color: var(--badge-amber-foreground);
+}
+
+.work-markdown-base-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--spacing) * 2);
+  font-weight: 600;
+}
+
+.work-markdown-base-header .work-markdown-block-status {
+  font-weight: 400;
+}
+
+.work-markdown-base-list {
+  display: grid;
+  gap: calc(var(--spacing) * 2);
+}
+
+.work-markdown-body ul.work-markdown-base-list {
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.work-markdown-base-list > li {
+  display: grid;
+  justify-items: start;
+  gap: calc(var(--spacing));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: calc(var(--spacing) * 3);
+  font-size: var(--text-sm);
+}
+
+.work-markdown-base-list > li span {
+  color: var(--muted-foreground);
+}
+
+.work-markdown-canvas {
+  position: relative;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: var(--card);
+}
+
+.work-markdown-canvas-plane {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  transform-origin: 0 0;
+}
+
+.work-markdown-canvas-node {
+  position: absolute;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--canvas-color, var(--input));
+  border-radius: var(--radius);
+  padding: calc(var(--spacing) * 3);
+  background-color: var(--background);
+  font-size: var(--text-sm);
+}
+
+.work-markdown-canvas-node[data-type="group"] {
+  overflow: visible;
+  background-color: color-mix(
+    in srgb,
+    var(--canvas-color, var(--muted-foreground)) 6%,
+    transparent
+  );
+}
+
+.work-markdown-canvas-group-label {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline-start: 0;
+  padding-block-end: calc(var(--spacing));
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.work-markdown-canvas-edges {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  overflow: visible;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+
+.work-markdown-canvas-edges path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.work-markdown-canvas-edges marker path {
+  fill: currentColor;
+  /* biome-ignore lint/suspicious/noDuplicateProperties: currentColor is the fallback where context-stroke isn't supported */
+  fill: context-stroke;
+  stroke: none;
+}
+
+.work-markdown-canvas-edges text {
+  fill: var(--foreground);
+  font-size: var(--text-sm);
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-width: 4;
+}

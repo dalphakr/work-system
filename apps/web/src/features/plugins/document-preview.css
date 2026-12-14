@@ -1,0 +1,17 @@
+@import "tailwindcss" source(none);
+@import "@work-system/ui/styles/tokens.css";
+@source "../../../../../packages/markdown/src";
+@source "../../../../../packages/ui/src/components/ui";
+@source "../../../../../packages/ui/src/patterns/files";
+@source "./document-preview.tsx";
+
+@custom-variant dark (&:is(.dark *));
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply m-0 font-sans text-foreground;
+  }
+}

@@ -1,0 +1,941 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  Agent,
+  type AgentMessage,
+  type AgentTool,
+  convertToLlm,
+  DEFAULT_COMPACTION_SETTINGS,
+  estimateContextTokens,
+  estimateTokens,
+  serializeConversation,
+  shouldCompact,
+  type ThinkingLevel,
+} from "@earendil-works/pi-agent-core";
+import {
+  createAssistantMessageEventStream,
+  type ImageContent,
+  type Message,
+  type Model,
+  streamSimple,
+  type Tool,
+  Type,
+} from "@earendil-works/pi-ai";
+import { z } from "zod";
+import type { Fields } from "./codex.ts";
+import { LocalError } from "./http.ts";
+import { codingTools, type ToolOptions } from "./pi/coding-tools.ts";
+import type { PiRecorder, PiToolContext } from "./pi/context.ts";
+import { projectContext } from "./pi/project-context.ts";
+import { renderReview, reviewRubric } from "./pi/review.ts";
+import { providerToolLimit, toolSearch } from "./pi/tool-search.ts";
+import { webFetchTool } from "./pi/web-tools.ts";
+import { piFailure } from "./pi-failure.ts";
+import type { Run } from "./private-store.ts";
+
+export type PiConnection = {
+  model: Model<"openai-completions" | "openai-responses">;
+  apiKey: string;
+  chatGPTPlan?: true;
+};
+
+// Restore only the visible posts. The native journal may also contain private
+// thinking, tool input, credentials or approvals, which are not chat history.
+/**
+ * The earlier runs as model messages. A stored compaction summary stands in
+ * for the runs it covers. owners holds the run each message came from, or
+ * null for the summary.
+ */
+function priorMessages(
+  runs: readonly Run[],
+  connection: PiConnection,
+  planFor?: (run: Run) => string | undefined,
+  summary?: string,
+) {
+  const messages: Message[] = [];
+  const owners: (string | null)[] = [];
+  if (summary) {
+    messages.push(summaryMessage(summary));
+    owners.push(null);
+  }
+  for (const run of runs) {
+    messages.push({
+      role: "user",
+      content: run.prompt,
+      timestamp: Date.parse(run.createdAt),
+    });
+    owners.push(run.id);
+    if (!run.answer) continue;
+    const plan = planFor?.(run);
+    messages.push({
+      role: "assistant",
+      content: [
+        {
+          type: "text",
+          text: plan
+            ? `${run.answer}\n\n<proposed_plan>\n${plan}\n</proposed_plan>`
+            : run.answer,
+        },
+      ],
+      api: connection.model.api,
+      provider: connection.model.provider,
+      model: run.settings?.model ?? connection.model.id,
+      stopReason: "stop",
+      timestamp: Date.parse(run.endedAt ?? run.createdAt),
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+    });
+    owners.push(run.id);
+  }
+  return { messages, owners };
+}
+
+function summaryMessage(summary: string): Message {
+  return {
+    role: "user",
+    content:
+      "The conversation so far was compacted. Summary of the earlier part:\n\n<summary>\n" +
+      summary +
+      "\n</summary>",
+    timestamp: Date.now(),
+  };
+}
+
+/**
+ * Tokens in the context. Earlier runs replay without usage, so until the model
+ * reports usage in this run every message is estimated.
+ */
+function contextTokens(messages: AgentMessage[]) {
+  const estimate = estimateContextTokens(messages);
+  if (estimate.usageTokens) return estimate.tokens;
+  return messages.reduce((total, m) => total + estimateTokens(m), 0);
+}
+
+async function summarize(
+  connection: PiConnection,
+  messages: AgentMessage[],
+  signal: AbortSignal,
+  previous?: string,
+  countUsage?: (agent: Agent) => () => void,
+) {
+  const summarizer = newAgent(connection, summaryPrompt, [], [], "off");
+  const uncount = countUsage?.(summarizer);
+  const stop = () => summarizer.abort();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    await summarizer.prompt(
+      (previous
+        ? `<previous_summary>\n${previous}\n</previous_summary>\n\n`
+        : "") +
+        "<conversation>\n" +
+        serializeConversation(convertToLlm(messages)) +
+        "\n</conversation>",
+    );
+    signal.throwIfAborted();
+    checkAnswer(summarizer, connection);
+    return lastText(summarizer);
+  } finally {
+    signal.removeEventListener("abort", stop);
+    uncount?.();
+  }
+}
+
+export type PiCompactOptions = {
+  history: readonly Run[];
+  planFor?: (run: Run) => string | undefined;
+  /** The thread's latest compaction summary, which covers the runs before history. */
+  summary?: string;
+  signal: AbortSignal;
+};
+
+/** Compact context from the composer's Context menu summarizes every earlier run (04 4-16). */
+export async function piCompact(connection: PiConnection, o: PiCompactOptions) {
+  const { messages } = priorMessages(
+    o.history,
+    connection,
+    o.planFor,
+    o.summary,
+  );
+  return summarize(connection, messages, o.signal);
+}
+
+/** The estimated tokens a compaction summary takes in the next turn's context. */
+export function compactedTokens(summary: string) {
+  return estimateTokens(summaryMessage(summary));
+}
+
+const choice = Type.Object({
+  label: Type.String({ minLength: 1, maxLength: 160 }),
+  description: Type.String({ maxLength: 500 }),
+});
+const question = Type.Object({
+  header: Type.String({ minLength: 1, maxLength: 80 }),
+  question: Type.String({ minLength: 1, maxLength: 1000 }),
+  options: Type.Array(choice, { minItems: 2, maxItems: 5 }),
+});
+type Ask = (questions: Fields[]) => Promise<Fields>;
+function questionTool(ask: Ask): AgentTool<typeof question, undefined> {
+  return {
+    name: "request_user_input",
+    label: "Ask a question",
+    description:
+      "Ask the user to choose an option and wait for their answer before continuing.",
+    parameters: question,
+    execute: async (_id, input) => {
+      if (
+        new Set(input.options.map((o) => o.label)).size !== input.options.length
+      )
+        throw new Error("Each option needs a distinct label.");
+      const answer = await ask([
+        { ...input, id: "choice", isOther: false, isSecret: false },
+      ]);
+      return {
+        content: [{ type: "text", text: JSON.stringify(answer) }],
+        details: undefined,
+      };
+    },
+  };
+}
+
+const attachmentInput = Type.Object({ id: Type.String({ format: "uuid" }) });
+type LoadedAttachment = {
+  lines: string[];
+  images: ImageContent[];
+  verifyOriginal?: () => Promise<void>;
+};
+type ReadAttachment = (id: string) => Promise<LoadedAttachment>;
+function attachmentTool(
+  read: ReadAttachment,
+  checks: Set<() => Promise<void>>,
+): AgentTool<typeof attachmentInput, undefined> {
+  return {
+    name: "attachment_get",
+    label: "Open attachment",
+    description:
+      "Read a Work System attachment by ID with your current access. The result includes its local path and, for supported models, the image.",
+    parameters: attachmentInput,
+    execute: async (_callId, { id }) => {
+      const result = await read(z.uuid().parse(id));
+      if (result.verifyOriginal) checks.add(result.verifyOriginal);
+      return {
+        content: [
+          { type: "text", text: result.lines.join("\n") },
+          ...result.images,
+        ],
+        details: undefined,
+      };
+    },
+  };
+}
+
+const planInput = Type.Object({
+  explanation: Type.Optional(Type.String({ maxLength: 4000 })),
+  plan: Type.Array(
+    Type.Object({
+      step: Type.String({ minLength: 1, maxLength: 1000 }),
+      status: Type.Union([
+        Type.Literal("pending"),
+        Type.Literal("in_progress"),
+        Type.Literal("completed"),
+      ]),
+    }),
+    { maxItems: 100 },
+  ),
+});
+// The todo list tool of Codex CLI (update_plan), shown like Codex's turn/plan/updated (04 3-6).
+function todoTool(ctx: PiToolContext): AgentTool<typeof planInput, undefined> {
+  return {
+    name: "update_plan",
+    label: "Update plan",
+    description:
+      "Updates the task plan. Provide an optional explanation and a list of plan items, each with a step and status. At most one step can be in_progress at a time. Use it for work with several steps and keep it current as you go.",
+    parameters: planInput,
+    execute: async (_id, input) => {
+      ctx.record.notify("turn/plan/updated", {
+        ...(input.explanation && { explanation: input.explanation }),
+        plan: input.plan.map((p) => ({
+          step: p.step,
+          status: p.status === "in_progress" ? "inProgress" : p.status,
+        })),
+      });
+      return {
+        content: [{ type: "text", text: "Plan updated" }],
+        details: undefined,
+      };
+    },
+  };
+}
+
+const planModeInstructions =
+  "\n\nPlan mode is on. Explore with the read-only tools and ask the user with request_user_input when a decision is needed. Do not change files or run commands that change anything. When the plan is ready, reply with the complete plan in Markdown between <proposed_plan> and </proposed_plan>. When the user comments on a plan, reply with the whole revised plan between the same tags.";
+const proposedPlan = /<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>/;
+// Used when the provider's model list gives no context window, as pi coding agent does.
+const fallbackContextWindow = 128_000;
+
+const summaryPrompt =
+  "You summarize a conversation between a user and an AI coding agent so the agent can continue with less context. Do not continue the conversation or answer its questions. Reply only with the summary in this Markdown structure: ## Goal, ## Constraints and preferences, ## Progress (Done, In progress, Blocked), ## Key decisions, ## Next steps, ## Critical context (file paths, names, values and answers from the user that later work needs). Keep the user's own words for decisions and instructions.";
+
+export type PiTurnOptions = {
+  prompt: string;
+  images: ImageContent[];
+  ask: Ask;
+  readAttachment?: ReadAttachment;
+  instructions: string;
+  history: readonly Run[];
+  /** The thread's latest compaction summary, which covers the runs before history. */
+  summary?: string;
+  /**
+   * Saves a new summary. through is the last earlier run it covers, or null
+   * when it covers no earlier run beyond the previous summary.
+   */
+  onCompacted?: (summary: string, through: string | null) => void;
+  /** The plan a Plan mode run proposed, which the next run implements (04 5-10). */
+  planFor?: (run: Run) => string | undefined;
+  signal: AbortSignal;
+  /** The text of the message the model is writing now. */
+  onText: (text: string) => void;
+  /** The AI thread, whose "Allow for this session" grants apply. */
+  threadId: string;
+  tools: Omit<PiToolContext, "signal">;
+  planMode: boolean;
+  /**
+   * A Review run: Codex's reviewer rubric with read-only tools and no earlier
+   * conversation, answering with the formatted findings (04 4-15).
+   */
+  review?: boolean;
+  effort?: string | null;
+  /** Tools that Work System adds to this turn, such as its MCP tools. */
+  extraTools?: (ctx: PiToolContext) => AgentTool[];
+  /** Receives the function that delivers an additional instruction at the next tool boundary (04 3-9). */
+  onSteer?: (steer: (promptId: string, text: string) => boolean) => void;
+  steered?: (promptId: string) => void;
+  /**
+   * The tokens this run has used so far, and after each main model call the
+   * size of its context (04 3-6, Agent 실행 경험 기준 6).
+   */
+  onUsage?: (usage: PiUsage) => void;
+  /** The account's usage limits a ChatGPT plan response reported, in Codex's rateLimits shape. */
+  onAccountLimits?: (snapshot: unknown) => void;
+};
+
+type Tokens = { inputTokens: number; outputTokens: number };
+export type PiUsage = Tokens & {
+  context?: Tokens & { totalTokens: number; window: number | null };
+};
+
+const thinkingLevels = new Map<string, ThinkingLevel>([
+  ["minimal", "minimal"],
+  ["low", "low"],
+  ["medium", "medium"],
+  ["high", "high"],
+  ["xhigh", "xhigh"],
+  ["max", "xhigh"],
+]);
+function thinkingLevel(
+  connection: PiConnection,
+  effort?: string | null,
+): ThinkingLevel {
+  if (!connection.model.reasoning || !effort) return "off";
+  return thinkingLevels.get(effort) ?? "off";
+}
+
+// The patched pi-ai stream reports hosted web_search_call items with these events.
+const webSearchEvent = z.object({
+  type: z.enum(["web_search_start", "web_search_end"]),
+  item: z
+    .object({
+      id: z.string(),
+      action: z.object({ type: z.string() }).passthrough().optional(),
+    })
+    .passthrough(),
+});
+const webSearchActions = new Map([
+  ["search", "search"],
+  ["open_page", "openPage"],
+  ["find", "findInPage"],
+  ["find_in_page", "findInPage"],
+]);
+
+/** A hosted web search as the webSearch item Codex records in the work log (04 3-6). */
+function webSearchItem({ id, action }: z.infer<typeof webSearchEvent>["item"]) {
+  const query = action && "query" in action ? action.query : "";
+  return {
+    id,
+    type: "webSearch",
+    query: typeof query === "string" ? query : "",
+    action: {
+      ...action,
+      type: webSearchActions.get(action?.type ?? "") ?? "other",
+    },
+  };
+}
+
+type LimitWindow = {
+  usedPercent?: number;
+  windowDurationMins?: number;
+  resetsAt?: number;
+};
+const limitFields = new Map<string, keyof LimitWindow>([
+  ["used-percent", "usedPercent"],
+  ["window-minutes", "windowDurationMins"],
+  ["reset-at", "resetsAt"],
+]);
+
+/**
+ * Codex's rateLimits snapshot from the usage headers of a ChatGPT plan
+ * response, such as x-codex-primary-used-percent and x-codex-secondary-reset-at.
+ */
+function rateLimitHeaders(headers: Record<string, string>) {
+  const buckets: Record<
+    string,
+    {
+      limitId: string;
+      limitName: string | null;
+      primary?: LimitWindow;
+      secondary?: LimitWindow;
+    }
+  > = {};
+  for (const [name, value] of Object.entries(headers)) {
+    const [, limit, window, field] =
+      /^x-(.+)-(primary|secondary)-([a-z-]+)$/.exec(name.toLowerCase()) ?? [];
+    const key = limitFields.get(field ?? "");
+    const number = Number(value);
+    if (!limit || !key || !Number.isFinite(number)) continue;
+    const limitId = limit.replaceAll("-", "_");
+    buckets[limitId] ??= {
+      limitId,
+      limitName: headers[`x-${limit}-limit-name`] ?? null,
+    };
+    const side = window === "primary" ? "primary" : "secondary";
+    buckets[limitId][side] = { ...buckets[limitId][side], [key]: number };
+  }
+  return Object.keys(buckets).length
+    ? { rateLimitsByLimitId: buckets }
+    : undefined;
+}
+
+/** What the agents of one turn share. Without record there is no web search. */
+type AgentTurn = Pick<PiToolContext, "permission"> & {
+  record?: PiRecorder;
+  onAccountLimits?: (snapshot: unknown) => void;
+};
+
+function newAgent(
+  connection: PiConnection,
+  systemPrompt: string,
+  tools: AgentTool[],
+  messages: Message[],
+  level: ThinkingLevel,
+  // A ChatGPT plan model also gets the hosted web search, whose searches go to
+  // the work log, and reports the account's usage limits.
+  turn?: AgentTurn,
+  transformContext?: (messages: AgentMessage[]) => Promise<AgentMessage[]>,
+  /** The tools each model request carries, when the run holds back some of its tools. */
+  offered?: (tools: Tool[]) => Tool[],
+) {
+  const plan = connection.chatGPTPlan ? turn : undefined;
+  const searches = plan?.record;
+  return new Agent({
+    initialState: {
+      model: connection.model,
+      systemPrompt,
+      tools,
+      messages,
+      thinkingLevel: level,
+    },
+    ...(transformContext && { transformContext }),
+    ...((searches || offered) && {
+      streamFn: (model, context, options) => {
+        const source = streamSimple(
+          model,
+          offered
+            ? { ...context, tools: offered(context.tools ?? []) }
+            : context,
+          options,
+        );
+        if (!searches) return source;
+        const relay = createAssistantMessageEventStream();
+        void (async () => {
+          for await (const event of source) {
+            const search = webSearchEvent.safeParse(event);
+            if (!search.success) {
+              relay.push(event);
+              continue;
+            }
+            const item = webSearchItem(search.data.item);
+            if (search.data.type === "web_search_start") searches.started(item);
+            else searches.completed(item);
+          }
+          relay.end();
+        })();
+        return relay;
+      },
+    }),
+    getApiKey: () => connection.apiKey,
+    ...(connection.chatGPTPlan
+      ? {
+          onResponse: ({ headers }) => {
+            const snapshot = rateLimitHeaders(headers);
+            if (snapshot) plan?.onAccountLimits?.(snapshot);
+          },
+          onPayload: (raw: unknown) => {
+            const payload = z
+              .object({
+                model: z.string(),
+                input: z.array(z.unknown()),
+                tools: z.array(z.unknown()).optional(),
+              })
+              .passthrough()
+              .parse(raw);
+            // SIWC accepts instructions separately and rejects role=system and max_output_tokens.
+            const { max_output_tokens: _limit, ...rest } = payload;
+            return {
+              ...rest,
+              input: payload.input.filter(
+                (item) =>
+                  !(
+                    item &&
+                    typeof item === "object" &&
+                    "role" in item &&
+                    item.role === "system"
+                  ),
+              ),
+              // Like Codex, search reads live pages only with Full access and the cached index otherwise.
+              ...(searches && {
+                tools: [
+                  ...(payload.tools ?? []),
+                  {
+                    type: "web_search",
+                    external_web_access: plan?.permission === "full-access",
+                  },
+                ],
+              }),
+              instructions: systemPrompt,
+              store: false,
+              stream: true,
+            };
+          },
+        }
+      : {}),
+  });
+}
+
+function lastText(agent: Agent) {
+  const answer = agent.state.messages.at(-1);
+  return answer?.role === "assistant"
+    ? answer.content
+        .flatMap((c) => (c.type === "text" ? [c.text] : []))
+        .join("")
+    : "";
+}
+
+function checkAnswer(agent: Agent, connection: PiConnection) {
+  const answer = agent.state.messages.at(-1);
+  if (
+    answer?.role !== "assistant" ||
+    (answer.stopReason !== "stop" &&
+      (connection.chatGPTPlan || answer.stopReason !== "length"))
+  )
+    throw new LocalError(
+      "provider_error",
+      piFailure(
+        answer?.role === "assistant" ? answer.errorMessage : undefined,
+        connection,
+      ),
+      502,
+    );
+}
+
+// Retries of a model call that failed on the way, from pi coding agent's
+// auto-retry (pi-mono packages/coding-agent/src/core/agent-session.ts, MIT).
+const maxRetries = 3;
+const retryDelayMs = 2000;
+const transientFailure =
+  /overloaded|provider.?returned.?error|rate.?limit|too many requests|429|500|502|503|504|service.?unavailable|server.?error|internal.?error|network.?error|connection.?error|connection.?refused|connection.?lost|websocket.?closed|websocket.?error|other side closed|fetch failed|upstream.?connect|reset before headers|socket hang up|ended without|stream ended before message_stop|http2 request did not get a response|timed? out|timeout|terminated|retry delay/i;
+// An exhausted usage limit or quota stays failed until the account's reset.
+const accountLimit = /usage.?limit|insufficient.?quota|quota.?exceeded/i;
+
+/** Whether the last model call failed in a way that another call may get past. */
+function retryable(agent: Agent) {
+  const answer = agent.state.messages.at(-1);
+  return (
+    answer?.role === "assistant" &&
+    answer.stopReason === "error" &&
+    !!answer.errorMessage &&
+    transientFailure.test(answer.errorMessage) &&
+    !accountLimit.test(answer.errorMessage)
+  );
+}
+
+/** Records the model's visible reasoning and its messages between tool calls (04 3-6). */
+function follow(
+  agent: Agent,
+  record: PiRecorder,
+  onText?: (text: string) => void,
+) {
+  let reasoning = "";
+  let reasoningId = "";
+  return agent.subscribe((event) => {
+    if (event.type === "message_update") {
+      const e = event.assistantMessageEvent;
+      if (e.type === "thinking_delta") {
+        if (!reasoningId) {
+          reasoningId = randomUUID();
+          reasoning = "";
+          record.started({ id: reasoningId, type: "reasoning", summary: [] });
+        }
+        reasoning += e.delta;
+        record.notify(
+          "item/reasoning/summaryTextDelta",
+          { itemId: reasoningId, delta: e.delta },
+          reasoningId,
+        );
+      }
+      if (e.type === "text_delta" && event.message.role === "assistant")
+        onText?.(
+          event.message.content
+            .flatMap((c) => (c.type === "text" ? [c.text] : []))
+            .join(""),
+        );
+    }
+    if (event.type !== "message_end" || event.message.role !== "assistant")
+      return;
+    if (reasoningId) {
+      record.completed({
+        id: reasoningId,
+        type: "reasoning",
+        summary: [reasoning],
+      });
+      reasoningId = "";
+    }
+    const message = event.message;
+    if (!message.content.some((c) => c.type === "toolCall")) return;
+    // A message before tool calls is commentary in the work log, and the reply starts over.
+    const text = message.content
+      .flatMap((c) => (c.type === "text" ? [c.text] : []))
+      .join("")
+      .trim();
+    if (text)
+      record.completed({ id: randomUUID(), type: "agentMessage", text });
+    onText?.("");
+  });
+}
+
+export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
+  o.signal.throwIfAborted();
+  const level = thinkingLevel(connection, o.effort);
+  const ctx: PiToolContext = {
+    ...o.tools,
+    signal: o.signal,
+    planMode: o.planMode,
+  };
+  const turn: AgentTurn = { ...ctx, onAccountLimits: o.onAccountLimits };
+  // Every model call of the run counts, including subagents and compaction.
+  // Only the main agent's calls tell the context size.
+  const used: Tokens = { inputTokens: 0, outputTokens: 0 };
+  const countUsage = (counted: Agent, main = false) =>
+    counted.subscribe((event) => {
+      if (event.type !== "message_end" || event.message.role !== "assistant")
+        return;
+      const { input, output, cacheRead, cacheWrite } = event.message.usage;
+      const inputTokens = input + cacheRead + cacheWrite;
+      if (!inputTokens && !output) return;
+      used.inputTokens += inputTokens;
+      used.outputTokens += output;
+      o.onUsage?.({
+        ...used,
+        ...(main && {
+          context: {
+            inputTokens,
+            outputTokens: output,
+            totalTokens: inputTokens + output,
+            window: connection.model.contextWindow || null,
+          },
+        }),
+      });
+    });
+  const toolOptions: ToolOptions = {
+    readOnly: o.review ? "review" : o.planMode ? "plan" : false,
+    threadId: o.threadId,
+    images: connection.model.input.includes("image"),
+    patches: connection.model.api === "openai-responses",
+  };
+  const systemPrompt = o.review
+    ? reviewRubric +
+      "\n\nYou work in " +
+      ctx.cwd +
+      ". Use the read-only tools to read files and run git commands." +
+      (await projectContext(ctx.cwd))
+    : o.instructions +
+      "\n\nYou work in " +
+      ctx.cwd +
+      ". Use the tools to read, search and change files and to run commands. When you need the user to choose between options, call request_user_input and wait for their answer. Actions that need permission show the user an approval card. If the user denies one, do not try it another way." +
+      (o.planMode ? planModeInstructions : "") +
+      (await projectContext(ctx.cwd));
+
+  // A subagent works on its own task with the same tools and returns its report (04 3-6).
+  const subagentInput = Type.Object({
+    name: Type.String({
+      minLength: 1,
+      maxLength: 60,
+      description: "A short name for the subagent's task",
+    }),
+    task: Type.String({
+      minLength: 1,
+      maxLength: 20000,
+      description:
+        "The complete task. The subagent does not see this conversation, so include every detail it needs.",
+    }),
+  });
+  const subagentTool: AgentTool<typeof subagentInput, undefined> = {
+    name: "spawn_agent",
+    label: "Subagent",
+    description:
+      "Start a subagent that works on a self-contained task with its own context and the same tools, then returns its final report. Several calls in one response run at the same time. A subagent can't ask the user questions or start subagents.",
+    parameters: subagentInput,
+    executionMode: "parallel",
+    execute: async (_id, input, signal) => {
+      const childId = randomUUID();
+      const record = ctx.record.subagent(childId, {
+        name: input.name,
+        status: "running",
+        prompt: input.task,
+      });
+      const child = newAgent(
+        connection,
+        systemPrompt +
+          "\n\nYou are a subagent. Do the task you are given and reply with a concise report of what you found or changed.",
+        [
+          ...codingTools(
+            { ...ctx, record, signal: signal ?? o.signal },
+            toolOptions,
+          ),
+          webFetchTool({ ...ctx, record, signal: signal ?? o.signal }),
+        ],
+        [],
+        level,
+        { ...turn, record },
+      );
+      const stop = () => child.abort();
+      o.signal.addEventListener("abort", stop, { once: true });
+      const unsubscribe = follow(child, record);
+      const uncount = countUsage(child);
+      try {
+        await child.prompt(input.task);
+        checkAnswer(child, connection);
+        const result = lastText(child);
+        ctx.record.subagent(childId, { status: "completed", result });
+        return {
+          content: [{ type: "text", text: result }],
+          details: undefined,
+        };
+      } catch (e) {
+        const result = e instanceof Error ? e.message : String(e);
+        ctx.record.subagent(childId, { status: "failed", result });
+        throw e;
+      } finally {
+        o.signal.removeEventListener("abort", stop);
+        unsubscribe();
+        uncount();
+      }
+    },
+  };
+
+  const checks = new Set<() => Promise<void>>();
+  // Like Codex's review thread, the reviewer starts without the conversation.
+  const prior = o.review
+    ? { messages: [], owners: [] }
+    : priorMessages(o.history, connection, o.planFor, o.summary);
+  // Automatic compaction replaces older turns with a summary once the context
+  // nears the model's window (04 3-6 notices, Agent 실행 경험 기준 6-3).
+  let compacted: { upTo: number; text: string } | undefined;
+  const compact = async (messages: AgentMessage[]) => {
+    const start = compacted?.upTo ?? 0;
+    const view = () =>
+      compacted
+        ? [summaryMessage(compacted.text), ...messages.slice(compacted.upTo)]
+        : messages;
+    const window = connection.model.contextWindow || fallbackContextWindow;
+    if (
+      !shouldCompact(contextTokens(view()), window, DEFAULT_COMPACTION_SETTINGS)
+    )
+      return view();
+    // Keep the most recent turns whole. A kept part can't start with a tool result.
+    let kept = 0;
+    let cut = messages.length;
+    while (cut > start + 1) {
+      const message = messages[cut - 1];
+      if (!message) break;
+      kept += estimateTokens(message);
+      if (kept > DEFAULT_COMPACTION_SETTINGS.keepRecentTokens) break;
+      cut--;
+    }
+    while (cut < messages.length && messages[cut]?.role === "toolResult") cut++;
+    if (cut <= start) return view();
+    const id = randomUUID();
+    ctx.record.started({ id, type: "contextCompaction" });
+    const text = await summarize(
+      connection,
+      messages.slice(start, cut),
+      o.signal,
+      compacted?.text,
+      countUsage,
+    );
+    compacted = { upTo: cut, text };
+    // A review's summary covers only the review, so the thread keeps its own.
+    if (o.review) {
+      ctx.record.completed({ id, type: "contextCompaction" });
+      return view();
+    }
+    // Later runs start from the summary and the runs it doesn't cover.
+    const firstKept = prior.owners[cut];
+    const keptRun = o.history.findIndex((run) => run.id === firstKept);
+    const covered =
+      cut >= prior.owners.length ? o.history.length : Math.max(keptRun, 0);
+    o.onCompacted?.(text, o.history[covered - 1]?.id ?? null);
+    ctx.record.completed({ id, type: "contextCompaction" });
+    return view();
+  };
+
+  // Codex's reviewer has no approvals, web search, plan or subagents.
+  const builtIn: AgentTool[] = o.review
+    ? codingTools(ctx, toolOptions)
+    : [
+        questionTool(o.ask),
+        ...(o.readAttachment ? [attachmentTool(o.readAttachment, checks)] : []),
+        ...codingTools(ctx, toolOptions),
+        webFetchTool(ctx),
+        todoTool(ctx),
+        subagentTool,
+      ];
+  const extra = o.review ? [] : (o.extraTools?.(ctx) ?? []);
+  // A ChatGPT plan request also carries the hosted web_search.
+  const hosted = connection.chatGPTPlan && !o.review ? 1 : 0;
+  const limit = providerToolLimit(connection.model.provider);
+  // Past the provider's limit, the Work System and MCP tools wait for tool_search as in Codex (P-319).
+  const search =
+    limit !== undefined && builtIn.length + extra.length + hosted > limit
+      ? toolSearch(extra, limit - builtIn.length - hosted - 1)
+      : undefined;
+  const tools: AgentTool[] = [
+    ...builtIn,
+    ...(search ? [search.tool] : []),
+    ...extra,
+  ];
+  const agent = newAgent(
+    connection,
+    systemPrompt,
+    tools,
+    prior.messages,
+    level,
+    // Codex's reviewer runs without web search.
+    o.review
+      ? { permission: turn.permission, onAccountLimits: turn.onAccountLimits }
+      : turn,
+    // Attach each original only to the model request that first consumes it.
+    // Later tool continuations retain the text and answers without replaying bytes.
+    async (messages) => {
+      if (messages.at(-1)?.role !== "toolResult") return compact(messages);
+      // A separate question may have held this batch after the read finished.
+      for (const verify of checks) await verify();
+      checks.clear();
+      const lastAssistant = messages.findLastIndex(
+        (m) => m.role === "assistant",
+      );
+      return compact(
+        messages.map((m, i) => {
+          if (i >= lastAssistant) return m;
+          if (m.role === "toolResult")
+            return {
+              ...m,
+              content: m.content.filter((c) => c.type !== "image"),
+            };
+          if (m.role === "user" && Array.isArray(m.content))
+            return {
+              ...m,
+              content: m.content.filter((c) => c.type !== "image"),
+            };
+          return m;
+        }),
+      );
+    },
+    search?.offered,
+  );
+  const abort = () => agent.abort();
+  o.signal.addEventListener("abort", abort, { once: true });
+  // The reviewer's JSON shows only once it is formatted.
+  const unsubscribe = follow(
+    agent,
+    ctx.record,
+    o.review ? undefined : o.onText,
+  );
+  const uncount = countUsage(agent, true);
+  // Additional instructions reach the model after the current tools finish (04 3-9).
+  const steering = new Map<AgentMessage, string>();
+  let accepting = true;
+  o.onSteer?.((promptId, text) => {
+    if (!accepting || !agent.state.isStreaming) return false;
+    const message: AgentMessage = {
+      role: "user",
+      content: text,
+      timestamp: Date.now(),
+    };
+    steering.set(message, promptId);
+    agent.steer(message);
+    return true;
+  });
+  const unsteer = agent.subscribe((event) => {
+    if (event.type === "agent_end") accepting = false;
+    if (event.type !== "message_start") return;
+    const promptId = steering.get(event.message);
+    if (promptId) o.steered?.(promptId);
+  });
+  try {
+    await agent.prompt(o.prompt, o.images);
+    // A dropped connection or an overloaded server is tried again, as pi coding
+    // agent does, and the work log tells the retry from the final failure (04 3-6).
+    const retryId = randomUUID();
+    for (
+      let attempt = 1;
+      attempt <= maxRetries && retryable(agent);
+      attempt++
+    ) {
+      ctx.record.notify(
+        "error",
+        {
+          error: { message: `Reconnecting… ${attempt}/${maxRetries}` },
+          willRetry: true,
+        },
+        retryId,
+      );
+      agent.state.messages = agent.state.messages.slice(0, -1);
+      await delay(retryDelayMs * 2 ** (attempt - 1), undefined, {
+        signal: o.signal,
+      });
+      await agent.continue();
+    }
+    accepting = false;
+    o.signal.throwIfAborted();
+    checkAnswer(agent, connection);
+    const answer = lastText(agent);
+    if (o.review) return { answer: renderReview(answer) };
+    const plan = o.planMode ? proposedPlan.exec(answer)?.[1] : undefined;
+    if (!plan) return { answer };
+    const id = randomUUID();
+    ctx.record.started({ id, type: "plan", text: "" });
+    ctx.record.completed({ id, type: "plan", text: plan });
+    return { answer: answer.replace(proposedPlan, "").trim() || plan, plan };
+  } finally {
+    accepting = false;
+    o.signal.removeEventListener("abort", abort);
+    unsubscribe();
+    uncount();
+    unsteer();
+  }
+}

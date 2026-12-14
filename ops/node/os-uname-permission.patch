@@ -1,0 +1,43 @@
+--- a/lib/os.js
++++ b/lib/os.js
+@@ -73,6 +73,7 @@
+-const {
+-  0: type,
+-  1: version,
+-  2: release,
+-  3: machine,
+-} = _getOSInformation();
++// uname may be denied in a sandbox. Importing os does not require it.
++const readOSInformation = getCheckedFunction(_getOSInformation);
++let osInformation;
++function getOSField(index) {
++  osInformation ??= readOSInformation();
++  return osInformation[index];
++}
+@@ -88,13 +89,13 @@
+-const getOSRelease = () => release;
+-/**
+- * @returns {string}
+- */
+-const getOSType = () => type;
+-/**
+- * @returns {string}
+- */
+-const getOSVersion = () => version;
+-/**
+- * @returns {string}
+- */
+-const getMachine = () => machine;
++const getOSRelease = () => getOSField(2);
++/**
++ * @returns {string}
++ */
++const getOSType = () => getOSField(0);
++/**
++ * @returns {string}
++ */
++const getOSVersion = () => getOSField(1);
++/**
++ * @returns {string}
++ */
++const getMachine = () => getOSField(3);

@@ -1,0 +1,23 @@
+@import "tailwindcss" source(none);
+@import "@work-system/ui/styles/tokens.css";
+@source "../../../../../packages/ui/src/components/ui";
+@source "./embed-widget.tsx";
+@source "../../../../../packages/ui/src/patterns/plugin";
+@source "../../../../../packages/ui/src/shell/open-menu-items.tsx";
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply m-0 font-sans text-foreground;
+  }
+  .legacy-preview,
+  .legacy-preview body,
+  .legacy-preview main {
+    @apply h-full;
+  }
+  iframe {
+    @apply block size-full border-0;
+  }
+}

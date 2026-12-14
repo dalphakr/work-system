@@ -1,0 +1,391 @@
+import { Button } from "@work-system/ui/components/ui/button";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+  FieldTitle,
+} from "@work-system/ui/components/ui/field";
+import { Input } from "@work-system/ui/components/ui/input";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@work-system/ui/components/ui/item";
+import { Spinner } from "@work-system/ui/components/ui/spinner";
+import { Switch } from "@work-system/ui/components/ui/switch";
+import { CircleAlertIcon, CircleCheckIcon, RotateCwIcon } from "lucide-react";
+import { useId } from "react";
+import { SettingsCopyField } from "./settings-parts";
+
+export type ServerStatus = "starting" | "running" | "stopped" | "error";
+
+const statusLabel: Record<ServerStatus, string> = {
+  starting: "Starting…",
+  running: "Running",
+  stopped: "Stopped",
+  error: "Error",
+};
+
+export interface ServerSettingsProps {
+  status: ServerStatus;
+  /** Restart server while running. Leave it out where the app can't restart the server. */
+  onRestart?: () => void;
+  restarting?: boolean;
+  /**
+   * A failed start or restart (P-257): `Couldn't restart the server.` and the cause, with
+   * Try again and View server log.
+   */
+  failure?: {
+    message: string;
+    onTryAgain?: () => void;
+    onViewLog?: () => void;
+  };
+  localNetwork: {
+    /** Allow local network access (A-61), on by default. */
+    allowed: boolean;
+    /** Leave it out where the app can't change it. The switch then only shows the value. */
+    onAllowedChange?: (allowed: boolean) => void;
+    /** The `.local` name first, then IP addresses. Empty while allowed: No local network address. */
+    addresses: readonly string[];
+    onRetry?: () => void;
+    retrying?: boolean;
+    /** A failed switch (P-257): `Couldn't turn off local network access.` and the cause. */
+    error?: string;
+  };
+  publicAddress: {
+    /** The saved address, or null. */
+    saved: string | null;
+    draft: string;
+    onDraftChange?: (draft: string) => void;
+    /** The draft isn't an HTTPS origin, or the server refused it. */
+    error?: string;
+    /**
+     * Test connection reached this server with the draft. Save turns on, and the
+     * address new links will use and the GitHub App URLs to update appear (02 A-62).
+     */
+    tested?: boolean;
+    testing?: boolean;
+    saving?: boolean;
+    onTest?: () => void;
+    onSave?: () => void;
+    /** Clear the saved address. Shown while one is saved. */
+    onClear?: () => void;
+  };
+  /** What teammates get in invites and Copy link (A-61). null while there is none. */
+  shareAddress: string | null;
+  onCopy?: (address: string) => void;
+  /** The address just copied, for its Copied state. */
+  copied?: string;
+  /** The address whose copy failed, for its error line. */
+  copyFailed?: string;
+}
+
+/**
+ * Settings › Workspace › Server on the Mac that runs the integrated server (02 A-60~A-62).
+ * Owner only. Status, local network and the public address, then the address to share.
+ */
+export function ServerSettings({
+  status,
+  onRestart,
+  restarting = false,
+  failure,
+  localNetwork,
+  publicAddress,
+  shareAddress,
+  onCopy,
+  copied,
+  copyFailed,
+}: ServerSettingsProps) {
+  const switchId = useId();
+  const addressId = useId();
+  const restartHintId = useId();
+  const showRestart = status === "running" && !!onRestart;
+  const restartHint =
+    showRestart && failure?.onTryAgain ? restartHintId : undefined;
+  const draft = publicAddress.draft.trim();
+  const unchanged = draft === (publicAddress.saved ?? "");
+  const busy = publicAddress.testing || publicAddress.saving;
+  const githubUrls =
+    publicAddress.tested && !unchanged && !publicAddress.error
+      ? gitHubAppUrls(draft)
+      : null;
+  const checkedAddress = githubUrls && draft;
+  const copyProps = (address: string) => ({
+    value: address,
+    onCopy: onCopy && (() => onCopy(address)),
+    copied: copied === address,
+    copyFailed: copyFailed === address,
+  });
+  return (
+    <div data-slot="server-settings" className="flex flex-col gap-8">
+      <div className="flex flex-col gap-2">
+        <Item className="flex-nowrap border-0 px-0 py-0">
+          <ItemContent>
+            <ItemTitle>Server status</ItemTitle>
+            <ItemDescription>{statusLabel[status]}</ItemDescription>
+          </ItemContent>
+          {showRestart && (
+            <ItemActions>
+              <Button
+                variant={failure?.onTryAgain ? "ghost" : "outline"}
+                size="sm"
+                disabled={restarting}
+                aria-haspopup="dialog"
+                aria-describedby={restartHint}
+                onClick={onRestart}
+              >
+                {restarting && <Spinner data-icon="inline-start" />}
+                {restarting ? "Restarting server…" : "Restart server"}
+              </Button>
+            </ItemActions>
+          )}
+        </Item>
+        {failure && (
+          <div role="alert" className="flex items-start gap-2 text-sm">
+            <CircleAlertIcon
+              aria-hidden
+              className="mt-0.5 size-4 shrink-0 text-destructive"
+            />
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <p className="text-destructive wrap-anywhere">
+                {failure.message}
+              </p>
+              {restartHint && (
+                <p id={restartHint} className="text-muted-foreground">
+                  Restart server asks for confirmation. Try again restarts
+                  immediately and disconnects anyone still connected.
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {failure.onTryAgain && (
+                  <Button
+                    variant={restartHint ? "destructive" : "outline"}
+                    size="sm"
+                    aria-describedby={restartHint}
+                    disabled={restarting}
+                    onClick={failure.onTryAgain}
+                  >
+                    <RotateCwIcon data-icon="inline-start" />
+                    Try again
+                  </Button>
+                )}
+                {failure.onViewLog && (
+                  <Button variant="ghost" size="sm" onClick={failure.onViewLog}>
+                    View server log
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <FieldSet>
+        <FieldLegend variant="label">Local network</FieldLegend>
+        <FieldGroup className="gap-4">
+          <Field orientation="horizontal">
+            <Switch
+              id={switchId}
+              checked={localNetwork.allowed}
+              disabled={!localNetwork.onAllowedChange}
+              onCheckedChange={localNetwork.onAllowedChange}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor={switchId} className="font-normal">
+                Allow local network access
+              </FieldLabel>
+              {!localNetwork.allowed && (
+                <FieldDescription>
+                  Teammates on your local network can't connect.
+                </FieldDescription>
+              )}
+              {localNetwork.error && (
+                <FieldError className="wrap-anywhere">
+                  {localNetwork.error}
+                </FieldError>
+              )}
+            </FieldContent>
+          </Field>
+          {localNetwork.allowed &&
+            (localNetwork.addresses.length > 0 ? (
+              <Field className="max-w-md">
+                <FieldTitle>Local network address</FieldTitle>
+                {localNetwork.addresses.map((address) => (
+                  <SettingsCopyField
+                    key={address}
+                    label="Local network address"
+                    {...copyProps(address)}
+                  />
+                ))}
+                <FieldDescription>
+                  If a teammate can't connect, check that their Mac is on the
+                  same network and that macOS Local Network and firewall
+                  settings allow Work System.
+                </FieldDescription>
+              </Field>
+            ) : (
+              // A one-line notice inside the section (P-243).
+              <div
+                role="status"
+                className="flex max-w-md items-center gap-2 text-sm text-muted-foreground"
+              >
+                <span className="min-w-0 flex-1">No local network address</span>
+                {localNetwork.onRetry && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={localNetwork.retrying}
+                    onClick={localNetwork.onRetry}
+                  >
+                    <RotateCwIcon data-icon="inline-start" />
+                    Try again
+                  </Button>
+                )}
+              </div>
+            ))}
+        </FieldGroup>
+      </FieldSet>
+
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (publicAddress.tested && !unchanged && !busy)
+            publicAddress.onSave?.();
+        }}
+      >
+        <Field
+          data-invalid={publicAddress.error ? true : undefined}
+          className="max-w-md"
+        >
+          <FieldLabel htmlFor={addressId}>Public address</FieldLabel>
+          <Input
+            id={addressId}
+            type="url"
+            placeholder="https://workspace.example.com"
+            aria-invalid={publicAddress.error ? true : undefined}
+            disabled={busy}
+            value={publicAddress.draft}
+            onChange={(event) =>
+              publicAddress.onDraftChange?.(event.target.value)
+            }
+          />
+          {publicAddress.error ? (
+            <FieldError className="wrap-anywhere">
+              {publicAddress.error}
+            </FieldError>
+          ) : checkedAddress ? (
+            <FieldDescription
+              role="status"
+              className="flex items-center gap-1.5"
+            >
+              <CircleCheckIcon className="size-3.5 shrink-0" />
+              Address checked.
+            </FieldDescription>
+          ) : (
+            <FieldDescription>
+              An HTTPS address from your own domain or tunnel, for teammates
+              outside your network.
+            </FieldDescription>
+          )}
+        </Field>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={unchanged || draft === "" || busy}
+            onClick={publicAddress.onTest}
+          >
+            {publicAddress.testing && <Spinner data-icon="inline-start" />}
+            Test connection
+          </Button>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!publicAddress.tested || unchanged || busy}
+          >
+            {publicAddress.saving && <Spinner data-icon="inline-start" />}
+            Save
+          </Button>
+          {publicAddress.saved && publicAddress.onClear && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={publicAddress.onClear}
+            >
+              Clear
+            </Button>
+          )}
+        </div>
+        {checkedAddress && (
+          <>
+            <FieldDescription className="max-w-md wrap-anywhere">
+              After you save, new invites, password resets and Copy link use{" "}
+              {checkedAddress}. Links you already shared keep their address, so
+              share new links if it stops working.
+            </FieldDescription>
+            {/* Its own group under the address, with the names GitHub's settings use, since a
+                narrow dialog cuts the URLs before /callback and /webhook. */}
+            <Field className="mt-3 max-w-md">
+              <FieldTitle>GitHub App URLs</FieldTitle>
+              <FieldDescription>
+                If you use a GitHub App, update these URLs in its GitHub
+                settings.
+              </FieldDescription>
+              <SettingsCopyField
+                label="Callback URL"
+                showLabel
+                {...copyProps(githubUrls.callback)}
+              />
+              <SettingsCopyField
+                label="Webhook URL"
+                showLabel
+                {...copyProps(githubUrls.webhook)}
+              />
+            </Field>
+          </>
+        )}
+      </form>
+
+      {shareAddress ? (
+        <Field className="max-w-md">
+          <FieldTitle>Workspace address</FieldTitle>
+          <SettingsCopyField
+            label="Workspace address"
+            {...copyProps(shareAddress)}
+          />
+          <FieldDescription>
+            Invites and Copy link use this address.
+          </FieldDescription>
+        </Field>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          Connect to a local network or set a public address to share this
+          workspace.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The GitHub App URLs on a checked address, or null when the draft isn't an address. */
+function gitHubAppUrls(address: string) {
+  try {
+    return {
+      callback: new URL("/github/callback", address).href,
+      webhook: new URL("/github/webhook", address).href,
+    };
+  } catch {
+    return null;
+  }
+}

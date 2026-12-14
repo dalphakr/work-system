@@ -1,0 +1,14 @@
+/* Exception to the single-line hint when the composer is narrower than a
+ * comment label and the editor still needs its block-handle gutter. */
+@container composer (inline-size < 14rem) {
+  [data-slot="composer-field"]
+    .work-markdown-editor[data-empty-message]
+    .work-markdown-editor-content
+    > p[data-placeholder]:first-child::before {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}

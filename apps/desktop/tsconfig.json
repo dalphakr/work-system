@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "include": [
+    "register/**/*.tsx",
+    "register/**/*.ts",
+    "../web/src/features/local/client.ts"
+  ],
+  "compilerOptions": {
+    "types": [
+      "vite/client"
+    ],
+    "allowImportingTsExtensions": true
+  }
+}

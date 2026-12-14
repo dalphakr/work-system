@@ -1,0 +1,171 @@
+# Work System Compose stack. See ops/aws/README.md.
+
+services:
+  postgres:
+    image: postgres:18
+    profiles: ["local-db"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-work_system}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: ${POSTGRES_DB:-work_system}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - ${WORK_SYSTEM_POSTGRES_DIR:-./data/postgres}:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-work_system} -d ${POSTGRES_DB:-work_system}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  # Creates the plugin bridge for plugin-firewall.
+  plugin-network-init:
+    image: alpine:3.21
+    restart: "no"
+    command: ["/bin/true"]
+    networks:
+      - plugin-isolated
+
+  # Blocks plugin egress to host, IMDS, loopback and internal nets (P-153).
+  plugin-firewall:
+    image: alpine:3.21
+    restart: "no"
+    depends_on:
+      plugin-network-init:
+        condition: service_completed_successfully
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    environment:
+      WORK_SYSTEM_PLUGIN_BRIDGE: ${WORK_SYSTEM_PLUGIN_BRIDGE:-br-ws-plugin}
+      WORK_SYSTEM_PLUGIN_SUBNET: ${WORK_SYSTEM_PLUGIN_SUBNET:-172.30.240.0/24}
+      WORK_SYSTEM_INTERNAL_SUBNET: ${WORK_SYSTEM_INTERNAL_SUBNET:-172.30.241.0/24}
+      WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: ${WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK:-0}
+    volumes:
+      - ./setup-plugin-firewall.sh:/usr/local/bin/setup-plugin-firewall.sh:ro
+      - plugin-firewall-state:/state
+    entrypoint: ["/bin/sh", "/usr/local/bin/setup-plugin-firewall.sh"]
+
+  # Sole docker.sock holder; passes only work-system-plugin-* sandboxes.
+  plugin-proxy:
+    image: ${WORK_SYSTEM_PLUGIN_IMAGE:-node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb}
+    restart: unless-stopped
+    depends_on:
+      plugin-firewall:
+        condition: service_completed_successfully
+    environment:
+      DOCKER_SOCKET_PATH: /var/run/docker.sock
+      PROXY_BIND_HOST: 0.0.0.0
+      PROXY_PORT: "2375"
+      ALLOWED_PLUGIN_IMAGE: ${WORK_SYSTEM_PLUGIN_IMAGE:-node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb}
+      ALLOWED_PLUGIN_NETWORK: ${WORK_SYSTEM_PLUGIN_OCI_NETWORK:-work-system-plugin-isolated}
+      ALLOWED_PLUGIN_DATA_VOLUME: ${WORK_SYSTEM_PLUGIN_DATA_VOLUME:-work-system-plugin-runtime}
+      PLUGIN_DATA_VOLUME_DIR: /plugin-runtime
+      WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: ${WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK:-0}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./plugin-proxy.mjs:/opt/work-system/plugin-proxy.mjs:ro
+      - plugin-firewall-state:/run/work-system-plugin-firewall:ro
+      - plugin-runtime-data:/plugin-runtime:ro
+    command: ["node", "/opt/work-system/plugin-proxy.mjs"]
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:2375/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+  server:
+    stop_grace_period: 90s
+    image: ${WORK_SYSTEM_IMAGE:-ghcr.io/jin-su-choi/work-system-server:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+      plugin-proxy:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      WORK_SYSTEM_DATA_DIR: /data
+      DATABASE_URL: ${DATABASE_URL:-}
+      WORK_SYSTEM_SQL_SANDBOX_PASSWORD: ${WORK_SYSTEM_SQL_SANDBOX_PASSWORD:-}
+      WORK_SYSTEM_ANCHOR_CLEANUP_PASSWORD: ${WORK_SYSTEM_ANCHOR_CLEANUP_PASSWORD:-}
+      WORK_SYSTEM_PUBLIC_URL: ${WORK_SYSTEM_PUBLIC_URL:-}
+      WORK_SYSTEM_TRUSTED_PROXIES: ${WORK_SYSTEM_TRUSTED_PROXIES:-172.30.241.0/24}
+      WORK_SYSTEM_TRUST_CLOUDFRONT_VIEWER_ADDRESS: ${WORK_SYSTEM_TRUST_CLOUDFRONT_VIEWER_ADDRESS:-false}
+      WORK_SYSTEM_DESKTOP_DOWNLOAD_URL: ${WORK_SYSTEM_DESKTOP_DOWNLOAD_URL:-}
+      SMTP_URL: ${SMTP_URL:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      WORK_SYSTEM_PLUGIN_OCI: /usr/local/bin/work-system-plugin-oci
+      WORK_SYSTEM_PLUGIN_IMAGE: ${WORK_SYSTEM_PLUGIN_IMAGE:-node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb}
+      WORK_SYSTEM_PLUGIN_OCI_NETWORK: ${WORK_SYSTEM_PLUGIN_OCI_NETWORK:-work-system-plugin-isolated}
+      WORK_SYSTEM_PLUGIN_DATA_VOLUME: ${WORK_SYSTEM_PLUGIN_DATA_VOLUME:-work-system-plugin-runtime}
+      WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK: ${WORK_SYSTEM_PLUGIN_ALLOW_LOCAL_NETWORK:-0}
+    volumes:
+      - ${WORK_SYSTEM_HOST_DATA_DIR:?Set WORK_SYSTEM_HOST_DATA_DIR}:/data
+      - plugin-runtime-data:/data/plugin-runtime
+      - ./plugin-oci.mjs:/usr/local/bin/work-system-plugin-oci:ro
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      - "${WORK_SYSTEM_HTTP_PORT:-80}:80"
+      - "${WORK_SYSTEM_HTTPS_PORT:-443}:443"
+    environment:
+      WORK_SYSTEM_CADDY_SITE: ${WORK_SYSTEM_CADDY_SITE:-:80}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+      WORK_SYSTEM_PUBLIC_HOST: ${WORK_SYSTEM_PUBLIC_HOST:-}
+      WORK_SYSTEM_ORIGIN_GUARD: ${WORK_SYSTEM_ORIGIN_GUARD:-}
+    volumes:
+      - ./${WORK_SYSTEM_CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro
+      - ${WORK_SYSTEM_CADDY_DATA_DIR:-./data/caddy/data}:/data
+      - ${WORK_SYSTEM_CADDY_CONFIG_DIR:-./data/caddy/config}:/config
+    networks:
+      - internal
+
+networks:
+  internal:
+    name: ${WORK_SYSTEM_INTERNAL_NETWORK:-work-system-internal}
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${WORK_SYSTEM_INTERNAL_SUBNET:-172.30.241.0/24}
+  plugin-isolated:
+    name: ${WORK_SYSTEM_PLUGIN_OCI_NETWORK:-work-system-plugin-isolated}
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: ${WORK_SYSTEM_PLUGIN_BRIDGE:-br-ws-plugin}
+      com.docker.network.bridge.enable_icc: "false"
+    ipam:
+      config:
+        - subnet: ${WORK_SYSTEM_PLUGIN_SUBNET:-172.30.240.0/24}
+
+volumes:
+  plugin-firewall-state:
+  plugin-runtime-data:
+    name: ${WORK_SYSTEM_PLUGIN_DATA_VOLUME:-work-system-plugin-runtime}
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${WORK_SYSTEM_HOST_DATA_DIR:?Set WORK_SYSTEM_HOST_DATA_DIR}/plugin-runtime

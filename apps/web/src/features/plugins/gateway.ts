@@ -1,0 +1,409 @@
+import {
+  CallToolResultSchema,
+  ReadResourceResultSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+import {
+  pluginCommands as commands,
+  pluginBridge,
+  pluginBridgeResults,
+  pluginItem,
+  pluginOpenInput,
+  type pluginOpenResult,
+} from "@work-system/protocol/plugins";
+import { z } from "zod";
+import { CommandError, callCommand, parseCommandInput } from "../../api.ts";
+import { createUuid } from "../../uuid.ts";
+import { hasLocalRuntime, localCommand } from "../local/client.ts";
+import { rememberAppNames } from "./app-address.ts";
+import { checkoutStamp, workingCopyCommentAddress } from "./comment-origin.ts";
+import { devView } from "./dev-view.ts";
+import { fileSession } from "./file-session.ts";
+import { globalFileList } from "./global-files.ts";
+import type { PluginTarget } from "./location.ts";
+import { duringToolCall } from "./tool-calls.ts";
+
+export type PluginView = z.output<typeof pluginOpenResult> & {
+  hostViewId?: string;
+};
+export type PluginItem = z.output<typeof pluginItem>;
+export type Source = PluginTarget["source"];
+export type WorkingCopyComments = {
+  workspaceId: string;
+  memberId: string;
+  checkout: Promise<string | null | undefined>;
+};
+function frameComment(
+  comment: z.output<typeof commands.commentsCreate.output>,
+) {
+  const { anchor } = comment;
+  return pluginBridgeResults["work-system/comments.create"].parse({
+    ...comment,
+    anchor: anchor && "quote" in anchor ? { text: anchor } : anchor,
+  });
+}
+// 07 CF-07: a file inside a custom file adds its path to the root's path. A
+// pinned root keeps its `?ref=` after the inner path.
+function insideCustomFile(uri: string, rootUri: string) {
+  const queryAt = rootUri.indexOf("?");
+  const rootPath = queryAt < 0 ? rootUri : rootUri.slice(0, queryAt);
+  const rootQuery = queryAt < 0 ? "" : rootUri.slice(queryAt);
+  return (
+    uri.startsWith(`${rootPath}/`) &&
+    uri.endsWith(rootQuery) &&
+    !uri.slice(rootPath.length, uri.length - rootQuery.length).includes("?")
+  );
+}
+const devCatalog = z.object({
+  plugins: z.array(pluginItem.extend({ sourceFolder: z.string().optional() })),
+});
+export async function catalog(
+  source: Source,
+  signal?: AbortSignal,
+  recheck = false,
+) {
+  if (source === "dev") {
+    if (!hasLocalRuntime()) return [];
+    return devCatalog.parse(
+      await localCommand("local.plugin.listDev", recheck ? { recheck } : {}),
+    ).plugins;
+  }
+  const { plugins } = await callCommand(commands.list, {}, signal);
+  rememberAppNames(plugins);
+  return plugins;
+}
+export type EmbedDeclaration = Pick<
+  z.input<typeof pluginOpenInput>,
+  "referenceId" | "remoteFileEmbed"
+>;
+export async function openView(
+  target: PluginTarget,
+  parentViewId?: string,
+  size?: z.input<typeof pluginOpenInput>["size"],
+  deviceReleaseId?: string,
+  declaration?: EmbedDeclaration,
+): Promise<PluginView> {
+  const { source, ref, ...rest } = target;
+  const input = parseCommandInput(pluginOpenInput, {
+    ...rest,
+    // 06 FS-03: a pinned commit stays local on a device with a linked folder.
+    ...(ref ? { ref } : {}),
+    parentViewId,
+    ...declaration,
+    size: target.entrypoint === "preview" ? size : undefined,
+  });
+  if (source === "installed" && !deviceReleaseId) {
+    if (input.refOrigin?.kind === "local-head")
+      return commands.open.output.parse(
+        await localCommand("local.plugin.openServerHead", input),
+      );
+    return callCommand(commands.open, input);
+  }
+  const result = devView.parse(
+    await localCommand(
+      "local.plugin.open",
+      deviceReleaseId ? { ...input, releaseId: deviceReleaseId } : input,
+    ),
+  );
+  if (
+    deviceReleaseId &&
+    (result.pluginId !== target.pluginId ||
+      result.releaseId !== deviceReleaseId ||
+      result.hostViewId !== result.viewId)
+  ) {
+    await localCommand("local.plugin.closeView", { viewId: result.viewId });
+    throw Error("The device returned a different plugin view.");
+  }
+  return result;
+}
+export function viewGateway(
+  target: PluginTarget,
+  view: PluginView,
+  signal: AbortSignal,
+  workingCopyComments?: WorkingCopyComments,
+  builtinQueryFile = false,
+) {
+  const local = !!view.hostViewId;
+  function check() {
+    signal.throwIfAborted();
+  }
+  const viewId = view.viewId;
+  const hostViewId = view.hostViewId ?? viewId;
+  const linked = view.hostContext.file;
+  const files = fileSession(
+    hostViewId,
+    linked && {
+      uri: linked.resourceUri,
+      local: target.fileSource === "local",
+      writable: linked.writable && target.entrypoint === "file",
+    },
+    localCommand,
+  );
+  const globalFiles =
+    target.entrypoint === "global" &&
+    !target.ref &&
+    !linked &&
+    hasLocalRuntime()
+      ? globalFileList(
+          (input) =>
+            callCommand(
+              commands.hostCommand,
+              { viewId: hostViewId, name: commands.listFiles.name, input },
+              signal,
+            ),
+          (input) =>
+            localCommand("local.customFile.listByExtension", {
+              ...input,
+              viewId: hostViewId,
+              expectedMemberId: view.hostContext.member.id,
+            }),
+          signal,
+        )
+      : undefined;
+  const localMarkdownFile = builtinQueryFile && !target.ref;
+  return {
+    fileVersion: files.version,
+    noteEdit: files.noteEdit,
+    async draft(
+      op: "keepDraft" | "readDraft" | "discardDraft",
+      params: unknown,
+    ) {
+      check();
+      const result = await files.draft(op, params);
+      check();
+      return result;
+    },
+    async writeFile(params: unknown) {
+      check();
+      const ack = await files.write(params);
+      check();
+      return ack;
+    },
+    async tool(name: string, args: Record<string, unknown> = {}) {
+      check();
+      const input = { viewId, name, arguments: args };
+      // The tool can ask for the member's input over this view (07 PB-09).
+      const result = await duringToolCall(viewId, () =>
+        local
+          ? localCommand("local.plugin.callTool", input)
+          : callCommand(commands.callTool, input, signal),
+      );
+      check();
+      return CallToolResultSchema.parse(result);
+    },
+    async resource(uri: string, readSignal = signal) {
+      check();
+      const input = { viewId, uri };
+      let result: unknown;
+      const hostFile = uri.startsWith("ws-file://");
+      if (linked && hostFile && target.fileSource === "local") {
+        result = await files.read(uri);
+      } else if (hostFile && globalFiles) {
+        result = await globalFiles.read(
+          uri,
+          () => files.read(uri),
+          () =>
+            callCommand(
+              commands.readResource,
+              { viewId: hostViewId, uri },
+              readSignal,
+            ),
+        );
+      } else if (hostFile || uri.startsWith("attachment://") || !local) {
+        result = await callCommand(
+          commands.readResource,
+          { viewId: hostViewId, uri },
+          readSignal,
+        );
+      } else {
+        result = await localCommand("local.plugin.readResource", input);
+      }
+      check();
+      readSignal.throwIfAborted();
+      return ReadResourceResultSchema.parse(result);
+    },
+    async media(
+      input: { viewId: string; uri: string },
+      readSignal: AbortSignal,
+    ) {
+      const local = () => localCommand("local.plugin.mediaUrl", input);
+      const remote = () => callCommand(commands.mediaUrl, input, readSignal);
+      const isFile = input.uri.startsWith("ws-file://");
+      if (isFile && globalFiles)
+        return globalFiles.read(input.uri, local, remote);
+      return isFile && linked && target.fileSource === "local"
+        ? local()
+        : remote();
+    },
+    async command(params: unknown) {
+      check();
+      const input = {
+        ...parseCommandInput(pluginBridge["work-system/command"], params),
+        viewId: hostViewId,
+      };
+      const result =
+        input.name === commands.listFiles.name && globalFiles
+          ? await globalFiles.list(
+              parseCommandInput(commands.listFiles.input, input.input),
+            )
+          : input.name === commands.listFiles.name && localMarkdownFile
+            ? await localCommand("local.customFile.listByExtension", {
+                ...parseCommandInput(commands.listFiles.input, input.input),
+                viewId: hostViewId,
+                expectedMemberId: view.hostContext.member.id,
+              })
+            : await callCommand(commands.hostCommand, input, signal);
+      check();
+      return result;
+    },
+    async write(params: unknown) {
+      check();
+      const file = view.hostContext.file;
+      if (
+        !file?.writable ||
+        !hasLocalRuntime() ||
+        target.ref ||
+        target.entrypoint !== "file"
+      )
+        throw new CommandError("forbidden", "This file is read-only.", 403);
+      const { operations } = parseCommandInput(
+        pluginBridge["work-system/resources/writeBatch"],
+        params,
+      );
+      const result = await localCommand("local.plugin.writeBatch", {
+        viewId: hostViewId,
+        operations,
+      });
+      check();
+      return result;
+    },
+    // 07 CF-23: SQLite files inside the linked custom file run on this
+    // device's runtime. Only a writable File view of the working copy writes.
+    async sqlite(
+      method: "work-system/sqlite.query" | "work-system/sqlite.exec",
+      params: unknown,
+      embedded: boolean,
+    ) {
+      check();
+      const request = parseCommandInput(pluginBridge[method], params);
+      if (!linked || !insideCustomFile(request.uri, linked.resourceUri))
+        throw new CommandError(
+          "forbidden",
+          "This file isn't part of this view.",
+          403,
+        );
+      if (target.fileSource !== "local" || !hasLocalRuntime())
+        throw new CommandError(
+          "forbidden",
+          "Link a local folder to open this file.",
+          403,
+        );
+      const exec = method === "work-system/sqlite.exec";
+      if (
+        exec &&
+        (embedded ||
+          !linked.writable ||
+          target.ref ||
+          target.entrypoint !== "file")
+      )
+        throw new CommandError("read_only", "This file is read-only.", 403);
+      const result = await localCommand(
+        exec ? "local.customFile.sqliteExec" : "local.customFile.sqliteQuery",
+        { ...request, viewId: hostViewId },
+      );
+      check();
+      return pluginBridgeResults[method].parse(result);
+    },
+    // A stamp of the SQLite files under the linked folder. It changes when a
+    // transaction outside this frame commits (07 CF-25).
+    async sqliteStamp() {
+      check();
+      if (!linked) return null;
+      const { stamp } = z.object({ stamp: z.string().nullable() }).parse(
+        await localCommand("local.customFile.sqliteStamp", {
+          viewId: hostViewId,
+          uri: linked.resourceUri,
+        }),
+      );
+      check();
+      return stamp;
+    },
+    async comments(params: unknown) {
+      check();
+      parseCommandInput(pluginBridge["work-system/comments.list"], params);
+      if (target.entrypoint === "preview")
+        throw new CommandError(
+          "forbidden",
+          "Preview has no file comments.",
+          403,
+        );
+      let workingCopyCommentPath: string | undefined;
+      const scope = workingCopyComments;
+      async function checkCheckout() {
+        if (!scope) return;
+        const expected = await scope.checkout;
+        if (
+          !expected ||
+          expected !==
+            (await checkoutStamp(target, scope.memberId, scope.workspaceId))
+        )
+          throw new CommandError(
+            "conflict",
+            "The file checkout has changed.",
+            409,
+          );
+        check();
+      }
+      if (
+        scope &&
+        target.entrypoint === "file" &&
+        target.fileSource === "local" &&
+        !target.ref &&
+        linked &&
+        "projectId" in linked &&
+        linked.projectId === target.projectId &&
+        linked.path === target.filePath
+      ) {
+        const address = { projectId: linked.projectId, path: linked.path };
+        await checkCheckout();
+        const resolved = await workingCopyCommentAddress(
+          address,
+          scope.memberId,
+          scope.workspaceId,
+          signal,
+        );
+        if (resolved.path !== address.path)
+          workingCopyCommentPath = resolved.path;
+      }
+      const { comments } = await callCommand(
+        commands.commentsList,
+        { viewId: hostViewId, workingCopyCommentPath },
+        signal,
+      );
+      if (workingCopyCommentPath) await checkCheckout();
+      check();
+      return { comments: comments.map(frameComment) };
+    },
+    async comment(params: unknown) {
+      check();
+      if (!view.hostContext.file || target.entrypoint !== "file")
+        throw new CommandError(
+          "forbidden",
+          "Open a file before adding a comment.",
+          403,
+        );
+      const { anchor, ...body } = parseCommandInput(
+        pluginBridge["work-system/comments.create"],
+        params,
+      );
+      const input = {
+        viewId: hostViewId,
+        ...body,
+        anchor: anchor && "text" in anchor ? anchor.text : anchor,
+        requestId: createUuid(),
+      };
+      const result = await callCommand(commands.commentsCreate, input, signal);
+      check();
+      return frameComment(result);
+    },
+  };
+}

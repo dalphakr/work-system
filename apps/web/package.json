@@ -1,0 +1,48 @@
+{
+  "name": "@work-system/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite build --config vite.embed.config.mjs && vite build --config vite.document-preview.config.mjs && vite",
+    "build": "node ../../ops/prepare-server-catalog.mjs && vite build --config vite.embed.config.mjs && vite build --config vite.document-preview.config.mjs && vite build",
+    "check": "tsc --noEmit && biome check src test && pnpm run test",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+  },
+  "dependencies": {
+    "@base-ui/react": "catalog:",
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
+    "@modelcontextprotocol/sdk": "catalog:",
+    "@noble/hashes": "2.4.0",
+    "@pierre/diffs": "catalog:",
+    "@tanstack/react-query": "catalog:",
+    "@work-system/editor": "workspace:*",
+    "@work-system/markdown": "workspace:*",
+    "@work-system/protocol": "workspace:*",
+    "@work-system/ui": "workspace:*",
+    "gemoji": "8.1.0",
+    "immer": "^11.2.10",
+    "lucide-react": "catalog:",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-frontmatter": "2.0.1",
+    "mdast-util-math": "3.0.0",
+    "mdast-util-to-string": "^4.0.0",
+    "micromark-extension-frontmatter": "2.0.0",
+    "pdfjs-dist": "6.5.438",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "yaml": "2.9.1",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@tailwindcss/vite": "catalog:",
+    "@testing-library/user-event": "14.6.13",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "jsdom": "26.1.0",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

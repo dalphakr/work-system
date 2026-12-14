@@ -1,0 +1,38 @@
+{
+  "name": "@work-system/local",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "check": "tsc --noEmit && biome ci src && pnpm test",
+    "typecheck": "tsc --noEmit",
+    "test": "CODEX_HOME=\"$(mktemp -d)\" node --test --test-concurrency=1 test/*.mjs"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "0.74.2",
+    "@earendil-works/pi-ai": "0.74.2",
+    "@modelcontextprotocol/sdk": "catalog:",
+    "@opentelemetry/api": "1.9.0",
+    "@work-system/markdown": "workspace:*",
+    "@work-system/plugin-runtime": "workspace:*",
+    "@work-system/protocol": "workspace:*",
+    "diff": "8.0.4",
+    "fflate": "0.8.3",
+    "jose": "6.2.18",
+    "mdast-util-from-markdown": "2.1.0",
+    "remark-frontmatter": "^5.0.0",
+    "remark-gfm": "catalog:",
+    "remark-parse": "^11.0.0",
+    "smol-toml": "1.9.1",
+    "unified": "^11.0.5",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

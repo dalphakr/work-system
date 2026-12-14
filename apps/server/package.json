@@ -1,0 +1,51 @@
+{
+  "name": "@work-system/server",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./registry": "./src/registry.ts",
+    "./workspace-model": "./src/modules/account/model.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit && biome check src && pnpm run test",
+    "start": "tsx src/start.ts",
+    "test": "node --import tsx --test --test-concurrency=1 \"test/*.integration.mjs\" \"test/*.test.mjs\" \"src/**/*.integration.mjs\" \"src/**/*.test.mjs\"",
+    "reset-owner": "tsx src/reset-owner.ts",
+    "unseal-github-secrets": "tsx src/unseal-github-secrets.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "catalog:",
+    "@modelcontextprotocol/sdk": "catalog:",
+    "@napi-rs/image": "1.16.0",
+    "@types/ws": "catalog:",
+    "@work-system/db": "workspace:*",
+    "@work-system/markdown": "workspace:*",
+    "@work-system/plugin-runtime": "workspace:*",
+    "@work-system/protocol": "workspace:*",
+    "better-auth": "catalog:",
+    "drizzle-orm": "catalog:",
+    "eventsource-parser": "3.1.1",
+    "hono": "4.13.22",
+    "ipaddr.js": "1.9.1",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-math": "3.0.0",
+    "mdast-util-to-string": "4.0.0",
+    "micromark-extension-math": "3.1.0",
+    "nodemailer": "10.6.1",
+    "remark-frontmatter": "^5.0.0",
+    "remark-gfm": "catalog:",
+    "remark-parse": "^11.0.0",
+    "tsx": "catalog:",
+    "undici": "7.30.2",
+    "unified": "^11.0.5",
+    "ws": "catalog:",
+    "yaml": "2.9.1",
+    "yauzl": "3.4.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/nodemailer": "8.0.2",
+    "@types/yauzl": "3.4.0"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "pdf",
+  "version": "0.1.0",
+  "description": "Read PDF files and find them across your projects.",
+  "interface": { "displayName": "PDF" },
+  "extensions": {
+    "work-system": {
+      "fileTypes": [{ "name": "PDF", "kind": "file", "extension": "pdf" }],
+      "screens": [
+        { "type": "file", "extensions": ["pdf"], "resource": "file.html" },
+        {
+          "type": "preview",
+          "extensions": ["pdf"],
+          "resource": "preview.html",
+          "header": true
+        },
+        { "type": "global", "resource": "global.html" }
+      ]
+    }
+  }
+}
