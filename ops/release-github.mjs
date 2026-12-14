@@ -6,6 +6,7 @@ import {
   dockerArchive,
   installers,
   repository,
+  requirePublisher,
   sha256,
 } from "./release-assets.mjs";
 
@@ -17,7 +18,7 @@ export function githubRelease({ tag, commit }, output) {
         "api",
         "--hostname",
         "github.com",
-        endpoint.startsWith("https:")
+        endpoint === "user" || endpoint.startsWith("https:")
           ? endpoint
           : `repos/${repository}/${endpoint}`,
         ...args,
@@ -30,10 +31,14 @@ export function githubRelease({ tag, commit }, output) {
     );
     return JSON.parse(result);
   }
+  const viewer = () => api("user");
+  const immutable = () => api("immutable-releases").enabled === true;
   const latest = () => api("releases/latest");
   const release = (id) => api("releases/" + id);
   let uploadUrl;
   return {
+    viewer,
+    immutable,
     target(draftId) {
       const main = api("commits/main").sha;
       const latestTag = latest().tag_name;
@@ -52,6 +57,7 @@ export function githubRelease({ tag, commit }, output) {
       };
     },
     create() {
+      requirePublisher(viewer());
       const version = tag.slice(1);
       const base = `https://github.com/${repository}/releases/download/${tag}`;
       const notes = [
@@ -85,6 +91,7 @@ export function githubRelease({ tag, commit }, output) {
       return draft.id;
     },
     upload(id, name) {
+      requirePublisher(viewer());
       if (!uploadUrl.pathname.endsWith("/releases/" + id + "/assets"))
         throw Error("Unexpected release upload path");
       uploadUrl.searchParams.set("name", name);
@@ -101,6 +108,7 @@ export function githubRelease({ tag, commit }, output) {
     release,
     latest,
     promote(id) {
+      requirePublisher(viewer());
       api(
         "releases/" + id,
         "-X",

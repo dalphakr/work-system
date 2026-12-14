@@ -11,6 +11,7 @@ import {
   installers,
   manifest,
   publish,
+  requirePublisher,
 } from "../../../ops/release-assets.mjs";
 import { releaseVersion } from "../../../ops/release-version.mjs";
 
@@ -105,10 +106,13 @@ const assets = [
   digest: "sha256:" + String(i).repeat(64),
 }));
 
+const owner = { id: 113716298 };
+const other = { id: 123, login: "jin-su-choi" };
 function fakeGitHub() {
   const events = [];
   const record = {
     id: 4,
+    author: owner,
     draft: true,
     prerelease: false,
     tag_name: candidate.tag,
@@ -117,6 +121,8 @@ function fakeGitHub() {
     html_url: "published",
   };
   const github = {
+    viewer: () => owner,
+    immutable: () => true,
     target(id) {
       events.push(id ? "recheck" : "preflight");
       return current;
@@ -131,6 +137,7 @@ function fakeGitHub() {
       record.assets.push({
         ...assets.find((a) => a.name === name),
         state: "uploaded",
+        uploader: owner,
       });
     },
     release() {
@@ -140,6 +147,7 @@ function fakeGitHub() {
     promote() {
       events.push("promote");
       record.draft = false;
+      record.immutable = true;
     },
     latest() {
       events.push("latest");
@@ -162,6 +170,12 @@ test("a complete verified draft is promoted once and checked as Latest", async (
   ]);
 });
 for (const [scenario, change] of Object.entries({
+  otherAuthor: (record) => {
+    record.author = other;
+  },
+  otherUploader: (record) => {
+    record.assets[0].uploader = other;
+  },
   missing: (record) => record.assets.pop(),
   extra: (record) => record.assets.push(record.assets[0]),
   corrupted: (record) => {
@@ -212,4 +226,26 @@ test("a failed upload is not retried or published", async () => {
   };
   await assert.rejects(publish(github, candidate, assets), /upload failed/);
   assert.deepEqual(events, ["preflight", "create"]);
+});
+
+test("only the numeric release owner ID may start publishing", async () => {
+  for (const actor of [other, null, {}, { id: "113716298" }]) {
+    const { github, events } = fakeGitHub();
+    github.viewer = () => actor;
+    await assert.rejects(publish(github, candidate, assets), /release owner/);
+    assert.deepEqual(events, []);
+  }
+  assert.doesNotThrow(() => requirePublisher({ ...owner, login: "renamed" }));
+});
+
+test("a changed account or disabled immutability prevents promotion", async () => {
+  const first = fakeGitHub();
+  let reads = 0;
+  first.github.viewer = () => (++reads === 1 ? owner : other);
+  const second = fakeGitHub();
+  second.github.immutable = () => false;
+  for (const { github, events } of [first, second]) {
+    await assert.rejects(publish(github, candidate, assets));
+    assert.equal(events.includes("promote"), false);
+  }
 });

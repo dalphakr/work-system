@@ -14,6 +14,12 @@ import {
 } from "../apps/desktop/native/updates/manifest.mjs";
 
 export const repository = "dalphakr/work-system";
+
+// The GitHub account ID survives a rename and cannot be inherited with a login.
+export function requirePublisher(actor) {
+  if (actor?.id !== 113716298)
+    throw Error("Only the Work System release owner may publish.");
+}
 export const installers = [
   { title: "Work System", file: installer, product },
   {
@@ -134,6 +140,7 @@ export function checkTarget({ latest, main, existing }, { tag, commit }) {
 // The draft is deliberately retained on an upload or verification failure.
 // Never change Latest until the draft is complete and the target is still current.
 export async function publish(github, candidate, assets) {
+  requirePublisher(await github.viewer());
   checkTarget(await github.target(), candidate);
   const id = await github.create();
   if (!Number.isSafeInteger(id) || id < 1) throw Error("Invalid draft id");
@@ -147,12 +154,18 @@ export async function publish(github, candidate, assets) {
     draft.id !== id
   )
     throw Error("Draft release identity mismatch");
+  requirePublisher(draft.author);
   verifyAssets(draft.assets, assets);
+  for (const asset of draft.assets) requirePublisher(asset.uploader);
   checkTarget(await github.target(id), candidate);
+  requirePublisher(await github.viewer());
+  if (!(await github.immutable()))
+    throw Error("Enable immutable releases before publishing.");
   await github.promote(id);
   const release = await github.latest();
   if (
     release.id !== id ||
+    release.immutable !== true ||
     release.tag_name !== candidate.tag ||
     release.draft ||
     release.prerelease
