@@ -9,7 +9,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { pageText } from "../src/pi/web-tools.ts";
 import { Runtime } from "../src/runtime.ts";
+
+test("web page text separates markup from decoded text and skips hidden content", () => {
+  const base = new URL("https://example.test/docs");
+  assert.equal(
+    pageText(
+      "<head><title>Hidden</title></head><body><SCRIPT>hidden</SCRIPT>" +
+        "<!-- omitted --><style>hidden</style><noscript>hidden</noscript>" +
+        '<div>한글 &amp; &#x41; <a href="/read?a=1&amp;b=2"><b>reference</b></a></div>' +
+        "<template>hidden</template><svg><text>hidden</text></svg>" +
+        '<a href="data:,unused">Plain text</a><script>unfinished',
+      base,
+    ),
+    "한글 & A [reference](/read?a=1&b=2)\n\nPlain text",
+  );
+  assert.equal(pageText("<span>".repeat(2048) + "nested", base), "nested");
+});
 
 // A chat completions fixture that answers each request from a script of tool calls.
 function chunk(delta, finish) {

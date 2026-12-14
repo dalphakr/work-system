@@ -534,6 +534,36 @@ async function socketDirectory(t, work) {
   return alias;
 }
 
+test("plugin-proxy keeps Docker transport diagnostics local", async (t) => {
+  const work = await mkdtemp(join(tmpdir(), "ws-proxy-offline-"));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const proxy = createPluginProxyServer(
+    loadProxyConfig({
+      DOCKER_SOCKET_PATH: join(work, "unavailable.sock"),
+      ALLOWED_PLUGIN_IMAGE: VALID_IMAGE,
+      ALLOWED_PLUGIN_NETWORK: VALID_NETWORK,
+      PLUGIN_DATA_VOLUME_DIR: RUNTIME_DIR,
+    }),
+    { logger: { log() {}, warn() {}, error() {} } },
+  );
+  await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => proxy.close(resolve)));
+  const origin = `http://127.0.0.1:${proxy.address().port}`;
+  const ping = await fetch(origin + "/_ping");
+  assert.equal(ping.status, 502);
+  assert.deepEqual(await ping.json(), {
+    message: "Could not complete the Docker Engine request.",
+  });
+  const create = await fetch(`${origin}/containers/create?name=${VALID_NAME}`, {
+    method: "POST",
+    body: JSON.stringify(makeValidCreatePayload()),
+  });
+  assert.equal(create.status, 503);
+  assert.deepEqual(await create.json(), {
+    message: "Could not verify Docker Engine support for volume Subpath.",
+  });
+});
+
 test("plugin-proxy probes /version once at startup and rejects container creation with 503 below Docker Engine 26", async (t) => {
   assert.equal(
     parseEngineVersionSupport({ Version: "25.0.16", ApiVersion: "1.44" })

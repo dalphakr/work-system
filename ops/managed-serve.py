@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import uuid
+from urllib.parse import urlsplit
 
 BASE = Path("/Library/Application Support/Work System Managed")
 ROOT = BASE / "Server"
@@ -75,14 +76,38 @@ def trusted_executable(path, uid):
     return str(item)
 
 
+def deployment_remote(value):
+    # Git credentials belong in the service account's credential helper or SSH
+    # configuration, never in the persistent clone address or its diagnostics.
+    invalid = ValueError("Use a Git remote without embedded credentials or query parameters.")
+    if (not value or value.startswith("-") or any(ord(c) < 32 for c in value)
+            or any(c in value for c in "?#") or value != value.strip()):
+        raise invalid
+    if value.startswith("/") or ("://" not in value and re.fullmatch(r"(?:[\w.-]+@)?[\w.-]+:[^@]+", value)):
+        return value
+    url = urlsplit(value)
+    if (url.scheme not in ("https", "ssh", "http", "git", "file") or not url.path
+            or not url.hostname and url.scheme != "file"
+            or url.password is not None or (url.username is not None and url.scheme != "ssh")):
+        raise invalid
+    return value
+
+
 def enroll(user, args):
     # mkdir is exclusive. Never adopt a populated installation, backup, or credential.
     if not all((args.node, args.pnpm, args.remote, args.port)):
         raise ValueError("enroll requires --node, --pnpm, --remote and --port")
-    node = trusted_executable(args.node, user.pw_uid)
-    pnpm = trusted_executable(args.pnpm, user.pw_uid)
     if not 1 <= args.port <= 65535:
         raise ValueError("Invalid serving port")
+    config = {"remote": deployment_remote(args.remote), "port": args.port}
+    for key in ("node", "pnpm"):
+        entry = getattr(args, key)
+        checked = trusted_executable(entry, user.pw_uid)
+        # Persist only canonical paths, never the system account record.
+        resolved = str(Path(entry).resolve(strict=True))
+        if resolved != checked:
+            raise ValueError("Toolchain path changed during enrollment.")
+        config[key] = resolved
     BASE.mkdir(mode=0o755)
     os.chown(BASE, 0, 0)
     os.chmod(BASE, 0o755)
@@ -94,9 +119,10 @@ def enroll(user, args):
     (ROOT / "maintenance").mkdir(mode=0o700)
     os.chown(ROOT / "maintenance", user.pw_uid, user.pw_gid)
     (ROOT / "service.py").symlink_to(BASE / "service.py")
-    config = {"node": node, "pnpm": pnpm, "remote": args.remote, "port": args.port}
-    (ROOT / "config.json").write_text(json.dumps(config))
-    os.chown(ROOT / "config.json", user.pw_uid, user.pw_gid)
+    with (ROOT / "config.json").open("x", encoding="utf8") as output:
+        os.fchmod(output.fileno(), 0o600)
+        json.dump(config, output)
+        os.fchown(output.fileno(), user.pw_uid, user.pw_gid)
     (BASE / "enrollment.json").write_text(json.dumps({"version": 1, "uid": user.pw_uid}))
     os.chmod(BASE / "enrollment.json", 0o444)
     subprocess.run(["/bin/chmod", "-RN", BASE], check=True)

@@ -234,6 +234,13 @@ test("links leaving the workspace open in the system browser and refusals are re
   });
   // The caller of the explicit API shows its own error, not a second notice.
   assert.equal(errors.length, 5);
+  for (const scheme of ["javascript:", "VbScRiPt:"]) {
+    assert.equal(press(scheme), true);
+    assert.equal(window.open(scheme), null);
+    await assert.rejects(window.workSystemExternal.open(scheme), /Only http/);
+  }
+  assert.equal(native.length, 2);
+  assert.equal(errors.length, 9);
 });
 
 test("menu and shortcuts cannot overlap workspace switches, and failures allow a new choice", async () => {

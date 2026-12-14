@@ -422,6 +422,9 @@ importers:
       mdast-util-from-markdown:
         specifier: 2.1.0
         version: 2.1.0
+      parse5:
+        specifier: 7.3.0
+        version: 7.3.0
       remark-frontmatter:
         specifier: ^5.0.0
         version: 5.0.0

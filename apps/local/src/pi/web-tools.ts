@@ -4,6 +4,7 @@ import {
   truncateHead,
 } from "@earendil-works/pi-agent-core";
 import { Type } from "@earendil-works/pi-ai";
+import { type DefaultTreeAdapterTypes, parse } from "parse5";
 import type { PiToolContext } from "./context.ts";
 
 const fetchInput = Type.Object({
@@ -13,40 +14,86 @@ const fetchInput = Type.Object({
 const maxDownloadBytes = 5 * 1024 * 1024;
 const fetchTimeoutMs = 30_000;
 
-const entities: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-};
+const hidden = new Set([
+  "head",
+  "script",
+  "style",
+  "noscript",
+  "svg",
+  "template",
+]);
+const breaks = new Set([
+  "br",
+  "p",
+  "div",
+  "li",
+  "tr",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+]);
 
-/** The readable text of an HTML page, with links kept as Markdown. */
-function pageText(html: string) {
-  return html
-    .replace(/<(script|style|noscript|svg|head)\b[\s\S]*?<\/\1>/giu, "")
-    .replace(/<!--[\s\S]*?-->/gu, "")
-    .replace(
-      /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/giu,
-      (_match, href: string, label: string) => `[${label}](${href})`,
-    )
-    .replace(/<(br|\/p|\/div|\/li|\/tr|\/h[1-6])\b[^>]*>/giu, "\n")
-    .replace(/<li\b[^>]*>/giu, "\n- ")
-    .replace(/<[^>]+>/gu, "")
-    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/giu, (match, code: string) => {
-      if (code[0] !== "#") return entities[code.toLowerCase()] ?? match;
-      const value =
-        code[1] === "x" || code[1] === "X"
-          ? Number.parseInt(code.slice(2), 16)
-          : Number.parseInt(code.slice(1), 10);
-      return value > 0 && value <= 0x10ffff
-        ? String.fromCodePoint(value)
-        : match;
-    })
-    .replace(/[ \t\f\v\r]+/gu, " ")
-    .replace(/ *\n[ \n]*/gu, "\n\n")
-    .trim();
+function readableLink(element: DefaultTreeAdapterTypes.Element, base: URL) {
+  const href = element.attrs.find((attr) => attr.name === "href")?.value.trim();
+  if (!href) return;
+  const target = URL.parse(href, base);
+  if (
+    !target ||
+    !["http:", "https:", "mailto:"].includes(target.protocol) ||
+    target.username ||
+    target.password
+  )
+    return;
+  return href
+    .replaceAll("(", "%28")
+    .replaceAll(")", "%29")
+    .replaceAll(/\s/gu, encodeURIComponent);
+}
+
+/** Extract text without executing markup or reparsing text as HTML. */
+export function pageText(html: string, base: URL) {
+  // Use an explicit stack so deeply nested documents never recurse in this walk.
+  const stack: (DefaultTreeAdapterTypes.Node | string)[] = [parse(html)];
+  const text: string[] = [];
+  while (stack.length) {
+    const node = stack.pop();
+    if (typeof node === "string") {
+      text.push(node);
+      continue;
+    }
+    if (!node) continue;
+    if ("value" in node) {
+      text.push(node.value);
+      continue;
+    }
+    if (!("childNodes" in node)) continue;
+    if ("tagName" in node) {
+      const tag = node.tagName;
+      if (hidden.has(tag)) continue;
+      if (tag === "li") text.push("\n- ");
+      if (breaks.has(tag)) stack.push("\n");
+      if (tag === "a") {
+        const link = readableLink(node, base);
+        if (link) {
+          text.push("[");
+          stack.push(`](${link})`);
+        }
+      }
+    }
+    for (let i = node.childNodes.length - 1; i >= 0; i--) {
+      const child = node.childNodes[i];
+      if (child) stack.push(child);
+    }
+  }
+  return text
+    .join("")
+    .split("\n")
+    .map((line) => line.replace(/\s+/gu, " ").trim())
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 async function download(url: URL, signal: AbortSignal) {
@@ -71,7 +118,7 @@ async function download(url: URL, signal: AbortSignal) {
     throw new Error(`The page is ${type}, which can't be read as text.`);
   return {
     url: response.url || url.href,
-    text: type.includes("html") ? pageText(body) : body,
+    text: type.toLowerCase().includes("html") ? pageText(body, url) : body,
   };
 }
 

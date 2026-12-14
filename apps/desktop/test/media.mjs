@@ -57,7 +57,7 @@ test("a media URL streams from the selected login's verified view until closed o
       sessions.set(cookie, member);
       res.setHeader("set-cookie", [
         `${cookie}; HttpOnly; Path=/`,
-        "preference=fixture; Path=/",
+        "preference=fixture; Path=/; Secure; Domain=example.test",
       ]);
       return res.end("{}");
     }
@@ -153,10 +153,14 @@ test("a media URL streams from the selected login's verified view until closed o
       headers: { origin, "content-type": "application/json" },
       body: "{}",
     });
-    return res.headers
-      .getSetCookie()
-      .map((line) => line.split(";")[0])
-      .join("; ");
+    const cookies = res.headers.getSetCookie();
+    assert.equal(cookies.length, 2);
+    for (const line of cookies) {
+      assert.equal(line.match(/;\s*Secure\b/gi)?.length, 1);
+      assert.doesNotMatch(line, /;\s*Domain=/i);
+    }
+    assert.match(cookies[0], /HttpOnly/);
+    return cookies.map((line) => line.split(";")[0]).join("; ");
   }
   const author = await login(),
     otherLogin = await login();
