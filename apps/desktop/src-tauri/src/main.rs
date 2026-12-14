@@ -96,6 +96,15 @@ fn cookie_prefix(origin: &str, slot: &str) -> String {
     format!("desktop-{hex}-")
 }
 
+fn restored_cookie(prefix: &str, name: &str, value: &str) -> tauri::webview::Cookie<'static> {
+    tauri::webview::Cookie::build((format!("{prefix}{name}"), value.to_owned()))
+        .domain("127.0.0.1")
+        .path("/")
+        .secure(true)
+        .http_only(true)
+        .build()
+}
+
 fn is_gateway_cookie(cookie: &tauri::webview::Cookie<'_>) -> bool {
     cookie
         .domain()
@@ -454,14 +463,8 @@ fn open_workspace(
                 let Some((name, value)) = cookie.split_once('=') else {
                     continue;
                 };
-                let c =
-                    tauri::webview::Cookie::build((format!("{prefix}{name}"), value.to_owned()))
-                        .domain("127.0.0.1")
-                        .path("/")
-                        .http_only(true)
-                        .build();
                 window
-                    .set_cookie(c)
+                    .set_cookie(restored_cookie(&prefix, name, value))
                     .map_err(|_| "Could not restore the workspace session.")?;
             }
         }
@@ -2060,6 +2063,16 @@ mod tests {
         thread,
         time::Duration,
     };
+
+    #[test]
+    fn restored_session_is_secure_and_scoped_to_the_selected_gateway() {
+        let cookie = super::restored_cookie("desktop-test-", "session", "fixture");
+        assert_eq!(cookie.secure(), Some(true));
+        assert_eq!(cookie.http_only(), Some(true));
+        assert_eq!(cookie.domain(), Some("127.0.0.1"));
+        assert_eq!(cookie.path(), Some("/"));
+        assert_eq!(cookie.name(), "desktop-test-session");
+    }
 
     #[test]
     fn registration_work_waits_for_in_progress_transition_or_bind() {

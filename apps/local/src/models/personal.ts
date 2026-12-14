@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { type aiModel, modelCatalogItem } from "@work-system/protocol/ai-model";
 import { z } from "zod";
-import { Codex, executable } from "../codex.ts";
+import { Codex } from "../codex.ts";
+import { HarnessExecutables } from "../harness-executable.ts";
 import { LocalError } from "../http.ts";
 import type { PiConnection } from "../pi-turn.ts";
 import { hash } from "../projects.ts";
@@ -295,7 +296,13 @@ export class PersonalModels {
   private draft = new Map<string, Pending>();
   private login?: Login;
   private loginWork: Promise<unknown> = Promise.resolve();
-  constructor(dir: string, scope: AbortSignal) {
+  private readonly executables: HarnessExecutables;
+  constructor(
+    dir: string,
+    scope: AbortSignal,
+    executables = new HarnessExecutables(dir),
+  ) {
+    this.executables = executables;
     this.dir = dir;
     this.scope = scope;
   }
@@ -498,9 +505,9 @@ export class PersonalModels {
     this.scope.throwIfAborted();
     if (name === "local.codex.loginStart") {
       if (this.login?.state === "pending") return this.login.display;
-      const executablePath = await executable("codex", this.dir);
+      const binary = await this.executables.resolve("codex");
       this.scope.throwIfAborted();
-      const rpc = new Codex(executablePath, this.dir);
+      const rpc = new Codex(binary, this.dir);
       const abort = () => rpc.close();
       this.scope.addEventListener("abort", abort, { once: true });
       try {

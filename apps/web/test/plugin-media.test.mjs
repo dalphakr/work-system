@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { JSDOM } from "jsdom";
 import { mediaUrl, ownView } from "../src/features/plugins/media.ts";
 import { resourceCsp } from "../src/features/plugins/sandbox.ts";
 
@@ -48,12 +49,30 @@ test("media size comes from the authorized ticket and remains optional with olde
   assert.equal((await issue()).byteSize, undefined);
   await assert.rejects(issue(-1));
 });
+function viewerScript(html) {
+  const scripts = JSDOM.fragment(html).querySelectorAll("script");
+  assert.equal(scripts.length, 1);
+  assert.equal(scripts[0].hasAttribute("src"), false);
+  return scripts[0].textContent;
+}
+
+test("the Media fixture extracts exactly one inline script using HTML tag boundaries", () => {
+  const source = 'const text = "</script-extra>";';
+  assert.equal(
+    viewerScript(`<!-- <script>ignored</script> --><script-extra></script-extra>
+      <ScRiPt data-label="a>b">${source}</SCRIPT >`),
+    source,
+  );
+  assert.throws(() => viewerScript('<script src="other.js"></script>'));
+  assert.throws(() => viewerScript("<script></script><SCRIPT></SCRIPT>"));
+});
+
 test("Media reports only explicit absolute SVG dimensions from the displayed resource", async () => {
   const html = await readFile(
     new URL("../../../plugins/media/viewer.html", import.meta.url),
     "utf8",
   );
-  const script = html.match(/<script>([\s\S]+)<\/script>/)[1];
+  const script = viewerScript(html);
   const info = {};
   let fullscreen = true;
   const view = { classList: { contains: () => fullscreen } };

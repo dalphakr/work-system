@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { setImmediate as next } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
+import { JSDOM } from "jsdom";
 import { prepare } from "../../../server/src/modules/plugins/package.ts";
 
 // Exercise the shipped HTML and JSON-RPC messages without reserving the browser slot.
@@ -20,61 +21,15 @@ const screens = new Map(
 assert.deepEqual([...screens.keys()].sort(), ["file", "global", "preview"]);
 assert.equal(screens.get("preview").header, false);
 assert.equal(screens.get("file").extensions.length, 18);
-const script = new TextDecoder()
-  .decode(content.get(screens.get("global").screen.path))
-  .match(/<script>([\s\S]*?)<\/script>/)[1];
-class Element {
-  children = [];
-  value = "";
-  textContent = "";
-  hidden = false;
-  connected = false;
-  constructor(tag) {
-    this.tag = tag;
-  }
-  append(...elements) {
-    for (const e of elements) {
-      e.parent = this;
-      this.children.push(e);
-    }
-  }
-  replaceChildren(...elements) {
-    for (const e of this.children) e.parent = null;
-    this.children = [];
-    this.append(...elements);
-  }
-  get isConnected() {
-    return this.connected || !!this.parent?.isConnected;
-  }
-  querySelectorAll(tag) {
-    return this.children.flatMap((e) => [
-      ...(e.tag === tag ? [e] : []),
-      ...e.querySelectorAll(tag),
-    ]);
-  }
-  setAttribute() {}
-  removeAttribute(name) {
-    delete this[name];
-  }
-}
-const elements = new Map(
-  ["search", "groups", "status", "retry"].map((id) => {
-    const e = new Element(id);
-    e.connected = true;
-    return [id, e];
-  }),
+const html = new TextDecoder().decode(
+  content.get(screens.get("global").screen.path),
 );
-const variables = new Map();
-const style = {
-  setProperty: (key, value) => variables.set(key, value),
-  removeProperty: (key) => variables.delete(key),
-};
-const document = {
-  documentElement: { style },
-  querySelector: (s) => elements.get(s.slice(1)),
-  createElement: (t) => new Element(t),
-  createElementNS: (_, t) => new Element(t),
-};
+const { document } = new JSDOM(html).window;
+const scripts = document.querySelectorAll("script");
+assert.equal(scripts.length, 1);
+assert.equal(scripts[0].hasAttribute("src"), false);
+const script = scripts[0].textContent;
+const style = document.documentElement.style;
 const handlers = new Map(),
   calls = [];
 let revoked = false,
@@ -165,14 +120,12 @@ runInNewContext(script, {
   URL,
 });
 const settle = () => next();
-const groups = elements.get("groups"),
-  search = elements.get("search"),
-  status = elements.get("status"),
-  retry = elements.get("retry");
-const buttons = () =>
-  groups.querySelectorAll("button").filter((e) => e.className === "file");
-const names = () =>
-  buttons().map((e) => e.querySelectorAll("strong")[0].textContent);
+const groups = document.getElementById("groups"),
+  search = document.getElementById("search"),
+  status = document.getElementById("status"),
+  retry = document.getElementById("retry");
+const buttons = () => [...groups.querySelectorAll("button.file")];
+const names = () => buttons().map((e) => e.querySelector(".name").textContent);
 await settle();
 assert.equal(retry.hidden, false);
 search.value = "설명";
@@ -221,7 +174,7 @@ assert.deepEqual(
   [rows[0].location, rows[1].location],
 );
 assert.equal(style.colorScheme, "light");
-assert.equal(variables.get("--color-text-primary"), "#000");
+assert.equal(style.getPropertyValue("--color-text-primary"), "#000");
 const beforeAppearance = calls.length;
 const currentSearch = search.value;
 deliver({
@@ -236,8 +189,8 @@ deliver({
   params: { containerDimensions: { height: 480 } },
 });
 assert.equal(style.colorScheme, "dark");
-assert.equal(variables.has("--color-text-primary"), false);
-assert.equal(variables.get("--color-text-secondary"), "#a3a3a3");
+assert.equal(style.getPropertyValue("--color-text-primary"), "");
+assert.equal(style.getPropertyValue("--color-text-secondary"), "#a3a3a3");
 assert.equal(calls.length, beforeAppearance);
 assert.equal(search.value, currentSearch);
 revoked = true;
@@ -252,7 +205,9 @@ staleThumbnail();
 await settle();
 assert.deepEqual(names(), ["flow.png"]);
 assert.ok(
-  groups.querySelectorAll("img").every((e) => e.src !== origin + "/old.png"),
+  [...groups.querySelectorAll("img")].every(
+    (e) => e.src !== `${origin}/old.png`,
+  ),
 );
 search.value = "absent";
 search.oninput();

@@ -70,27 +70,33 @@ function readEvidenceToggle(raw: string): MarkdownToggle | undefined {
 
 export function readMarkdownToggle(raw: string): MarkdownToggle | undefined {
   if (raw.startsWith("{%")) return readEvidenceToggle(raw);
-  const match =
-    /^\s*<details(\s+open(?:=(?:""|''|"open"|'open'|open))?)?\s*>\s*<summary>([\s\S]*?)<\/summary>\s*([\s\S]*?)<\/details>\s*$/di.exec(
+  const opening =
+    /^\s*<details(\s+open(?:=(?:""|''|"open"|'open'|open))?)?\s*>\s*<summary>/i.exec(
       raw,
     );
-  if (!match) return readNotionToggle(raw);
-  const labelSource = match[2] ?? "";
+  if (!opening) return readNotionToggle(raw);
+  // The first summary ends the label. Nested details belong to the body.
+  const summaryEnd = /<\/summary>/i.exec(raw);
+  const closing = /<\/details>\s*$/i.exec(raw);
+  if (!summaryEnd || !closing || summaryEnd.index >= closing.index) return;
+  const labelSource = raw.slice(opening[0].length, summaryEnd.index);
   const label = labelSource.trim();
   const heading = /^<h([1-6])>([\s\S]*?)<\/h\1>$/i.exec(label);
   const summary = heading?.[2] ?? label;
-  const body = match[3] ?? "";
+  const body = raw
+    .slice(summaryEnd.index + summaryEnd[0].length, closing.index)
+    .trimStart();
   return {
-    open: Boolean(match[1]),
+    open: Boolean(opening[1]),
     level: heading ? Number(heading[1]) : null,
     summary,
     summaryOffset:
-      (match.indices?.[2]?.[0] ?? 0) +
+      opening[0].length +
       labelSource.length -
       labelSource.trimStart().length +
       (heading ? 4 : 0),
     body,
-    bodyOffset: match.indices?.[3]?.[0] ?? 0,
+    bodyOffset: closing.index - body.length,
   };
 }
 

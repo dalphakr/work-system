@@ -146,8 +146,8 @@ if (window.top === window && typeof document !== "undefined") {
     "Only http, https and mailto links can open from Work System.";
   const refusedCredentials =
     "Links with sign-in details can't open from Work System.";
-  // Schemes the page itself handles (downloads, blank popups, page scripts).
-  const pageSchemes = ["about:", "blob:", "data:", "javascript:"];
+  // Schemes the page itself handles (downloads and blank popups).
+  const pageSchemes = ["about:", "blob:", "data:"];
   // Returns undefined for addresses the page handles, { url } for addresses
   // that open in the system browser and { refused } for refused addresses.
   const classify = (value) => {
@@ -162,8 +162,8 @@ if (window.top === window && typeof document !== "undefined") {
     if (url.protocol === "mailto:") return { url };
     if (!["http:", "https:"].includes(url.protocol))
       return { refused: refusedScheme };
-    if (url.origin === location.origin) return;
     if (url.username || url.password) return { refused: refusedCredentials };
+    if (url.origin === location.origin) return;
     return { url };
   };
   const open = (url) =>

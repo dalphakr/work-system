@@ -57,12 +57,12 @@ function readTableCellStyle(value: unknown) {
   for (const declaration of value.split(";")) {
     const property = declaration.trim();
     if (!property) continue;
-    const widthMatch = /^width\s*:\s*(.+)$/iu.exec(property);
+    const widthMatch = /^width\s*:/iu.exec(property);
     if (!widthMatch) {
       colorDeclarations.push(property);
       continue;
     }
-    const candidate = widthMatch[1]?.trim();
+    const candidate = property.slice(widthMatch[0].length).trimStart();
     if (
       !candidate ||
       !/^(?:0|(?:\d+(?:\.\d+)?|\.\d+)(?:px|%|em|rem|ch))$/iu.test(candidate)

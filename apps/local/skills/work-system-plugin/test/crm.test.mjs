@@ -23,6 +23,7 @@ import {
   pluginBridge,
   pluginBridgeResults,
 } from "@work-system/protocol/plugins";
+import { JSDOM } from "jsdom";
 
 const git = promisify(execFile);
 const crm = new URL("../examples/crm/", import.meta.url);
@@ -552,13 +553,11 @@ function openUi(
         assert.fail(`Unexpected bridge method: ${method}`);
     }
   }
-  const scripts = Array.from(
-    html.matchAll(/<script>([\s\S]*?)<\/script>/g),
-    (match) => match[1],
-  );
+  const scripts = JSDOM.fragment(html).querySelectorAll("script");
   assert.equal(scripts.length, 1);
+  assert.equal(scripts[0].hasAttribute("src"), false);
   runInNewContext(
-    scripts[0],
+    scripts[0].textContent,
     {
       URL,
       window: {

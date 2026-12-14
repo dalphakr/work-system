@@ -6,9 +6,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 test("only the verified native registration imports once, including a deliberately empty old list", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "ws parent import "));
+  const chosen = fileURLToPath(
+    new URL("./fixtures/sign-in-codex.mjs", import.meta.url),
+  );
+  const otherPath = fileURLToPath(
+    new URL("./fixtures/side-harness.mjs", import.meta.url),
+  );
+  /** @type {{ child: import("node:child_process").ChildProcessByStdio<import("node:stream").Writable, import("node:stream").Readable, null> } | undefined} */
   let peer;
   async function close() {
     if (!peer) return;
@@ -26,6 +34,7 @@ test("only the verified native registration imports once, including a deliberate
     workspaceId: "workspace",
     memberId: "owner",
   };
+  /** @param {typeof key} k */
   async function open(k) {
     await close();
     const child = spawn(process.execPath, ["src/main.ts"], {
@@ -33,6 +42,8 @@ test("only the verified native registration imports once, including a deliberate
         ...process.env,
         WORK_SYSTEM_LOCAL_ORIGIN: "tauri://localhost",
         WORK_SYSTEM_LOCAL_DATA_DIR: dir,
+        WORK_SYSTEM_CODEX_PATH: otherPath,
+        WS_FIXTURE_SIGN_IN_ACCOUNT: join(dir, "account"),
       },
       stdio: ["pipe", "pipe", "inherit"],
     });
@@ -40,9 +51,14 @@ test("only the verified native registration imports once, including a deliberate
       Symbol.asyncIterator
     ]();
     peer = { child };
-    const next = async () => JSON.parse((await lines.next()).value);
+    const next = async () => {
+      const response = await lines.next();
+      assert.equal(response.done, false);
+      return JSON.parse(response.value);
+    };
     const ready = await next();
     let seq = 0;
+    /** @param {object} input */
     const call = async (input) => {
       const requestId = String(++seq);
       child.stdin.write(JSON.stringify({ ...input, requestId }) + "\n");
@@ -56,6 +72,7 @@ test("only the verified native registration imports once, including a deliberate
       workspaceId: k.workspaceId,
       accountId: k.memberId,
     });
+    /** @param {string} name */
     const web = async (name, body = {}) => {
       const response = await fetch(ready.baseUrl + "/api/commands/" + name, {
         method: "POST",
@@ -135,7 +152,21 @@ test("only the verified native registration imports once, including a deliberate
     200,
   );
   assert.deepEqual(
-    (await old.call({ ...p, agents: [agent], selection })).result,
+    (await old.call({ type: "codexExecutable", path: chosen })).result,
+    { ok: true },
+  );
+  assert.notEqual(
+    (await old.web("codexExecutable", { path: otherPath })).status,
+    200,
+  );
+  assert.deepEqual(
+    (
+      await old.call({
+        ...p,
+        agents: [{ ...agent, path: otherPath }],
+        selection,
+      })
+    ).result,
     { status: "imported" },
   );
   assert.deepEqual((await old.call(p)).result, {
@@ -143,6 +174,13 @@ test("only the verified native registration imports once, including a deliberate
   });
   const again = await open(key);
   assert.equal(again.hint, undefined);
+  const card = await again.web("local.agent.inspect", {
+    harness: "codex",
+    path: otherPath,
+  });
+  assert.equal(card.status, 200);
+  assert.equal(card.data.path, chosen);
+  assert.equal("binary" in card.data, false);
   assert.deepEqual((await again.web("local.agent.registrations.get")).data, {
     agents: [agent],
     selected: selection,

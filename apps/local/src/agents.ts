@@ -44,7 +44,6 @@ import {
 import { ClaudeRequests } from "./claude-requests.ts";
 import {
   Codex,
-  executable,
   type Fields,
   initializeVersion,
   type Mcp,
@@ -60,6 +59,10 @@ import {
   editSource,
   recordEdit,
 } from "./edit-resend.ts";
+import {
+  type HarnessExecutable,
+  HarnessExecutables,
+} from "./harness-executable.ts";
 import { HarnessProjects, workspaceProject } from "./harness-projects.ts";
 import { HarnessSignIn } from "./harness-sign-in.ts";
 import { LocalError } from "./http.ts";
@@ -259,6 +262,7 @@ export class Agents {
   workspaceName?: string;
   reservePluginPrompt?: ReservePluginPrompt;
   store: PrivateStore;
+  readonly executables: HarnessExecutables;
   steering: RunSteering;
   modelBindings: ModelBindings;
   cache?: ConversationCache;
@@ -323,6 +327,7 @@ export class Agents {
     this.workspaceId = workspaceId;
     this.workspaceName = workspaceName;
     this.store = new PrivateStore(projects.dir);
+    this.executables = new HarnessExecutables(projects.dir, this.store.db);
     this.compactions = new RunCompactions(this.store.db);
     this.piSummaries = new PiSummaries(this.store.db);
     this.fileRestores = new RunFileRestores(this.store.db);
@@ -347,6 +352,7 @@ export class Agents {
       },
       projectStatusChanged,
       workspaceId,
+      this.executables,
     );
     void this.harnessProjects.syncAll().catch(() => {});
     this.modelBindings = new ModelBindings(this.store.db);
@@ -1042,18 +1048,18 @@ export class Agents {
           ],
         };
       }
-      const path = await executable(p.harness, this.projects.dir);
+      const binary = await this.executables.resolve(p.harness);
       checkSession();
       if (p.harness === "claude") {
-        await this.ensureClaudeVersion(path);
+        await this.ensureClaudeVersion(binary);
         return {
           actions: skillActions(
             p.harness,
-            (await inspectClaude(path, cwd)).skills,
+            (await inspectClaude(binary, cwd)).skills,
           ),
         };
       }
-      const rpc = new Codex(path, cwd);
+      const rpc = new Codex(binary, cwd);
       try {
         await rpc.initialize();
         return {
@@ -1100,11 +1106,11 @@ export class Agents {
         checkSession();
         return this.connectionStatus({ harness });
       }
-      const path = await executable(harness, this.projects.dir);
+      const binary = await this.executables.resolve(harness);
       checkSession();
       const { cancelled } = await this.signIn.run(
         harness,
-        path,
+        binary,
         this.projects.dir,
       );
       checkSession();
@@ -1922,8 +1928,8 @@ export class Agents {
     }
     throw new LocalError("not_found", "Unknown command or finished turn.", 404);
   }
-  private async ensureClaudeVersion(path: string) {
-    const version = await readHarnessVersion(path, this.projects.dir);
+  private async ensureClaudeVersion(binary: HarnessExecutable) {
+    const version = await readHarnessVersion(binary, this.projects.dir);
     checkSession();
     if (isClaudeVersionUnsupported(version))
       throw new LocalError(
@@ -1934,11 +1940,11 @@ export class Agents {
   }
   private async ensureSupportedHarness(harness: PrivateThread["harness"]) {
     if (harness !== "claude") return;
-    const path = await executable("claude", this.projects.dir).catch(
-      () => undefined,
-    );
-    if (!path) return;
-    await this.ensureClaudeVersion(path);
+    const binary = await this.executables
+      .resolve("claude")
+      .catch(() => undefined);
+    if (!binary) return;
+    await this.ensureClaudeVersion(binary);
   }
   private async checkAvailableModel(
     harness: PrivateThread["harness"],
@@ -2002,7 +2008,7 @@ export class Agents {
     if (this.signIn.signingIn(harness))
       return {
         harness,
-        path: await executable(harness, this.projects.dir),
+        path: (await this.executables.resolve(harness)).path,
         connectionId: this.connection(harness),
         state: "signing_in",
         models: [],
@@ -2073,11 +2079,12 @@ export class Agents {
             : [],
       };
     }
-    const path = await executable(harness, this.projects.dir);
+    const binary = await this.executables.resolve(harness);
+    const { path } = binary;
     checkSession();
     const connectionId = this.connection(harness);
     if (harness === "claude") {
-      const version = await readHarnessVersion(path, this.projects.dir);
+      const version = await readHarnessVersion(binary, this.projects.dir);
       checkSession();
       if (isClaudeVersionUnsupported(version)) {
         return {
@@ -2094,7 +2101,7 @@ export class Agents {
           models: [],
         };
       }
-      const info = await inspectClaude(path, this.projects.dir);
+      const info = await inspectClaude(binary, this.projects.dir);
       return {
         harness,
         path,
@@ -2105,7 +2112,7 @@ export class Agents {
         ...info,
       };
     }
-    const rpc = new Codex(path, this.projects.dir);
+    const rpc = new Codex(binary, this.projects.dir);
     try {
       const init = await rpc.initialize();
       const acc = await rpc.rpc("account/read", { refreshToken: false });
@@ -2123,7 +2130,7 @@ export class Agents {
         rpc.collaborationModes().catch(() => []),
         (async () =>
           initializeVersion(init) ??
-          (await readHarnessVersion(path, this.projects.dir)))(),
+          (await readHarnessVersion(binary, this.projects.dir)))(),
       ]);
       const planModeSupported = ["plan", "default"].every((mode) =>
         modes.some((m) => m.mode === mode),
@@ -2799,7 +2806,7 @@ export class Agents {
       return;
     }
     const permission = a.run.settings?.permissionMode ?? "ask";
-    const path = await executable(t.harness, this.projects.dir);
+    const binary = await this.executables.resolve(t.harness);
     if (a.closed) return;
     const session = (id: string) => {
       t.sessionId = id;
@@ -2838,7 +2845,7 @@ export class Agents {
     const cached = !t.sessionId || t.imported ? await readPriorHistory() : [];
     if (a.closed) return;
     if (t.harness === "claude") {
-      const version = await readHarnessVersion(path, this.projects.dir);
+      const version = await readHarnessVersion(binary, this.projects.dir);
       if (a.closed) return;
       if (isClaudeVersionUnsupported(version))
         throw new LocalError(
@@ -2924,7 +2931,7 @@ export class Agents {
         (a.run.aiModelId && !direct) ||
         skillReferences(a.run.prompt, "claude").length
       ) {
-        const catalog = await inspectClaude(path, t.cwd);
+        const catalog = await inspectClaude(binary, t.cwd);
         if (a.closed) return;
         checkModelBinding(catalog.account?.email);
         claudeSkills = catalog.skills;
@@ -2933,7 +2940,7 @@ export class Agents {
       // A viewed image is read from the canonical folder, as on the Codex path.
       const claudeRoot = await realpath(t.cwd);
       // Flags this installed Claude Code lacks are left out, which turns off only their features (04 1-12).
-      const supported = await claudeFlags(path);
+      const supported = await claudeFlags(binary);
       if (a.closed) return;
       // Attachments end the request as lines and images also go in as image input (04 8-15).
       const attached = await this.store.attachments.claudeInputs(
@@ -3043,7 +3050,7 @@ export class Agents {
           }
         : undefined;
       const turn = claudeTurn(
-        path,
+        binary,
         t.cwd,
         t.sessionId,
         model,
@@ -3344,7 +3351,7 @@ export class Agents {
               ? claudeSkillPrompt(
                   p.prompt,
                   p.prompt,
-                  (await inspectClaude(path, t.cwd)).skills,
+                  (await inspectClaude(binary, t.cwd)).skills,
                 )
               : p.prompt;
             if (a.closed || !turn.steer(p.promptId, text))
@@ -3362,11 +3369,15 @@ export class Agents {
     a.stop = () => probe.abort();
     if (t.sessionId)
       await this.store.sessions.prepareResume(t.id, t.sessionId, probe.signal);
-    const overrides = await personalFeatureOverrides(path, t.cwd, probe.signal);
+    const overrides = await personalFeatureOverrides(
+      binary,
+      t.cwd,
+      probe.signal,
+    );
     if (a.closed) return;
     const runRoot = await realpath(t.cwd);
     if (a.closed) return;
-    const rpc = new Codex(path, t.cwd, mcp, overrides, direct?.credential);
+    const rpc = new Codex(binary, t.cwd, mcp, overrides, direct?.credential);
     a.stop = () => rpc.close();
     const sessionRef = this.store.sessions.attach(t.id, rpc);
     a.sessionRef = sessionRef;
@@ -4085,10 +4096,10 @@ export class Agents {
     const noCheckpoint = "No file checkpoint is available for this run.";
     const rewind = async (dryRun: boolean) => {
       if (!checkpoint) throw new Error(noCheckpoint);
-      const path = await executable("claude", this.projects.dir);
+      const binary = await this.executables.resolve("claude");
       checkSession();
       return claudeRewind(
-        path,
+        binary,
         t.cwd,
         checkpoint.sessionId,
         checkpoint.userMessageId,
@@ -4317,10 +4328,10 @@ export class Agents {
           model,
         );
         probe.signal.throwIfAborted();
-        const path = await executable(t.harness, this.projects.dir);
+        const binary = await this.executables.resolve(t.harness);
         probe.signal.throwIfAborted();
         if (t.harness === "claude") {
-          const version = await readHarnessVersion(path, this.projects.dir);
+          const version = await readHarnessVersion(binary, this.projects.dir);
           probe.signal.throwIfAborted();
           if (isClaudeVersionUnsupported(version))
             throw new LocalError(
@@ -4329,7 +4340,7 @@ export class Agents {
               409,
             );
           await claudeCompact(
-            path,
+            binary,
             t.cwd,
             sessionId,
             model,
@@ -4343,13 +4354,13 @@ export class Agents {
             probe.signal,
           );
           const overrides = await personalFeatureOverrides(
-            path,
+            binary,
             t.cwd,
             probe.signal,
           );
           probe.signal.throwIfAborted();
           await compactCodex(
-            path,
+            binary,
             t.cwd,
             sessionId,
             {

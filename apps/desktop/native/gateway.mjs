@@ -62,9 +62,15 @@ async function writeMediaTicket(incoming, res, upstream, origin) {
   }
 }
 
-function streamMedia(res, address, options) {
+// The request can select a validated ticket path, never the connection origin.
+function streamMedia(res, address, mediaPath, method, headers, signal) {
   const transport = address.protocol === "https:" ? https : http;
-  const peer = transport.request(address, options);
+  const peer = transport.request(address, {
+    path: mediaPath,
+    method,
+    headers,
+    signal,
+  });
   peer.once("response", (incoming) => {
     const headers = {
       "x-content-type-options": "nosniff",
@@ -232,21 +238,29 @@ export async function gateway(
         if (remote) {
           headers.cookie = cookies(req.headers.cookie);
           if (!headers.cookie) return res.writeHead(403).end();
-          return streamMedia(res, new URL(url.pathname, upstream), {
-            method: req.method,
-            headers,
-          });
+          return streamMedia(res, upstream, url.pathname, req.method, headers);
         }
         const connection = await authorizeMedia(req.headers.cookie ?? "");
         if (res.destroyed) return;
         if (!connection) return res.writeHead(403).end();
         headers.origin = origin;
         headers.authorization = `Bearer ${connection.token}`;
-        return streamMedia(res, new URL(url.pathname, connection.baseUrl), {
-          method: req.method,
+        const local = new URL(connection.baseUrl);
+        if (
+          local.protocol !== "http:" ||
+          local.hostname !== "127.0.0.1" ||
+          !local.port ||
+          connection.baseUrl !== local.origin
+        )
+          return res.writeHead(403).end();
+        return streamMedia(
+          res,
+          local,
+          url.pathname,
+          req.method,
           headers,
-          signal: connection.signal,
-        });
+          connection.signal,
+        );
       }
       if (
         req.method === "POST" &&
@@ -310,7 +324,8 @@ export async function gateway(
               const [pair, ...attrs] = line.split(";");
               return [
                 prefix + pair,
-                ...attrs.filter((a) => !/^\s*(domain=|secure\s*$)/i.test(a)),
+                ...attrs.filter((a) => !/^\s*(domain\s*=|secure\s*$)/i.test(a)),
+                " Secure",
               ].join(";");
             });
             if (

@@ -19,6 +19,7 @@ const DATA_SUBPATH_RE =
   /^(?:data\/[a-f0-9-]{36}|release-[A-Za-z0-9._-]+\/data)$/;
 const MAX_CREATE_BODY_BYTES = 256 * 1024;
 const MAX_VERSION_BODY_BYTES = 64 * 1024;
+const ENGINE_ERROR = "Could not complete the Docker Engine request.";
 const FORBIDDEN_MSG = "Forbidden by Work System plugin socket proxy policy.";
 const SUBPATH_REQ_MSG =
   "Requires Docker Engine 26+ (API >= 1.45) for volume Subpath.";
@@ -114,14 +115,13 @@ export async function probeDockerEngineSupport(socketPath) {
     const body = await readBody(up, MAX_VERSION_BODY_BYTES);
     assertRule(up.statusCode === 200, `HTTP ${up.statusCode || 0}`);
     return parseEngineVersionSupport(JSON.parse(body.toString("utf8")));
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
+  } catch {
     return {
       supported: false,
       probeFailed: true,
       version: "unknown",
       apiVersion: "unknown",
-      reason: `Failed to query Docker Engine /version (${detail}). ${SUBPATH_REQ_MSG}`,
+      reason: `Failed to query Docker Engine /version. ${SUBPATH_REQ_MSG}`,
     };
   }
 }
@@ -463,14 +463,16 @@ export function createPluginProxyServer(config, { logger = console } = {}) {
         let sanitized;
         try {
           sanitized = validateCreateRequest(name, parsed, config);
-        } catch (err) {
-          return sendJson(res, 403, {
-            message: `${FORBIDDEN_MSG} ${err.message}`,
-          });
+        } catch {
+          return sendJson(res, 403, { message: FORBIDDEN_MSG });
         }
         const engineSupport = await getEngineSupport();
         if (!engineSupport.supported)
-          return sendJson(res, 503, { message: engineSupport.reason });
+          return sendJson(res, 503, {
+            message: engineSupport.probeFailed
+              ? "Could not verify Docker Engine support for volume Subpath."
+              : SUBPATH_REQ_MSG,
+          });
         if (!firewallReady(config))
           return sendJson(res, 503, {
             message:
@@ -502,7 +504,7 @@ export function createPluginProxyServer(config, { logger = console } = {}) {
           });
           res.end(buf);
         });
-        up.on("error", (err) => sendJson(res, 502, { message: err.message }));
+        up.on("error", () => sendJson(res, 502, { message: ENGINE_ERROR }));
         return;
       }
       const action = path.match(
@@ -537,11 +539,8 @@ export function createPluginProxyServer(config, { logger = console } = {}) {
         return;
       }
       sendJson(res, 403, { message: FORBIDDEN_MSG });
-    } catch (err) {
-      if (!res.headersSent)
-        sendJson(res, 502, {
-          message: err instanceof Error ? err.message : String(err),
-        });
+    } catch {
+      if (!res.headersSent) sendJson(res, 502, { message: ENGINE_ERROR });
       else res.end();
     }
   });

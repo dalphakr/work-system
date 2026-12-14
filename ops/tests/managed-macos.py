@@ -59,12 +59,17 @@ if pkg is None:
 shutil.copytree(pkg,toolbin/"pnpm-dist",symlinks=True)
 pnpm = toolbin / "pnpm"
 pnpm.symlink_to(toolbin/"pnpm-dist/pnpm")
-def enroll(node_path, pnpm_path):
+def enroll(node_path, pnpm_path, remote="https://example.invalid/fixture.git"):
     return subprocess.run(["/usr/bin/python3", "-I", source / "managed-serve.py", "enroll",
                            "--node", node_path, "--pnpm", pnpm_path,
-                           "--remote", "https://example.invalid/fixture.git", "--port", str(port)],
+                           "--remote", remote, "--port", str(port)],
                           capture_output=True, text=True)
 
+
+for remote in ("https://name:fixture@example.invalid/repo", "https://example.invalid/repo?token=fixture"):
+    result = enroll(node, pnpm, remote)
+    assert result.returncode and "without embedded credentials" in result.stderr and not BASE.exists()
+    assert "fixture" not in result.stderr
 
 node_entry = toolbin / "node-entry"
 node_entry.symlink_to(node.name)
@@ -81,6 +86,7 @@ os.lchown(node_entry, uid, 20)
 result = enroll(node_entry, pnpm_entry)
 assert result.returncode == 0, result.stderr
 config = json.loads((ROOT / "config.json").read_text())
+assert (ROOT / "config.json").stat().st_mode & 0o777 == 0o600
 assert config["node"] == str(node.resolve()) and config["pnpm"] == str(pnpm.resolve())
 node_entry.unlink()
 pnpm_entry.unlink()

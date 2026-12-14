@@ -46,9 +46,7 @@ async function link(
   // This harness serves project commands only. The web client also asks the
   // desktop runtime for development plugins before it picks a file view.
   const { server, discovery } = await listen(origin, async (n, data) =>
-    n === "local.plugin.listDev"
-      ? { plugins: [] }
-      : projects.command(n, data),
+    n === "local.plugin.listDev" ? { plugins: [] } : projects.command(n, data),
   );
   await context.addInitScript((d) => {
     Object.defineProperty(crypto, "randomUUID", {
@@ -157,6 +155,8 @@ test("two project members post and reopen a file quote in its Drawer", async ({
       restricted.getByRole("button", { name: "Send", exact: true }),
     ).toHaveCount(0);
     await restricted.close();
+    // Keep the invitation pending until the explicit acceptance below.
+    projectFlow.github.collaboratorResponses.acceptInvitation = 403;
     await command(a.request, "projects.update", {
       projectId,
       visibility: "public",
@@ -227,7 +227,7 @@ test("two project members post and reopen a file quote in its Drawer", async ({
       .click();
     expect((await created).status()).toBe(200);
     await expect(
-      author.getByRole("button", { name: "Open thread", exact: true }).first(),
+      author.getByRole("button", { name: "Reply", exact: true }).first(),
     ).toBeVisible();
     const first = z
       .object({
@@ -307,6 +307,10 @@ test("two project members post and reopen a file quote in its Drawer", async ({
     await expect(
       reviewer.getByText(/You can post after you get access/).last(),
     ).toBeVisible();
+    expect(await command(b.request, "fileChannel.get", address)).toMatchObject({
+      canPost: false,
+    });
+    projectFlow.github.collaboratorResponses.acceptInvitation = 204;
     await command(b.request, "projects.github.acceptInvitation", { projectId });
     await expect
       .poll(
@@ -348,7 +352,7 @@ test("two project members post and reopen a file quote in its Drawer", async ({
       ).status(),
     ).toBe(200);
     await reviewer
-      .getByRole("button", { name: "Open thread", exact: true })
+      .getByRole("button", { name: "Reply", exact: true })
       .last()
       .click();
     await reviewer
