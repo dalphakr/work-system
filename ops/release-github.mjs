@@ -5,24 +5,32 @@ import {
   checksums,
   dockerArchive,
   installers,
+  organizationId,
   repository,
   requirePublisher,
   sha256,
 } from "./release-assets.mjs";
 
+const membershipPath = "user/memberships/orgs/dalphakr";
+
+export function checkReleasePolicy(repo, immutable) {
+  if (repo.owner?.id !== organizationId || repo.permissions?.push !== true)
+    throw Error("Publishing requires write access to dalphakr/work-system.");
+  // GitHub exposes the repository setting only to administrators. Every
+  // publisher verifies the actual immutable release returned after promotion.
+  if (repo.permissions.admin === true) {
+    if (!immutable())
+      throw Error("Enable immutable releases before publishing.");
+  } else if (repo.permissions.admin !== false) {
+    throw Error("Cannot determine repository permissions.");
+  }
+}
+
 export function githubRelease({ tag, commit }, output) {
-  function api(endpoint, ...args) {
+  function request(endpoint, ...args) {
     const result = execFileSync(
       "gh",
-      [
-        "api",
-        "--hostname",
-        "github.com",
-        endpoint === "user" || endpoint.startsWith("https:")
-          ? endpoint
-          : `repos/${repository}/${endpoint}`,
-        ...args,
-      ],
+      ["api", "--hostname", "github.com", endpoint, ...args],
       {
         encoding: "utf8",
         maxBuffer: 64 * 1024 * 1024,
@@ -31,14 +39,25 @@ export function githubRelease({ tag, commit }, output) {
     );
     return JSON.parse(result);
   }
-  const viewer = () => api("user");
-  const immutable = () => api("immutable-releases").enabled === true;
+  const repo = "repos/" + repository;
+  const api = (path, ...args) => request(repo + "/" + path, ...args);
+  let publisherId;
+  function publisher() {
+    publisherId = requirePublisher(request(membershipPath), publisherId);
+    return publisherId;
+  }
+  function checkPolicy() {
+    checkReleasePolicy(
+      request(repo),
+      () => api("immutable-releases").enabled === true,
+    );
+  }
   const latest = () => api("releases/latest");
   const release = (id) => api("releases/" + id);
   let uploadUrl;
   return {
-    viewer,
-    immutable,
+    publisher,
+    checkPolicy,
     target(draftId) {
       const main = api("commits/main").sha;
       const latestTag = latest().tag_name;
@@ -57,7 +76,7 @@ export function githubRelease({ tag, commit }, output) {
       };
     },
     create() {
-      requirePublisher(viewer());
+      publisher();
       const version = tag.slice(1);
       const base = `https://github.com/${repository}/releases/download/${tag}`;
       const notes = [
@@ -91,11 +110,11 @@ export function githubRelease({ tag, commit }, output) {
       return draft.id;
     },
     upload(id, name) {
-      requirePublisher(viewer());
+      publisher();
       if (!uploadUrl.pathname.endsWith("/releases/" + id + "/assets"))
         throw Error("Unexpected release upload path");
       uploadUrl.searchParams.set("name", name);
-      api(
+      request(
         uploadUrl.href,
         "--method",
         "POST",
@@ -108,7 +127,7 @@ export function githubRelease({ tag, commit }, output) {
     release,
     latest,
     promote(id) {
-      requirePublisher(viewer());
+      publisher();
       api(
         "releases/" + id,
         "-X",

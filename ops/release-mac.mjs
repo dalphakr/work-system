@@ -19,7 +19,6 @@ import {
   manifest,
   publish,
   repository,
-  requirePublisher,
   sha256,
 } from "./release-assets.mjs";
 import { githubRelease, verifyDownloads } from "./release-github.mjs";
@@ -136,9 +135,8 @@ async function build(stage) {
 }
 
 if (mode === "--publish") {
-  requirePublisher(github.viewer());
-  if (!github.immutable())
-    throw Error("Enable immutable releases before publishing.");
+  github.publisher();
+  github.checkPolicy();
 }
 const state = github.target();
 console.log({

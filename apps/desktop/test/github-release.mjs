@@ -13,6 +13,7 @@ import {
   publish,
   requirePublisher,
 } from "../../../ops/release-assets.mjs";
+import { checkReleasePolicy } from "../../../ops/release-github.mjs";
 import { releaseVersion } from "../../../ops/release-version.mjs";
 
 const commit = "1".repeat(40);
@@ -106,13 +107,15 @@ const assets = [
   digest: "sha256:" + String(i).repeat(64),
 }));
 
-const owner = { id: 113716298 };
-const other = { id: 123, login: "jin-su-choi" };
+const organization = { id: 112740688 };
+const member = { id: 42, login: "publisher" };
+const other = { id: 123, login: "publisher" };
+const membership = { state: "active", user: member, organization };
 function fakeGitHub() {
   const events = [];
   const record = {
     id: 4,
-    author: owner,
+    author: member,
     draft: true,
     prerelease: false,
     tag_name: candidate.tag,
@@ -121,8 +124,13 @@ function fakeGitHub() {
     html_url: "published",
   };
   const github = {
-    viewer: () => owner,
-    immutable: () => true,
+    publisher: () => requirePublisher(membership),
+    checkPolicy() {
+      checkReleasePolicy(
+        { owner: organization, permissions: { push: true, admin: false } },
+        () => assert.fail("admin endpoint"),
+      );
+    },
     target(id) {
       events.push(id ? "recheck" : "preflight");
       return current;
@@ -137,7 +145,7 @@ function fakeGitHub() {
       record.assets.push({
         ...assets.find((a) => a.name === name),
         state: "uploaded",
-        uploader: owner,
+        uploader: member,
       });
     },
     release() {
@@ -228,24 +236,84 @@ test("a failed upload is not retried or published", async () => {
   assert.deepEqual(events, ["preflight", "create"]);
 });
 
-test("only the numeric release owner ID may start publishing", async () => {
-  for (const actor of [other, null, {}, { id: "113716298" }]) {
+test("require an active Dalpha membership with a numeric user ID before creating a draft", async () => {
+  for (const actor of [
+    null,
+    {},
+    member,
+    { ...membership, state: "pending" },
+    { ...membership, organization: { id: 1, login: "dalphakr" } },
+    { ...membership, user: null },
+    { ...membership, user: { id: "42" } },
+    { ...membership, user: { id: 0 } },
+  ]) {
     const { github, events } = fakeGitHub();
-    github.viewer = () => actor;
-    await assert.rejects(publish(github, candidate, assets), /release owner/);
+    github.publisher = () => requirePublisher(actor);
+    await assert.rejects(
+      publish(github, candidate, assets),
+      /active dalphakr membership/,
+    );
     assert.deepEqual(events, []);
   }
-  assert.doesNotThrow(() => requirePublisher({ ...owner, login: "renamed" }));
+  assert.equal(requirePublisher(membership), member.id);
+  assert.equal(requirePublisher({ ...membership, user: other }), other.id);
+  assert.equal(
+    requirePublisher(
+      { ...membership, user: { ...member, login: "renamed" } },
+      member.id,
+    ),
+    member.id,
+  );
+  assert.throws(
+    () => requirePublisher({ ...membership, user: other }, member.id),
+    /changed/,
+  );
 });
 
-test("a changed account or disabled immutability prevents promotion", async () => {
+test("reject missing write permission, unknown access, wrong owner and disabled administrator policy", () => {
+  const repo = {
+    owner: organization,
+    permissions: { push: true, admin: true },
+  };
+  assert.doesNotThrow(() => checkReleasePolicy(repo, () => true));
+  assert.throws(() => checkReleasePolicy(repo, () => false), /immutable/);
+  for (const state of [
+    { ...repo, permissions: { push: false, admin: false } },
+    { ...repo, permissions: { push: true } },
+    { ...repo, owner: { id: 77 } },
+    {},
+  ])
+    assert.throws(() => checkReleasePolicy(state, () => true));
+});
+
+test("a changed member, lost membership or disabled immutability prevents promotion", async () => {
   const first = fakeGitHub();
   let reads = 0;
-  first.github.viewer = () => (++reads === 1 ? owner : other);
+  first.github.publisher = () =>
+    requirePublisher(
+      ++reads === 1 ? membership : { ...membership, user: other },
+    );
   const second = fakeGitHub();
-  second.github.immutable = () => false;
-  for (const { github, events } of [first, second]) {
+  second.github.checkPolicy = () =>
+    checkReleasePolicy(
+      { owner: organization, permissions: { push: true, admin: true } },
+      () => false,
+    );
+  const third = fakeGitHub();
+  third.github.publisher = () =>
+    requirePublisher(
+      third.events.includes("verify")
+        ? { ...membership, state: "pending" }
+        : membership,
+    );
+  for (const { github, events } of [first, second, third]) {
     await assert.rejects(publish(github, candidate, assets));
     assert.equal(events.includes("promote"), false);
   }
+});
+
+test("verify actual immutability after publication even with ordinary write access", async () => {
+  const { github, record } = fakeGitHub();
+  github.latest = () => ({ ...record, immutable: false });
+  await assert.rejects(publish(github, candidate, assets), /Inspect GitHub/);
 });
