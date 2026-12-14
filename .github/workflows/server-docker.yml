@@ -110,9 +110,9 @@ jobs:
         id: release
         run: |
           set -euo pipefail
-          count="$(git rev-list --first-parent --count HEAD)"
+          version="$(node ops/release-version.mjs)"
           commit="$(git rev-parse HEAD)"
-          echo "version=0.1.${count}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "commit=${commit}" >> "$GITHUB_OUTPUT"
           echo "build=${commit:0:12}" >> "$GITHUB_OUTPUT"
 
@@ -892,9 +892,9 @@ jobs:
         id: release
         run: |
           set -euo pipefail
-          count="$(git rev-list --first-parent --count HEAD)"
+          version="$(node ops/release-version.mjs)"
           commit="$(git rev-parse HEAD)"
-          echo "version=0.1.${count}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "commit=${commit}" >> "$GITHUB_OUTPUT"
           echo "build=${commit:0:12}" >> "$GITHUB_OUTPUT"
 
@@ -1586,9 +1586,9 @@ jobs:
         id: release
         run: |
           set -euo pipefail
-          count="$(git rev-list --first-parent --count HEAD)"
+          version="$(node ops/release-version.mjs)"
           commit="$(git rev-parse HEAD)"
-          echo "version=0.1.${count}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "commit=${commit}" >> "$GITHUB_OUTPUT"
           echo "build=${commit:0:12}" >> "$GITHUB_OUTPUT"
 

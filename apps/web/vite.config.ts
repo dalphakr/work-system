@@ -22,7 +22,11 @@ export default defineConfig(({ mode }) => {
           version:
             git("rev-parse", "--is-shallow-repository") === "true"
               ? "0.1.0"
-              : `0.1.${git("rev-list", "--first-parent", "--count", "HEAD")}`,
+              : execFileSync(
+                  process.execPath,
+                  ["../../ops/release-version.mjs"],
+                  { cwd: root, encoding: "utf8" },
+                ).trim(),
           build: git("rev-parse", "HEAD").slice(0, 12),
         },
   );

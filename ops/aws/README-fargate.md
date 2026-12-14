@@ -81,7 +81,7 @@ AWS ECS Fargate, Amazon RDS(PostgreSQL 18), Application Load Balancer(ALB), Amaz
 
 1. `linux/amd64` 서버 이미지를 빌드해 `ghcr.io`에 푸시한다.
    ```sh
-   VERSION="0.1.$(git rev-list --first-parent --count HEAD)"
+   VERSION="$(node ops/release-version.mjs)"
    COMMIT="$(git rev-parse HEAD)"
    docker build \
      --platform linux/amd64 \

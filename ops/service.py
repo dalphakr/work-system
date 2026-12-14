@@ -403,9 +403,18 @@ def deploy(sha, companion=None):
                     raise RuntimeError(f"{sha[:12]} has no @work-system/{package} {script} script")
             run(config["pnpm"], "--filter", "@work-system/web...", "--filter",
                 "@work-system/server...", "install", "--frozen-lockfile", cwd=release)
-            count = subprocess.check_output(["git", "-C", release, "rev-list", "--first-parent",
-                                             "--count", sha], text=True).strip()
-            version, build = f"0.1.{int(count)}", sha[:12]
+            version_script = release / "ops/release-version.mjs"
+            if version_script.is_file():
+                version = subprocess.check_output(
+                    ["node", version_script, sha], cwd=release, text=True).strip()
+                if not re.fullmatch(r"0\.1\.[0-9]+", version):
+                    raise RuntimeError("Invalid release version")
+            else:
+                # Older checkouts predate the public history.
+                count = subprocess.check_output(["git", "-C", release, "rev-list", "--first-parent",
+                                                 "--count", sha], text=True).strip()
+                version = f"0.1.{int(count)}"
+            build = sha[:12]
             stamp = release / "apps/server/dist/release.json"
             stamp.parent.mkdir(parents=True, exist_ok=True)
             save(stamp, {"version": version, "build": build})

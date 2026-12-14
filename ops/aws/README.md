@@ -81,7 +81,7 @@ CloudFormation 템플릿의 기본 이미지 매개변수는 `ServerImageReposit
 
 1. GitHub Container Registry에 이미지를 빌드·푸시한다.
    ```sh
-   VERSION="0.1.$(git rev-list --first-parent --count HEAD)"
+   VERSION="$(node ops/release-version.mjs)"
    COMMIT="$(git rev-parse HEAD)"
    docker build \
      --platform linux/amd64 \

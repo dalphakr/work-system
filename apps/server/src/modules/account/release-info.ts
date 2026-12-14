@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { releaseIdentity, releaseVersion } from "@work-system/protocol";
 import type { z } from "zod";
 
-const git = promisify(execFile);
+const exec = promisify(execFile);
 const repo = fileURLToPath(new URL("../../../../../", import.meta.url));
 const release = releaseIdentity.extend({
   minClientVersion: releaseVersion.default("0.1.0"),
@@ -30,7 +30,9 @@ async function serverRelease() {
   if (packed) return packed;
   // Source checkouts can run unbuilt. Never derive a release number from a truncated history.
   async function rev(...args: string[]) {
-    return (await git("git", args, { cwd: repo, timeout: 3000 })).stdout.trim();
+    return (
+      await exec("git", args, { cwd: repo, timeout: 3000 })
+    ).stdout.trim();
   }
   let build: string | null = null;
   try {
@@ -38,18 +40,16 @@ async function serverRelease() {
     if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) {
       build = commit.slice(0, 12);
       if ((await rev("rev-parse", "--is-shallow-repository")) === "false") {
-        const count = await rev(
-          "rev-list",
-          "--first-parent",
-          "--count",
-          commit,
+        const { stdout } = await exec(
+          process.execPath,
+          ["ops/release-version.mjs", commit],
+          { cwd: repo, timeout: 3000 },
         );
-        if (/^\d+$/.test(count))
-          return {
-            version: `0.1.${count}`,
-            build,
-            minClientVersion: firstVersion,
-          };
+        return {
+          version: releaseVersion.parse(stdout.trim()),
+          build,
+          minClientVersion: firstVersion,
+        };
       }
     }
   } catch {

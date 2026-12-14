@@ -24,7 +24,7 @@ Work System 앱의 구조와, 여러 세션이 같은 저장소에서 병렬로 
 
 ### 클라이언트 릴리스
 
-- 서버와 웹, macOS 설치본은 main의 첫 부모 커밋 수로 정한 버전(`0.1.N`)과 SHA 앞 12자리를 공유한다. `server.getInfo`의 `version`·`build`는 서버, `desktop`은 게시를 마친 설치본이다. `minClientVersion`은 호환을 깨는 릴리스에서 올린다.
+- 서버와 웹, macOS 설치본은 공개 저장소의 첫 커밋을 `0.1.1665`로 두고 main의 첫 부모 경로에서 이후 커밋마다 1씩 올린 버전(`node ops/release-version.mjs`)과 SHA 앞 12자리를 공유한다. `server.getInfo`의 `version`·`build`는 서버, `desktop`은 게시를 마친 설치본이다. `minClientVersion`은 호환을 깨는 릴리스에서 올린다.
 - 브라우저는 시작, 실시간 재연결, 연결 중 30분마다 빌드를 비교한다. 셸은 Reload 뒤 작업 공간을 복원한다. 서버는 활성 빌드에서 빠진 Vite 해시 파일을 데이터 디렉터리의 `web-assets`에 24시간 보존한다. 이전 탭의 지연 로딩 요청은 원래 경로로 같은 바이트를 받는다.
 - 설치본은 등록한 서버들이 게시한 버전 가운데 가장 높은 버전을 선택한다. 설치 앱에 포함한 공개 키로 제품·플랫폼·버전·빌드·파일 크기·SHA-256에 대한 서명을 검증한다. 서명 비밀 키는 릴리스 제작 기기에서 보관한다. 정상 종료와 Restart now는 같은 편집 저장·취소 절차를 거친다. [릴리스 계약](https://github.com/jin-su-choi/work-system-app/issues/411)
 

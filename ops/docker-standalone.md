@@ -11,7 +11,7 @@ Work System 서버 Docker 이미지를 Docker Compose 없이 컨테이너 단독
 릴리스 버전과 커밋 SHA를 함께 넘기면 기본 제공 플러그인(Markdown, Media, PDF)과 `release.json`이 이미지에 담긴다.
 
 ```sh
-VERSION="0.1.$(git rev-list --first-parent --count HEAD)"
+VERSION="$(node ops/release-version.mjs)"
 COMMIT="$(git rev-parse HEAD)"
 
 docker build \
