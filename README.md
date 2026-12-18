@@ -33,14 +33,14 @@ In Work System, **the thread is also the agent session**. Start Codex or Claude 
 
 | Feature | What you can do |
 | --- | --- |
-| [Threads and channels](#threads-and-channels) | Discuss work in nested threads. Follow a single reply and catch up in **Home → Threads**. |
-| [Direct messages](#direct-messages) | Share a channel post with a teammate, a group, or yourself. Follow the link back to the source. |
-| [Projects, issues, and Git](#projects-and-git) | Turn a reply into an issue. Check out its branch in your local folder and send a PR back to the same thread. |
-| [Project Files](#project-files) | Edit Markdown on disk, read PDFs, and start a thread on a sentence or a line of code. |
-| [Structured Data](#structured-data) | Edit PostgreSQL tables, review rows and schema changes in a [database PR](#database-pull-requests), and build [dashboards in Markdown](#sql-in-markdown). |
-| [AI Models & Agents](#ai-models-and-agents) | Run agents locally or mention a cloud agent. Inspect the context, review tool calls, and answer approval requests. |
-| [Custom Apps](#custom-apps-and-plugins) | Build plugins for interactive replies, custom file types, and editors that work on files in Git. |
-| [Search and tabs](#search-and-tabs) | Find a decision inside a reply and keep it beside your work as you switch files. |
+| [Threads](#threads-and-channels) | Follow one part of a channel discussion and catch up in **Home → Threads**. |
+| [Direct messages](#direct-messages) | Discuss a channel post with a teammate or group, or send it to yourself. |
+| [Projects and Git](#projects-and-git) | Turn a reply into an issue, work on its branch, and open a PR in the thread. |
+| [Project Files](#project-files) | Edit Markdown, search PDFs, and comment on a sentence or line of code. |
+| [Structured Data](#structured-data) | Edit PostgreSQL tables, review [data changes](#database-pull-requests), and [chart SQL results in Markdown](#sql-in-markdown). |
+| [AI Models & Agents](#ai-models-and-agents) | Run local agents, mention cloud agents, and approve actions in the thread. |
+| [Custom Apps](#custom-apps-and-plugins) | Build plugins with interactive widgets, custom file types, and editors. |
+| [Search and tabs](#search-and-tabs) | Find a decision in a reply and keep it in view as you switch files. |
 
 ### Threads and channels
 
@@ -65,20 +65,15 @@ Press `⌘N` for a [one-to-one or group DM](https://work-system.dalpha.so/docs/t
 
 ### Projects and Git
 
-[Create a project](https://work-system.dalpha.so/docs/projects/setup/) from a new or existing GitHub repository. Everyone in the project shares its channels and repository. Each teammate chooses a local folder when they're ready to edit. Until then, they can read files from GitHub in Work System.
+A workspace can hold many projects. [Create one](https://work-system.dalpha.so/docs/projects/setup/) from a new or existing GitHub repository. Your team can read its files in Work System before cloning anything.
 
-<table>
-<tr>
-<td width="46%" valign="middle">
-  <a href="docs/assets/readme/new-project.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/new-project-dark.png"><img width="100%" src="docs/assets/readme/new-project.png" alt="New project connects Atlas to the existing example/atlas GitHub repository with the issue prefix ATL."></picture></a>
-</td>
-<td width="54%" valign="middle">
-  <strong>On GitHub</strong><br>Atlas uses <code>example/atlas</code>. Its issue numbers start with <code>ATL</code>.<br><br>
-  <a href="docs/assets/readme/local-folder.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/local-folder-dark.png"><img width="100%" src="docs/assets/readme/local-folder.png" alt="Link a project to an existing local Git checkout on this Mac."></picture></a><br><br>
-  <strong>On each Mac</strong><br>Clone the repo or use <strong>Link local folder</strong> to select an existing checkout like <code>~/Projects/atlas</code>.
-</td>
-</tr>
-</table>
+In the **Studio** workspace, the **Atlas** project points to `example/atlas` on GitHub. Each teammate can clone the repo or choose **Link local folder → Choose existing folder** to use a checkout they already have, such as `~/Projects/atlas`.
+
+<p align="center">
+  <a href="docs/assets/readme/new-project.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/new-project-dark.png"><img width="334" src="docs/assets/readme/new-project.png" alt="New project connects Atlas to the existing example/atlas GitHub repository with the issue prefix ATL."></picture></a>
+  <a href="docs/assets/readme/local-folder.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/local-folder-dark.png"><img width="464" src="docs/assets/readme/local-folder.png" alt="Link a project to an existing local Git checkout on this Mac."></picture></a>
+</p>
+
 
 #### From a comment to a pull request
 
@@ -287,7 +282,7 @@ To try it on one Mac, install **Work System Server**. It includes the app, the s
 
 <p align="center">
   <a href="docs/assets/readme/setup.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/setup-dark.png"><img width="396" src="docs/assets/readme/setup.png" alt="Set up your workspace asks for a workspace name and owner account."></picture></a>
-  <a href="docs/assets/readme/invitation.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/invitation-dark.png"><img width="396" src="docs/assets/readme/invitation.png" alt="An invited member joins Atlas with a name and password."></picture></a>
+  <a href="docs/assets/readme/invitation.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/invitation-dark.png"><img width="396" src="docs/assets/readme/invitation.png" alt="An invited member joins Studio with a name and password."></picture></a>
 </p>
 
 When creating a workspace, connect a [workspace model](https://work-system.dalpha.so/docs/agents/models/) for channel summaries and PR descriptions. You can use a subscription, an API key, or a local model.

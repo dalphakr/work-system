@@ -34,14 +34,14 @@ Work System에서는 **팀의 스레드가 곧 Agent의 작업 세션입니다.*
 
 | 기능 | 할 수 있는 일 |
 | --- | --- |
-| [스레드와 채널](#스레드와-채널) | 답글에서 주제를 나눠 토론합니다. 관심 있는 답글만 구독하고 **Home → Threads**에서 새 답글을 확인합니다. |
-| [DM](#dm) | 채널 글을 동료나 그룹, 나와의 대화로 가져옵니다. 원문 링크를 누르면 논의하던 자리로 돌아갑니다. |
-| [프로젝트와 Git](#프로젝트와-git) | 답글을 이슈로 만들고 로컬 폴더를 이슈 브랜치로 전환한 뒤, 같은 스레드에 PR을 올립니다. |
-| [프로젝트 파일](#프로젝트-파일) | 디스크의 Markdown을 편집하고 PDF를 읽습니다. 문장이나 코드 한 줄을 선택해 스레드를 엽니다. |
-| [Structured Data](#structured-data) | PostgreSQL 표를 편집하고 [데이터 PR](#데이터베이스-변경-pr)에서 행과 구조 변경을 검토합니다. [Markdown에 SQL](#markdown에서-실행하는-sql)을 넣어 대시보드를 만듭니다. |
-| [AI 모델과 Agent](#ai-모델과-agent) | 로컬 Agent를 실행하거나 클라우드 Agent를 멘션합니다. 전달된 맥락과 도구 실행 내역을 보고 승인 요청에 답합니다. |
-| [Custom Apps](#custom-apps와-플러그인) | 스레드에서 팀이 만든 도구를 쓰거나 플러그인으로 Git 폴더에 확장자와 전용 편집기를 붙입니다. |
-| [검색과 탭](#검색과-탭) | 답글 속 결정 사항을 찾아 파일 옆에 띄우고 다른 파일로 옮겨 가며 참고합니다. |
+| [스레드](#스레드와-채널) | 채널에서 관심 있는 답글만 구독하고 **Home → Threads**에서 새 소식을 봅니다. |
+| [DM](#dm) | 채널 글을 동료나 그룹, 나와의 대화로 가져와 검토합니다. |
+| [프로젝트와 Git](#프로젝트와-git) | 답글을 이슈로 만들고 로컬 폴더에서 작업한 뒤 같은 스레드에 PR을 올립니다. |
+| [파일](#프로젝트-파일) | Markdown을 편집하고 PDF를 검색하며 문장이나 코드 한 줄에 댓글을 답니다. |
+| [Structured Data](#structured-data) | PostgreSQL 표를 편집하고 [데이터 변경을 리뷰](#데이터베이스-변경-pr)합니다. [Markdown에 SQL](#markdown에서-실행하는-sql)을 넣어 차트도 만듭니다. |
+| [AI 모델과 Agent](#ai-모델과-agent) | 로컬 Agent를 실행하고 클라우드 Agent를 부릅니다. 작업 요청은 스레드에서 승인합니다. |
+| [Custom Apps](#custom-apps와-플러그인) | 팀이 만든 플러그인으로 위젯과 커스텀 파일 형식, 전용 편집기를 추가합니다. |
+| [검색과 탭](#검색과-탭) | 답글에서 결정 사항을 찾고, 파일을 바꿔 가며 참고합니다. |
 
 ### 스레드와 채널
 
@@ -66,20 +66,15 @@ Work System에서는 **팀의 스레드가 곧 Agent의 작업 세션입니다.*
 
 ### 프로젝트와 Git
 
-팀원들은 [프로젝트](https://work-system.dalpha.so/ko/docs/projects/setup/)의 채널과 GitHub 저장소를 공유하고, 각자 작업할 폴더를 정합니다. 로컬 폴더를 연결하기 전에도 Work System에서 GitHub의 파일을 읽을 수 있습니다.
+워크스페이스에는 여러 [프로젝트](https://work-system.dalpha.so/ko/docs/projects/setup/)를 만들 수 있습니다. 새 GitHub 저장소를 만들거나 기존 저장소를 연결하면, 팀원들은 복제하기 전에도 Work System에서 파일을 읽을 수 있습니다.
 
-<table>
-<tr>
-<td width="46%" valign="middle">
-  <a href="docs/assets/readme/new-project.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/new-project-dark.png"><img width="100%" src="docs/assets/readme/new-project.png" alt="GitHub의 example/atlas 저장소로 Atlas 프로젝트를 만들고 이슈 번호 앞에 ATL을 붙입니다."></picture></a>
-</td>
-<td width="54%" valign="middle">
-  <strong>GitHub에서</strong><br>Atlas 프로젝트는 <code>example/atlas</code>를 쓰고 이슈 번호는 <code>ATL</code>로 시작합니다.<br><br>
-  <a href="docs/assets/readme/local-folder.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/local-folder-dark.png"><img width="100%" src="docs/assets/readme/local-folder.png" alt="Mac에 있는 Git 작업 폴더와 프로젝트를 연결합니다."></picture></a><br><br>
-  <strong>각자의 Mac에서</strong><br>새로 복제하거나 <strong>Link local folder</strong>에서 <code>~/Projects/atlas</code>처럼 이미 쓰고 있는 저장소 폴더를 선택합니다.
-</td>
-</tr>
-</table>
+아래 예시에서 **Studio**는 팀의 워크스페이스이고, **Atlas**는 GitHub의 `example/atlas` 저장소를 연결한 프로젝트입니다. 각자 Mac에 저장소를 복제하거나 **Link local folder → Choose existing folder**에서 `~/Projects/atlas`처럼 이미 쓰던 폴더를 선택합니다.
+
+<p align="center">
+  <a href="docs/assets/readme/new-project.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/new-project-dark.png"><img width="334" src="docs/assets/readme/new-project.png" alt="GitHub의 example/atlas 저장소로 Atlas 프로젝트를 만들고 이슈 번호 앞에 ATL을 붙입니다."></picture></a>
+  <a href="docs/assets/readme/local-folder.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/local-folder-dark.png"><img width="464" src="docs/assets/readme/local-folder.png" alt="Mac에 있는 Git 작업 폴더와 프로젝트를 연결합니다."></picture></a>
+</p>
+
 
 #### 댓글에서 PR까지
 
@@ -288,7 +283,7 @@ Work System은 [ChatGPT 플러그인 패키지 형식](https://developers.openai
 
 <p align="center">
   <a href="docs/assets/readme/setup.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/setup-dark.png"><img width="396" src="docs/assets/readme/setup.png" alt="워크스페이스 이름과 소유자 정보를 입력하는 설정 화면입니다."></picture></a>
-  <a href="docs/assets/readme/invitation.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/invitation-dark.png"><img width="396" src="docs/assets/readme/invitation.png" alt="초대받은 팀원이 이름과 비밀번호를 입력해 Atlas에 참여합니다."></picture></a>
+  <a href="docs/assets/readme/invitation.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/invitation-dark.png"><img width="396" src="docs/assets/readme/invitation.png" alt="초대받은 팀원이 이름과 비밀번호를 입력해 Studio에 참여합니다."></picture></a>
 </p>
 
 새 워크스페이스를 만들 때는 채널 요약과 PR 설명에 쓸 [공용 모델](https://work-system.dalpha.so/ko/docs/agents/models/)을 연결합니다. 구독 계정, API 키 또는 로컬 모델을 사용할 수 있습니다.
