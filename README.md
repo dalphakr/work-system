@@ -5,7 +5,7 @@
 
 <p align="center">
   <strong>혼자 쓰던 AI 세션이 팀의 스레드가 됩니다.</strong><br>
-  Work System은 내 Mac이나 팀 서버에서 직접 운영하는 협업 도구입니다.<br>
+  내 Mac이나 팀 서버에 설치하는 협업 도구입니다.<br>
   Codex나 Claude Code와 나눈 대화에서 Issue를 만들고 파일과 DB 변경을 한 PR로 검토하세요.
 </p>
 
@@ -20,9 +20,9 @@
 
 <p align="center">
   <a href="#데이터베이스-변경도-pr로">데이터 PR</a> ·
-  <a href="#markdown으로-만드는-대시보드">Markdown과 SQL</a> ·
+  <a href="#markdown으로-만드는-대시보드">문서 속 SQL</a> ·
   <a href="#chatgpt-플러그인-형식">플러그인</a> ·
-  <a href="#팀이-정의하는-파일-확장자">커스텀 확장자</a>
+  <a href="#팀이-정의하는-파일-확장자">확장자</a>
 </p>
 
 ## 봄 세일 예산이 바뀌기까지

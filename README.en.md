@@ -20,9 +20,9 @@
 
 <p align="center">
   <a href="#pull-requests-for-database-changes">Data PRs</a> ·
-  <a href="#dashboards-in-markdown">Markdown and SQL</a> ·
+  <a href="#dashboards-in-markdown">SQL</a> ·
   <a href="#the-chatgpt-plugin-format">Plugins</a> ·
-  <a href="#custom-file-extensions">Custom files</a>
+  <a href="#custom-file-extensions">File types</a>
 </p>
 
 ## The decision behind a change
