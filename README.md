@@ -32,7 +32,7 @@ In Work System, **the thread is also the agent session**. Run Codex or Claude Co
 <tr>
 <td width="50%" valign="top">
   <strong><a href="#agents-threads-and-git">Bring an agent into a discussion</a></strong><br>
-  Start a private session from a team message or a file comment, then share the parts your teammates need.<br><br>
+  Start a private session from a message or file comment. Share only the replies your team needs.<br><br>
   <a href="docs/assets/readme/private-thread.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/private-thread-dark.png"><img width="100%" src="docs/assets/readme/private-thread.png" alt="An agent checks release blockers in a private reply."></picture></a>
 </td>
 <td width="50%" valign="top">
@@ -44,12 +44,12 @@ In Work System, **the thread is also the agent session**. Run Codex or Claude Co
 <tr>
 <td width="50%" valign="top">
   <strong><a href="#sql-in-markdown">Build dashboards in Markdown</a></strong><br>
-  Write a query once and use it in a chart, a report, or a PR to preview the proposed data.<br><br>
+  Turn SQL into charts and preview the impact of a data change right in a PR.<br><br>
   <a href="docs/assets/readme/report.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/report-dark.png"><img width="100%" src="docs/assets/readme/report.png" alt="A monthly revenue chart rendered in a report."></picture></a>
 </td>
 <td width="50%" valign="top">
   <strong><a href="#plugins-and-custom-file-types">Build your own tools</a></strong><br>
-  Use the ChatGPT plugin format to add interactive widgets and give a Git folder its own file extension and editor.<br><br>
+  Use the ChatGPT plugin format to build widgets and editors for custom file types.<br><br>
   <a href="docs/assets/readme/widget.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/widget-dark.png"><img width="100%" src="docs/assets/readme/widget.png" alt="A CRM widget displays customer cards with their owners and status."></picture></a>
 </td>
 </tr>
