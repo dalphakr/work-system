@@ -5,14 +5,14 @@
 
 <p align="center">
   <strong>사람과 AI Agent가 함께 일하는 협업 도구입니다.</strong><br>
-  Mac이나 팀 서버에 직접 설치하고, 채팅부터 Git 리뷰와 PostgreSQL 편집까지 한 앱에서 처리하세요.
+  내 Mac이나 팀 서버에 직접 설치하세요.<br>
+  채팅, 이슈 관리, Git 리뷰와 DB 편집을 한곳에서 합니다.
 </p>
 
 <p align="center">
   <a href="#시작하기">시작하기</a> ·
   <a href="https://work-system.dalpha.so/ko/">데모</a> ·
   <a href="https://work-system.dalpha.so/ko/docs/">사용 가이드</a> ·
-  <a href="CONTRIBUTING.md">기여 방법</a> ·
   <a href="README.md">English</a>
 </p>
 
@@ -23,7 +23,7 @@
 
 ## Work System을 만든 이유
 
-팀 채팅에서 방향을 정하고, 한 사람이 AI와 여러 대안을 검토한 뒤 PR을 엽니다. 리뷰어는 무엇이 바뀌었는지 볼 수 있지만 왜 다른 대안을 포기했는지는 개인 AI 세션에 남아 있습니다.
+Git에서 변경 전후를 비교하면 무엇을 고쳤는지 알 수 있습니다. 하지만 그때 지켜야 했던 조건은 팀 채팅에, AI와 검토한 다른 대안은 개인 세션에 남을 때가 많습니다. 리뷰어에게는 이 두 가지가 모두 필요합니다.
 
 Work System에서는 **팀의 스레드가 곧 Agent의 작업 세션입니다.** 논의하던 자리에서 Codex나 Claude Code를 부르면 Agent는 앞선 대화를 참고해 내 Mac의 Git 작업 폴더에서 일합니다. 답글과 작업 기록 중 어디까지 공유할지는 직접 정합니다. 합의한 답글을 이슈로 만들고 같은 스레드에서 PR을 열면 리뷰어도 결정의 근거를 따라갈 수 있습니다.
 

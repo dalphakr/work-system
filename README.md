@@ -12,7 +12,6 @@
   <a href="#get-started">Get started</a> ·
   <a href="https://work-system.dalpha.so/">Demo</a> ·
   <a href="https://work-system.dalpha.so/docs/">Docs</a> ·
-  <a href="CONTRIBUTING.md">Contribute</a> ·
   <a href="README.ko.md">한국어</a>
 </p>
 
@@ -23,9 +22,9 @@
 
 ## Why Work System
 
-A team discusses a change in chat. One person spends an hour working through the trade-offs with an AI agent and opens a pull request. The reviewer sees the diff, but the reasoning is still in a private session.
+A Git diff shows what changed. The constraints that shaped it often live in team chat, and the alternatives someone tried with an AI agent stay in a private session. Reviewers need both.
 
-In Work System, **the conversation is also the agent session**. Run Codex or Claude Code right where the discussion started. The agent receives the relevant conversation and can work in your local Git checkout. You decide which replies and work logs to share. Turn a reply into an issue and open a pull request in that thread. Reviewers can follow the change all the way back to the decision.
+In Work System, **the thread is also the agent session**. Run Codex or Claude Code right where the discussion started. The agent receives the relevant conversation and can work in your local Git checkout. You decide which replies and work logs to share. Turn a reply into an issue and open a pull request in that thread. Reviewers can follow the change all the way back to the decision.
 
 ## Features
 
