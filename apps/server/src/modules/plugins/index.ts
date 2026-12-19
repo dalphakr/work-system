@@ -55,6 +55,7 @@ import {
   reportDeviceCatalog,
   setMemberSecrets,
 } from "./device-runtime.ts";
+import { browseDirectory, directorySource } from "./directory.ts";
 import type { FileIndex } from "./file-index.ts";
 import { fileTypeIcon, installationIcon } from "./file-type-icon.ts";
 import { listCustomFiles, registered } from "./files.ts";
@@ -132,12 +133,14 @@ export function register(
     input: Exclude<z.output<typeof c.inspect.input>, { source: "remote" }>,
   ) {
     const source =
-      "uploadId" in input
-        ? await uploadedSource(ctx, input.uploadId, input.packageHash)
-        : await sources.read(ctx, {
-            projectId: input.projectId,
-            path: input.path,
-          });
+      "source" in input && input.source === "directory"
+        ? await directorySource(input)
+        : "uploadId" in input
+          ? await uploadedSource(ctx, input.uploadId, input.packageHash)
+          : await sources.read(ctx, {
+              projectId: input.projectId,
+              path: input.path,
+            });
     if (
       "commitSha" in input &&
       input.commitSha &&
@@ -272,6 +275,7 @@ export function register(
           : releases.filter((r) => r.id === p.activeReleaseId),
     };
   });
+  registry.register(c.browse, () => browseDirectory());
   registry.register(c.listCandidates, async ({ projectId }, ctx) => ({
     paths: await sources.candidates(ctx, projectId),
   }));

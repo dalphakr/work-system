@@ -104,6 +104,8 @@ export type AddPluginReview = {
   version: string;
   /** Home, Thread, and File or Preview with extensions, such as `File (.company)`. */
   entryPoints: string[];
+  editable?: readonly string[];
+  conditional?: readonly string[];
   fileTypes: { extension: string; name: string }[];
   /** Domains of connectDomains, resourceDomains, and frameDomains. */
   domains: string[];
@@ -195,7 +197,7 @@ export function AddPluginDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-slot="add-plugin-dialog"
-        className="overflow-hidden sm:max-w-120"
+        className="max-h-11/12 overflow-hidden sm:max-w-120"
         style={{ maxHeight: "calc(100dvh - 16 * var(--spacing))" }}
       >
         {content.step === "source" ? (
@@ -469,11 +471,45 @@ function AddPluginReviewStep({
           <ReviewRow label="Entry points">
             {review.entryPoints.join(", ")}
           </ReviewRow>
+          {review.editable && (
+            <ReviewRow label="Editing">
+              {review.editable.map((ext) => "." + ext).join(", ")}
+            </ReviewRow>
+          )}
+          {!!review.conditional?.length && (
+            <ReviewRow label="Conditional">
+              {review.conditional.map((ext) => "." + ext).join(", ")} with an
+              editable document inside
+            </ReviewRow>
+          )}
           {review.fileTypes.length > 0 && (
             <ReviewRow label="File types">
-              {review.fileTypes
-                .map((type) => `.${type.extension} · ${type.name}`)
-                .join(", ")}
+              {review.fileTypes.length > 5 ? (
+                <details>
+                  <summary className="cursor-pointer text-sm">
+                    {review.fileTypes.length} formats
+                    {review.editable &&
+                    review.editable.length + (review.conditional?.length ?? 0) <
+                      review.fileTypes.length
+                      ? " including read-only imports"
+                      : ""}
+                  </summary>
+                  <ul className="mt-2 flex flex-col gap-1">
+                    {review.fileTypes.map((type) => (
+                      <li key={type.extension}>
+                        <span className="font-medium">.{type.extension}</span>{" "}
+                        <span className="text-muted-foreground">
+                          {type.name}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : (
+                review.fileTypes
+                  .map((type) => `.${type.extension} · ${type.name}`)
+                  .join(", ")
+              )}
             </ReviewRow>
           )}
           {review.domains.length > 0 && (

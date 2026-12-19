@@ -22,6 +22,7 @@ async function uploadPackage(
 }
 
 export type InstallSource =
+  | { source: "directory"; name: string; packageHash: string }
   | { source: "package"; uploadId: string; packageHash: string }
   | { projectId: string; path: string; commitSha: string };
 type Metadata = z.output<typeof c.inspect.output>;

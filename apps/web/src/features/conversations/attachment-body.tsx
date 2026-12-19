@@ -31,7 +31,11 @@ import { withAttachmentPost } from "../../location-url";
 import { openAttachmentFile } from "../local/attachment-file";
 import { hasLocalRuntime, LocalCommandError } from "../local/client";
 import { fileLimit } from "../local/file-data";
+import { useInstalledCatalog } from "../plugins/catalog-data";
 import { DefaultPluginPreview } from "../plugins/default-preview";
+import { resolveDefaultFileViews } from "../plugins/default-views";
+import { fileSurfaces } from "../plugins/entries";
+import { pluginLocation } from "../plugins/location";
 import { attachmentMeta } from "./attachment-meta";
 import { AttachmentRow, saveAttachment } from "./attachment-row";
 import { type AttachmentSource, readOriginal } from "./attachment-transfer";
@@ -142,6 +146,18 @@ function DeletedAttachment(p: AttachmentProps & { fromPostId: string }) {
 
 function ReadyAttachment(p: AttachmentProps & { localOnly?: boolean }) {
   const meta = useAttachmentMeta(p, !!p.localOnly);
+  const candidates = useInstalledCatalog(
+    p.session,
+    !!(
+      !p.editing &&
+      !p.pendingPost &&
+      meta.isSuccess &&
+      meta.data.source === "remote" &&
+      meta.data.file.ready &&
+      fileFormatOf(meta.data.file.name) === "other" &&
+      (!p.fromPostId || meta.isFetchedAfterMount)
+    ),
+  );
   // Do not paint a previous grant (or begin a preview) on a fresh mount.
   if (!p.editing && p.fromPostId && !meta.isFetchedAfterMount && meta.isSuccess)
     return <ComposerAttachmentLoading />;
@@ -166,6 +182,15 @@ function ReadyAttachment(p: AttachmentProps & { localOnly?: boolean }) {
   if (
     !(
       postedImage ||
+      // An external File plugin owns its own preview limit. The 2 MB
+      // fallback only applies when decoding unclaimed files as text.
+      (format === "other" &&
+        candidates.isSuccess &&
+        candidates.data.some(
+          (plugin) =>
+            plugin.status === "enabled" &&
+            fileSurfaces(plugin, file.name, "file").preview,
+        )) ||
       documentPreview ||
       format === "audio" ||
       format === "video"
@@ -250,6 +275,28 @@ function AttachmentFallback({
       ) {
         await openFile();
         return;
+      }
+      if (!downloadOnly && source === "remote" && fileExtensionOf(file.name)) {
+        const views = await resolveDefaultFileViews(
+          { attachmentId: p.id, name: file.name },
+          controller.signal,
+        );
+        controller.signal.throwIfAborted();
+        if (views) {
+          p.navigate(
+            withAttachmentPost(
+              pluginLocation(views.file, file.name),
+              p.id,
+              p.fromPostId,
+            ),
+            {
+              element: "file",
+              gesture: longPress ? "longPress" : undefined,
+              threadAttachment: !!p.fromPostId,
+            },
+          );
+          return;
+        }
       }
       const original = await readOriginal(
         p.command,

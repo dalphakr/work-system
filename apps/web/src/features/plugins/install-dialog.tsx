@@ -1,5 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { pluginCommands as c } from "@work-system/protocol/plugins";
+import {
+  pluginCommands as c,
+  type DirectoryPlugin,
+} from "@work-system/protocol/plugins";
 import { projectCommands } from "@work-system/protocol/projects";
 import {
   AddPluginDialog,
@@ -7,10 +10,15 @@ import {
   initialAddPluginValues,
   type PluginRunOn,
 } from "@work-system/ui/patterns/plugin/plugin-dialogs";
+import { PluginDirectoryDialog } from "@work-system/ui/patterns/plugin/plugin-directory";
 import { useEffect, useRef, useState } from "react";
 import { CommandError } from "../../api";
 import type { SidebarProps } from "../../feature";
-import { catalogKey, useServerPluginsCapability } from "./catalog-data";
+import {
+  catalogKey,
+  useInstalledCatalog,
+  useServerPluginsCapability,
+} from "./catalog-data";
 import type { PluginItem } from "./gateway";
 import { declaredHome } from "./home-status";
 import {
@@ -29,7 +37,10 @@ import { useRemoteLogin } from "./remote-login";
 type InspectedPlugin =
   | InspectedPackage
   | Awaited<ReturnType<typeof inspectRemote>>;
-function reviewOf({ metadata }: InspectedPlugin): AddPluginReview {
+function reviewOf(
+  { metadata }: InspectedPlugin,
+  directoryEntry?: DirectoryPlugin,
+): AddPluginReview {
   const names = {
     global: "Home",
     thread: "Thread",
@@ -37,7 +48,7 @@ function reviewOf({ metadata }: InspectedPlugin): AddPluginReview {
     preview: "Preview",
   };
   const entryPoints = metadata.entrypoints.map(({ type, extensions }) =>
-    extensions.length
+    extensions.length && !directoryEntry
       ? names[type] +
         " (" +
         extensions.map((extension) => `.${extension}`).join(", ") +
@@ -57,10 +68,22 @@ function reviewOf({ metadata }: InspectedPlugin): AddPluginReview {
       ? remoteConnection(metadata.connection)
       : undefined;
   return {
-    plugin: { name: metadata.name, displayName: metadata.displayName },
+    plugin: {
+      name: metadata.name,
+      displayName: metadata.displayName,
+      icon: directoryEntry?.icon ? (
+        <img
+          alt=""
+          className="size-full object-contain"
+          src={directoryEntry.icon}
+        />
+      ) : undefined,
+    },
     version: metadata.version,
     entryPoints,
     fileTypes: metadata.fileTypes,
+    editable: directoryEntry?.editable,
+    conditional: directoryEntry?.conditional,
     domains: [...new Set(Object.values(metadata.csp).flat())],
     skillCount: metadata.skillCount,
     noHomeExtension:
@@ -82,10 +105,22 @@ export function InstallPlugin(
   p: SidebarProps & {
     close: () => void;
     onAdded: (plugin: PluginItem) => void;
+    directory?: boolean;
+    onViewPlugin?: (plugin: PluginItem) => void;
   },
 ) {
   const client = useQueryClient();
   const key = catalogKey(p.session);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("");
+  const installed = useInstalledCatalog(p.session, !!p.directory);
+  const listing = useQuery({
+    queryKey: [...key, "directory"],
+    queryFn: ({ signal }) => p.command(c.browse, {}, signal),
+    enabled: !!p.directory,
+    staleTime: 60000,
+    retry: false,
+  });
   const [values, setValues] = useState(initialAddPluginValues);
   const [selection, setSelection] = useState<PackageUpload>();
   const [secrets, setSecrets] = useState<Record<string, string>>({});
@@ -100,7 +135,7 @@ export function InstallPlugin(
   useEffect(() => () => inspecting.current?.abort(), []);
   const projects = useQuery({
     queryKey: ["plugin-projects", p.session.workspace.id, p.session.member.id],
-    enabled: values.source === "project",
+    enabled: !p.directory && values.source === "project",
     queryFn: ({ signal }) => p.command(projectCommands.browse, {}, signal),
   });
   const { projectId, folderPath } = values;
@@ -111,7 +146,31 @@ export function InstallPlugin(
       p.command(c.listCandidates, { projectId: projectId ?? "" }, signal),
   });
   const inspect = useMutation({
-    mutationFn: async (signal: AbortSignal): Promise<InspectedPlugin> => {
+    mutationFn: async ({
+      signal,
+      entry,
+    }: {
+      signal: AbortSignal;
+      entry?: DirectoryPlugin;
+    }): Promise<InspectedPlugin> => {
+      if (entry) {
+        const source = {
+          source: "directory",
+          name: entry.name,
+          packageHash: entry.sha256,
+        } as const;
+        const metadata = await p.command(c.inspect, source, signal);
+        signal.throwIfAborted();
+        if (
+          metadata.source !== "package" ||
+          metadata.name !== entry.name ||
+          metadata.packageHash !== entry.sha256 ||
+          metadata.version !== entry.version ||
+          metadata.runOn !== null
+        )
+          throw Error("The package does not match the plugin you selected.");
+        return { source, metadata };
+      }
       if (values.source === "package") {
         if (!selection) throw new Error("Choose a .zip file.");
         return inspectPackage(p, selection, signal);
@@ -141,7 +200,7 @@ export function InstallPlugin(
         },
       };
     },
-    onError: (error, signal) => {
+    onError: (error, { signal }) => {
       if (
         !signal.aborted &&
         values.source === "remote" &&
@@ -266,6 +325,47 @@ export function InstallPlugin(
       p.close();
     }
   }
+  if (p.directory && !inspected) {
+    const rows = installed.data ?? [];
+    return (
+      <PluginDirectoryDialog
+        items={listing.data?.plugins ?? []}
+        installed={rows}
+        pending={inspect.isPending ? inspect.variables.entry?.name : undefined}
+        problem={
+          inspect.isError
+            ? {
+                name: inspect.variables.entry?.name,
+                message: inspect.error.message,
+              }
+            : undefined
+        }
+        loading={listing.isPending || installed.isPending}
+        error={listing.error?.message ?? installed.error?.message}
+        search={search}
+        category={category}
+        onCategory={setCategory}
+        onSearch={setSearch}
+        onView={(name) => {
+          const plugin = rows.find((row) => row.name === name);
+          if (plugin) p.onViewPlugin?.(plugin);
+        }}
+        onRetry={() => {
+          inspect.reset();
+          void listing.refetch();
+          void installed.refetch();
+        }}
+        onSelect={(name) => {
+          const entry = listing.data?.plugins.find((row) => row.name === name);
+          if (!entry || inspect.isPending) return;
+          const controller = new AbortController();
+          inspecting.current = controller;
+          inspect.mutate({ signal: controller.signal, entry });
+        }}
+        onClose={close}
+      />
+    );
+  }
   const sourceError =
     inspect.error ??
     add.error ??
@@ -294,7 +394,7 @@ export function InstallPlugin(
           inspected
             ? {
                 step: "review",
-                review: reviewOf(inspected),
+                review: reviewOf(inspected, inspect.variables?.entry),
                 runOn,
                 secrets,
                 starting: add.isPending,
@@ -326,7 +426,7 @@ export function InstallPlugin(
           inspecting.current?.abort();
           const controller = new AbortController();
           inspecting.current = controller;
-          inspect.mutate(controller.signal);
+          inspect.mutate({ signal: controller.signal });
         }}
         onConnect={() => void login.connect()}
         onBack={resetReview}

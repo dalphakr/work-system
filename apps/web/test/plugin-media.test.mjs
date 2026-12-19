@@ -178,6 +178,15 @@ test("workspace media sources only extend the image and media policies", () => {
   );
 });
 
+test("a guest can compile its packaged WebAssembly but not evaluate strings", () => {
+  assert.ok(!resourceCsp({}).includes("'wasm-unsafe-eval'"));
+  const script = resourceCsp({ fileEngine: true })
+    .split("; ")
+    .find((line) => line.startsWith("script-src "));
+  assert.ok(script?.split(" ").includes("'wasm-unsafe-eval'"));
+  assert.ok(!script?.split(" ").includes("'unsafe-eval'"));
+});
+
 test("closing a Dev Global returns the bound grant once to its issuing runtime", async (t) => {
   const server = t.mock.method(globalThis, "fetch", () => assert.fail());
   const calls = [];

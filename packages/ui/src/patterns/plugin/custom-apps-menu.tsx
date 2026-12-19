@@ -43,6 +43,7 @@ import {
   CircleOffIcon,
   FolderOpenIcon,
   InfoIcon,
+  LayoutGridIcon,
   PinIcon,
   PinOffIcon,
   PlusIcon,
@@ -91,6 +92,7 @@ export type CustomAppsMenuProps = {
   /** Load from folder… needs the local runtime (PA-12). */
   client: FilesClient;
   onAddPlugin?: () => void;
+  onBrowsePlugins?: () => void;
   onLoadFromFolder?: () => void;
   onRetry?: () => void;
   /** Use the installation ID and its assigned address, including after a name collision (PA-16). */
@@ -129,6 +131,7 @@ export function CustomAppsMenu({
   activePluginName,
   client,
   onAddPlugin,
+  onBrowsePlugins,
   onLoadFromFolder,
   onRetry,
   onSelect,
@@ -231,6 +234,12 @@ export function CustomAppsMenu({
             label: "Add plugin",
             items: (
               <>
+                {onBrowsePlugins && (
+                  <DropdownMenuItem onClick={onBrowsePlugins}>
+                    <LayoutGridIcon aria-hidden />
+                    Browse plugins…
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onClick={onAddPlugin}>
                   <PlusIcon aria-hidden />
                   Add plugin…
@@ -252,6 +261,14 @@ export function CustomAppsMenu({
             ),
           }}
         />
+        {onBrowsePlugins && (
+          <div className="flex px-2 pb-1">
+            <Button variant="ghost" size="sm" onClick={onBrowsePlugins}>
+              <LayoutGridIcon data-icon="inline-start" />
+              Browse plugins
+            </Button>
+          </div>
+        )}
         {state === "loading" && (
           <SidebarItemsSkeleton count={hasBuiltIns ? 4 : 1} />
         )}

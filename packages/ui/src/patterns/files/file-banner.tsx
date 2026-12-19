@@ -63,6 +63,8 @@ const priority: Record<FileBanner["kind"], number> = {
 };
 
 export type FileBannerAreaProps = {
+  /** Edge-to-edge editors have no prose column to align with. */
+  fullWidth?: boolean;
   /** Every banner that applies. The area shows the first by priority. */
   banners: readonly FileBanner[];
   /** narrow: 16px sides for floating and Drawer tabs. */
@@ -72,6 +74,7 @@ export type FileBannerAreaProps = {
 
 /** The banner place between the file tab header and the body. Empty takes no space. */
 export function FileBannerArea({
+  fullWidth = false,
   banners,
   narrow = false,
   onAction,
@@ -80,6 +83,40 @@ export function FileBannerArea({
     (left, right) => priority[left.kind] - priority[right.kind],
   )[0];
   if (banner === undefined) return null;
+  if (fullWidth && banner.kind === "editing-without-issue") {
+    return (
+      <div
+        data-slot="file-banner"
+        role="status"
+        className="flex shrink-0 items-center gap-3 border-b bg-muted/50 px-4 py-2 text-sm"
+      >
+        <GitBranchIcon
+          className="size-4 shrink-0 text-muted-foreground"
+          aria-hidden
+        />
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+          <span className="min-w-0 flex-1 basis-52 wrap-anywhere">
+            {editingMessage(banner)}
+          </span>
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={() => onAction?.("choose-issue")}
+          >
+            Choose issue
+          </Button>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Dismiss"
+          onClick={() => onAction?.("dismiss")}
+        >
+          <XIcon />
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -97,6 +134,14 @@ export function FileBannerArea({
       </div>
     </div>
   );
+}
+
+function editingMessage(
+  banner: Extract<FileBanner, { kind: "editing-without-issue" }>,
+) {
+  return banner.defaultBranch
+    ? `You're editing on ${banner.branch}. Set a current issue to work on a branch.`
+    : `You're editing on ${banner.branch}. Choose an issue to move your changes to its branch.`;
 }
 
 function FileBannerAlert({
@@ -165,11 +210,7 @@ function FileBannerAlert({
     return (
       <Alert>
         <GitBranchIcon />
-        <AlertTitle>
-          {banner.defaultBranch
-            ? `You're editing on ${banner.branch}. Set a current issue to work on a branch.`
-            : `You're editing on ${banner.branch}. Choose an issue to move your changes to its branch.`}
-        </AlertTitle>
+        <AlertTitle>{editingMessage(banner)}</AlertTitle>
         <AlertDescription className="flex flex-wrap gap-2 pt-1">
           {action("choose-issue", "Choose issue")}
         </AlertDescription>

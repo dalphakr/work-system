@@ -107,6 +107,65 @@ export const pluginSource = z.object({
   path: z.union([z.literal(""), relativeFilePath]),
   commitSha: pluginCommitSha.optional(),
 });
+const directoryHash = z.string().regex(/^[0-9a-f]{64}$/);
+const directoryVersion = z
+  .string()
+  .regex(/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/)
+  .max(32);
+export const directoryPlugin = z.strictObject({
+  name: pluginName,
+  displayName: z.string().trim().min(1).max(80),
+  description: z.string().trim().min(1).max(300),
+  category: z.enum([
+    "Documents",
+    "Design",
+    "Photography",
+    "Video",
+    "Engineering",
+  ]),
+  version: directoryVersion,
+  icon: z
+    .string()
+    .max(32768)
+    .regex(/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/)
+    .optional(),
+  extensions: z.array(pluginFileType.shape.extension).min(1).max(160),
+  editable: z.array(pluginFileType.shape.extension).max(160).optional(),
+  conditional: z.array(pluginFileType.shape.extension).max(160).optional(),
+  size: z
+    .number()
+    .int()
+    .positive()
+    .max(100 * 1024 * 1024),
+  sha256: directoryHash,
+});
+export type DirectoryPlugin = z.output<typeof directoryPlugin>;
+export const pluginDirectory = z
+  .strictObject({
+    schemaVersion: z.literal(1),
+    release: directoryVersion,
+    plugins: z
+      .array(
+        directoryPlugin.refine((row) => {
+          const writers = [...(row.editable ?? []), ...(row.conditional ?? [])];
+          return (
+            new Set(writers).size === writers.length &&
+            writers.every((ext) => row.extensions.includes(ext)) &&
+            new Set(row.extensions).size === row.extensions.length
+          );
+        }),
+      )
+      .max(200),
+  })
+  .refine(
+    ({ plugins }) =>
+      new Set(plugins.map((row) => row.name)).size === plugins.length,
+  );
+const directorySource = z.strictObject({
+  source: z.literal("directory"),
+  name: pluginName,
+  packageHash: directoryHash,
+});
 const packageUpload = z.strictObject({
   source: z.literal("package"),
   uploadId: z.uuid(),
@@ -1257,6 +1316,12 @@ export const pluginCommands = {
     }),
     output: remoteConnection,
   }),
+  browse: defineCommand({
+    name: "plugin.browse",
+    description: "Browse installable plugins from dalphakr/work-system-plugin",
+    input: z.strictObject({}),
+    output: pluginDirectory,
+  }),
   listCandidates: defineCommand({
     name: "plugin.listCandidates",
     description: "Find plugins on the project default branch",
@@ -1266,7 +1331,12 @@ export const pluginCommands = {
   inspect: defineCommand({
     name: "plugin.inspect",
     description: "Inspect a project folder or uploaded ZIP before adding it",
-    input: z.union([pluginSource.strict(), packageUpload, remoteSource]),
+    input: z.union([
+      pluginSource.strict(),
+      packageUpload,
+      directorySource,
+      remoteSource,
+    ]),
     output: pluginMetadata.extend({
       connection: remoteConnection.optional(),
       source: z.enum(["project", "package", "remote", "included"]),
@@ -1282,6 +1352,7 @@ export const pluginCommands = {
     input: z.union([
       pluginSource.extend(installOptions).strict(),
       packageUpload.extend(installOptions),
+      directorySource.extend(installOptions),
       remoteSource,
     ]),
     output: pluginItem,
