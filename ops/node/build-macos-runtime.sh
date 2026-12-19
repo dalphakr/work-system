@@ -6,9 +6,9 @@ if [[ $(uname -sm) != 'Darwin arm64' || $# != 1 ]]; then
   exit 2
 fi
 
-version=22.18.0
+version=22.24.0
 archive="node-v$version.tar.xz"
-checksum=120e0f74419097a9fafae1fd80b9de7791a587e6f1c48c22b193239ccd0f7084
+checksum=96126a642227a60dc2c2b30d8ded771141da9e126903618e6ce2a6ac6d452102
 patch_dir=$(cd "$(dirname "$0")" && pwd -P)
 mkdir -p "$1"
 build_root=$(cd "$1" && pwd -P)
@@ -33,12 +33,14 @@ if [[ $(cat "$source_dir/.work-system-patch" 2>/dev/null) != "$patch_hash" ]]; t
   exit 1
 fi
 
+export MACOSX_DEPLOYMENT_TARGET=15.0
 export TMPDIR="$build_root/tmp"
 export XDG_CACHE_HOME="$build_root/cache"
 export CLANG_MODULE_CACHE_PATH="$XDG_CACHE_HOME/clang"
 mkdir -p "$TMPDIR" "$CLANG_MODULE_CACHE_PATH"
 cd "$source_dir"
 "${PYTHON:-python3}" configure.py --prefix="$build_root/install" --with-intl=full-icu
+unset V
 make -j"${JOBS:-3}" node
 "$patch_dir/check-macos-runtime.sh" "$PWD/out/Release/node"
 mkdir -p "$build_root/install/bin"

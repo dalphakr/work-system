@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { distribution } from "../../../ops/compliance/distribution.mjs";
 import { releaseVersion } from "../../../ops/release-version.mjs";
 import { githubUpdateFeed } from "../native/updates/manifest.mjs";
 import { bundleHost, bundleLocal } from "./bundle-host.mjs";
@@ -48,6 +49,13 @@ await mkdir(bundle, { recursive: true });
 await copyFile(sidecar, binary);
 await chmod(binary, 0o755);
 await copyFile(license, path.join(bundle, "NODE-LICENSE"));
+const legal = path.join(bundle, "licenses");
+await distribution(
+  legal,
+  process.env.WORK_SYSTEM_RELEASE_VERSION ?? "0.1.0",
+  process.env.WORK_SYSTEM_RELEASE_BUILD ?? "development",
+);
+process.env.WORK_SYSTEM_MODULE_REPORT = path.join(legal, "bundles");
 await bundleHost(bundle);
 await cp(path.join(here, "native/updates"), path.join(bundle, "updates"), {
   recursive: true,

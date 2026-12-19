@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import { releaseIdentity } from "@work-system/protocol/account";
 import { defineConfig, loadEnv } from "vite";
+import { bundleReport } from "../../ops/compliance/modules.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 function git(...args: string[]) {
@@ -31,7 +32,7 @@ export default defineConfig(({ mode }) => {
         },
   );
   return {
-    plugins: [tailwindcss()],
+    plugins: [tailwindcss(), bundleReport("web")],
     define: {
       "import.meta.env.VITE_WORK_SYSTEM_RELEASE_VERSION": JSON.stringify(
         release.version,

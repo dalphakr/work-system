@@ -14,6 +14,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { developerIdSigner } from "../native/updates/macos-signature.mjs";
 
+import { verifyIntegratedPostgres } from "./postgres-native.mjs";
+
 export const integratedId = "app.work-system.integrated";
 const native = fileURLToPath(new URL("../src-tauri/", import.meta.url));
 const vault = join(native, "credentials");
@@ -161,6 +163,7 @@ async function signPostgres(identity, team, folder) {
 export async function signIntegrated(identity, team, app, signer) {
   const contents = join(app, "Contents"),
     deps = join(contents, "Resources/runtime/server/node_modules");
+  await verifyIntegratedPostgres(app);
   await signPostgres(
     identity,
     team,
@@ -180,4 +183,5 @@ export async function signIntegrated(identity, team, app, signer) {
   verify(join(contents, "XPCServices/WorkSystemCredentials.xpc"), id, signer);
   sign(identity, team, app, join(native, "Node.entitlements"));
   verify(app, integratedId, signer);
+  await verifyIntegratedPostgres(app);
 }

@@ -1,0 +1,27 @@
+{
+  "package": "@embedded-postgres/darwin-arm64",
+  "packageVersion": "18.7.0-beta.19",
+  "postgresql": "18.7",
+  "target": "arm64-apple-macos15.0",
+  "preferredSdk": "macosx15.4",
+  "systemIconv": "/usr/lib/libiconv.2.dylib",
+  "removed": ["lib/libiconv.2.dylib", "lib/libuuid.1.1.dylib"],
+  "libxml2": {
+    "version": "2.15.4",
+    "url": "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz",
+    "checksum": "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.sha256sum",
+    "sha256": "98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821",
+    "license": "MIT AND ISC-Veillard",
+    "files": ["libxml2.16.dylib", "libxml2.dylib"]
+  },
+  "openssl": {
+    "previousVersion": "3.5.9",
+    "version": "3.5.10",
+    "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+    "checksum": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz.sha256",
+    "sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
+    "advisory": "https://openssl-library.org/news/secadv/20261201.txt",
+    "license": "Apache-2.0",
+    "files": ["libcrypto.3.dylib", "libcrypto.dylib", "libssl.3.dylib", "libssl.dylib"]
+  }
+}

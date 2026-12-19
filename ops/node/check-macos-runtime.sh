@@ -10,6 +10,8 @@ ulimit -c 0
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
+const [major,minor] = process.versions.node.split('.').map(Number);
+assert(major === 22 && minor >= 24, 'Desktop runtime must be a patched Node.js 22.24 or later 22.x release');
 const profile = '(version 1)(allow default)(deny sysctl-read (sysctl-name "kern.hostname") (sysctl-name "kern.version"))';
 const probe = `
   import assert from 'node:assert/strict';

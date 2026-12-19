@@ -263,7 +263,7 @@ pub fn setup(app: &AppHandle) -> Result<(), &'static str> {
 }
 
 pub fn about(app: &AppHandle, menu: &tauri::menu::Menu<tauri::Wry>) -> tauri::Result<()> {
-    use tauri::menu::{AboutMetadata, PredefinedMenuItem};
+    use tauri::menu::{AboutMetadata, MenuItem, PredefinedMenuItem};
     if let Some(section) = menu.items()?.first().and_then(|i| i.as_submenu()).cloned() {
         let version = app.package_info().version.to_string();
         let build = option_env!("WORK_SYSTEM_RELEASE_BUILD").unwrap_or("development");
@@ -274,11 +274,18 @@ pub fn about(app: &AppHandle, menu: &tauri::menu::Menu<tauri::Wry>) -> tauri::Re
                 name: Some("Work System".into()),
                 version: Some(build.into()),
                 short_version: Some(version),
+                copyright: Some(
+                    "© 2026 주식회사 달파 (DALPHA Inc.) and Jinsu Choi · Elastic License 2.0"
+                        .into(),
+                ),
                 ..Default::default()
             }),
         )?;
         section.remove_at(0)?;
         section.insert(&about, 0)?;
+        let licenses =
+            MenuItem::with_id(app, "licenses", "Licenses and Notices…", true, None::<&str>)?;
+        section.insert(&licenses, 1)?;
     }
     Ok(())
 }

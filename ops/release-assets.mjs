@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-
 import {
   compareVersions,
   installer,
@@ -14,6 +13,7 @@ import {
   signedRelease,
   validRelease,
 } from "../apps/desktop/native/updates/manifest.mjs";
+import { publicNotices, sourceArchive } from "./compliance/distribution.mjs";
 
 export { releaseRepository as repository } from "../apps/desktop/native/updates/manifest.mjs";
 
@@ -68,6 +68,11 @@ export async function dockerContext(source, staging, output, version, commit) {
       commit,
       "--",
       "Dockerfile",
+      "LICENSE",
+      "NOTICE",
+      "TRADEMARK.md",
+      "THIRD_PARTY_NOTICES.md",
+      "licenses",
       ".dockerignore",
       "apps",
       "packages",
@@ -97,6 +102,19 @@ export async function dockerContext(source, staging, output, version, commit) {
     dockerfile = dockerfile.replace(lines[0], field + '="' + value + '"');
   }
   await writeFile(file, dockerfile);
+  const report = join(staging, "notices");
+  execFileSync(process.execPath, [
+    join(tree, "ops/compliance/distribution.mjs"),
+    report,
+    version,
+    commit,
+  ]);
+  for (const name of publicNotices) {
+    const bytes = await readFile(join(report, name));
+    await writeFile(join(output, name), bytes, { flag: "wx" });
+    if (name !== "LICENSE" && name !== "NOTICE")
+      await writeFile(join(tree, name), bytes, { flag: "wx" });
+  }
   execFileSync("tar", ["-czf", join(output, dockerArchive), "-C", tree, "."], {
     env: { ...process.env, COPYFILE_DISABLE: "1" },
   });
@@ -106,7 +124,8 @@ export async function manifest(directory, update) {
   const files = [
     ...installers.map((item) => item.file),
     dockerArchive,
-    ...(update ? [integratedUpdateFile] : []),
+    ...publicNotices,
+    ...(update ? [integratedUpdateFile, sourceArchive] : []),
     checksums,
   ];
   const assets = [];
@@ -173,6 +192,19 @@ export function checkTarget({ latest, main, existing }, { tag, commit }) {
 export async function publish(github, candidate, assets) {
   if (!assets.some((asset) => asset.name === integratedUpdateFile))
     throw Error("Missing signed integrated update");
+  const required = [
+    ...installers.map((a) => a.file),
+    dockerArchive,
+    ...publicNotices,
+    integratedUpdateFile,
+    sourceArchive,
+    checksums,
+  ];
+  if (
+    required.length !== assets.length ||
+    required.some((name) => !assets.some((a) => a.name === name))
+  )
+    throw Error("Incomplete public distribution");
   const publisher = await github.publisher();
   checkTarget(await github.target(), candidate);
   const id = await github.create();

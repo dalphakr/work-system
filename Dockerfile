@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:22-bookworm-slim AS base
+FROM node:22.24.0-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS base
 ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH
 RUN npm install -g pnpm@12.23.0 && npm cache clean --force
@@ -37,6 +37,11 @@ RUN if [ -n "$WORK_SYSTEM_RELEASE_VERSION" ] || [ -n "$WORK_SYSTEM_RELEASE_COMMI
 
 COPY tsconfig.base.json ./
 COPY ops/build-server-release.mjs ops/build-server-release.mjs
+COPY ops/compliance/ ops/compliance/
+COPY LICENSE NOTICE TRADEMARK.md THIRD_PARTY_NOTICES.md ./
+COPY licenses/ licenses/
+RUN node ops/compliance/distribution.mjs /app/release-notices "$WORK_SYSTEM_RELEASE_VERSION" "$WORK_SYSTEM_RELEASE_COMMIT"
+ENV WORK_SYSTEM_MODULE_REPORT=/app/release-notices/bundles
 COPY apps/server apps/server
 COPY packages packages
 COPY plugins plugins
@@ -78,7 +83,7 @@ COPY plugins/pdf/package.json plugins/pdf/package.json
 RUN pnpm --filter @work-system/server... install --frozen-lockfile --prod
 
 # Final minimal runtime image.
-FROM node:22-bookworm-slim AS runtime
+FROM node:22.24.0-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS runtime
 ARG CODEX_VERSION=0.172.0
 
 RUN apt-get update && \
@@ -90,6 +95,9 @@ RUN apt-get update && \
 
 WORKDIR /app
 
+COPY --from=consent-builder /app/release-notices/ /app/licenses/
+RUN test -s /app/licenses/LICENSE && test -s /app/licenses/NOTICE && \
+    test -s /app/licenses/THIRD-PARTY-NOTICES.txt && test -s /app/licenses/sbom.cdx.json
 COPY --from=prod-deps /app/package.json /app/pnpm-workspace.yaml ./
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=prod-deps /app/apps/server/node_modules ./apps/server/node_modules

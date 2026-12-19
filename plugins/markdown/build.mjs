@@ -2,13 +2,14 @@ import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import tailwind from "@tailwindcss/vite";
 import { build } from "vite";
+import { bundleReport } from "../../ops/compliance/modules.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 async function bundle(entry) {
   const result = await build({
     root,
     configFile: false,
-    plugins: [tailwind()],
+    plugins: [tailwind(), bundleReport("markdown-" + entry)],
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
     esbuild: { jsx: "automatic" },
     build: {

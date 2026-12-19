@@ -3,6 +3,9 @@ import { cp, mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, transform } from "esbuild";
+import { recordModules } from "../../../ops/compliance/modules.mjs";
+
+import { copyEmbeddedPostgres } from "./postgres-native.mjs";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const server = join(repo, "apps/server");
@@ -58,7 +61,8 @@ export async function bundleServer(output, expectedCommit) {
   const target = join(output, "apps/server/src/start.mjs");
   // Build only into a fresh destination. A partial bundle is never reusable.
   await mkdir(output);
-  await build({
+  const result = await build({
+    metafile: Boolean(process.env.WORK_SYSTEM_MODULE_REPORT),
     entryPoints: [entry],
     outfile: target,
     bundle: true,
@@ -80,6 +84,8 @@ export async function bundleServer(output, expectedCommit) {
     ],
     plugins: [resourceUrls],
   });
+  if (result.metafile)
+    recordModules("server", Object.keys(result.metafile.inputs));
   for (const folder of [
     "packages/db/sql",
     "packages/db/migrations",
@@ -115,7 +121,8 @@ export async function bundleServer(output, expectedCommit) {
     return dirname(source);
   }
   const pg = await realpath(join(db, "node_modules/embedded-postgres"));
-  await copyPackage(dirname(pg), "@embedded-postgres/darwin-arm64");
+  const postgres = "@embedded-postgres/darwin-arm64";
+  await copyEmbeddedPostgres(join(dirname(pg), postgres), join(deps, postgres));
   const napi = await copyPackage(
     join(server, "node_modules"),
     "@napi-rs/image",
