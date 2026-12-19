@@ -335,10 +335,7 @@ export async function verifyIntegratedPostgres(app) {
   );
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (import.meta.main) {
   console.log(
     JSON.stringify(
       await verifyIntegratedPostgres(resolve(process.argv[2])),

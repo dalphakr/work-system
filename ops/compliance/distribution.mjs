@@ -176,10 +176,7 @@ export async function hashFile(path) {
     .update(await readFile(path))
     .digest("hex");
 }
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (import.meta.main) {
   const [out, version, commit] = process.argv.slice(2);
   if (!out) throw Error("Provide a distribution directory");
   await distribution(
