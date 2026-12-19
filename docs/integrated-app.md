@@ -289,7 +289,7 @@ sequenceDiagram
 2. **Tauri 터널 관리 경계 (`TunnelManager` 트레이트, 향후 추가)**:
    - 입력: 내장 서버 루프백 주소(`http://127.0.0.1:<port>`), macOS Keychain(`app.work-system.integrated.server.v1`)에 저장한 공급자 토큰.
    - 출력: 연결 상태(`inactive | connecting | active | error`), 확정된 고정 `https://` Origin.
-   - 보안 불변식: 터널이 루프백(`127.0.0.1`)으로 서버에 전달하므로 `public-origin.ts`의 루프백 프록시 신뢰 모델이 그대로 적용되며, 로컬 요청 기록 인스펙터(예: ngrok `:4040`)는 반드시 비활성화한다(P-150).
+   - 보안 불변식: 터널이 루프백(`127.0.0.1`)으로 서버에 전달하므로 `public-origin.ts`의 루프백 프록시 신뢰 모델이 그대로 적용되며, 로컬 요청 기록 인스펙터는 반드시 비활성화한다(P-150).
 
 ---
 
@@ -303,12 +303,8 @@ sequenceDiagram
 
 클라이언트 전용 앱은 등록한 워크스페이스 서버(`/downloads/releases/<build>/`)에서 새 버전을 받지만(`updates.rs:41-52`), 통합본은 자신이 서버이므로 Work System의 공개 배포 주소에서 받는다.
 
-- **피드 주소 주입**: 빌드 시 환경 변수 `WORK_SYSTEM_UPDATE_FEED_URL`을 `Contents/Resources/runtime/release.json`(또는 컴파일 타임 상수)에 넣는다(Q-60).
-  - 저장소 공개 후 기본값: GitHub Releases 고정 자산 URL(예: `https://github.com/jin-su-choi/work-system-app/releases/latest/download/integrated-update.json`).
-  - 저장소 공개 전: 빌드 설정으로 운영 서버의 다운로드 주소를 지정(Q-60).
-- **서명·무결성 계약 (`manifest.mjs`, `macos-signature.mjs` 재사용)**:
-  - `update.json` 봉투(Ed25519 서명, 공개 키 `public.pem` 앱 내장)에 `product: "app.work-system.integrated"`, `target: "darwin-arm64"`, `version`, `build`, `size`, `sha256`, **`downloadUrl` 또는 동일 릴리스 자산 파일명(`Work-System-Integrated-macOS-arm64.dmg`)**을 서명한다.
-  - **GitHub Releases 리다이렉트 처리**: GitHub Releases 다운로드는 `302 Found`로 `objects.githubusercontent.com`에 리다이렉트한다. 현재 `worker.mjs:48,117`은 `redirect: "error"`로 막고 있으므로, 통합본 워커에서는 **HTTPS 스킴만 허용하는 수동 리다이렉트(최대 3홉, 다운그레이드 차단)**를 구현하고, 내려받은 바이트는 Ed25519 서명된 `size`·`sha256`과 Apple Developer ID 코드 서명(`macos-signature.mjs`)으로 최종 검증한다(`02 R-04`).
+- **피드 주소**. 통합형 앱은 `Contents/Resources/runtime/release.json`에 저장된 [GitHub 최신 갱신 정보](https://github.com/dalphakr/work-system/releases/latest/download/integrated-update.json)를 읽는다. 자체 빌드에서는 `WORK_SYSTEM_UPDATE_FEED_URL`로 별도 HTTPS 주소를 지정할 수 있다. 공식 게시에서는 GitHub 주소를 고정하고 실제 DMG 안의 값을 검사한다.
+- **서명과 무결성**. 앱에 내장된 공개 키로 `integrated-update.json`의 서명을 검증한 뒤 서명된 버전의 태그에서 `Work-System-Integrated-macOS-arm64.dmg`를 받는다. 다운로드 중 Latest가 바뀌어도 버전이 섞이지 않는다. HTTPS 리다이렉트를 최대 3회 허용하고 파일 크기·SHA-256 및 Apple Developer ID 코드 서명을 확인한다. 자체 피드에서는 피드와 같은 경로에서 DMG를 받는다.
 - **원격 워크스페이스와 공존 시 버전 확인**: 통합본에 다른 원격 워크스페이스가 등록돼 있어도, 통합본 앱의 **자동 갱신 소스는 오직 `WORK_SYSTEM_UPDATE_FEED_URL` 하나**다(원격 서버의 클라이언트 전용 DMG로 덮어쓰지 않음). 원격 서버의 `minClientVersion`이 통합본 버전보다 높으면 기존 `02 R-06` 갱신 화면을 보이고 공개 배포 피드에서 최신 통합본을 받는다.
 
 ### 6.2 적용 전 데이터 백업과 실패 시 되돌림 (`ops/service.py` 패턴 재사용)
@@ -415,13 +411,13 @@ sequenceDiagram
 1. **통합본 앱 표시 이름과 아이콘**: 번들 ID는 `app.work-system.integrated`로 분리하되, `/Applications`와 Dock에 보이는 앱 이름을 `Work System Server.app`처럼 구별할지, 다른 이름(예: `Work System All-in-One`)으로 할지(아이콘 배지 구분 포함).
 2. **LAN 초대 링크 기본 주소 형식**: DHCP IP 변경에 강한 `<LocalHostName>.local:<port>`(mDNS)를 기본값으로 두고 숫자 IPv4를 보조 복사로 둘지, 사내망 호환을 우선해 숫자 IPv4를 기본값으로 둘지.
 3. **내장 터널 v0.1 포함 여부 (P-209 ④ 최종 판정)**: 보고함 `Gemini · 통합본 내장 터널 조사.md`에서 기준 ①~④를 모두 충족하는 후보가 없었으므로, v0.1은 P-209 기본안(LAN + 소유자 직접 입력 + 확장 자리)으로 닫을지, 소유자 Cloudflare 계정·도메인 입력을 전제로 한 `cloudflared` Named Tunnel 토큰 내장을 선택 기능으로 넣을지.
-4. **공개 배포 주소 확정 (Q-60)**: 저장소 공개 전 임시 갱신 피드 주소와, 공개 후 GitHub Releases 자산 이름 규칙(`Work-System-Integrated-macOS-arm64.dmg`, `integrated-update.json`).
+4. **공개 배포 주소 확정 (Q-60)**: GitHub Releases의 최신 갱신 정보와 설치 파일 이름(`Work-System-Integrated-macOS-arm64.dmg`, `integrated-update.json`).
 5. **공개 주소 변경 시 기존 구성원 등록 이전 범위**: 소유자가 LAN 주소로 팀원을 초대한 뒤 나중에 공개 HTTPS 주소를 설정할 때, v0.1에서는 팀원 재등록 안내로 둘지, 클라이언트 등록 키(`origin`) 이전 기능을 v0.1에 포함할지.
 6. **Settings UI 위치·문구와 `02 R-10` 명세 개정**: `Settings › Workspace › Server` 새 섹션 신설(디자이너 요청 필요) vs `Workspace › General` 하단 배치 여부, 방화벽·주소 변경 경고 문구, 그리고 `02 R-10`의 통합본 갱신 문장 개정 시점.
 7. **클라이언트 전용에서 통합본 전환 시 기존 로컬 데이터 이관**: v0.1에서는 원격 워크스페이스 재등록 및 프로젝트 폴더 재연결 안내로 둘지, 일회성 로컬 데이터 가져오기 도구를 만들지.
 
 ### 통합본 서명 갱신 (02 R-08·R-11)
 
-빌드 시 `WORK_SYSTEM_UPDATE_FEED_URL`로 HTTPS 갱신 정보 주소를 고정한다. 저장소 공개 전에는 운영 다운로드 주소를 쓰며, 공개 뒤에는 GitHub Releases의 주소를 지정할 수 있다. 등록한 워크스페이스의 주소와 무관하다. 릴리스 담당은 통합 DMG를 `Work-System-Integrated-macOS-arm64.dmg`로 준비하고 `apps/desktop/scripts/sign-release.mjs --integrated`로 만든 `integrated-update.json`과 같은 위치에 둔다. 게시 전에 `verify-release.mjs --integrated <정보 디렉터리> <새 DMG> <이전 통합 DMG>`로 서명과 자격 증명 서비스의 연속성을 확인한다.
+빌드 시 `WORK_SYSTEM_UPDATE_FEED_URL`로 HTTPS 갱신 정보 주소를 고정한다. 공식 게시 절차는 [macOS 릴리스](../ops/release-mac.md)를 따른다. 등록한 워크스페이스의 주소와 무관하다. 릴리스 담당은 통합 DMG를 `Work-System-Integrated-macOS-arm64.dmg`로 준비하고 `apps/desktop/scripts/sign-release.mjs --integrated`로 만든 `integrated-update.json`과 같은 위치에 둔다. 게시 전에 `verify-release.mjs --integrated <정보 디렉터리> <새 DMG> <이전 통합 DMG>`로 서명과 자격 증명 서비스의 연속성을 확인한다.
 
 통합 앱은 편집 상태 저장과 후보 서명 검증 뒤 내장 서버를 멈춘다. 비공개 백업의 `update-backup.json`에 완료 시각과 대상 빌드를 기록하고, 별도 사본으로 후보의 DB 이관과 정상 종료를 확인한 뒤 앱을 교체한다. 백업과 후보 검사가 실패하면 기존 DB로 서버를 다시 시작한다. About에서 원인을 확인하고 같은 빌드로 다시 시도할 수 있다. 교체에 성공한 경우 앱 옆 비공개 스테이징 디렉터리에 이전 서명 앱이 남는다. 이전 앱이 현재 DB와 호환될 때는 앱만 복구하면 갱신 뒤 쓴 글도 유지된다. 백업 시점의 DB 복원은 이후 쓰기의 손실을 확인하고 운영자가 별도로 선택하는 작업이다.

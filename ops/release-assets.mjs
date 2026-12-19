@@ -9,11 +9,13 @@ import {
   installer,
   integratedInstaller,
   integratedProduct,
+  integratedUpdateFile,
   product,
+  signedRelease,
   validRelease,
 } from "../apps/desktop/native/updates/manifest.mjs";
 
-export const repository = "dalphakr/work-system";
+export { releaseRepository as repository } from "../apps/desktop/native/updates/manifest.mjs";
 
 export const organizationId = 112740688;
 
@@ -100,16 +102,33 @@ export async function dockerContext(source, staging, output, version, commit) {
   });
 }
 
-export async function manifest(directory) {
+export async function manifest(directory, update) {
   const files = [
     ...installers.map((item) => item.file),
     dockerArchive,
+    ...(update ? [integratedUpdateFile] : []),
     checksums,
   ];
   const assets = [];
   let lines = "";
   for (const name of files) {
     const path = join(directory, name);
+    if (name === integratedUpdateFile) {
+      const bytes = await readFile(path);
+      const release = signedRelease(
+        JSON.parse(bytes),
+        update.publicKey,
+        integratedProduct,
+      );
+      const dmg = assets.find((a) => a.name === integratedInstaller);
+      if (
+        "v" + release.version !== update.tag ||
+        release.build !== update.commit.slice(0, 12) ||
+        release.size !== dmg.size ||
+        "sha256:" + release.sha256 !== dmg.digest
+      )
+        throw Error("Signed update does not match the release candidate");
+    }
     if (name === checksums) await writeFile(path, lines);
     const { size } = await stat(path);
     if (!size) throw Error("Empty release file: " + name);
@@ -152,6 +171,8 @@ export function checkTarget({ latest, main, existing }, { tag, commit }) {
 // The draft is deliberately retained on an upload or verification failure.
 // Never change Latest until the draft is complete and the target is still current.
 export async function publish(github, candidate, assets) {
+  if (!assets.some((asset) => asset.name === integratedUpdateFile))
+    throw Error("Missing signed integrated update");
   const publisher = await github.publisher();
   checkTarget(await github.target(), candidate);
   const id = await github.create();
