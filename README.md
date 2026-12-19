@@ -228,6 +228,10 @@ Pin a frequently used app to the sidebar or type `$` to add one to a post. A loc
 
 #### Plugins and custom file types
 
+Open **Custom Apps → Browse plugins** to [find an editor](https://github.com/dalphakr/work-system-plugin) by name or extension. Search for `.xlsx`, choose **Install** next to GridCraft, review the file types and Agent skill, then choose **Add**. Edit a workbook in your project and review its changes in Git. An attachment opens as a read-only preview.
+
+![GridCraft editing a project spreadsheet in Work System](https://raw.githubusercontent.com/dalphakr/work-system-plugin/v0.1.0/docs/gridcraft.png)
+
 Work System uses the [ChatGPT plugin package format](https://developers.openai.com/plugins/build/plugins). Put `plugin.json` at the package root. Add `mcp.json` for bundled MCP servers and `skills/` for agent instructions. Widgets can use MCP Apps or [`window.openai.callTool`](apps/web/src/features/plugins/openai-compat.js) to run tools in a thread.
 
 [Distribute a plugin](https://work-system.dalpha.so/docs/plugins/manage/) from a project folder or ZIP archive, or connect a remote MCP server. A [custom file type](https://work-system.dalpha.so/docs/plugins/custom-files/) lets your team work with a folder as a single file. This repository includes two working examples.

@@ -229,6 +229,10 @@ ORDER BY total DESC, status
 
 #### 플러그인과 커스텀 파일 확장자
 
+**Custom Apps → Browse plugins**에서 이름이나 확장자로 [편집기를 찾을 수 있습니다](https://github.com/dalphakr/work-system-plugin). `.xlsx`를 검색하고 GridCraft 옆의 **Install**을 누르세요. 지원 형식과 Agent 스킬을 확인한 뒤 **Add**를 누르면 팀에서 함께 쓸 수 있습니다. 프로젝트의 Excel 파일을 편집하면 Git에서 변경을 확인할 수 있습니다. 첨부 파일은 읽기 전용으로 미리 봅니다.
+
+![Work System 프로젝트의 Excel 파일을 연 GridCraft](https://raw.githubusercontent.com/dalphakr/work-system-plugin/v0.1.0/docs/gridcraft.png)
+
 Work System은 [ChatGPT 플러그인 패키지 형식](https://developers.openai.com/plugins/build/plugins)을 그대로 사용합니다. 루트의 `plugin.json`에 앱 정보를 적고, `mcp.json`에 MCP 서버 설정을, `skills/`에 Agent가 따를 작업 지침을 넣을 수 있습니다. 위젯은 MCP Apps나 [`window.openai.callTool`](apps/web/src/features/plugins/openai-compat.js)을 통해 스레드 안에서 도구를 호출합니다.
 
 팀이 만든 플러그인은 [프로젝트 폴더나 ZIP으로 배포](https://work-system.dalpha.so/ko/docs/plugins/manage/)할 수 있습니다. 외부 MCP 서버도 연결할 수 있습니다. [커스텀 파일 확장자](https://work-system.dalpha.so/ko/docs/plugins/custom-files/)를 정의하면 Git 폴더 하나를 파일처럼 열고 편집할 수 있습니다. 이 저장소에 두 가지 실행 예제가 들어 있습니다.

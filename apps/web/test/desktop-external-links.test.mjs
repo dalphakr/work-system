@@ -64,10 +64,16 @@ async function until(check) {
 function mountLogin(command, refresh) {
   const state = {};
   function Probe() {
-    Object.assign(
-      state,
-      useRemoteLogin(command, { pluginId: "crm" }, false, refresh),
+    const current = useRemoteLogin(
+      command,
+      { pluginId: "crm" },
+      false,
+      refresh,
     );
+    // Publish the handler after the hook's initial error reset has committed.
+    React.useEffect(() => {
+      Object.assign(state, current);
+    });
     return null;
   }
   const host = document.createElement("div");
