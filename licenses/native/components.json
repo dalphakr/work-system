@@ -1,0 +1,76 @@
+[
+  {
+    "name": "node",
+    "version": "22.24.0",
+    "license": "MIT",
+    "source": "https://nodejs.org/dist/v22.24.0/node-v22.24.0.tar.xz",
+    "scope": "runtime",
+    "sha256": "96126a642227a60dc2c2b30d8ded771141da9e126903618e6ce2a6ac6d452102",
+    "modified": true
+  },
+  {
+    "name": "libxml2",
+    "version": "2.15.4",
+    "license": "MIT AND LicenseRef-Veillard",
+    "source": "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz",
+    "scope": "runtime",
+    "sha256": "98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821"
+  },
+  {
+    "name": "openssl",
+    "version": "3.5.10",
+    "license": "Apache-2.0",
+    "source": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+    "scope": "runtime",
+    "sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+  },
+  {
+    "name": "PostgreSQL",
+    "version": "18.7",
+    "license": "PostgreSQL",
+    "source": "https://ftp.postgresql.org/pub/source/v18.7/postgresql-18.7.tar.bz2",
+    "scope": "runtime"
+  },
+  {
+    "name": "zstd",
+    "version": "1.5.7",
+    "license": "BSD-3-Clause",
+    "source": "https://get.enterprisedb.com/postgresql/postgresql-18.7-1-osx-binaries.zip",
+    "scope": "optional"
+  },
+  {
+    "name": "lz4",
+    "version": "1.11.1",
+    "license": "BSD-2-Clause",
+    "source": "https://get.enterprisedb.com/postgresql/postgresql-18.7-1-osx-binaries.zip",
+    "scope": "optional"
+  },
+  {
+    "name": "icu",
+    "version": "77.1",
+    "license": "Unicode-3.0",
+    "source": "https://get.enterprisedb.com/postgresql/postgresql-18.7-1-osx-binaries.zip",
+    "scope": "optional"
+  },
+  {
+    "name": "libedit",
+    "version": "ABI 0",
+    "license": "BSD-3-Clause",
+    "source": "https://get.enterprisedb.com/postgresql/postgresql-18.7-1-osx-binaries.zip",
+    "scope": "optional"
+  },
+  {
+    "name": "zlib",
+    "version": "ABI 1.4",
+    "license": "Zlib",
+    "source": "https://get.enterprisedb.com/postgresql/postgresql-18.7-1-osx-binaries.zip",
+    "scope": "optional"
+  },
+  {
+    "name": "MIT Kerberos",
+    "version": "ABI 3.3",
+    "license": "LicenseRef-MIT-Kerberos",
+    "source": "https://get.enterprisedb.com/postgresql/postgresql-18.7-1-osx-binaries.zip",
+    "scope": "optional"
+  }
+]

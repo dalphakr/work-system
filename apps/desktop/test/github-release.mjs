@@ -6,6 +6,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import {
+  publicNotices,
+  sourceArchive,
+} from "../../../ops/compliance/distribution.mjs";
+import {
   checkTarget,
   dockerArchive,
   dockerContext,
@@ -83,13 +87,33 @@ test("build-only packages Docker and both installers without a signing key", asy
       "Work-System-macOS-arm64.dmg",
       "Work-System-Integrated-macOS-arm64.dmg",
       "Work-System-Server-Docker.tar.gz",
+      "LICENSE",
+      "NOTICE",
+      "THIRD-PARTY-NOTICES.txt",
+      "sbom.cdx.json",
       "SHA256SUMS",
     ],
   );
   assert.equal(
     (await readFile(join(out, "SHA256SUMS"), "utf8")).trim().split("\n").length,
-    3,
+    7,
   );
+  const inventory = JSON.parse(
+    await readFile(join(out, "sbom.cdx.json"), "utf8"),
+  );
+  assert.equal(inventory.metadata.component.version, "0.1.1666");
+  assert.equal(inventory.metadata.component.properties[0].value, hash);
+  assert.ok(inventory.components.some((x) => x.name === "option-ext"));
+  const names = execFileSync("tar", ["-tzf", join(out, dockerArchive)], {
+    encoding: "utf8",
+  }).split("\n");
+  for (const name of [
+    ...publicNotices,
+    "THIRD_PARTY_NOTICES.md",
+    "licenses/npm/components.json",
+    "licenses/cargo/notices.txt",
+  ])
+    assert.ok(names.includes("./" + name), name);
 });
 
 test("GitHub Latest supplies the feed and the signed version pins the installer", () => {
@@ -109,7 +133,12 @@ test("GitHub Latest supplies the feed and the signed version pins the installer"
 
 test("publication binds the signed integrated feed to the exact DMG and commit", async (t) => {
   const dir = await temp(t);
-  for (const file of [dockerArchive, ...installers.map((item) => item.file)])
+  for (const file of [
+    dockerArchive,
+    ...publicNotices,
+    sourceArchive,
+    ...installers.map((item) => item.file),
+  ])
     await writeFile(join(dir, file), file);
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const update = { ...candidate, publicKey };
@@ -188,7 +217,9 @@ test("never overwrite an existing release, downgrade Latest, or ship a different
 const assets = [
   ...installers.map(({ file }) => file),
   dockerArchive,
+  ...publicNotices,
   integratedUpdateFile,
+  sourceArchive,
   "SHA256SUMS",
 ].map((name, i) => ({
   name,
@@ -286,6 +317,11 @@ for (const [scenario, change] of Object.entries({
     record.assets[0].uploader = other;
   },
   missing: (record) => record.assets.pop(),
+  missingNotices: (record) => {
+    record.assets = record.assets.filter(
+      ({ name }) => name !== "THIRD-PARTY-NOTICES.txt",
+    );
+  },
   missingFeed: (record) => {
     record.assets = record.assets.filter(
       ({ name }) => name !== integratedUpdateFile,

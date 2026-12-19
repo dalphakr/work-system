@@ -1,0 +1,1502 @@
+{
+  "cargo:adler2@2.0.1": [
+    "0BSD OR MIT OR Apache-2.0",
+    "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+  ],
+  "cargo:aho-corasick@1.1.5": [
+    "Unlicense OR MIT",
+    "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+  ],
+  "cargo:android_system_properties@0.1.6": [
+    "MIT OR Apache-2.0",
+    "ae221649c9976a6f6c56ae1facf410f3ddb33cc661c4b7b61020a912d4237fbc"
+  ],
+  "cargo:anyhow@1.0.105": [
+    "MIT OR Apache-2.0",
+    "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
+  ],
+  "cargo:atomic-waker@1.1.2": [
+    "Apache-2.0 OR MIT",
+    "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
+  ],
+  "cargo:autocfg@1.5.1": [
+    "Apache-2.0 OR MIT",
+    "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+  ],
+  "cargo:base64@0.21.7": [
+    "MIT OR Apache-2.0",
+    "9d297deb1925b89f2ccc13d7635fa0714f12c87adce1c75356b39ca9b7178567"
+  ],
+  "cargo:base64@0.23.1": [
+    "MIT OR Apache-2.0",
+    "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+  ],
+  "cargo:bit-set@0.11.1": [
+    "Apache-2.0 OR MIT",
+    "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c"
+  ],
+  "cargo:bit-set@0.8.0": [
+    "Apache-2.0 OR MIT",
+    "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3"
+  ],
+  "cargo:bit-vec@0.10.2": [
+    "Apache-2.0 OR MIT",
+    "72503af1e72be411d74ca45cd6b309878fcb35354e252fc2a3a8bda3a97082a0"
+  ],
+  "cargo:bit-vec@0.8.0": [
+    "Apache-2.0 OR MIT",
+    "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
+  ],
+  "cargo:bitflags@1.3.2": [
+    "MIT OR Apache-2.0",
+    "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
+  ],
+  "cargo:bitflags@2.13.2": [
+    "MIT OR Apache-2.0",
+    "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+  ],
+  "cargo:block-buffer@0.10.4": [
+    "MIT OR Apache-2.0",
+    "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
+  ],
+  "cargo:block-buffer@0.12.1": [
+    "MIT OR Apache-2.0",
+    "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
+  ],
+  "cargo:brotli-decompressor@6.4.0": [
+    "BSD-3-Clause OR MIT",
+    "664148598c930650998ef56df301329ffe7b4cdb02d49b2a3fca3bcaf2185bcb"
+  ],
+  "cargo:brotli@9.1.3": [
+    "BSD-3-Clause AND MIT",
+    "9071f285ed78f04f37d675abaaef5de7689e2f30a216c8dc6795465d81910a13"
+  ],
+  "cargo:bs58@0.5.1": [
+    "MIT OR Apache-2.0",
+    "bf88ba1141d185c399bee5288d850d63b8369520c1eafc32a0430b5b6c287bf4"
+  ],
+  "cargo:bumpalo@3.20.4": [
+    "MIT OR Apache-2.0",
+    "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+  ],
+  "cargo:bytemuck@1.25.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
+  ],
+  "cargo:byteorder@1.5.0": [
+    "Unlicense OR MIT",
+    "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
+  ],
+  "cargo:camino@1.2.6": [
+    "MIT OR Apache-2.0",
+    "bbbad30e4b4c14a39e3cc8aed085a12a327257c316619c93581e017bc52be591"
+  ],
+  "cargo:cargo-platform@0.1.9": [
+    "MIT OR Apache-2.0",
+    "e35af189006b9c0f00a064685c727031e3ed2d8020f7ba284d78cc2671bd36ea"
+  ],
+  "cargo:cargo_toml@1.0.1": [
+    "Apache-2.0 OR MIT",
+    "82f4b26e751e711a5302649417f2da046dce6391b2ea30a4820f37462314f0b9"
+  ],
+  "cargo:cc@1.12.0": [
+    "MIT OR Apache-2.0",
+    "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66"
+  ],
+  "cargo:cesu8@1.1.0": [
+    "Apache-2.0 OR MIT",
+    "6d43a04d8753f35258c91f8ec639f792891f748a1edbd759cf1dcea3382ad83c"
+  ],
+  "cargo:cfg-expr@0.15.8": [
+    "MIT OR Apache-2.0",
+    "d067ad48b8650848b989a59a86c6c36a995d02d2bf778d45c3c5d57bc2718f02"
+  ],
+  "cargo:cfg-if@1.0.5": [
+    "MIT OR Apache-2.0",
+    "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+  ],
+  "cargo:chrono@0.4.45": [
+    "MIT OR Apache-2.0",
+    "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+  ],
+  "cargo:const-oid@0.10.3": [
+    "Apache-2.0 OR MIT",
+    "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+  ],
+  "cargo:cookie@0.18.3": [
+    "MIT OR Apache-2.0",
+    "d55f2d6c30eeec7d5c6f98bd4395d4abb1895629eab97ee6522d340623615f8a"
+  ],
+  "cargo:core-foundation-sys@0.8.7": [
+    "MIT OR Apache-2.0",
+    "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+  ],
+  "cargo:core-foundation@0.10.1": [
+    "MIT OR Apache-2.0",
+    "b2a6cd9ae233e7f62ba4e9353e81a88df7fc8a5987b8d445b4d90c879bd156f6"
+  ],
+  "cargo:core-graphics-types@0.2.0": [
+    "MIT OR Apache-2.0",
+    "3d44a101f213f6c4cdc1853d4b78aef6db6bdfa3468798cc1d9912f4735013eb"
+  ],
+  "cargo:core-graphics@0.25.0": [
+    "MIT OR Apache-2.0",
+    "064badf302c3194842cf2c5d61f56cc88e54a759313879cdf03abdd27d0c3b97"
+  ],
+  "cargo:cpufeatures@0.2.17": [
+    "MIT OR Apache-2.0",
+    "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+  ],
+  "cargo:cpufeatures@0.3.1": [
+    "MIT OR Apache-2.0",
+    "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
+  ],
+  "cargo:crc32fast@1.5.6": [
+    "MIT OR Apache-2.0",
+    "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+  ],
+  "cargo:crossbeam-channel@0.5.17": [
+    "MIT OR Apache-2.0",
+    "98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1"
+  ],
+  "cargo:crossbeam-utils@0.8.23": [
+    "MIT OR Apache-2.0",
+    "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+  ],
+  "cargo:crypto-common@0.1.7": [
+    "MIT OR Apache-2.0",
+    "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
+  ],
+  "cargo:crypto-common@0.2.2": [
+    "MIT OR Apache-2.0",
+    "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
+  ],
+  "cargo:cssparser-macros@0.7.1": [
+    "MPL-2.0",
+    "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
+  ],
+  "cargo:cssparser@0.37.0": [
+    "MPL-2.0",
+    "8c9cdaae01d5ed7882b04d795e7f752f46ff52d2fa3b50a20d28c464510bba98"
+  ],
+  "cargo:cssparser@0.38.0": [
+    "MPL-2.0",
+    "11119743ad110e8c1bdccd930d7f5c30c99e5fc76a7b63ec9807e84eef0c5f59"
+  ],
+  "cargo:ctor@1.0.14": [
+    "Apache-2.0 OR MIT",
+    "ea691ed9f36489d087419b8b2ba3ef27d89621380b4178c73e2445a379e4e0f4"
+  ],
+  "cargo:dbus@0.9.12": [
+    "Apache-2.0 OR MIT",
+    "3ab69f03cc8c4340c9c8e315114e1658e6775a9b16a04357973aa21cec22b32e"
+  ],
+  "cargo:deranged@0.5.9": [
+    "MIT OR Apache-2.0",
+    "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+  ],
+  "cargo:digest@0.10.7": [
+    "MIT OR Apache-2.0",
+    "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
+  ],
+  "cargo:digest@0.11.3": [
+    "MIT OR Apache-2.0",
+    "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
+  ],
+  "cargo:dirs-sys@0.5.0": [
+    "MIT OR Apache-2.0",
+    "e01a3366d27ee9890022452ee61b2b63a67e6f13f58900b651ff5665f0bb1fab"
+  ],
+  "cargo:dirs@7.0.0": [
+    "MIT OR Apache-2.0",
+    "8d57d423b3c82e89b9a24ca3091fee61f456a26edbd28d26c65906f4bc1dcd8f"
+  ],
+  "cargo:dispatch2@0.3.1": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
+  ],
+  "cargo:displaydoc@0.2.7": [
+    "MIT OR Apache-2.0",
+    "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
+  ],
+  "cargo:dpi@0.1.2": [
+    "Apache-2.0 AND MIT",
+    "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+  ],
+  "cargo:dtoa-short@0.3.5": [
+    "MPL-2.0",
+    "cd1511a7b6a56299bd043a9c167a6d2bfb37bf84a6dfceaba651168adfb43c87"
+  ],
+  "cargo:dtoa@1.0.11": [
+    "MIT OR Apache-2.0",
+    "4c3cf4824e2d5f025c7b531afcb2325364084a16806f6d47fbc1f5fbd9960590"
+  ],
+  "cargo:dunce@1.0.5": [
+    "CC0-1.0 OR MIT-0 OR Apache-2.0",
+    "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+  ],
+  "cargo:dyn-clone@1.0.20": [
+    "MIT OR Apache-2.0",
+    "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+  ],
+  "cargo:embed_plist@1.2.2": [
+    "MIT OR Apache-2.0",
+    "4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7"
+  ],
+  "cargo:equivalent@1.0.3": [
+    "Apache-2.0 OR MIT",
+    "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
+  ],
+  "cargo:erased-serde@0.4.11": [
+    "MIT OR Apache-2.0",
+    "1e59b668157f32d3459d4bd634861a06ffa2503a461ca5f0916b9f0252605e66"
+  ],
+  "cargo:fastrand@2.5.0": [
+    "Apache-2.0 OR MIT",
+    "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+  ],
+  "cargo:fdeflate@0.3.7": [
+    "MIT OR Apache-2.0",
+    "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
+  ],
+  "cargo:field-offset@0.3.6": [
+    "MIT OR Apache-2.0",
+    "38e2275cc4e4fc009b0669731a1e5ab7ebf11f469eaede2bab9309a5b4d6057f"
+  ],
+  "cargo:find-msvc-tools@0.1.16": [
+    "MIT OR Apache-2.0",
+    "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
+  ],
+  "cargo:flate2@1.1.11": [
+    "MIT OR Apache-2.0",
+    "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+  ],
+  "cargo:fnv@1.0.7": [
+    "Apache-2.0 OR MIT",
+    "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
+  ],
+  "cargo:foreign-types-macros@0.2.4": [
+    "MIT OR Apache-2.0",
+    "ea5190182e6915eb873ddbc16e23b711b6eb1f9c00a0d0a3a91b5f6228475225"
+  ],
+  "cargo:foreign-types-shared@0.3.1": [
+    "MIT OR Apache-2.0",
+    "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
+  ],
+  "cargo:foreign-types@0.5.0": [
+    "MIT OR Apache-2.0",
+    "d737d9aa519fb7b749cbc3b962edcf310a8dd1f4b67c91c4f83975dbdd17d965"
+  ],
+  "cargo:form_urlencoded@1.2.3": [
+    "MIT OR Apache-2.0",
+    "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
+  ],
+  "cargo:futures-channel@0.3.34": [
+    "MIT OR Apache-2.0",
+    "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4"
+  ],
+  "cargo:futures-core@0.3.34": [
+    "MIT OR Apache-2.0",
+    "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
+  ],
+  "cargo:futures-executor@0.3.34": [
+    "MIT OR Apache-2.0",
+    "031b47cf1a3c6cc8bc2fc76cd437f521619387907d469316e7c0bc278f1f5432"
+  ],
+  "cargo:futures-io@0.3.34": [
+    "MIT OR Apache-2.0",
+    "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
+  ],
+  "cargo:futures-macro@0.3.34": [
+    "MIT OR Apache-2.0",
+    "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
+  ],
+  "cargo:futures-sink@0.3.34": [
+    "MIT OR Apache-2.0",
+    "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d"
+  ],
+  "cargo:futures-task@0.3.34": [
+    "MIT OR Apache-2.0",
+    "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
+  ],
+  "cargo:futures-util@0.3.34": [
+    "MIT OR Apache-2.0",
+    "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
+  ],
+  "cargo:getrandom@0.3.4": [
+    "MIT OR Apache-2.0",
+    "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
+  ],
+  "cargo:getrandom@0.4.3": [
+    "MIT OR Apache-2.0",
+    "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+  ],
+  "cargo:glob@0.3.4": [
+    "MIT OR Apache-2.0",
+    "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+  ],
+  "cargo:hashbrown@0.12.3": [
+    "MIT OR Apache-2.0",
+    "8a9ee70c43aaf417c914396645a0fa852624801b24ebb7ae78fe8272889ac888"
+  ],
+  "cargo:hashbrown@0.17.2": [
+    "MIT OR Apache-2.0",
+    "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+  ],
+  "cargo:heck@0.4.1": [
+    "MIT OR Apache-2.0",
+    "95505c38b4572b2d910cecb0281560f54b440a19336cbbcb27bf6ce6adc6f5a8"
+  ],
+  "cargo:heck@0.5.0": [
+    "MIT OR Apache-2.0",
+    "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+  ],
+  "cargo:hex@0.4.3": [
+    "MIT OR Apache-2.0",
+    "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+  ],
+  "cargo:html5ever@0.39.0": [
+    "MIT OR Apache-2.0",
+    "46a1761807faccc9a19e86944bbf40610014066306f96edcdedc2fb714bcb7b8"
+  ],
+  "cargo:html5ever@0.40.1": [
+    "MIT OR Apache-2.0",
+    "456a1a377e608e555d22ddab27ac0114bc7a7b4199078108e34c2aeae6c9b130"
+  ],
+  "cargo:http@1.5.0": [
+    "MIT OR Apache-2.0",
+    "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0"
+  ],
+  "cargo:httparse@1.10.1": [
+    "MIT OR Apache-2.0",
+    "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
+  ],
+  "cargo:hybrid-array@0.4.15": [
+    "MIT OR Apache-2.0",
+    "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17"
+  ],
+  "cargo:iana-time-zone-haiku@0.1.2": [
+    "MIT OR Apache-2.0",
+    "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
+  ],
+  "cargo:iana-time-zone@0.1.65": [
+    "MIT OR Apache-2.0",
+    "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
+  ],
+  "cargo:icu_collections@2.4.0": [
+    "Unicode-3.0",
+    "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd"
+  ],
+  "cargo:icu_locale_core@2.4.0": [
+    "Unicode-3.0",
+    "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0"
+  ],
+  "cargo:icu_normalizer@2.4.0": [
+    "Unicode-3.0",
+    "404a3b8c486f205c87fe7f23ab6894d84a4ad76d6e4671ae1981ba7def87c599"
+  ],
+  "cargo:icu_normalizer_data@2.4.0": [
+    "Unicode-3.0",
+    "20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc"
+  ],
+  "cargo:icu_properties@2.4.0": [
+    "Unicode-3.0",
+    "2ea83d991c56158f7cf898bf86436c1dfe7c07ee82fe88951f2695c9f37a379f"
+  ],
+  "cargo:icu_properties_data@2.4.0": [
+    "Unicode-3.0",
+    "b98f29af82d02b163fe50161388350e743bb3107cc8e8c2f7314cb505faddfcf"
+  ],
+  "cargo:icu_provider@2.4.0": [
+    "Unicode-3.0",
+    "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514"
+  ],
+  "cargo:ident_case@1.0.1": [
+    "MIT OR Apache-2.0",
+    "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
+  ],
+  "cargo:idna@1.1.0": [
+    "MIT OR Apache-2.0",
+    "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de"
+  ],
+  "cargo:idna_adapter@1.2.2": [
+    "Apache-2.0 OR MIT",
+    "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
+  ],
+  "cargo:indexmap@1.9.3": [
+    "Apache-2.0 OR MIT",
+    "bd070e393353796e801d209ad339e89596eb4c8d430d18ede6a1cced8fafbd99"
+  ],
+  "cargo:indexmap@2.14.2": [
+    "Apache-2.0 OR MIT",
+    "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
+  ],
+  "cargo:ipnet@2.12.2": [
+    "MIT OR Apache-2.0",
+    "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
+  ],
+  "cargo:itoa@1.0.19": [
+    "MIT OR Apache-2.0",
+    "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+  ],
+  "cargo:jiff-core@0.1.8": [
+    "Unlicense OR MIT",
+    "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
+  ],
+  "cargo:jiff-core@1.0.2": [
+    "Unlicense OR MIT",
+    "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f"
+  ],
+  "cargo:jiff-static@0.2.46": [
+    "Unlicense OR MIT",
+    "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
+  ],
+  "cargo:jiff-static@1.0.3": [
+    "Unlicense OR MIT",
+    "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
+  ],
+  "cargo:jiff-tzdb-platform@0.1.3": [
+    "Unlicense OR MIT",
+    "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
+  ],
+  "cargo:jiff-tzdb-platform@1.0.0": [
+    "Unlicense OR MIT",
+    "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
+  ],
+  "cargo:jiff-tzdb@0.1.10": [
+    "Unlicense OR MIT",
+    "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
+  ],
+  "cargo:jiff-tzdb@1.0.0": [
+    "Unlicense OR MIT",
+    "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
+  ],
+  "cargo:jiff@0.2.46": [
+    "Unlicense OR MIT",
+    "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
+  ],
+  "cargo:jiff@1.0.3": [
+    "Unlicense OR MIT",
+    "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
+  ],
+  "cargo:jni-sys-macros@0.4.1": [
+    "MIT OR Apache-2.0",
+    "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264"
+  ],
+  "cargo:jni-sys@0.3.1": [
+    "MIT OR Apache-2.0",
+    "41a652e1f9b6e0275df1f15b32661cf0d4b78d4d87ddec5e0c3c20f097433258"
+  ],
+  "cargo:jni-sys@0.4.1": [
+    "MIT OR Apache-2.0",
+    "c6377a88cb3910bee9b0fa88d4f42e1d2da8e79915598f65fb0c7ee14c878af2"
+  ],
+  "cargo:jni@0.21.1": [
+    "MIT OR Apache-2.0",
+    "1a87aa2bb7d2af34197c04845522473242e1aa17c12f4935d5856491a7fb8c97"
+  ],
+  "cargo:js-sys@0.3.107": [
+    "MIT OR Apache-2.0",
+    "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+  ],
+  "cargo:json-patch@4.2.0": [
+    "MIT OR Apache-2.0",
+    "7421438de105a0827e44fadd05377727847d717c80ce29a229f85fd04c427b72"
+  ],
+  "cargo:jsonptr@0.7.1": [
+    "MIT OR Apache-2.0",
+    "a5a3cc660ba5d72bce0b3bb295bf20847ccbb40fd423f3f05b61273672e561fe"
+  ],
+  "cargo:keyboard-types@0.8.3": [
+    "MIT OR Apache-2.0",
+    "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
+  ],
+  "cargo:libappindicator-sys@0.9.0": [
+    "Apache-2.0 OR MIT",
+    "6e9ec52138abedcc58dc17a7c6c0c00a2bdb4f3427c7f63fa97fd0d859155caf"
+  ],
+  "cargo:libappindicator@0.9.0": [
+    "Apache-2.0 OR MIT",
+    "03589b9607c868cc7ae54c0b2a22c8dc03dd41692d48f2d7df73615c6a95dc0a"
+  ],
+  "cargo:libc@0.2.191": [
+    "MIT OR Apache-2.0",
+    "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+  ],
+  "cargo:libdbus-sys@0.2.7": [
+    "Apache-2.0 OR MIT",
+    "328c4789d42200f1eeec05bd86c9c13c7f091d2ba9a6ea35acdf51f31bc0f043"
+  ],
+  "cargo:link-section@0.19.4": [
+    "Apache-2.0 OR MIT",
+    "4d9aae57673c1a235149777a74d152f3210ebd3e3b13346d2cdb6809e566bd3c"
+  ],
+  "cargo:litemap@0.8.3": [
+    "Unicode-3.0",
+    "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
+  ],
+  "cargo:lock_api@0.4.14": [
+    "MIT OR Apache-2.0",
+    "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+  ],
+  "cargo:log@0.4.35": [
+    "MIT OR Apache-2.0",
+    "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+  ],
+  "cargo:markup5ever@0.39.0": [
+    "MIT OR Apache-2.0",
+    "7122d987ec5f704ee56f6e5b41a7d93722e9aae27ae07cafa4036c4d3f9757de"
+  ],
+  "cargo:markup5ever@0.40.0": [
+    "MIT OR Apache-2.0",
+    "0ab3dc68ac4a0f5719e560136778c1ee716e296030d75dbd4484e37e39e3a842"
+  ],
+  "cargo:memchr@2.8.3": [
+    "Unlicense OR MIT",
+    "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+  ],
+  "cargo:mime@0.3.18": [
+    "MIT OR Apache-2.0",
+    "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
+  ],
+  "cargo:miniz_oxide@0.8.9": [
+    "MIT OR Zlib OR Apache-2.0",
+    "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+  ],
+  "cargo:miniz_oxide@0.9.1": [
+    "MIT OR Zlib OR Apache-2.0",
+    "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+  ],
+  "cargo:muda@0.20.0": [
+    "Apache-2.0 OR MIT",
+    "cca139e57da4383727f189e43e66e84fa372347027fc996f9f1a007ec0a37996"
+  ],
+  "cargo:ndk-context@0.1.1": [
+    "MIT OR Apache-2.0",
+    "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
+  ],
+  "cargo:ndk-sys@0.6.0+11769913": [
+    "MIT OR Apache-2.0",
+    "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
+  ],
+  "cargo:ndk@0.9.0": [
+    "MIT OR Apache-2.0",
+    "c3f42e7bbe13d351b6bead8286a43aac9534b82bd3cc43e47037f012ebfd62d4"
+  ],
+  "cargo:num-conv@0.2.2": [
+    "MIT OR Apache-2.0",
+    "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
+  ],
+  "cargo:num-traits@0.2.19": [
+    "MIT OR Apache-2.0",
+    "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
+  ],
+  "cargo:num_enum@0.7.6": [
+    "BSD-3-Clause OR MIT OR Apache-2.0",
+    "5d0bca838442ec211fa11de3a8b0e0e8f3a4522575b5c4c06ed722e005036f26"
+  ],
+  "cargo:num_enum_derive@0.7.6": [
+    "BSD-3-Clause OR MIT OR Apache-2.0",
+    "680998035259dcfcafe653688bf2aa6d3e2dc05e98be6ab46afb089dc84f1df8"
+  ],
+  "cargo:objc2-app-kit@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c"
+  ],
+  "cargo:objc2-cloud-kit@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "73ad74d880bb43877038da939b7427bba67e9dd42004a18b809ba7d87cee241c"
+  ],
+  "cargo:objc2-core-data@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "0b402a653efbb5e82ce4df10683b6b28027616a2715e90009947d50b8dd298fa"
+  ],
+  "cargo:objc2-core-foundation@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
+  ],
+  "cargo:objc2-core-graphics@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
+  ],
+  "cargo:objc2-core-image@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "e5d563b38d2b97209f8e861173de434bd0214cf020e3423a52624cd1d989f006"
+  ],
+  "cargo:objc2-core-location@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "ca347214e24bc973fc025fd0d36ebb179ff30536ed1f80252706db19ee452009"
+  ],
+  "cargo:objc2-core-text@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "0cde0dfb48d25d2b4862161a4d5fcc0e3c24367869ad306b0c9ec0073bfed92d"
+  ],
+  "cargo:objc2-exception-helper@0.1.1": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "c7a1c5fbb72d7735b076bb47b578523aedc40f3c439bea6dfd595c089d79d98a"
+  ],
+  "cargo:objc2-io-surface@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
+  ],
+  "cargo:objc2-quartz-core@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "96c1358452b371bf9f104e21ec536d37a650eb10f7ee379fff67d2e08d537f1f"
+  ],
+  "cargo:objc2-ui-kit@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "d87d638e33c06f577498cbcc50491496a3ed4246998a7fbba7ccb98b1e7eab22"
+  ],
+  "cargo:objc2-user-notifications@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
+  ],
+  "cargo:objc2-web-kit@0.3.2": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "b2e5aaab980c433cf470df9d7af96a7b46a9d892d521a2cbbb2f8a4c16751e7f"
+  ],
+  "cargo:once_cell@1.21.4": [
+    "MIT OR Apache-2.0",
+    "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+  ],
+  "cargo:option-ext@0.2.0": [
+    "MPL-2.0",
+    "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+  ],
+  "cargo:parking_lot@0.12.5": [
+    "MIT OR Apache-2.0",
+    "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
+  ],
+  "cargo:parking_lot_core@0.9.12": [
+    "MIT OR Apache-2.0",
+    "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
+  ],
+  "cargo:percent-encoding@2.3.2": [
+    "MIT OR Apache-2.0",
+    "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+  ],
+  "cargo:pin-project-lite@0.2.18": [
+    "Apache-2.0 OR MIT",
+    "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+  ],
+  "cargo:pkg-config@0.3.34": [
+    "MIT OR Apache-2.0",
+    "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+  ],
+  "cargo:png@0.18.1": [
+    "MIT OR Apache-2.0",
+    "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61"
+  ],
+  "cargo:portable-atomic-util@0.2.8": [
+    "Apache-2.0 OR MIT",
+    "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
+  ],
+  "cargo:portable-atomic@1.15.0": [
+    "Apache-2.0 OR MIT",
+    "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+  ],
+  "cargo:potential_utf@0.1.6": [
+    "Unicode-3.0",
+    "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
+  ],
+  "cargo:powerfmt@0.2.1": [
+    "MIT OR Apache-2.0",
+    "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
+  ],
+  "cargo:proc-macro-crate@1.3.1": [
+    "MIT OR Apache-2.0",
+    "7f4c021e1093a56626774e81216a4ce732a735e5bad4868a03f3ed65ca0c3919"
+  ],
+  "cargo:proc-macro-crate@2.0.2": [
+    "MIT OR Apache-2.0",
+    "b00f26d3400549137f92511a46ac1cd8ce37cb5598a96d382381458b992a5d24"
+  ],
+  "cargo:proc-macro-crate@3.5.0": [
+    "MIT OR Apache-2.0",
+    "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f"
+  ],
+  "cargo:proc-macro-error-attr@1.0.4": [
+    "MIT OR Apache-2.0",
+    "a1be40180e52ecc98ad80b184934baf3d0d29f979574e439af5a55274b35f869"
+  ],
+  "cargo:proc-macro-error@1.0.4": [
+    "MIT OR Apache-2.0",
+    "da25490ff9892aab3fcf7c36f08cfb902dd3e71ca0f9f9517bea02a73a5ce38c"
+  ],
+  "cargo:proc-macro2@1.0.107": [
+    "MIT OR Apache-2.0",
+    "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+  ],
+  "cargo:quote@1.0.47": [
+    "MIT OR Apache-2.0",
+    "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
+  ],
+  "cargo:r-efi@5.3.0": [
+    "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+    "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
+  ],
+  "cargo:r-efi@6.0.0": [
+    "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+    "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+  ],
+  "cargo:raw-window-handle@0.6.2": [
+    "MIT OR Apache-2.0 OR Zlib",
+    "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
+  ],
+  "cargo:ref-cast-impl@1.0.27": [
+    "MIT OR Apache-2.0",
+    "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
+  ],
+  "cargo:ref-cast@1.0.27": [
+    "MIT OR Apache-2.0",
+    "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
+  ],
+  "cargo:regex-automata@0.4.19": [
+    "MIT OR Apache-2.0",
+    "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
+  ],
+  "cargo:regex-syntax@0.8.12": [
+    "MIT OR Apache-2.0",
+    "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+  ],
+  "cargo:regex@1.13.2": [
+    "MIT OR Apache-2.0",
+    "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+  ],
+  "cargo:reqwest@0.13.5": [
+    "MIT OR Apache-2.0",
+    "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
+  ],
+  "cargo:rustc-hash@2.1.3": [
+    "Apache-2.0 OR MIT",
+    "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+  ],
+  "cargo:rustc_version@0.4.1": [
+    "MIT OR Apache-2.0",
+    "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
+  ],
+  "cargo:rustversion@1.0.23": [
+    "MIT OR Apache-2.0",
+    "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+  ],
+  "cargo:same-file@1.0.6": [
+    "Unlicense OR MIT",
+    "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
+  ],
+  "cargo:scopeguard@1.2.0": [
+    "MIT OR Apache-2.0",
+    "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+  ],
+  "cargo:selectors@0.38.0": [
+    "MPL-2.0",
+    "8adfa1c298912827b8a28b223b3b874357397ae706e6190acd9bf28cee99114d"
+  ],
+  "cargo:selectors@0.41.0": [
+    "MPL-2.0",
+    "8322aebea94a6cc288ff884e8a49bdbceef60206c400c6c46d22e62fc4fd91a6"
+  ],
+  "cargo:semver@1.0.28": [
+    "MIT OR Apache-2.0",
+    "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+  ],
+  "cargo:serde-untagged@0.1.9": [
+    "MIT OR Apache-2.0",
+    "f9faf48a4a2d2693be24c6289dbe26552776eb7737074e6722891fadbe6c5058"
+  ],
+  "cargo:serde@1.0.229": [
+    "MIT OR Apache-2.0",
+    "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+  ],
+  "cargo:serde_core@1.0.229": [
+    "MIT OR Apache-2.0",
+    "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+  ],
+  "cargo:serde_derive@1.0.229": [
+    "MIT OR Apache-2.0",
+    "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+  ],
+  "cargo:serde_derive_internals@0.29.1": [
+    "MIT OR Apache-2.0",
+    "18d26a20a969b9e3fdf2fc2d9f21eda6c40e2de84c9408bb5d3b05d499aae711"
+  ],
+  "cargo:serde_json@1.0.157": [
+    "MIT OR Apache-2.0",
+    "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+  ],
+  "cargo:serde_repr@0.1.21": [
+    "MIT OR Apache-2.0",
+    "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
+  ],
+  "cargo:serde_spanned@0.6.9": [
+    "MIT OR Apache-2.0",
+    "bf41e0cfaf7226dca15e8197172c295a782857fcb97fad1808a166870dee75a3"
+  ],
+  "cargo:serde_spanned@1.1.3": [
+    "MIT OR Apache-2.0",
+    "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
+  ],
+  "cargo:serde_with@3.25.0": [
+    "MIT OR Apache-2.0",
+    "56cb1ca7c93ae63d6439b5250f6b6b040f7e121f32e5dd2f5d523dd4149b3204"
+  ],
+  "cargo:serde_with_macros@3.25.0": [
+    "MIT OR Apache-2.0",
+    "cff15a7c864bbec77d9586ca6822bc7c369bdf19e9243134a62b0b51ce26b31f"
+  ],
+  "cargo:serialize-to-javascript-impl@0.1.2": [
+    "MIT OR Apache-2.0",
+    "772ee033c0916d670af7860b6e1ef7d658a4629a6d0b4c8c3e67f09b3765b75d"
+  ],
+  "cargo:serialize-to-javascript@0.1.2": [
+    "MIT OR Apache-2.0",
+    "04f3666a07a197cdb77cdf306c32be9b7f598d7060d50cfd4d5aa04bfd92f6c5"
+  ],
+  "cargo:servo_arc@0.4.3": [
+    "MIT OR Apache-2.0",
+    "170fb83ab34de17dc69aa7c67482b22218ddb85da56546f9bd6b929e32a05930"
+  ],
+  "cargo:servo_arc@0.5.0": [
+    "MIT OR Apache-2.0",
+    "b4eceb519ec34d8290aaf6e46f435102f2bfa63f22b05a144fb16ab266d3b198"
+  ],
+  "cargo:sha2@0.10.9": [
+    "MIT OR Apache-2.0",
+    "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+  ],
+  "cargo:sha2@0.11.2": [
+    "MIT OR Apache-2.0",
+    "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+  ],
+  "cargo:shlex@2.0.1": [
+    "MIT OR Apache-2.0",
+    "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+  ],
+  "cargo:siphasher@1.0.4": [
+    "MIT OR Apache-2.0",
+    "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+  ],
+  "cargo:smallvec@1.16.6": [
+    "MIT OR Apache-2.0",
+    "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+  ],
+  "cargo:socket2@0.6.5": [
+    "MIT OR Apache-2.0",
+    "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
+  ],
+  "cargo:softbuffer@0.4.8": [
+    "MIT OR Apache-2.0",
+    "aac18da81ebbf05109ab275b157c22a653bb3c12cf884450179942f81bcbf6c3"
+  ],
+  "cargo:stable_deref_trait@1.2.1": [
+    "MIT OR Apache-2.0",
+    "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+  ],
+  "cargo:static_vcruntime@3.0.0": [
+    "MIT OR Apache-2.0 OR Zlib",
+    "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
+  ],
+  "cargo:string_cache@0.11.0": [
+    "MIT OR Apache-2.0",
+    "ffa8a5dbe8b3f0bbe29d4c3225daafaeead63afdc1b65fc4c01a1384166038e6"
+  ],
+  "cargo:string_cache@0.9.0": [
+    "MIT OR Apache-2.0",
+    "a18596f8c785a729f2819c0f6a7eae6ebeebdfffbfe4214ae6b087f690e31901"
+  ],
+  "cargo:string_cache_codegen@0.11.2": [
+    "MIT OR Apache-2.0",
+    "928dcdf75e47626b3617a976ec205d9f057584c371c1f23b782129268d0e6edc"
+  ],
+  "cargo:string_cache_codegen@0.6.1": [
+    "MIT OR Apache-2.0",
+    "585635e46db231059f76c5849798146164652513eb9e8ab2685939dd90f29b69"
+  ],
+  "cargo:swift-rs@1.0.9": [
+    "MIT OR Apache-2.0",
+    "cefd87076fd385308ee4aff597256c902f1fbb4d031de1558efc12f8ffefadd9"
+  ],
+  "cargo:syn@1.0.109": [
+    "MIT OR Apache-2.0",
+    "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
+  ],
+  "cargo:syn@2.0.119": [
+    "MIT OR Apache-2.0",
+    "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
+  ],
+  "cargo:syn@3.0.10": [
+    "MIT OR Apache-2.0",
+    "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
+  ],
+  "cargo:system-deps@6.2.2": [
+    "MIT OR Apache-2.0",
+    "a3e535eb8dded36d55ec13eddacd30dec501792ff23a0b1682c38601b8cf2349"
+  ],
+  "cargo:tao-macros@0.1.4": [
+    "MIT OR Apache-2.0",
+    "5f7eeb6d99155545da6150a1795945f16ac9c178deb2a5f2e74d776107bd5849"
+  ],
+  "cargo:target-lexicon@0.12.16": [
+    "Apache-2.0 WITH LLVM-exception",
+    "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
+  ],
+  "cargo:tauri-build@2.7.6": [
+    "Apache-2.0 OR MIT",
+    "73d80784e874fa117b9b00a6680cf2f9b8a51bbd14406bea980cf8f328b00646"
+  ],
+  "cargo:tauri-codegen@2.7.6": [
+    "Apache-2.0 OR MIT",
+    "c5dc6caab4da5646f57648f39b794bae118f0dd4a4305eeb8c892966171f4852"
+  ],
+  "cargo:tauri-macros@2.7.6": [
+    "Apache-2.0 OR MIT",
+    "2831c5da8603a96b1efc0b650c2cb6decc69b6cda257d815fe70c7f5be53818e"
+  ],
+  "cargo:tauri-runtime-wry@2.12.5": [
+    "Apache-2.0 OR MIT",
+    "b8c14a025255cc9816d401635035075b09b6cc9973b7b8fd7b8fcb8753f30f92"
+  ],
+  "cargo:tauri-runtime@2.12.4": [
+    "Apache-2.0 OR MIT",
+    "60c2b14bd5265b63993cdc34ad526fb836e0fd0cf64a4634a895db0784844d5e"
+  ],
+  "cargo:tauri-utils@2.10.4": [
+    "Apache-2.0 OR MIT",
+    "28d1d33d4453c5df0bf1672dbc7ada69d8ed74f56a4316d964a4aa73d4ecd3ad"
+  ],
+  "cargo:tauri@2.12.7": [
+    "Apache-2.0 OR MIT",
+    "30fbfbb9dc9a2697b0e96d909ddc295fb18d2d82a58ed542ab8d9eba2edbe6da"
+  ],
+  "cargo:tendril@0.5.1": [
+    "MIT OR Apache-2.0",
+    "5fed54709c5b3a53d09bb1c113ea4f5ceafd1e772ddcb0030a82e1d56c087b08"
+  ],
+  "cargo:thiserror-impl@1.0.69": [
+    "MIT OR Apache-2.0",
+    "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
+  ],
+  "cargo:thiserror-impl@2.0.21": [
+    "MIT OR Apache-2.0",
+    "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+  ],
+  "cargo:thiserror@1.0.69": [
+    "MIT OR Apache-2.0",
+    "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
+  ],
+  "cargo:thiserror@2.0.21": [
+    "MIT OR Apache-2.0",
+    "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+  ],
+  "cargo:time-core@0.1.9": [
+    "MIT OR Apache-2.0",
+    "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
+  ],
+  "cargo:time-macros@0.2.32": [
+    "MIT OR Apache-2.0",
+    "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
+  ],
+  "cargo:time@0.3.55": [
+    "MIT OR Apache-2.0",
+    "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
+  ],
+  "cargo:tinystr@0.8.5": [
+    "Unicode-3.0",
+    "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
+  ],
+  "cargo:tinyvec@1.13.3": [
+    "Zlib OR Apache-2.0 OR MIT",
+    "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+  ],
+  "cargo:toml@0.8.2": [
+    "MIT OR Apache-2.0",
+    "185d8ab0dfbb35cf1399a6344d8484209c088f75f8f68230da55d48d95d43e3d"
+  ],
+  "cargo:toml@1.2.3+spec-1.1.0": [
+    "MIT OR Apache-2.0",
+    "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
+  ],
+  "cargo:toml_datetime@0.6.3": [
+    "MIT OR Apache-2.0",
+    "7cda73e2f1397b1262d6dfdcef8aafae14d1de7748d66822d3bfeeb6d03e5e4b"
+  ],
+  "cargo:toml_datetime@1.1.3+spec-1.1.0": [
+    "MIT OR Apache-2.0",
+    "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
+  ],
+  "cargo:toml_edit@0.19.15": [
+    "MIT OR Apache-2.0",
+    "1b5bb770da30e5cbfde35a2d7b9b8a2c4b8ef89548a7a6aeab5c9a576e3e7421"
+  ],
+  "cargo:toml_edit@0.20.2": [
+    "MIT OR Apache-2.0",
+    "396e4d48bbb2b7554c944bde63101b5ae446cff6ec4a24227428f15eb72ef338"
+  ],
+  "cargo:toml_edit@0.25.21+spec-1.1.0": [
+    "MIT OR Apache-2.0",
+    "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+  ],
+  "cargo:toml_parser@1.1.7+spec-1.1.0": [
+    "MIT OR Apache-2.0",
+    "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
+  ],
+  "cargo:toml_writer@1.2.0+spec-1.1.0": [
+    "MIT OR Apache-2.0",
+    "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+  ],
+  "cargo:tray-icon@0.25.1": [
+    "MIT OR Apache-2.0",
+    "b2b9c52859a94554803ccd4a24b98f74148ebc73b90676d783f3490b1bff9d72"
+  ],
+  "cargo:typeid@1.0.3": [
+    "MIT OR Apache-2.0",
+    "bc7d623258602320d5c55d1bc22793b57daff0ec7efc270ea7d55ce1d5f5471c"
+  ],
+  "cargo:typenum@1.20.1": [
+    "MIT OR Apache-2.0",
+    "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+  ],
+  "cargo:unicode-ident@1.0.27": [
+    "(MIT OR Apache-2.0) AND Unicode-3.0",
+    "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+  ],
+  "cargo:unicode-segmentation@1.13.3": [
+    "MIT OR Apache-2.0",
+    "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
+  ],
+  "cargo:url@2.5.9": [
+    "MIT OR Apache-2.0",
+    "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
+  ],
+  "cargo:utf8_iter@1.1.0": [
+    "Apache-2.0 OR MIT",
+    "af3bd9d3e571c26fcce9d033b87ea5ab061b8d2ffe9b7a5675d810d68f03edf0"
+  ],
+  "cargo:utf_types@1.0.0": [
+    "Apache-2.0 OR MIT",
+    "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+  ],
+  "cargo:uuid@1.29.3": [
+    "Apache-2.0 OR MIT",
+    "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+  ],
+  "cargo:version_check@0.9.5": [
+    "MIT OR Apache-2.0",
+    "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+  ],
+  "cargo:walkdir@2.5.1": [
+    "Unlicense OR MIT",
+    "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
+  ],
+  "cargo:wasi@0.11.1+wasi-snapshot-preview1": [
+    "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+    "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
+  ],
+  "cargo:wasip2@1.0.4+wasi-0.2.12": [
+    "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+    "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
+  ],
+  "cargo:wasm-bindgen-futures@0.4.80": [
+    "MIT OR Apache-2.0",
+    "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
+  ],
+  "cargo:wasm-bindgen-macro-support@0.2.130": [
+    "MIT OR Apache-2.0",
+    "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+  ],
+  "cargo:wasm-bindgen-macro@0.2.130": [
+    "MIT OR Apache-2.0",
+    "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+  ],
+  "cargo:wasm-bindgen-shared@0.2.130": [
+    "MIT OR Apache-2.0",
+    "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+  ],
+  "cargo:wasm-bindgen@0.2.130": [
+    "MIT OR Apache-2.0",
+    "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+  ],
+  "cargo:wasm-streams@0.5.0": [
+    "MIT OR Apache-2.0",
+    "9d1ec4f6517c9e11ae630e200b2b65d193279042e28edd4a2cda233e46670bbb"
+  ],
+  "cargo:web-sys@0.3.107": [
+    "MIT OR Apache-2.0",
+    "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+  ],
+  "cargo:web-time@1.1.0": [
+    "MIT OR Apache-2.0",
+    "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
+  ],
+  "cargo:web_atoms@0.2.6": [
+    "MIT OR Apache-2.0",
+    "ba8b815c1b593dc0baf78dd0f4fc8fdb2de53198fb1163738093e9a311c33fb3"
+  ],
+  "cargo:web_atoms@0.3.0": [
+    "MIT OR Apache-2.0",
+    "7572660c8890448ba236b7376f27e389c6a7e1c70195622faced601f855c0ada"
+  ],
+  "cargo:winapi-i686-pc-windows-gnu@0.4.0": [
+    "MIT OR Apache-2.0",
+    "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
+  ],
+  "cargo:winapi-util@0.1.11": [
+    "Unlicense OR MIT",
+    "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+  ],
+  "cargo:winapi-x86_64-pc-windows-gnu@0.4.0": [
+    "MIT OR Apache-2.0",
+    "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
+  ],
+  "cargo:winapi@0.3.9": [
+    "MIT OR Apache-2.0",
+    "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419"
+  ],
+  "cargo:window-vibrancy@0.8.1": [
+    "Apache-2.0 OR MIT",
+    "111e51caca442cafd9bab396628ac4d814880eaea4e63dfd76a12e9f342b5580"
+  ],
+  "cargo:windows-collections@0.3.2": [
+    "MIT OR Apache-2.0",
+    "23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610"
+  ],
+  "cargo:windows-core@0.62.2": [
+    "MIT OR Apache-2.0",
+    "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
+  ],
+  "cargo:windows-future@0.3.2": [
+    "MIT OR Apache-2.0",
+    "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
+  ],
+  "cargo:windows-implement@0.60.2": [
+    "MIT OR Apache-2.0",
+    "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf"
+  ],
+  "cargo:windows-interface@0.59.3": [
+    "MIT OR Apache-2.0",
+    "3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358"
+  ],
+  "cargo:windows-link@0.2.1": [
+    "MIT OR Apache-2.0",
+    "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+  ],
+  "cargo:windows-numerics@0.3.1": [
+    "MIT OR Apache-2.0",
+    "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
+  ],
+  "cargo:windows-result@0.4.1": [
+    "MIT OR Apache-2.0",
+    "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
+  ],
+  "cargo:windows-strings@0.5.1": [
+    "MIT OR Apache-2.0",
+    "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
+  ],
+  "cargo:windows-sys@0.45.0": [
+    "MIT OR Apache-2.0",
+    "75283be5efb2831d37ea142365f009c02ec203cd29a3ebecbc093d52315b66d0"
+  ],
+  "cargo:windows-sys@0.61.2": [
+    "MIT OR Apache-2.0",
+    "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+  ],
+  "cargo:windows-targets@0.42.2": [
+    "MIT OR Apache-2.0",
+    "8e5180c00cd44c9b1c88adb3693291f1cd93605ded80c250a75d472756b4d071"
+  ],
+  "cargo:windows-threading@0.2.1": [
+    "MIT OR Apache-2.0",
+    "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
+  ],
+  "cargo:windows-version@0.1.7": [
+    "MIT OR Apache-2.0",
+    "e4060a1da109b9d0326b7262c8e12c84df67cc0dbc9e33cf49e01ccc2eb63631"
+  ],
+  "cargo:windows@0.62.2": [
+    "MIT OR Apache-2.0",
+    "527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580"
+  ],
+  "cargo:windows_aarch64_gnullvm@0.42.2": [
+    "MIT OR Apache-2.0",
+    "597a5118570b68bc08d8d59125332c54f1ba9d9adeedeef5b99b02ba2b0698f8"
+  ],
+  "cargo:windows_aarch64_msvc@0.42.2": [
+    "MIT OR Apache-2.0",
+    "e08e8864a60f06ef0d0ff4ba04124db8b0fb3be5776a5cd47641e942e58c4d43"
+  ],
+  "cargo:windows_i686_gnu@0.42.2": [
+    "MIT OR Apache-2.0",
+    "c61d927d8da41da96a81f029489353e68739737d3beca43145c8afec9a31a84f"
+  ],
+  "cargo:windows_i686_msvc@0.42.2": [
+    "MIT OR Apache-2.0",
+    "44d840b6ec649f480a41c8d80f9c65108b92d89345dd94027bfe06ac444d1060"
+  ],
+  "cargo:windows_x86_64_gnu@0.42.2": [
+    "MIT OR Apache-2.0",
+    "8de912b8b8feb55c064867cf047dda097f92d51efad5b491dfb98f6bbb70cb36"
+  ],
+  "cargo:windows_x86_64_gnullvm@0.42.2": [
+    "MIT OR Apache-2.0",
+    "26d41b46a36d453748aedef1486d5c7a85db22e56aff34643984ea85514e94a3"
+  ],
+  "cargo:windows_x86_64_msvc@0.42.2": [
+    "MIT OR Apache-2.0",
+    "9aec5da331524158c6d1a4ac0ab1541149c0b9505fde06423b02f5ef0106b9f0"
+  ],
+  "cargo:wit-bindgen@0.57.1": [
+    "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+    "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+  ],
+  "cargo:writeable@0.6.4": [
+    "Unicode-3.0",
+    "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+  ],
+  "cargo:wry@0.57.4": [
+    "Apache-2.0 OR MIT",
+    "2c7bdc0b007462dd8a6cdb598e131e6899efa7eec16afdab4ee94b33f344c705"
+  ],
+  "cargo:yoke-derive@0.8.4": [
+    "Unicode-3.0",
+    "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
+  ],
+  "cargo:yoke@0.8.4": [
+    "Unicode-3.0",
+    "417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3"
+  ],
+  "cargo:zerofrom-derive@0.1.8": [
+    "Unicode-3.0",
+    "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
+  ],
+  "cargo:zerofrom@0.1.8": [
+    "Unicode-3.0",
+    "0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272"
+  ],
+  "cargo:zerotrie@0.2.5": [
+    "Unicode-3.0",
+    "4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f"
+  ],
+  "cargo:zerovec-derive@0.11.7": [
+    "Unicode-3.0",
+    "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a"
+  ],
+  "cargo:zerovec@0.11.9": [
+    "Unicode-3.0",
+    "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40"
+  ],
+  "npm:@biomejs/biome@2.6.9": [
+    "MIT OR Apache-2.0",
+    "45e942043cd35eee03054f1cdf93f888cac33bcd125235b43a08c303b093d73dd470253921c9564d9d979cc7a52387eb40bfffc60d8ad8143102170e2b174f40"
+  ],
+  "npm:@biomejs/cli-android-arm64@2.6.9": [
+    "MIT OR Apache-2.0",
+    "ff7023e5a886f88cfcc8304925bfc6143b29b6bf4e364de7d7065420446e53ea555cc22c94168e9eb4d8248e505555d9f63138f789b2407888bc5ae340205879"
+  ],
+  "npm:@biomejs/cli-android-x64@2.6.9": [
+    "MIT OR Apache-2.0",
+    "7ab8db5290fd2898734ec18763da12b49d5b4a2509d629145e076bd22385a0800c88aa96f86755744a80944caa89903a081885a9fd9f57e8340159778583ae62"
+  ],
+  "npm:@biomejs/cli-darwin-arm64@2.6.9": [
+    "MIT OR Apache-2.0",
+    "7ceebbb34485fa528684d3d0ee35178b3d325c697fd509b75d3227ff81ddd99db3ddec1032ba2d5883157483f164080b25d42d44b04ece0b134734e5f7cd7258"
+  ],
+  "npm:@biomejs/cli-darwin-x64@2.6.9": [
+    "MIT OR Apache-2.0",
+    "45d8d3dd9e9d2e58a2d31e84ae89dc4e9f63837f05331d91d5a79a694e016d9e3fff74c9da6036477f4a308ad96311dd1d771fbfd5f65798702a45e1834f30fe"
+  ],
+  "npm:@biomejs/cli-linux-arm64-musl@2.6.9": [
+    "MIT OR Apache-2.0",
+    "aa81b447932127c545a335456500b8d95dea088d532270e12ff61c3cf834a13cdfbf7bee8746435e3fb69cd6a1abc81ba0750cbfb316a468d10cb86941ab49f8"
+  ],
+  "npm:@biomejs/cli-linux-arm64@2.6.9": [
+    "MIT OR Apache-2.0",
+    "c7bdcea504ae40bbaf35fcd75848dfd262bde4dc652505f8786fe39ae4ab1963b3fbf8dc2d413837fdb5c81bb79f45fec1af1b27736c58dbe635a70b9f273609"
+  ],
+  "npm:@biomejs/cli-linux-x64-musl@2.6.9": [
+    "MIT OR Apache-2.0",
+    "a3bdd29358426c63853ab0e5c6da47188b9b9cbc0c5ec713df6fae8ccc14caaf68d1fe289f13bb3b39f390581c6466f02b2d51de886ba0e92a6435ea8f5bb6f6"
+  ],
+  "npm:@biomejs/cli-linux-x64@2.6.9": [
+    "MIT OR Apache-2.0",
+    "b95aea4b41c38d1cc5971f3c6697e6959bc9fb12304d4fb5d74bee9f3ad8bd94393aa5e5ff5ba031336f02ceb585e8c7ee387b89eaae289c1a81155aaeb61c49"
+  ],
+  "npm:@biomejs/cli-win32-arm64@2.6.9": [
+    "MIT OR Apache-2.0",
+    "e32bcd1b89d0189b0903f3d3540b7c201157bd8ea15e4e14763b4f9537f84133088c7ef2b0ec017b0efc6ca4e1911bf57b24701f69862c8938940669f2d7c077"
+  ],
+  "npm:@biomejs/cli-win32-x64@2.6.9": [
+    "MIT OR Apache-2.0",
+    "9b06ab35ce06120e49927b116890f224316be242020fbb27b0633cc9814ea081e29925357a458d6dc678e100daebfdf47d4642f74efbc1b0695c4f1fa74ddaba"
+  ],
+  "npm:@csstools/color-helpers@5.1.0": [
+    "MIT-0",
+    "4b5d445d6272cb4333e5262f46663c9c96131457752c2355fbb717c80810b4e3aecdbe04b207ea0ee7cbfbd7acc7bdbf78b86c45d199c1a95dbbf87e138b7804"
+  ],
+  "npm:@fontsource-variable/geist-mono@5.3.0": [
+    "OFL-1.1",
+    "bc16eec03128f4092ba800cc5ceae5011dc315c262e3f2717ae538dc5a22404467370b1f5cd9efc6f45e646d367102a6ca4e0366465d0595f7a130efcb6cc103"
+  ],
+  "npm:@fontsource-variable/geist@5.3.0": [
+    "OFL-1.1",
+    "8f49bebcb42e1b95c06281ed18256ed2ca6f946ade477133a44094573905988d664d59c03b7f25fcd10f0c2160675efb271cd82422d29934226c88983e2946ac"
+  ],
+  "npm:@isaacs/nonrecursive-glob-match@1.1.0": [
+    "BlueOak-1.0.0",
+    "18f9bf0dbbe4e512e68519f15c86bb9d3a4ad31b65e04d308f432c96cb8d889d45211394fb6fbd960502fdd805ec4cb84025a17c4b20c6294c44c09d1cf7c37f"
+  ],
+  "npm:@tauri-apps/api@2.12.5": [
+    "Apache-2.0 OR MIT",
+    "1bd40832de5fcc40fe692e108552b7c351d62caa4b2301ff327a42afdcf5ba01841e74b63919aaacb91cd2e00b3a344ae2a5c9cbee188b0f0b0e5fca89c0b51e"
+  ],
+  "npm:@tauri-apps/cli-darwin-arm64@2.12.6": [
+    "Apache-2.0 OR MIT",
+    "5289309358457c9a06e78fa40fc894d12b77de300890dbe88e78c47c167a51b2f9ae7335d00885c144bfd831d327d478fca6dae14e38bfb7637ccb961534207a"
+  ],
+  "npm:@tauri-apps/cli-darwin-x64@2.12.6": [
+    "Apache-2.0 OR MIT",
+    "5a16a1ab37321c2a42ce1e1369fd196c19ba9c692fb8e4a1e5f7eb80e3bb11d61a61ef910502bc2ce945bbe6db8ee979bfd71d2c38b791ca3ed3eec8959b5354"
+  ],
+  "npm:@tauri-apps/cli-linux-arm-gnueabihf@2.12.6": [
+    "Apache-2.0 OR MIT",
+    "181eb078dfa2147c62159f5238a5ba7c8362b3b827c688683a5751eecaf205eeee69abe414668c09ad3242ce678de5cf5afce513d593435df3f280e39aa2be5b"
+  ],
+  "npm:@tauri-apps/cli-linux-arm64-gnu@2.12.6": [
+    "Apache-2.0 OR MIT",
+    "99d1e850560a7f3b54b4f284d02da1846904a3b8fab305e383ee724512920fb03680b9113d01485d60ff0c062188975e024c80f0c08fea7bef2af83fe18af259"
+  ],
+  "npm:@tauri-apps/cli-linux-arm64-musl@2.12.6": [
+    "Apache-2.0 OR MIT",
+    "d81c41fbd6b7251374789d2dd2a19ef082897e004b3990c4f1ae3df4e5c7fb283827d6cca522b5a075c1c671ee48715685bcb842743fb7eb017fbb510b451978"
+  ],
+  "npm:@tauri-apps/cli-linux-riscv64-gnu@2.12.6": [
+    "Apache-2.0 OR MIT",
+    "b1be7c46c3477b1f5056a1dd37571ff4c3256a651602d935373bb14d96a55270541df6e521b7bbd617e6748eb084367ce0cb9f80e75e83f6f3be1adb652d6bd3"
+  ],
+  "npm:@tauri-apps/cli-linux-x64-gnu@2.12.6": [
+    "Apache-2.0 OR MIT",
+    "6406f8fc21d199adc4ae32f64467c78c84d350122ce33c927f4848962f4175d3ad11d4b1d337b484483197e1df0557393845bf4266e2676136f829241dcf0f72"
+  ],
+  "npm:@tauri-apps/cli-linux-x64-musl@2.12.6": [
+    "Apache-2.0 OR MIT",
+    "b9e4b33360eeeabe22d5dfe56f2f6412fae13e75f0e7333f558bdc5b595d1164a9914c95a21b015e4983f94eef32c9045b9b5778251e9e48bb9d8571c86046a5"
+  ],
+  "npm:@tauri-apps/cli-win32-arm64-msvc@2.12.6": [
+    "Apache-2.0 OR MIT",
+    "e9b98eb7605049ed016dafb908971329230bed53980f1ca200ac81ae3a3ce95c4c742d6eb08426925bb75dcf37b374282b5ace330c1b00d94f17a8b94769af22"
+  ],
+  "npm:@tauri-apps/cli-win32-ia32-msvc@2.12.6": [
+    "Apache-2.0 OR MIT",
+    "f6af5914db85ade05ccf0c89ba1865ac4381cc60a5c165188ab43618197ae98e8468d975ec874b1fc4d1aa863dc180752e772d3418be15afd6306b4503806d15"
+  ],
+  "npm:@tauri-apps/cli-win32-x64-msvc@2.12.6": [
+    "Apache-2.0 OR MIT",
+    "8a89fb0a16e3db544ec4c4698d0ec6f2bcf9b0839a23b228050ba6d68ab9b25d55e73196c9cfe86270ab42156a3b64f12bf9410d6c6deb8f01ccb8b4d926375e"
+  ],
+  "npm:@tauri-apps/cli@2.12.6": [
+    "Apache-2.0 OR MIT",
+    "fdc39e420aaaf0f0433ce0ce8e34f4607b38ab12821dc40c58c8819b8acb33724dafd99913e3c734a38ae3302484852d60c34bff47f0796e3c54dbf30f501ba8"
+  ],
+  "npm:argparse@3.0.4": [
+    "PSF-2.0",
+    "7f058add9ab6da5e172498f1e667011c68a4224fa126a3bedf674f9b426eafbfabb46e71d6c70e8d27dd4fd64a7961cfa6cc9afe5d071cae2d0c8981913aedbc"
+  ],
+  "npm:caniuse-lite@1.0.30001828": [
+    "CC-BY-4.0",
+    "ecc59e4fedc396ba6e0f26d358797865bd59f346757cb2e7397b818c35de6f30d572a9c4594955f0971b01283c07c061716f104f6522475280b736052191d960"
+  ],
+  "npm:glob@14.0.9": [
+    "BlueOak-1.0.0",
+    "6ffe969e9e3861a0d612382c51db8f78eab65ffd7f66f851a523b0288e7e4290ad2ca1a90b274c5ee4037268aa14e568b133a823e83bbd7c19ae6a73f5b53d2f"
+  ],
+  "npm:graceful-fs@4.2.12": [
+    "BlueOak-1.0.0",
+    "8aec86176138a1a7d07cfb11ac6db0b58d882eea4c86fb5dae1cebc41fb455c8ec3e948fb6da5f61d8e71851ac4e2e4c6891632358ce2873d0e944db4e3f5303"
+  ],
+  "npm:isexe@3.1.5": [
+    "BlueOak-1.0.0",
+    "e81ded2ed16ab504b87a46abbcb54c67e5fe565bd07a46dee2d69491ffeb8553b777f874336adf0119bfa572dc3c4b238ccb0582b1604ab85023171256b073f3"
+  ],
+  "npm:lightningcss-android-arm64@1.33.0": [
+    "MPL-2.0",
+    "804a514da94a768b29e016fca96b5cda23a013949e2079694b5ba9f5b16adb003262197551d4ce6d88877bdf3310cf5242f4a8a906752100f424da60dcc979a6"
+  ],
+  "npm:lightningcss-darwin-arm64@1.33.0": [
+    "MPL-2.0",
+    "49c89acfc79e9cd4ca9fd6f7b7bfb1af48a94e9f58c4a418e27a704379ab46e2f404054704bc99c687e168a04056dce6b5167fcd3ca8d3fb68e01d6e586fc38e"
+  ],
+  "npm:lightningcss-darwin-x64@1.33.0": [
+    "MPL-2.0",
+    "67950f031ceb8e558d3721b2ea2eb9709cf3be02790f74fac0cbecfa05a963d77ba9184036bc6a029e8b871220661584c35f117c94c6711c63b8b201afe9bc5d"
+  ],
+  "npm:lightningcss-freebsd-x64@1.33.0": [
+    "MPL-2.0",
+    "41033f4e2fe141a8c9c0263e4625ae099f6c76d23f5d093b9c32b9bc2f2491dc22c5ecce94382f0f1efe453f908cae857054f8329b2ea019c7228fcedd2b5146"
+  ],
+  "npm:lightningcss-linux-arm-gnueabihf@1.33.0": [
+    "MPL-2.0",
+    "37b15505eea24b6e0c94ce91ff84414f11a14217991aceed890f54df652d17be4dccfe50ef158f46a2c108ac65450464deb6358c220f2f3c7b5b33a1b942112d"
+  ],
+  "npm:lightningcss-linux-arm64-gnu@1.33.0": [
+    "MPL-2.0",
+    "8f6bff8ad9b2e0794dc6573abe829762006a362d0d8362d2860e33ec6b9fa4482cd393fedacb815728bd23a607ab9ba8545c7d1138a7dde08484b5725c64272a"
+  ],
+  "npm:lightningcss-linux-arm64-musl@1.33.0": [
+    "MPL-2.0",
+    "ca23b944e32e6108176c2eb4ca3654e4261215918a5cbd071404d7b7d987267d7ecd6e79a02b4c23d35f7158582cc1432fb815ee804fa27fc498c3068363afb5"
+  ],
+  "npm:lightningcss-linux-x64-gnu@1.33.0": [
+    "MPL-2.0",
+    "6abf89bbb2e670dd09a381692f88691726f0346f7fdc0fc1af9296da7da3c8e0e0dcc1195da0d800375e9a8352f810cd7cc80abf29492e3e12e6dc9101cb6e02"
+  ],
+  "npm:lightningcss-linux-x64-musl@1.33.0": [
+    "MPL-2.0",
+    "4588986e4a24c34b6b7caaaacdf179e658229f010fac3dce2437d3b89cc5b3530aea21670de9dacf57ea2cbb57e084c6dce92d2505ce7936b0d5ac2b0409593f"
+  ],
+  "npm:lightningcss-win32-arm64-msvc@1.33.0": [
+    "MPL-2.0",
+    "d4af8c3df2d2155a69873a5d6df92195693ac01ad339b0734b64fa75bd743cd399811f46a15b005b3c0dcae8546186d3a76de3fb846b9dc7ee8d9e2e0335efc0"
+  ],
+  "npm:lightningcss-win32-x64-msvc@1.33.0": [
+    "MPL-2.0",
+    "3a5108083c7f5e5d05a92a786ebcbccc59c2bc6a628371a5e200aabaf6301eea892840b5fa7f4d8039e216fa871a632fd5992a0c9ac3a8a292ca44c35fe7a1b8"
+  ],
+  "npm:lightningcss@1.33.0": [
+    "MPL-2.0",
+    "5a4503ae88ee26cd3192019fdae756c5adf21814713edc54901efd8ba68264b46073b3ccf1f65ef53a2c7cf0dcbc4a5065bb850129c762644b04b51b98b38820"
+  ],
+  "npm:lru-cache@11.5.3": [
+    "BlueOak-1.0.0",
+    "53837c160ce65b173c935547f0aafa950835f14ec58ef6f2eb05c75515ff659ec8c166d1320ad16cfd16adbe6ae4d5629ebca9e1241a9a91ca76fb5e708b7152"
+  ],
+  "npm:minimatch@11.0.10": [
+    "BlueOak-1.0.0",
+    "2f7fdc8e143913a95fb74542a7fda63b721cef8467bad2b2debcfb886c29ffac3584a70edbada0dab6df69c172c3a7818a0e4e748d27bb93e9b80d3f590b3d4f"
+  ],
+  "npm:minipass@7.1.3": [
+    "BlueOak-1.0.0",
+    "b44047a839c8a0cff5ad7304d738246bd83a43695ca029311cbb9cece0c9e41c5b3f977873667970682d5c092ee7ddb4d02c7b762b874ce61f4810fc9fa9a6f0"
+  ],
+  "npm:nodemailer@10.6.1": [
+    "MIT-0",
+    "77b91f15f4bfb51e0071af9206f45a43e31728dbfb77626245ee53c5a45c153fe460c8781863e75bd68a92c4c812fc846c0eddffb1d8584e183c3107c73263fe"
+  ],
+  "npm:path-scurry@3.0.3": [
+    "BlueOak-1.0.0",
+    "21eddcdc5fbb5893940abd2bf15f2e12e9d8e528f83c6143a0166f170ec998726cffe1f91992be1ac20cf2d1cc719cbb736ed98fe53534e715cea942eed049a6"
+  ],
+  "npm:postgres@4.1.1": [
+    "Unlicense",
+    "d64243a23a8d642fa24c71d787a7a27f427df0b52dc8b01e3defea916d462b7e5e876262c65b008882aadc5188fb1a88f925064cda1dcdfed349c55e208c94ba"
+  ],
+  "npm:pretendard@1.3.9": [
+    "OFL-1.1",
+    "3da400003c8b639bf89181709294891db492608922ae263fd715f0ef94caa19f54410a9e53eb6f3f4e724dd6405a26e2218a28f192ad46ff0f33bc3421acb04b"
+  ],
+  "npm:type-fest@4.41.0": [
+    "(MIT OR CC0-1.0)",
+    "4de4d243a1f9607be9a95c0145c9cb0c20670ce1d662eec8bc66c74fa37c00eca672bf4f2468dcd464ed896653620d0d0a0630be761612454285002bf5b8dfc0"
+  ],
+  "npm:victory-vendor@37.4.1": [
+    "MIT AND ISC AND BSD-3-Clause",
+    "81e578a761957d533d9609bd6514b7a6fb1b00f4be0541a133d5bd9cfccf1d32a2fbff8a8cdac55dd80fe8a906f97b29359baf71799c85caed9257ee4388278b"
+  ]
+}

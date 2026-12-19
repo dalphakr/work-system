@@ -1,0 +1,75 @@
+name: Distribution compliance
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '25 2 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: compliance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  policy:
+    name: Dependency policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.24.0
+      - run: python3 -m pip install PyYAML==6.0.3
+      - run: python3 ops/compliance/test_policy.py && python3 ops/compliance/policy.py
+      - run: python3 ops/compliance/osv.py --macos
+      - run: node ops/compliance/distribution.mjs "$RUNNER_TEMP/notices" ci "$GITHUB_SHA"
+      - run: node --test apps/desktop/test/github-release.mjs
+
+  native:
+    name: macOS native libraries
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.24.0
+          cache: pnpm
+      - run: pnpm --filter @work-system/db... install --frozen-lockfile
+      - run: node ops/compliance/verify-macos.mjs
+
+  container:
+    name: Linux distribution
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build with the release plugins and inspect the final filesystem
+        run: |
+          set -eu
+          docker build --build-arg WORK_SYSTEM_RELEASE_VERSION=0.1.1 --build-arg WORK_SYSTEM_RELEASE_COMMIT="$GITHUB_SHA" -t work-system-ci .
+          docker run --rm --network none --entrypoint sh work-system-ci -ec '
+            for f in LICENSE NOTICE sbom.cdx.json THIRD-PARTY-NOTICES.txt THIRD_PARTY_NOTICES.md licenses/npm/notices.txt licenses/cargo/notices.txt; do
+              test -s "/app/licenses/$f"
+            done
+            node -e "if (Number(process.versions.node.split(\".\")[1]) < 24) process.exit(1)"
+            pg=$(find /app/node_modules -path "*/native/bin/postgres" -type f -print -quit)
+            test -n "$pg"
+            "$pg" --version | grep -F 18.7
+            ldd "$pg"
+            ! find /app -name "libiconv*.so*" | grep .
+            test -s /app/apps/server/dist/included-plugins/pdf/licenses/pdfjs.txt
+          '

@@ -81,9 +81,12 @@ export function githubRelease({ tag, commit }, output) {
       const base = `https://github.com/${repository}/releases/download/${tag}`;
       const notes = [
         "Apple Silicon Mac · macOS 15 이상",
+        "기존 0.1.1675 이하 통합형 사용자는 통합형 설치 파일을 한 번 직접 설치하세요.",
         `- [통합형 Work System Server](${base}/${installers[1].file}) · 이 Mac에서 워크스페이스 운영`,
         `- [접속용 Work System](${base}/${installers[0].file}) · 기존 워크스페이스에 참여`,
         `- [Linux 서버 빌드용 소스](${base}/${dockerArchive}) · [SHA-256](${base}/${checksums})`,
+        `- [Elastic License 2.0](${base}/LICENSE) · [NOTICE](${base}/NOTICE) · [Third-party notices](${base}/THIRD-PARTY-NOTICES.txt)`,
+        `- [CycloneDX SBOM](${base}/sbom.cdx.json) · [Corresponding sources](${base}/Work-System-Third-Party-Sources.tar.gz) · [Signed update](${base}/integrated-update.json)`,
       ].join("\n");
       const draft = api(
         "releases",

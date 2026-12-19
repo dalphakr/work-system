@@ -25,6 +25,9 @@ import {
 } from "../apps/desktop/native/updates/manifest.mjs";
 import { developerIdTeam } from "../apps/desktop/scripts/developer-id.mjs";
 import { withInstaller } from "../apps/desktop/scripts/installer-app.mjs";
+import { verifyIntegratedPostgres } from "../apps/desktop/scripts/postgres-native.mjs";
+import { verifyDistribution } from "./compliance/distribution.mjs";
+import { archiveSources } from "./compliance/sources.mjs";
 import {
   checkTarget,
   dockerContext,
@@ -139,6 +142,13 @@ async function build(stage) {
       dmg,
       async (path) => {
         checkApplication(path, signature, app.product);
+        await verifyDistribution(
+          join(path, "Contents/Resources/runtime/licenses"),
+          version,
+          commit.slice(0, 12),
+        );
+        if (app.product === integratedProduct)
+          await verifyIntegratedPostgres(path);
         if (mode === "--publish" && app.product === integratedProduct) {
           const metadata = JSON.parse(
             await readFile(
@@ -159,6 +169,7 @@ async function build(stage) {
   // Build-only runs do not need access to the release signing key.
   let update;
   if (mode === "--publish") {
+    await archiveSources(stage, assets);
     run(process.execPath, [
       "apps/desktop/scripts/sign-release.mjs",
       "--integrated",

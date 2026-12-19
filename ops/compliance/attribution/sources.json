@@ -1,0 +1,16 @@
+{
+  "aws-sdk-js-v3.txt": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/86b3dcd6619aa3a5972f2e189b0e0b83d9a07ffe/LICENSE",
+  "biome.txt": "https://raw.githubusercontent.com/biomejs/biome/cfef4254da12420b9c832ad4ba45e2f75f0f3f34/LICENSE-MIT",
+  "brocli.txt": "https://raw.githubusercontent.com/drizzle-team/brocli/85eaa3d4ea2be3b93b055c022e1ea3f5c0968581/LICENSE",
+  "drizzle-orm.txt": "https://raw.githubusercontent.com/drizzle-team/drizzle-orm/eab8bedbb65d5429c54e612ddbd88aa23091d398/LICENSE",
+  "embla-carousel.txt": "https://raw.githubusercontent.com/davidjerleke/embla-carousel/0fe65834136f1aa35e4c1a4a477e5ccb4bb5ee54/LICENSE",
+  "napi-rs.txt": "https://raw.githubusercontent.com/napi-rs/napi-rs/4fff029f67693d08be0ff16818eb9ead2637a99e/LICENSE",
+  "oxc-resolver.txt": "https://raw.githubusercontent.com/oxc-project/oxc-resolver/f4bd0eeaa6045b42f2ac6de3bd9a4102514082a4/LICENSE",
+  "oxc.txt": "https://raw.githubusercontent.com/oxc-project/oxc/161d6b5583ad2d881d08fc9a560604fbfe482f8e/LICENSE",
+  "pi-mono.txt": "https://raw.githubusercontent.com/earendil-works/pi-mono/8b57630bc91a0c8f18ad3dcfa8fcf0f67623d780/LICENSE",
+  "postgres.txt": "https://raw.githubusercontent.com/porsager/postgres/1cc66f42c06e328636952774852b63a8ee4620ed/UNLICENSE",
+  "react-remove-scroll-bar.txt": "https://raw.githubusercontent.com/theKashey/react-remove-scroll-bar/7301c160fda44cb8cf2b9fdfde61efad35736196/LICENSE",
+  "saxes.txt": "https://raw.githubusercontent.com/lddubeau/saxes/211fa0ebec9b628affc09219199639887174bfc3/LICENSE",
+  "storybook.txt": "https://raw.githubusercontent.com/storybookjs/storybook/deb929b1e1a943a37da82946fa11b42b983d704e/LICENSE",
+  "vite-plugin-react-docgen-typescript.txt": "https://raw.githubusercontent.com/joshwooding/vite-plugin-react-docgen-typescript/ffd553bece174c3cda7b33268648ca2ff2f6b357/LICENSE"
+}

@@ -1911,6 +1911,14 @@ fn setup_menu_and_updates(app: &mut tauri::App) -> Result<(), Box<dyn std::error
     )?;
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| {
+        if event.id().as_ref() == "licenses" {
+            if let Ok(resources) = app.path().resource_dir() {
+                let folder = resources.join("runtime/licenses");
+                if folder.join("LICENSE").is_file() {
+                    let _ = Command::new("/usr/bin/open").arg(folder).status();
+                }
+            }
+        }
         if event.id().as_ref() == "manage-workspaces" {
             if let Some(w) = app.get_webview_window("register") {
                 let _ = w.eval("window.dispatchEvent(new Event('work-system:choose-workspace'))");

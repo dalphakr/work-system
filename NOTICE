@@ -1,0 +1,30 @@
+Work System
+Copyright (c) 2026 주식회사 달파 (DALPHA Inc.) and Jinsu Choi
+https://github.com/dalphakr/work-system
+
+License grant
+
+The rights holders offering Work System grant you the Elastic License 2.0
+(ELv2) in LICENSE for their original software and documentation, to the
+extent they have authority to license those materials. Each rights holder
+retains copyright in their own work.
+
+This grant covers all past commits and releases, including copies distributed
+before this notice or without a LICENSE file. It also covers the current
+version and all future commits and releases as they become available. This
+grant does not revoke or narrow any rights already granted to you.
+
+Scope
+
+Third-party code, assets and other separately licensed materials retain their
+own terms. Inclusion in this repository or in a distribution does not by
+itself relicense an SDK, plugin or other component under ELv2. Where rights
+are unclear, obtain confirmation from the relevant rights holder before use
+or redistribution. See THIRD_PARTY_NOTICES.md for sources and license texts.
+
+Redistribution
+
+Give every recipient of any part covered by ELv2 a copy of LICENSE. Preserve
+licensing, copyright and other notices. Prominently identify modified copies
+as modified and retain the notices required by the components you include.
+See TRADEMARK.md for guidance on the Work System name and logo.

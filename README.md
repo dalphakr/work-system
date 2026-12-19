@@ -13,6 +13,7 @@
   <a href="#get-started">Get started</a> ·
   <a href="https://work-system.dalpha.so/">Demo</a> ·
   <a href="https://work-system.dalpha.so/docs/">Docs</a> ·
+  <a href="#license">License</a> ·
   <a href="README.ko.md">한국어</a>
 </p>
 
@@ -306,6 +307,18 @@ To run an agent on your Mac, open **AI Models & Agents → Agents → Add agent*
 
 ## Development and contributions
 
-The [architecture guide](docs/architecture.md) covers the [desktop app](apps/desktop), [web client](apps/web), [local runtime](apps/local), and [server](apps/server). Use the Node.js and pnpm versions in [package.json](package.json), install dependencies with `pnpm install --frozen-lockfile`, and run the checks for the packages you change.
+The [architecture guide](docs/architecture.md) covers the [desktop app](apps/desktop), [web client](apps/web), [local runtime](apps/local), and [server](apps/server). Use Node.js 22.24.0 and the pnpm version pinned in [package.json](package.json). Install dependencies with `pnpm install --frozen-lockfile` and run the checks for the packages you change.
 
 [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/dalphakr/work-system/issues) · [Private security reports](SECURITY.md) · [macOS builds and releases](ops/release-mac.md) · [Releases](https://github.com/dalphakr/work-system/releases)
+
+## License
+
+Copyright © 2026 주식회사 달파 (DALPHA Inc.) and Jinsu Choi.
+
+Work System is source-available under the [Elastic License 2.0 (ELv2)](LICENSE). You can run it yourself for personal use or for your organization's own work, including commercial use, regardless of company size.
+
+You may not offer Work System to third parties as a hosted or managed service that gives users access to any substantial set of its features or functionality. This applies to both free and paid services.
+
+The [license grant](NOTICE) covers all past, current and future commits and releases to the extent the rights holders can license them. Previously granted rights remain in effect. Third-party and separately licensed components keep their own terms.
+
+[Trademark guidance](TRADEMARK.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)

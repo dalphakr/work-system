@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwind from "@tailwindcss/vite";
 import { build } from "vite";
+import { bundleReport } from "../../ops/compliance/modules.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
@@ -65,7 +66,7 @@ for (const entry of ["viewer", "global"]) {
   const result = await build({
     root,
     configFile: false,
-    plugins: [tailwind()],
+    plugins: [tailwind(), bundleReport("pdf-" + entry)],
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
     build: {
       write: false,
