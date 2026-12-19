@@ -109,28 +109,32 @@ export async function copyEmbeddedPostgres(source, destination) {
   const native = join(destination, "native");
   const work = await mkdtemp(join(tmpdir(), "ws-postgres-"));
   try {
-    await cp(input, destination, {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-      async filter(path) {
-        const key = relative(input, path);
-        if (
-          key === "native/pg-symlinks.json" ||
-          excluded.test(basename(path)) ||
-          replacements.some(
-            ([, id, alias]) =>
-              key === "native/lib/" + id || key === "native/lib/" + alias,
+    // Node 22.24 also rejects a pre-existing destination directory with
+    // errorOnExist. Reserve the root, then copy each child exclusively.
+    for (const entry of await readdir(input)) {
+      await cp(join(input, entry), join(destination, entry), {
+        recursive: true,
+        force: false,
+        errorOnExist: true,
+        async filter(path) {
+          const key = relative(input, path);
+          if (
+            key === "native/pg-symlinks.json" ||
+            excluded.test(basename(path)) ||
+            replacements.some(
+              ([, id, alias]) =>
+                key === "native/lib/" + id || key === "native/lib/" + alias,
+            )
           )
-        )
-          return false;
-        assert(
-          !(await lstat(path)).isSymbolicLink(),
-          "Unexpected Postgres symlink: " + key,
-        );
-        return true;
-      },
-    });
+            return false;
+          assert(
+            !(await lstat(path)).isSymbolicLink(),
+            "Unexpected Postgres symlink: " + key,
+          );
+          return true;
+        },
+      });
+    }
     const links = await json(join(input, "native/pg-symlinks.json"));
     await writeFile(
       join(native, "pg-symlinks.json"),
