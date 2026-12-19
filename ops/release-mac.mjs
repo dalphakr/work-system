@@ -1,6 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
-import { copyFile, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -10,6 +17,12 @@ import {
   developerIdSigner,
   satisfies,
 } from "../apps/desktop/native/updates/macos-signature.mjs";
+import {
+  githubUpdateFeed,
+  integratedInstaller,
+  integratedProduct,
+  integratedUpdateFile,
+} from "../apps/desktop/native/updates/manifest.mjs";
 import { developerIdTeam } from "../apps/desktop/scripts/developer-id.mjs";
 import { withInstaller } from "../apps/desktop/scripts/installer-app.mjs";
 import {
@@ -88,6 +101,7 @@ async function build(stage) {
   // GitHub authentication is needed only in the release driver.
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
+  if (mode === "--publish") env.WORK_SYSTEM_UPDATE_FEED_URL = githubUpdateFeed;
   const run = (program, args) =>
     execFileSync(program, args, { cwd: source, env, stdio: "inherit" });
   await mkdir(assets);
@@ -123,11 +137,46 @@ async function build(stage) {
     await copyFile(built, dmg);
     await withInstaller(
       dmg,
-      (path) => checkApplication(path, signature, app.product),
+      async (path) => {
+        checkApplication(path, signature, app.product);
+        if (mode === "--publish" && app.product === integratedProduct) {
+          const metadata = JSON.parse(
+            await readFile(
+              join(path, "Contents/Resources/runtime/release.json"),
+              "utf8",
+            ),
+          );
+          if (
+            metadata.updateFeedUrl !== githubUpdateFeed ||
+            metadata.integratedUpdateProtocol !== 1
+          )
+            throw Error("Unexpected integrated update source");
+        }
+      },
       app.title + ".app",
     );
   }
-  const files = await manifest(assets);
+  // Build-only runs do not need access to the release signing key.
+  let update;
+  if (mode === "--publish") {
+    run(process.execPath, [
+      "apps/desktop/scripts/sign-release.mjs",
+      "--integrated",
+      join(assets, integratedInstaller),
+      stage,
+    ]);
+    await rename(
+      join(stage, integratedUpdateFile),
+      join(assets, integratedUpdateFile),
+    );
+    update = {
+      ...candidate,
+      publicKey: await readFile(
+        join(source, "apps/desktop/release/public.pem"),
+      ),
+    };
+  }
+  const files = await manifest(assets, update);
   await mkdir(join(output, ".."), { recursive: true });
   await rename(assets, output);
   console.log("Verified installers and checksums:", output);

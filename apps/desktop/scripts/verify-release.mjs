@@ -9,6 +9,7 @@ import {
 import {
   digest,
   integratedProduct,
+  integratedUpdateFile,
   product,
   signedRelease,
 } from "../native/updates/manifest.mjs";
@@ -26,7 +27,7 @@ const [directory, dmg, previousDmg] = args;
 const key = await readFile(new URL("../release/public.pem", import.meta.url));
 const envelope = JSON.parse(
   await readFile(
-    join(directory, integrated ? "integrated-update.json" : "update.json"),
+    join(directory, integrated ? integratedUpdateFile : "update.json"),
     "utf8",
   ),
 );

@@ -56,9 +56,9 @@
 
 | 항목 | 상태 |
 |---|---|
-| 서버 접속 | [외부 고정 HTTPS](https://raisa-unconstrued-gangly.ngrok-free.dev/) · [같은 LAN](http://192.168.31.182:60629/). Mac mini의 터널은 등록된 고정 도메인을 사용한다. 브라우저 첫 접속 안내가 뜨면 Visit Site를 누른다. |
+| 서버 접속 | 워크스페이스 관리자에게 받은 HTTPS 주소나 초대 링크를 사용한다. |
 | 시험용 계정 | 운영 소유자 `owner@work-system.test`와 초대 구성원 `member@work-system.test`의 로그인을 확인했다. 비밀번호는 Mac mini의 `~/Library/Application Support/Work System/Server/owner-access.json`에 있다. `ops/accounts.py`는 로컬 주소로 실행한다. |
-| MacBook 설치본 | [Apple Silicon DMG 0.1.1221](https://raisa-unconstrued-gangly.ngrok-free.dev/downloads/releases/f2dc07d3e067/Work-System-macOS-arm64.dmg) · [LAN 다운로드](http://192.168.31.182:60629/downloads/releases/f2dc07d3e067/Work-System-macOS-arm64.dmg). 빌드 `f2dc07d3e067`. 앱과 DMG 모두 Developer ID 서명과 Apple 공증을 받았다. 두 주소의 SHA-256은 `fac74774ca5e4151752adc20373c0cefdd2142a3df358bc57dae79751c1db178`이다. |
+| Mac 설치본 | [접속용](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg) · [통합형](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-Integrated-macOS-arm64.dmg) · [최신 SHA-256](https://github.com/dalphakr/work-system/releases/latest/download/SHA256SUMS) |
 | GitHub App 연결 | `addit-develop`의 App 설치와 `jin-su-choi`(Owner)·`dev-addit`(Member)의 연결을 확인했다. 두 계정 모두 연결됐으며 상태 변화는 폴링으로 받는다. |
 | 디자인 미리보기 | [Storybook](https://work-system-storybook.jinsu-choi24317.chatgpt.site). Sites 비공개 배포라 소유자 계정으로 로그인해야 열린다. Codex 자동화 "Work System Storybook 미리보기 갱신"이 30분마다 `packages/ui/scripts/build-preview.mjs`로 main 변경을 확인하고, 바뀌었으면 다시 빌드해 배포한다. |
 

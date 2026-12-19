@@ -4,6 +4,18 @@ import { createReadStream } from "node:fs";
 export const product = "app.work-system.desktop";
 export const integratedProduct = "app.work-system.integrated";
 export const integratedInstaller = "Work-System-Integrated-macOS-arm64.dmg";
+export const releaseRepository = "dalphakr/work-system";
+export const integratedUpdateFile = "integrated-update.json";
+const releases = `https://github.com/${releaseRepository}/releases`;
+export const githubUpdateFeed = `${releases}/latest/download/${integratedUpdateFile}`;
+
+export function integratedInstallerUrl(feed, version) {
+  // Latest can move between reading the signed manifest and downloading the DMG.
+  return feed === githubUpdateFeed
+    ? `${releases}/download/v${version}/${integratedInstaller}`
+    : new URL(integratedInstaller, feed).href;
+}
+
 export const installer = "Work-System-macOS-arm64.dmg";
 export const maxSize = 512 * 1024 * 1024;
 

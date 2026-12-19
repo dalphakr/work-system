@@ -8,6 +8,7 @@ import {
   digest,
   integratedInstaller,
   integratedProduct,
+  integratedUpdateFile,
   product,
   signedRelease,
   validRelease,
@@ -83,7 +84,7 @@ await withInstaller(
     signedRelease(envelope, published, expectedProduct);
     await mkdir(output, { recursive: true });
     await writeFile(
-      join(output, integrated ? "integrated-update.json" : "update.json"),
+      join(output, integrated ? integratedUpdateFile : "update.json"),
       JSON.stringify(envelope) + "\n",
     );
     await writeFile(

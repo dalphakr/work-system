@@ -157,7 +157,7 @@ Mac mini에서 `python3 ops/service.py sync-public-url`을 실행하면 현재 �
 
 ### 고정 도메인으로 전환할 때 Origin 제거 옵션 해제
 
-**사용자가 고정 도메인을 지정하기 전에는 현재 ngrok 프로세스와 옵션을 유지한다.** 사용자 접속이 끝나도 터널이나 Mac mini를 재시작하지 않는다. 서버의 명시적 HTTPS origin 검사는 계속 적용한다.
+아래 절차는 이전 독립 서버의 전환 절차다. 통합형 Mac 서버의 공개 HTTPS 주소 설정은 [통합형 앱 문서](../docs/integrated-app.md)를 따른다. 앱 갱신은 워크스페이스 도메인과 별개로 [GitHub 릴리스](release-mac.md)를 사용한다.
 
 1. 사용자가 지정한 고정 도메인을 터널에서 사용할 수 있는지 확인한다. PM과 전환 시각을 정하고, 진행 중인 GitHub App 생성·설치·계정 인증이 끝났는지 확인한다. 임시 터널을 먼저 재시작하면 주소가 달라져 기존 GitHub App의 콜백이 끊길 수 있다.
 2. 합의한 시간에 고정 도메인을 기존 운영 포트로 연결하고, 이 전환에서 터널의 요청 `Origin` 제거 옵션을 해제한다. `python3 ops/service.py sync-public-url`의 결과가 지정한 HTTPS origin과 정확히 일치하는지 확인한다. 다른 주소이거나 후보가 여러 개이면 공개 URL·콜백 전환을 중단한다.

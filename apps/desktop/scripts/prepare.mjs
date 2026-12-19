@@ -13,6 +13,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { releaseVersion } from "../../../ops/release-version.mjs";
+import { githubUpdateFeed } from "../native/updates/manifest.mjs";
 import { bundleHost, bundleLocal } from "./bundle-host.mjs";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
@@ -157,8 +158,7 @@ if (integrated) {
     ),
   );
   const feed = new URL(
-    process.env.WORK_SYSTEM_UPDATE_FEED_URL ||
-      "https://raisa-unconstrued-gangly.ngrok-free.dev/downloads/integrated-update.json",
+    process.env.WORK_SYSTEM_UPDATE_FEED_URL || githubUpdateFeed,
   );
   if (feed.protocol !== "https:" || feed.username || feed.password || feed.hash)
     throw Error("Expected an HTTPS integrated release feed");

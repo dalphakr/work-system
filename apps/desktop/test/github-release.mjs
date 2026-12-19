@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,6 +16,13 @@ import {
 } from "../../../ops/release-assets.mjs";
 import { checkReleasePolicy } from "../../../ops/release-github.mjs";
 import { releaseVersion } from "../../../ops/release-version.mjs";
+import {
+  githubUpdateFeed,
+  integratedInstaller,
+  integratedInstallerUrl,
+  integratedProduct,
+  integratedUpdateFile,
+} from "../native/updates/manifest.mjs";
 
 const commit = "1".repeat(40);
 const candidate = { tag: "v0.1.1666", commit };
@@ -49,7 +57,7 @@ test("first-parent numbering ignores side commits and rejects shallow histories"
   assert.throws(() => releaseVersion(shallow), /full Git history/);
 });
 
-test("package a pinned Docker context and the four stable release filenames", async (t) => {
+test("build-only packages Docker and both installers without a signing key", async (t) => {
   const dir = await temp(t);
   const repo = resolve(import.meta.dirname, "../../..");
   const hash = execFileSync("git", ["rev-parse", "HEAD"], {
@@ -84,6 +92,86 @@ test("package a pinned Docker context and the four stable release filenames", as
   );
 });
 
+test("GitHub Latest supplies the feed and the signed version pins the installer", () => {
+  assert.equal(
+    githubUpdateFeed,
+    "https://github.com/dalphakr/work-system/releases/latest/download/integrated-update.json",
+  );
+  assert.equal(
+    integratedInstallerUrl(githubUpdateFeed, "0.1.1676"),
+    "https://github.com/dalphakr/work-system/releases/download/v0.1.1676/Work-System-Integrated-macOS-arm64.dmg",
+  );
+  assert.equal(
+    integratedInstallerUrl("https://example.org/custom/feed.json", "0.1.1676"),
+    "https://example.org/custom/" + integratedInstaller,
+  );
+});
+
+test("publication binds the signed integrated feed to the exact DMG and commit", async (t) => {
+  const dir = await temp(t);
+  for (const file of [dockerArchive, ...installers.map((item) => item.file)])
+    await writeFile(join(dir, file), file);
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const update = { ...candidate, publicKey };
+  const signMetadata = async (overrides = {}) => {
+    const data = Buffer.from(
+      JSON.stringify({
+        version: candidate.tag.slice(1),
+        build: commit.slice(0, 12),
+        product: integratedProduct,
+        installer: integratedInstaller,
+        target: "darwin-arm64",
+        size: Buffer.byteLength(integratedInstaller),
+        sha256: createHash("sha256").update(integratedInstaller).digest("hex"),
+        ...overrides,
+      }),
+    );
+    await writeFile(
+      join(dir, integratedUpdateFile),
+      JSON.stringify({
+        payload: data.toString("base64"),
+        signature: sign(null, data, privateKey).toString("base64"),
+      }),
+    );
+  };
+  await assert.rejects(manifest(dir, update), { code: "ENOENT" });
+  await signMetadata();
+  const files = await manifest(dir, update);
+  assert.deepEqual(
+    files.map(({ name }) => name),
+    assets.map(({ name }) => name),
+  );
+  const sums = await readFile(join(dir, "SHA256SUMS"), "utf8");
+  assert.ok(
+    sums.includes(
+      files.find(({ name }) => name === integratedUpdateFile).digest.slice(7) +
+        "  " +
+        integratedUpdateFile +
+        "\n",
+    ),
+  );
+  await assert.rejects(
+    manifest(dir, {
+      ...update,
+      publicKey: generateKeyPairSync("ed25519").publicKey,
+    }),
+    /Invalid release signature/,
+  );
+  for (const mismatch of [
+    { version: "0.1.9" },
+    { build: "123456789abc" },
+    { size: 2 },
+    { sha256: "a".repeat(64) },
+    { product: "app.work-system.desktop" },
+  ]) {
+    await signMetadata(mismatch);
+    await assert.rejects(
+      manifest(dir, update),
+      /Signed update|Invalid signed release/,
+    );
+  }
+});
+
 test("never overwrite an existing release, downgrade Latest, or ship a different main", () => {
   assert.doesNotThrow(() => checkTarget(current, candidate));
   for (const props of [
@@ -100,6 +188,7 @@ test("never overwrite an existing release, downgrade Latest, or ship a different
 const assets = [
   ...installers.map(({ file }) => file),
   dockerArchive,
+  integratedUpdateFile,
   "SHA256SUMS",
 ].map((name, i) => ({
   name,
@@ -164,6 +253,18 @@ function fakeGitHub() {
   };
   return { events, record, github };
 }
+test("build-only assets cannot create a draft", async () => {
+  const { events, github } = fakeGitHub();
+  await assert.rejects(
+    publish(
+      github,
+      candidate,
+      assets.filter(({ name }) => name !== integratedUpdateFile),
+    ),
+    /Missing signed integrated update/,
+  );
+  assert.deepEqual(events, []);
+});
 test("a complete verified draft is promoted once and checked as Latest", async () => {
   const { events, github } = fakeGitHub();
   assert.equal(await publish(github, candidate, assets), "published");
@@ -185,6 +286,11 @@ for (const [scenario, change] of Object.entries({
     record.assets[0].uploader = other;
   },
   missing: (record) => record.assets.pop(),
+  missingFeed: (record) => {
+    record.assets = record.assets.filter(
+      ({ name }) => name !== integratedUpdateFile,
+    );
+  },
   extra: (record) => record.assets.push(record.assets[0]),
   corrupted: (record) => {
     record.assets[1].digest = "wrong";

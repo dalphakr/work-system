@@ -21,7 +21,7 @@ import { applicationSignature, checkApplication } from "./macos-signature.mjs";
 import {
   compareVersions,
   digest,
-  integratedInstaller,
+  integratedInstallerUrl,
   integratedProduct,
   paths,
   product,
@@ -120,7 +120,7 @@ function targetOf(record) {
     version,
     build,
     installerUrl: integrated
-      ? new URL(integratedInstaller, feed).href
+      ? integratedInstallerUrl(feed, version)
       : record.origin + paths(build).installerPath,
   };
 }
