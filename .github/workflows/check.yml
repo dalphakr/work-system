@@ -24,7 +24,12 @@ jobs:
     if: ${{ !inputs.managed_server_sha && (!github.event.repository.private || github.event_name == 'workflow_dispatch') }}
     # Plugin isolation and image decoding in apps/local use macOS system tools, like the shipped app.
     runs-on: macos-latest
-    # The real database suite alone can outlast the previous 30-minute cap.
+    # Keep time-sensitive local plugin reloads off the database and build runners.
+    # Each server shard runs the same package check with an isolated Postgres.
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [workspace, local, server-1, server-2, server-3, server-4]
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -42,7 +47,14 @@ jobs:
         run: python3 -m pip install PyYAML==6.0.3
       - run: pnpm install --frozen-lockfile
       # packages/ui and packages/editor depend on each other, so run checks without topological sort.
-      - run: pnpm -r --no-sort --workspace-concurrency=2 run check
+      - if: matrix.suite == 'workspace'
+        run: pnpm -r --no-sort --workspace-concurrency=2 --filter '!work-system' --filter '!@work-system/local' --filter '!@work-system/server' run check
+      - if: matrix.suite == 'local'
+        run: pnpm --filter @work-system/local run check
+      - if: startsWith(matrix.suite, 'server-')
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: NODE_OPTIONS="--test-shard=${SUITE#server-}/4" pnpm --filter @work-system/server run check
 
   managed-serve:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.managed_server_sha != '' }}

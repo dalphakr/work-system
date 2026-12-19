@@ -8,37 +8,43 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { WebSocketServer } from "ws";
 import { bundleHost, bundleLocal } from "../scripts/bundle-host.mjs";
 
-test("workspace cookies bind one sidecar and sign-out revokes it", {
-  timeout: 20000,
-}, async (t) => {
+const app = process.env.WORK_SYSTEM_TEST_INSTALLED_APP;
+const node = app
+  ? join(app, "Contents/MacOS/work-system-node")
+  : process.execPath;
+let resources;
+
+// Build the immutable test runtime once. Each host gets a separate data directory.
+before(
+  async () => {
+    if (app) {
+      resources = join(app, "Contents/Resources/runtime");
+      return;
+    }
+    resources = await mkdtemp(join(tmpdir(), "desktop runtime "));
+    await bundleHost(resources);
+    await mkdir(join(resources, "web"));
+    await writeFile(join(resources, "web/index.html"), "<h1>Work System</h1>");
+    await bundleLocal(resources);
+  },
+  { timeout: 20000 },
+);
+
+after(async () => {
+  if (!app && resources) await rm(resources, { recursive: true, force: true });
+});
+
+const approvalUrl =
+  "https://github.com/login/oauth/authorize?client_id=qa&state=test&code_challenge=qa&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fworkspace.example%2Fgithub%2Fcallback";
+
+async function sessionHost(t) {
   const dir = await mkdtemp(join(tmpdir(), "desktop session "));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const app = process.env.WORK_SYSTEM_TEST_INSTALLED_APP;
-  const resources = app ? join(app, "Contents/Resources/runtime") : dir;
-  const node = app
-    ? join(app, "Contents/MacOS/work-system-node")
-    : process.execPath;
-  if (!app) {
-    await bundleHost(dir);
-    await mkdir(join(dir, "web"));
-    await writeFile(join(dir, "web/index.html"), "<h1>Work System</h1>");
-    await bundleLocal(dir);
-  }
-  const approvalUrl =
-    "https://github.com/login/oauth/authorize?client_id=qa&state=test&code_challenge=qa&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fworkspace.example%2Fgithub%2Fcallback";
-  const setupState = "a".repeat(43);
-  const createUrl = `https://github.com/organizations/fixture/settings/apps/new?state=${setupState}`;
-  const personalUrl = `https://github.com/settings/apps/new?state=${setupState}`;
-  const installUrl = `https://github.com/apps/fixture/installations/new?state=${setupState}`;
-  const manifest = JSON.stringify({ name: 'Fixture <&" App' });
-  let setupResult;
-  let active = false;
-  let meUnavailable = false;
-  let finishDescription;
+  const session = { active: false, meUnavailable: false };
   const receivedRunHeaders = new Map();
   const server = createServer((req, res) => {
     const command = req.url.split("/").pop();
@@ -54,36 +60,36 @@ test("workspace cookies bind one sidecar and sign-out revokes it", {
         "projects.github.beginInstallation",
       ].includes(command)
     ) {
-      if (!active || req.headers.cookie !== "session=test")
+      if (!session.active || req.headers.cookie !== "session=test")
         return res.writeHead(403).end("{}");
-      return res.end(JSON.stringify(setupResult));
+      return res.end(JSON.stringify(session.setupResult));
     }
-    if (command === "projects.github.authorize" && active)
+    if (command === "projects.github.authorize" && session.active)
       return res.end(JSON.stringify({ url: approvalUrl }));
-    if (command === "unread.getSummary" && active)
+    if (command === "unread.getSummary" && session.active)
       return res.end('{"notifications":4}');
     if (command === "auth.signIn") {
-      active = true;
+      session.active = true;
       res.setHeader("set-cookie", "session=test; HttpOnly; Path=/");
     }
-    if (command === "auth.signOut") active = false;
-    if (command === "thread.list" && !active)
+    if (command === "auth.signOut") session.active = false;
+    if (command === "thread.list" && !session.active)
       return res.writeHead(401).end("{}");
     if (
       command === "pullRequest.generateDescription" &&
-      active &&
+      session.active &&
       req.headers.cookie === "session=test" &&
       req.headers.accept === "application/x-ndjson"
     ) {
       res.setHeader("content-type", "application/x-ndjson; charset=utf-8");
       res.write('{"type":"text","text":"Draft"}\n');
-      finishDescription = () =>
+      session.finishDescription = () =>
         res.end('{"type":"done","result":{"description":"Draft"}}\n');
       return;
     }
     if (command === "me.get") {
-      if (meUnavailable) return req.socket.destroy();
-      if (req.headers.cookie !== "session=test" || !active)
+      if (session.meUnavailable) return req.socket.destroy();
+      if (req.headers.cookie !== "session=test" || !session.active)
         return res.writeHead(401).end("{}");
       return res.end(
         '{"member":{"id":"member-1","email":"member@example.test"},"workspace":{"id":"workspace-1","name":"Fixture"}}',
@@ -123,6 +129,47 @@ test("workspace cookies bind one sidecar and sign-out revokes it", {
     return line();
   };
   const { origin } = await line();
+  const post = (name, from, cookie = "", headers = {}) =>
+    fetch(`${origin}/api/commands/${name}`, {
+      method: "POST",
+      headers: {
+        origin: from,
+        "content-type": "application/json",
+        cookie,
+        ...headers,
+      },
+      body: "{}",
+    });
+  return {
+    session,
+    receivedRunHeaders,
+    target,
+    origin,
+    post,
+    events,
+    ask,
+    dir,
+  };
+}
+
+test("workspace cookies bind one sidecar and sign-out revokes it", {
+  timeout: 20000,
+}, async (t) => {
+  const {
+    session,
+    receivedRunHeaders,
+    target,
+    origin,
+    post,
+    events,
+    ask,
+    dir,
+  } = await sessionHost(t);
+  const setupState = "a".repeat(43);
+  const createUrl = `https://github.com/organizations/fixture/settings/apps/new?state=${setupState}`;
+  const personalUrl = `https://github.com/settings/apps/new?state=${setupState}`;
+  const installUrl = `https://github.com/apps/fixture/installations/new?state=${setupState}`;
+  const manifest = JSON.stringify({ name: 'Fixture <&" App' });
   const shellResponse = await fetch(origin);
   const html = await shellResponse.text();
   const proxyPath = "/__desktop/plugin-proxy.html";
@@ -189,17 +236,6 @@ test("workspace cookies bind one sidecar and sign-out revokes it", {
     installedIndex,
   );
   assert.ok((await ask({ type: "discover", cookie: "" })).error);
-  const post = (name, from, cookie = "", headers = {}) =>
-    fetch(`${origin}/api/commands/${name}`, {
-      method: "POST",
-      headers: {
-        origin: from,
-        "content-type": "application/json",
-        cookie,
-        ...headers,
-      },
-      body: "{}",
-    });
   assert.equal(
     (await post("auth.signIn", "https://other.invalid")).status,
     403,
@@ -247,7 +283,7 @@ test("workspace cookies bind one sidecar and sign-out revokes it", {
   );
   const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
   assert.equal((await reader.read()).value, '{"type":"text","text":"Draft"}\n');
-  finishDescription();
+  session.finishDescription();
   assert.equal(
     (await reader.read()).value,
     '{"type":"done","result":{"description":"Draft"}}\n',
@@ -269,10 +305,10 @@ test("workspace cookies bind one sidecar and sign-out revokes it", {
     });
   assert.equal((await ping()).status, 200);
   // Going offline denies a new discovery but leaves the writer running.
-  meUnavailable = true;
+  session.meUnavailable = true;
   assert.ok((await ask({ type: "discover", cookie })).error);
   assert.equal((await ping()).status, 200);
-  meUnavailable = false;
+  session.meUnavailable = false;
   assert.equal(
     (await ask({ type: "discover", cookie })).result.token,
     ready.token,
@@ -333,7 +369,7 @@ test("workspace cookies bind one sidecar and sign-out revokes it", {
   const setupHandoff = (setup, address, session = cookie) =>
     ask({ type: "confirmGitHubApp", setup, address, cookie: session });
   const record = async (command, result) => {
-    setupResult = result;
+    session.setupResult = result;
     const res = await post(command, origin, cookie);
     assert.equal(res.status, 200);
     await res.json();
@@ -442,10 +478,10 @@ test("workspace cookies bind one sidecar and sign-out revokes it", {
   );
   const relogin = await post("auth.signIn", origin);
   const nextCookie = relogin.headers.getSetCookie()[0].split(";")[0];
-  let next = (await ask({ type: "discover", cookie: nextCookie })).result;
+  const next = (await ask({ type: "discover", cookie: nextCookie })).result;
   assert.notEqual(next.token, ready.token);
   // A session revoked elsewhere stops the runtime after a rejected request.
-  active = false;
+  session.active = false;
   assert.equal((await post("thread.list", origin, nextCookie)).status, 401);
   for (let attempt = 0; ; attempt++) {
     const stopped = await fetch(`${next.baseUrl}/api/commands/local.ping`, {
@@ -464,10 +500,21 @@ test("workspace cookies bind one sidecar and sign-out revokes it", {
     assert.ok(attempt < 50, "The revoked runtime is still running.");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  active = true;
-  next = (await ask({ type: "discover", cookie: nextCookie })).result;
+  session.active = true;
+  const restored = (await ask({ type: "discover", cookie: nextCookie })).result;
+  assert.ok(restored.token);
+  assert.notEqual(restored.token, next.token);
+});
+
+test("removing a device registration preserves a signed-in peer's local work", {
+  timeout: 20000,
+}, async (t) => {
+  const { target, origin, post, ask, dir } = await sessionHost(t);
+  const login = await post("auth.signIn", origin);
+  const cookie = login.headers.getSetCookie()[0].split(";")[0];
+  const { result: ready } = await ask({ type: "discover", cookie });
   // Removing a device registration must never discard a signed-in peer's state.
-  const selected = (await ask({ type: "register", cookie: nextCookie })).result;
+  const selected = (await ask({ type: "register", cookie })).result;
   const other = {
     ...selected,
     origin: "https://fixture.invalid",
@@ -524,10 +571,10 @@ test("workspace cookies bind one sidecar and sign-out revokes it", {
     counts: changed,
   });
   assert.equal(
-    (await ask({ type: "discover", cookie: nextCookie })).result.token,
-    next.token,
+    (await ask({ type: "discover", cookie })).result.token,
+    ready.token,
   );
-  assert.equal((await post("me.get", origin, nextCookie)).status, 200);
+  assert.equal((await post("me.get", origin, cookie)).status, 200);
 
   const broken = { ...other, workspaceId: "damaged" };
   await mkdir(directory(broken));
@@ -542,9 +589,9 @@ test("workspace cookies bind one sidecar and sign-out revokes it", {
     "unreadable fixture",
   );
   assert.equal((await ask({ type: "snapshot" })).result.active.origin, target);
-  assert.equal((await post("me.get", origin, nextCookie)).status, 200);
+  assert.equal((await post("me.get", origin, cookie)).status, 200);
   assert.equal((await remove(selected, changed)).result.removed, true);
-  assert.equal((await post("me.get", origin, nextCookie)).status, 401);
+  assert.equal((await post("me.get", origin, cookie)).status, 401);
   assert.deepEqual((await count(selected)).result, zero);
   assert.deepEqual((await count(other)).result, {
     agentThreads: 1,
@@ -557,17 +604,6 @@ test("host reports renamed workspaces on connect, restore, and workspace.updated
 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "desktop rename "));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const app = process.env.WORK_SYSTEM_TEST_INSTALLED_APP;
-  const resources = app ? join(app, "Contents/Resources/runtime") : dir;
-  const node = app
-    ? join(app, "Contents/MacOS/work-system-node")
-    : process.execPath;
-  if (!app) {
-    await bundleHost(dir);
-    await mkdir(join(dir, "web"));
-    await writeFile(join(dir, "web/index.html"), "<h1>Work System</h1>");
-    await bundleLocal(dir);
-  }
   const workspaceNames = new Map([
     [
       "session=active",

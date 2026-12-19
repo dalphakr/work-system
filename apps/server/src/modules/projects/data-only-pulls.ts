@@ -628,11 +628,7 @@ export async function prepareMixedData(
 export async function readAppliedDataSummary(ctx: CommandContext, id: string) {
   const { pull } = await dataPull(ctx, id, false);
   const reader = await readableBuiltin(ctx, ctx.actor.workspaceId, false);
-  const [applied] = await ctx.db
-    .select({ id: dataPullHistory.id })
-    .from(dataPullHistory)
-    .where(eq(dataPullHistory.pullId, id));
-  return groupedSummary(ctx, pull, reader?.summary.display_name, applied?.id);
+  return groupedSummary(ctx, pull, reader?.summary.display_name);
 }
 export async function recordDataPullActivity(
   ctx: CommandContext,
@@ -3125,22 +3121,14 @@ export function registerDataPullSummary(
               );
             }
           }
-          const current = await dataPull(ctx, pullRequestId, false);
-          if (
-            current.pull.version !== pull.version ||
-            current.pull.state !== pull.state
-          )
-            throw changed();
-          const access = await readableBuiltin(
-            ctx,
-            ctx.actor.workspaceId,
-            false,
-          );
-          if (!access) throw missing();
+          const current = await readPullSnapshot(ctx, pullRequestId, pull);
+          if (!current.reader) throw missing();
+          if (current.pull.state === "merged")
+            return { ...result, conflicts: [] };
           return {
             ...result,
             conflicts:
-              access.summary.my_role &&
+              current.reader.summary.my_role &&
               current.issue.project.role &&
               !current.issue.project.archived
                 ? conflicts
@@ -3150,6 +3138,26 @@ export function registerDataPullSummary(
       },
     ),
   );
+  // The viewer can acquire its DDL fence just after Apply commits. The same
+  // version is then final, and replaying it against itself can report conflicts.
+  async function readPullSnapshot(
+    ctx: CommandContext,
+    id: string,
+    previous?: Pull,
+  ) {
+    const current = await dataPull(ctx, id, false);
+    if (previous) {
+      const applied =
+        previous.state === "open" && current.pull.state === "merged";
+      if (
+        current.pull.version !== previous.version ||
+        (current.pull.state !== previous.state && !applied)
+      )
+        throw changed();
+    }
+    const reader = await readableBuiltin(ctx, ctx.actor.workspaceId, false);
+    return { ...current, reader };
+  }
   async function readSummary(
     pullRequestId: string,
     includeReviewState: boolean,
@@ -3157,30 +3165,21 @@ export function registerDataPullSummary(
     ctx: CommandContext,
     forCompletion = false,
   ): Promise<z.output<typeof dataPullCommands.get.output>> {
-    const { pull, thread, issue } = await dataPull(ctx, pullRequestId, false);
-    const reader = await readableBuiltin(ctx, ctx.actor.workspaceId, false);
-    const [history] =
-      pull.state === "merged" && reader
-        ? await ctx.db
-            .select({ id: dataPullHistory.id })
-            .from(dataPullHistory)
-            .where(eq(dataPullHistory.pullId, pull.threadId))
-        : [];
+    let snapshot = await readPullSnapshot(ctx, pullRequestId);
     let result = await groupedSummary(
       ctx,
-      pull,
-      reader?.summary.display_name,
-      history?.id,
+      snapshot.pull,
+      snapshot.reader?.summary.display_name,
     );
-    const multi = rdbIds(pull.changes).some(
+    const multi = rdbIds(snapshot.pull.changes).some(
       (id) => id !== ctx.actor.workspaceId,
     );
     let hasConflicts = false;
     let checksUnavailable = false;
     if (
       includeConflicts &&
-      reader &&
-      ["open", "draft"].includes(pull.state) &&
+      snapshot.reader &&
+      ["open", "draft"].includes(snapshot.pull.state) &&
       (!multi ||
         result.databases.some(
           (d) =>
@@ -3189,6 +3188,7 @@ export function registerDataPullSummary(
             d.state === "pending",
         ))
     ) {
+      const { pull, reader } = snapshot;
       let checked: ReturnType<typeof summary> | undefined;
       try {
         checked = await inspect(ctx, (runtime, overlay, signal) =>
@@ -3218,15 +3218,16 @@ export function registerDataPullSummary(
           checksUnavailable = true;
         else throw error;
       }
-      const current = await dataPull(ctx, pullRequestId, false);
-      if (
-        current.pull.version !== pull.version ||
-        current.pull.state !== pull.state
-      )
-        throw changed();
-      if (!(await readableBuiltin(ctx, ctx.actor.workspaceId, false)))
-        return summary(pull, undefined);
-      if (checked) {
+      snapshot = await readPullSnapshot(ctx, pullRequestId, pull);
+      if (!snapshot.reader) return summary(pull, undefined);
+      if (snapshot.pull.state === "merged") {
+        result = await groupedSummary(
+          ctx,
+          snapshot.pull,
+          snapshot.reader.summary.display_name,
+        );
+        checksUnavailable = false;
+      } else if (checked) {
         hasConflicts = checked.databases.some(
           (db) =>
             db.access === "visible" &&
@@ -3244,6 +3245,7 @@ export function registerDataPullSummary(
         }
       }
     }
+    const { pull, thread, issue, reader } = snapshot;
     if (includeConflicts && ["open", "draft"].includes(pull.state) && multi) {
       const allChanges = z.array(dataChange).parse(pull.changes);
       for (const database of result.databases) {
@@ -3508,12 +3510,19 @@ async function groupedSummary(
   ctx: CommandContext,
   pull: Pull,
   name?: string,
-  applied?: string,
 ): Promise<z.output<typeof dataPullCommands.get.output>> {
   const all = z.array(dataChange).parse(pull.changes);
   const ids = rdbIds(all);
-  if (ids.every((id) => id === ctx.actor.workspaceId))
-    return summary(pull, name, applied);
+  if (ids.every((id) => id === ctx.actor.workspaceId)) {
+    const [history] =
+      pull.state === "merged" && name
+        ? await ctx.db
+            .select({ id: dataPullHistory.id })
+            .from(dataPullHistory)
+            .where(eq(dataPullHistory.pullId, pull.threadId))
+        : [];
+    return summary(pull, name, history?.id);
+  }
   const progress = await ctx.db
     .select()
     .from(dataPullRdbApply)
