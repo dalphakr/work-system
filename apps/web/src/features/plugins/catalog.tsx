@@ -88,6 +88,7 @@ import {
   opensGlobal,
 } from "./home-status";
 import { InstallPlugin } from "./install-dialog";
+import { InstalledAppIcon } from "./installed-app-icon";
 import { decodePlugin, decodePluginDetails, pluginLocation } from "./location";
 import {
   type PackageUpload,
@@ -166,8 +167,53 @@ export function CustomAppsMenu(p: SidebarProps) {
   const [notices] = useState(() => createToastManager());
   const client = useQueryClient(),
     pins = usePluginPins(p.session);
-  const [add, setAdd] = useState<Source | null>(null),
+  const [add, setAdd] = useState<Source | "directory" | null>(null),
     [remove, setRemove] = useState<string>();
+  const workspaceNotices = useFrameToastManager();
+  function installer(
+    directory: boolean,
+    close: () => void,
+    sidebar: SidebarProps,
+  ) {
+    return (
+      <InstallPlugin
+        key={JSON.stringify(catalogKey(sidebar.session))}
+        {...sidebar}
+        directory={directory}
+        onViewPlugin={(plugin) => {
+          close();
+          sidebar.navigate(details("installed", plugin.id, plugin.displayName));
+        }}
+        close={close}
+        onAdded={(plugin) => {
+          (workspaceNotices ?? notices).add({
+            type: "success",
+            title: `${plugin.displayName} added`,
+            description:
+              plugin.runOn === "server"
+                ? missingHomeWarning(
+                    installedHome(plugin, "installed"),
+                    plugin.fileTypes,
+                  )
+                : undefined,
+            actionProps:
+              installedHome(plugin, "installed") === "present"
+                ? {
+                    children: "Open",
+                    onClick: () =>
+                      sidebar.navigate(primary("installed", plugin)),
+                  }
+                : undefined,
+          });
+        }}
+      />
+    );
+  }
+  function startInstall(directory: boolean) {
+    if (p.showDialog)
+      p.showDialog((close, sidebar) => installer(directory, close, sidebar));
+    else setAdd(directory ? "directory" : "installed");
+  }
   const byId = new Map(
     data.rows.map((row) => [
       row.source === "dev" ? pluginKey("dev", row.item.id) : row.item.id,
@@ -180,6 +226,10 @@ export function CustomAppsMenu(p: SidebarProps) {
       id,
       name: item.name,
       displayName: item.displayName,
+      icon:
+        source === "installed" && item.icon && !item.builtIn ? (
+          <InstalledAppIcon session={p.session} pluginId={item.id} />
+        ) : undefined,
       description: item.description,
       status: item.status,
       // 07 PE-09: Pin to app list only when the active release has a Global.
@@ -227,7 +277,8 @@ export function CustomAppsMenu(p: SidebarProps) {
             ? pluginKey("dev", active.pluginId)
             : active?.pluginId
         }
-        onAddPlugin={() => setAdd("installed")}
+        onBrowsePlugins={() => startInstall(true)}
+        onAddPlugin={() => startInstall(false)}
         onLoadFromFolder={() => {
           if (p.showDialog)
             p.showDialog((close, sidebar) => (
@@ -295,33 +346,8 @@ export function CustomAppsMenu(p: SidebarProps) {
       {!!(action.error || pins.error) && (
         <p role="alert">{(action.error ?? pins.error)?.message}</p>
       )}
-      {add === "installed" && (
-        <InstallPlugin
-          key={JSON.stringify(catalogKey(p.session))}
-          {...p}
-          close={() => setAdd(null)}
-          onAdded={(plugin) => {
-            notices.add({
-              type: "success",
-              title: `${plugin.displayName} added`,
-              description:
-                plugin.runOn === "server"
-                  ? missingHomeWarning(
-                      installedHome(plugin, "installed"),
-                      plugin.fileTypes,
-                    )
-                  : undefined,
-              actionProps:
-                installedHome(plugin, "installed") === "present"
-                  ? {
-                      children: "Open",
-                      onClick: () => p.navigate(primary("installed", plugin)),
-                    }
-                  : undefined,
-            });
-          }}
-        />
-      )}
+      {(add === "installed" || add === "directory") &&
+        installer(add === "directory", () => setAdd(null), p)}
       {add === "dev" && <LoadDevPlugin {...p} close={() => setAdd(null)} />}
       {selected && (
         <RemoveInstalledPlugin

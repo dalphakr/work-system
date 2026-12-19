@@ -18,6 +18,8 @@ export function loadSandboxProxy(
 }
 
 export interface ResourcePolicy {
+  /** Set by the host only for a file or preview with a linked resource. */
+  fileEngine?: boolean;
   connectDomains?: string[];
   resourceDomains?: string[];
   frameDomains?: string[];
@@ -81,7 +83,8 @@ export function resourceCsp(
     // 07 PB-08: getFileDownloadUrl gives the page a blob: URL it may fetch.
     `connect-src blob: ${origins(policy.connectDomains, true)}`,
     `frame-src ${frames}`,
-    `script-src 'unsafe-inline' data: blob: ${resources}`,
+    // Packaged engines such as GridCraft compile WebAssembly from their own bytes.
+    `script-src 'unsafe-inline'${policy.fileEngine ? " 'wasm-unsafe-eval'" : ""} data: blob: ${resources}`,
     `style-src 'unsafe-inline' data: blob: ${resources}`,
     `font-src data: blob: ${resources}`,
     `img-src data: blob: ${resources} ${media}`,

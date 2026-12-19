@@ -11,7 +11,9 @@ import {
   pdfPlugin,
 } from "@work-system/ui/patterns/plugin/plugin.fixtures";
 import { PluginTabHeader } from "@work-system/ui/patterns/plugin/plugin-tab-header";
+import type { PluginIdentity } from "@work-system/ui/patterns/plugin/plugin-types";
 import { FloatingTabDialog, TabFrame } from "@work-system/ui/shell/tab-frame";
+import { FileSpreadsheetIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { expect, fireEvent, fn, waitFor, within } from "storybook/test";
 import sketchSrc from "../../patterns/composer/sample-sketch.svg";
@@ -133,6 +135,11 @@ const plugins = {
   markdown: markdownPlugin,
   media: mediaPlugin,
   pdf: pdfPlugin,
+  document: {
+    name: "gridcraft",
+    displayName: "GridCraft",
+    icon: <FileSpreadsheetIcon />,
+  } satisfies PluginIdentity,
 };
 
 const openCustomApps = fn();
@@ -447,6 +454,46 @@ export const PdfEmpty: Story = {
   args: { kind: "pdf", content: emptyResults("pdf") },
   play: async ({ canvas }) => {
     await expect(canvas.getByText("No PDF files yet")).toBeVisible();
+  },
+};
+
+const budget = createPluginListFile(
+  projectA,
+  "finance/2026 예산.xlsx",
+  "2026-11-27T09:00:00Z",
+);
+const workbooks = [
+  budget,
+  createPluginListFile(projectA, "data/legacy.xls", "2026-11-24T02:00:00Z"),
+  createPluginListFile(projectB, "data/export.csv", "2026-11-27T01:00:00Z"),
+];
+/** A plugin with its own file types lists every extension it asked for. */
+export const DocumentWide: Story = {
+  args: { kind: "document", content: ready(workbooks) },
+  play: async ({ args, canvas, userEvent }) => {
+    const project = within(canvas.getByRole("region", { name: "Project A" }));
+    await expect(
+      project.getAllByRole("link").map((row) => row.getAttribute("aria-label")),
+    ).toEqual([budget.name, "legacy.xls"]);
+    await expect(
+      canvas.getByRole("link", { name: "export.csv" }),
+    ).toBeVisible();
+    await userEvent.click(canvas.getByRole("link", { name: budget.name }));
+    await expect(args.onOpenFile).toHaveBeenLastCalledWith({
+      target: budget.location,
+      element: "fileRow",
+      gesture: "click",
+    });
+  },
+};
+export const DocumentEmpty: Story = {
+  args: {
+    kind: "document",
+    emptyTitle: "No spreadsheets yet",
+    content: emptyResults("xlsx", "csv"),
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("No spreadsheets yet")).toBeVisible();
   },
 };
 export const NoResults: Story = {

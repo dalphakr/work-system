@@ -19,7 +19,10 @@ import {
   EmptyTitle,
 } from "@work-system/ui/components/ui/empty";
 import { FileBannerArea } from "@work-system/ui/patterns/files/file-banner";
-import { formatFileSize } from "@work-system/ui/patterns/files/file-format";
+import {
+  fileFormatOf,
+  formatFileSize,
+} from "@work-system/ui/patterns/files/file-format";
 import { FileIcon } from "@work-system/ui/patterns/files/file-icon";
 import {
   FileTabHeader,
@@ -583,6 +586,7 @@ function InstalledFileHeader({
       issue.isSuccess &&
       issue.data === null ? (
         <FileBannerArea
+          fullWidth={fileFormatOf(file.name) !== "markdown"}
           banners={[
             {
               kind: "editing-without-issue",
@@ -2466,6 +2470,10 @@ function PluginSurfaceBody({
   // screen or file title.
   const identityProps = {
     name: plugin?.name ?? target.pluginId,
+    icon:
+      plugin?.icon && target.source === "installed" ? (
+        <InstalledAppIcon session={session} pluginId={target.pluginId} />
+      ) : undefined,
     displayName: plugin?.displayName ?? name,
   };
   const details = () =>

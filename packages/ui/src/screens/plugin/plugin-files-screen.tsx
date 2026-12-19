@@ -41,7 +41,8 @@ import {
   useSyncExternalStore,
 } from "react";
 
-export type PluginFilesKind = "markdown" | "media" | "pdf";
+/** "document" lists every extension it queries, for plugins with their own file types. */
+export type PluginFilesKind = "markdown" | "media" | "pdf" | "document";
 
 export interface PluginFileLocation {
   type: "file";
@@ -114,6 +115,8 @@ export type PluginFilesContent =
 
 export interface PluginFilesScreenProps extends FileActions {
   kind: PluginFilesKind;
+  /** The empty list's title, such as "No spreadsheets yet". */
+  emptyTitle?: string;
   /** The host mounts PluginTabHeader outside the iframe. Standalone tabs can slot it here. */
   header?: ReactNode;
   narrow?: boolean;
@@ -126,6 +129,7 @@ export interface PluginFilesScreenProps extends FileActions {
 const noQueries: readonly PluginFilesQueryResult[] = [];
 
 function belongsTo(kind: PluginFilesKind, extension: string) {
+  if (kind === "document") return true;
   const format = fileFormatOf(`file.${extension}`);
   return kind === "media"
     ? format === "image" || format === "video" || format === "audio"
@@ -346,7 +350,7 @@ function FileRowMedia({
     <ItemMedia
       variant="icon"
       className={
-        format === "markdown" || format === "pdf" ? "size-7" : "size-10"
+        format === "video" || format === "audio" ? "size-10" : "size-7"
       }
     >
       {format === "video" ? (
@@ -542,11 +546,13 @@ const emptyTitles: Record<PluginFilesKind, string> = {
   markdown: "No Markdown files yet",
   media: "No media files yet",
   pdf: "No PDF files yet",
+  document: "No files yet",
 };
 
 /** The built-in plugins' Global lists (PA-15). File navigation goes through PB-11. */
 export function PluginFilesScreen({
   kind,
+  emptyTitle,
   header,
   narrow = false,
   content,
@@ -641,7 +647,7 @@ export function PluginFilesScreen({
                   <EmptyTitle className="break-words">
                     {projects.length > 0
                       ? `No files match "${query}"`
-                      : emptyTitles[kind]}
+                      : (emptyTitle ?? emptyTitles[kind])}
                   </EmptyTitle>
                 </EmptyHeader>
               </Empty>

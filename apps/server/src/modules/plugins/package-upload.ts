@@ -145,6 +145,11 @@ export async function uploadedSource(
       "Inspect this package again.",
       409,
     );
+  return packageSource(bytes, file.name, hash);
+}
+
+/** Uploaded and directory ZIPs use the same limits, path checks, and immutable source. */
+export async function packageSource(bytes: Buffer, name: string, hash: string) {
   let files: Awaited<ReturnType<typeof unpack>>;
   try {
     files = await unpack(bytes);
@@ -154,7 +159,7 @@ export async function uploadedSource(
   }
   return {
     projectId: null,
-    path: file.name,
+    path: name,
     commitSha: hash,
     treeSha: hash,
     files,

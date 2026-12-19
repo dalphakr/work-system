@@ -600,7 +600,12 @@ export function mountBridge(
                     "</style>",
                 )
               : view.resource.text),
-          view.csp,
+          {
+            ...view.csp,
+            fileEngine:
+              !!attached &&
+              (target.entrypoint === "file" || target.entrypoint === "preview"),
+          },
           mediaOrigins,
           window.location.origin,
           !embedded &&

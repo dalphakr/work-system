@@ -42,7 +42,9 @@ import {
 } from "../local/file-data";
 import { fileTargets } from "../local/file-navigation";
 import { projectResource } from "../local/file-opening";
+import { useInstalledCatalog } from "../plugins/catalog-data";
 import { DefaultPluginPreview } from "../plugins/default-preview";
+import { fileSurfaces } from "../plugins/entries";
 import { projectKey, useData } from "../projects/data";
 import { ConversationAttachments } from "./attachment-body";
 import { conversationLinks, mayLinkConversation } from "./conversation-link";
@@ -330,6 +332,10 @@ export function ConversationFileMentions(
         : [],
     [p.fromPostId, p.postedBody, p.source],
   );
+  const candidates = useInstalledCatalog(
+    p.session,
+    !!p.postedBody && canLoad && active && p.source.includes("!"),
+  );
   function resolvePreview(
     file: MentionFile & { heading?: string; block?: string },
   ) {
@@ -343,7 +349,17 @@ export function ConversationFileMentions(
       folderTree?.isSuccess &&
       folderTree.data.paths.some((path) => path.startsWith(`${file.path}/`));
     const tree = folder || index < projects.length ? folderTree : undefined;
-    if (!folder && format !== "pdf" && format !== "markdown") return;
+    // PW-01 applies to installed custom file types too. Keep the selection
+    // and project access gates before resolving the actual default viewer.
+    const custom =
+      format === "other" &&
+      candidates.isSuccess &&
+      candidates.data.some(
+        (plugin) =>
+          plugin.status === "enabled" &&
+          fileSurfaces(plugin, file.path, "file").preview,
+      );
+    if (!folder && !custom && format !== "pdf" && format !== "markdown") return;
     if (!tree || file.projectId !== current || folder) {
       const selected = allowedMentions?.some(
         (mention) =>
@@ -351,7 +367,7 @@ export function ConversationFileMentions(
           mention.path === file.path &&
           (!folder || mention.ordinal === file.selectedOrdinal),
       );
-      if ((!folder && format !== "markdown") || !selected) return;
+      if ((!folder && !custom && format !== "markdown") || !selected) return;
     }
     if (tree) {
       if (!tree.isSuccess || (!folder && !tree.data.paths.includes(file.path)))
@@ -373,7 +389,7 @@ export function ConversationFileMentions(
       folder ? "folder" : "file",
     );
     const token =
-      folder && file.selectedOrdinal !== undefined
+      (folder || custom) && file.selectedOrdinal !== undefined
         ? embedTokens[file.selectedOrdinal]
         : undefined;
     return {
