@@ -50,7 +50,8 @@ type Registration = RecordData & {
   version: number;
   release?: DevRelease;
   loading?: Promise<DevRelease>;
-  timer?: NodeJS.Timeout;
+  refreshing?: Promise<DevRelease>;
+  writesSettled?: Promise<void>;
 };
 const saved = z.object({
   id: z.uuid(),
@@ -146,25 +147,51 @@ export class DevRegistry {
     r.version++;
     r.invalid = undefined;
     r.loading = undefined;
+    r.refreshing = undefined;
     this.retireRelease(r);
   }
   private observe(r: Registration) {
     if (r.watcher) return;
+    let timer: NodeJS.Timeout | undefined;
     const watcher = watch(
       r.folder,
       { recursive: true, persistent: false },
       (_, filename) => {
-        if (filename?.split("/").some((n) => n.toLowerCase() === ".git"))
+        if (
+          r.watcher !== watcher ||
+          filename?.split("/").some((n) => n.toLowerCase() === ".git")
+        )
           return;
         r.version++;
         r.invalid = undefined;
         r.needsSnapshot = true;
         r.loading = undefined;
-        clearTimeout(r.timer);
-        r.timer = setTimeout(() => {
-          void this.ready(r.id).catch(() => {});
-        }, 75);
-        r.timer.unref();
+        // Verify access and the Git remote while the editor finishes writing.
+        // A burst of events extends the quiet period without restarting Git.
+        if (timer) {
+          timer.refresh();
+          if (r.refreshing) return;
+        } else {
+          const settled = new Promise<void>((resolve) => {
+            const finish = () => {
+              clearTimeout(timer);
+              timer = undefined;
+              if (r.writesSettled === settled) r.writesSettled = undefined;
+              watcher.off("close", finish);
+              resolve();
+            };
+            watcher.once("close", finish);
+            timer = setTimeout(finish, 75).unref();
+          });
+          r.writesSettled = settled;
+        }
+        const task = this.ready(r.id);
+        r.refreshing = task;
+        void task
+          .catch(() => {})
+          .finally(() => {
+            if (r.refreshing === task) r.refreshing = undefined;
+          });
       },
     );
     r.watcher = watcher;
@@ -184,6 +211,9 @@ export class DevRegistry {
   ): Promise<DevRelease> {
     const r = this.entries.get(id);
     if (!r) throw missing();
+    // Polls can join the watcher even before the snapshot starts. Explicit
+    // rechecks, opens and tool calls must still verify access independently.
+    if (reuseCheck && r.refreshing) return r.refreshing;
     try {
       if (!reuseCheck || r.checkedVersion !== r.version)
         await this.source(r, allowOffline);
@@ -195,6 +225,7 @@ export class DevRegistry {
       }
       throw e;
     }
+    if (r.writesSettled) await r.writesSettled;
     if (this.entries.get(id) !== r) throw missing();
     const info = await lstat(r.folder, { bigint: true });
     this.scope.signal.throwIfAborted();
@@ -427,7 +458,6 @@ export class DevRegistry {
   private remove(r: Registration) {
     this.entries.delete(r.id);
     r.watcher?.close();
-    clearTimeout(r.timer);
     this.invalidate(r);
     this.db.prepare("DELETE FROM dev_plugins WHERE id=?").run(r.id);
   }
@@ -441,7 +471,6 @@ export class DevRegistry {
   shutdown() {
     for (const r of this.entries.values()) {
       r.watcher?.close();
-      clearTimeout(r.timer);
       this.invalidate(r);
     }
     this.entries.clear();

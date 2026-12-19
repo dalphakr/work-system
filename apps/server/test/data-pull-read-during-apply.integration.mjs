@@ -10,8 +10,12 @@ import {
 } from "@work-system/db/schema/projects";
 import { exerciseRowPreview } from "./row-preview.fixture.mjs";
 
-for (const canWrite of [true, false]) {
-  test(`DR-22: a concurrent conflict read sees Apply ${canWrite ? "commit" : "rollback on lost permission"} without replaying it`, async (t) => {
+for (const { outcome, canWrite, diff } of [
+  { outcome: "commit", canWrite: true },
+  { outcome: "rollback on lost permission", canWrite: false },
+  { outcome: "commit during row diff inspection", canWrite: true, diff: true },
+]) {
+  test(`DR-22: a concurrent conflict read sees Apply ${outcome} without replaying it`, async (t) => {
     await exerciseRowPreview(
       t,
       undefined,
@@ -143,7 +147,7 @@ for (const canWrite of [true, false]) {
         setReadsEnabled(false);
         await assert.rejects(read(a), { code: "rdb_unavailable", status: 503 });
         setReadsEnabled(true);
-        if (canWrite)
+        if (canWrite && !diff)
           await pg.begin(async (tx) => {
             await tx`select pg_advisory_xact_lock(128006,12)`;
             await assert.rejects(read(a), { code: "busy", status: 503 });
@@ -181,28 +185,41 @@ for (const canWrite of [true, false]) {
           });
         });
         // Stop exactly where the real Apply holds the exclusive identity fence.
-        // Observe the actual reader failure without synthesizing a database error.
         const writer = invoke(b, "pullRequest.applyData", {
           pullRequestId,
           requestId: await uuid7(),
           expectedDataVersion: 1,
           headSha,
         });
-        const busy = Promise.withResolvers();
+        const readConflicts = () =>
+          diff
+            ? invoke(a, "dataDiff.get", {
+                pullRequestId,
+                rdb,
+                schema: "public",
+                table: "people",
+                includeConflicts: true,
+              })
+            : read(a);
+        let firstError;
         const view = host.userSql.withProductViewer;
-        const observe = t.mock.method(
-          host.userSql,
-          "withProductViewer",
-          async (...args) => {
-            try {
-              return await view(...args);
-            } catch (error) {
-              busy.resolve(error);
-              throw error;
-            }
-          },
-        );
-        let reader;
+        const inspect = async (...args) => {
+          // Commit after the reader saw the open PR, before it sees the rows.
+          // The summary first hits the real fence. The diff has no busy wait.
+          if (canWrite && (diff || firstError)) {
+            release.resolve();
+            await writer;
+          }
+          try {
+            return await view(...args);
+          } catch (error) {
+            firstError ??= error;
+            if (!canWrite) release.resolve();
+            throw error;
+          }
+        };
+        let observe;
+        let concurrent;
         try {
           await Promise.race([
             atCheck.promise,
@@ -214,43 +231,38 @@ for (const canWrite of [true, false]) {
             ).length,
           );
           assert.equal((await read(a, false)).databases[0].state, "pending");
-          reader = read(a);
-          const err = await Promise.race([
-            busy.promise,
-            reader.then(
-              () => null,
-              (e) => e,
-            ),
-          ]);
-          t.diagnostic(
-            [err?.constructor.name, err?.code, err?.reason, err?.message].join(
-              " ",
-            ),
-          );
-          assert.equal(err?.reason, "busy");
+          observe = t.mock.method(host.userSql, "withProductViewer", inspect);
+          concurrent = await readConflicts();
+          assert.ok(observe.mock.callCount() > 0);
+          if (diff) assert.equal(firstError, undefined);
+          else assert.equal(firstError?.reason, "busy");
         } finally {
           release.resolve();
-          observe.mock.restore();
-          await Promise.allSettled([writer, reader]);
+          observe?.mock.restore();
+          await Promise.allSettled([writer]);
         }
         if (canWrite) assert.equal((await writer).state, "merged");
         else await assert.rejects(writer, { code: "forbidden", status: 403 });
         assert.equal(permissionChecks, 1);
-        const summary = await reader.catch((error) => {
-          t.diagnostic(`getDataChanges HTTP ${error.status} ${error.code}`);
-          throw error;
-        });
-        assert.equal(
-          summary.databases[0].state,
-          canWrite ? "applied" : "pending",
-        );
-        assert.deepEqual(summary, await read(a));
-        assert.equal(
-          (
-            await pg`select id from work_system_internal.data_pull_history where pull_id=${pullRequestId}`
-          ).length,
-          canWrite ? 1 : 0,
-        );
+        assert.deepEqual(concurrent, await readConflicts());
+        const history =
+          await pg`select id from work_system_internal.data_pull_history where pull_id=${pullRequestId}`;
+        assert.equal(history.length, canWrite ? 1 : 0);
+        if (diff) {
+          assert.equal(concurrent.changes.length, 1);
+          assert.deepEqual(concurrent.conflicts, []);
+        } else {
+          assert.equal(
+            concurrent.databases[0].state,
+            canWrite ? "applied" : "pending",
+          );
+          assert.equal(concurrent.databases[0].applyId, history[0]?.id ?? null);
+          assert.equal(
+            concurrent.reviewState.state,
+            canWrite ? "merged" : "open",
+          );
+          assert.equal(concurrent.databases[0].targets[0].conflictCount, 0);
+        }
         assert.deepEqual(
           (await pg`select name from public.people order by id`).map(
             (r) => r.name,

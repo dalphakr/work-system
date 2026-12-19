@@ -243,16 +243,14 @@ export async function verifyRemote(m: Mapping, pushing = false) {
       .filter(Boolean);
     return urls.length > 0 && urls.every((s) => githubSlug(s) === expected);
   };
-  if (pushing) {
-    if (await matchesRemote("origin")) return "origin";
-  } else {
+  // Prefer origin. Only enumerate fallback remotes if its URLs don't match.
+  if (await matchesRemote("origin")) return "origin";
+  if (!pushing) {
     const remotes = (await git(m.root, "remote").catch(() => ""))
       .trim()
       .split("\n")
-      .filter(Boolean);
-    // Prefer origin when several remotes point to the same repository.
-    const ordered = ["origin", ...remotes.filter((name) => name !== "origin")];
-    for (const remote of ordered) {
+      .filter((name) => name && name !== "origin");
+    for (const remote of remotes) {
       if (!remote.startsWith("-") && (await matchesRemote(remote)))
         return remote;
     }

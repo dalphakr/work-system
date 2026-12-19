@@ -25,6 +25,8 @@ async function until(check) {
 // Stands in for Claude Code's stream-json protocol. After the prompt it sends the
 // messages from WS_CLAUDE_SCRIPT at once, logs every control_response, sends the
 // tool_result of each allowed tool call, and ends the turn only after the test allows it.
+// The result is the receipt for all responses: the host can finish writing stdin before
+// the fixture reads it, so check the final response log only after the run completes.
 // It first writes WS_CLAUDE_FILES into its working folder (.png bodies as base64) and reads $CWD in the script
 // as that folder. A request's applied field becomes its tool_result's tool_use_result, and its
 // parent field the tool_result's parent_tool_use_id, as for a subagent's tool call.
@@ -407,6 +409,22 @@ test("Claude permission requests become journaled cards answered with their own 
   });
   assert.deepEqual(answered.requests, []);
   assert.deepEqual(answered.approvals, []);
+  assert.deepEqual(
+    (await cards())
+      .map((i) => [
+        i.entry.nativeRequestId,
+        i.resolution.outcome,
+        i.resolution.choiceId,
+      ])
+      .sort(),
+    [
+      ["list-files", "allowed", "allow"],
+      ["read-skill", "denied", "deny"],
+    ],
+  );
+
+  await finish();
+  await until(async () => (await read()).runs[0].state === "completed");
   assert.deepEqual(await sent(), [
     {
       subtype: "success",
@@ -425,22 +443,6 @@ test("Claude permission requests become journaled cards answered with their own 
       response: { behavior: "deny", message: "Use the project copy" },
     },
   ]);
-  assert.deepEqual(
-    (await cards())
-      .map((i) => [
-        i.entry.nativeRequestId,
-        i.resolution.outcome,
-        i.resolution.choiceId,
-      ])
-      .sort(),
-    [
-      ["list-files", "allowed", "allow"],
-      ["read-skill", "denied", "deny"],
-    ],
-  );
-
-  await finish();
-  await until(async () => (await read()).runs[0].state === "completed");
   await assert.rejects(respond("read-skill", randomUUID(), "allow"), {
     code: "request_expired",
   });
@@ -528,6 +530,9 @@ test("Parallel Read calls in one Claude message each get a card and their own co
       assert.equal(now.runs[0].state, "waiting_approval");
   }
   await until(async () => (await read()).runs[0].state === "running");
+
+  await finish();
+  await until(async () => (await read()).runs[0].state === "completed");
   assert.deepEqual(
     await sent(),
     order.map((i) => ({
@@ -536,10 +541,6 @@ test("Parallel Read calls in one Claude message each get a card and their own co
       response: { behavior: "allow", updatedInput: reads[i].input },
     })),
   );
-
-  await finish();
-  await until(async () => (await read()).runs[0].state === "completed");
-  assert.equal((await sent()).length, 3);
 });
 
 test("Stop asks Claude Code to interrupt the turn and records the run as interrupted", async (t) => {
@@ -1319,6 +1320,15 @@ test("a Plan mode prompt runs Claude in mode=plan and reviews each plan on a ver
     ok: true,
   });
   assert.equal((await settings()).planMode, false);
+  assert.deepEqual(
+    (await cards()).map((i) => [i.entry.nativeRequestId, i.resolution.outcome]),
+    [
+      ["plan-1", "denied"],
+      ["plan-2", "allowed"],
+    ],
+  );
+  await finish();
+  await until(async () => (await read()).runs[0].state === "completed");
   assert.deepEqual(await sent(), [
     {
       subtype: "success",
@@ -1334,15 +1344,6 @@ test("a Plan mode prompt runs Claude in mode=plan and reviews each plan on a ver
       },
     },
   ]);
-  assert.deepEqual(
-    (await cards()).map((i) => [i.entry.nativeRequestId, i.resolution.outcome]),
-    [
-      ["plan-1", "denied"],
-      ["plan-2", "allowed"],
-    ],
-  );
-  await finish();
-  await until(async () => (await read()).runs[0].state === "completed");
 });
 
 test("a Plan mode prompt fails without being sent when Claude Code refuses mode=plan", async (t) => {

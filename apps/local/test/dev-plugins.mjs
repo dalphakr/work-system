@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { EventEmitter, once } from "node:events";
 import {
   cp,
   mkdir,
@@ -40,7 +41,8 @@ test("Dev CRM is scoped to its member and device, creates from its own template,
   );
   const template = join(crm, "templates/company", "qa.bin");
   await writeFile(template, Buffer.from([0, 255]));
-  const tokens = new Map(),
+  const checks = new EventEmitter(),
+    tokens = new Map(),
     runtimes = new Set();
   let granted = true,
     holdBind,
@@ -66,6 +68,7 @@ test("Dev CRM is scoped to its member and device, creates from its own template,
           return { workspace: { id: workspaceId }, member: who };
         case "projects.get":
           accessReads++;
+          checks.emit("project");
           return {
             id: projectId,
             role: granted ? "member" : null,
@@ -234,24 +237,22 @@ test("Dev CRM is scoped to its member and device, creates from its own template,
   await cmd(a, "callTool", { viewId: home.viewId, name: "open_workspace" });
   await cp(join(root, path), join(root, "company"), { recursive: true });
   await assert.rejects(open("file", "company"), { code: "not_found" });
-  const start = Date.now();
-  await writeFile(template, "updated");
-  let updated;
-  do {
-    await delay(80);
-    updated = (await cmd(a, "listDev")).plugins[0];
-  } while (
-    updated?.activeReleaseId === activeReleaseId &&
-    Date.now() - start < 2300
-  );
+  // Poll once during the watcher's initial access check. The poll must join
+  // that reload, including the final access check before publication.
+  const readsBeforeReload = accessReads;
+  const start = performance.now();
+  await Promise.all([
+    once(checks, "project", { signal: AbortSignal.timeout(500) }),
+    writeFile(template, "updated"),
+  ]);
+  const [updated] = (await cmd(a, "listDev")).plugins;
+  const elapsed = performance.now() - start;
   // The web polls listDev every 0.5 s and reopens the Global in the rest of the
   // 2 s budget, so the local rebuild keeps to 0.5 s.
-  assert.ok(
-    updated &&
-      updated.activeReleaseId !== activeReleaseId &&
-      Date.now() - start < 500,
-    "reload within 0.5 seconds",
-  );
+  assert.equal(updated.status, "enabled");
+  assert.notEqual(updated.activeReleaseId, activeReleaseId);
+  assert.ok(elapsed < 500, `reload within 0.5 seconds (took ${elapsed} ms)`);
+  assert.equal(accessReads - readsBeforeReload, 4);
   await assert.rejects(
     cmd(a, "callTool", { viewId: home.viewId, name: "open_workspace" }),
   );
