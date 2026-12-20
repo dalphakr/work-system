@@ -471,14 +471,14 @@ function AddPluginReviewStep({
           <ReviewRow label="Entry points">
             {review.entryPoints.join(", ")}
           </ReviewRow>
-          {review.editable && (
+          {!!review.editable?.length && (
             <ReviewRow label="Editing">
-              {review.editable.map((ext) => "." + ext).join(", ")}
+              {review.editable.map((ext) => `.${ext}`).join(", ")}
             </ReviewRow>
           )}
           {!!review.conditional?.length && (
             <ReviewRow label="Conditional">
-              {review.conditional.map((ext) => "." + ext).join(", ")} with an
+              {review.conditional.map((ext) => `.${ext}`).join(", ")} with an
               editable document inside
             </ReviewRow>
           )}

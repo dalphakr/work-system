@@ -113,6 +113,7 @@ export function InstallPlugin(
   const key = catalogKey(p.session);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
+  const [directoryChanged, setDirectoryChanged] = useState(false);
   const installed = useInstalledCatalog(p.session, !!p.directory);
   const listing = useQuery({
     queryKey: [...key, "directory"],
@@ -200,9 +201,17 @@ export function InstallPlugin(
         },
       };
     },
-    onError: (error, { signal }) => {
+    onError: (error, { signal, entry }) => {
+      if (signal.aborted) return;
       if (
-        !signal.aborted &&
+        entry &&
+        error instanceof CommandError &&
+        error.code === "revision_changed"
+      ) {
+        reloadDirectory();
+        return;
+      }
+      if (
         values.source === "remote" &&
         error instanceof CommandError &&
         error.code === "name_taken"
@@ -273,6 +282,15 @@ export function InstallPlugin(
     },
     onError: (error, inspected) => {
       if (
+        "source" in inspected.source &&
+        inspected.source.source === "directory" &&
+        error instanceof CommandError &&
+        error.code === "revision_changed"
+      ) {
+        reloadDirectory();
+        return;
+      }
+      if (
         error instanceof CommandError &&
         error.code === "plugin_unavailable"
       ) {
@@ -295,6 +313,14 @@ export function InstallPlugin(
       p.onAdded(added);
     },
   });
+  function reloadDirectory() {
+    // Discard the old approval target even when the refresh fails or the entry disappears.
+    inspect.reset();
+    add.reset();
+    setDirectoryChanged(true);
+    setCategory("");
+    void listing.refetch();
+  }
   function resetReview() {
     inspecting.current?.abort();
     client.removeQueries({
@@ -327,9 +353,13 @@ export function InstallPlugin(
   }
   if (p.directory && !inspected) {
     const rows = installed.data ?? [];
+    const entries =
+      listing.isError || (directoryChanged && listing.fetchStatus !== "idle")
+        ? undefined
+        : listing.data?.plugins;
     return (
       <PluginDirectoryDialog
-        items={listing.data?.plugins ?? []}
+        items={entries ?? []}
         installed={rows}
         pending={inspect.isPending ? inspect.variables.entry?.name : undefined}
         problem={
@@ -340,7 +370,8 @@ export function InstallPlugin(
               }
             : undefined
         }
-        loading={listing.isPending || installed.isPending}
+        directoryChanged={directoryChanged}
+        loading={!entries || installed.isPending}
         error={listing.error?.message ?? installed.error?.message}
         search={search}
         category={category}
@@ -356,8 +387,9 @@ export function InstallPlugin(
           void installed.refetch();
         }}
         onSelect={(name) => {
-          const entry = listing.data?.plugins.find((row) => row.name === name);
+          const entry = entries?.find((row) => row.name === name);
           if (!entry || inspect.isPending) return;
+          setDirectoryChanged(false);
           const controller = new AbortController();
           inspecting.current = controller;
           inspect.mutate({ signal: controller.signal, entry });

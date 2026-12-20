@@ -56,7 +56,7 @@ import { PluginFiles } from "./plugins/files.ts";
 import { PluginMedia } from "./plugins/media.ts";
 import { PluginSkillCache } from "./plugins/skill-cache.ts";
 import { LocalProjectEvents, ProjectFolderWatch } from "./project-events.ts";
-import { id, Projects, store } from "./projects.ts";
+import { id, nativeFileCommands, Projects, store } from "./projects.ts";
 import { RealtimeEventStream } from "./realtime-events.ts";
 import {
   abortRegistrationMigration,
@@ -117,6 +117,7 @@ const commands = new Set([
   "local.files.pathInfo",
   "local.files.chunk",
   "local.files.create",
+  ...nativeFileCommands,
   "local.files.copyAttachment",
   "local.files.write",
   "local.files.mkdir",
@@ -1269,7 +1270,9 @@ export class Runtime {
     }
     const signal = clone
       ? AbortSignal.any([this.controller.signal, job.controller.signal])
-      : this.controller.signal;
+      : nativeFileCommands.has(name) && options?.signal
+        ? AbortSignal.any([this.controller.signal, options.signal])
+        : this.controller.signal;
     this.pluginFiles?.invalidate(name, input);
     // Commands share one queue. A clone's network transfer has its own queue
     // and only its folder registration joins the shared one (5.2-k). The

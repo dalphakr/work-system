@@ -111,3 +111,191 @@ test("the plugin directory stays open across sidebar changes, filters extensions
     await member.close();
   }
 });
+
+test("a Global-only plugin needs a fresh review and explicit Add after each directory change", async ({
+  browser,
+  workspaceURL,
+  modelProvider,
+}) => {
+  const owner = await browser.newContext({
+    baseURL: workspaceURL,
+    viewport: { width: 1424, height: 900 },
+  });
+  const member = await browser.newContext({ baseURL: workspaceURL });
+  try {
+    await setupAccounts(owner.request, member.request, modelProvider);
+    const page = await owner.newPage();
+    const entry = (revision: number) => ({
+      name: "standup",
+      displayName: "Standup",
+      description: "Collect daily updates.",
+      category: "  Team & Planning  ",
+      version: `1.0.${revision}`,
+      sha256: String(revision).repeat(64),
+      extensions: [],
+      editable: [],
+      conditional: [],
+      size: 1024,
+    });
+    const source = (revision: number) => ({
+      source: "directory",
+      name: "standup",
+      packageHash: entry(revision).sha256,
+    });
+    const metadata = (revision: number) => ({
+      source: "package",
+      name: "standup",
+      displayName: "Standup",
+      description: entry(revision).description,
+      version: entry(revision).version,
+      icon: null,
+      fileTypes: [],
+      menu: [],
+      entrypoints: [
+        {
+          type: "global",
+          toolName: null,
+          resourceUri: "ui://standup/view.html",
+        },
+      ],
+      csp: { connectDomains: [], resourceDomains: [], frameDomains: [] },
+      skillCount: 0,
+      envKeys: [],
+      runOn: null,
+    });
+    const changed = {
+      status: 409,
+      json: {
+        error: { code: "revision_changed", message: "The directory changed." },
+      },
+    };
+    let revision = 1;
+    let failRefresh = false;
+    const inspected: unknown[] = [];
+    const added: unknown[] = [];
+    await page.route("**/api/commands/plugin.browse", async (route) => {
+      if (failRefresh) {
+        failRefresh = false;
+        return route.fulfill({
+          status: 503,
+          json: {
+            error: {
+              code: "plugin_unavailable",
+              message: "Cannot refresh plugins.",
+            },
+          },
+        });
+      }
+      await route.fulfill({
+        json: {
+          schemaVersion: 1,
+          release: entry(revision).version,
+          plugins: [
+            entry(revision),
+            {
+              ...entry(0),
+              name: "notes",
+              displayName: "Notes",
+              category: "Documents",
+            },
+          ],
+        },
+      });
+    });
+    await page.route("**/api/commands/plugin.inspect", async (route) => {
+      inspected.push(route.request().postDataJSON());
+      if (revision === 1) {
+        revision = 2;
+        return route.fulfill(changed);
+      }
+      await route.fulfill({
+        json: {
+          ...metadata(revision),
+          projectId: null,
+          path: "standup.zip",
+          commitSha: entry(revision).sha256,
+          packageHash: entry(revision).sha256,
+        },
+      });
+    });
+    await page.route("**/api/commands/plugin.add", async (route) => {
+      added.push(route.request().postDataJSON());
+      if (revision === 2) {
+        revision = 3;
+        failRefresh = true;
+        return route.fulfill(changed);
+      }
+      await route.fulfill({
+        json: {
+          ...metadata(revision),
+          id: "standup",
+          activeReleaseId: "release-3",
+          latestReleaseId: "release-3",
+          status: "enabled",
+          addedBy: null,
+          canManage: true,
+          updateAvailable: false,
+        },
+      });
+    });
+    await page.goto("/");
+    await page
+      .getByRole("navigation", { name: "Apps" })
+      .getByRole("button", { name: "Custom Apps", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Browse plugins", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog");
+    const install = dialog.getByRole("button", { name: "Install Standup" });
+    const add = dialog.getByRole("button", { name: "Add", exact: true });
+    const notice = dialog.getByText(/directory changed/i);
+    await expect(dialog.getByText("Team & Planning · 1 KB")).toBeVisible();
+    await expect(dialog.getByText("Notes", { exact: true })).toBeVisible();
+    await dialog.getByLabel("Category", { exact: true }).click();
+    await page.getByRole("option", { name: "Team & Planning" }).click();
+    await expect(dialog.getByText("Notes", { exact: true })).toHaveCount(0);
+    await dialog.getByRole("textbox").fill("PLANNING daily");
+    await page.setViewportSize({ width: 710, height: 800 });
+    await install.click();
+    await expect(notice).toBeVisible();
+    await expect(dialog.getByText("v1.0.2", { exact: true })).toBeVisible();
+    expect(inspected).toEqual([source(1)]);
+    expect(added).toHaveLength(0);
+
+    await install.click();
+    await expect(
+      dialog.getByRole("heading", { name: "Add Standup" }),
+    ).toBeVisible();
+    await expect(dialog.getByText("Home", { exact: true })).toBeVisible();
+    await expect(
+      dialog.getByText(/^(Editing|Conditional|File types|Run on|Skills)$/),
+    ).toHaveCount(0);
+    await expect(dialog.locator('[data-slot="plugin-icon"] svg')).toBeVisible();
+    expect(added).toHaveLength(0);
+    await add.click();
+    await expect(notice).toBeVisible();
+    await expect(dialog.getByText("Cannot refresh plugins.")).toBeVisible();
+    await expect(add).toHaveCount(0);
+    await expect(install).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Try again" }).click();
+    await page.setViewportSize({ width: 480, height: 750 });
+    await expect(dialog.getByText("v1.0.3", { exact: true })).toBeVisible();
+    expect(inspected).toEqual([source(1), source(2)]);
+    expect(added).toEqual([{ ...source(2), env: {} }]);
+
+    await install.click();
+    await expect(dialog.getByText("standup · v1.0.3")).toBeVisible();
+    expect(inspected).toEqual([source(1), source(2), source(3)]);
+    expect(added).toHaveLength(1);
+    await add.click();
+    await expect(dialog).toHaveCount(0);
+    expect(added).toEqual([
+      { ...source(2), env: {} },
+      { ...source(3), env: {} },
+    ]);
+  } finally {
+    await owner.close();
+    await member.close();
+  }
+});

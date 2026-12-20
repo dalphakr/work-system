@@ -21,6 +21,7 @@ import {
 } from "@work-system/ui/components/ui/select";
 import { Skeleton } from "@work-system/ui/components/ui/skeleton";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
+import { formatFileSize } from "@work-system/ui/patterns/files/file-format";
 import {
   CheckIcon,
   CircleAlertIcon,
@@ -48,6 +49,7 @@ export type PluginDirectoryProps = {
   loading: boolean;
   error?: string;
   pending?: string;
+  directoryChanged?: boolean;
   problem?: { name?: string; message: string };
   search: string;
   category: string;
@@ -58,6 +60,25 @@ export type PluginDirectoryProps = {
   onRetry: () => void;
   onClose: () => void;
 };
+
+function formatSupport(row: DirectoryEntry, terms: string[]) {
+  if (!row.extensions.length) return row.category;
+  const exact = row.extensions.find(
+    (ext) => terms.includes(ext) || terms.includes(`.${ext}`),
+  );
+  if (exact) {
+    if (row.conditional?.includes(exact))
+      return `Conditional editing .${exact}`;
+    if (!row.editable) return `.${exact}`;
+    return (row.editable.includes(exact) ? "Edit ." : "Read only .") + exact;
+  }
+  const types = row.editable?.length ? row.editable : row.extensions;
+  const formats = types.map((ext) => `.${ext}`).join(", ");
+  if (row.editable?.length) return `Edit ${formats}`;
+  if (row.editable && !row.conditional?.length) return `Read only ${formats}`;
+  return formats;
+}
+
 export function PluginDirectoryDialog(p: PluginDirectoryProps) {
   const categories = Array.from(new Set(p.items.map((i) => i.category))).sort();
   const terms = p.search.toLowerCase().trim().split(/\s+/);
@@ -67,7 +88,7 @@ export function PluginDirectoryDialog(p: PluginDirectoryProps) {
       row.displayName,
       row.description,
       row.category,
-      ...row.extensions.map((ext) => "." + ext),
+      ...row.extensions.map((ext) => `.${ext}`),
     ]
       .join(" ")
       .toLowerCase();
@@ -76,7 +97,6 @@ export function PluginDirectoryDialog(p: PluginDirectoryProps) {
       terms.every((word) => keywords.includes(word))
     );
   });
-  const all = "All categories";
   const installed = new Map(p.installed.map((item) => [item.name, item]));
   return (
     <Dialog
@@ -110,21 +130,34 @@ export function PluginDirectoryDialog(p: PluginDirectoryProps) {
               </InputGroupAddon>
             </InputGroup>
             <Select
-              value={p.category || all}
-              onValueChange={(v) => p.onCategory(v === all ? "" : (v ?? ""))}
+              value={p.category}
+              onValueChange={(v) => p.onCategory(v ?? "")}
             >
-              <SelectTrigger aria-label="Category">
-                <SelectValue />
+              <SelectTrigger aria-label="Category" className="max-w-full">
+                <SelectValue className="min-w-0">
+                  <span className="truncate">
+                    {p.category || "All categories"}
+                  </span>
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
-                {[all, ...categories].map((value) => (
+                <SelectItem value="">All categories</SelectItem>
+                {categories.map((value) => (
                   <SelectItem key={value} value={value}>
-                    {value}
+                    <span className="whitespace-normal wrap-anywhere">
+                      {value}
+                    </span>
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
+          {p.directoryChanged && (
+            <p role="status" className="shrink-0 text-sm">
+              The plugin directory changed. Select a plugin to review it again
+              before adding it.
+            </p>
+          )}
           {p.error ? (
             <div role="alert" className="flex flex-col items-start gap-2 py-4">
               <div className="flex gap-2 text-sm text-destructive">
@@ -160,19 +193,6 @@ export function PluginDirectoryDialog(p: PluginDirectoryProps) {
               {rows.map((row) => {
                 const local = installed.get(row.name);
                 const waiting = p.pending === row.name;
-                const exact = row.extensions.find(
-                  (ext) => terms.includes(ext) || terms.includes("." + ext),
-                );
-                const visibleTypes = exact
-                  ? [exact]
-                  : (row.editable ?? row.extensions);
-                const support = !row.editable
-                  ? ""
-                  : exact && row.conditional?.includes(exact)
-                    ? "Conditional editing"
-                    : exact && !row.editable.includes(exact)
-                      ? "Read only"
-                      : "Edit";
                 const error =
                   p.problem?.name === row.name ? p.problem.message : undefined;
                 return (
@@ -187,7 +207,7 @@ export function PluginDirectoryDialog(p: PluginDirectoryProps) {
                       ) : (
                         <PuzzleIcon
                           aria-hidden
-                          className="m-2 size-6 text-muted-foreground"
+                          className="m-2 size-6 shrink-0 text-muted-foreground"
                         />
                       )}
                       <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm wrap-anywhere">
@@ -202,11 +222,14 @@ export function PluginDirectoryDialog(p: PluginDirectoryProps) {
                         </p>
                         <p
                           className="text-xs leading-5 text-muted-foreground"
-                          title={row.extensions.join(", ")}
+                          title={
+                            row.extensions.length
+                              ? row.extensions.join(", ")
+                              : undefined
+                          }
                         >
-                          {support && support + " "}
-                          {visibleTypes.map((ext) => "." + ext).join(", ")} ·{" "}
-                          {(row.size / 1024 / 1024).toFixed(1)} MB
+                          {formatSupport(row, terms)} ·{" "}
+                          {formatFileSize(row.size)}
                         </p>
                         {local && (
                           <p className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -233,7 +256,7 @@ export function PluginDirectoryDialog(p: PluginDirectoryProps) {
                             size="sm"
                             disabled={!!p.pending}
                             onClick={() => p.onView(row.name)}
-                            aria-label={"Details for " + row.displayName}
+                            aria-label={`Details for ${row.displayName}`}
                           >
                             Details
                           </Button>
@@ -241,7 +264,7 @@ export function PluginDirectoryDialog(p: PluginDirectoryProps) {
                           <Button
                             variant="outline"
                             size="sm"
-                            aria-label={"Install " + row.displayName}
+                            aria-label={`Install ${row.displayName}`}
                             disabled={!!p.pending}
                             onClick={() => p.onSelect(row.name)}
                           >

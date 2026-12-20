@@ -116,20 +116,19 @@ export const directoryPlugin = z.strictObject({
   name: pluginName,
   displayName: z.string().trim().min(1).max(80),
   description: z.string().trim().min(1).max(300),
-  category: z.enum([
-    "Documents",
-    "Design",
-    "Photography",
-    "Video",
-    "Engineering",
-  ]),
+  category: z
+    .string()
+    .trim()
+    .min(1)
+    .max(40)
+    .regex(/^[ -~]+$/),
   version: directoryVersion,
   icon: z
     .string()
     .max(32768)
     .regex(/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/)
     .optional(),
-  extensions: z.array(pluginFileType.shape.extension).min(1).max(160),
+  extensions: z.array(pluginFileType.shape.extension).max(160),
   editable: z.array(pluginFileType.shape.extension).max(160).optional(),
   conditional: z.array(pluginFileType.shape.extension).max(160).optional(),
   size: z
