@@ -112,7 +112,6 @@ test("File plugins export a new project file and download a copy without changin
               name:"Scene.mov",task,payload:{scene:new Blob(["scene output"])}
             }));
           }
-          if(capabilities.fileViews) add("Compare",()=>send(5,"work-system/files/view",{target:"split"}));
         }
         if(data.id===2)document.querySelector("output").textContent=data.result.accepted?"Saved":"Canceled";
       });
@@ -236,8 +235,23 @@ test("File plugins export a new project file and download a copy without changin
     expect(await readFile(join(repository.worktree, "Scene.mov"), "utf8")).toBe(
       "scene output",
     );
-    await frame.getByRole("button", { name: "Compare" }).click();
+    const more = page
+      .locator(".ws-pane:visible")
+      .getByRole("button", { name: "More", exact: true });
+    await more.click();
+    const openIn = page.getByRole("menuitem", { name: "Open in", exact: true });
+    await openIn.hover();
+    await page.getByRole("menuitem", { name: /^Split view/ }).click();
     await expect(page.locator(".ws-pane:visible")).toHaveCount(2);
+    await expect(
+      frame.getByRole("button", { name: "Export preview" }),
+    ).toBeVisible({ timeout: 12000 });
+    const tabs = page.locator('[data-slot="tab"]');
+    const count = await tabs.count();
+    await more.last().click();
+    await openIn.hover();
+    await page.getByRole("menuitem", { name: /^New tab/ }).click();
+    await expect(tabs).toHaveCount(count + 1);
     expect(await readFile(disk)).toEqual(original);
   } finally {
     await owner.close();

@@ -65,7 +65,6 @@ import {
 } from "react";
 import { failureText } from "../../action-failure";
 import { CommandError, callCommand } from "../../api";
-import { confirmFrameCloses } from "../../app-exit";
 import { copyText } from "../../clipboard";
 import type {
   Navigate,
@@ -84,7 +83,6 @@ import {
 } from "../../frame-header";
 import { FrameDocumentRevision } from "../../frame-host";
 import { useFrameToastManager } from "../../frame-toast";
-import { activeTab, current as currentPlace, samePlace } from "../../layout";
 import { FrameNavigation, locationUrl } from "../../location-link";
 import {
   fromPinnedParent,
@@ -1404,62 +1402,7 @@ function PluginSurfaceBody({
   const name = (widget ? file?.name : title) ?? plugin?.displayName ?? "Plugin";
   const channel = useRef<ReturnType<typeof mountBridge> | undefined>(undefined);
   const actions = useRef<HostEvents>(null);
-  const canSplitRight =
-    !frameLayout ||
-    !contextFrameId ||
-    activeTab(frameLayout).panes[1] !== contextFrameId;
-  function openFileView(destination: "tab" | "split") {
-    const bridge = channel.current;
-    if (!bridge || !existing || !readableFile || closing.current) return;
-    const available = () =>
-      channel.current === bridge &&
-      !closing.current &&
-      existing.access.get().state === "active";
-    if (!available()) return;
-    // Reopen the selected installation and source, never the guest's URI or grant.
-    const place = pluginLocation(boundTarget, readableFile.name);
-    if (destination === "tab") {
-      navigate(place, { element: "file", target: "new-tab" });
-      return;
-    }
-    const split = () => navigate(place, { element: "file", target: "split" });
-    const right = frameLayout && activeTab(frameLayout).panes[1];
-    const pane = right && frameLayout?.frames[right];
-    // A direct File address can be displaying this installation in the right pane already.
-    if (right && right === contextFrameId) return;
-    if (!right || !pane || samePlace(currentPlace(pane), place)) {
-      split();
-      return;
-    }
-    // S-32 navigates the existing right frame and dismisses its Drawer. Protect
-    // both editors and don't replace a different visit after a delayed decision.
-    const drawer = frameLayout?.drawers[right];
-    confirmFrameCloses(document, drawer ? [right, drawer] : [right], (ok) => {
-      const layout = latestFrameLayout.current;
-      const live = layout?.frames[right];
-      if (
-        ok &&
-        available() &&
-        layout &&
-        activeTab(layout).panes[1] === right &&
-        live?.index === pane.index &&
-        samePlace(currentPlace(live), currentPlace(pane)) &&
-        layout.drawers[right] === drawer
-      )
-        split();
-    });
-  }
   actions.current = {
-    canSplitRight,
-    openFileView:
-      !widget &&
-      !parentViewId &&
-      target.source === "installed" &&
-      !target.ref &&
-      existing &&
-      isProjectFileScreen(target, existing)
-        ? openFileView
-        : undefined,
     actionFailed: (title) => manager?.add({ type: "error", title }),
     hasLocalFolder: async (projectId) =>
       (await queryClient.fetchQuery(fileTreeQuery(session, projectId))).local,
@@ -2001,12 +1944,6 @@ function PluginSurfaceBody({
       downloadAttachment: async (id, signal) =>
         (await readOriginal(callCommand, session, id, signal, "remote")).blob,
       saveDownload: saveAttachment,
-      get canSplitRight() {
-        return actions.current?.canSplitRight;
-      },
-      get openFileView() {
-        return actions.current?.openFileView;
-      },
       actionFailed: (title) => actions.current?.actionFailed?.(title),
       nativeMedia,
       framePages,
@@ -2109,7 +2046,7 @@ function PluginSurfaceBody({
   ]);
   useEffect(() => {
     channel.current?.setPath(path);
-  }, [path, canSplitRight]);
+  }, [path]);
   useLayoutEffect(() => {
     const file = existing?.hostContext.file;
     if (

@@ -152,8 +152,6 @@ export interface HostEvents {
     signal: AbortSignal,
   ) => Promise<boolean>;
   nativeMedia?: boolean;
-  canSplitRight?: boolean;
-  openFileView?: (target: "tab" | "split") => void;
   /** The guest may frame https pages (06 FM-02, bundled Markdown plugin only). */
   framePages?: boolean;
   postedImageOrigin?: string;
@@ -434,10 +432,6 @@ export function mountBridge(
     ...(workspaceFiles && {
       fileWorkspace: true,
       printPdf: true,
-      fileViews: !!events.openFileView,
-      get splitRight() {
-        return !!events.openFileView && events.canSplitRight !== false;
-      },
       backgroundJobs:
         !view.hostViewId &&
         target.source === "installed" &&
@@ -845,10 +839,14 @@ export function mountBridge(
         async () => {
           ready();
           try {
-            const value = await localCommand("local.plugin.sourceStatus", {
-              viewId: view.hostViewId ?? view.viewId,
-              uri: bound,
-            });
+            const value = await localCommand(
+              "local.plugin.sourceStatus",
+              {
+                viewId: view.hostViewId ?? view.viewId,
+                uri: bound,
+              },
+              controller.signal,
+            );
             ready();
             return value;
           } catch (error) {
@@ -1488,18 +1486,6 @@ export function mountBridge(
     activeFile();
     return status;
   }
-  handle("work-system/files/view", async (params, signal) => {
-    const action = parseCommandInput(
-      z.strictObject({ target: z.enum(["tab", "split"]) }),
-      params,
-    );
-    activeFile();
-    if (!events.openFileView || !(await takeInput()))
-      throw new CommandError("forbidden", "Choose a tab or split action.", 403);
-    await verifyFile(AbortSignal.any([signal, controller.signal]));
-    await events.openFileView(action.target);
-    return { accepted: true };
-  });
   handle("work-system/files/print", async (params, signal) => {
     const { file } = parseCommandInput(
       z.strictObject({ file: z.instanceof(File) }),
