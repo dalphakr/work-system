@@ -85,7 +85,7 @@ test("File plugins export a new project file and download a copy without changin
           const port = e.ports[0];
           port.postMessage({type:"progress",message:"Frame 1"});
           if (e.data.task === "proxy") return;
-          const file = new Blob([e.data.payload.scene],{type:"video/quicktime"});
+          const file = new Blob([e.data.payload.scene],{type:e.data.payload.mime});
           port.postMessage({type:"done",file});
         });
         host.postMessage({type:"work-system/background-ready"},"*");
@@ -93,7 +93,14 @@ test("File plugins export a new project file and download a copy without changin
       const send = (id,method,params) => parent.postMessage({jsonrpc:"2.0",id,method,params},"*");
       const button = document.querySelector("button");
       addEventListener("message",({source,data})=>{
-        if(source!==parent || !data.result) return;
+        if (source!==parent) return;
+        if (data.method==="work-system/files/action"){
+          const accepted = data.params.id===":print" && data.params.revision===1;
+          parent.postMessage({jsonrpc:"2.0",id:data.id,result:{accepted}},"*");
+          if(accepted)send(3,"work-system/files/print",{file:new File(["%PDF-1.7"],"scene.pdf")});
+          return;
+        }
+        if (!data.result)return;
         if(data.id===1 && data.result.hostContext["work-system/context"].fileWorkspace){
           send(undefined,"ui/notifications/initialized",{});
           button.hidden=false;
@@ -104,12 +111,13 @@ test("File plugins export a new project file and download a copy without changin
             action.onclick=run;
             document.body.append(action);
           };
-          if (capabilities.printPdf) add("Print scene",()=>send(3,"work-system/files/print",{
-            file:new File(["%PDF-1.7"],"scene.pdf")
-          }));
-          if (capabilities.backgroundJobs) for(const task of ["proxy","render"]) {
+          if(capabilities.fileMenu&&capabilities.printPdf) send(5,"work-system/files/menu",{
+            copy:false, print:true, printing:false, items:[{id:"details",label:"Show details",placement:"toolbar",icon:"settings"}], revision:1
+          });
+          if (capabilities.backgroundJobs) for(const task of ["proxy","render","aggregate"]) {
             add("Queue "+task,()=>send(4,"work-system/jobs/start",{
-              name:"Scene.mov",task,payload:{scene:new Blob(["scene output"])}
+              name:task==="aggregate"?"Report.csv":"Scene.mov",task,
+              payload:task==="aggregate"?{mime:"text/csv",scene:"name,total\\nAlpha,3"}:{mime:"video/quicktime",scene:new Blob(["scene output"])}
             }));
           }
         }
@@ -210,19 +218,26 @@ test("File plugins export a new project file and download a copy without changin
     const file = await download;
     expect(file.suggestedFilename()).toBe("preview.png");
     expect(await readFile(await file.path())).toEqual(await readFile(output));
-    await frame.getByRole("button", { name: "Print scene" }).click();
+    const more = page
+      .locator(".ws-pane:visible")
+      .getByRole("button", { name: "More", exact: true });
+    await expect(
+      page.getByRole("button", { name: "Show details", exact: true }),
+    ).toBeVisible();
+    await more.click();
+    await page.getByRole("menuitem", { name: /^Print/ }).click();
     await expect(page.locator("body")).toHaveAttribute(
       "data-printed",
       "Check.scene %PDF-1.7",
     );
     const jobs = page.getByRole("region", { name: "Background jobs" });
     await frame.getByRole("button", { name: "Queue proxy" }).click();
-    await dialog.getByRole("button", { name: "Create proxy" }).click();
+    await dialog.getByRole("button", { name: "Start" }).click();
     await expect(jobs.getByText("Frame 1")).toBeVisible();
     await jobs.getByRole("button", { name: "Cancel" }).click();
     await expect(jobs).toHaveCount(0);
     await frame.getByRole("button", { name: "Queue render" }).click();
-    await dialog.getByRole("button", { name: "Render", exact: true }).click();
+    await dialog.getByRole("button", { name: "Start", exact: true }).click();
     await expect(jobs.getByText("Ready to save")).toBeVisible();
     await jobs.getByRole("button", { name: "Save…" }).click();
     await expect(dest).toHaveValue("Scene.mov");
@@ -235,9 +250,17 @@ test("File plugins export a new project file and download a copy without changin
     expect(await readFile(join(repository.worktree, "Scene.mov"), "utf8")).toBe(
       "scene output",
     );
-    const more = page
-      .locator(".ws-pane:visible")
-      .getByRole("button", { name: "More", exact: true });
+    await frame.getByRole("button", { name: "Queue aggregate" }).click();
+    await expect(dialog).toContainText("Report.csv");
+    await dialog.getByRole("button", { name: "Start", exact: true }).click();
+    await jobs.getByRole("button", { name: "Save…" }).click();
+    await expect(dest).toHaveValue("Report.csv");
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(jobs).toHaveCount(0);
+    expect(
+      await readFile(join(repository.worktree, "Report.csv"), "utf8"),
+    ).toBe("name,total\nAlpha,3");
     await more.click();
     const openIn = page.getByRole("menuitem", { name: "Open in", exact: true });
     await openIn.hover();

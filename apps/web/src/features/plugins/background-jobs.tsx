@@ -114,14 +114,12 @@ export async function schedule(
     view.hostContext.member.id,
   );
   const name = validateOutputName(spec.name);
-  if (!/\.(mp4|mov)$/i.test(name))
-    throw Error("Choose an MP4 or MOV output name.");
-  const proxy = spec.task === "proxy";
+  const label = spec.label ?? spec.task;
   if (
     !(await confirmFileAction(
-      proxy ? "Create proxy?" : "Render video?",
-      `${file.name} → ${name}. You can close this tab. Keep Work System open until you save the result.`,
-      proxy ? "Create proxy" : "Render",
+      "Start background job?",
+      `${label} · ${file.name} → ${name}. You can close this tab. Keep Work System open until you save the result.`,
+      "Start",
       signal,
     ))
   )
@@ -173,7 +171,7 @@ export async function schedule(
   const fail = (error: unknown) => {
     if (lifetime.aborted) return;
     ticket.label =
-      error instanceof Error ? error.message : "The video job stopped.";
+      error instanceof Error ? error.message : "The background job stopped.";
     ticket.status = "failed";
     release();
     paint();
@@ -250,7 +248,7 @@ export async function schedule(
       try {
         await verify();
         ticket.status = "running";
-        ticket.label = proxy ? "Creating proxy…" : "Rendering…";
+        ticket.label = `${label}…`;
         paint();
         const data = await runJobFrame(
           grant.resource.text,
@@ -264,7 +262,7 @@ export async function schedule(
         );
         await verify();
         result = new File([data], name, {
-          type: /\.mov$/i.test(name) ? "video/quicktime" : "video/mp4",
+          type: data.type || "application/octet-stream",
         });
         ticket.status = "ready";
         ticket.label = "Ready to save";

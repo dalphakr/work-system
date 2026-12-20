@@ -155,6 +155,7 @@ import {
 import type { diskConflict } from "./disk-conflict";
 import { pluginEdits } from "./editing";
 import { fileSurfaces, hasEntry, isProjectFileScreen } from "./entries";
+import { type DocumentMenu, useFileCommands } from "./file-menu";
 import {
   declaredFileType,
   openedFileType,
@@ -376,6 +377,7 @@ function AttachmentFileHeader({
 }
 
 function InstalledFileHeader({
+  menuCommands,
   file,
   view,
   target,
@@ -391,6 +393,7 @@ function InstalledFileHeader({
   onReload,
   children,
 }: {
+  menuCommands?: DocumentMenu;
   file: ProjectFile;
   view: PluginView & { fileType?: ReturnType<typeof openedFileType> };
   target: PluginTarget;
@@ -407,6 +410,7 @@ function InstalledFileHeader({
   children: ReactNode;
 }) {
   const { projectId, path } = file;
+  const contributed = useFileCommands(menuCommands, !!file.writable);
   const local = target.fileSource === "local" && !file.ref;
   const layout = frameLayouts(useFramePlacement()).header;
   const project = useQuery(fileProjectQuery(session, projectId)).data;
@@ -479,6 +483,7 @@ function InstalledFileHeader({
       : undefined;
   const size = layout === "narrow" ? "size-3" : "size-4";
   const header: FileTabHeaderProps = {
+    ...contributed,
     layout,
     source,
     projectName: project.name,
@@ -1402,6 +1407,7 @@ function PluginSurfaceBody({
   const name = (widget ? file?.name : title) ?? plugin?.displayName ?? "Plugin";
   const channel = useRef<ReturnType<typeof mountBridge> | undefined>(undefined);
   const actions = useRef<HostEvents>(null);
+  const [fileMenu, setFileMenu] = useState<DocumentMenu>();
   actions.current = {
     actionFailed: (title) => manager?.add({ type: "error", title }),
     hasLocalFolder: async (projectId) =>
@@ -1944,6 +1950,8 @@ function PluginSurfaceBody({
       downloadAttachment: async (id, signal) =>
         (await readOriginal(callCommand, session, id, signal, "remote")).blob,
       saveDownload: saveAttachment,
+      fileMenu:
+        !widget && !parentViewId && !frameHasHeader ? setFileMenu : undefined,
       actionFailed: (title) => actions.current?.actionFailed?.(title),
       nativeMedia,
       framePages,
@@ -2037,6 +2045,7 @@ function PluginSurfaceBody({
     setFilePage,
     builtinQueryFile,
     nativeMedia,
+    frameHasHeader,
     framePages,
     widget,
     parentViewId,
@@ -2562,6 +2571,11 @@ function PluginSurfaceBody({
     readableFile && existing && !frameHasHeader ? (
       <InstalledFileHeader
         key={grantId}
+        menuCommands={
+          access.state === "active" && fileMenu?.viewId === existing.viewId
+            ? fileMenu
+            : undefined
+        }
         view={existing}
         file={readableFile}
         target={boundTarget}

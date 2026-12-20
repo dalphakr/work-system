@@ -24,7 +24,7 @@ export type FileOutputProps = {
   destination: string;
   project: boolean;
   onClose: () => void;
-  onDownload?: (name: string) => void;
+  onDownload?: (name: string) => void | Promise<void>;
   onSave: (value: string) => Promise<void>;
 };
 
@@ -45,7 +45,7 @@ export function FileOutputDialog(p: FileOutputProps) {
     if (lock.current) return;
     busy(true);
     try {
-      if (download) p.onDownload?.(path);
+      if (download) await p.onDownload?.(path);
       else await p.onSave(path);
     } catch (e) {
       setError(

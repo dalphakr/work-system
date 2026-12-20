@@ -32,6 +32,7 @@ import {
   type runLocalDocumentMetric,
   type runLocalDocumentQuery,
 } from "@work-system/protocol/doc-query";
+import { deferInlineData } from "@work-system/protocol/plugin-inline-data";
 import {
   matchingProjectFileTypes,
   pluginCommands,
@@ -989,16 +990,26 @@ export async function open(
   const entryTool = r.catalog.tools.find(
     (tool) => tool.name === entry.toolName,
   );
+  const staticText = entry.screen
+    ? Buffer.from(
+        await readReleaseFile(ctx, p.id, r.id, entry.screen.path),
+        "base64",
+      ).toString("utf8")
+    : "";
+  const preview =
+    input.entrypoint === "preview" && entry.screen
+      ? deferInlineData(staticText)
+      : undefined;
   const screen = entry.screen
     ? {
         result: null,
         resource: {
           uri: entry.resourceUri,
           mimeType: "text/html;profile=mcp-app",
-          text: Buffer.from(
-            await readReleaseFile(ctx, p.id, r.id, entry.screen.path),
-            "base64",
-          ).toString("utf8"),
+          text: preview?.html ?? staticText,
+          ...(preview?.blocks.size
+            ? { deferred: [...preview.blocks.keys()] }
+            : {}),
         },
         csp: entry.screen.csp,
       }
@@ -1115,6 +1126,23 @@ export async function resource(
   uri: string,
 ) {
   const { input, referenceChecks } = await verify(registry, id, ctx);
+  // An opt-in data block belongs to the same verified static preview.
+  // A block name never resolves to a package path or another screen.
+  if (uri.startsWith("ws-inline-data://")) {
+    if ("deviceSession" in input || input.entrypoint !== "preview")
+      throw missing();
+    const { p, r, entry } = await view(registry, ctx, input);
+    if (!entry.screen) throw missing();
+    const source = Buffer.from(
+      await readReleaseFile(ctx, p.id, r.id, entry.screen.path),
+      "base64",
+    ).toString("utf8");
+    const text = deferInlineData(source).blocks.get(
+      uri.slice("ws-inline-data://".length),
+    );
+    if (!text) throw missing();
+    return { contents: [{ uri, mimeType: "text/plain", text }] };
+  }
   // The device reads the files of a local pinned-commit view from its own Git.
   if (input.ref && input.fileSource === "local" && uri.startsWith("ws-file://"))
     throw forbidden();

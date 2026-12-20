@@ -37,13 +37,36 @@ async function base64(file: File) {
   return parts.join("");
 }
 
-type Request = {
+export const exportRequest = z.strictObject({
+  file: z.instanceof(File),
+  // The native side verifies the signed policy and active release again.
+  formatPolicy: z
+    .strictObject({
+      schema: z.literal(1),
+      capability: z.literal("work-system.project-file.create"),
+      grants: z
+        .array(
+          z.strictObject({
+            plugin: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/),
+            version: z.string().min(1).max(64),
+            extensions: z
+              .array(z.string().regex(/^[a-z0-9]{1,20}$/))
+              .min(1)
+              .max(128),
+          }),
+        )
+        .max(128),
+      signature: z.string().min(1).max(256),
+    })
+    .optional(),
+});
+export type ExportRequest = z.infer<typeof exportRequest>;
+type Request = ExportRequest & {
   view: PluginView;
-  file: File;
   project: boolean;
   signal: AbortSignal;
   check: () => void;
-  verify: () => Promise<void>;
+  verify: (operation: "save" | "download") => Promise<void>;
   download?: (blob: Blob, name: string) => void;
 };
 export async function presentOutput(request: Request) {
@@ -61,6 +84,14 @@ export async function presentOutput(request: Request) {
       403,
     );
   const name = validateOutputName(file.name);
+  const extension = (leaf: string) =>
+    /\.([^./]+)$/.exec(leaf)?.[1]?.toLowerCase();
+  const checkedName = (value: string) => {
+    const leaf = validateOutputName(value);
+    if (extension(name) !== extension(leaf))
+      throw new Error("Keep the original output extension.");
+    return leaf;
+  };
   const folder = source.path.slice(0, source.path.lastIndexOf("/") + 1);
   const path = project ? folder + name : name;
   request.check();
@@ -89,10 +120,12 @@ export async function presentOutput(request: Request) {
           onClose={() => finish(false)}
           onDownload={
             download
-              ? (value) => {
+              ? async (value) => {
+                  const leaf = checkedName(value);
+                  await request.verify("download");
                   request.check();
                   signal.throwIfAborted();
-                  download(file, validateOutputName(value));
+                  download(file, leaf);
                   finish(true);
                 }
               : undefined
@@ -104,14 +137,25 @@ export async function presentOutput(request: Request) {
             validateOutputName(dest);
             if (dest === source.path)
               throw new Error("Choose a different name to keep the original.");
+            checkedName(dest);
             const blob = await base64(file);
             signal.throwIfAborted();
-            await request.verify();
+            await request.verify("save");
             request.check();
             signal.throwIfAborted();
             const saved = await localCommand(
               "local.files.export",
-              { ...base, sourcePath: source.path, path: dest, blob },
+              {
+                ...base,
+                sourcePath: source.path,
+                viewId: view.viewId,
+                uri: source.resourceUri,
+                ...(request.formatPolicy && {
+                  formatPolicy: request.formatPolicy,
+                }),
+                path: dest,
+                blob,
+              },
               signal,
             );
             z.object({ path: z.string() }).parse(saved);

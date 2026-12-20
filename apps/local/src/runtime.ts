@@ -165,6 +165,7 @@ export class Runtime {
   private writerLease?: DatabaseSync;
   private gatewayOrigin?: string;
   private pluginFiles?: PluginFiles;
+  private exportScope?: PluginFileScope;
   private documentQuery?: (
     input: unknown,
     read: NonNullable<ReturnType<typeof documentReader>>,
@@ -754,6 +755,7 @@ export class Runtime {
                 }
               : undefined,
           );
+          this.exportScope = scope;
           this.pluginFiles = new PluginFiles(
             scope,
             agents.store.sessions.delivery.catalogDevice(),
@@ -1345,7 +1347,13 @@ export class Runtime {
           return lifetime.run(signal, () => files.command(name, input));
         }
         return lifetime.run(signal, async () => {
-          const result = await p.command(name, request, options);
+          const result = await p.command(
+            name,
+            request,
+            name === fileExportCommand
+              ? { ...options, exportScope: this.exportScope }
+              : options,
+          );
           if (
             name === "local.connectFolder" ||
             name === "local.disconnectFolder"

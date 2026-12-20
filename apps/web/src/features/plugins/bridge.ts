@@ -15,6 +15,11 @@ import {
 import { conversationCommands } from "@work-system/protocol/conversations";
 import type { FileAnchor } from "@work-system/protocol/file-comments";
 import {
+  deferInlineData,
+  inlineDataChunk,
+  inlineDataRequest,
+} from "@work-system/protocol/plugin-inline-data";
+import {
   type PluginModelContext,
   pluginModelContext,
 } from "@work-system/protocol/plugin-screen-context";
@@ -79,6 +84,8 @@ import {
   previousFileViewer,
   trackFileViewer,
 } from "./file-embed-installation";
+import { type DocumentMenu, fileMenuSchema } from "./file-menu";
+import type { ExportRequest } from "./file-output";
 import { fileQueryEditors } from "./file-query-editors.ts";
 import { openFileRow, rowInput } from "./file-row";
 import {
@@ -126,6 +133,7 @@ import { sourceObserver } from "./source-observer";
 import { announceSqliteChange, onSqliteChange } from "./sqlite-changes";
 import type { viewAccess } from "./view-access";
 import { parseWidgetState, type WidgetStateStore } from "./widget-state";
+
 export interface HostEvents {
   builtinQueryFile?: boolean;
   saveFailure?: (failed: boolean) => void;
@@ -152,6 +160,7 @@ export interface HostEvents {
     signal: AbortSignal,
   ) => Promise<boolean>;
   nativeMedia?: boolean;
+  fileMenu?: (menu: DocumentMenu | undefined) => void;
   /** The guest may frame https pages (06 FM-02, bundled Markdown plugin only). */
   framePages?: boolean;
   postedImageOrigin?: string;
@@ -432,6 +441,7 @@ export function mountBridge(
     ...(workspaceFiles && {
       fileWorkspace: true,
       printPdf: true,
+      fileMenu: !!events.fileMenu,
       backgroundJobs:
         !view.hostViewId &&
         target.source === "installed" &&
@@ -553,6 +563,15 @@ export function mountBridge(
     },
     { hostContext: context },
   );
+  // The guest may publish its first menu immediately after its initialized
+  // notification. The SDK delivers notifications and requests asynchronously.
+  let menusInitialized: () => void;
+  const menuReady = new Promise<void>((resolve) => {
+    menusInitialized = resolve;
+    controller.signal.addEventListener("abort", () => resolve(), {
+      once: true,
+    });
+  });
   let initialized = false,
     loaded = false;
   function updateHostContext(change: Partial<McpUiHostContext>) {
@@ -592,6 +611,11 @@ export function mountBridge(
     events.framePages &&
     target.entrypoint === "file" &&
     desktopFramePages();
+  const deferred =
+    target.entrypoint === "preview"
+      ? deferInlineData(view.resource.text)
+      : undefined;
+  const screenHtml = deferred?.html ?? view.resource.text;
   bridge.onsandboxready = () => {
     if (loaded || controller.signal.aborted) return;
     loaded = true;
@@ -603,14 +627,14 @@ export function mountBridge(
               ? `<meta name="work-system-deferred-frame-pages">${framePageScript}`
               : "") +
             openaiCompatScript(widgetState) +
-            (view.resource.text.includes("<!--work-system-ui-tokens-->")
-              ? view.resource.text.replace(
+            (screenHtml.includes("<!--work-system-ui-tokens-->")
+              ? screenHtml.replace(
                   "<!--work-system-ui-tokens-->",
                   "<style>" +
                     pluginTokens.replace("@theme inline", ":root") +
                     "</style>",
                 )
-              : view.resource.text),
+              : screenHtml),
           {
             ...view.csp,
             fileEngine:
@@ -632,6 +656,7 @@ export function mountBridge(
   bridge.oninitialized = () => {
     if (initialized || controller.signal.aborted) return;
     initialized = true;
+    menusInitialized();
     bridge.setHostContext(context);
     events.initialized();
     window.clearTimeout(timeout);
@@ -1236,6 +1261,10 @@ export function mountBridge(
       z.object({ method: z.literal(method), params: z.unknown() }),
       async (request, extra) => {
         try {
+          if (method === "work-system/files/menu" && !initialized) {
+            await menuReady;
+            extra.signal.throwIfAborted();
+          }
           ready(method, request.params);
           const value = await run(
             request.params,
@@ -1374,6 +1403,49 @@ export function mountBridge(
     );
     return { fileId: `attachment://${id}` };
   });
+  const assets = new Map<string, Promise<string>>();
+  handle("work-system/resources/inlineData", async (params) => {
+    const { name, offset } = parseCommandInput(inlineDataRequest, params);
+    if (deferred && view.resource.deferred?.includes(name)) {
+      let resource = assets.get(name);
+      if (!resource) {
+        const uri = `ws-inline-data://${name}`;
+        resource = callCommand(
+          pluginCommands.readResource,
+          { viewId, uri },
+          controller.signal,
+        )
+          .then(
+            (reply) =>
+              z
+                .object({
+                  contents: z.tuple([
+                    z.object({ uri: z.literal(uri), text: z.string() }),
+                  ]),
+                })
+                .parse(reply).contents[0].text,
+          )
+          .catch((error) => {
+            assets.delete(name);
+            throw error;
+          });
+        assets.set(name, resource);
+      }
+      const chunk = inlineDataChunk(await resource, offset);
+      if (chunk) {
+        if (offset + chunk.part.length === chunk.length) assets.delete(name);
+        return chunk;
+      }
+    }
+    const result = deferred?.read(params);
+    if (!result)
+      throw new CommandError(
+        "not_found",
+        "This preview resource is unavailable.",
+        404,
+      );
+    return result;
+  });
   function fileOperations() {
     if (!workspaceFiles)
       throw new CommandError("forbidden", "Open a project file first.", 403);
@@ -1384,7 +1456,7 @@ export function mountBridge(
     fileOperations().write(params),
   );
   let presenting = false;
-  const present = async (signal: AbortSignal, output: { file: File }) => {
+  const present = async (signal: AbortSignal, output: ExportRequest) => {
     fileOperations();
     const project = target.fileSource === "local" && !!attached?.writable;
     if (
@@ -1426,7 +1498,7 @@ export function mountBridge(
         project,
         check,
         download: events.saveDownload,
-        verify: async () => {
+        verify: async (operation) => {
           if (observer && (await observer.check())?.state === "sourceChanged")
             throw new CommandError(
               "conflict",
@@ -1440,7 +1512,10 @@ export function mountBridge(
             { viewId },
             active,
           );
-          if (latest.state !== "active" || !latest.writable)
+          if (
+            latest.state !== "active" ||
+            (operation === "save" && !latest.writable)
+          )
             throw new CommandError(
               "forbidden",
               "The file is no longer writable.",
@@ -1452,12 +1527,10 @@ export function mountBridge(
       presenting = false;
     }
   };
-  handle("work-system/files/export", (params, signal) =>
-    present(
-      signal,
-      parseCommandInput(z.strictObject({ file: z.instanceof(File) }), params),
-    ),
-  );
+  handle("work-system/files/export", async (params, signal) => {
+    const { exportRequest } = await import("./file-output");
+    return present(signal, parseCommandInput(exportRequest, params));
+  });
   const activeFile = () => {
     fileOperations();
     ready();
@@ -1486,6 +1559,59 @@ export function mountBridge(
     activeFile();
     return status;
   }
+  let menuRevision = 0;
+  let requestedPrint = false;
+  handle("work-system/files/menu", (params) => {
+    fileOperations();
+    if (!events.fileMenu || view.hostViewId)
+      throw new CommandError("forbidden", "No menu for this file.", 403);
+    const data = parseCommandInput(fileMenuSchema, params);
+    if (data.revision <= menuRevision) return {};
+    menuRevision = data.revision;
+    const invoke = async (id: string) => {
+      const activeFile = await verifyFile(controller.signal);
+      if (!events.fileMenu) return;
+      if (menuRevision !== data.revision) {
+        events.actionFailed?.("The document changed. Open its menu again.");
+        return;
+      }
+      if (id === ":save" && (!data.save || !activeFile.writable)) return;
+      if (id === ":print" && (!data.print || data.printing || requestedPrint))
+        return;
+      if (id === ":copy" && !data.copy) return;
+      if (
+        !id.startsWith(":") &&
+        !data.items.some((item) => item.id === id && !item.disabled)
+      )
+        return;
+      if (id === ":print") requestedPrint = true;
+      try {
+        const reply = await extensions.request(
+          {
+            method: "work-system/files/action",
+            params: { id, revision: data.revision },
+          },
+          z.object({ accepted: z.boolean() }),
+          { signal: controller.signal, timeout: 120000 },
+        );
+        if (!reply.accepted)
+          events.actionFailed?.("The document changed. Open its menu again.");
+      } finally {
+        if (id === ":print") requestedPrint = false;
+      }
+    };
+    events.fileMenu({
+      viewId: view.viewId,
+      data,
+      invoke: (id) => {
+        void invoke(id).catch(() => {
+          if (!controller.signal.aborted)
+            events.actionFailed?.("Couldn’t complete the file action.");
+        });
+      },
+    });
+    return {};
+  });
   handle("work-system/files/print", async (params, signal) => {
     const { file } = parseCommandInput(
       z.strictObject({ file: z.instanceof(File) }),
@@ -1501,7 +1627,8 @@ export function mountBridge(
       );
     presenting = true;
     try {
-      const gesture = await takeInput();
+      const gesture = requestedPrint || (await takeInput());
+      requestedPrint = false;
       const { printDocument } = await import("./print-document");
       return {
         accepted: await printDocument(
@@ -1521,7 +1648,15 @@ export function mountBridge(
   handle("work-system/jobs/start", async (params, signal) => {
     const job = parseCommandInput(
       z.strictObject({
-        task: z.enum(["render", "proxy"]),
+        // The operation belongs to the initiating plugin, not the host.
+        task: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/),
+        label: z
+          .string()
+          .trim()
+          .min(1)
+          .max(80)
+          .regex(/^[^\p{Cc}\p{Cf}]+$/u)
+          .optional(),
         name: z.string().min(1).max(255),
         payload: z.record(z.string(), z.unknown()),
       }),
@@ -3300,6 +3435,7 @@ export function mountBridge(
       });
     },
     dispose() {
+      if (menuRevision) events.fileMenu?.(undefined);
       stopMedia();
       surface?.invalidate();
       controller.abort();
