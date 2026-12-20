@@ -83,7 +83,7 @@ export function resourceCsp(
     // 07 PB-08: getFileDownloadUrl gives the page a blob: URL it may fetch.
     `connect-src blob: ${origins(policy.connectDomains, true)}`,
     `frame-src ${frames}`,
-    // Packaged engines such as GridCraft compile WebAssembly from their own bytes.
+    // Packaged engines compile WebAssembly from their own bytes.
     `script-src 'unsafe-inline'${policy.fileEngine ? " 'wasm-unsafe-eval'" : ""} data: blob: ${resources}`,
     `style-src 'unsafe-inline' data: blob: ${resources}`,
     `font-src data: blob: ${resources}`,

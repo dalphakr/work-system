@@ -72,6 +72,7 @@ export { git } from "./lifetime.ts";
 
 import { z } from "zod";
 import { LocalError } from "./http.ts";
+import type { PluginFileScope } from "./plugins/file-scope.ts";
 
 export const id = z.string().min(1).max(250);
 export const assignedBranch = z
@@ -862,7 +863,7 @@ export class Projects {
   async command(
     name: string,
     input: unknown,
-    options?: { excludeRunId?: string },
+    options?: { excludeRunId?: string; exportScope?: PluginFileScope },
   ) {
     const exporting = name === fileExportCommand;
     if (exporting && !this.fileAccess)
@@ -911,7 +912,10 @@ export class Projects {
     await authorize();
     if (exporting) {
       const { exportProjectFile } = await import("./native-files.ts");
-      return exportProjectFile(root, input, authorize);
+      const scope = options?.exportScope;
+      if (!scope || scope.projects !== this)
+        throw new LocalError("forbidden", "No active project file view.", 403);
+      return exportProjectFile(root, input, authorize, scope, m);
     }
     const result = await this.execute(name, input, authorize, options);
     if (mode === "read") await authorize();

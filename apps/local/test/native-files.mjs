@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import {
@@ -21,17 +22,26 @@ import { join } from "node:path";
 import test from "node:test";
 import { verifyProjectFileAccess } from "../src/file-access.ts";
 import { listen, maxExportBodyBytes, maxExportBytes } from "../src/http.ts";
+import { PluginFileScope } from "../src/plugins/file-scope.ts";
 import { Projects } from "../src/projects.ts";
 import { Runtime } from "../src/runtime.ts";
 
 const projectId = "test-project";
 const repository = "fixture/native";
 const sourcePath = "Budget.xlsx";
+const pluginId = randomUUID();
+const releaseId = randomUUID();
+const viewId =
+  Buffer.from(JSON.stringify({ pluginId, releaseId })).toString("base64url") +
+  ".ticket";
+const uri = "ws-file://DEMO/Budget.xlsx";
 const contents = Buffer.from([0, 1, 255, 224, 254]);
 const output = {
   projectId,
   path: "Export.xlsx",
   sourcePath,
+  viewId,
+  uri,
   blob: contents.toString("base64"),
 };
 
@@ -87,6 +97,62 @@ async function fixture(t) {
     );
   });
   runtime.projects = projects;
+  const identity = { memberId: "member", workspaceId: "workspace" };
+  state.source = {
+    ...identity,
+    resourceUri: uri,
+    filePath: sourcePath,
+    projectId,
+    ref: null,
+    fileSource: "local",
+    writable: true,
+    writeRoot: { kind: "file", uri },
+  };
+  state.scope = {
+    ...identity,
+    documentUri: uri,
+    types: [{ kind: "file", extension: "xlsx", required: [] }],
+    projects: [{ id: projectId, identifier: "DEMO", name: "Demo", repository }],
+  };
+  state.installation = {
+    id: pluginId,
+    activeReleaseId: releaseId,
+    name: "test-editor",
+    version: "1.0.0",
+    status: "enabled",
+  };
+  state.views = 0;
+  runtime.exportScope = new PluginFileScope(
+    projects,
+    "member",
+    async (name, input) => {
+      if (name === "me.get")
+        return {
+          member: { id: state.actor },
+          workspace: { id: state.workspace },
+        };
+      if (name === "plugin.verifyView") {
+        if (input.viewId !== viewId || input.uri !== uri)
+          throw Object.assign(new Error("Wrong view"), { code: "forbidden" });
+        assert.deepEqual(input, { viewId, uri, operation: "read" });
+        state.views++;
+        return state.source;
+      }
+      if (name === "plugin.localFileScope") {
+        assert.deepEqual(input, {
+          viewId,
+          extension: "xlsx",
+          kind: "file",
+          projectIds: [projectId],
+        });
+        return state.scope;
+      }
+      assert.equal(name, "plugin.get");
+      assert.deepEqual(input, { pluginId });
+      return state.installation;
+    },
+    runtime.controller.signal,
+  );
   await mkdir(join(projects.dir, "projects"), { recursive: true });
   const mapping = {
     projectId,
@@ -202,7 +268,7 @@ test("authenticated export alone accepts large HTTP requests, preserves bytes an
   const oldRequest = JSON.stringify({
     projectId,
     path: sourcePath,
-    editor: "gridcraft",
+    editor: "test-editor",
   });
   const retired = await send("openEditor", discovery.token, oldRequest);
   assert.equal(retired.status, 404);
@@ -251,7 +317,7 @@ test("authenticated export alone accepts large HTTP requests, preserves bytes an
 test("export only accepts a new file, never launch parameters", async (t) => {
   const f = await fixture(t);
   for (const extra of [
-    { editor: "gridcraft" },
+    { editor: "test-editor" },
     { app: "Test.app" },
     { args: ["a"] },
     { command: "open" },
@@ -449,3 +515,182 @@ test("a concurrent create wins without being replaced", async (t) => {
   assert.equal(await readFile(join(f.root, output.path), "utf8"), "other");
   assert.deepEqual((await readdir(f.root)).sort(), [sourcePath, output.path]);
 });
+
+test("every format requires the current installed file view of this writable source", async (t) => {
+  const f = await fixture(t);
+  for (const values of [
+    { uri: undefined },
+    { viewId: undefined },
+    { viewId: "different" },
+    { uri: `${uri}?ref=other` },
+  ])
+    await assert.rejects(f.export(values));
+  for (const [which, changes] of [
+    [
+      "source",
+      [
+        { writable: false },
+        { ref: "1".repeat(40) },
+        { projectId: "other" },
+        { workspaceId: "other" },
+        { memberId: "other" },
+        { resourceUri: "ws-file://DEMO/Other.xlsx" },
+        { filePath: "Another.xlsx" },
+        { fileSource: "remote" },
+        { writeRoot: undefined },
+        { writeRoot: { kind: "folder", uri } },
+        { writeRoot: { kind: "file", uri: "ws-file://DEMO/Other.xlsx" } },
+      ],
+    ],
+    [
+      "scope",
+      [
+        { memberId: "other" },
+        { workspaceId: "other" },
+        { documentUri: undefined },
+        { documentUri: "ws-file://DEMO/Other.xlsx" },
+        { projects: [] },
+        {
+          projects: [
+            { ...f.scope.projects[0], repository: "fixture/different" },
+          ],
+        },
+        { types: [{ kind: "folder", extension: "xlsx", required: [] }] },
+        { types: [] },
+      ],
+    ],
+  ]) {
+    const original = f[which];
+    for (const change of changes) {
+      f[which] = { ...original, ...change };
+      await assert.rejects(f.export(), { code: "forbidden" });
+    }
+    f[which] = original;
+  }
+  assert.deepEqual(await readdir(f.root), [sourcePath]);
+  for (const path of ["Project.XMP", "Drawing.dxf", "Movie.MOV"])
+    assert.deepEqual(await f.export({ path }), { path });
+  f.runtime.exportScope.close(viewId);
+  await assert.rejects(f.export(), { code: "forbidden" });
+});
+
+test("withdrawal of the view or write permission cleans up a staged export", async (t) => {
+  const f = await fixture(t);
+  for (const change of [
+    () => {
+      f.source.writable = false;
+    },
+    () => {
+      delete f.scope.documentUri;
+    },
+  ]) {
+    f.source.writable = true;
+    f.checks = 0;
+    f.beforeAccess = (n) => {
+      if (n === 2) change();
+    };
+    await assert.rejects(f.export({ path: "Reports/New.pdf" }), {
+      code: "forbidden",
+    });
+    assert.deepEqual(await readdir(f.root), [sourcePath]);
+  }
+  assert.equal(f.views, 4);
+});
+
+test("an unsigned or self-declared format never authorizes project output", async (t) => {
+  const f = await fixture(t);
+  const grant = {
+    plugin: "test-editor",
+    version: "1.0.0",
+    extensions: ["custom"],
+  };
+  const policy = {
+    schema: 1,
+    capability: "work-system.project-file.create",
+    grants: [grant],
+    signature: Buffer.alloc(64).toString("base64"),
+  };
+  for (const formatPolicy of [
+    undefined,
+    null,
+    {},
+    policy,
+    { ...policy, key: "guest" },
+    { ...policy, signature: "bad" },
+  ]) {
+    await assert.rejects(f.export({ path: "New.custom", formatPolicy }), {
+      code: "unsupported_file",
+    });
+  }
+  assert.deepEqual(await readdir(f.root), [sourcePath]);
+});
+
+// Supply a public registry for cross-repository checks. The local app and its
+// standard test run have no dependency on any distribution repository.
+const registry = process.env.WORK_SYSTEM_TEST_FORMAT_POLICY;
+if (registry)
+  test("published approval is bound to the active plugin and version, including at publication", async (t) => {
+    const f = await fixture(t);
+    const policy = JSON.parse(await readFile(registry, "utf8"));
+    let n = 0;
+    for (const row of policy.grants) {
+      Object.assign(f.installation, { name: row.plugin, version: row.version });
+      for (const extension of row.extensions) {
+        const path = `Export-${++n}.${extension.toUpperCase()}`;
+        assert.deepEqual(await f.export({ path, formatPolicy: policy }), {
+          path,
+        });
+        assert.deepEqual(await readFile(join(f.root, path)), contents);
+      }
+    }
+    const [first] = policy.grants;
+    const path = `Rejected/Document.${first.extensions[0]}`;
+    const save = (formatPolicy = policy) => f.export({ path, formatPolicy });
+    const active = {
+      ...f.installation,
+      name: first.plugin,
+      version: first.version,
+    };
+    for (const change of [
+      { name: "unapproved-app" },
+      { version: "99.0.0" },
+      { activeReleaseId: randomUUID() },
+      { id: randomUUID() },
+      { status: "disabled" },
+    ]) {
+      f.installation = { ...active, ...change };
+      await assert.rejects(save());
+    }
+    f.installation = { ...active };
+    for (const change of [
+      { schema: 2 },
+      { capability: "work-system.project-file.replace" },
+      { signature: Buffer.alloc(64).toString("base64") },
+      { grants: [{ ...first, extensions: [...first.extensions, "extra"] }] },
+      { grants: policy.grants.slice(0, -1) },
+      { key: "guest" },
+    ])
+      await assert.rejects(save({ ...policy, ...change }), {
+        code: "unsupported_file",
+      });
+    for (const path of [
+      "Run.command",
+      "data.xlsm",
+      "page.html",
+      "package.json",
+      "run.exe",
+      "new.unknown",
+      "other.svg",
+      "AGENTS.md",
+    ])
+      await assert.rejects(f.export({ path, formatPolicy: policy }), {
+        code: "unsupported_file",
+      });
+    f.checks = 0;
+    f.beforeAccess = (n) => {
+      if (n === 2) f.installation.activeReleaseId = randomUUID();
+    };
+    await assert.rejects(save(), { code: "forbidden" });
+    assert.equal(fs.existsSync(join(f.root, "Rejected")), false);
+    assert.equal(await readFile(join(f.root, sourcePath), "utf8"), "original");
+  });

@@ -264,6 +264,7 @@ export const pluginOpenResult = z.object({
     uri: z.string(),
     mimeType: z.string(),
     text: z.string(),
+    deferred: z.array(z.string()).optional(),
   }),
   csp: pluginCsp,
   hostContext: z.object({

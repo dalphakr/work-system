@@ -1522,6 +1522,11 @@ test("immutable releases, real sandbox and caller-scoped MCP bridge", {
       },
     },
   });
+  const previewAsset = "A".repeat(1024 * 1024);
+  revision.files.find((file) => file.path === "views/file.html").bytes =
+    Buffer.from(
+      `<article>Preview</article><script type="application/octet-stream" data-work-system-defer="viewer">${previewAsset}</script>`,
+    );
   const previewViewer = await call(owner, "plugin.add", {
     projectId: pub.id,
     path: "plugins/wiki-pdf",
@@ -1577,6 +1582,16 @@ test("immutable releases, real sandbox and caller-scoped MCP bridge", {
   assert.equal(pdfChild.hostContext.file.resourceUri, embed.value.resourceUri);
   assert.deepEqual(pdfChild.hostContext.file.refOrigin, projectOrigin);
   assert.equal(pdfChild.input.file.page, 3);
+  assert.deepEqual(pdfChild.resource.deferred, ["viewer"]);
+  assert.ok(pdfChild.resource.text.length < 256);
+  const inline = (name) =>
+    pinnedView("plugin.readResource", {
+      viewId: pdfChild.viewId,
+      uri: `ws-inline-data://${name}`,
+    });
+  assert.equal((await inline("viewer")).contents[0].text, previewAsset);
+  await assert.rejects(inline("other"), { code: "not_found" });
+  await assert.rejects(inline("../plugin.json"), { code: "not_found" });
   assert.equal(pdfChild.hostContext.file.writable, false);
   assert.equal(
     (await pinnedView("plugin.viewStatus", { viewId: pdfChild.viewId })).state,

@@ -41,10 +41,103 @@ test("plugin file output", async (t) => {
   const { presentOutput } = await vite.ssrLoadModule(
     "/src/features/plugins/file-output.tsx",
   );
+  const { deferInlineData } = await vite.ssrLoadModule(
+    "@work-system/protocol/plugin-inline-data",
+  );
+  await t.test(
+    "preview data is read in bounded pieces from this document alone",
+    () => {
+      const first = "A".repeat(1024 * 1024);
+      const block = (data) =>
+        `<script type="application/octet-stream" id="payload" data-work-system-defer="sample">${data}</script>`;
+      const full = deferInlineData(
+        `<h1>Document</h1>${block(first + "YQ==")}<p>Rest</p>`,
+      );
+      assert.equal(
+        full.html,
+        '<h1>Document</h1><script type="application/octet-stream" id="payload" data-work-system-defer="sample" data-work-system-deferred="true"></script><p>Rest</p>',
+      );
+      assert.deepEqual(full.read({ name: "sample", offset: 0 }), {
+        part: first,
+        length: first.length + 4,
+      });
+      assert.deepEqual(full.read({ name: "sample", offset: first.length }), {
+        part: "YQ==",
+        length: first.length + 4,
+      });
+      for (const offset of [1, -1, 0.5, first.length * 2])
+        assert.equal(full.read({ name: "sample", offset }), undefined);
+      assert.equal(full.read({ name: "unknown", offset: 0 }), undefined);
+      for (const html of [
+        block("YQ=="),
+        block(`${first}<span>`),
+        block(first).replace("octet-stream", "javascript"),
+        block(first).replace("data-work-system-defer", "data-other"),
+      ]) {
+        const untouched = deferInlineData(html);
+        assert.equal(untouched.html, html);
+        assert.equal(untouched.read({ name: "sample", offset: 0 }), undefined);
+      }
+    },
+  );
+  const { fileMenuSchema } = await vite.ssrLoadModule(
+    "/src/features/plugins/file-menu.tsx",
+  );
+  await t.test(
+    "a view can only contribute unique, non-reserved document commands",
+    () => {
+      const menu = { revision: 1, copy: true, print: false, printing: false };
+      const item = {
+        id: "add",
+        label: "Row",
+        placement: "toolbar",
+        menu: "Insert",
+        icon: "plus",
+      };
+      const valid = (...items) =>
+        fileMenuSchema.safeParse({ ...menu, items }).success;
+      assert.equal(
+        valid(item, {
+          id: "overview",
+          label: "Summary",
+          presentation: "label",
+        }),
+        true,
+      );
+      assert.equal(valid(item, item), false);
+      for (const change of [
+        { menu: "Open in" },
+        { label: "Split right" },
+        { label: "New tab" },
+        { id: ":save" },
+        { label: "Print…" },
+        { label: "Save a copy..." },
+        { label: "Copy path" },
+        { label: "Bad\nline" },
+        { icon: "unknown" },
+        { html: "<button></button>" },
+      ])
+        assert.equal(valid({ ...item, ...change }), false);
+      assert.equal(
+        valid(
+          ...Array.from({ length: 257 }, (_, i) => ({
+            ...item,
+            id: `cmd-${i}`,
+          })),
+        ),
+        false,
+      );
+    },
+  );
   const bytes = Buffer.from([0, 127, 128, 255]);
   const file = new File([bytes], "export/사본.pdf");
-  const source = { projectId: "p", path: "Reports/Budget.xlsx" };
+  const source = {
+    resourceUri: "ws-file://p/Reports/Budget.xlsx",
+    projectId: "p",
+    path: "Reports/Budget.xlsx",
+  };
   const view = {
+    viewId: "fixture-view",
     hostContext: { file: source, member: { id: "m" }, workspace: { id: "w" } },
   };
   window.workSystemLocal = {
@@ -138,6 +231,8 @@ test("plugin file output", async (t) => {
             expectedMemberId: "m",
             expectedWorkspaceId: "w",
             sourcePath: source.path,
+            uri: source.resourceUri,
+            viewId: view.viewId,
             path: "Reports/사본.pdf",
             blob: bytes.toString("base64"),
           },
@@ -160,12 +255,28 @@ test("plugin file output", async (t) => {
         file,
         "사본.pdf",
       ]);
-      assert.equal(request.verify.mock.callCount(), 0);
+      assert.equal(request.verify.mock.callCount(), 1);
+      assert.deepEqual(request.verify.mock.calls[0].arguments, ["download"]);
       assert.deepEqual(requests, []);
       assert.deepEqual(await result, { accepted: true });
     },
   );
 
+  await t.test(
+    "revoked access cannot send a download while the dialog is open",
+    async (t) => {
+      const { request, result } = await open(t, {
+        verify: async () => {
+          throw Error("Access revoked.");
+        },
+      });
+      await act(async () => button("Download").click());
+      assert.match(dialog().textContent, /Access revoked/);
+      assert.equal(request.download.mock.callCount(), 0);
+      await act(async () => button("Cancel").click());
+      assert.deepEqual(await result, { accepted: false });
+    },
+  );
   await t.test(
     "a failed grant check leaves the dialog open without a fallback",
     async (t) => {

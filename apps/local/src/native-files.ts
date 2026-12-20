@@ -12,21 +12,31 @@ import { basename, dirname, extname, join } from "node:path";
 import { relativeFilePath } from "@work-system/protocol/projects";
 import { z } from "zod";
 import {
+  approvedOutputs,
+  checkExportView,
+  unsupported,
+} from "./export-policy.ts";
+import {
   assertPathNamesWithinLimit,
   fileSystemFailure,
   withFileParents,
 } from "./file-operations.ts";
 import { LocalError, maxExportBytes } from "./http.ts";
 import { checkSession, git } from "./lifetime.ts";
-import { fileStamp, openRegular } from "./plugins/file-scope.ts";
-import { branch, id, safePath } from "./projects.ts";
+import {
+  fileStamp,
+  openRegular,
+  type PluginFileScope,
+  resourceRequest,
+} from "./plugins/file-scope.ts";
+import { branch, id, type Mapping, safePath } from "./projects.ts";
 
 // Only document and media outputs. In particular, don't let a guest create
 // scripts, application bundles, project configuration or active web content.
 const outputTypes = new Set(
   [
     "xlsx xltx csv tsv ods docx dotx odt ott fodt rtf txt md pptx potx ppsx pdf",
-    "deckcraft ecproj ecprojx ectemplate figcraft fcproj lcpreset xmp pcraft vectorcraft drawcraft vctemplate dxf",
+    "xmp dxf",
     "png apng jpg jpeg jpe webp gif bmp tif tiff ico avif heif heic jxl psd psb ora tga exr hdr qoi dpx",
     "mp3 aac wav flac aif aiff ogg opus m4a mp4 m4v mov webm mkv avi mxf srt vtt",
     "lottie otio fcpxml edl aaf omf stl glb obj",
@@ -216,6 +226,8 @@ export async function exportProjectFile(
   root: string,
   input: unknown,
   authorize: () => Promise<void>,
+  scope: PluginFileScope,
+  mapping: Mapping,
 ) {
   const args = z
     .strictObject({
@@ -224,19 +236,24 @@ export async function exportProjectFile(
       expectedWorkspaceId: id.optional(),
       path: projectPath,
       sourcePath: projectPath,
+      ...resourceRequest.shape,
+      formatPolicy: z.unknown().optional(),
       blob: z.string(),
     })
     .parse(input);
   const paths = [args.sourcePath, args.path];
   for (const path of paths) assertPathNamesWithinLimit(path);
+  const extension = extname(args.path).slice(1);
   if (
     reservedOutput.test(basename(args.path).normalize("NFKC")) ||
-    !outputTypes.has(extname(args.path).slice(1).toLowerCase())
+    !/^[a-zA-Z0-9]{1,20}$/.test(extension)
   )
-    throw new LocalError(
-      "unsupported_file",
-      "Choose a supported export format.",
-    );
+    throw unsupported();
+  const type = extension.toLowerCase();
+  const approvals = outputTypes.has(type)
+    ? undefined
+    : approvedOutputs(args.formatPolicy, type);
+  const verifyView = () => checkExportView(scope, mapping, args, approvals);
   if (args.sourcePath === args.path) throw exists();
   if (
     args.blob.length > Math.ceil(maxExportBytes / 3) * 4 ||
@@ -244,6 +261,7 @@ export async function exportProjectFile(
   )
     throw tooLarge();
   if (!args.blob.length || args.blob.length % 4 !== 0) throw invalidBlob();
+  await verifyView();
   const source = safePath(root, args.sourcePath);
   const checkout = async () =>
     (await branch(root)) || (await git(root, "rev-parse", "HEAD")).trimEnd();
@@ -257,6 +275,7 @@ export async function exportProjectFile(
       verifyFile(source, stamp);
       const recheck = async () => {
         await authorize();
+        await verifyView();
         if ((await checkout()) !== current) throw changed();
         await checkPaths(root, paths);
         // A tracked path deleted from disk is still an existing project file.
@@ -265,6 +284,7 @@ export async function exportProjectFile(
         if (directory(root) !== folder) throw changed();
         verifyParents(root, paths);
         verifyFile(source, stamp);
+        scope.check(args.viewId);
         checkSession();
       };
       return await exportFile(root, args.path, args.blob, recheck);

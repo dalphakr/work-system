@@ -2,7 +2,8 @@ import { loadSandboxProxy, resourceDocument } from "./sandbox";
 import proxy from "./sandbox-proxy.html?raw";
 
 export type JobSpec = {
-  task: "render" | "proxy";
+  task: string;
+  label?: string;
   name: string;
   payload: Record<string, unknown>;
 };
@@ -25,7 +26,7 @@ export async function runJobFrame(
     "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'",
   );
   frame.tabIndex = -1;
-  frame.title = "Background video";
+  frame.title = "Background file task";
   frame.inert = true;
   // The canvas engine needs a real layout and animation frames.
   frame.style.cssText =
@@ -47,7 +48,7 @@ export async function runJobFrame(
       startup.addEventListener(
         "abort",
         () => {
-          if (!running) reject(Error("The video engine didn’t start."));
+          if (!running) reject(Error("The background task didn’t start."));
         },
         { once: true, signal: life.signal },
       );
@@ -61,12 +62,12 @@ export async function runJobFrame(
             Error(
               typeof data.message === "string"
                 ? data.message.slice(0, 180)
-                : "Video export failed.",
+                : "The background task failed.",
             ),
           );
         if (data?.type === "done") {
           if (!(data.file instanceof Blob) || !data.file.size)
-            reject(Error("The video is empty."));
+            reject(Error("The output is empty."));
           else resolve(data.file);
         }
       };

@@ -77,6 +77,9 @@ export type FileTabHeaderProps = {
   icon?: ReactNode;
   /** Items above the file items of the more menu, such as the plugin's Open with and Reload. */
   menuItems?: ReactNode;
+  /** Native file actions contributed by the active view. No guest markup. */
+  toolbar?: ReactNode;
+  documentItems?: ReactNode;
   /**
    * A compare tab (07 CF-21): the versions of both sides beside the file name,
    * and the action that opens the file by itself. Each side shows its own Read
@@ -130,6 +133,8 @@ function FileTabMoreAction({
   commitSha,
   onAction,
   menuItems,
+  documentItems,
+  toolbar,
   compare,
 }: FileTabHeaderProps) {
   const snapshot = Boolean(commitSha) || compare !== undefined;
@@ -140,7 +145,7 @@ function FileTabMoreAction({
         render={
           <Button
             variant="ghost"
-            size={layout === "wide" ? "icon-lg" : "icon-sm"}
+            size={layout !== "wide" ? "icon-sm" : toolbar ? "icon" : "icon-lg"}
             aria-label="More"
           />
         }
@@ -156,6 +161,7 @@ function FileTabMoreAction({
         openInDrawer={layout !== "drawer"}
         onAction={onAction}
         extraItems={menuItems}
+        documentItems={documentItems}
       />
     </DropdownMenu>
   );
@@ -176,6 +182,7 @@ function FileHeaderContent({
   icon,
   compare,
   moreAction,
+  toolbar,
 }: FileTabHeaderProps & { moreAction?: ReactNode }) {
   const target: FileTreeTarget = { kind: "file", path };
   const segments = path.split("/").slice(0, -1);
@@ -340,7 +347,7 @@ function FileHeaderContent({
       data-layout={layout}
       className={cn(
         "flex w-full shrink-0 items-center justify-between",
-        small ? "p-4" : "p-2",
+        small ? "p-4" : toolbar && layout === "wide" ? "h-12 px-2" : "p-2",
         layout === "wide" && "border-b border-border",
       )}
     >
@@ -401,6 +408,7 @@ function FileHeaderContent({
           </span>
         )}
       </nav>
+      {toolbar}
       <div
         className={cn(
           "flex shrink-0 items-center",
@@ -434,7 +442,7 @@ function FileHeaderContent({
             render={
               <Button
                 variant="ghost"
-                size={compactActions ? "xs" : "lg"}
+                size={compactActions ? "xs" : toolbar ? "default" : "lg"}
                 aria-label={commentCount === null ? "Comments" : undefined}
                 onClick={() => onAction?.("open-comments", target)}
               />

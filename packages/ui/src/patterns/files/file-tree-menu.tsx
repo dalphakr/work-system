@@ -59,6 +59,7 @@ export type FileMenuProps = {
   onAction?: (action: FileTreeAction, target: FileTreeTarget) => void;
   /** Items above the file items, such as the plugin's Open with and Reload with a separator. */
   extraItems?: ReactNode;
+  documentItems?: ReactNode;
   /** The Open with item of a file with more than one view (07 CF-05), placed after Open comments. */
   openWith?: ReactNode;
   /** Adds `New {name}…` to the folder and empty area menus (07 CF-13). */
@@ -138,6 +139,7 @@ function FileMenuItems({
   openInDrawer = false,
   onAction,
   extraItems,
+  documentItems,
   openWith,
   customFileTypes = [],
   onNewCustomFile,
@@ -248,22 +250,24 @@ function FileMenuItems({
 
   return (
     <>
-      {extraItems}
-      {item("open", "Open")}
+      {!documentItems && extraItems}
+      {!documentItems && item("open", "Open")}
       <OpenPlacementMenu
         menu={menu}
         drawer={openInDrawer}
         onSelect={(place) => onAction?.(placementMenuActions[place], target)}
       />
       {item("copy-link", "Copy link")}
+      {documentItems && item("copy-path", "Copy path")}
       <Separator />
       {item("open-comments", "Open comments")}
       {openWith}
-      {item("copy-path", "Copy path")}
+      {documentItems ? extraItems : item("copy-path", "Copy path")}
       {change !== undefined && item("view-changes", "View changes")}
       {change === "deleted"
         ? item("restore-file", "Restore file")
         : change !== undefined && item("discard-changes", "Discard changes…")}
+      {documentItems}
       <Separator />
       {fileOperation("rename", "Rename")}
       {local && item("reveal-in-finder", "Reveal in Finder")}
