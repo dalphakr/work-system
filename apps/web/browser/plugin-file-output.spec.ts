@@ -78,6 +78,18 @@ test("File plugins export a new project file and download a copy without changin
     await writeFile(
       join(dir, "index.html"),
       `<!doctype html><button hidden>Export preview</button><output></output><script>
+      if (document.querySelector('meta[name="work-system-background"]')) {
+        const host = window.parent.parent;
+        addEventListener("message", e => {
+          if (e.source !== host || e.data?.type !== "run" || e.ports.length !== 1) return;
+          const port = e.ports[0];
+          port.postMessage({type:"progress",message:"Frame 1"});
+          if (e.data.task === "proxy") return;
+          const file = new Blob([e.data.payload.scene],{type:"video/quicktime"});
+          port.postMessage({type:"done",file});
+        });
+        host.postMessage({type:"work-system/background-ready"},"*");
+      } else {
       const send = (id,method,params) => parent.postMessage({jsonrpc:"2.0",id,method,params},"*");
       const button = document.querySelector("button");
       addEventListener("message",({source,data})=>{
@@ -85,6 +97,22 @@ test("File plugins export a new project file and download a copy without changin
         if(data.id===1 && data.result.hostContext["work-system/context"].fileWorkspace){
           send(undefined,"ui/notifications/initialized",{});
           button.hidden=false;
+          const capabilities=data.result.hostContext["work-system/context"];
+          const add=(label,run)=>{
+            const action=document.createElement("button");
+            action.textContent=label;
+            action.onclick=run;
+            document.body.append(action);
+          };
+          if (capabilities.printPdf) add("Print scene",()=>send(3,"work-system/files/print",{
+            file:new File(["%PDF-1.7"],"scene.pdf")
+          }));
+          if (capabilities.backgroundJobs) for(const task of ["proxy","render"]) {
+            add("Queue "+task,()=>send(4,"work-system/jobs/start",{
+              name:"Scene.mov",task,payload:{scene:new Blob(["scene output"])}
+            }));
+          }
+          if(capabilities.fileViews) add("Compare",()=>send(5,"work-system/files/view",{target:"split"}));
         }
         if(data.id===2)document.querySelector("output").textContent=data.result.accepted?"Saved":"Canceled";
       });
@@ -92,6 +120,7 @@ test("File plugins export a new project file and download a copy without changin
         file:new File([new Uint8Array([12,41,96,177])],"preview.png")
       });
       send(1,"ui/initialize",{protocolVersion:"2026-01-26",appInfo:{name:"Scene",version:"1.0.0"},appCapabilities:{}});
+      }
     </script>`,
     );
     const zip = execFileSync("zip", ["-q", "-", "plugin.json", "index.html"], {
@@ -138,7 +167,13 @@ test("File plugins export a new project file and download a copy without changin
     await page.addInitScript((discovery) => {
       if (window === window.top)
         Object.assign(window, {
-          workSystemLocal: { discovery: async () => discovery },
+          workSystemLocal: {
+            discovery: async () => discovery,
+            printPdf: async (data: string, name: string) => {
+              document.body.dataset.printed = `${name} ${atob(data)}`;
+              return true;
+            },
+          },
         });
     }, sidecar.discovery);
     await page.goto(
@@ -176,6 +211,33 @@ test("File plugins export a new project file and download a copy without changin
     const file = await download;
     expect(file.suggestedFilename()).toBe("preview.png");
     expect(await readFile(await file.path())).toEqual(await readFile(output));
+    await frame.getByRole("button", { name: "Print scene" }).click();
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-printed",
+      "Check.scene %PDF-1.7",
+    );
+    const jobs = page.getByRole("region", { name: "Background jobs" });
+    await frame.getByRole("button", { name: "Queue proxy" }).click();
+    await dialog.getByRole("button", { name: "Create proxy" }).click();
+    await expect(jobs.getByText("Frame 1")).toBeVisible();
+    await jobs.getByRole("button", { name: "Cancel" }).click();
+    await expect(jobs).toHaveCount(0);
+    await frame.getByRole("button", { name: "Queue render" }).click();
+    await dialog.getByRole("button", { name: "Render", exact: true }).click();
+    await expect(jobs.getByText("Ready to save")).toBeVisible();
+    await jobs.getByRole("button", { name: "Save…" }).click();
+    await expect(dest).toHaveValue("Scene.mov");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(jobs.getByText("Ready to save")).toBeVisible();
+    await jobs.getByRole("button", { name: "Save…" }).click();
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(jobs).toHaveCount(0);
+    expect(await readFile(join(repository.worktree, "Scene.mov"), "utf8")).toBe(
+      "scene output",
+    );
+    await frame.getByRole("button", { name: "Compare" }).click();
+    await expect(page.locator(".ws-pane:visible")).toHaveCount(2);
     expect(await readFile(disk)).toEqual(original);
   } finally {
     await owner.close();

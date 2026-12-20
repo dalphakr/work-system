@@ -4,6 +4,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src/credentials.m");
     println!("cargo:rerun-if-changed=src/termination.m");
     println!("cargo:rerun-if-changed=src/frame_pages.m");
+    println!("cargo:rerun-if-changed=src/printing.m");
+    println!("cargo:rustc-link-lib=framework=PDFKit");
+    println!("cargo:rustc-link-lib=framework=ImageIO");
     println!("cargo:rustc-link-lib=framework=WebKit");
     println!("cargo:rustc-link-lib=framework=QuartzCore");
     println!("cargo:rustc-link-lib=framework=Security");
@@ -38,6 +41,7 @@ fn main() {
         .file("src/notifications.m")
         .file("src/termination.m")
         .file("src/frame_pages.m")
+        .file("src/printing.m")
         .flag("-fobjc-arc")
         .flag("-fblocks")
         .compile("work_system_notifications");

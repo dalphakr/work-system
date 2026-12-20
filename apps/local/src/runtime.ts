@@ -28,7 +28,7 @@ import { deviceDataChanges } from "./device-data-changes.ts";
 import { deviceApplyConflict } from "./device-data-conflicts.ts";
 import { moveDeviceData } from "./device-data-move.ts";
 import { uploadDataPull } from "./device-data-upload.ts";
-import { verifyProjectFileAccess } from "./file-access.ts";
+import { fileExportCommand, verifyProjectFileAccess } from "./file-access.ts";
 import { LocalError } from "./http.ts";
 import { cloneProgress, lifetime } from "./lifetime.ts";
 import { ChatGPTPlan } from "./models/chatgpt-plan.ts";
@@ -56,7 +56,7 @@ import { PluginFiles } from "./plugins/files.ts";
 import { PluginMedia } from "./plugins/media.ts";
 import { PluginSkillCache } from "./plugins/skill-cache.ts";
 import { LocalProjectEvents, ProjectFolderWatch } from "./project-events.ts";
-import { id, nativeFileCommands, Projects, store } from "./projects.ts";
+import { id, Projects, store } from "./projects.ts";
 import { RealtimeEventStream } from "./realtime-events.ts";
 import {
   abortRegistrationMigration,
@@ -117,7 +117,7 @@ const commands = new Set([
   "local.files.pathInfo",
   "local.files.chunk",
   "local.files.create",
-  ...nativeFileCommands,
+  fileExportCommand,
   "local.files.copyAttachment",
   "local.files.write",
   "local.files.mkdir",
@@ -1270,7 +1270,7 @@ export class Runtime {
     }
     const signal = clone
       ? AbortSignal.any([this.controller.signal, job.controller.signal])
-      : nativeFileCommands.has(name) && options?.signal
+      : name === fileExportCommand && options?.signal
         ? AbortSignal.any([this.controller.signal, options.signal])
         : this.controller.signal;
     this.pluginFiles?.invalidate(name, input);

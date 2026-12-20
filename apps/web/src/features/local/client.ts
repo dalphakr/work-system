@@ -49,6 +49,7 @@ export const file = z.object({
   content: z.string(),
 });
 type Bridge = {
+  printPdf?: (base64: string, name: string) => Promise<boolean>;
   discovery: () => Promise<{ baseUrl: string; token: string }>;
   chooseFolder: () => Promise<{ grantId: string } | null>;
   chooseHarnessExecutable?: (

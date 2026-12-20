@@ -152,7 +152,8 @@ export interface HostEvents {
     signal: AbortSignal,
   ) => Promise<boolean>;
   nativeMedia?: boolean;
-  editorName?: string;
+  canSplitRight?: boolean;
+  openFileView?: (target: "tab" | "split") => void;
   /** The guest may frame https pages (06 FM-02, bundled Markdown plugin only). */
   framePages?: boolean;
   postedImageOrigin?: string;
@@ -432,7 +433,15 @@ export function mountBridge(
     ...(supportsDocumentMetric && { documentMetric: true }),
     ...(workspaceFiles && {
       fileWorkspace: true,
-      desktopEditor: target.fileSource === "local" && !!attached?.writable,
+      printPdf: true,
+      fileViews: !!events.openFileView,
+      get splitRight() {
+        return !!events.openFileView && events.canSplitRight !== false;
+      },
+      backgroundJobs:
+        !view.hostViewId &&
+        target.source === "installed" &&
+        !!attached?.writable,
     }),
   };
   const queryEditors = fileQueryEditors();
@@ -1377,10 +1386,7 @@ export function mountBridge(
     fileOperations().write(params),
   );
   let presenting = false;
-  const present = async (
-    signal: AbortSignal,
-    output: { file?: File; editor?: string },
-  ) => {
+  const present = async (signal: AbortSignal, output: { file: File }) => {
     fileOperations();
     const project = target.fileSource === "local" && !!attached?.writable;
     if (
@@ -1392,15 +1398,6 @@ export function mountBridge(
       throw new CommandError(
         "forbidden",
         "Bring the file tab to the front and try again.",
-        403,
-      );
-    if (
-      output.editor &&
-      (!project || !events.editorName || events.editorName !== output.editor)
-    )
-      throw new CommandError(
-        "forbidden",
-        "Open the file from its local project first.",
         403,
       );
     presenting = true;
@@ -1431,7 +1428,6 @@ export function mountBridge(
         project,
         check,
         download: events.saveDownload,
-        link: events.link,
         verify: async () => {
           if (observer && (await observer.check())?.state === "sourceChanged")
             throw new CommandError(
@@ -1464,15 +1460,117 @@ export function mountBridge(
       parseCommandInput(z.strictObject({ file: z.instanceof(File) }), params),
     ),
   );
-  handle("work-system/files/desktop", (params, signal) =>
-    present(
+  const activeFile = () => {
+    fileOperations();
+    ready();
+    if (
+      document.hidden ||
+      !frame.isConnected ||
+      !frame.getClientRects().length ||
+      access.get().state !== "active"
+    )
+      throw new CommandError(
+        "forbidden",
+        "Bring the file tab to the front.",
+        403,
+      );
+  };
+  async function verifyFile(signal: AbortSignal) {
+    activeFile();
+    const status = await callCommand(
+      pluginCommands.viewStatus,
+      { viewId },
       signal,
-      parseCommandInput(
-        z.strictObject({ editor: z.string().min(1).max(64) }),
-        params,
-      ),
-    ),
-  );
+    );
+    if (status.state !== "active")
+      throw new CommandError("forbidden", "The file is unavailable.", 403);
+    signal.throwIfAborted();
+    activeFile();
+    return status;
+  }
+  handle("work-system/files/view", async (params, signal) => {
+    const action = parseCommandInput(
+      z.strictObject({ target: z.enum(["tab", "split"]) }),
+      params,
+    );
+    activeFile();
+    if (!events.openFileView || !(await takeInput()))
+      throw new CommandError("forbidden", "Choose a tab or split action.", 403);
+    await verifyFile(AbortSignal.any([signal, controller.signal]));
+    await events.openFileView(action.target);
+    return { accepted: true };
+  });
+  handle("work-system/files/print", async (params, signal) => {
+    const { file } = parseCommandInput(
+      z.strictObject({ file: z.instanceof(File) }),
+      params,
+    );
+    activeFile();
+    const active = AbortSignal.any([controller.signal, signal]);
+    if (presenting)
+      throw new CommandError(
+        "conflict",
+        "Finish the current file action first.",
+        409,
+      );
+    presenting = true;
+    try {
+      const gesture = await takeInput();
+      const { printDocument } = await import("./print-document");
+      return {
+        accepted: await printDocument(
+          file,
+          attached?.name ?? file.name,
+          gesture,
+          active,
+          async () => {
+            await verifyFile(active);
+          },
+        ),
+      };
+    } finally {
+      presenting = false;
+    }
+  });
+  handle("work-system/jobs/start", async (params, signal) => {
+    const job = parseCommandInput(
+      z.strictObject({
+        task: z.enum(["render", "proxy"]),
+        name: z.string().min(1).max(255),
+        payload: z.record(z.string(), z.unknown()),
+      }),
+      params,
+    );
+    activeFile();
+    const active = AbortSignal.any([controller.signal, signal]);
+    if (
+      presenting ||
+      view.hostViewId ||
+      !attached?.writable ||
+      target.source !== "installed"
+    )
+      throw new CommandError(
+        "forbidden",
+        "Open the writable project to start a job.",
+        403,
+      );
+    presenting = true;
+    try {
+      const { schedule } = await import("./background-jobs");
+      return {
+        accepted: await schedule(job, view, target, active, async () => {
+          if (!(await verifyFile(active)).writable)
+            throw new CommandError(
+              "forbidden",
+              "The file is no longer writable.",
+              403,
+            );
+        }),
+      };
+    } finally {
+      presenting = false;
+    }
+  });
   let selectingFiles = false;
   handle("work-system/files/select", async (params, signal) => {
     parseCommandInput(z.object({}).strict(), params);

@@ -1,10 +1,42 @@
 if (window.top === window && !window.workSystemLocal) {
+  let memberId;
+  let printing = false;
+  window.addEventListener("work-system:workspace-unread-ready", (event) => {
+    memberId = event.detail?.memberId;
+  });
   Object.defineProperty(window, "workSystemLocal", {
     value: Object.freeze({
       discovery: () => window.__TAURI__.core.invoke("discover"),
       chooseFolder: () => window.__TAURI__.core.invoke("choose_folder"),
       chooseHarnessExecutable: (harness) =>
         window.__TAURI__.core.invoke("choose_harness_executable", { harness }),
+      async printPdf(base64, name) {
+        if (!memberId || document.hidden)
+          throw Error("Open the signed-in workspace to print.");
+        if (printing) throw Error("A print request is already in progress.");
+        if (
+          typeof base64 !== "string" ||
+          !/^(?:JVBERi0|iVBORw0KGgo|\/9j\/)/.test(base64) ||
+          base64.length > Math.ceil((100 * 1024 * 1024) / 3) * 4 ||
+          typeof name !== "string" ||
+          !name.trim() ||
+          name.length > 255
+        )
+          throw Error("Choose a PDF, PNG, or JPEG up to 100 MB.");
+        printing = true;
+        try {
+          // WK checks the sending frame. Keep print data out of the runtime and server.
+          return await window.webkit.messageHandlers.workSystemPrintPdf.postMessage(
+            {
+              base64,
+              name,
+              memberId,
+            },
+          );
+        } finally {
+          printing = false;
+        }
+      },
     }),
   });
 }
@@ -274,12 +306,25 @@ if (window.top === window && typeof document !== "undefined") {
         );
       },
       get isIntegratedServer() {
-        return document.querySelector('meta[name="work-system-integrated-server"]')?.content === "true";
+        return (
+          document.querySelector('meta[name="work-system-integrated-server"]')
+            ?.content === "true"
+        );
       },
       async hostRequestHeaders(command) {
-        if (!this.isIntegratedServer || !["server.getInfo","setup.createOwner","server.getNetworkSettings","server.setPublicAddress","server.setLanAccess"].includes(command)) return {};
-        const ticket = await call("integrated_host_ticket", {command});
-        return {"x-work-system-host-ticket":ticket};
+        if (
+          !this.isIntegratedServer ||
+          ![
+            "server.getInfo",
+            "setup.createOwner",
+            "server.getNetworkSettings",
+            "server.setPublicAddress",
+            "server.setLanAccess",
+          ].includes(command)
+        )
+          return {};
+        const ticket = await call("integrated_host_ticket", { command });
+        return { "x-work-system-host-ticket": ticket };
       },
       get verifiedOrigins() {
         return readVerifiedOrigins();

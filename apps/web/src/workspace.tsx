@@ -90,6 +90,7 @@ import {
 import { hasLocalRuntime } from "./features/local/client";
 import { useInstalledCatalog } from "./features/plugins/catalog-data";
 import { InstalledAppIcon } from "./features/plugins/installed-app-icon";
+import { bindJobSession } from "./features/plugins/job-session";
 import { installedAppVisitId } from "./features/plugins/location";
 import { useArchivedDatabases } from "./features/structured-data/queries";
 import {
@@ -218,6 +219,10 @@ export function Workspace({
     modelNeedsAttention,
     mergeNotices,
   } = useWorkspaceSession(initial, initialReadStamp);
+  useLayoutEffect(
+    () => bindJobSession(session.workspace.id, session.member.id),
+    [session.workspace.id, session.member.id],
+  );
   const [draftFrames] = useState(pluginDraftFrames);
   const [pluginContexts] = useState(pluginScreenContexts);
   const nativeRelease = useNativeRelease(initial.workspace.name);

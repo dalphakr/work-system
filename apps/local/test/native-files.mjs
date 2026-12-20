@@ -16,7 +16,7 @@ import {
 } from "node:fs/promises";
 import { request } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { verifyProjectFileAccess } from "../src/file-access.ts";
@@ -34,10 +34,9 @@ const output = {
   sourcePath,
   blob: contents.toString("base64"),
 };
-const editor = { projectId, path: sourcePath, editor: "gridcraft" };
 
 // Exercise the real Runtime queue, project mapping and grant checks. Never
-// invoke Git, inspect the user's installed applications or launch a process.
+// invoke Git or launch a process.
 async function fixture(t) {
   const base = await realpath(await mkdtemp(join(tmpdir(), "native files ")));
   t.after(() => rm(base, { recursive: true, force: true }));
@@ -103,12 +102,10 @@ async function fixture(t) {
     );
   await state.map({});
   const { spawn, execFile } = childProcess;
-  const { lstatSync, accessSync } = fs;
-  const { native } = fs.realpathSync;
+  const { accessSync } = fs;
   t.after(() => {
     Object.assign(childProcess, { spawn, execFile });
-    Object.assign(fs, { lstatSync, accessSync });
-    fs.realpathSync.native = native;
+    fs.accessSync = accessSync;
     syncBuiltinESMExports();
   });
   childProcess.spawn = (command, args) => {
@@ -149,31 +146,9 @@ async function fixture(t) {
     });
     return proc;
   };
-  childProcess.execFile = (command, args, options, callback) => {
-    state.calls.push({ command, args });
-    assert.equal(options.shell, undefined);
-    assert.ok(["/usr/bin/open", "/usr/bin/codesign"].includes(command));
-    callback(state.fail === command ? Error("refused") : null, "", "");
-  };
-  const application = (path) =>
-    ["/Applications/", join(homedir(), "Applications/")].some((dir) =>
-      path.startsWith(dir),
-    );
-  fs.lstatSync = (path, options) => {
-    if (!application(path)) return lstatSync(path, options);
-    if (!state.app || !(path === state.app || path.startsWith(`${state.app}/`)))
-      return;
-    return {
-      isFile: () => path !== state.app,
-      isDirectory: () => path === state.app,
-      dev: 1n,
-      ino: state.ino ?? 2n,
-      size: 123n,
-      ctimeNs: 1n,
-      mtimeNs: 1n,
-      uid: 0n,
-      mode: state.mode ?? 0o755n,
-    };
+  childProcess.execFile = (command) => {
+    state.calls.push(command);
+    assert.fail("Unexpected process launch");
   };
   fs.accessSync = (path, mode) => {
     if (
@@ -182,15 +157,11 @@ async function fixture(t) {
       mode & fs.constants.W_OK
     )
       throw Object.assign(new Error("Read only"), { code: "EACCES" });
-    if (!application(path)) return accessSync(path, mode);
+    return accessSync(path, mode);
   };
-  fs.realpathSync.native = (path) =>
-    application(path) ? (state.redirect ?? path) : native(path);
   syncBuiltinESMExports();
   state.export = (values, options) =>
     runtime.command("local.files.export", { ...output, ...values }, options);
-  state.open = (values) =>
-    runtime.command("local.files.openEditor", { ...editor, ...values });
   state.runtime = runtime;
   return state;
 }
@@ -214,7 +185,7 @@ test("authenticated export alone accepts large HTTP requests, preserves bytes an
     expectedMemberId: "member",
     expectedWorkspaceId: "workspace",
   });
-  const send = (name, token = discovery.token) =>
+  const send = (name, token = discovery.token, payload = body) =>
     fetch(`${discovery.baseUrl}/api/commands/local.files.${name}`, {
       method: "POST",
       headers: {
@@ -222,11 +193,20 @@ test("authenticated export alone accepts large HTTP requests, preserves bytes an
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body,
+      body: payload,
     });
   assert.equal((await send("export", "wrong")).status, 401);
   for (const name of ["openEditor", "create", "write"])
     assert.equal((await send(name)).status, 413);
+  // A stale client cannot reach a launcher, even with a valid local token.
+  const oldRequest = JSON.stringify({
+    projectId,
+    path: sourcePath,
+    editor: "gridcraft",
+  });
+  const retired = await send("openEditor", discovery.token, oldRequest);
+  assert.equal(retired.status, 404);
+  assert.equal((await retired.json()).error.code, "not_found");
   assert.equal(f.checks, 0);
   const response = await send("export");
   assert.deepEqual(await response.json(), { path });
@@ -266,6 +246,19 @@ test("authenticated export alone accepts large HTTP requests, preserves bytes an
   assert.equal(rejected, 413);
   assert.equal(f.checks, 2);
   assert.deepEqual(f.calls, []);
+});
+
+test("export only accepts a new file, never launch parameters", async (t) => {
+  const f = await fixture(t);
+  for (const extra of [
+    { editor: "gridcraft" },
+    { app: "Test.app" },
+    { args: ["a"] },
+    { command: "open" },
+  ])
+    await assert.rejects(f.export(extra), { name: "ZodError" });
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(await readdir(f.root), [sourcePath]);
 });
 
 test("base64 is canonical across chunk boundaries and bounded before decoding", async (t) => {
@@ -332,11 +325,9 @@ test("no overwrites, new active files, project escapes, symlinks, hardlinked sou
     "shortcut",
   ]) {
     await assert.rejects(f.export({ sourcePath: path }));
-    await assert.rejects(f.open({ path }));
   }
   f.readOnly = true;
   await assert.rejects(f.export(), { code: "permission_denied" });
-  await assert.rejects(f.open(), { code: "permission_denied" });
   f.readOnly = false;
   f.tracked = output.path;
   await assert.rejects(f.export(), { code: "already_exists" });
@@ -346,45 +337,41 @@ test("no overwrites, new active files, project escapes, symlinks, hardlinked sou
   f.ignored.clear();
   f.ignored.add(sourcePath);
   await assert.rejects(f.export(), { code: "ignored_file" });
-  await assert.rejects(f.open(), { code: "ignored_file" });
   f.ignored.clear();
   await link(join(f.root, sourcePath), join(f.base, "alias.xlsx"));
   await assert.rejects(f.export(), { code: "file_changed" });
-  await assert.rejects(f.open(), { code: "file_changed" });
   assert.equal(await readFile(join(f.base, "outside.xlsx"), "utf8"), "outside");
   assert.equal(fs.existsSync(join(f.base, "saved.png")), false);
   assert.equal(await readFile(join(f.root, sourcePath), "utf8"), "original");
   assert.deepEqual(f.calls, []);
 });
 
-test("project and desktop write access are required for both commands", async (t) => {
+test("export requires project and desktop write access", async (t) => {
   const f = await fixture(t);
-  for (const call of [f.export, f.open]) {
-    for (const input of [
-      { ref: "fixed" },
-      { refOrigin: "server" },
-      { fileSource: "remote" },
-    ])
-      await assert.rejects(call(input), { code: "read_only" });
-    await assert.rejects(call({ expectedMemberId: "other" }), {
-      code: "wrong_account",
-    });
-    await assert.rejects(call({ expectedWorkspaceId: "other" }), {
-      code: "wrong_account",
-    });
-    for (const [key, value, code] of [
-      ["actor", "other", "wrong_account"],
-      ["workspace", "other", "wrong_account"],
-      ["access", "pending", "forbidden"],
-      ["role", null, "forbidden"],
-      ["archived", true, "forbidden"],
-      ["repository", "fixture/changed", "repository_mismatch"],
-    ]) {
-      const prior = f[key];
-      f[key] = value;
-      await assert.rejects(call(), { code });
-      f[key] = prior;
-    }
+  for (const input of [
+    { ref: "fixed" },
+    { refOrigin: "server" },
+    { fileSource: "remote" },
+  ])
+    await assert.rejects(f.export(input), { code: "read_only" });
+  await assert.rejects(f.export({ expectedMemberId: "other" }), {
+    code: "wrong_account",
+  });
+  await assert.rejects(f.export({ expectedWorkspaceId: "other" }), {
+    code: "wrong_account",
+  });
+  for (const [key, value, code] of [
+    ["actor", "other", "wrong_account"],
+    ["workspace", "other", "wrong_account"],
+    ["access", "pending", "forbidden"],
+    ["role", null, "forbidden"],
+    ["archived", true, "forbidden"],
+    ["repository", "fixture/changed", "repository_mismatch"],
+  ]) {
+    const prior = f[key];
+    f[key] = value;
+    await assert.rejects(f.export(), { code });
+    f[key] = prior;
   }
   await assert.rejects(
     new Projects(f.base).command("local.files.export", output),
@@ -461,102 +448,4 @@ test("a concurrent create wins without being replaced", async (t) => {
   await assert.rejects(f.export(), { code: "already_exists" });
   assert.equal(await readFile(join(f.root, output.path), "utf8"), "other");
   assert.deepEqual((await readdir(f.root)).sort(), [sourcePath, output.path]);
-});
-
-test("openEditor never falls back to a file association or accepts an app path or command", async (t) => {
-  const f = await fixture(t);
-  assert.deepEqual(await f.open(), { opened: false });
-  for (const value of [
-    "GridCraft",
-    "/Applications/GridCraft.app",
-    "gridcraft;open",
-    "__proto__",
-    "pdfcraft",
-  ]) {
-    await assert.rejects(f.open({ editor: value }));
-  }
-  for (const extra of [
-    { app: "/Applications/Test.app" },
-    { args: ["a"] },
-    { command: "open" },
-  ])
-    await assert.rejects(f.open(extra));
-  assert.deepEqual(f.calls, []);
-});
-
-test("launches only a verified stable bundle for the requested editor and the exact file", {
-  skip: process.platform !== "darwin",
-}, async (t) => {
-  const f = await fixture(t);
-  for (const [name, ext] of Object.entries({
-    CADCraft: "dxf",
-    DeckCraft: "pptx",
-    EffectCraft: "ecproj",
-    FigCraft: "figcraft",
-    FilmCraft: "fcproj",
-    GridCraft: "xlsx",
-    LightCraft: "lcpreset",
-    PdfCraft: "pdf",
-    PhotoCraft: "pcraft",
-    VectorCraft: "vectorcraft",
-    WordCraft: "docx",
-  })) {
-    const path = `- note ; test.${ext}`;
-    await writeFile(join(f.root, path), contents);
-    f.app = join(
-      name === "WordCraft" ? join(homedir(), "Applications") : "/Applications",
-      `${name}.app`,
-    );
-    assert.deepEqual(await f.open({ path, editor: name.toLowerCase() }), {
-      opened: true,
-    });
-    const [verify, open] = f.calls.splice(0);
-    assert.equal(verify.command, "/usr/bin/codesign");
-    assert.equal(verify.args.at(-1), f.app);
-    assert.ok(verify.args.includes("--strict"));
-    assert.ok(
-      verify.args
-        .at(-2)
-        .includes(`identifier "ai.storyteller.${name.toLowerCase()}"`),
-    );
-    assert.match(
-      verify.args.at(-2),
-      /anchor apple generic.*subject\.OU\] = "DJ6XS33FX8"/,
-    );
-    assert.deepEqual(open, {
-      command: "/usr/bin/open",
-      args: ["-a", f.app, join(f.root, path)],
-    });
-  }
-});
-
-test("untrusted, redirected or changed apps, changed grants and failed opens have no fallback", {
-  skip: process.platform !== "darwin",
-}, async (t) => {
-  const f = await fixture(t);
-  f.app = "/Applications/GridCraft.app";
-  f.redirect = "/tmp/wrong.app";
-  await assert.rejects(f.open(), { code: "untrusted_editor" });
-  f.redirect = undefined;
-  f.mode = 0o777n;
-  await assert.rejects(f.open(), { code: "untrusted_editor" });
-  f.mode = undefined;
-  assert.equal(f.calls.length, 0);
-  f.fail = "/usr/bin/codesign";
-  await assert.rejects(f.open(), { code: "untrusted_editor" });
-  f.fail = undefined;
-  f.checks = 0;
-  f.beforeAccess = (n) => {
-    if (n === 2) f.ino = 3n;
-  };
-  await assert.rejects(f.open(), { code: "untrusted_editor" });
-  f.beforeAccess = (n) => {
-    if (n === 4) f.role = null;
-  };
-  await assert.rejects(f.open(), { code: "forbidden" });
-  assert.equal(f.calls.filter((c) => c.command === "/usr/bin/open").length, 0);
-  f.role = "member";
-  f.fail = "/usr/bin/open";
-  await assert.rejects(f.open(), { code: "open_failed" });
-  assert.equal(f.calls.filter((c) => c.command === "/usr/bin/open").length, 1);
 });
