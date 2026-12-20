@@ -228,7 +228,11 @@ Pin a frequently used app to the sidebar or type `$` to add one to a post. A loc
 
 #### Plugins and custom file types
 
-Open **Custom Apps → Browse plugins** to [find an editor](https://github.com/dalphakr/work-system-plugin) by name or extension. Search for `.xlsx`, choose **Install** next to GridCraft, review the file types and Agent skill, then choose **Add**. Edit a workbook in your project and review its changes in Git. An attachment opens as a read-only preview.
+Open **Custom Apps → Browse plugins** to [browse community plugins](https://github.com/dalphakr/work-system-plugin) by name, category or extension. You can add standalone tools, thread widgets and file editors. Search for `.xlsx`, choose **Install** next to GridCraft, review the file types and Agent skill, then choose **Add**. Edit a workbook in your project and review its changes in Git. An attachment opens as a read-only preview.
+
+In supported editors, **Save a copy** creates a separate file. Choose a new project path or **Download** it to your device. Reopen a project on the same device to reconnect selected media, subject to current access. For tools that require a desktop editor, open the linked project file in a verified app installed on your Mac.
+
+[Build and contribute a plugin](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md). The example shows how to publish a standalone screen with HTML and JavaScript.
 
 ![GridCraft editing a project spreadsheet in Work System](https://raw.githubusercontent.com/dalphakr/work-system-plugin/v0.1.0/docs/gridcraft.png)
 

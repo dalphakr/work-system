@@ -138,6 +138,16 @@ export function viewGateway(
     },
     localCommand,
   );
+  const listLocalFiles = (input: z.output<typeof commands.listFiles.input>) =>
+    localCommand(
+      "local.customFile.listByExtension",
+      {
+        ...input,
+        viewId: hostViewId,
+        expectedMemberId: view.hostContext.member.id,
+      },
+      signal,
+    );
   const globalFiles =
     target.entrypoint === "global" &&
     !target.ref &&
@@ -150,16 +160,54 @@ export function viewGateway(
               { viewId: hostViewId, name: commands.listFiles.name, input },
               signal,
             ),
-          (input) =>
-            localCommand("local.customFile.listByExtension", {
-              ...input,
-              viewId: hostViewId,
-              expectedMemberId: view.hostContext.member.id,
-            }),
+          listLocalFiles,
           signal,
         )
       : undefined;
-  const localMarkdownFile = builtinQueryFile && !target.ref;
+  // A File reads ws-file resources from its own working copy. Never mix in
+  // default-branch rows or fall back to them on a failed local lookup.
+  const localFile =
+    target.source === "installed" &&
+    target.entrypoint === "file" &&
+    target.fileSource === "local" &&
+    !target.ref &&
+    linked &&
+    "projectId" in linked &&
+    !linked.ref
+      ? linked
+      : undefined;
+  async function listProjectFiles(
+    file: NonNullable<typeof localFile>,
+    query: z.output<typeof commands.listFiles.input>,
+  ) {
+    if (file.projectId !== target.projectId || file.path !== target.filePath)
+      throw new CommandError(
+        "forbidden",
+        "This file isn't part of this view.",
+        403,
+      );
+    const result = commands.listFiles.output.parse(await listLocalFiles(query));
+    check();
+    for (const row of result.items) {
+      const prefix = `ws-file://${row.projectIdentifier}/`;
+      if (
+        row.kind !== "file" ||
+        row.source !== "local" ||
+        row.projectId !== file.projectId ||
+        !file.resourceUri.startsWith(prefix) ||
+        row.resourceUri !==
+          prefix + row.path.split("/").map(encodeURIComponent).join("/") ||
+        row.location.projectId !== row.projectId ||
+        row.location.source !== row.source ||
+        row.location.path !== row.path ||
+        row.location.ref ||
+        row.location.refOrigin ||
+        !row.path.toLowerCase().endsWith(`.${query.extension}`)
+      )
+        throw new Error("The device returned a mismatched file location.");
+    }
+    return result;
+  }
   return {
     fileVersion: files.version,
     noteEdit: files.noteEdit,
@@ -240,18 +288,16 @@ export function viewGateway(
         ...parseCommandInput(pluginBridge["work-system/command"], params),
         viewId: hostViewId,
       };
-      const result =
-        input.name === commands.listFiles.name && globalFiles
-          ? await globalFiles.list(
-              parseCommandInput(commands.listFiles.input, input.input),
-            )
-          : input.name === commands.listFiles.name && localMarkdownFile
-            ? await localCommand("local.customFile.listByExtension", {
-                ...parseCommandInput(commands.listFiles.input, input.input),
-                viewId: hostViewId,
-                expectedMemberId: view.hostContext.member.id,
-              })
-            : await callCommand(commands.hostCommand, input, signal);
+      if (
+        input.name === commands.listFiles.name &&
+        (globalFiles || localFile)
+      ) {
+        const query = parseCommandInput(commands.listFiles.input, input.input);
+        if (globalFiles) return globalFiles.list(query);
+        if (localFile && (builtinQueryFile || query.kind !== "folder"))
+          return listProjectFiles(localFile, query);
+      }
+      const result = await callCommand(commands.hostCommand, input, signal);
       check();
       return result;
     },

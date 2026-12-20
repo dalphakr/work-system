@@ -86,6 +86,7 @@ import {
   readSelectedBundle,
   selectProjectFiles,
 } from "./file-select";
+import { fileWorkspace } from "./file-workspace";
 import { framePageScript } from "./frame-page-script";
 import { desktopFramePages, observeFramePages } from "./frame-pages";
 import {
@@ -151,6 +152,7 @@ export interface HostEvents {
     signal: AbortSignal,
   ) => Promise<boolean>;
   nativeMedia?: boolean;
+  editorName?: string;
   /** The guest may frame https pages (06 FM-02, bundled Markdown plugin only). */
   framePages?: boolean;
   postedImageOrigin?: string;
@@ -289,6 +291,7 @@ export function mountBridge(
   const depth = embedded?.depth ?? 2;
   const controller = new AbortController();
   const attached = view.hostContext.file;
+  const workspaceFiles = embedded ? undefined : fileWorkspace(view, target);
   // A folder custom file's root and the files inside it belong to the attached file.
   const withinAttached = (uri: string) =>
     !!attached &&
@@ -424,9 +427,14 @@ export function mountBridge(
     (target.source === "installed" &&
       target.fileSource === "remote" &&
       !!blockFile);
-  const fileHostContext = supportsDocumentMetric
-    ? { ...view.hostContext, documentMetric: true }
-    : view.hostContext;
+  const fileHostContext = {
+    ...view.hostContext,
+    ...(supportsDocumentMetric && { documentMetric: true }),
+    ...(workspaceFiles && {
+      fileWorkspace: true,
+      desktopEditor: target.fileSource === "local" && !!attached?.writable,
+    }),
+  };
   const queryEditors = fileQueryEditors();
   let documentQueryRequested = false;
   let documentQueryAccess = new AbortController();
@@ -1064,6 +1072,10 @@ export function mountBridge(
   const selectedBundles = new Map<string, ProjectFile>();
   async function readResource(uri: string) {
     ready();
+    if (workspaceFiles && uri !== documentUri) {
+      await workspaceFiles.restore(uri, controller.signal);
+      ready();
+    }
     if (bound === uri && (await observer?.check())?.state === "sourceChanged")
       throw new McpError(
         ErrorCode.InvalidRequest,
@@ -1355,6 +1367,112 @@ export function mountBridge(
     );
     return { fileId: `attachment://${id}` };
   });
+  function fileOperations() {
+    if (!workspaceFiles)
+      throw new CommandError("forbidden", "Open a project file first.", 403);
+    return workspaceFiles;
+  }
+  handle("work-system/storage/read", (params) => fileOperations().read(params));
+  handle("work-system/storage/write", (params) =>
+    fileOperations().write(params),
+  );
+  let presenting = false;
+  const present = async (
+    signal: AbortSignal,
+    output: { file?: File; editor?: string },
+  ) => {
+    fileOperations();
+    const project = target.fileSource === "local" && !!attached?.writable;
+    if (
+      presenting ||
+      !frame.isConnected ||
+      !frame.getClientRects().length ||
+      document.hidden
+    )
+      throw new CommandError(
+        "forbidden",
+        "Bring the file tab to the front and try again.",
+        403,
+      );
+    if (
+      output.editor &&
+      (!project || !events.editorName || events.editorName !== output.editor)
+    )
+      throw new CommandError(
+        "forbidden",
+        "Open the file from its local project first.",
+        403,
+      );
+    presenting = true;
+    const active = AbortSignal.any([signal, controller.signal]);
+    const check = () => {
+      active.throwIfAborted();
+      ready();
+      const status = access.get();
+      if (
+        !frame.isConnected ||
+        !frame.getClientRects().length ||
+        document.hidden ||
+        status.state !== "active" ||
+        (project && !status.writable)
+      )
+        throw new CommandError(
+          "forbidden",
+          "The file is no longer available.",
+          403,
+        );
+    };
+    try {
+      const { presentOutput } = await import("./file-output");
+      return await presentOutput({
+        ...output,
+        view,
+        signal: active,
+        project,
+        check,
+        download: events.saveDownload,
+        link: events.link,
+        verify: async () => {
+          if (observer && (await observer.check())?.state === "sourceChanged")
+            throw new CommandError(
+              "conflict",
+              "The project changed. Reopen the file first.",
+              409,
+            );
+          // Refreshing the view in place would unmount a clean editor. Check the
+          // grant again without changing the mounted view's lifecycle.
+          const latest = await callCommand(
+            pluginCommands.viewStatus,
+            { viewId },
+            active,
+          );
+          if (latest.state !== "active" || !latest.writable)
+            throw new CommandError(
+              "forbidden",
+              "The file is no longer writable.",
+              403,
+            );
+        },
+      });
+    } finally {
+      presenting = false;
+    }
+  };
+  handle("work-system/files/export", (params, signal) =>
+    present(
+      signal,
+      parseCommandInput(z.strictObject({ file: z.instanceof(File) }), params),
+    ),
+  );
+  handle("work-system/files/desktop", (params, signal) =>
+    present(
+      signal,
+      parseCommandInput(
+        z.strictObject({ editor: z.string().min(1).max(64) }),
+        params,
+      ),
+    ),
+  );
   let selectingFiles = false;
   handle("work-system/files/select", async (params, signal) => {
     parseCommandInput(z.object({}).strict(), params);
@@ -1362,14 +1480,25 @@ export function mountBridge(
       throw new CommandError("forbidden", "Files are being selected.", 403);
     selectingFiles = true;
     try {
-      return {
-        files: await selectProjectFiles(
-          view,
-          target,
-          AbortSignal.any([controller.signal, signal]),
-          selectedBundles,
-        ),
-      };
+      const files = await selectProjectFiles(
+        view,
+        target,
+        AbortSignal.any([controller.signal, signal]),
+        selectedBundles,
+      );
+      ready();
+      try {
+        workspaceFiles?.selected(
+          files
+            .filter((file) => !selectedBundles.has(file.fileId))
+            .map((file) => file.fileId),
+        );
+      } catch {
+        events.actionFailed?.(
+          "The files are available this time. Choose them again after reopening.",
+        );
+      }
+      return { files };
     } finally {
       selectingFiles = false;
     }

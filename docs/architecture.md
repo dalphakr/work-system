@@ -121,7 +121,14 @@ Private 스레드는 작성자가 공개한 뒤에만 공유할 수 있다(T-45)
 
 ## 설치형 플러그인
 
-Custom Apps의 설치 목록은 `plugin.browse`로 [공개 편집기 저장소](https://github.com/dalphakr/work-system-plugin)의 최신 정식 릴리스에 있는 `catalog.json`을 조회한다. 서버는 목록을 1분간 캐시한다. `plugin.inspect`와 `plugin.add`는 선택한 이름과 SHA-256을 받아 해당 릴리스 태그의 ZIP을 확인한다. 다운로드 URL은 서버가 정한다. 서버 실행 프로그램이 포함된 패키지, 목록과 다른 해시·크기·이름·버전·확장자는 거절한다. 목록의 편집 지원 정보는 안내용이며 실제 쓰기 권한은 호스트가 결정한다. 설치한 패키지는 기존 ZIP 경로로 저장되고 업데이트도 기존 패키지 검토 절차를 따른다.
+Custom Apps의 설치 목록은 `plugin.browse`로 [커뮤니티 플러그인 저장소](https://github.com/dalphakr/work-system-plugin)의 최신 정식 릴리스에 있는 `catalog.json`을 조회한다. 서버는 목록을 1분간 캐시한다. `plugin.inspect`와 `plugin.add`는 선택한 이름과 SHA-256을 받아 해당 릴리스 태그의 ZIP을 확인한다. 다운로드 URL은 서버가 정한다. 서버 실행 프로그램이 포함된 패키지, 목록과 다른 해시·크기·이름·버전·확장자는 거절한다. 목록의 편집 지원 정보는 안내용이며 실제 쓰기 권한은 호스트가 결정한다. 설치한 패키지는 기존 ZIP 경로로 저장되고 업데이트도 기존 패키지 검토 절차를 따른다. 파일 형식이 없는 독립 화면도 등록할 수 있다. 검토한 사이에 패키지가 바뀌면 새 내용을 확인한 뒤 다시 Add를 눌러야 한다.
+
+설치한 플러그인이 현재 프로젝트의 File 화면으로 열리면 호스트가 `ui/initialize` 응답의 `hostContext["work-system/context"]`에 `fileWorkspace` 지원 여부를 알린다. 첨부, 과거 판, Preview, 본문 안의 내장 화면에는 다음 기능을 부여하지 않는다.
+
+- `work-system/storage/read`와 `work-system/storage/write`는 이 기기의 워크스페이스·회원·플러그인별 설정을 저장한다. 문서별 데이터는 릴리스·프로젝트·출처·문서 URI까지 구분한다. 각 저장 공간의 한도는 직렬화한 UTF-8 기준 512 KiB다.
+- `work-system/files/select`로 직접 고른 같은 프로젝트의 파일은 호스트가 별도 기록한다. 다시 열 때 `resources/read`는 현재 화면의 권한으로 `plugin.selectFile`을 다시 거친다. 플러그인의 설정이나 경로만으로 읽기 권한을 만들 수 없다. 로컬 파일에서 `customFile.list`로 조회하는 일반 파일도 같은 기기와 프로젝트 안의 등록된 확장자로 한정한다.
+- `work-system/files/export`는 `{ file: File }`을 받아 사용자에게 다운로드 또는 프로젝트 새 파일 저장을 제시한다. 후자는 쓰기 가능한 로컬 원본에서 문서·미디어 형식에 최대 100 MiB까지 지원한다. `local.files.export`는 등록 계정, 원본, 경로와 Git 상태를 다시 확인하고 기존 파일을 교체하지 않는다.
+- `desktopEditor`가 있는 화면의 `work-system/files/desktop`은 `{ editor }`를 받는다. 사용자가 확인하면 `local.files.openEditor`가 연결된 원본을 지정한 macOS 앱으로 연다. 실행 파일과 인자를 플러그인에서 받지 않는다. 앱 식별자·개발자 서명·형식과 설치 위치는 기기에서 검사한다.
 
 파일을 연결한 File과 Preview 화면은 격리된 프레임 안에서 WebAssembly를 실행할 수 있다. 스레드 첨부는 등록된 미리보기 화면으로 열며 쓰기 권한을 부여하지 않는다. 프로젝트 원본은 일반 파일의 조건부 저장·충돌 처리 경로를 쓴다.
 

@@ -166,3 +166,131 @@ test("the CRM Global bridge reads B's local profile and C's remote profile throu
     ],
   );
 });
+
+test("an installed File lists its working copy and reads media with the same host ticket", async (t) => {
+  const { viewGateway } = await import("../src/features/plugins/gateway.ts");
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "window", original);
+    else delete globalThis.window;
+  });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      workSystemLocal: {
+        discovery: async () => ({
+          baseUrl: "http://127.0.0.1:41525",
+          token: "test",
+        }),
+      },
+    },
+  });
+  const file = {
+    projectId: "QA",
+    path: "Main.ecproj",
+    resourceUri: "ws-file://QA/Main.ecproj",
+    writable: true,
+  };
+  const row = {
+    ...company("QA", "Photo", "local"),
+    name: "Photo.png",
+    path: "Assets/Photo.png",
+    resourceUri: "ws-file://QA/Assets/Photo.png",
+    kind: "file",
+    location: {
+      type: "file",
+      source: "local",
+      projectId: "QA",
+      path: "Assets/Photo.png",
+    },
+  };
+  const host = (overrides = {}, linked = file) =>
+    viewGateway(
+      {
+        pluginId: "effectcraft",
+        source: "installed",
+        entrypoint: "file",
+        fileSource: "local",
+        filePath: file.path,
+        projectId: file.projectId,
+        ...overrides,
+      },
+      {
+        viewId: "frame",
+        hostViewId: "ticket",
+        hostContext: { member: { id: "reader" }, file: linked },
+      },
+      new AbortController().signal,
+    );
+  const calls = [];
+  let items = [row];
+  t.mock.method(globalThis, "fetch", async (path, init) => {
+    const name = String(path).split("/").at(-1);
+    const body = JSON.parse(init.body);
+    calls.push([name, body]);
+    if (name === "local.customFile.listByExtension")
+      return Response.json({ items, projectIds: ["QA"] });
+    if (name === "plugin.hostCommand") return Response.json({ items: [] });
+    if (name === "local.plugin.read")
+      return Response.json({
+        contents: [
+          { uri: body.uri, blob: "AP8A", _meta: { etag: "ref", revision: 8 } },
+        ],
+      });
+    assert.fail(name);
+  });
+  const request = {
+    name: "customFile.list",
+    input: { kind: "file", extension: "png", projectId: "other" },
+  };
+  const gateway = host();
+  assert.deepEqual(await gateway.command(request), { items: [row] });
+  assert.deepEqual(calls.pop(), [
+    "local.customFile.listByExtension",
+    {
+      viewId: "ticket",
+      expectedMemberId: "reader",
+      extension: "png",
+      kind: "file",
+    },
+  ]);
+  const uri = row.resourceUri;
+  assert.equal((await gateway.resource(uri)).contents[0].blob, "AP8A");
+  assert.deepEqual(calls.pop(), [
+    "local.plugin.read",
+    { viewId: "ticket", uri },
+  ]);
+  assert.equal(gateway.fileVersion(), undefined);
+  for (const mismatch of [
+    { projectId: "other" },
+    { resourceUri: "ws-file://OTHER/Assets/Photo.png" },
+    { source: "remote" },
+    { location: { ...row.location, ref: "b".repeat(40) } },
+  ]) {
+    items = [{ ...row, ...mismatch }];
+    await assert.rejects(gateway.command(request), /mismatched file location/);
+    assert.equal(calls.pop()[0], "local.customFile.listByExtension");
+    assert.equal(calls.length, 0);
+  }
+  await assert.rejects(host({ projectId: "other" }).command(request), {
+    code: "forbidden",
+  });
+  assert.equal(calls.length, 0);
+  items = [];
+  assert.deepEqual(await gateway.command(request), { items: [] });
+  assert.equal(calls.pop()[0], "local.customFile.listByExtension");
+  await host(
+    {},
+    { attachment: true, resourceUri: "attachment://sample" },
+  ).command(request);
+  assert.equal(calls.pop()[0], "plugin.hostCommand");
+  for (const overrides of [
+    { fileSource: "remote" },
+    { entrypoint: "preview" },
+    { ref: "a".repeat(40) },
+    { source: "dev" },
+  ]) {
+    await host(overrides).command(request);
+    assert.equal(calls.pop()[0], "plugin.hostCommand");
+  }
+});

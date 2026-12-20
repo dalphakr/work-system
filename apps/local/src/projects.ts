@@ -602,6 +602,11 @@ async function readProjectGit(
   }
   return result;
 }
+export const nativeFileCommands: ReadonlySet<string> = new Set([
+  "local.files.export",
+  "local.files.openEditor",
+]);
+
 export class Projects {
   dir: string;
   grants = new Map<string, string>();
@@ -863,7 +868,15 @@ export class Projects {
     input: unknown,
     options?: { excludeRunId?: string },
   ) {
-    const mode = fileAccessMode(name);
+    // A native editor can modify the working copy, just like an export.
+    const native = nativeFileCommands.has(name);
+    if (native && !this.fileAccess)
+      throw new LocalError(
+        "account_required",
+        "Sign in to this desktop registration.",
+        401,
+      );
+    const mode = native ? "write" : fileAccessMode(name);
     if (!mode || !this.fileAccess)
       return this.execute(name, input, checkSession, options);
     const { projectId, ref, refOrigin, fileSource } = project
@@ -883,7 +896,15 @@ export class Projects {
     const authorize = async () => {
       await access(m, mode === "write");
       const current = await this.resolve(projectId);
-      if (current.root !== root || current.m.repository !== m.repository)
+      if (
+        current.root !== root ||
+        current.m.repository !== m.repository ||
+        (native &&
+          (m.projectId !== projectId ||
+            current.m.projectId !== projectId ||
+            current.m.root !== m.root ||
+            current.m.projectPath !== m.projectPath))
+      )
         throw new LocalError(
           "repository_mismatch",
           "The connected project folder changed.",
@@ -893,6 +914,10 @@ export class Projects {
       checkSession();
     };
     await authorize();
+    if (native) {
+      const { nativeFileCommand } = await import("./native-files.ts");
+      return nativeFileCommand(name, root, input, authorize);
+    }
     const result = await this.execute(name, input, authorize, options);
     if (mode === "read") await authorize();
     return result;

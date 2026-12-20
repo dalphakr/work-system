@@ -73,6 +73,10 @@ export function toolInput<T extends z.ZodType>(
   );
 }
 
+export const maxExportBytes = 100 * 1024 ** 2;
+// Standard base64 plus escaped project paths and account identifiers.
+export const maxExportBodyBytes = Math.ceil(maxExportBytes / 3) * 4 + 64 * 1024;
+
 async function bodyOf(request: IncomingMessage, name: string) {
   // A drop can contain multiple 20 MiB images in one JSON string.
   const maxBytes =
@@ -80,7 +84,14 @@ async function bodyOf(request: IncomingMessage, name: string) {
       ? bufferLimits.MAX_STRING_LENGTH
       : name === "local.saveImage" || name === "local.plugin.saveImage"
         ? 28 * 1024 ** 2
-        : 2 ** 21;
+        : name === "local.files.export"
+          ? maxExportBodyBytes
+          : 2 ** 21;
+  if (
+    name === "local.files.export" &&
+    Number(request.headers["content-length"]) > maxBytes
+  )
+    throw new LocalError("too_large", "Request too large.", 413);
   const decoder = new StringDecoder("utf8");
   let text = "";
   let size = 0;

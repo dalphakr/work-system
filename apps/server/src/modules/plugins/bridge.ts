@@ -328,14 +328,16 @@ export async function localFileScope(
   )
     throw forbidden();
 
-  const markdownFile =
+  const localFile =
     input.entrypoint === "file" &&
     input.fileSource === "local" &&
     !!input.projectId &&
     !!input.filePath &&
-    /\.(?:md|markdown)$/i.test(input.filePath);
+    !input.referenceId &&
+    !input.remoteFileEmbed &&
+    !input.remoteFolderEmbed;
   if (
-    !markdownFile &&
+    !localFile &&
     (input.entrypoint !== "global" || input.projectId || input.filePath)
   )
     throw forbidden();
@@ -343,20 +345,16 @@ export async function localFileScope(
   let types: Dev["fileTypes"];
   let documentUri: string | undefined;
   if ("deviceSession" in input) {
-    if (markdownFile) throw forbidden();
+    if (localFile) throw forbidden();
     types = input.fileTypes;
   } else {
     const { p, r, t } = await view(registry, ctx, input);
-    if (
-      markdownFile &&
-      (!isBuiltin(p) ||
-        p.path !== "markdown" ||
-        p.activeReleaseId !== r.id ||
-        !t.file ||
-        t.file.folder)
-    )
-      throw forbidden();
-    if (markdownFile) documentUri = t.file?.resourceUri;
+    if (localFile) {
+      if (p.activeReleaseId !== r.id || !t.file || t.file.folder)
+        throw forbidden();
+      // Keep the open file on its original grant. Listed siblings are read-only.
+      documentUri = t.file.resourceUri;
+    }
     types = r.catalog.metadata.fileTypes;
     if (p.activeReleaseId !== input.releaseId) {
       // A retained screen cannot gain newly declared types or keep a withdrawn grant.
@@ -384,7 +382,10 @@ export async function localFileScope(
     kind ??
     (declared.some((type) => type.kind === "folder") ? "folder" : "file");
   const selected = declared
-    .filter((type) => type.kind === selectedKind)
+    .filter(
+      (type) =>
+        type.kind === selectedKind && (!localFile || type.kind === "file"),
+    )
     .map(({ extension, kind, required }) => ({ extension, kind, required }));
   const requested = new Set(projectIds);
   const projects =
@@ -392,8 +393,7 @@ export async function localFileScope(
       ? (await listProjects(ctx, false, false))
           .filter(
             (p) =>
-              requested.has(p.id) &&
-              (!markdownFile || p.id === input.projectId),
+              requested.has(p.id) && (!localFile || p.id === input.projectId),
           )
           .map(({ id, identifier, name, repository }) => ({
             id,
