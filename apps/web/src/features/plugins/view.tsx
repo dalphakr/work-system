@@ -1403,7 +1403,6 @@ function PluginSurfaceBody({
   const channel = useRef<ReturnType<typeof mountBridge> | undefined>(undefined);
   const actions = useRef<HostEvents>(null);
   actions.current = {
-    editorName: plugin?.name,
     actionFailed: (title) => manager?.add({ type: "error", title }),
     hasLocalFolder: async (projectId) =>
       (await queryClient.fetchQuery(fileTreeQuery(session, projectId))).local,
@@ -1945,9 +1944,6 @@ function PluginSurfaceBody({
       downloadAttachment: async (id, signal) =>
         (await readOriginal(callCommand, session, id, signal, "remote")).blob,
       saveDownload: saveAttachment,
-      get editorName() {
-        return actions.current?.editorName;
-      },
       actionFailed: (title) => actions.current?.actionFailed?.(title),
       nativeMedia,
       framePages,

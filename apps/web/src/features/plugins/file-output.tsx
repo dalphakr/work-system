@@ -5,21 +5,6 @@ import { CommandError } from "../../api.ts";
 import { localCommand } from "../local/client.ts";
 import type { PluginView } from "./gateway.ts";
 
-const editors = new Map(
-  [
-    "GridCraft",
-    "FigCraft",
-    "PhotoCraft",
-    "VectorCraft",
-    "FilmCraft",
-    "PdfCraft",
-    "LightCraft",
-    "EffectCraft",
-    "WordCraft",
-    "DeckCraft",
-    "CADCraft",
-  ].map((name) => [name.toLowerCase(), name]),
-);
 const maxBytes = 100 * 1024 * 1024;
 export function validateOutputName(name: string) {
   const leaf = name.split("/").pop()?.trim();
@@ -54,31 +39,28 @@ async function base64(file: File) {
 
 type Request = {
   view: PluginView;
-  file?: File;
-  editor?: string;
+  file: File;
   project: boolean;
   signal: AbortSignal;
   check: () => void;
   verify: () => Promise<void>;
   download?: (blob: Blob, name: string) => void;
-  link: (url: URL) => void;
 };
 export async function presentOutput(request: Request) {
-  const { view, file, signal, project } = request;
+  const { view, file, signal, project, download } = request;
   const source = view.hostContext.file;
-  const editor = request.editor && editors.get(request.editor);
   if (
     !source ||
     !("projectId" in source) ||
     source.ref ||
-    (!file && (!editor || !project))
+    (!project && !download)
   )
     throw new CommandError(
       "forbidden",
-      "Open a writable project file on this Mac.",
+      "Open a project file to export a copy.",
       403,
     );
-  const name = file ? validateOutputName(file.name) : source.name;
+  const name = validateOutputName(file.name);
   const folder = source.path.slice(0, source.path.lastIndexOf("/") + 1);
   const path = project ? folder + name : name;
   request.check();
@@ -104,24 +86,13 @@ export async function presentOutput(request: Request) {
           source={source.path}
           destination={path}
           project={project}
-          editor={editor || undefined}
           onClose={() => finish(false)}
-          onGetEditor={
-            editor
-              ? () =>
-                  request.link(
-                    new URL(
-                      `https://github.com/storytold/${editor.toLowerCase()}/releases/latest`,
-                    ),
-                  )
-              : undefined
-          }
           onDownload={
-            file && request.download
+            download
               ? (value) => {
                   request.check();
                   signal.throwIfAborted();
-                  request.download?.(file, validateOutputName(value));
+                  download(file, validateOutputName(value));
                   finish(true);
                 }
               : undefined
@@ -129,32 +100,22 @@ export async function presentOutput(request: Request) {
           onSave={async (value) => {
             if (!project)
               throw new Error("Open a project on this device first.");
-            const blob = file ? await base64(file) : undefined;
+            const dest = value.trim();
+            validateOutputName(dest);
+            if (dest === source.path)
+              throw new Error("Choose a different name to keep the original.");
+            const blob = await base64(file);
+            signal.throwIfAborted();
             await request.verify();
             request.check();
             signal.throwIfAborted();
-            if (file) {
-              const dest = value.trim();
-              validateOutputName(dest);
-              if (dest === source.path)
-                throw Error("Choose a different name to keep the original.");
-              const saved = await localCommand(
-                "local.files.export",
-                { ...base, sourcePath: source.path, path: dest, blob },
-                signal,
-              );
-              z.object({ path: z.string() }).parse(saved);
-            } else {
-              const response = await localCommand(
-                "local.files.openEditor",
-                { ...base, path: source.path, editor: request.editor },
-                signal,
-              );
-              if (!z.object({ opened: z.boolean() }).parse(response).opened)
-                return false;
-            }
+            const saved = await localCommand(
+              "local.files.export",
+              { ...base, sourcePath: source.path, path: dest, blob },
+              signal,
+            );
+            z.object({ path: z.string() }).parse(saved);
             finish(true);
-            return true;
           }}
         />,
       );

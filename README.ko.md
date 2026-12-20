@@ -231,7 +231,9 @@ ORDER BY total DESC, status
 
 **Custom Apps → Browse plugins**에서 이름과 카테고리, 확장자로 [커뮤니티 플러그인](https://github.com/dalphakr/work-system-plugin)을 찾을 수 있습니다. 독립 도구, 스레드 위젯, 파일 편집기를 추가해 보세요. `.xlsx`를 검색하고 GridCraft 옆의 **Install**을 누르세요. 지원 형식과 Agent 스킬을 확인한 뒤 **Add**를 누르면 팀에서 함께 쓸 수 있습니다. 프로젝트의 Excel 파일을 편집하면 Git에서 변경을 확인할 수 있습니다. 첨부 파일은 읽기 전용으로 미리 봅니다.
 
-지원하는 편집기에서 **Save a copy**를 누르면 프로젝트에 새 파일을 만들거나 **Download**로 기기에 받을 수 있습니다. 같은 기기에서 프로젝트를 다시 열면 현재 권한을 확인하고 선택했던 미디어를 다시 연결합니다. 데스크톱 전용 기능이 필요할 때는 Mac에 설치된 편집기의 서명을 확인한 뒤 연결된 프로젝트 파일을 열 수 있습니다.
+지원하는 편집기에서 **Save a copy**를 누르면 프로젝트에 새 파일을 만들거나 **Download**로 기기에 받을 수 있습니다. 같은 기기에서 프로젝트를 다시 열면 현재 권한을 확인하고 선택했던 미디어를 다시 연결합니다. **Print…**로 문서를 인쇄하고 파일 메뉴의 **Open in**에서 새 탭이나 분할 보기를 선택할 수 있습니다.
+
+영상 편집 플러그인에서 렌더링이나 편집용 저해상도 프록시 생성을 요청하면 **Background jobs**에 나타납니다. 이때부터 원래 탭을 닫아도 됩니다. 결과물을 저장할 때까지 Work System은 열어 두세요.
 
 [플러그인 기여 가이드](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)에는 HTML과 JavaScript로 독립 화면을 만들어 등록하는 예제가 있습니다.
 

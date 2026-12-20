@@ -4,7 +4,10 @@ import { LocalError } from "./http.ts";
 import { checkSession } from "./lifetime.ts";
 import type { Mapping } from "./projects.ts";
 
+export const fileExportCommand = "local.files.export";
+
 const writes = new Set([
+  fileExportCommand,
   "local.files.create",
   "local.files.copyAttachment",
   "local.files.mkdir",

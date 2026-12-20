@@ -33,7 +33,7 @@ import {
 } from "./attachment-project-copy.ts";
 import { baseMergeCommand } from "./base-merge.ts";
 import { saveDocumentImage } from "./document-image.ts";
-import { fileAccessMode } from "./file-access.ts";
+import { fileAccessMode, fileExportCommand } from "./file-access.ts";
 import { readFileBundle } from "./file-bundle.ts";
 import {
   assertPathNamesWithinLimit,
@@ -602,10 +602,6 @@ async function readProjectGit(
   }
   return result;
 }
-export const nativeFileCommands: ReadonlySet<string> = new Set([
-  "local.files.export",
-  "local.files.openEditor",
-]);
 
 export class Projects {
   dir: string;
@@ -868,15 +864,14 @@ export class Projects {
     input: unknown,
     options?: { excludeRunId?: string },
   ) {
-    // A native editor can modify the working copy, just like an export.
-    const native = nativeFileCommands.has(name);
-    if (native && !this.fileAccess)
+    const exporting = name === fileExportCommand;
+    if (exporting && !this.fileAccess)
       throw new LocalError(
         "account_required",
         "Sign in to this desktop registration.",
         401,
       );
-    const mode = native ? "write" : fileAccessMode(name);
+    const mode = fileAccessMode(name);
     if (!mode || !this.fileAccess)
       return this.execute(name, input, checkSession, options);
     const { projectId, ref, refOrigin, fileSource } = project
@@ -899,7 +894,7 @@ export class Projects {
       if (
         current.root !== root ||
         current.m.repository !== m.repository ||
-        (native &&
+        (exporting &&
           (m.projectId !== projectId ||
             current.m.projectId !== projectId ||
             current.m.root !== m.root ||
@@ -914,9 +909,9 @@ export class Projects {
       checkSession();
     };
     await authorize();
-    if (native) {
-      const { nativeFileCommand } = await import("./native-files.ts");
-      return nativeFileCommand(name, root, input, authorize);
+    if (exporting) {
+      const { exportProjectFile } = await import("./native-files.ts");
+      return exportProjectFile(root, input, authorize);
     }
     const result = await this.execute(name, input, authorize, options);
     if (mode === "read") await authorize();

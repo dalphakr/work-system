@@ -128,7 +128,9 @@ Custom Apps의 설치 목록은 `plugin.browse`로 [커뮤니티 플러그인 �
 - `work-system/storage/read`와 `work-system/storage/write`는 이 기기의 워크스페이스·회원·플러그인별 설정을 저장한다. 문서별 데이터는 릴리스·프로젝트·출처·문서 URI까지 구분한다. 각 저장 공간의 한도는 직렬화한 UTF-8 기준 512 KiB다.
 - `work-system/files/select`로 직접 고른 같은 프로젝트의 파일은 호스트가 별도 기록한다. 다시 열 때 `resources/read`는 현재 화면의 권한으로 `plugin.selectFile`을 다시 거친다. 플러그인의 설정이나 경로만으로 읽기 권한을 만들 수 없다. 로컬 파일에서 `customFile.list`로 조회하는 일반 파일도 같은 기기와 프로젝트 안의 등록된 확장자로 한정한다.
 - `work-system/files/export`는 `{ file: File }`을 받아 사용자에게 다운로드 또는 프로젝트 새 파일 저장을 제시한다. 후자는 쓰기 가능한 로컬 원본에서 문서·미디어 형식에 최대 100 MiB까지 지원한다. `local.files.export`는 등록 계정, 원본, 경로와 Git 상태를 다시 확인하고 기존 파일을 교체하지 않는다.
-- `desktopEditor`가 있는 화면의 `work-system/files/desktop`은 `{ editor }`를 받는다. 사용자가 확인하면 `local.files.openEditor`가 연결된 원본을 지정한 macOS 앱으로 연다. 실행 파일과 인자를 플러그인에서 받지 않는다. 앱 식별자·개발자 서명·형식과 설치 위치는 기기에서 검사한다.
+- `printPdf`가 있으면 `work-system/files/print`로 PDF, PNG, JPEG를 담은 `{ file: File }`을 보낸다. 현재 프로젝트 문서 접근권과 입력을 확인하며 직접 입력이 없으면 호스트에서 다시 확인한다. macOS에서는 PDFKit으로 시스템 인쇄 창을 열고, 브라우저에서는 출력할 페이지만 그려 인쇄한다.
+탭을 새로 열거나 나란히 보는 동작은 파일 머리줄의 기존 `Open in`에서 처리한다. 플러그인은 작업 위치나 열기 권한을 따로 받지 않는다.
+- `backgroundJobs`가 있는 편집기는 `work-system/jobs/start`에 `{ task, name, payload }`를 보낸다. 사용자가 승인한 영상 렌더(`render`)와 프록시(`proxy`)는 해당 릴리스의 격리 프레임에서 순서대로 처리한다. 작업 프레임에는 시작 시점의 입력만 전달한다. 원본 탭을 닫아도 작업을 유지하고, 회원 또는 워크스페이스 전환 시 폐기한다. 결과는 저장 전에 권한을 다시 확인한다.
 
 파일을 연결한 File과 Preview 화면은 격리된 프레임 안에서 WebAssembly를 실행할 수 있다. 스레드 첨부는 등록된 미리보기 화면으로 열며 쓰기 권한을 부여하지 않는다. 프로젝트 원본은 일반 파일의 조건부 저장·충돌 처리 경로를 쓴다.
 

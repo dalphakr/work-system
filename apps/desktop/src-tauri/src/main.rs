@@ -4,6 +4,8 @@ mod host;
 mod launch_log;
 mod migration;
 mod notifications;
+#[cfg(target_os = "macos")]
+mod printing;
 mod registrations;
 mod updates;
 mod workspace_failure;
@@ -435,6 +437,7 @@ fn open_workspace(
         #[cfg(target_os = "macos")]
         {
             let port = local.port().ok_or("Workspace unavailable.")?;
+            printing::install(&window, port)?;
             window
                 .with_webview(move |native| {
                     extern "C" {

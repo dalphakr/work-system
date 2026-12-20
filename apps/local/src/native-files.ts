@@ -11,7 +11,6 @@ import { type FileHandle, open } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { relativeFilePath } from "@work-system/protocol/projects";
 import { z } from "zod";
-import { prepareEditor } from "./craft-editor.ts";
 import {
   assertPathNamesWithinLimit,
   fileSystemFailure,
@@ -213,50 +212,39 @@ async function exportFile(
   });
 }
 
-export async function nativeFileCommand(
-  name: string,
+export async function exportProjectFile(
   root: string,
   input: unknown,
   authorize: () => Promise<void>,
 ) {
-  const fields = {
-    projectId: id,
-    expectedMemberId: id.optional(),
-    expectedWorkspaceId: id.optional(),
-    path: projectPath,
-  };
-  const args =
-    name === "local.files.export"
-      ? z
-          .strictObject({
-            ...fields,
-            sourcePath: projectPath,
-            blob: z.string(),
-          })
-          .parse(input)
-      : z.strictObject({ ...fields, editor: z.string() }).parse(input);
-  const exporting = "sourcePath" in args;
-  const sourcePath = exporting ? args.sourcePath : args.path;
-  const paths = exporting ? [sourcePath, args.path] : [sourcePath];
+  const args = z
+    .strictObject({
+      projectId: id,
+      expectedMemberId: id.optional(),
+      expectedWorkspaceId: id.optional(),
+      path: projectPath,
+      sourcePath: projectPath,
+      blob: z.string(),
+    })
+    .parse(input);
+  const paths = [args.sourcePath, args.path];
   for (const path of paths) assertPathNamesWithinLimit(path);
-  if (exporting) {
-    if (
-      reservedOutput.test(basename(args.path).normalize("NFKC")) ||
-      !outputTypes.has(extname(args.path).slice(1).toLowerCase())
-    )
-      throw new LocalError(
-        "unsupported_file",
-        "Choose a supported export format.",
-      );
-    if (sourcePath === args.path) throw exists();
-    if (
-      args.blob.length > Math.ceil(maxExportBytes / 3) * 4 ||
-      Buffer.byteLength(args.blob, "base64") > maxExportBytes
-    )
-      throw tooLarge();
-    if (!args.blob.length || args.blob.length % 4 !== 0) throw invalidBlob();
-  }
-  const source = safePath(root, sourcePath);
+  if (
+    reservedOutput.test(basename(args.path).normalize("NFKC")) ||
+    !outputTypes.has(extname(args.path).slice(1).toLowerCase())
+  )
+    throw new LocalError(
+      "unsupported_file",
+      "Choose a supported export format.",
+    );
+  if (args.sourcePath === args.path) throw exists();
+  if (
+    args.blob.length > Math.ceil(maxExportBytes / 3) * 4 ||
+    Buffer.byteLength(args.blob, "base64") > maxExportBytes
+  )
+    throw tooLarge();
+  if (!args.blob.length || args.blob.length % 4 !== 0) throw invalidBlob();
+  const source = safePath(root, args.sourcePath);
   const checkout = async () =>
     (await branch(root)) || (await git(root, "rev-parse", "HEAD")).trimEnd();
   try {
@@ -272,23 +260,14 @@ export async function nativeFileCommand(
         if ((await checkout()) !== current) throw changed();
         await checkPaths(root, paths);
         // A tracked path deleted from disk is still an existing project file.
-        if (
-          exporting &&
-          (await git(root, "ls-files", "-z", "--cached", "--", args.path))
-        )
+        if (await git(root, "ls-files", "-z", "--cached", "--", args.path))
           throw exists();
         if (directory(root) !== folder) throw changed();
         verifyParents(root, paths);
         verifyFile(source, stamp);
         checkSession();
       };
-      if (exporting)
-        return await exportFile(root, args.path, args.blob, recheck);
-      const launch = await prepareEditor(args.editor, source);
-      await recheck();
-      if (!launch) return { opened: false };
-      await launch();
-      return { opened: true };
+      return await exportFile(root, args.path, args.blob, recheck);
     } finally {
       await file.close();
     }
