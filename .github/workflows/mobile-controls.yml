@@ -2,6 +2,7 @@ name: iPhone controls study
 on:
   push:
     branches: [test/mobile-system-controls]
+    paths: ["qa/native-controls/**"]
 permissions:
   contents: read
 jobs:

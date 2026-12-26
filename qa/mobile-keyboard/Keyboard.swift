@@ -1,0 +1,105 @@
+final class PhoneFlow: XCTestCase {
+    @MainActor
+    func testHangulInput() throws {
+        let phone = Phone(self)
+        try phone.launch()
+        phone.thread()
+        let app = phone.app
+        let input = phone.wait(phone.web.textViews.firstMatch, "Reply")
+        input.tap()
+        phone.wait(app.keyboards.firstMatch, "Reply keyboard")
+        phone.capture("00-english")
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        func settle() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.85)) }
+        func row(_ labels: [String], scroll: Int = 3) throws {
+            settle()
+            let match = NSPredicate(format: "label IN %@ OR identifier IN %@", labels, labels)
+            for i in 0...scroll {
+                for candidates in [settings.staticTexts, settings.buttons, settings.cells] {
+                    let element = candidates.matching(match).firstMatch
+                    if element.exists && element.isHittable {
+                        element.tap()
+                        return
+                    }
+                }
+                if i < scroll { settings.swipeUp(); settle() }
+            }
+            phone.capture("settings-missing-" + labels[0])
+            print(settings.debugDescription.suffix(18000))
+            XCTFail("Missing settings control " + labels[0])
+            throw NSError(domain: "Keyboard configuration", code: 1)
+        }
+        try row(["General", "GeneralSettings"])
+        try row(["Keyboard", "KeyboardSettings"])
+        try row(["Keyboards", "KEYBOARDS"])
+        phone.capture("01-keyboards")
+        if !settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Korean")).firstMatch.exists {
+            try row(["Add New Keyboard…", "Add New Keyboard...", "Add New Keyboard", "Add New Keyboard… "])
+            settle()
+            let search = settings.searchFields.firstMatch
+            if search.exists && search.isHittable {
+                search.tap()
+                search.typeText("Korean")
+            }
+            try row(["Korean", "Korean (Republic of Korea)", "한국어"], scroll: 12)
+            settle()
+            phone.capture("02-select")
+            let add = settings.buttons["Done"].firstMatch
+            if add.exists {
+                if !add.isEnabled { try row(["Standard", "2-Set", "Korean - Standard", "Standard Korean"]) }
+                phone.wait(add, "Add keyboard").tap()
+            }
+            settle()
+            if settings.buttons["Keep English"].firstMatch.exists { settings.buttons["Keep English"].firstMatch.tap() }
+            phone.capture("03-configured")
+        }
+        app.activate()
+        phone.wait(input, "Return to the reply")
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 2) { input.tap() }
+        let keyboard = phone.wait(app.keyboards.firstMatch, "Software keyboard after resume")
+        func key(_ labels: [String]) -> XCUIElement {
+            keyboard.descendants(matching: .any).matching(
+                NSPredicate(format: "label IN %@ OR identifier IN %@", labels, labels)
+            ).firstMatch
+        }
+        for index in 0...3 {
+            settle()
+            phone.capture("04-cycle-" + String(index))
+            if key(["ㅎ", "히읗"]).exists { break }
+            if index == 3 { break }
+            let globe = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS[c] %@ OR identifier == %@ OR label == %@", "next keyboard","Next keyboard", "Switch Keyboard")
+            ).firstMatch
+            if !globe.exists {
+                print(keyboard.debugDescription.suffix(17000))
+                print(app.buttons.debugDescription.suffix(3600))
+                break
+            }
+            globe.tap()
+        }
+        print(keyboard.debugDescription.suffix(12500))
+        let keys: [([String], String)] = [
+            (["ㅎ","히읗"], "ㅎ"), (["ㅏ","아"],"하"), (["ㄴ","니은"],"한"),
+            (["delete","Delete","삭제","지우기"],"하"), (["ㄴ","니은"],"한"),
+            (["ㄱ","기역"],"한ㄱ"), (["ㅡ","으"],"한그"), (["ㄹ","리을"],"한글"),
+        ]
+        for (i, step) in keys.enumerated() {
+            let item = key(step.0)
+            guard item.exists else {
+                phone.capture("missing-key-" + String(i))
+                print(keyboard.debugDescription.suffix(12500))
+                XCTFail("Missing key " + step.0[0])
+                return
+            }
+            item.tap()
+            phone.capture("05-compose-" + String(i))
+            let actual = input.value as? String
+            print("Step", i, "expected", step.1, "accessibility", actual ?? "<unreported>")
+            XCTAssertTrue(keyboard.exists)
+        }
+        phone.exact("Send")
+        phone.text("한글")
+        phone.capture("06-delivered")
+    }
+}
