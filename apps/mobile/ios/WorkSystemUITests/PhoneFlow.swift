@@ -38,11 +38,27 @@ private final class Phone {
 
     func tap(_ label: String) { wait(button(label), label).tap() }
     func exact(_ label: String) { wait(web.buttons[label].firstMatch, label).tap() }
+    func toggle(_ label: String, enabled: Bool) {
+        // WebKit exposes an aria-pressed button to XCTest as a switch.
+        let item = wait(web.switches[label].firstMatch, label)
+        item.tap()
+        let changed = web.switches.matching(
+            NSPredicate(format: "label == %@ AND value == %@", label, enabled ? "1" : "0")
+        ).firstMatch
+        wait(changed, "Updated " + label)
+    }
     func native(_ label: String) { wait(app.buttons[label].firstMatch, label).tap() }
     func back() { wait(app.navigationBars.buttons["mobile.back"], "Back").tap() }
     func more() { wait(app.navigationBars.buttons["mobile.action"], "Action").tap() }
     func tab(_ label: String) { wait(app.tabBars.buttons[label], label).tap() }
     func close() { exact("Close") }
+
+    func waitUntilLoaded() {
+        let busy = web.staticTexts.matching(
+            NSPredicate(format: "label IN %@", ["Loading…", "Opening file…", "Opening PDF…", "Rendering page…"])
+        ).firstMatch
+        XCTAssertTrue(busy.waitForNonExistence(timeout: 18), "Loading did not finish")
+    }
 
     @discardableResult
     func text(_ label: String) -> XCUIElement {
@@ -73,8 +89,17 @@ private final class Phone {
             // address input is still first until the sign-in form mounts.
             wait(web.buttons["Sign in"].firstMatch, "Sign-in form")
             let email = wait(web.textFields["Email"].firstMatch, "Email")
+            // The iOS URL keyboard may still be dismissing the connection form.
+            if app.keyboards.firstMatch.exists {
+                _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 4)
+            }
             email.tap()
-            email.typeText("jinsu@example.test")
+            wait(app.keyboards.firstMatch, "Email keyboard")
+            let account = "jinsu@example.test"
+            if (email.value as? String ?? "").isEmpty {
+                email.typeText(account)
+            }
+            XCTAssertEqual(email.value as? String, account, "Email should reach the sign-in form")
             capture("02-sign-in")
             let field = wait(web.secureTextFields.firstMatch, "Password")
             field.tap()
@@ -268,9 +293,9 @@ final class PhoneFlow: XCTestCase {
         input.tap()
         input.typeText("Please confirm the changes.")
         p.capture("46-draft")
-        p.exact("Send to channel")
+        p.toggle("Send to channel", enabled: true)
         p.capture("47-also-send")
-        p.exact("Send to channel")
+        p.toggle("Send to channel", enabled: false)
         p.exact("Send")
         p.text("Please confirm the changes.")
         p.capture("52-reply-sent")
@@ -299,20 +324,32 @@ final class PhoneFlow: XCTestCase {
         p.back()
         p.tap("assets")
         p.tap("Cover.svg")
+        p.wait(p.web.switches["Zoom image"], "Image")
         p.capture("57-image")
         p.back()
         p.tap("Outline.wav")
+        p.text("Outline.wav")
         p.capture("58-project-audio")
         p.back()
         p.tap("intro.mp4")
+        p.waitUntilLoaded()
+        let fileMenu = p.wait(p.app.navigationBars.buttons["mobile.action"], "Video loaded")
+        XCTAssertTrue(fileMenu.wait(for: \.isEnabled, toEqual: true, timeout: 18))
         p.capture("58-project-video")
         p.back()
         p.tap("안내서.pdf")
         p.wait(p.button("Next page"), "Read the three-page GitHub sample")
+        p.waitUntilLoaded()
         p.capture("58-project-guide")
         p.more()
         p.native("Reload")
         p.wait(p.button("Next page"), "Reauthorized document")
+        p.back()
+        p.back()
+        p.tap("src")
+        p.tap("stats.ts")
+        p.text("export const total")
+        p.capture("63-code")
     }
 
     @MainActor
@@ -322,6 +359,7 @@ final class PhoneFlow: XCTestCase {
         p.assets()
         p.tap("Campaign.pdf")
         p.wait(p.button("Next page"), "Open PDF")
+        p.waitUntilLoaded()
         p.capture("58-project-pdf")
         p.exact("Find")
         let search = p.wait(p.web.searchFields.firstMatch, "Find in PDF")
@@ -367,10 +405,26 @@ final class PhoneFlow: XCTestCase {
         p.close()
         p.exact("Structure")
         p.capture("73-structure")
+        let column = p.web.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH %@", "id")
+        ).firstMatch
+        p.wait(column, "ID column").tap()
+        p.capture("74-column")
         p.back()
         p.back()
         p.tap("Monthly revenue")
+        p.waitUntilLoaded()
         p.capture("75-metric")
+        let group = p.web.descendants(matching: .any).matching(
+            NSPredicate(format: "value == %@", "Total")
+        ).firstMatch
+        p.wait(group, "Group by").tap()
+        let region = p.app.descendants(matching: .any).matching(
+            NSPredicate(format: "label ==[c] %@", "region")
+        ).firstMatch
+        p.wait(region, "Group by region").tap()
+        p.wait(p.button("Seoul"), "Grouped revenue")
+        p.capture("76-grouped")
     }
 
     @MainActor
@@ -389,6 +443,7 @@ final class PhoneFlow: XCTestCase {
         p.back()
         p.tap("Campaign.pdf")
         p.wait(p.button("Next page"), "PDF in the conversation")
+        p.waitUntilLoaded()
         p.capture("59-pdf")
     }
 
@@ -403,10 +458,17 @@ final class PhoneFlow: XCTestCase {
         p.capture("45-mentions")
         input.typeText(" tomorrow.\nWe can look at the table together.\nThe first column should stay visible.")
         p.capture("48-multiline")
-        p.exact("Formatting")
+        p.toggle("Formatting", enabled: true)
         p.capture("49-formatting")
-        p.exact("Formatting")
+        p.toggle("Formatting", enabled: false)
+        p.wait(p.web.switches["Issue"], "Compose an issue").tap()
+        p.capture("50-issue-settings")
+        p.close()
         p.exact("Attach")
+        p.wait(p.app.buttons["Link a file"].firstMatch, "Link a file")
         p.capture("43-attach")
+        p.native("Link a file")
+        p.wait(p.button("README.md"), "Files in Dashboard")
+        p.capture("44-file-picker")
     }
 }
