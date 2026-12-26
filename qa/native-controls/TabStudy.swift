@@ -2,35 +2,30 @@ import UIKit
 
 /// Root tab bar study for the Work System iPhone app. Design code only.
 /// UIKit draws the bar, its Liquid Glass, the selection and every badge in every variant.
-/// Study v6 (follows v5 and the independent review t1)
-/// - v5: a tab item's own appearance restyles every badge in the bar while that tab is selected, and item badge
-///   settings lose to the bar appearance. So every variant here styles badges only through the one bar appearance.
-/// - t1 T01: the selected tab was marked only by the glass lens and a Medium title, which Bold Text and busy content
-///   erase. The filled variants give the selected tab the filled form of its symbol (house.fill and so on).
-/// - t1 T02 and T03: Home's empty badge is an 18 pt disc, as large as a count. The small variants set a 10 pt badge
-///   font on the bar appearance to see whether UIKit shrinks every badge disc, the empty one included.
-/// - t1 T04 and T05: 99+ ran under the selection lens. The busy variants compare 99+ with a 9+ cap.
-/// - t1 T06 and T10: DMs takes two speech bubbles and Data the split cylinder in the filled variants. The outline
-///   variant keeps the paper plane and the single cylinder for a same-build comparison.
-/// - t1 T09: in the filled variants Home's mark shows only while another tab is selected, because the open Home list
-///   already shows which channels are unread.
+/// Study v7 runs beside v6 and answers t1 T02 (Home's empty badge reads as a count with its number missing).
+/// - v5 badge-dot drew the dot well while Home was selected: U+25CF in label ink on a clear badge, about 7 pt, clear of
+///   the roof. It failed because a per-item appearance restyles every badge in the bar, and because item badge settings
+///   lose to a bar appearance that styles badges.
+/// - v7 styles badges on the items only. Home carries the clear dot badge, DMs and Activity carry ink count discs.
+///   dot, dot-small and dot-small-busy assign no bar appearance at all, so item title attributes set the title fonts.
+///   dot-appearance assigns a bar appearance with title fonts only and leaves its badge properties at their defaults.
+/// - v1 showed that iOS 26 draws unselected items in label ink whatever tint is set, so v7 sets no unselected tint.
+/// - Shared with v6 filled: filled symbol on the selected tab, bubbles for DMs, the split cylinder for Data, and Home's
+///   mark only while another tab is selected.
 final class TabStudy: UITabBarController {
-    /// outline              v5 labels-light rebuilt as the baseline: one outline symbol in both states, empty badge on Home.
-    /// filled               Filled symbol on the selected tab, bubbles for DMs, split cylinder for Data, default badges,
-    ///                      Home's empty badge only while another tab is selected.
-    /// filled-small         filled with a 10 pt Semibold badge font on the bar appearance.
-    /// filled-small-busy    filled-small with 99+ on DMs and Activity.
-    /// filled-small-capped  filled-small with busy counts capped at 9+.
-    static let variants: [String] = ["outline", "filled", "filled-small", "filled-small-busy", "filled-small-capped"]
+    /// dot             No bar appearance. Item title fonts. Home: small ink dot. DMs and Activity: ink discs at UIKit's font.
+    /// dot-small       dot with 10 pt Semibold numerals in the count discs.
+    /// dot-small-busy  dot-small with 24 on DMs and 99+ on Activity.
+    /// dot-appearance  dot-small, plus a bar appearance that sets only the title fonts.
+    static let variants: [String] = ["dot", "dot-small", "dot-small-busy", "dot-appearance"]
 
     private let variant: String
     private var unread: Bool
 
-    private var filled: Bool { variant != "outline" }
-    private var smallBadges: Bool { variant.hasPrefix("filled-small") }
+    private var smallCounts: Bool { variant != "dot" }
 
     init(variant: String, section: Int, unread: Bool) {
-        self.variant = Self.variants.contains(variant) ? variant : "filled-small"
+        self.variant = Self.variants.contains(variant) ? variant : "dot-small"
         self.unread = unread
         super.init(nibName: nil, bundle: nil)
         viewControllers = Destination.allCases.map { destination in
@@ -50,9 +45,11 @@ final class TabStudy: UITabBarController {
         super.viewDidLoad()
         // The product tint is monochrome in every variant.
         view.tintColor = .label
-        let appearance = barAppearance()
-        tabBar.standardAppearance = appearance
-        tabBar.scrollEdgeAppearance = appearance
+        if variant == "dot-appearance" {
+            let appearance = titleOnlyAppearance()
+            tabBar.standardAppearance = appearance
+            tabBar.scrollEdgeAppearance = appearance
+        }
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -95,28 +92,30 @@ final class TabStudy: UITabBarController {
         table.setContentOffset(CGPoint(x: 0, y: min(bottom, 480)), animated: true)
     }
 
-    /// The badge each tab item carries right now, in tab order. nil means no badge, "" means UIKit's empty badge.
+    /// The badge each tab item carries right now, in tab order. nil means no badge.
     var badgeValues: [String?] {
         (tabBar.items ?? []).map { $0.badgeValue }
     }
 
-    /// What each tab shows, in tab order: a count, "badge" for UIKit's empty badge, or nil.
+    /// What each tab shows, in tab order: a count, "dot" for Home's mark, or nil.
     var indicators: [String?] {
         Destination.allCases.map { destination -> String? in
             guard let value = badge(for: destination) else { return nil }
-            return value.text.isEmpty ? "badge" : value.text
+            return destination == .home ? "dot" : value.text
         }
     }
 
     private func item(for destination: Destination) -> UITabBarItem {
         let weight = UIImage.SymbolConfiguration(weight: .light)
-        let image = UIImage(systemName: destination.symbol(filled: false, variant: variant), withConfiguration: weight)
-        let selected = UIImage(systemName: destination.symbol(filled: filled, variant: variant), withConfiguration: weight)
+        let image = UIImage(systemName: destination.symbol(filled: false), withConfiguration: weight)
+        let selected = UIImage(systemName: destination.symbol(filled: true), withConfiguration: weight)
         // The accessible name is the title, so voice control finds the word on screen. DMs also answers to its full name.
         let item = UITabBarItem(title: destination.title, image: image, selectedImage: selected)
         if destination == .messages {
             item.accessibilityUserInputLabels = ["DMs", "Direct messages"]
         }
+        item.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: 10, weight: .regular)], for: .normal)
+        item.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: 10, weight: .medium)], for: .selected)
         style(item, for: destination)
         return item
     }
@@ -133,56 +132,51 @@ final class TabStudy: UITabBarController {
         }
     }
 
+    /// Badges are styled on each item and nowhere else.
     private func style(_ item: UITabBarItem, for destination: Destination) {
         let value = badge(for: destination)
         item.badgeValue = value?.text
         // iOS 26 may not announce badges by itself, so the spoken value is explicit.
         item.accessibilityValue = value?.spoken
-        item.badgeColor = .label
-        item.setBadgeTextAttributes([.foregroundColor: UIColor.systemBackground], for: .normal)
-        item.setBadgeTextAttributes([.foregroundColor: UIColor.systemBackground], for: .selected)
+        var attributes: [NSAttributedString.Key: Any]
+        if destination == .home {
+            item.badgeColor = .clear
+            attributes = [.foregroundColor: UIColor.label, .font: UIFont.systemFont(ofSize: 9)]
+        } else {
+            item.badgeColor = .label
+            attributes = [.foregroundColor: UIColor.systemBackground]
+            if smallCounts {
+                attributes[.font] = UIFont.systemFont(ofSize: 10, weight: .semibold)
+            }
+        }
+        item.setBadgeTextAttributes(attributes, for: .normal)
+        item.setBadgeTextAttributes(attributes, for: .selected)
     }
 
-    /// Titles 10 Regular and 10 Medium when selected, ink badges. The small variants also set a 10 pt Semibold badge font.
-    private func barAppearance() -> UITabBarAppearance {
+    /// Titles 10 Regular and 10 Medium when selected. Badge properties keep the appearance defaults.
+    private func titleOnlyAppearance() -> UITabBarAppearance {
         let appearance = UITabBarAppearance()
         appearance.configureWithDefaultBackground()
         let layouts = [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance]
         for layout in layouts {
             layout.normal.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 10, weight: .regular)]
             layout.selected.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 10, weight: .medium)]
-            for state in [layout.normal, layout.selected] {
-                state.badgeBackgroundColor = .label
-                if smallBadges {
-                    state.badgeTextAttributes = [.foregroundColor: UIColor.systemBackground, .font: UIFont.systemFont(ofSize: 10, weight: .semibold)]
-                } else {
-                    state.badgeTextAttributes = [.foregroundColor: UIColor.systemBackground]
-                }
-            }
         }
         return appearance
     }
 
-    /// Home's signal is channel unread, an empty badge. Mentions are counted once, on Activity. DMs count unread messages.
+    /// Home's signal is channel unread. Mentions are counted once, on Activity. DMs count unread messages.
     private func badge(for destination: Destination) -> (text: String, spoken: String)? {
         guard unread else { return nil }
         switch destination {
         case .home:
-            // The filled variants hide Home's mark while Home is open, because its list shows the unread channels.
-            if filled && selectedIndex == Destination.home.rawValue { return nil }
-            return ("", "Unread channels")
+            // Home's mark shows only while another tab is selected, because the open Home list shows the unread channels.
+            if selectedIndex == Destination.home.rawValue { return nil }
+            return ("\u{25CF}", "Unread channels")
         case .messages:
-            switch variant {
-            case "filled-small-busy": return ("99+", "More than 99 unread messages")
-            case "filled-small-capped": return ("9+", "More than 9 unread messages")
-            default: return ("3", "3 unread messages")
-            }
+            return variant == "dot-small-busy" ? ("24", "24 unread messages") : ("3", "3 unread messages")
         case .activity:
-            switch variant {
-            case "filled-small-busy": return ("99+", "More than 99 unread")
-            case "filled-small-capped": return ("9+", "More than 9 unread")
-            default: return ("5", "5 unread")
-            }
+            return variant == "dot-small-busy" ? ("99+", "More than 99 unread") : ("5", "5 unread")
         default:
             return nil
         }
@@ -195,19 +189,11 @@ private enum Destination: Int, CaseIterable {
     var title: String { ["Home", "DMs", "Activity", "Files", "Data"][rawValue] }
     var heading: String { ["Home", "Direct messages", "Activity", "Files", "Data"][rawValue] }
 
-    func symbol(filled: Bool, variant: String) -> String {
-        let outline = variant == "outline"
-        let base = [
-            "house",
-            outline ? "paperplane" : "bubble.left.and.bubble.right",
-            "bell",
-            "folder",
-            outline ? "cylinder" : "cylinder.split.1x2",
-        ][rawValue]
+    func symbol(filled: Bool) -> String {
+        let base = ["house", "bubble.left.and.bubble.right", "bell", "folder", "cylinder.split.1x2"][rawValue]
         return filled ? base + ".fill" : base
     }
 }
-
 /// Realistic root screen under the bar, with system navigation bar items (workspace menu, screen action, Search).
 private final class StudyList: UITableViewController {
     private struct Row {

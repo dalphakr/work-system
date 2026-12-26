@@ -21,6 +21,10 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
     private var updateStart = 0
     private var largeStart = 0
     private var extendedStart = 0
+    private var interactionStart = 0
+    private var landscapeStart = 0
+    private var interaction = ""
+    private var landscapeError = ""
     private let additive: [(Int, Bool, Bool, UIContentSizeCategory, Bool, Bool, Bool)] = [
         // Section, unread, dark, text, bold, increased contrast, scrolled content
         (4, true, true, .large, false, false, false),
@@ -66,10 +70,21 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             entries.append((name, 3, true, true))
         }
         extendedStart = entries.count
-        for name in TabStudy.variants where name != "outline" {
+        for name in TabStudy.variants {
             for sample in additive {
                 entries.append((name, sample.0, sample.1, sample.2))
             }
+        }
+        interactionStart = entries.count
+        for dark in [false, true] {
+            // Preserve the existing controller when changing the selected destination.
+            for tab in [0, 1, 3, 0] {
+                entries.append(("dot-small", tab, true, dark))
+            }
+        }
+        landscapeStart = entries.count
+        for dark in [false, true] {
+            entries.append(("dot-small", 3, true, dark))
         }
         present()
     }
@@ -80,8 +95,17 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             return
         }
         let item = entries[index]
+        interaction = ""
+        if index >= interactionStart && index < landscapeStart && (index - interactionStart) % 4 != 0, let controller {
+            interaction = "select-from-" + String(controller.selectedIndex)
+            controller.selectedIndex = item.section
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.markFrame() }
+            return
+        }
         let selected = TabStudy(variant: item.name, section: item.section, unread: item.unread)
-        if index >= extendedStart {
+        if index >= interactionStart {
+            interaction = index >= landscapeStart ? "landscape" : "selection-start"
+        } else if index >= extendedStart {
             let sample = additive[(index - extendedStart) % additive.count]
             selected.traitOverrides.preferredContentSizeCategory = sample.3
             if sample.4 { selected.traitOverrides.legibilityWeight = .bold }
@@ -95,13 +119,20 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
         window?.rootViewController = selected
         window?.makeKeyAndVisible()
         guard ProcessInfo.processInfo.arguments.contains("-CollectSamples") else { return }
-        if index >= updateStart {
+        if index >= landscapeStart {
+            window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { [weak self] error in
+                self?.landscapeError = error.localizedDescription
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) { [weak self] in self?.markFrame() }
+            return
+        }
+        if index >= updateStart && index < interactionStart {
             selected.setUnread(!item.unread)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 selected.setUnread(item.unread)
             }
         }
-        if index >= extendedStart && additive[(index - extendedStart) % additive.count].6 {
+        if index >= extendedStart && index < interactionStart && additive[(index - extendedStart) % additive.count].6 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { selected.showScrolledContent() }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in self?.markFrame() }
@@ -129,7 +160,9 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             "accessibilityStudy": index >= largeStart,
             "extended": index >= extendedStart,
             "contrast": controller.tabBar.traitCollection.accessibilityContrast == .high,
-            "scrolled": index >= extendedStart && additive[(index - extendedStart) % additive.count].6,
+            "interaction": interaction,
+            "landscapeError": landscapeError,
+            "scrolled": index >= extendedStart && index < interactionStart && additive[(index - extendedStart) % additive.count].6,
             "selectedImages": controller.tabBar.items?.map { String(describing: $0.selectedImage?.size) } ?? [],
             "items": controller.tabBar.items?.map { $0.accessibilityLabel ?? $0.title ?? "" } ?? []
         ]

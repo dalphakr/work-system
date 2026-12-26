@@ -31,10 +31,17 @@ stop_device() {
   fi
 }
 trap stop_device EXIT
-for model in iPhone-16-Pro iPhone-13-mini iPhone-16-Pro-Max;do
+for model in iPhone-16-Pro iPhone-13-mini iPhone-16-Pro-Max iPhone-SE-3rd-generation;do
   directory="$out/$model"
   mkdir -p "$directory"
-  device=$(xcrun simctl create "Controls Study" "com.apple.CoreSimulator.SimDeviceType.$model" "$runtime")
+  if ! device=$(xcrun simctl create "Controls Study" "com.apple.CoreSimulator.SimDeviceType.$model" "$runtime"); then
+    if [ "$model" = "iPhone-SE-3rd-generation" ]; then
+      echo "No compatible iPhone SE device on $runtime"
+      rmdir "$directory"
+      continue
+    fi
+    exit 1
+  fi
   xcrun simctl boot "$device"
   xcrun simctl bootstatus "$device"
   xcrun simctl install "$device" "$app"
@@ -67,27 +74,24 @@ for model in iPhone-16-Pro iPhone-13-mini iPhone-16-Pro-Max;do
 import json, pathlib, sys
 root=pathlib.Path(sys.argv[1])
 screens=[json.loads(p.read_text()) for p in sorted(root.glob("*.json"))]
-variants={'outline','filled','filled-small','filled-small-busy','filled-small-capped'}
+variants={'dot','dot-small','dot-small-busy','dot-appearance'}
 assert {s['variant'] for s in screens}==variants
-assert all(sum(s['variant']==v for s in screens)==(15 if v=='outline' else 29) for v in variants)
+assert all(sum(s['variant']==v for s in screens)==(39 if v=="dot-small" else 29) for v in variants)
 for s in screens:
     assert s['selected']==s['section'], s
     assert len(s['items'])==5, s
     assert (root/(s['id']+'.png')).is_file()
     if s['unread']:
-        mark = s['variant']=='outline' or s['section']!=0
-        if s['variant']=='filled-small-busy':
-            counts=['99+','99+']
-        elif s['variant']=='filled-small-capped':
-            counts=['9+','9+']
-        else:
-            counts=['3','5']
-        assert s['badges']==['' if mark else '<none>', *counts,'<none>','<none>'],s
-        assert s['indicators']==['badge' if mark else '<none>', *counts,'<none>','<none>'],s
+        mark = s['section']!=0
+        counts=['24','99+'] if s['variant']=='dot-small-busy' else ['3','5']
+        assert s['badges']==[chr(0x25cf) if mark else '<none>', *counts,'<none>','<none>'],s
+        assert s['indicators']==['dot' if mark else '<none>', *counts,'<none>','<none>'],s
         if mark: assert s['accessibilityValues'][0]=='Unread channels',s
     else:
         assert s['badges'].count('<none>')==5, s
         assert s['indicators'].count('<none>')==5, s
+    if s['interaction']:
+        print(s['id'],s['interaction'],s['screen'],s['landscapeError'])
     if 'nil' in s['images'] or 'nil' in s['selectedImages']:
         print('Missing symbol:',s['id'],s['images'],s['selectedImages'])
 print('Effective content size categories:',sorted({s['sizeCategory'] for s in screens}))
