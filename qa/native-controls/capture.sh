@@ -67,15 +67,19 @@ for model in iPhone-16-Pro iPhone-13-mini iPhone-16-Pro-Max;do
 import json, pathlib, sys
 root=pathlib.Path(sys.argv[1])
 screens=[json.loads(p.read_text()) for p in sorted(root.glob("*.json"))]
-assert len(screens)>=35, len(screens)
+assert len(screens)==45, len(screens)
 for s in screens:
     assert s['selected']==s['section'], s
     assert len(s['items'])==5, s
     assert (root/(s['id']+'.png')).is_file()
     if s['unread']:
-        assert s['badges'][1]=='3' and s['badges'].count('<none>')==2, s
+        custom=s['variant']!='labels-light'
+        assert s['badges'][1:]==['3','5','<none>','<none>'], s
+        assert s['badges'][0]==('<none>' if custom else ''), s
+        assert s['indicators']==[('dot' if custom else 'badge'),'3','5','<none>','<none>'], s
     else:
         assert s['badges'].count('<none>')==5, s
+        assert s['indicators'].count('<none>')==5, s
     if s['accessibilityStudy']:
         print(s['id'],s['sizeCategory'],s['bold'])
 PY

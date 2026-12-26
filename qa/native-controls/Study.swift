@@ -18,6 +18,7 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
     private var controller: TabStudy?
     private var index = 0
     private var entries = [(name: String, section: Int, unread: Bool, dark: Bool)]()
+    private var updateStart = 0
     private var largeStart = 0
     private let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
@@ -32,14 +33,17 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             entries.append((name, 3, true, true))
             entries.append((name, 0, false, true))
         }
+        updateStart = entries.count
         for name in TabStudy.variants {
             entries.append((name, 3, true, false))
             entries.append((name, 0, true, true))
             entries.append((name, 1, true, true))
             entries.append((name, 2, true, true))
+            entries.append((name, 0, false, false))
+            entries.append((name, 3, false, true))
         }
         largeStart = entries.count
-        for name in ["labels", "labels-light", "icons"] where TabStudy.variants.contains(name) {
+        for name in TabStudy.variants {
             entries.append((name, 0, true, false))
             entries.append((name, 3, true, true))
         }
@@ -62,8 +66,8 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
         window?.rootViewController = selected
         window?.makeKeyAndVisible()
         guard ProcessInfo.processInfo.arguments.contains("-CollectSamples") else { return }
-        if index >= 35 {
-            selected.setUnread(false)
+        if index >= updateStart {
+            selected.setUnread(!item.unread)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 selected.setUnread(item.unread)
             }
@@ -85,6 +89,8 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             "scale": screen?.scale ?? 0,
             "selected": controller.selectedIndex,
             "badges": badgeValues,
+            "indicators": controller.indicators.map { $0 ?? "<none>" },
+            "images": controller.tabBar.items?.map { String(describing: $0.image?.size) } ?? [],
             "accessibilityValues": controller.tabBar.items?.map { $0.accessibilityValue ?? "" } ?? [],
             "sizeCategory": controller.tabBar.traitCollection.preferredContentSizeCategory.rawValue,
             "bold": controller.tabBar.traitCollection.legibilityWeight == .bold,
