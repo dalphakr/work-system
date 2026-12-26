@@ -24,7 +24,7 @@ import {
   pullActivities,
   repositoryGrants,
 } from "@work-system/db/schema/projects";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { execute, makeRegistry } from "../src/commands.ts";
 import { principal } from "../src/modules/account/auth.ts";
 import { QueryRuntime } from "../src/modules/structured-data/query.ts";
@@ -219,24 +219,61 @@ test("DB-05 Issue and PR directory rows agree with the current reader and lifecy
     changedFiles: 1,
     reviewRequired: false,
   });
-  // The client may have loaded the issue before this pull was linked.
-  // Validate the current state before any GitHub operation.
+  // A pull changes between opening the form and acquiring the issue lock.
+  // Wait for the actual blocked query, not a delay before starting the edit.
+  async function concurrentTransition(table, id, state) {
+    let pending;
+    await db.transaction(async (tx) => {
+      await tx
+        .select({ id: projectIssues.threadId })
+        .from(projectIssues)
+        .where(eq(projectIssues.threadId, issueId))
+        .for("update");
+      await tx.update(table).set({ state }).where(eq(table.threadId, id));
+      const [{ pid }] = await tx.execute(sql`select pg_backend_pid() as pid`);
+      pending = editOnly({
+        status: "need_review",
+        title: "Waiting for review",
+      }).then(
+        (value) => ({ value }),
+        (error) => ({ error }),
+      );
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        const [{ waiting }] = await db.execute(sql`
+          select exists(select from pg_stat_activity
+             where ${pid}::integer = any(pg_blocking_pids(pid))
+             and query like '%project_issues%') as waiting
+        `);
+        if (waiting) break;
+        assert.ok(
+          Date.now() < deadline,
+          "Edit did not wait for the issue lock",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    });
+    return pending;
+  }
   async function checkPullImpact(table, id) {
     const setState = (state) =>
       db.update(table).set({ state }).where(eq(table.threadId, id));
-    await setState("draft");
     const refused = { code: "linked_pull_change", status: 409 };
+    const blocked = await concurrentTransition(table, id, "draft");
+    assert.equal(blocked.error?.code, refused.code);
+    assert.equal(blocked.error.status, refused.status);
+    assert.equal((await getIssue(b)).title, "Ship");
     for (const status of ["closed", "need_review", "completed"]) {
       await assert.rejects(editOnly({ status }), refused);
     }
     assert.equal((await getIssue(b)).status, "todo");
     assert.equal((await editOnly({ priority: "low" })).priority, "low");
     await editOnly({ priority: "high" });
-    await setState("open");
-    assert.equal(
-      (await editOnly({ status: "need_review" })).status,
-      "need_review",
-    );
+    const allowed = await concurrentTransition(table, id, "open");
+    assert.ifError(allowed.error);
+    assert.equal(allowed.value.status, "need_review");
+    assert.equal((await getIssue(b)).title, "Waiting for review");
+    await editOnly({ title: "Ship" });
     await assert.rejects(
       editOnly({ status: "completed", title: "Never applied" }),
       refused,
