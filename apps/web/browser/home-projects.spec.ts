@@ -20,6 +20,7 @@ test("Home aligns project groups and opens project dialogs without changing the 
   workspaceURL,
   project,
 }, info) => {
+  await page.setViewportSize({ width: 1424, height: 900 });
   await page.goto(workspaceURL);
   const home = page.getByRole("navigation", { name: "Home", exact: true });
   const heading = home.getByText("Project flow", { exact: true });
@@ -34,26 +35,28 @@ test("Home aligns project groups and opens project dialogs without changing the 
   expect(
     await home.getByText("Projects", { exact: true }).evaluate(metrics),
   ).toEqual(section);
-  expect(await heading.evaluate(metrics)).toEqual({
-    x: section.x,
-    font: "14px",
+  expect(await heading.evaluate(metrics)).toEqual(section);
+  await expect(heading).toHaveCSS("font-weight", "500");
+  await expect(heading).toHaveCSS("line-height", "16px");
+  const row = home.locator('[data-slot="sidebar-group-label"]').filter({
+    has: page.getByText("Project flow", { exact: true }),
   });
-  const center = (el: Element) => {
-    const { x, width } = el.getBoundingClientRect();
-    return x + width / 2;
-  };
-  const search = await page
-    .locator(".ws-side")
-    .getByRole("button", { name: "Search", exact: true })
-    .evaluate(center);
-  for (const name of [
-    "Add channel",
-    "Add project",
-    "Project settings for Project flow",
-  ]) {
+  expect(await row.boundingBox()).toMatchObject({
+    x: 60,
+    width: 236,
+    height: 32,
+  });
+  expect(section.x).toBe(68);
+  const more = row.getByRole("button", {
+    name: "More actions for Project flow",
+  });
+  await expect(row.getByRole("button")).toHaveCount(1);
+  await expect(more).toHaveCSS("width", "0px");
+  await expect(more).toHaveCSS("opacity", "0");
+  for (const name of ["Add channel", "Add project"]) {
     expect(
-      await home.getByRole("button", { name, exact: true }).evaluate(center),
-    ).toBe(search);
+      await home.getByRole("button", { name, exact: true }).boundingBox(),
+    ).toMatchObject({ x: 272, width: 20, height: 20 });
   }
   const group = home
     .locator('[data-slot="sidebar-items"]')
@@ -61,13 +64,59 @@ test("Home aligns project groups and opens project dialogs without changing the 
   await expect(
     group.getByRole("button", { name: "Issues", exact: true }),
   ).toBeVisible();
-  await expect(group.getByRole("button", { name: /general/i })).toBeVisible();
+  const general = group.getByRole("button", { name: "general", exact: true });
+  await expect(general).toHaveAccessibleDescription("Main channel");
+  await expect(general).toHaveText("general");
   await page.screenshot({
     path: info.outputPath("02-Home-project-groups.png"),
     animations: "disabled",
   });
   const tabs = page.locator(".ws-top [data-slot=tab]");
   const addProject = home.getByRole("button", { name: "Add project" });
+  await heading.hover();
+  await expect(more).toBeVisible();
+  expect(await more.boundingBox()).toMatchObject({
+    x: 272,
+    width: 20,
+    height: 20,
+  });
+  await general.hover();
+  await expect(more).toBeHidden();
+  await addProject.press("Tab");
+  await expect(more).toBeFocused();
+  await expect(more).toBeVisible();
+  await more.press("Enter");
+  const settingsCommand = page.getByRole("menuitem", {
+    name: "Project settings",
+    exact: true,
+  });
+  await expect(settingsCommand).toBeVisible();
+  const menuItems = () =>
+    page.getByRole("menuitem").evaluateAll((items) =>
+      items.map((item) => ({
+        label: item.textContent?.trim(),
+        disabled:
+          item.getAttribute("aria-disabled") === "true" ||
+          item.hasAttribute("data-disabled"),
+      })),
+    );
+  const actions = await menuItems();
+  expect(actions.map(({ label }) => label)).toEqual([
+    "Create channel",
+    "Browse channels",
+    "Open issues",
+    "Link local folder",
+    "Project settings",
+    "Copy link",
+  ]);
+  await expect(
+    page.getByRole("menuitem", { name: "Link local folder" }),
+  ).toBeDisabled();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect(more).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(settingsCommand).toBeHidden();
+  await expect(more).toBeFocused();
   const originalUrl = page.url();
   const tabCount = await tabs.count();
   expect(tabCount).toBeGreaterThan(0);
@@ -80,6 +129,23 @@ test("Home aligns project groups and opens project dialogs without changing the 
   const name = form.getByLabel("Project name", { exact: true });
   const repository = form.getByLabel("Repository name", { exact: true });
   const identifier = form.getByLabel("Identifier", { exact: true });
+  const existing = form.getByRole("tab", { name: "Existing repository" });
+  const createNew = form.getByRole("tab", { name: "New repository" });
+  await expect(form.getByRole("tab")).toHaveText([
+    "Existing repository",
+    "New repository",
+  ]);
+  await expect(existing).toHaveAttribute("aria-selected", "true");
+  await expect(form.getByRole("radio", { name: /Private/ })).toBeChecked();
+  await expect(form.getByPlaceholder("Search repositories")).toBeVisible();
+  await expect(repository).toHaveCount(0);
+  await page.screenshot({
+    path: info.outputPath("01-New-project-existing-repository-default.png"),
+    animations: "disabled",
+  });
+  await createNew.click();
+  await expect(createNew).toHaveAttribute("aria-selected", "true");
+  await createNew.press("Tab");
   await expect(name).toBeFocused();
   await name.fill("Demo");
   await expect(repository).toHaveValue("Demo");
@@ -88,7 +154,7 @@ test("Home aligns project groups and opens project dialogs without changing the 
   await expect(tabs).toHaveCount(tabCount);
   await expect(page).toHaveURL(originalUrl);
   await page.screenshot({
-    path: info.outputPath("01-New-project-new-repository-default.png"),
+    path: info.outputPath("01-New-project-new-repository.png"),
     animations: "disabled",
   });
   await repository.fill("demo-web");
@@ -96,11 +162,11 @@ test("Home aligns project groups and opens project dialogs without changing the 
   await expect(repository).toHaveValue("demo-web");
   await expect(identifier).toHaveValue("PRA");
   await identifier.fill("app");
-  await form.getByRole("tab", { name: "Existing repository" }).click();
+  await existing.click();
   await expect(form.getByRole("radio", { name: /Private/ })).toBeChecked();
   await expect(name).toHaveValue("Project A");
   await name.fill("Project B");
-  await form.getByRole("tab", { name: "New repository" }).click();
+  await createNew.click();
   await expect(name).toHaveValue("Project B");
   await expect(repository).toHaveValue("demo-web");
   await expect(identifier).toHaveValue("APP");
@@ -121,9 +187,9 @@ test("Home aligns project groups and opens project dialogs without changing the 
   await expect(tabs).toHaveCount(tabCount);
   await expect(page).toHaveURL(originalUrl);
   await heading.click({ button: "right" });
-  await page
-    .getByRole("menuitem", { name: "Project settings", exact: true })
-    .click();
+  await expect(settingsCommand).toBeVisible();
+  expect(await menuItems()).toEqual(actions);
+  await settingsCommand.click();
   const settings = page.locator('[data-slot="project-settings-screen"]');
   await expect(
     settings.getByRole("button", { name: "Add members" }),

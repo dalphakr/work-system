@@ -5,8 +5,6 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { settingsCommands as settings } from "@work-system/protocol/account-settings";
-import { conversationCommands } from "@work-system/protocol/conversations";
-import { Button } from "@work-system/ui/components/ui/button";
 import { Dialog } from "@work-system/ui/components/ui/dialog";
 import { Skeleton } from "@work-system/ui/components/ui/skeleton";
 import {
@@ -14,11 +12,6 @@ import {
   Toaster,
   useToastManager,
 } from "@work-system/ui/components/ui/toast";
-import {
-  type BannerPermission,
-  type BannerSetting,
-  NotificationSettings,
-} from "@work-system/ui/screens/notifications/notification-settings";
 import {
   ChangeEmailDialogContent,
   type ChangeEmailValues,
@@ -30,7 +23,7 @@ import {
 } from "@work-system/ui/screens/settings/account-settings";
 import type { SettingsSection } from "@work-system/ui/screens/settings/settings-dialog";
 import { WorkspaceGeneralSettings } from "@work-system/ui/screens/settings/workspace-settings";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { notifyFailure } from "../../action-failure";
 import type { ScreenProps } from "../../feature";
 import { canManageIntegratedServer } from "../../registered-workspaces";
@@ -51,6 +44,7 @@ import {
 import { ReadFailure, retryingRead } from "./fields";
 import { GitHubAccount } from "./github";
 import { useAccountEvents } from "./live";
+import { Notifications } from "./notifications";
 import { ServerSettings } from "./server-settings";
 
 type Peer = Pick<ScreenProps, "session" | "command" | "navigate">;
@@ -342,178 +336,6 @@ function Devices({ session, command }: Peer) {
     />
   );
 }
-function Notifications({ session, command }: Peer) {
-  const feedback = useSaveFeedback();
-  const client = useQueryClient(),
-    key = [...accountKey(session), "conversation-prefs"];
-  const query = useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) =>
-      command(conversationCommands.preferences, {}, signal),
-  });
-  const [permission, setPermission] = useState<BannerPermission>();
-  const [permissionError, setPermissionError] = useState("");
-  const [undecided, setUndecided] = useState(false);
-  const native = window.workSystemNotifications;
-  useEffect(() => {
-    let disposed = false,
-      revision = 0;
-    async function read() {
-      const current = ++revision;
-      try {
-        let next: BannerPermission | undefined;
-        let nativeUndecided = false;
-        if (
-          !native ||
-          !("permissionStatus" in native) ||
-          typeof native.permissionStatus !== "function"
-        )
-          throw new Error(
-            "Check notification permission in System Settings › Notifications.",
-          );
-        const result: unknown = await native.permissionStatus();
-        if (result === "not-determined") {
-          nativeUndecided = true;
-        } else if (result === "granted" || result === "denied")
-          next = result === "granted" ? "granted" : "desktop-denied";
-        else throw new Error("Could not read device permission.");
-        if (!disposed && current === revision) {
-          setPermission(next);
-          setUndecided(nativeUndecided);
-          setPermissionError("");
-        }
-      } catch (error) {
-        if (!disposed && current === revision) {
-          setPermission(undefined);
-          setPermissionError(
-            error instanceof Error
-              ? error.message
-              : "Could not read device permission.",
-          );
-        }
-      }
-    }
-    void read();
-    window.addEventListener("focus", read);
-    return () => {
-      disposed = true;
-      window.removeEventListener("focus", read);
-    };
-  }, [native]);
-  const bannerMutationKey = [...key, "set-banner"];
-  const change = useMutation({
-    mutationKey: bannerMutationKey,
-    mutationFn: (banner: BannerSetting) =>
-      command(conversationCommands.setBanner, { banner }),
-    onMutate: async (banner) => {
-      await client.cancelQueries({ queryKey: key });
-      const previous = client.getQueryData<NonNullable<typeof query.data>>(key);
-      if (previous) client.setQueryData(key, { ...previous, banner });
-      return previous?.banner;
-    },
-    onError: (error, attempted, previous) => {
-      if (previous !== undefined)
-        client.setQueryData<NonNullable<typeof query.data>>(key, (current) =>
-          current?.banner === attempted
-            ? { ...current, banner: previous }
-            : current,
-        );
-      feedback.failed(error, () => {
-        change.mutate(attempted);
-      });
-    },
-    onSettled: () => client.invalidateQueries({ queryKey: key }),
-  });
-  async function openSystemSettings() {
-    try {
-      if (
-        !native ||
-        !("openSettings" in native) ||
-        typeof native.openSettings !== "function"
-      )
-        throw new Error("Open Work System in macOS Notification settings.");
-      await native.openSettings();
-    } catch (error) {
-      setPermissionError(
-        error instanceof Error
-          ? error.message
-          : "Could not open System Settings.",
-      );
-    }
-  }
-  return (
-    <>
-      {query.error || retryingRead(query) ? (
-        <ReadFailure query={query} />
-      ) : (
-        query.isPending && <p role="status">Loading notifications…</p>
-      )}
-      {query.data && (
-        <NotificationSettings
-          value={query.data.banner}
-          saveState={
-            change.isPending
-              ? { state: "saving" }
-              : change.isError
-                ? { state: "error", attemptedValue: change.variables }
-                : undefined
-          }
-          permission={permission}
-          onValueChange={(next) => {
-            if (
-              client.isMutating({ mutationKey: bannerMutationKey, exact: true })
-            )
-              return;
-            if (
-              next !== query.data.banner ||
-              (change.isError && next === change.variables)
-            )
-              change.mutate(next);
-          }}
-          onOpenSystemSettings={() => void openSystemSettings()}
-        />
-      )}
-      {undecided &&
-        native &&
-        "requestPermission" in native &&
-        typeof native.requestPermission === "function" && (
-          <Button
-            className="justify-self-start"
-            variant="outline"
-            onClick={async () => {
-              try {
-                if (
-                  !("requestPermission" in native) ||
-                  typeof native.requestPermission !== "function"
-                )
-                  return;
-                const result = await native.requestPermission();
-                if (result === "granted" || result === "denied") {
-                  setUndecided(false);
-                  setPermission(
-                    result === "granted" ? "granted" : "desktop-denied",
-                  );
-                }
-              } catch (error) {
-                setPermissionError(
-                  error instanceof Error
-                    ? error.message
-                    : "Could not request device permission.",
-                );
-              }
-            }}
-          >
-            Allow notifications
-          </Button>
-        )}
-      {permissionError && (
-        <p role="status" className="mt-2 text-sm text-muted-foreground">
-          {permissionError}
-        </p>
-      )}
-    </>
-  );
-}
 export function AccountSettingsSection(
   props: Peer & { section: AccountSection },
 ) {
@@ -596,7 +418,13 @@ function MemberSettingsSection({
       body = <Devices {...props} />;
       break;
     case "notifications":
-      body = <Notifications {...props} />;
+      body = (
+        <Notifications
+          key={JSON.stringify(key)}
+          command={command}
+          session={identity}
+        />
+      );
       break;
     case "workspace-server":
       body = canManageIntegratedServer(identity) ? (

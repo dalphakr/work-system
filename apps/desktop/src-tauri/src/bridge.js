@@ -133,21 +133,32 @@ if (window.top === window && !window.workSystemNotifications) {
         )
           return;
         if (note.muted && !["agent_run", "mention"].includes(note.kind)) return;
-        const title = note.direct
-          ? note.actorName
-          : `${note.actorName} in ${note.location}`;
+        const title =
+          note.previews === false
+            ? "Work System"
+            : note.direct
+              ? note.actorName
+              : `${note.actorName} in ${note.location}`;
         const body =
-          note.plainText == null
-            ? note.sentence
-            : Array.from(
-                new Intl.Segmenter(undefined, {
-                  granularity: "grapheme",
-                }).segment(note.plainText),
-                (item) => item.segment,
-              )
-                .slice(0, 140)
-                .join("");
-        return call({ type: "deliver", id: note.id, title, body });
+          note.previews === false
+            ? "You have a new notification."
+            : note.plainText == null
+              ? note.sentence
+              : Array.from(
+                  new Intl.Segmenter(undefined, {
+                    granularity: "grapheme",
+                  }).segment(note.plainText),
+                  (item) => item.segment,
+                )
+                  .slice(0, 140)
+                  .join("");
+        return call({
+          type: "deliver",
+          id: note.id,
+          title,
+          body,
+          ...(note.sound === true && { sound: true }),
+        });
       },
       remove(ids) {
         return call({ type: "remove", ids });
@@ -459,10 +470,26 @@ if (window.top === window && typeof document !== "undefined") {
   });
   function readShells() {
     const shells = {};
+    const prefix = "work-system:shell:v1:";
+    const origin = window.workSystemWorkspaces.origin;
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith("work-system:shell:v1:"))
-        shells[key] = localStorage.getItem(key);
+      if (!key?.startsWith(prefix)) continue;
+      const layout = localStorage.getItem(key);
+      shells[key] = layout;
+      // A new gateway port has a new storage area. Carry only this account's
+      // preferences in its outgoing snapshot, without rewriting its live tabs.
+      const value = localStorage.getItem(
+        `work-system:notifications:v1:${origin}:${key.slice(prefix.length)}`,
+      );
+      if (value == null) continue;
+      try {
+        const state = JSON.parse(layout);
+        state.deviceNotifications = { origin, value };
+        shells[key] = JSON.stringify(state);
+      } catch {
+        // Leave an unrecognized shell in its original form.
+      }
     }
     return shells;
   }

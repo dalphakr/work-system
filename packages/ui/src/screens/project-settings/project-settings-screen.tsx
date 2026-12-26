@@ -601,38 +601,26 @@ function MembersSection({
     >
       <div
         data-slot="project-members"
-        className="flex flex-col divide-y divide-border"
+        className="flex flex-col *:not-first:rounded-t-none *:not-first:border-t-border"
       >
         {members.map((member) => (
-          <Item key={member.id} size="sm" className="px-0">
-            <ItemMedia>
+          <Item
+            key={member.id}
+            size="sm"
+            className="grid grid-cols-list-item gap-x-1 gap-y-1.5 px-0"
+          >
+            <ItemMedia className="mr-1.5">
               <PersonAvatar person={member.person} />
             </ItemMedia>
-            <ItemContent className="min-w-0 basis-56">
+            <ItemContent className="mr-2">
               <ItemTitle className="block w-full truncate">
                 {member.person.name}
               </ItemTitle>
               <ItemDescription className="truncate">
                 {member.githubLogin ?? "GitHub not connected"}
               </ItemDescription>
-              <AccessState
-                access={member.access}
-                isViewer={member.isViewer === true}
-                canRetry={
-                  project.repositoryAccessible === true &&
-                  (canEdit || member.isViewer === true)
-                }
-                retrying={member.retryingAccess}
-                error={member.accessError}
-                onRetry={() => onRetryAccess?.(member.id)}
-                onAccept={
-                  project.repositoryAccessible === true
-                    ? onAcceptInvitation
-                    : undefined
-                }
-              />
             </ItemContent>
-            <ItemActions className="ml-auto">
+            <ItemActions className="w-26">
               {canChangeRole(member) ? (
                 <Select
                   value={member.role}
@@ -642,7 +630,12 @@ function MembersSection({
                     }
                   }}
                 >
-                  <SelectTrigger size="sm" variant="ghost" aria-label="Role">
+                  <SelectTrigger
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Role"
+                    className="w-full"
+                  >
                     <SelectValue>{ROLE_LABELS[member.role]}</SelectValue>
                   </SelectTrigger>
                   <SelectContent align="end">
@@ -653,35 +646,46 @@ function MembersSection({
                   </SelectContent>
                 </Select>
               ) : (
-                <span className="px-2 text-sm text-muted-foreground">
+                <span className="border-l border-transparent pl-2.5 text-sm/7 text-muted-foreground">
                   {ROLE_LABELS[member.role]}
                 </span>
               )}
-              {canRemove(member) && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="More"
-                      />
-                    }
-                  >
-                    <EllipsisVerticalIcon />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-auto">
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onClick={() => onRemoveMember?.(member.id)}
-                    >
-                      <UserMinusIcon aria-hidden />
-                      Remove from project
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
             </ItemActions>
+            {canEdit && (
+              <ItemActions className="col-start-4 row-start-1 size-7">
+                {canRemove(member) && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="More"
+                        />
+                      }
+                    >
+                      <EllipsisVerticalIcon />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-auto">
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={() => onRemoveMember?.(member.id)}
+                      >
+                        <UserMinusIcon aria-hidden />
+                        Remove from project
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </ItemActions>
+            )}
+            <AccessState
+              member={member}
+              canEdit={canEdit}
+              repositoryAccessible={project.repositoryAccessible === true}
+              onRetry={onRetryAccess}
+              onAccept={onAcceptInvitation}
+            />
           </Item>
         ))}
       </div>
@@ -712,7 +716,7 @@ function RemainingAccessList({ people }: { people: ProjectRemainingAccess[] }) {
       </h3>
       <div
         data-slot="remaining-access"
-        className="flex flex-col divide-y divide-border"
+        className="flex flex-col *:not-first:rounded-t-none *:not-first:border-t-border"
       >
         {people.map((entry) => (
           <Item key={entry.id} size="sm" className="flex-nowrap px-0">
@@ -737,47 +741,56 @@ function RemainingAccessList({ people }: { people: ProjectRemainingAccess[] }) {
 }
 
 function AccessState({
-  access,
-  isViewer,
-  canRetry,
-  retrying,
-  error,
+  member,
+  canEdit,
+  repositoryAccessible,
   onRetry,
   onAccept,
 }: {
-  access: RepositoryAccess;
-  isViewer: boolean;
-  canRetry: boolean;
-  retrying?: boolean;
-  error?: string;
-  onRetry: () => void;
+  member: ProjectSettingsMember;
+  canEdit: boolean;
+  repositoryAccessible: boolean;
+  onRetry?: (memberId: string) => void;
   onAccept?: () => void;
 }) {
-  if (access === "granted" && !retrying) {
-    return null;
-  }
+  const { access, isViewer, retryingAccess: retrying, accessError } = member;
+  if (access === "granted" && !retrying) return null;
+  const invitationPending = access === "pending" && !retrying;
+  const canRetry = repositoryAccessible && (canEdit || isViewer);
   return (
-    <div className="flex flex-wrap items-center gap-2 pt-1">
-      <Badge variant="amber">Waiting for repository access</Badge>
-      {access === "pending" && isViewer && !retrying && onAccept && (
-        <Button variant="ghost" size="xs" onClick={onAccept}>
-          Accept invitation on GitHub
-          <ExternalLinkIcon />
-        </Button>
+    <div
+      className={cn(
+        "col-start-2 row-start-2 flex min-w-0 flex-col gap-1",
+        canEdit ? "col-end-5" : "col-end-4",
       )}
-      {(access === "failed" || retrying) && (
-        <>
-          {!retrying && (
-            <Badge variant="destructive">
-              Couldn't grant repository access
-            </Badge>
-          )}
-          {canRetry && (
-            <RetryButton size="xs" pending={retrying} onClick={onRetry} />
-          )}
-        </>
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        {access === "failed" && !retrying ? (
+          <Badge variant="destructive">Couldn't grant repository access</Badge>
+        ) : (
+          <Badge variant="amber">
+            {invitationPending
+              ? "GitHub invitation pending"
+              : "Waiting for repository access"}
+          </Badge>
+        )}
+        {invitationPending && isViewer && repositoryAccessible && onAccept && (
+          <Button variant="ghost" size="xs" onClick={onAccept}>
+            Accept invitation on GitHub
+            <ExternalLinkIcon data-icon="inline-end" />
+          </Button>
+        )}
+        {(access === "failed" || retrying) && canRetry && (
+          <RetryButton
+            size="xs"
+            pending={retrying}
+            onClick={() => onRetry?.(member.id)}
+          />
+        )}
+      </div>
+      {accessError && !retrying && (
+        <FieldError className="wrap-anywhere">{accessError}</FieldError>
       )}
-      {error && !retrying && <FieldError>{error}</FieldError>}
     </div>
   );
 }

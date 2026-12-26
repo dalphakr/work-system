@@ -9,6 +9,7 @@ import { listen } from "../../local/src/http";
 import { Runtime } from "../../local/src/runtime";
 import { crmTree, mergedCrm, restoreReviewedCrm } from "./crm-install-source";
 import { test } from "./home-project-fixture";
+import { mockPluginDirectory } from "./plugin-install";
 
 function crmRow(page: Page) {
   return page
@@ -20,7 +21,7 @@ async function openCatalog(page: Page, url: string) {
   await page.goto(url);
   await page.getByRole("button", { name: "Custom Apps", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Add plugin", exact: true }),
+    page.getByRole("button", { name: "Add to Apps", exact: true }),
   ).toBeVisible();
 }
 
@@ -137,13 +138,20 @@ test("the reviewed CRM is unloaded from Dev, installed on the workspace server a
     expect((await unloaded).ok()).toBe(true);
     await expect(crmRow(page)).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Add plugin", exact: true }).click();
+    await mockPluginDirectory(page);
+    await page
+      .getByRole("button", { name: "Add to Apps", exact: true })
+      .click();
+    await page
+      .getByRole("menuitem", { name: "Add plugin…", exact: true })
+      .click();
     const source = page.getByRole("dialog", {
       name: "Add plugin",
       exact: true,
     });
     await source.getByRole("tab", { name: "Project folder" }).click();
-    await source.getByLabel("Project", { exact: true }).click();
+    const projectTrigger = source.getByLabel("Project", { exact: true });
+    await projectTrigger.click();
     await page
       .getByRole("option", { name: "Project flow", exact: true })
       .click();
@@ -151,6 +159,15 @@ test("the reviewed CRM is unloaded from Dev, installed on the workspace server a
     await page
       .getByRole("option", { name: "plugins/crm", exact: true })
       .click();
+    await source.getByRole("tab", { name: "Browse plugins" }).click();
+    await expect(source.getByText("No plugins available")).toBeVisible();
+    await source.getByRole("tab", { name: "Project folder" }).click();
+    await expect(
+      projectTrigger.locator('[data-slot="select-value"]'),
+    ).toHaveText("Project flow");
+    await expect(source.getByLabel("Folder", { exact: true })).toHaveValue(
+      "plugins/crm",
+    );
     const inspection = page.waitForResponse((r) =>
       r.url().endsWith("/plugin.inspect"),
     );

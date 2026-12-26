@@ -1,16 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { githubCommands as c } from "@work-system/protocol/projects";
 import { AccountGitHubSettings } from "@work-system/ui/patterns/github/account-github-settings";
+import { GitHubAppAddresses } from "@work-system/ui/patterns/github/github-app-addresses";
 import {
   type GitHubAppAccountType,
   type GitHubSetupStep,
   WorkspaceGitHubSettings,
 } from "@work-system/ui/patterns/github/workspace-github-settings";
-import { PublicAddressGuide } from "@work-system/ui/screens/settings/public-address-guide";
 import { useState } from "react";
 import { CommandError } from "../../api";
 import type { ScreenProps } from "../../feature";
-import { CopyAddress } from "../account/copy-address";
+import { useAddressCopy } from "../account/copy-address";
 import {
   openServerSettings,
   usePublicAddressViewer,
@@ -57,6 +57,7 @@ export function GitHubSettings(p: ScreenProps) {
     addresses && !addresses.callback.url && !addresses.webhook.url,
   );
   const addressViewer = usePublicAddressViewer(p, noPublicAddress);
+  const copy = useAddressCopy();
   const retry = () => void status.refetch();
   async function setup(next: GitHubSetupStep) {
     setStep(next);
@@ -122,44 +123,13 @@ export function GitHubSettings(p: ScreenProps) {
           }
           appAddresses={
             addresses && (
-              <section
-                aria-label="GitHub App addresses"
-                className="grid gap-3 text-sm text-muted-foreground"
-              >
-                {!noPublicAddress ? (
-                  <>
-                    <p>Update these URLs in your GitHub App settings.</p>
-                    {(
-                      [
-                        ["Callback URL", addresses.callback],
-                        ["Webhook URL", addresses.webhook],
-                      ] as const
-                    ).map(([label, item]) => (
-                      <div key={label} className="grid gap-1">
-                        {item.url && (
-                          <CopyAddress label={label} address={item.url} />
-                        )}
-                        <p>
-                          {label}:{" "}
-                          {item.url
-                            ? item.verified
-                              ? "Verified"
-                              : "Waiting for verification"
-                            : "Unavailable"}
-                        </p>
-                      </div>
-                    ))}
-                  </>
-                ) : (
-                  <div className="grid gap-1">
-                    <p>Your GitHub App URLs need a public HTTPS address.</p>
-                    <PublicAddressGuide
-                      viewer={addressViewer}
-                      onSetPublicAddress={openServerSettings}
-                    />
-                  </div>
-                )}
-              </section>
+              <GitHubAppAddresses
+                appCreated={!!management?.app}
+                {...addresses}
+                {...copy}
+                viewer={addressViewer}
+                onSetPublicAddress={openServerSettings}
+              />
             )
           }
           waitingFor={popup.waiting ? step : undefined}

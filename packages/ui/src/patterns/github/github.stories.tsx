@@ -7,8 +7,10 @@ import {
 } from "./account-github-settings";
 import { ConnectGitHubDialog } from "./connect-github-dialog";
 import {
+  AppAddressesExample,
   GitHubSettingsDialog,
   jinsuGitHub,
+  longWorkspaceAddress,
   memberConnections,
   organizationInstallation,
   personalInstallation,
@@ -57,6 +59,7 @@ const installed: WorkspaceGitHubSettingsContent = {
 /** Workspace settings › GitHub with the account type and Organization name wired to state. */
 function Workspace({
   canManage = true,
+  content = installed,
   initialAccountType = "personal",
   initialOrganization = "",
   ...props
@@ -72,7 +75,17 @@ function Workspace({
       canManageWorkspace={canManage}
     >
       <WorkspaceGitHubSettings
-        content={installed}
+        content={content}
+        appAddresses={
+          canManage &&
+          content.state === "ready" && (
+            <AppAddressesExample
+              appCreated={!!content.app}
+              verified={content.delivery === "webhooks"}
+              origin={content.webhookUrl === null ? null : undefined}
+            />
+          )
+        }
         webhookControls={<WebhookExample verified />}
         canManage={canManage}
         accountType={accountType}
@@ -97,6 +110,10 @@ export const WorkspaceSetUpNarrow: Story = {
 
 /** No App: only the first step is active. */
 export const WorkspaceNoApp: Story = {
+  render: () => <Workspace content={{ ...noApp, webhookUrl: null }} />,
+};
+
+export const WorkspaceSetupUrls: Story = {
   render: () => <Workspace content={noApp} />,
 };
 
@@ -144,6 +161,16 @@ export const WorkspaceCreateAppFailed: Story = {
 /** The App exists and waits to be installed. */
 export const WorkspaceAppCreated: Story = {
   render: () => <Workspace content={appCreated} />,
+};
+
+export const WorkspaceLongUrls: Story = {
+  render: () => (
+    <Workspace
+      content={{ ...installed, delivery: "polling" }}
+      appAddresses={<AppAddressesExample origin={longWorkspaceAddress} />}
+      webhookControls={<WebhookExample />}
+    />
+  ),
 };
 
 export const WorkspaceInstalling: Story = {
@@ -214,7 +241,7 @@ export const WorkspaceAwaitingDelivery: Story = {
     ).toBeEnabled();
     await expect(
       delivery.getByRole("button", { name: /Disable webhook/ }),
-    ).toHaveAttribute("data-variant", "destructive");
+    ).toHaveAttribute("data-variant", "ghost-destructive");
     await expect(
       delivery.getByRole("button", { name: "Replace secret" }),
     ).toBeEnabled();
@@ -225,6 +252,7 @@ export const WorkspaceSigningSecret: Story = {
   render: () => (
     <Workspace
       content={{ ...awaitingDelivery, webhookSecretConfigured: false }}
+      appAddresses={null}
       webhookControls={<WebhookExample showAddress secretConfigured={false} />}
     />
   ),

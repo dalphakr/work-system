@@ -37,8 +37,7 @@ export function NewProject(p: ScreenProps) {
     members = useData(p, accountCommands.listMembers, {});
   // The legacy owner field can name an installation this member cannot use.
   const owners = who.isError ? [] : (who.data?.owners ?? []);
-  const source =
-    edits.source ?? (who.isSuccess && !owners.length ? "existing" : "new");
+  const source = edits.source ?? "existing";
   const owner =
     edits.owner === undefined
       ? (owners[0]?.login ?? null)

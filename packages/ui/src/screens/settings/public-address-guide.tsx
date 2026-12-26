@@ -32,8 +32,10 @@ function StandalonePlace() {
 export function PublicAddressGuide({
   viewer,
   onSetPublicAddress,
+  buttonSize = "xs",
 }: {
   viewer: PublicAddressViewer;
+  buttonSize?: "xs" | "sm";
   /** Opens `Settings › Server` (02 A-60). Needed for `this-device`. */
   onSetPublicAddress?: () => void;
 }) {
@@ -41,7 +43,7 @@ export function PublicAddressGuide({
     return (
       <Button
         variant="outline"
-        size="xs"
+        size={buttonSize}
         className="mt-1 w-fit"
         onClick={onSetPublicAddress}
       >

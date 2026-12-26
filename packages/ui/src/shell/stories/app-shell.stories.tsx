@@ -45,7 +45,8 @@ import {
 } from "@work-system/ui/shell/tab-frame";
 import { TabHeader } from "@work-system/ui/shell/tab-header";
 import { HashIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
+import { expect, userEvent, within } from "storybook/test";
 
 // Each story reproduces a Figma reference frame of the Work-System file.
 // Landscape frames are 1728×1084 and portrait frames are 1080×1890.
@@ -361,6 +362,40 @@ export const SidebarAppPreview: Story = {
   render: () => <CollapsedShell tabList="horizontal" initialPreview="home" />,
 };
 
+/** The catalog fixture includes both added and built-in plugins. */
+export const CustomAppsAlignment: Story = {
+  render: () => (
+    <CollapsedShell tabList="horizontal" initialPreview="custom-apps" />
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const checkLabels = async (offset: 68 | 72) => {
+      const origin = canvasElement.getBoundingClientRect().left;
+      for (const name of ["Apps", "Built-in"]) {
+        const label = canvas.getByText(name, {
+          selector: '[data-slot="sidebar-group-label"] span',
+        });
+        await expect(label).toBeVisible();
+        await expect(label.getBoundingClientRect().left - origin).toBe(offset);
+      }
+      await expect(
+        canvas.getByRole("button", { name: "Markdown" }),
+      ).toBeVisible();
+    };
+    await checkLabels(72);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Keep sidebar open" }),
+    );
+    await checkLabels(68);
+  },
+};
+
+export const SidebarSplitPreview: Story = {
+  render: () => (
+    <CollapsedShell tabList="horizontal" initialPreview="home" split />
+  ),
+};
+
 const railTabs = [channelTab, myIssuesTab];
 const appMenus: Record<string, ReactNode> = {
   home: <HomeMenu {...homeMenu} />,
@@ -402,60 +437,86 @@ const appMenus: Record<string, ReactNode> = {
 function CollapsedShell({
   tabList,
   initialPreview,
+  split = false,
 }: {
   tabList: "horizontal" | "vertical";
   initialPreview?: string;
+  split?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState(true);
   const [selected, setSelected] = useState("home");
   const [preview, setPreview] = useState(initialPreview);
+  const [sticky, setSticky] = useState(false);
   const appId = preview ?? selected;
   const railOnly = collapsed && !preview;
+  useEffect(() => {
+    if (!preview) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        (event.target instanceof Element &&
+          event.target.closest('[role="menu"]'))
+      )
+        return;
+      setPreview(undefined);
+      setSticky(false);
+      document
+        .querySelector<HTMLButtonElement>(`button[data-app-id="${preview}"]`)
+        ?.focus();
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [preview]);
   return (
     <AppShell
       tabList={tabList}
       sidebarCollapsed={collapsed}
       sidebar={
-        <div
-          className="h-full w-full"
-          onPointerLeave={() => setPreview(undefined)}
-        >
-          <Sidebar
-            collapsed={railOnly}
-            railOnly={railOnly}
-            preview={Boolean(preview)}
-            selectedAppId={appId}
-            showTabListButton={tabList === "vertical"}
-            pinnedApps={pinnedApps}
-            account={{ name: "CN" }}
-            workspace={workspace}
-            onPreviewApp={
-              collapsed
-                ? (id, event) => {
-                    if (!event.buttons && event.pointerType !== "touch")
-                      setPreview(id);
-                  }
-                : undefined
+        <Sidebar
+          collapsed={railOnly}
+          railOnly={railOnly}
+          preview={Boolean(preview)}
+          previewAppId={preview}
+          selectedAppId={selected}
+          onLeavePreview={() => {
+            if (!sticky) setPreview(undefined);
+          }}
+          showTabListButton={tabList === "vertical"}
+          pinnedApps={pinnedApps}
+          account={{ name: "CN" }}
+          workspace={workspace}
+          onPreviewApp={
+            collapsed
+              ? (id, event) => {
+                  if (!event.buttons && event.pointerType !== "touch")
+                    setPreview(id);
+                }
+              : undefined
+          }
+          onSelectApp={(id) => {
+            setSelected(id);
+            if (collapsed) {
+              setPreview(id);
+              setSticky(true);
             }
-            onSelectApp={(id) => {
-              setSelected(id);
-              if (collapsed) setPreview(id);
-            }}
-            onToggleSidebar={() => {
-              setSelected(appId);
-              setPreview(undefined);
-              setCollapsed(!collapsed);
-            }}
-          >
-            {appMenus[appId]}
-          </Sidebar>
-        </div>
+          }}
+          onToggleSidebar={() => {
+            setSelected(appId);
+            setPreview(undefined);
+            setSticky(false);
+            setCollapsed(!collapsed);
+          }}
+        >
+          {appMenus[appId]}
+        </Sidebar>
       }
-      tabs={railTabs}
+      tabs={split ? [splitChannelTab, myIssuesTab] : railTabs}
       activeTabId={channelTab.id}
       floatingTabs={exampleFloatingTabs}
     >
       <TabFrame />
+      {split && <TabFrame />}
     </AppShell>
   );
 }

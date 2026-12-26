@@ -201,7 +201,7 @@ export function Sidebar({
   onToggle: () => void;
   onTogglePointerEnter: PointerEventHandler<HTMLButtonElement>;
   onTogglePointerLeave: PointerEventHandler<HTMLButtonElement>;
-  onPointerLeave: PointerEventHandler<HTMLDivElement>;
+  onPointerLeave: () => void;
   onDestination: () => void;
   openNotifications: () => void;
   edit: Edit;
@@ -265,11 +265,13 @@ export function Sidebar({
   // A hover only changes the menu being shown. Persist the app on selection.
   const previewBuiltin = apps.find((app) => shellId(app.id) === previewApp);
   const menuApp = previewBuiltin?.id ?? state.app;
-  const pinnedMenu = previewApp
-    ? pinned.find((row) => row.id === previewApp)
-    : state.app === "custom"
+  const selectedPlugin =
+    state.app === "custom"
       ? pinned.find((row) => row.id === pinnedId)
       : undefined;
+  const pinnedMenu = previewApp
+    ? pinned.find((row) => row.id === previewApp)
+    : selectedPlugin;
   const showingTabs =
     vertical && (previewApp ? previewApp === TAB_LIST_APP_ID : showTabs);
   const showingNotifications = !previewApp && state.notificationsOpen;
@@ -494,8 +496,10 @@ export function Sidebar({
       ref={sidebar}
       className={`ws-side ${collapsed ? "is-collapsed" : ""}`}
       data-rail-preview={(rail && preview) || undefined}
-      style={!narrow && !collapsed ? { width } : undefined}
-      onPointerLeave={onPointerLeave}
+      style={
+        (!narrow && !collapsed) || (rail && preview) ? { width } : undefined
+      }
+      onPointerLeave={rail ? undefined : onPointerLeave}
       onClickCapture={(event) => {
         menuClick.current = event.nativeEvent;
       }}
@@ -508,10 +512,14 @@ export function Sidebar({
           !collapsed && (narrow || preview) ? dismiss : undefined
         }
         onPreviewApp={rail ? onPreviewApp : undefined}
+        onLeavePreview={rail ? onPointerLeave : undefined}
         collapsed={collapsed}
         preview={preview}
+        previewAppId={previewApp}
         selectedAppId={
-          showingTabs ? TAB_LIST_APP_ID : (pinnedMenu?.id ?? shellId(menuApp))
+          vertical && showTabs
+            ? TAB_LIST_APP_ID
+            : (selectedPlugin?.id ?? shellId(state.app))
         }
         pinnedApps={pinned.map((row) => ({
           id: row.id,
@@ -797,7 +805,9 @@ export function Sidebar({
                         ? "flex flex-1 flex-col"
                         : id === "databases"
                           ? "flex min-h-0 flex-1 flex-col"
-                          : undefined
+                          : id === "custom-apps"
+                            ? "-mx-1"
+                            : undefined
                     }
                   >
                     {/* No divider below the menu header (design 03). The AI Models & Agents

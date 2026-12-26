@@ -40,7 +40,7 @@ export const projectA: ProjectSettingsProject = {
 export const projectAMembers: ProjectSettingsMember[] = [
   {
     id: "jinsu",
-    person: jinsu,
+    person: { name: jinsu.name },
     githubLogin: "jinsu-choi",
     role: "owner",
     access: "granted",
@@ -48,14 +48,14 @@ export const projectAMembers: ProjectSettingsMember[] = [
   },
   {
     id: "anna",
-    person: anna,
+    person: { name: anna.name },
     githubLogin: "anna",
     role: "admin",
     access: "granted",
   },
   {
     id: "james",
-    person: james,
+    person: { name: james.name },
     githubLogin: "james",
     role: "member",
     access: "failed",
@@ -68,6 +68,36 @@ export const projectAMembers: ProjectSettingsMember[] = [
     access: "pending",
   },
 ];
+
+export const unlinkedMember: ProjectSettingsMember = {
+  id: "daniel",
+  person: { name: "Daniel Kim" },
+  githubLogin: null,
+  role: "member",
+  access: "unlinked",
+};
+
+export const accessError = "Couldn't reach GitHub. Try again in a few minutes.";
+
+export const longMemberDetails: Record<
+  string,
+  Partial<ProjectSettingsMember>
+> = {
+  james: {
+    person: {
+      name: "Alexandria Catherine Montgomery-Fitzgerald of the Platform Reliability Guild",
+    },
+    githubLogin:
+      "alexandria-catherine-montgomery-fitzgerald-platform-reliability-guild-work",
+    accessError:
+      "GitHub returned 422 for PUT /repos/teamname/project-a/collaborators/alexandria-catherine-montgomery-fitzgerald-platform-reliability-guild-work. The repository reached its pending invitation limit.",
+  },
+  mina: {
+    person: { name: "Wilhelmina Bartholomew-Kensington" },
+    githubLogin: "wilhelmina-bartholomew-kensington-contractor-account-2026",
+    role: "admin",
+  },
+};
 
 /** People who left Project A but still reach teamname/project-a (PJ-10 2). */
 export const projectARemainingAccess: ProjectRemainingAccess[] = [

@@ -8,6 +8,7 @@ import { pluginCommands as c } from "@work-system/protocol/plugins";
 import { invoke, setupAccounts } from "../../../tests/e2e/setup-accounts";
 import { test } from "../../../tests/e2e/workspace";
 import { chooseOpenPlacement } from "./open-placement-menu";
+import { mockPluginDirectory } from "./plugin-install";
 
 const EVIDENCE_DIR = process.env.SPEC07_EVIDENCE_DIR;
 
@@ -108,6 +109,7 @@ test("Spec 07 UI: PluginDetailsScreen (Overview/Releases/Settings/RunOn/Secrets/
   const member = await browser.newContext({ baseURL: workspaceURL });
   try {
     await setupAccounts(owner.request, member.request, modelProvider);
+    await mockPluginDirectory(owner);
     const zipBytes = await makeServerPluginZip(
       join(workspaceDataDir, "spec07-demo-zip"),
       "device",
@@ -119,7 +121,7 @@ test("Spec 07 UI: PluginDetailsScreen (Overview/Releases/Settings/RunOn/Secrets/
     await page
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
-    await page.getByText("Add plugin", { exact: true }).click();
+    await page.getByRole("button", { name: "Add plugin", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("tab", { name: "Package", exact: true }).click();
     const [chooser] = await Promise.all([
@@ -310,7 +312,10 @@ test("Spec 07 UI: PluginDetailsScreen (Overview/Releases/Settings/RunOn/Secrets/
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
     await px19Page
-      .getByRole("button", { name: "Add plugin", exact: true })
+      .getByRole("button", { name: "Add to Apps", exact: true })
+      .click();
+    await px19Page
+      .getByRole("menuitem", { name: "Add plugin…", exact: true })
       .click();
     const px19Dialog = px19Page.getByRole("dialog");
     await px19Dialog.getByRole("tab", { name: "Package", exact: true }).click();

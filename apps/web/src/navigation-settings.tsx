@@ -52,12 +52,27 @@ export function NavigationSettings({
       await client.invalidateQueries({ queryKey: meKey(session) });
     },
   });
+  // Preview the submitted choice only in this dialog. A failed request falls
+  // back to the saved props without applying the change to workspace navigation.
+  const draft = change.isPending
+    ? preferenceInput(change.variables)
+    : undefined;
+  const displayed =
+    draft && "reset" in draft
+      ? settingsCommands.preferences.output.parse({ navigation: {} })
+      : {
+          sidebarOpenMode: draft?.sidebarOpenMode ?? sidebarMode,
+          floatingClickOutside:
+            draft?.floatingClickOutside ?? floatingClickOutside,
+          navigation: { ...preferences, ...draft?.navigation },
+        };
   return (
     <NavigationSettingsContent
-      sidebarMode={sidebarMode}
-      floatingClickOutside={floatingClickOutside}
+      sidebarMode={displayed.sidebarOpenMode}
+      floatingClickOutside={displayed.floatingClickOutside}
       actionFor={(area, gesture) =>
-        preferences[`${area}.${gesture}`] ?? defaultAction(area, gesture)
+        displayed.navigation[`${area}.${gesture}`] ??
+        defaultAction(area, gesture)
       }
       pending={change.isPending}
       onChange={(edit) => change.mutate(edit)}

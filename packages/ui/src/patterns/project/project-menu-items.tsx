@@ -14,7 +14,7 @@ import {
 
 export type ProjectMenuItemsProps = {
   /**
-   * linked: Reveal local folder in Finder. unlinked: Link local folder.
+   * linked: Reveal in Finder. unlinked: Link local folder.
    * unavailable: Link local folder, disabled in the browser (LF-02).
    */
   localFolder: "linked" | "unlinked" | "unavailable";
@@ -31,10 +31,7 @@ export type ProjectMenuItemsProps = {
   onLeave?: () => void;
 };
 
-/**
- * Items a project label's right-click menu adds after Create channel and
- * Browse channels (03 사이드바의 Projects 묶음). Pass them to HomeMenu's projectMenuItems.
- */
+/** Shared project actions for HomeMenu's dropdown and context menu (03 PJ-18). */
 export function ProjectMenuItems({
   localFolder,
   hasCurrentIssue,
@@ -56,7 +53,7 @@ export function ProjectMenuItems({
       {localFolder === "linked" ? (
         <ContextMenuItem onClick={onRevealLocalFolder}>
           <FolderOpenIcon aria-hidden />
-          Reveal local folder in Finder
+          Reveal in Finder
         </ContextMenuItem>
       ) : (
         <ContextMenuItem

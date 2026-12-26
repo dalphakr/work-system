@@ -23,22 +23,23 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@work-system/ui/components/ui/tooltip";
+import { cn } from "@work-system/ui/lib/utils";
 import { RetryButton } from "@work-system/ui/patterns/feedback/retry-button";
-import {
-  CurrentIssueBadge,
-  type CurrentIssueBadgeProps,
-} from "@work-system/ui/shell/sidebar-menu";
 import {
   FilePlusIcon,
   FolderPlusIcon,
-  GitBranchIcon,
   LockIcon,
   type LucideIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
+  SettingsIcon,
   TriangleAlertIcon,
 } from "lucide-react";
+import {
+  FileIssueSelector,
+  type FileIssueSelectorProps,
+} from "./file-issue-selector";
 import { FileTree, type FileTreeProps } from "./file-tree";
 import { RuntimeDisconnected } from "./file-tree-menu";
 import type { FilesClient, FileTreeAction, LocalChange } from "./files-types";
@@ -58,33 +59,33 @@ export type ProjectFilesState =
 export type ProjectFilesMenuProps = Omit<
   FileTreeProps,
   "paths" | "changes" | "filter" | "source" | "client" | "className"
-> & {
-  /** Projects the member takes part in. A successful empty result shows No projects yet. */
-  projects: readonly ProjectFilesProject[];
-  /** The project to show (06 FS-13). */
-  projectId: string;
-  client: FilesClient;
-  /** Current issue of the selected project, for a local source (06 FB-01). */
-  currentIssue?: CurrentIssueBadgeProps;
-  state: ProjectFilesState;
-  /** Paths of the tree. See FileTree. */
-  paths: readonly string[];
-  changes?: readonly LocalChange[];
-  /** GitHub sent only part of the tree of a remote source. */
-  truncated?: boolean;
-  /** Description of the error state, such as the GitHub error of 03 GH-09. */
-  errorDescription?: string;
-  filter: string;
-  onFilterChange?: (filter: string) => void;
-  onSwitcherOpenChange?: (open: boolean) => void;
-  onSelectProject?: (projectId: string) => void;
-  onBrowseProjects?: () => void;
-  onCreateProject?: () => void;
-  /** Connect local folder… or Change folder…, and the folder-missing state (03 LF-04). */
-  onLinkFolder?: () => void;
-  onRetry?: () => void;
-  retrying?: boolean;
-};
+> &
+  Omit<FileIssueSelectorProps, "branch" | "client"> & {
+    /** Projects the member takes part in. A successful empty result shows No projects yet. */
+    projects: readonly ProjectFilesProject[];
+    /** The project to show (06 FS-13). */
+    projectId: string;
+    client: FilesClient;
+    onOpenSettings?: () => void;
+    state: ProjectFilesState;
+    /** Paths of the tree. See FileTree. */
+    paths: readonly string[];
+    changes?: readonly LocalChange[];
+    /** GitHub sent only part of the tree of a remote source. */
+    truncated?: boolean;
+    /** Description of the error state, such as the GitHub error of 03 GH-09. */
+    errorDescription?: string;
+    filter: string;
+    onFilterChange?: (filter: string) => void;
+    onSwitcherOpenChange?: (open: boolean) => void;
+    onSelectProject?: (projectId: string) => void;
+    onBrowseProjects?: () => void;
+    onCreateProject?: () => void;
+    /** Connect local folder… or Change folder…, and the folder-missing state (03 LF-04). */
+    onLinkFolder?: () => void;
+    onRetry?: () => void;
+    retrying?: boolean;
+  };
 
 const skeletonWidths = [
   "w-24",
@@ -103,6 +104,18 @@ export function ProjectFilesMenu({
   projectId,
   client,
   currentIssue,
+  currentIssueTitle,
+  defaultBranch,
+  writable,
+  issues,
+  issuesState,
+  switching,
+  onIssuesOpenChange,
+  onIssuesRetry,
+  onOpenIssues,
+  onSelectIssue,
+  onSelectDefaultBranch,
+  onOpenSettings,
   state,
   paths,
   changes,
@@ -185,6 +198,7 @@ export function ProjectFilesMenu({
   }
 
   const remote = project.source === "remote";
+  const issue = remote ? undefined : currentIssue;
   const empty = state === "ready" && paths.length === 0;
   const runRootAction = (action: FileTreeAction) =>
     onAction?.(action, { kind: "root" });
@@ -193,9 +207,9 @@ export function ProjectFilesMenu({
     <nav
       aria-label="Project files"
       data-slot="project-files-menu"
-      className="flex h-full flex-col"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
     >
-      <div className="px-1">
+      <div className="flex shrink-0 items-start gap-1 px-2 pb-1">
         <ProjectSwitcher
           onOpenChange={onSwitcherOpenChange}
           projects={projects}
@@ -205,29 +219,49 @@ export function ProjectFilesMenu({
           onBrowseProjects={onBrowseProjects}
           onLinkFolder={onLinkFolder}
         />
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="outline"
+                size="icon-sm"
+                aria-label="Project settings"
+                onClick={onOpenSettings}
+              />
+            }
+          >
+            <SettingsIcon />
+          </TooltipTrigger>
+          <TooltipContent>Project settings</TooltipContent>
+        </Tooltip>
       </div>
       <div
         data-slot="project-files-source"
-        className="mx-1 flex h-8 shrink-0 items-center gap-2 px-2"
+        className={cn(
+          "mx-1 flex h-8 shrink-0 items-center pr-2",
+          !issue && "gap-2 pl-1.5",
+        )}
       >
-        <GitBranchIcon className="size-4 shrink-0 text-muted-foreground" />
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          {!remote && currentIssue ? (
-            <CurrentIssueBadge {...currentIssue} />
-          ) : (
-            <Tooltip>
-              <TooltipTrigger
-                className="min-w-0 truncate text-xs font-medium text-muted-foreground"
-                title={project.branch}
-              >
-                {project.branch}
-              </TooltipTrigger>
-              <TooltipContent className="max-w-xs wrap-anywhere">
-                {project.branch}
-              </TooltipContent>
-            </Tooltip>
-          )}
-          {remote && (
+        <span
+          className={cn("flex min-w-0 flex-1 items-center", !issue && "gap-2")}
+        >
+          <FileIssueSelector
+            client={client}
+            branch={project.branch}
+            currentIssue={issue}
+            currentIssueTitle={currentIssueTitle}
+            defaultBranch={defaultBranch}
+            writable={writable}
+            issues={issues}
+            issuesState={issuesState}
+            switching={switching}
+            onIssuesOpenChange={onIssuesOpenChange}
+            onIssuesRetry={onIssuesRetry}
+            onOpenIssues={onOpenIssues}
+            onSelectIssue={onSelectIssue}
+            onSelectDefaultBranch={onSelectDefaultBranch}
+          />
+          {(remote || (issue && !writable)) && (
             <Tooltip>
               <TooltipTrigger aria-label="Read only" className="shrink-0">
                 <LockIcon className="size-4 text-muted-foreground" />

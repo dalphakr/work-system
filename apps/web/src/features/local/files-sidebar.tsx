@@ -2,9 +2,14 @@ import {
   type UseQueryResult,
   useQueries,
   useQuery,
+  useQueryClient,
 } from "@tanstack/react-query";
 import { pluginCommands } from "@work-system/protocol/plugins";
-import { groupProjectChanges } from "@work-system/protocol/projects";
+import {
+  groupProjectChanges,
+  type Project,
+  projectCommands,
+} from "@work-system/protocol/projects";
 import {
   type FileTreeAction,
   type FileTreeTarget,
@@ -28,11 +33,15 @@ import type {
 } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
 import { readStorage, readStorageJson, writeStorage } from "../../storage.ts";
+import { projectKey } from "../projects/data";
+import { withGitHubConnection } from "../projects/github-gate";
+import { useProjectEvents } from "../projects/live";
+import { projectSettingsTitle } from "../projects/project-destination";
+import { useBranchSwitch } from "../projects/switch-branch";
 import {
   canWriteProjectFiles,
   hasLocalRuntime,
   LocalCommandError,
-  listProjects,
   localCommand,
   msg,
 } from "./client";
@@ -48,6 +57,7 @@ import {
   locationOf,
 } from "./file-data";
 import { useRemoteFileEvents } from "./file-events";
+import { fileIssueOptions } from "./file-issue-options";
 import { fileTargets } from "./file-navigation";
 import {
   currentFilePlugin,
@@ -171,11 +181,15 @@ function pref(s: Session, key: string) {
 function expanded(key: string) {
   return z.array(z.string()).safeParse(readStorageJson(key)).data ?? [];
 }
-export function FilesSidebar(p: SidebarProps) {
+export const FilesSidebar = withGitHubConnection(function FilesSidebar(
+  p: SidebarProps,
+) {
   useRemoteFileEvents(p.session);
+  useProjectEvents(p.session);
   const projects = useQuery({
     queryKey: ["local-projects", p.session.workspace.id, p.session.member.id],
-    queryFn: listProjects,
+    queryFn: async ({ signal }) =>
+      (await p.command(projectCommands.list, {}, signal)).projects,
   });
   const [selected, setSelected] = useState(
     () => readStorage(pref(p.session, "project")) ?? "",
@@ -198,9 +212,7 @@ export function FilesSidebar(p: SidebarProps) {
       }}
     />
   );
-}
-
-import type { Project } from "./client";
+});
 
 // A keystroke changes only the search projection of the existing tree.
 function FilterableMenu(
@@ -245,7 +257,8 @@ function Menu(
       return next;
     });
   }, [at.folder, at.projectId, id, key]);
-  const [switching, setSwitching] = useState(false);
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
+  const [issuePickerOpen, setIssuePickerOpen] = useState(false);
   const projects = p.projects.data ?? [];
   const checkout = useQueries({
     queries: projects.map((project) => ({
@@ -255,7 +268,7 @@ function Menu(
         p.session.member.id,
         project.id,
       ],
-      enabled: switching && project.id !== id && hasLocalRuntime(),
+      enabled: projectPickerOpen && project.id !== id && hasLocalRuntime(),
       retry: false,
       queryFn: async () =>
         z
@@ -280,6 +293,33 @@ function Menu(
     id,
     branch,
     local && branch !== p.current?.defaultBranch,
+  );
+  const currentIssue =
+    local && issue.isSuccess && issue.data?.issue.branch === branch
+      ? issue.data
+      : undefined;
+  const writable =
+    !!data && p.projects.isSuccess && canWriteProjectFiles(current);
+  const options = useQuery({
+    queryKey: [...projectKey(p), "file-issue-options", id],
+    enabled: issuePickerOpen && writable && hasLocalRuntime(),
+    retry: false,
+    queryFn: ({ signal }) => fileIssueOptions(p.command, id, signal),
+  });
+  const cache = useQueryClient();
+  const switching = useBranchSwitch(p, () =>
+    Promise.all([
+      tree.refetch(),
+      cache.invalidateQueries({
+        queryKey: [
+          "file-contents",
+          p.session.workspace.id,
+          p.session.member.id,
+          true,
+          id,
+        ],
+      }),
+    ]),
   );
   const notifications = useFrameToastManager();
   const types = useFileTypes(p.session, id).data?.types ?? [];
@@ -348,7 +388,7 @@ function Menu(
   return (
     <>
       <FilterableMenu
-        onSwitcherOpenChange={setSwitching}
+        onSwitcherOpenChange={setProjectPickerOpen}
         projects={projects.map((v, i) => ({
           id: v.id,
           key: v.identifier,
@@ -367,7 +407,63 @@ function Menu(
                 ? checkout[i].data.branch
                 : v.defaultBranch,
         }))}
-        currentIssue={issue.data ?? undefined}
+        onOpenSettings={() => {
+          if (p.current)
+            p.navigate({
+              kind: "project",
+              id,
+              title: projectSettingsTitle(p.current.name),
+            });
+        }}
+        currentIssue={currentIssue?.badge}
+        currentIssueTitle={currentIssue?.issue.title}
+        defaultBranch={p.current?.defaultBranch}
+        writable={writable}
+        switching={switching.pending}
+        onIssuesOpenChange={setIssuePickerOpen}
+        issues={
+          options.isSuccess
+            ? options.data.map((item) => ({
+                id: item.threadId,
+                issueKey: item.identifier,
+                title: item.title,
+              }))
+            : []
+        }
+        issuesState={
+          options.isError ? "error" : options.isPending ? "loading" : undefined
+        }
+        onIssuesRetry={() => void options.refetch({ cancelRefetch: false })}
+        onOpenIssues={() =>
+          p.navigate({
+            kind: "project-issues",
+            id,
+            title: `${p.current?.name} | Issues`,
+          })
+        }
+        onSelectIssue={(threadId) => {
+          const next = options.data?.find((item) => item.threadId === threadId);
+          if (
+            p.current &&
+            writable &&
+            hasLocalRuntime() &&
+            !switching.pending &&
+            options.isSuccess &&
+            next &&
+            !(local && next.branch === branch)
+          )
+            switching.start(p.current, next, false);
+        }}
+        onSelectDefaultBranch={() => {
+          if (
+            p.current &&
+            writable &&
+            hasLocalRuntime() &&
+            !switching.pending &&
+            currentIssue
+          )
+            switching.start(p.current, currentIssue.issue, true);
+        }}
         projectId={id}
         client={hasLocalRuntime() ? "desktop" : "runtime-disconnected"}
         state={
@@ -486,6 +582,7 @@ function Menu(
         }}
       />
       {actions.dialogs}
+      {switching.dialog}
     </>
   );
 }

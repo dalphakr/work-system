@@ -1,11 +1,18 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import {
+  expect,
+  type Locator,
+  type Page,
+  type TestInfo,
+  test,
+} from "@playwright/test";
 import { conversationCommands as conversations } from "@work-system/protocol/conversations";
 import { invoke } from "../../../tests/e2e/setup-accounts";
 import { previewDarkTokens } from "./dark-preview";
 import { openSession } from "./device-data-session";
 import { withMixedFixture } from "./mixed-pull.fixture.mjs";
+import { mockPluginDirectory } from "./plugin-install";
 
 const side = (page: Page) => page.locator(".ws-side");
 const toggle = (page: Page, expanded: boolean) =>
@@ -37,6 +44,231 @@ async function frameGeometry(frame: Locator) {
       scroll: element.querySelector('[data-slot="thread-list"]')?.scrollTop,
     };
   });
+}
+
+async function expectRailPanel(page: Page, width: number) {
+  const sidebar = side(page);
+  const rail = sidebar.locator('[data-slot="app-list"]');
+  const panel = sidebar.locator('[data-slot="menu-list-area"]');
+  await expect(panel).toBeVisible();
+  const height = (await page.evaluate(() => window.innerHeight)) - 48;
+  expect(await rail.boundingBox()).toEqual({ x: 4, y: 44, width: 52, height });
+  expect(await panel.boundingBox()).toEqual({ x: 60, y: 44, width, height });
+  expect(
+    await panel.locator('[data-slot="menu-header"]').boundingBox(),
+  ).toMatchObject({
+    x: 60,
+    y: 45,
+    width,
+    height: 52,
+  });
+  for (const surface of [
+    sidebar,
+    sidebar.locator('[data-slot="sidebar"]'),
+    sidebar.locator('[data-slot="service-menu"]'),
+  ]) {
+    await expect(surface).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(surface).toHaveCSS("box-shadow", "none");
+    await expect(surface).toHaveCSS("overflow", "visible");
+  }
+  await expect(panel).toHaveCSS(
+    "background-color",
+    await rail.evaluate((el) => getComputedStyle(el).backgroundColor),
+  );
+  await expect(panel).toHaveCSS("border-radius", "10px");
+  await expect(panel).toHaveCSS("border-right-width", "0px");
+  await expect(panel).toHaveCSS("overflow", "hidden");
+  await expect(panel).not.toHaveCSS("box-shadow", "none");
+  // WebKit can hit a clipped header or list child at a rounded corner.
+  // All four points must stay inside the service area's pointer corridor.
+  expect(
+    await panel.evaluate((el) => {
+      const service = el.closest('[data-slot="service-menu"]');
+      const { left, right, top, bottom } = el.getBoundingClientRect();
+      return [left + 1, right - 1].every((x) =>
+        [top + 1, bottom - 1].every((y) =>
+          service?.contains(document.elementFromPoint(x, y)),
+        ),
+      );
+    }),
+  ).toBe(true);
+}
+
+async function expectAppsAlignment(panel: Locator, labelX: 68 | 72) {
+  const labels = panel.locator('[data-slot="sidebar-group-label"]');
+  const apps = labels.getByText("Apps", { exact: true });
+  await expect(apps).toBeVisible();
+  expect((await apps.boundingBox())?.x).toBe(labelX);
+  // The device fixture may have no included packages.
+  const builtIn = labels.getByText("Built-in", { exact: true });
+  if (await builtIn.count()) {
+    await expect(builtIn).toBeVisible();
+    expect((await builtIn.boundingBox())?.x).toBe(labelX);
+  }
+  const bounds = await panel.boundingBox();
+  if (!bounds) throw Error("Missing Custom Apps panel.");
+  const plus = panel.getByRole("button", { name: "Add to Apps", exact: true });
+  expect(await plus.boundingBox()).toMatchObject({
+    x: bounds.x + bounds.width - 28,
+    width: 20,
+  });
+}
+
+async function checkProjectMenu(page: Page, panel: Locator, info: TestInfo) {
+  const row = panel.locator('[data-slot="sidebar-group-label"]').filter({
+    has: page.getByText("Flow", { exact: true }),
+  });
+  const name = row.getByText("Flow", { exact: true });
+  const badge = row.getByRole("button", { name: "Open FLOW-001" });
+  const more = row.getByRole("button", { name: "More actions for Flow" });
+  await expect(badge).toBeVisible();
+  expect(await row.boundingBox()).toMatchObject({
+    x: 64,
+    width: 236,
+    height: 32,
+  });
+  const initial = await badge.boundingBox();
+  const labelWidth = await name.evaluate(
+    (el) => el.getBoundingClientRect().width,
+  );
+  if (!initial) throw Error("Missing current issue badge.");
+  expect(initial.x + initial.width).toBe(296);
+  expect(initial.height).toBe(20);
+  await expect(more).toHaveCSS("width", "0px");
+  await name.hover();
+  await expect(more).toBeVisible();
+  expect(await more.boundingBox()).toMatchObject({
+    x: initial.x - 24,
+    width: 20,
+    height: 20,
+  });
+  expect(await name.evaluate((el) => el.getBoundingClientRect().width)).toBe(
+    labelWidth - 24,
+  );
+  expect(await badge.boundingBox()).toEqual(initial);
+  await page.mouse.move(58, 230);
+  await expect(more).toBeHidden();
+  await panel.getByRole("button", { name: "Add project" }).press("Tab");
+  await expect(more).toBeFocused();
+  await expect(more).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(badge).toBeFocused();
+  await expect(more).toBeVisible();
+  expect(await badge.boundingBox()).toEqual(initial);
+  await page.keyboard.press("Shift+Tab");
+  await expect(more).toBeFocused();
+  await more.press("Enter");
+  const command = page.getByRole("menuitem", { name: "Project settings" });
+  await expect(command).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "Clear current issue" }),
+  ).toBeVisible();
+  // A single line with the menu item's vertical padding is 28px.
+  await expect(
+    page.getByRole("menuitem", { name: "Reveal in Finder", exact: true }),
+  ).toHaveCSS("height", "28px");
+  const bounds = await command.boundingBox();
+  if (!bounds) throw Error("Missing Project settings.");
+  const x = bounds.x + bounds.width - 8;
+  expect(x).toBeGreaterThan(304);
+  await page.mouse.move(x, bounds.y + bounds.height / 2, { steps: 8 });
+  await expect(command).toBeVisible();
+  await expect(more).toBeVisible();
+  expect(await badge.boundingBox()).toEqual(initial);
+  await page.screenshot({
+    path: info.outputPath("rail-project-menu-portal.png"),
+  });
+  await page.keyboard.press("Escape");
+  await expect(command).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await expect(panel).toBeVisible();
+  await name.click({ button: "right" });
+  await expect(command).toBeVisible();
+  await command.hover();
+  await expect(panel).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(command).toHaveCount(0);
+  await expect(panel).toBeVisible();
+}
+
+async function checkPreviewLayouts(page: Page, info: TestInfo, split: boolean) {
+  const sidebar = side(page);
+  const home = sidebar.locator('button[data-app-id="home"]');
+  const panel = sidebar.locator('[data-slot="menu-list-area"]');
+  const bar = page.locator(".ws-floats");
+  const geometry = () =>
+    page
+      .locator(
+        '[data-slot="app-list"], [data-slot="app-menu"], .ws-top, .ws-top [data-tab-item], .ws-pane:visible, .ws-floats:visible',
+      )
+      .evaluateAll((nodes) =>
+        nodes.map((node) => node.getBoundingClientRect().toJSON()),
+      );
+  await toggle(page, true).click();
+  await page.mouse.move(1300, 10);
+  await expect(toggle(page, false)).toBeVisible();
+  await expect(page.locator(".ws-pane:visible")).toHaveCount(split ? 2 : 1);
+  for (const showBar of [true, false]) {
+    const layout = `${split ? "split" : "ordinary"}-${showBar ? "bar" : "no-bar"}`;
+    // Workspaces with tabs always include the toolbar. Exercise the no-bar
+    // layout without changing the application or its sidebar sizing.
+    const display = await bar.evaluate((el) => el.style.display);
+    if (!showBar)
+      await bar.evaluate((el) => {
+        el.style.display = "none";
+      });
+    try {
+      await expect(bar).toBeVisible({ visible: showBar });
+      const before = await geometry();
+      await page.screenshot({
+        path: info.outputPath(`rail-${layout}-closed.png`),
+      });
+      await home.hover();
+      await expectRailPanel(page, 244);
+      expect(await geometry()).toEqual(before);
+      await page.mouse.move(58, 70, { steps: 8 });
+      await page.mouse.move(58, 230, { steps: 12 });
+      await expect(home).toHaveAttribute("aria-expanded", "true");
+      await expect(
+        panel.getByRole("button", { name: "Open FLOW-001" }),
+      ).toBeVisible();
+      await page.screenshot({
+        path: info.outputPath(`rail-${layout}-gap.png`),
+      });
+      await page.mouse.move(200, 880, { steps: 15 });
+      await expectRailPanel(page, 244);
+      expect(
+        await panel.evaluate((el) =>
+          el.contains(document.elementFromPoint(200, 880)),
+        ),
+      ).toBe(true);
+      expect(await geometry()).toEqual(before);
+      await page.screenshot({
+        path: info.outputPath(`rail-${layout}-open.png`),
+      });
+      await info.attach(`rail-${layout}`, {
+        body: JSON.stringify({
+          before,
+          during: await geometry(),
+          panel: await panel.boundingBox(),
+        }),
+        contentType: "application/json",
+      });
+      if (showBar && !split) await checkProjectMenu(page, panel, info);
+      await page.mouse.move(303, 220);
+      await expect(panel).toBeVisible();
+      await page.mouse.move(305, 220);
+      await expect(panel).toHaveCount(0);
+      expect(await geometry()).toEqual(before);
+    } finally {
+      if (!showBar)
+        await bar.evaluate((el, value) => {
+          el.style.display = value;
+        }, display);
+    }
+  }
+  await toggle(page, false).click();
+  await expect(toggle(page, true)).toBeVisible();
 }
 
 test("P-326 overlays the narrow sidebar without moving the frame and remembers wide resize and collapse", async ({
@@ -192,8 +424,7 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
           await previewDarkTokens(page, dark);
           const width = 1023;
           const content = { x: width - 100, y: 220, width: 80, height: 180 };
-          // The overlay starts at x=0. Check the shadow just beyond its actual edge.
-          const edge = { x: 300, y: 220, width: 3, height: 180 };
+          const edge = { x: 304, y: 220, width: 3, height: 180 };
           const original = await page.screenshot({ clip: content });
           const beforeEdge = await page.screenshot({ clip: edge });
           await toggle(page, false).hover();
@@ -205,10 +436,7 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
             "background-color",
             "rgba(0, 0, 0, 0)",
           );
-          await expect(
-            side(page).locator('[data-slot="menu-list-area"]'),
-          ).not.toHaveCSS("box-shadow", "none");
-          expect((await side(page).boundingBox())?.width).toBe(edge.x);
+          await expectRailPanel(page, 244);
           expect(await page.screenshot({ clip: edge })).not.toEqual(beforeEdge);
           expect(await page.screenshot({ clip: content })).toEqual(original);
           expect(await frameGeometry(pane)).toEqual(beforeHover);
@@ -364,36 +592,105 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
           await expect(button).toHaveAttribute("aria-expanded", "true");
           await expect(panel).toBeVisible();
           expect(await toolbar.boundingBox()).toEqual(toolbarBefore);
-          expect(await panel.boundingBox()).toMatchObject({ x: 60, y: 44 });
+          expect(await panel.boundingBox()).toEqual({
+            x: 60,
+            y: 44,
+            width: 300,
+            height: 852,
+          });
+          await expect(apps.locator('[aria-current="page"]')).toHaveAttribute(
+            "data-app-id",
+            "home",
+          );
           await expect(edit).toBeFocused();
           expect(await apps.boundingBox()).toEqual(rail);
           expect(await frameGeometry(pane)).toEqual(wideBeforeHover);
           expect(page.url()).toBe(activeURL);
         }
-        const browse = panel.getByRole("button", {
-          name: "Browse plugins",
+        await expect(panel.getByText("No plugins added yet")).toBeVisible();
+        await expectAppsAlignment(panel, 72);
+        await expect(
+          panel.getByRole("button", { name: "Browse plugins" }),
+        ).toHaveCount(0);
+        await expect(
+          panel.getByRole("button", { name: "Load from folder" }),
+        ).toHaveCount(0);
+        const addToApps = panel.getByRole("button", {
+          name: "Add to Apps",
           exact: true,
         });
+        await expect(addToApps).toBeVisible();
         const add = panel.getByRole("button", {
           name: "Add plugin",
           exact: true,
         });
-        await browse.hover();
+        await add.hover();
         await expect(add).toBeVisible();
-        expect((await browse.boundingBox())?.width).toBe(
-          (await add.boundingBox())?.width,
-        );
-        expect((await browse.boundingBox())?.width).toBeGreaterThan(250);
+        await expect(
+          panel.getByRole("button", { name: "Add plugin" }),
+        ).toHaveCount(1);
         await page.screenshot({
           path: info.outputPath("wide-plugins-1424.png"),
         });
-        await add.click({ position: { x: 250, y: 14 } });
+        await mockPluginDirectory(page);
+        await add.click();
         const installer = page.getByRole("dialog", { name: "Add plugin" });
         await expect(installer).toBeVisible();
         await expect(panel).toHaveCount(0);
-        await installer.getByRole("tab", { name: "Package" }).click();
+        const search = installer.getByRole("textbox", {
+          name: "Search plugins or file types",
+        });
+        await expect(search).toBeFocused();
+        const tabs = installer
+          .locator('[data-slot="dialog-header"]')
+          .getByRole("tablist");
+        await expect(tabs).toHaveAttribute("data-variant", "line");
+        const browse = tabs.getByRole("tab", {
+          name: "Browse plugins",
+          exact: true,
+        });
+        await expect(browse).toHaveAttribute("aria-selected", "true");
+        await expect(tabs.getByRole("tab")).toHaveText([
+          "Browse plugins",
+          "Project folder",
+          "Package",
+          "MCP server",
+        ]);
+        const packageTab = tabs.getByRole("tab", { name: "Package" });
+        await packageTab.click();
+        await expect(packageTab).toHaveAttribute("aria-selected", "true");
+        await expect(
+          installer.getByRole("button", { name: "Choose file" }),
+        ).toBeVisible();
+        await browse.click();
+        await expect(browse).toHaveAttribute("aria-selected", "true");
+        await expect(installer.getByText("No plugins available")).toBeVisible();
+        await expect(page.getByRole("dialog")).toHaveCount(1);
+        await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(
+          1,
+        );
         await page.keyboard.press("Escape");
         await expect(installer).toBeHidden();
+        const appsButton = apps.locator('[data-app-id="custom-apps"]');
+        await expect(appsButton).toBeFocused();
+        await appsButton.hover();
+        await addToApps.hover();
+        await expect(
+          page.getByRole("tooltip", { name: "Add to Apps" }),
+        ).toBeVisible();
+        await addToApps.click();
+        await expect(
+          page.getByRole("menuitem", { name: "Browse plugins" }),
+        ).toHaveCount(0);
+        await page
+          .getByRole("menuitem", { name: "Add plugin…", exact: true })
+          .click();
+        await expect(search).toBeFocused();
+        await expect(browse).toHaveAttribute("aria-selected", "true");
+        await expect(panel).toHaveCount(0);
+        await page.keyboard.press("Escape");
+        await expect(installer).toBeHidden();
+        await expect(appsButton).toBeFocused();
         await page.mouse.move(1300, 200);
         await expect(panel).toHaveCount(0);
         await expect(apps.locator('[data-app-id="home"]')).toHaveAttribute(
@@ -406,7 +703,8 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
         await files.press("Enter");
         await expect(panel.getByRole("tree")).toBeVisible();
         await apps.locator('[data-app-id="custom-apps"]').hover();
-        await expect(browse).toBeVisible();
+        await expect(add).toBeVisible();
+        await expect(files).toHaveAttribute("aria-current", "page");
         await files.hover();
         await expect(panel.getByRole("tree")).toBeVisible();
         await page.keyboard.press("Escape");
@@ -417,6 +715,7 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
         await expect(keepOpen).toBeVisible();
         await apps.hover();
         await expect(side(page)).toHaveCSS("width", "356px");
+        await expectRailPanel(page, 300);
         await expect(handle).toHaveCount(0);
         expect(await frameGeometry(pane)).toEqual(wideBeforeHover);
         await page.screenshot({ path: info.outputPath("wide-hover-1424.png") });
@@ -437,6 +736,9 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
         });
         await drag(page, handle, -56);
         await expect(handle).toHaveAttribute("aria-valuenow", "300");
+        await apps.locator('[data-app-id="custom-apps"]').click();
+        await expect(panel.getByText("No plugins added yet")).toBeVisible();
+        await expectAppsAlignment(panel, 68);
         await side(page)
           .getByRole("button", { name: "Home", exact: true })
           .click();
@@ -446,11 +748,13 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
           .click();
         await expect(edit).toHaveText("Local unsent draft");
 
+        await checkPreviewLayouts(page, info, false);
         await feed
           .getByRole("link", { name: "Open thread details", exact: true })
           .last()
           .click();
         await expect(pane).toHaveCount(2);
+        await checkPreviewLayouts(page, info, true);
         const divider = page.getByRole("button", {
           name: "Resize split",
           exact: true,

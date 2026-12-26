@@ -16,6 +16,7 @@ import { Runtime } from "../../local/src/runtime.ts";
 import { layoutKey } from "../src/features/account/shell-storage";
 import { pluginLocation } from "../src/features/plugins/location";
 import { chooseOpenPlacement } from "./open-placement-menu";
+import { mockPluginDirectory } from "./plugin-install";
 
 const widths = [1424, 710, 480] as const;
 const evidence = process.env.PLUGIN_INPUT_EVIDENCE_DIR;
@@ -191,11 +192,12 @@ test("07 PB-09: an SDK plugin's tool asks for input over its view and in the Age
     const session = await invoke(page.request, accountCommands.getSession, {});
 
     // Install the package on the workspace server through Add plugin.
+    await mockPluginDirectory(page);
     await page.goto("/");
     await page
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
-    await page.getByText("Add plugin", { exact: true }).click();
+    await page.getByRole("button", { name: "Add plugin", exact: true }).click();
     const add = page.getByRole("dialog");
     await add.getByRole("tab", { name: "Package", exact: true }).click();
     const [chooser] = await Promise.all([

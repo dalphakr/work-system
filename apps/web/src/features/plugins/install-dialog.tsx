@@ -10,7 +10,7 @@ import {
   initialAddPluginValues,
   type PluginRunOn,
 } from "@work-system/ui/patterns/plugin/plugin-dialogs";
-import { PluginDirectoryDialog } from "@work-system/ui/patterns/plugin/plugin-directory";
+import type { PluginDirectoryProps } from "@work-system/ui/patterns/plugin/plugin-directory";
 import { useEffect, useRef, useState } from "react";
 import { CommandError } from "../../api";
 import type { SidebarProps } from "../../feature";
@@ -105,24 +105,31 @@ export function InstallPlugin(
   p: SidebarProps & {
     close: () => void;
     onAdded: (plugin: PluginItem) => void;
-    directory?: boolean;
     onViewPlugin?: (plugin: PluginItem) => void;
   },
 ) {
   const client = useQueryClient();
   const key = catalogKey(p.session);
+  const [values, setValues] = useState(initialAddPluginValues);
+  const browsing = values.source === "browse";
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [directoryChanged, setDirectoryChanged] = useState(false);
-  const installed = useInstalledCatalog(p.session, !!p.directory);
   const listing = useQuery({
     queryKey: [...key, "directory"],
     queryFn: ({ signal }) => p.command(c.browse, {}, signal),
-    enabled: !!p.directory,
+    enabled: browsing,
     staleTime: 60000,
     retry: false,
   });
-  const [values, setValues] = useState(initialAddPluginValues);
+  // A missing or denied command removes the source. A failed download can be retried.
+  const canBrowse = !(
+    listing.error instanceof CommandError &&
+    (listing.error.code === "unknown_command" ||
+      listing.error.status === 403 ||
+      listing.error.status === 404)
+  );
+  const installed = useInstalledCatalog(p.session, browsing && canBrowse);
   const [selection, setSelection] = useState<PackageUpload>();
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [chosenLocation, setRunOn] = useState<PluginRunOn>();
@@ -136,7 +143,7 @@ export function InstallPlugin(
   useEffect(() => () => inspecting.current?.abort(), []);
   const projects = useQuery({
     queryKey: ["plugin-projects", p.session.workspace.id, p.session.member.id],
-    enabled: !p.directory && values.source === "project",
+    enabled: values.source === "project",
     queryFn: ({ signal }) => p.command(projectCommands.browse, {}, signal),
   });
   const { projectId, folderPath } = values;
@@ -147,6 +154,7 @@ export function InstallPlugin(
       p.command(c.listCandidates, { projectId: projectId ?? "" }, signal),
   });
   const inspect = useMutation({
+    networkMode: "always",
     mutationFn: async ({
       signal,
       entry,
@@ -154,6 +162,7 @@ export function InstallPlugin(
       signal: AbortSignal;
       entry?: DirectoryPlugin;
     }): Promise<InspectedPlugin> => {
+      signal.throwIfAborted();
       if (entry) {
         const source = {
           source: "directory",
@@ -183,14 +192,24 @@ export function InstallPlugin(
           values.remoteName,
           signal,
         );
-      if (!projectId || folderPath === null)
+      if (
+        values.source !== "project" ||
+        !projectId ||
+        folderPath === null ||
+        !paths.data?.paths.includes(folderPath)
+      )
         throw new Error("Choose a project folder.");
       const metadata = await p.command(
         c.inspect,
         { projectId, path: folderPath },
         signal,
       );
-      if (metadata.source !== "project" || metadata.projectId !== projectId)
+      signal.throwIfAborted();
+      if (
+        metadata.source !== "project" ||
+        metadata.projectId !== projectId ||
+        metadata.path !== folderPath
+      )
         throw new Error("The server did not verify this project folder.");
       return {
         metadata,
@@ -260,6 +279,7 @@ export function InstallPlugin(
     },
   );
   const add = useMutation({
+    networkMode: "always",
     mutationFn: async (inspected: InspectedPlugin) => {
       if (
         "source" in inspected.source &&
@@ -318,7 +338,6 @@ export function InstallPlugin(
     inspect.reset();
     add.reset();
     setDirectoryChanged(true);
-    setCategory("");
     void listing.refetch();
   }
   function resetReview() {
@@ -337,6 +356,7 @@ export function InstallPlugin(
     setRunOn(undefined);
   }
   function choose(file: File) {
+    if (values.source !== "package" || inspect.isPending || inspected) return;
     resetReview();
     setSelection(selectPackage(file));
     setValues({
@@ -348,56 +368,96 @@ export function InstallPlugin(
   function close() {
     if (!add.isPending) {
       inspecting.current?.abort();
+      // Resizing or dismissing a rail preview can unmount the original trigger.
+      // Let the dialog restore focus first, then precede the sidebar toggle fallback.
+      const sidebar = input.current?.closest(".ws-side");
+      if (sidebar) {
+        requestAnimationFrame(() => {
+          if (document.activeElement !== document.body) return;
+          const launcher = sidebar.querySelector<HTMLButtonElement>(
+            "button[data-add-plugin]:enabled",
+          );
+          const target = launcher?.getClientRects().length
+            ? launcher
+            : sidebar.querySelector<HTMLButtonElement>(
+                'button[data-app-id="custom-apps"]:enabled',
+              );
+          target?.focus({ preventScroll: true });
+        });
+      }
       p.close();
     }
   }
-  if (p.directory && !inspected) {
-    const rows = installed.data ?? [];
-    const entries =
-      listing.isError || (directoryChanged && listing.fetchStatus !== "idle")
-        ? undefined
-        : listing.data?.plugins;
-    return (
-      <PluginDirectoryDialog
-        items={entries ?? []}
-        installed={rows}
-        pending={inspect.isPending ? inspect.variables.entry?.name : undefined}
-        problem={
-          inspect.isError
+  const denied = browsing && !canBrowse;
+  useEffect(() => {
+    if (!denied || add.isPending) return;
+    inspecting.current?.abort();
+    inspect.reset();
+    add.reset();
+    setValues((current) => ({ ...current, source: "project" }));
+  }, [denied, add.isPending, inspect.reset, add.reset]);
+
+  function check(entry?: DirectoryPlugin) {
+    if (inspect.isPending || !!entry !== browsing || denied) return;
+    inspecting.current?.abort();
+    const controller = new AbortController();
+    inspecting.current = controller;
+    inspect.mutate({ signal: controller.signal, entry });
+  }
+
+  const rows = installed.data ?? [];
+  const directoryError =
+    listing.error?.message ??
+    installed.error?.message ??
+    (listing.isPaused || installed.isPaused
+      ? "Couldn't load the plugin directory. Check your connection and try again."
+      : undefined);
+  const entries =
+    directoryError || (directoryChanged && listing.fetchStatus !== "idle")
+      ? undefined
+      : listing.data?.plugins;
+  const directory: PluginDirectoryProps | undefined = canBrowse
+    ? {
+        items: entries ?? [],
+        installed: rows,
+        pending: inspect.isPending ? inspect.variables.entry?.name : undefined,
+        problem:
+          inspect.isError && inspect.variables.entry
             ? {
-                name: inspect.variables.entry?.name,
+                name: inspect.variables.entry.name,
                 message: inspect.error.message,
               }
-            : undefined
-        }
-        directoryChanged={directoryChanged}
-        loading={!entries || installed.isPending}
-        error={listing.error?.message ?? installed.error?.message}
-        search={search}
-        category={category}
-        onCategory={setCategory}
-        onSearch={setSearch}
-        onView={(name) => {
+            : undefined,
+        directoryChanged,
+        loading: !entries || installed.isPending,
+        error: directoryError,
+        search,
+        category,
+        onCategory: setCategory,
+        onSearch: setSearch,
+        onView: (name) => {
           const plugin = rows.find((row) => row.name === name);
-          if (plugin) p.onViewPlugin?.(plugin);
-        }}
-        onRetry={() => {
+          if (plugin && browsing && !inspect.isPending)
+            p.onViewPlugin?.(plugin);
+        },
+        onRetry: () => {
           inspect.reset();
           void listing.refetch();
           void installed.refetch();
-        }}
-        onSelect={(name) => {
+        },
+        onSelect: (name) => {
           const entry = entries?.find((row) => row.name === name);
-          if (!entry || inspect.isPending) return;
+          if (
+            !entry ||
+            !installed.isSuccess ||
+            rows.some((row) => row.name === name)
+          )
+            return;
           setDirectoryChanged(false);
-          const controller = new AbortController();
-          inspecting.current = controller;
-          inspect.mutate({ signal: controller.signal, entry });
-        }}
-        onClose={close}
-      />
-    );
-  }
+          check(entry);
+        },
+      }
+    : undefined;
   const sourceError =
     inspect.error ??
     add.error ??
@@ -422,8 +482,9 @@ export function InstallPlugin(
           if (!open) close();
         }}
         workspaceName={p.session.workspace.name}
+        directory={directory}
         content={
-          inspected
+          inspected && (!denied || add.isPending)
             ? {
                 step: "review",
                 review: reviewOf(inspected, inspect.variables?.entry),
@@ -438,9 +499,12 @@ export function InstallPlugin(
                 step: "source",
                 values,
                 projects: projects.data?.projects ?? [],
-                folders: paths.data?.paths ?? null,
+                folders:
+                  projects.isError || paths.isError
+                    ? null
+                    : (paths.data?.paths ?? null),
                 checking: inspect.isPending,
-                problems: sourceError ? [sourceError.message] : [],
+                problems: !browsing && sourceError ? [sourceError.message] : [],
               }
         }
         onValuesChange={(next) => {
@@ -454,12 +518,7 @@ export function InstallPlugin(
         onChooseFile={() => input.current?.click()}
         onDropFile={choose}
         onCancel={close}
-        onContinue={() => {
-          inspecting.current?.abort();
-          const controller = new AbortController();
-          inspecting.current = controller;
-          inspect.mutate({ signal: controller.signal });
-        }}
+        onContinue={() => check()}
         onConnect={() => void login.connect()}
         onBack={resetReview}
         onSecretsChange={(next) => {
@@ -477,7 +536,7 @@ export function InstallPlugin(
           setSecrets({});
         }}
         onAdd={() => {
-          if (inspected) add.mutate(inspected);
+          if (inspected && !denied && !add.isPending) add.mutate(inspected);
         }}
       />
     </>

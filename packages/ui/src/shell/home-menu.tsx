@@ -29,7 +29,6 @@ import {
   type CurrentIssueBadgeProps,
   SidebarChannelItem,
   SidebarFolderLabel,
-  SidebarGroupButton,
   SidebarGroupLabel,
   SidebarItems,
   SidebarItemsError,
@@ -49,7 +48,6 @@ import {
   PlusIcon,
   RotateCwIcon,
   SearchIcon,
-  SettingsIcon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
@@ -103,7 +101,6 @@ export type HomeMenuChannelActions = {
 
 /** Actions of the Issues item and the current Issue Badge of a project (03 사이드바의 Projects 묶음). */
 export type HomeMenuProjectActions = {
-  onOpenSettings?: (projectId: string) => void;
   onOpenIssues?: (projectId: string, target: OpenMenuTarget) => void;
   onCopyIssuesLink?: (projectId: string) => void;
   /** Opens the thread of the project's current issue. */
@@ -165,10 +162,7 @@ export type HomeMenuProps = {
   onCreateChannel?: (place: HomeMenuChannelPlace) => void;
   onBrowseChannels?: (place: HomeMenuChannelPlace) => void;
   channelActions?: HomeMenuChannelActions;
-  /**
-   * Items a project label's right-click menu adds after Create channel and
-   * Browse channels (03 사이드바의 Projects 묶음). Menu item rows.
-   */
+  /** Items both project menus add after Create channel and Browse channels (03 PJ-18). */
   projectMenuItems?: (projectId: string) => ReactNode;
 };
 
@@ -294,6 +288,7 @@ export function HomeMenu({
             label="Workspace"
             menu={{
               label: "Add channel",
+              hideTooltip: true,
               items: (
                 <ChannelEntryItems
                   onCreate={() => onCreateChannel?.(workspacePlace)}
@@ -321,6 +316,7 @@ export function HomeMenu({
           label="Projects"
           menu={{
             label: "Add project",
+            hideTooltip: true,
             items: (
               <>
                 <DropdownMenuItem onClick={onNewProject}>
@@ -370,33 +366,30 @@ export function HomeMenu({
           projectId: project.id,
         };
         const extraItems = projectMenuItems?.(project.id);
+        const menu = (
+          <>
+            <ChannelEntryItems
+              onCreate={() => onCreateChannel?.(projectPlace)}
+              onBrowse={() => onBrowseChannels?.(projectPlace)}
+            />
+            {extraItems && (
+              <>
+                <ContextMenuSeparator />
+                {extraItems}
+              </>
+            )}
+          </>
+        );
         return (
           <SidebarItems key={project.id}>
-            <LabelMenu
-              menu={
-                <>
-                  <ChannelEntryItems
-                    onCreate={() => onCreateChannel?.(projectPlace)}
-                    onBrowse={() => onBrowseChannels?.(projectPlace)}
-                  />
-                  {extraItems ? (
+            <LabelMenu menu={menu}>
+              <SidebarGroupLabel
+                type="project"
+                label={project.name}
+                items={menu}
+                badge={
+                  (project.folderNotFound || project.currentIssue) && (
                     <>
-                      <ContextMenuSeparator />
-                      {extraItems}
-                    </>
-                  ) : null}
-                </>
-              }
-            >
-              {project.currentIssue ||
-              project.folderNotFound ||
-              projectActions?.onOpenSettings ? (
-                <SidebarGroupLabel
-                  type="badge"
-                  prominent
-                  label={project.name}
-                  badge={
-                    <span className="flex shrink-0 items-center gap-1">
                       {project.folderNotFound && <FolderNotFoundIcon />}
                       {project.currentIssue && (
                         <CurrentIssueMenu
@@ -415,22 +408,10 @@ export function HomeMenu({
                           }
                         />
                       )}
-                      {projectActions?.onOpenSettings && (
-                        <SidebarGroupButton
-                          label={`Project settings for ${project.name}`}
-                          onClick={() =>
-                            projectActions.onOpenSettings?.(project.id)
-                          }
-                        >
-                          <SettingsIcon aria-hidden />
-                        </SidebarGroupButton>
-                      )}
-                    </span>
-                  }
-                />
-              ) : (
-                <SidebarGroupLabel type="base" prominent label={project.name} />
-              )}
+                    </>
+                  )
+                }
+              />
             </LabelMenu>
             <ContextMenu>
               <ContextMenuTrigger className="w-full">
@@ -582,6 +563,8 @@ function CurrentIssueMenu({
           render={
             <button
               type="button"
+              // Match the More trigger's explicit tab stop in macOS WebKit.
+              tabIndex={0}
               aria-label={`Open ${badge.issueKey}`}
               className="flex rounded-full outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
               onClick={() => onOpen("default")}

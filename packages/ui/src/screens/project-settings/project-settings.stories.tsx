@@ -9,17 +9,21 @@ import {
 } from "@work-system/ui/patterns/project/project-alert-dialogs";
 import { useState } from "react";
 import {
+  accessError,
   linkedFolder,
+  longMemberDetails,
   projectA,
   projectAMembers,
   projectARemainingAccess,
   SettingsFloatingWindow,
   SettingsTabHeader,
   SettingsWindow,
+  unlinkedMember,
 } from "./project-settings.fixtures";
 import {
   type ProjectLocalFolder,
   type ProjectSettingsContent,
+  type ProjectSettingsMember,
   type ProjectSettingsProject,
   ProjectSettingsScreen,
   type ProjectSettingsScreenProps,
@@ -43,6 +47,7 @@ function Settings(props: Partial<ProjectSettingsScreenProps>) {
       workspaceName="TeamName"
       nameDraft={nameDraft}
       onNameDraftChange={setNameDraft}
+      onAcceptInvitation={() => {}}
       content={ready({})}
       {...props}
     />
@@ -72,6 +77,24 @@ function ready(
   };
 }
 
+function memberExample(
+  changes: Record<string, Partial<ProjectSettingsMember>>,
+  role: ProjectSettingsProject["role"] = "owner",
+  extra: ProjectSettingsMember[] = [],
+) {
+  const content = ready({ role });
+  return {
+    ...content,
+    members: [
+      ...content.members.map((member) => ({
+        ...member,
+        ...changes[member.id],
+      })),
+      ...extra,
+    ],
+  };
+}
+
 /** The owner sees every control. Mina's invitation waits and granting James access failed. */
 export const Owner: Story = {
   render: () => (
@@ -81,11 +104,35 @@ export const Owner: Story = {
   ),
 };
 
-/** An admin can't change roles or remove the other admin. */
+export const MemberAccessRetrying: Story = {
+  render: () => (
+    <SettingsWindow>
+      <Settings content={memberExample({ james: { retryingAccess: true } })} />
+    </SettingsWindow>
+  ),
+};
+
+export const MemberAccessError: Story = {
+  render: () => (
+    <SettingsWindow>
+      <Settings content={memberExample({ james: { accessError } })} />
+    </SettingsWindow>
+  ),
+};
+
+export const LongMemberNames: Story = {
+  render: () => (
+    <SettingsWindow>
+      <Settings content={memberExample(longMemberDetails)} />
+    </SettingsWindow>
+  ),
+};
+
+/** An admin can remove members but cannot change roles. */
 export const Admin: Story = {
   render: () => (
     <SettingsWindow>
-      <Settings content={ready({ role: "admin" })} />
+      <Settings content={memberExample({}, "admin", [unlinkedMember])} />
     </SettingsWindow>
   ),
 };
@@ -94,7 +141,25 @@ export const Admin: Story = {
 export const Member: Story = {
   render: () => (
     <SettingsWindow>
-      <Settings content={ready({ role: "member" })} />
+      <Settings
+        content={memberExample(
+          { jinsu: { access: "pending" }, mina: { access: "granted" } },
+          "member",
+        )}
+      />
+    </SettingsWindow>
+  ),
+};
+
+export const MemberAccessFailed: Story = {
+  render: () => (
+    <SettingsWindow>
+      <Settings
+        content={memberExample(
+          { jinsu: { access: "failed" }, james: { access: "granted" } },
+          "member",
+        )}
+      />
     </SettingsWindow>
   ),
 };
@@ -236,7 +301,21 @@ export const NoAccess: Story = {
 export const FloatingTab: Story = {
   render: () => (
     <SettingsFloatingWindow>
-      <Settings layout="narrow" header={null} />
+      <Settings
+        layout="narrow"
+        header={null}
+        content={memberExample(
+          {
+            james: {
+              person: { name: "Alexandria Catherine Montgomery-Fitzgerald" },
+              githubLogin: "alexandria-montgomery-fitzgerald-work",
+              accessError,
+            },
+          },
+          "owner",
+          [unlinkedMember],
+        )}
+      />
     </SettingsFloatingWindow>
   ),
 };

@@ -19,6 +19,7 @@ extern "C" {
         id: *const c_char,
         title: *const c_char,
         body: *const c_char,
+        sound: bool,
     );
     fn ws_notification_remove(scope: *const c_char, id: *const c_char);
     fn ws_notification_clear(scope: *const c_char);
@@ -81,6 +82,8 @@ pub enum Action {
         id: String,
         title: String,
         body: String,
+        #[serde(default)]
+        sound: bool,
     },
     Remove {
         ids: Vec<String>,
@@ -174,10 +177,21 @@ pub async fn notification(window: WebviewWindow, action: Action) -> Result<Value
     let scope = text(&active)?;
     match action {
         Action::Badge { count } => unsafe { ws_notification_badge(count) },
-        Action::Deliver { id, title, body } => {
+        Action::Deliver {
+            id,
+            title,
+            body,
+            sound,
+        } => {
             let (id, title, body) = (text(&id)?, text(&title)?, text(&body)?);
             unsafe {
-                ws_notification_deliver(scope.as_ptr(), id.as_ptr(), title.as_ptr(), body.as_ptr());
+                ws_notification_deliver(
+                    scope.as_ptr(),
+                    id.as_ptr(),
+                    title.as_ptr(),
+                    body.as_ptr(),
+                    sound,
+                );
             }
         }
         Action::Remove { ids } => {
@@ -203,4 +217,33 @@ pub async fn notification(window: WebviewWindow, action: Action) -> Result<Value
         | Action::OpenSettings => unreachable!(),
     }
     Ok(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delivery_only_plays_sound_when_explicitly_requested() {
+        let mut message = json!({
+            "type": "deliver",
+            "id": "opaque",
+            "title": "Work System",
+            "body": "You have a new notification."
+        });
+        for value in [None, Some(false), Some(true)] {
+            if let Some(enabled) = value {
+                message["sound"] = json!(enabled);
+            }
+            let Action::Deliver { id, sound, .. } =
+                serde_json::from_value(message.clone()).unwrap()
+            else {
+                panic!("expected a delivery");
+            };
+            assert_eq!(id, "opaque");
+            assert_eq!(sound, value == Some(true));
+        }
+        message["sound"] = json!("yes");
+        assert!(serde_json::from_value::<Action>(message).is_err());
+    }
 }

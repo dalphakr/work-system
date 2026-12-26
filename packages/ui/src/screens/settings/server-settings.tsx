@@ -16,7 +16,11 @@ import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { Switch } from "@work-system/ui/components/ui/switch";
 import { CircleAlertIcon, CircleCheckIcon, RotateCwIcon } from "lucide-react";
 import { useId } from "react";
-import { SettingsCopyField } from "./settings-parts";
+import {
+  type AddressCopyProps,
+  addressCopyProps,
+  SettingsCopyField,
+} from "./settings-parts";
 
 export type ServerStatus = "starting" | "running" | "stopped" | "error";
 
@@ -27,7 +31,7 @@ const statusLabel: Record<ServerStatus, string> = {
   error: "Error",
 };
 
-export interface ServerSettingsProps {
+export interface ServerSettingsProps extends AddressCopyProps {
   status: ServerStatus;
   /** Restart server while running. Leave it out where the app can't restart the server. */
   onRestart?: () => void;
@@ -74,11 +78,6 @@ export interface ServerSettingsProps {
   };
   /** What teammates get in invites and Copy link (A-61). null while there is none. */
   shareAddress: string | null;
-  onCopy?: (address: string) => void;
-  /** The address just copied, for its Copied state. */
-  copied?: string;
-  /** The address whose copy failed, for its error line. */
-  copyFailed?: string;
 }
 
 /**
@@ -93,9 +92,7 @@ export function ServerSettings({
   localNetwork,
   publicAddress,
   shareAddress,
-  onCopy,
-  copied,
-  copyFailed,
+  ...copy
 }: ServerSettingsProps) {
   const switchId = useId();
   const addressId = useId();
@@ -111,14 +108,12 @@ export function ServerSettings({
       ? gitHubAppUrls(draft)
       : null;
   const checkedAddress = githubUrls && draft;
-  const copyProps = (address: string) => ({
-    value: address,
-    onCopy: onCopy && (() => onCopy(address)),
-    copied: copied === address,
-    copyFailed: copyFailed === address,
-  });
   return (
-    <div data-slot="server-settings" className="flex min-w-0 flex-col gap-5">
+    <div
+      data-slot="server-settings"
+      // token-check-ignore-next-line: Match the 1px top inset of the GitHub settings cards.
+      className="flex min-w-0 flex-col gap-5 pt-px"
+    >
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -183,11 +178,11 @@ export function ServerSettings({
 
       <Separator />
       <FieldSet className="min-w-0">
-        <FieldLegend>Local network</FieldLegend>
+        <FieldLegend className="mb-4">Local network</FieldLegend>
         <FieldGroup className="gap-4">
           <Field orientation="horizontal">
             <FieldContent>
-              <FieldLabel htmlFor={switchId}>
+              <FieldLabel htmlFor={switchId} className="leading-5">
                 Allow local network access
               </FieldLabel>
               {!localNetwork.allowed && (
@@ -216,7 +211,7 @@ export function ServerSettings({
                   <SettingsCopyField
                     key={address}
                     label="Local network address"
-                    {...copyProps(address)}
+                    {...addressCopyProps(address, copy)}
                   />
                 ))}
                 <FieldDescription className="text-caption/5 tracking-normal">
@@ -259,14 +254,14 @@ export function ServerSettings({
       >
         <Field>
           <h3>
-            <FieldLabel htmlFor={addressId} className="text-base">
+            <FieldLabel htmlFor={addressId} className="text-base leading-6">
               Public address
             </FieldLabel>
           </h3>
           {!publicAddress.error && !checkedAddress && (
             <FieldDescription
               id={`${addressId}-help`}
-              className="text-caption/5 tracking-normal"
+              className="text-caption/5 tracking-normal nth-last-2:mt-0"
             >
               An HTTPS address from your own domain or tunnel, for teammates
               outside your network.
@@ -275,9 +270,9 @@ export function ServerSettings({
           <div className="flex flex-wrap items-center gap-2">
             <Input
               id={addressId}
-              className="grow basis-48"
+              className="grow basis-48 font-sans text-sm leading-5 font-normal text-foreground"
               type="url"
-              placeholder="https://workspace.example.com"
+              placeholder="https://work.example.com"
               aria-invalid={publicAddress.error ? true : undefined}
               aria-describedby={`${addressId}-help`}
               disabled={busy}
@@ -334,32 +329,32 @@ export function ServerSettings({
           )}
         </Field>
         {checkedAddress && (
-          <>
-            <FieldDescription className="text-caption/5 tracking-normal wrap-anywhere">
+          <div className="flex min-w-0 flex-col gap-5">
+            <p className="text-caption/5 tracking-normal text-muted-foreground wrap-anywhere">
               After you save, new invites, password resets and Copy link use{" "}
               {checkedAddress}. Links you already shared keep their address, so
               share new links if it stops working.
-            </FieldDescription>
+            </p>
             {/* Its own group under the address, with the names GitHub's settings use, since a
                 narrow dialog cuts the URLs before /callback and /webhook. */}
-            <FieldSet className="min-w-0">
-              <FieldLegend>GitHub App URLs</FieldLegend>
-              <FieldDescription className="text-caption/5 tracking-normal">
+            <FieldSet className="min-w-0 gap-3">
+              <FieldLegend className="mb-2">GitHub App URLs</FieldLegend>
+              <p className="text-caption/5 tracking-normal text-muted-foreground">
                 If you use a GitHub App, update these URLs in its GitHub
                 settings.
-              </FieldDescription>
+              </p>
               <SettingsCopyField
                 label="Callback URL"
                 showLabel
-                {...copyProps(githubUrls.callback)}
+                {...addressCopyProps(githubUrls.callback, copy)}
               />
               <SettingsCopyField
                 label="Webhook URL"
                 showLabel
-                {...copyProps(githubUrls.webhook)}
+                {...addressCopyProps(githubUrls.webhook, copy)}
               />
             </FieldSet>
-          </>
+          </div>
         )}
       </form>
 
@@ -367,12 +362,12 @@ export function ServerSettings({
       {shareAddress ? (
         <Field>
           <h3 className="text-base font-medium">Workspace address</h3>
-          <FieldDescription className="text-caption/5 tracking-normal">
+          <FieldDescription className="text-caption/5 tracking-normal nth-last-2:mt-0">
             Invites and Copy link use this address.
           </FieldDescription>
           <SettingsCopyField
             label="Workspace address"
-            {...copyProps(shareAddress)}
+            {...addressCopyProps(shareAddress, copy)}
           />
         </Field>
       ) : (

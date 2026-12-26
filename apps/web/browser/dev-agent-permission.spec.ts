@@ -103,8 +103,11 @@ test("Dev details ask for Agent tool permission again when the CRM command chang
       },
       { times: 1 },
     );
+    await page
+      .getByRole("button", { name: "Add to Apps", exact: true })
+      .click();
     await clickClock(
-      page.getByRole("button", { name: "Load from folder", exact: true }),
+      page.getByRole("menuitem", { name: "Load from folder…", exact: true }),
     );
     const load = page.getByRole("dialog", { name: "Load from folder" });
     const projectChoice = load.getByLabel("Project", { exact: true });

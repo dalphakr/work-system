@@ -718,11 +718,54 @@ test("a second account's reply updates the bell, Home and only hidden thread fra
       .getByRole("button", { name: "Notifications", exact: true })
       .last()
       .click();
+    const banners = page.getByRole("dialog").getByRole("group", {
+      name: "Show banners for",
+    });
+    await expect(banners.getByRole("radio")).toHaveCount(3);
+    await expect
+      .poll(() =>
+        banners.evaluate((group) => {
+          const legend = group.querySelector("legend");
+          const [first, second, third] = group.querySelectorAll(
+            '[data-slot="field"]',
+          );
+          if (!legend || !first || !second || !third) return null;
+          const list = group.querySelector('[role="radiogroup"]');
+          const label = first.querySelector("label");
+          const radio = first.querySelector('[role="radio"]');
+          const other = second.querySelector("label");
+          if (!list || !label || !radio || !other) return null;
+          const start = first.getBoundingClientRect().top;
+          return [
+            getComputedStyle(legend).fontSize,
+            getComputedStyle(legend).fontWeight,
+            getComputedStyle(label).fontSize,
+            getComputedStyle(label).fontWeight,
+            getComputedStyle(label).backgroundColor ===
+              getComputedStyle(other).backgroundColor,
+            list.getBoundingClientRect().top -
+              legend.getBoundingClientRect().bottom,
+            second.getBoundingClientRect().top - start,
+            third.getBoundingClientRect().top -
+              second.getBoundingClientRect().top,
+            first.getBoundingClientRect().right -
+              radio.getBoundingClientRect().right,
+            list.getBoundingClientRect().height,
+          ];
+        }),
+      )
+      .toEqual(["16px", "500", "14px", "400", true, 12, 49, 49, 12, 148]);
+    const notifications = page
+      .getByRole("dialog")
+      .locator('[data-slot="notification-settings"]');
+    await expect(notifications.getByRole("heading", { level: 3 })).toHaveText([
+      "Channels and direct messages",
+      "On this device",
+    ]);
     await expect(
-      page
-        .getByRole("dialog")
-        .getByText(/Show banners for|System Settings › Notifications/i)
-        .first(),
+      notifications.getByRole("button", {
+        name: "Choose for each conversation",
+      }),
     ).toBeVisible();
   } finally {
     await guest.close();

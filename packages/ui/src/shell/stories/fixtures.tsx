@@ -5,6 +5,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@work-system/ui/components/ui/dropdown-menu";
+import { ProjectMenuItems } from "@work-system/ui/patterns/project/project-menu-items";
 import {
   ThreadMenuItems,
   type ThreadMenuItemsProps,
@@ -31,7 +32,6 @@ import {
   UserRoundIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { fn } from "storybook/test";
 
 // Values from the Figma reference frames and docs/디자인/예시 데이터.md in the vault.
 
@@ -48,9 +48,11 @@ export const pinnedApps: PinnedApp[] = [
 
 export const homeMenu: Pick<
   HomeMenuProps,
-  "workspaceChannels" | "projects" | "projectActions"
+  "workspaceChannels" | "projects" | "projectMenuItems"
 > = {
-  projectActions: { onOpenSettings: fn() },
+  projectMenuItems: () => (
+    <ProjectMenuItems localFolder="linked" hasCurrentIssue canLeave />
+  ),
   workspaceChannels: [{ id: "all-hands", name: "전체 공지" }],
   projects: [
     {

@@ -37,28 +37,15 @@ export const memberOptions: ProjectMemberOption[] = [
 
 export const creatorId = "jinsu";
 
-/** Existing repository with PJ-04 defaults: name from the repository, Private, only the creator. */
-export const existingRepositoryValues: NewProjectValues = {
-  source: "existing",
-  repository: "teamname/design",
-  owner: null,
-  repositoryName: "",
-  name: "Design",
-  identifier: "DES",
-  visibility: "private",
-  memberIds: ["jinsu"],
+/** Seed only explicit choices so switching modes can recompute the defaults. */
+export const existingRepositoryValues: Partial<NewProjectValues> = {
+  repository: "teamname/mobile-app",
 };
 
 /** New repository with the editable PJ-04 defaults. */
-export const newRepositoryValues: NewProjectValues = {
+export const newRepositoryValues: Partial<NewProjectValues> = {
   source: "new",
-  repository: null,
-  owner: "teamname",
-  repositoryName: "Design",
-  name: "Design",
-  identifier: "DES",
-  visibility: "public",
-  memberIds: [creatorId],
+  name: "Mobile App",
 };
 
 /** Local changes on main before PRA-001 becomes the current issue. */

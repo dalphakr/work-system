@@ -151,6 +151,9 @@ export type SidebarProps = {
   railOnly?: boolean;
   /** A ShellAppId, the id of a pinned app, or TAB_LIST_APP_ID. */
   selectedAppId: string;
+  /** Previewing another menu leaves the current app selected. */
+  previewAppId?: string;
+  onLeavePreview?: () => void;
   pinnedApps: PinnedApp[];
   /** The complete order of pinned app IDs after a drop (07 PE-06). The caller saves it. */
   onReorderPinnedApps?: (ids: string[]) => void;
@@ -246,6 +249,8 @@ export function Sidebar({
   collapsed = false,
   railOnly = false,
   selectedAppId,
+  previewAppId,
+  onLeavePreview,
   pinnedApps,
   onReorderPinnedApps,
   disabledAppIds = [],
@@ -292,6 +297,36 @@ export function Sidebar({
 }: SidebarProps) {
   const [updateToasts] = useState(() => createToastManager());
   const compact = collapsed && !railOnly;
+  const railPreview = preview && layout === "landscape" && !!onPreviewApp;
+  const sidebarRef = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    const sidebar = sidebarRef.current;
+    if (!railPreview || !sidebar || !onLeavePreview) return;
+    const doc = sidebar.ownerDocument;
+    const leave = () => {
+      // Base UI mounts menu popups and their backdrops in a portal. Escape
+      // restores focus to the trigger before the next pointer movement.
+      if (!sidebar.querySelector("[data-popup-open][data-pressed]"))
+        onLeavePreview();
+    };
+    const move = (event: globalThis.PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        sidebar.contains(target) &&
+        target.closest('[data-slot="service-menu"], [data-sidebar-toggle]')
+      )
+        return;
+      leave();
+    };
+    doc.addEventListener("pointermove", move, true);
+    doc.documentElement.addEventListener("pointerleave", leave);
+    return () => {
+      doc.removeEventListener("pointermove", move, true);
+      doc.documentElement.removeEventListener("pointerleave", leave);
+    };
+  }, [railPreview, onLeavePreview]);
 
   function appButtonProps(appId: string) {
     const selected = appId === selectedAppId;
@@ -299,7 +334,11 @@ export function Sidebar({
       appId,
       layout,
       selected,
-      expanded: onPreviewApp && !collapsed && !notificationsOpen && selected,
+      expanded:
+        onPreviewApp &&
+        !collapsed &&
+        !notificationsOpen &&
+        appId === (previewAppId ?? selectedAppId),
       onPreviewApp,
       onSelect: () => onSelectApp?.(appId),
     };
@@ -413,7 +452,7 @@ export function Sidebar({
       data-tauri-drag-region="deep"
       className={cn(
         "flex h-11 w-full shrink-0 items-center overflow-hidden px-2",
-        railOnly && "pointer-events-auto",
+        (railOnly || railPreview) && "pointer-events-auto",
       )}
     >
       <AppUpdateAnnouncement
@@ -449,6 +488,7 @@ export function Sidebar({
               size="icon-sm"
               className="text-muted-foreground aria-expanded:not-hover:bg-transparent aria-expanded:not-hover:text-muted-foreground"
               aria-label={toggleLabel}
+              data-sidebar-toggle=""
               aria-expanded={!collapsed}
               onClick={onToggleSidebar}
               onKeyDownCapture={(event) => {
@@ -584,7 +624,10 @@ export function Sidebar({
     // The transparent top border keeps the 1px offset of the Figma Menu List Area.
     <div
       data-slot="menu-list-area"
-      className="flex min-h-0 min-w-0 flex-1 flex-col self-stretch overflow-hidden border-t border-transparent"
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col self-stretch overflow-hidden border-t border-transparent",
+        railPreview && "rounded-lg bg-sidebar shadow-md ring-1 ring-border",
+      )}
     >
       <div
         data-slot="menu-header"
@@ -760,6 +803,7 @@ export function Sidebar({
 
   return (
     <aside
+      ref={sidebarRef}
       data-slot="sidebar"
       data-layout={layout}
       data-collapsed={collapsed ? "" : undefined}
@@ -767,19 +811,26 @@ export function Sidebar({
       className={cn(
         "flex h-full w-75 shrink-0 flex-col overflow-hidden",
         railOnly && "pointer-events-none",
+        railPreview && "pointer-events-none overflow-visible",
       )}
     >
       {appMenu}
       {layout === "landscape" ? (
         <div
           data-slot="service-menu"
-          className={cn("flex min-h-0 w-full flex-1", preview && "bg-sidebar")}
+          className={cn(
+            "flex min-h-0 flex-1",
+            // Stretch by the rail's extra 4px gutter so the menu retains
+            // the same inner width as the expanded sidebar.
+            railPreview ? "pointer-events-auto -mr-1 mb-1" : "w-full",
+          )}
         >
           <div
             data-slot="app-list-area"
             className={cn(
-              "flex h-full w-14 shrink-0 flex-col pb-1 pl-1",
-              (railOnly || preview) && "w-15 pr-1",
+              "flex w-14 shrink-0 flex-col pb-1 pl-1",
+              railPreview ? "-mb-1 min-h-0" : "h-full",
+              (railOnly || railPreview) && "w-15 pr-1",
               railOnly && "pointer-events-auto",
             )}
           >

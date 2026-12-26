@@ -64,7 +64,7 @@ import {
   LinkIcon,
   SettingsIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef } from "react";
+import { useId } from "react";
 import { MembersCombobox, type ProjectMemberOption } from "./members-combobox";
 import { suggestRepositoryName } from "./new-project-defaults";
 
@@ -200,20 +200,15 @@ export function NewProjectDialog({
     identifier: useId(),
     members: useId(),
   };
-  const nameRef = useRef<HTMLInputElement>(null);
-  // The dialog can open with only Cancel while the GitHub check is pending.
-  useEffect(() => {
-    if (open && github === "ready") nameRef.current?.focus();
-  }, [open, github]);
   const repositoryConnected =
     errors?.repositoryConnected === true ||
     errors?.repositoryConnectedTo !== undefined;
+  const selectedOwner = owners.find((item) => item.login === values.owner);
   const repositoryPicked =
     values.source === "existing"
       ? repositories?.some((item) => item.fullName === values.repository) &&
         !repositoryConnected
-      : owners.some((item) => item.login === values.owner) &&
-        !errors?.repositoryName;
+      : !!selectedOwner && !errors?.repositoryName;
   const canCreate =
     github === "ready" &&
     repositoryPicked &&
@@ -227,7 +222,6 @@ export function NewProjectDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-slot="new-project-dialog"
-        initialFocus={github === "ready" ? nameRef : undefined}
         className="max-h-11/12 sm:max-w-120"
       >
         <DialogHeader>
@@ -246,35 +240,22 @@ export function NewProjectDialog({
               disabled={creating}
               className="flex min-w-0 shrink-0 flex-col gap-4"
             >
-              <Field>
-                <FieldLabel htmlFor={ids.name}>Project name</FieldLabel>
-                <Input
-                  ref={nameRef}
-                  id={ids.name}
-                  value={values.name}
-                  maxLength={50}
-                  onChange={(event) => update?.({ name: event.target.value })}
-                />
-              </Field>
               <Tabs
                 value={values.source}
                 onValueChange={(source: NewProjectSource) =>
-                  update?.({
-                    source,
-                    visibility: source === "new" ? "public" : "private",
-                  })
+                  update?.({ source })
                 }
               >
-                <TabsList className="w-full">
-                  <TabsTrigger value="new" disabled={!owners.length}>
-                    New repository
-                  </TabsTrigger>
+                <TabsList aria-label="Repository source" className="w-full">
                   <TabsTrigger value="existing">
                     Existing repository
                   </TabsTrigger>
+                  <TabsTrigger value="new" disabled={!owners.length}>
+                    New repository
+                  </TabsTrigger>
                 </TabsList>
               </Tabs>
-              {values.source === "existing" ? (
+              {values.source === "existing" && (
                 <Field data-invalid={repositoryConnected || undefined}>
                   <FieldLabel htmlFor={ids.repository}>Repository</FieldLabel>
                   <Combobox
@@ -349,7 +330,17 @@ export function NewProjectDialog({
                     </FieldError>
                   )}
                 </Field>
-              ) : (
+              )}
+              <Field>
+                <FieldLabel htmlFor={ids.name}>Project name</FieldLabel>
+                <Input
+                  id={ids.name}
+                  value={values.name}
+                  maxLength={50}
+                  onChange={(event) => update?.({ name: event.target.value })}
+                />
+              </Field>
+              {values.source === "new" && (
                 <div className="flex gap-2">
                   <Field className="w-40 min-w-0 shrink-0">
                     <FieldLabel htmlFor={ids.owner}>Owner</FieldLabel>
@@ -361,9 +352,22 @@ export function NewProjectDialog({
                     >
                       <SelectTrigger id={ids.owner} className="w-full">
                         <SelectValue
-                          className="min-w-0 truncate"
+                          className="min-w-0"
                           placeholder="Select an owner"
-                        />
+                        >
+                          {selectedOwner && (
+                            <>
+                              <GitHubAccountAvatar
+                                account={selectedOwner}
+                                size="xs"
+                                aria-hidden
+                              />
+                              <span className="truncate">
+                                {selectedOwner.login}
+                              </span>
+                            </>
+                          )}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>

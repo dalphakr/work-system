@@ -3,7 +3,9 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@work-system/ui/components/ui/alert";
+import { Badge } from "@work-system/ui/components/ui/badge";
 import { Button } from "@work-system/ui/components/ui/button";
+import { Card } from "@work-system/ui/components/ui/card";
 import {
   Field,
   FieldContent,
@@ -28,6 +30,7 @@ import { cn } from "@work-system/ui/lib/utils";
 import { RetryButton } from "@work-system/ui/patterns/feedback/retry-button";
 import { PersonAvatar } from "@work-system/ui/patterns/pr/person-avatar";
 import type { ThreadPerson } from "@work-system/ui/patterns/thread/thread-parts";
+import { useReadOnlyTextInput } from "@work-system/ui/screens/settings/settings-parts";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -143,13 +146,14 @@ export function WorkspaceGitHubSettings({
   return (
     <div
       data-slot="workspace-github-settings"
-      className="flex min-w-0 flex-col gap-5"
+      // token-check-ignore-next-line: Leave room for the first card's 1px ring inside the scroll area.
+      className="flex min-w-0 flex-col gap-4 pt-px"
     >
       <SetupStep
         number={1}
         title="Create GitHub App"
         done={app !== null}
-        status={app && "App created"}
+        status={app && <Badge variant="green">App created</Badge>}
         description={
           app
             ? undefined
@@ -186,7 +190,13 @@ export function WorkspaceGitHubSettings({
         title="Install on GitHub"
         disabled={app === null}
         done={installed}
-        status={installed && installedStatus(installations)}
+        status={
+          installed && (
+            <Badge variant="green" className="max-w-full">
+              <span className="truncate">{installedStatus(installations)}</span>
+            </Badge>
+          )
+        }
         description={
           !installed
             ? "Install it on your GitHub account or organization and choose All repositories so every repository can be connected to a project."
@@ -213,8 +223,7 @@ export function WorkspaceGitHubSettings({
         disabled={!installed}
         done={installed && delivery === "webhooks"}
         status={
-          installed &&
-          !deliveryControls && (
+          installed && (
             <GitHubDeliveryStatus
               verified={delivery === "webhooks"}
               waiting={
@@ -274,32 +283,29 @@ function SetupStep({
       data-slot="github-setup-step"
       aria-labelledby={titleId}
       aria-disabled={disabled || undefined}
-      className={cn(
-        "flex gap-3 border-t pt-5 first:border-t-0 first:pt-0",
-        disabled && "text-muted-foreground",
-      )}
+      className={cn("min-w-0 shrink-0", disabled && "opacity-50")}
     >
-      <StepMarker number={number} done={done} />
-      <div className="flex min-w-0 flex-1 flex-col gap-4">
-        <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <h3 id={titleId} className="text-base font-medium">
+      <Card size="sm" className="gap-0 py-0">
+        <header className="flex items-start gap-2 p-3">
+          <StepMarker number={number} done={done} />
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <h3 id={titleId} className="text-sm font-medium text-foreground">
               {title}
             </h3>
-            {status && (
-              <span className="min-w-0 text-caption/5 tracking-normal text-muted-foreground wrap-anywhere">
-                {status}
-              </span>
-            )}
+            {status}
           </div>
-          {description && (
-            <p className="text-caption/5 tracking-normal text-muted-foreground">
-              {description}
-            </p>
-          )}
-        </div>
-        {children}
-      </div>
+        </header>
+        {(description || children) && (
+          <div className="flex min-w-0 flex-col gap-3 border-t p-3 has-[>[data-slot=github-app]]:pt-2">
+            {description && (
+              <p className="text-caption/5 tracking-normal text-muted-foreground">
+                {description}
+              </p>
+            )}
+            {children}
+          </div>
+        )}
+      </Card>
     </section>
   );
 }
@@ -309,12 +315,12 @@ function StepMarker({ number, done }: { number: number; done: boolean }) {
     return (
       <CircleCheckIcon
         aria-label="Done"
-        className="mt-1 size-4 shrink-0 text-success-foreground"
+        className="size-5 shrink-0 text-success-foreground"
       />
     );
   }
   return (
-    <span className="mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border text-xs font-medium text-muted-foreground">
+    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground">
       {number}
     </span>
   );
@@ -470,6 +476,26 @@ function StepAction({
   return children;
 }
 
+function GitHubLink({
+  children,
+  onClick,
+}: {
+  children: string;
+  onClick?: () => void;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="-mr-2 ml-auto text-muted-foreground"
+      onClick={onClick}
+    >
+      {children}
+      <ExternalLinkIcon data-icon="inline-end" />
+    </Button>
+  );
+}
+
 function CreatedApp({
   name,
   canManage,
@@ -479,18 +505,24 @@ function CreatedApp({
   canManage: boolean;
   onEdit?: () => void;
 }) {
+  const id = useId();
+  const input = useReadOnlyTextInput(name);
   return (
-    <div
-      data-slot="github-app"
-      className="flex flex-wrap items-center justify-between gap-2"
-    >
-      <span className="min-w-0 text-sm wrap-anywhere">{name}</span>
-      {canManage && (
-        <Button variant="link" className="underline" size="sm" onClick={onEdit}>
-          Edit on GitHub
-          <ExternalLinkIcon />
-        </Button>
-      )}
+    <div data-slot="github-app" className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
+        <FieldLabel htmlFor={id} className="leading-5">
+          App name
+        </FieldLabel>
+        {canManage && <GitHubLink onClick={onEdit}>Edit on GitHub</GitHubLink>}
+      </div>
+      <Input
+        ref={input}
+        id={id}
+        type="text"
+        value={name}
+        readOnly
+        className="font-sans text-sm leading-5 font-normal text-foreground"
+      />
     </div>
   );
 }
@@ -515,17 +547,17 @@ function Installations({
   onCancel,
 }: InstallationsProps) {
   return (
-    <div data-slot="github-installations" className="flex flex-col gap-3">
+    <div data-slot="github-installations" className="flex flex-col gap-2">
       {installations.length > 0 && (
         <ItemGroup>
           {installations.map((installation) => (
             <Item
               key={installation.id}
               role="listitem"
-              className="px-0"
+              className="border-0 p-0"
               size="xs"
             >
-              <ItemMedia>
+              <ItemMedia className="self-center! translate-y-0!">
                 <GitHubAccountAvatar account={installation.account} size="sm" />
               </ItemMedia>
               <ItemContent className="min-w-0 basis-32">
@@ -541,16 +573,10 @@ function Installations({
                 </ItemDescription>
               </ItemContent>
               {canManage && (
-                <ItemActions>
-                  <Button
-                    variant="link"
-                    className="underline"
-                    size="sm"
-                    onClick={() => onConfigure?.(installation.id)}
-                  >
+                <ItemActions className="ml-auto">
+                  <GitHubLink onClick={() => onConfigure?.(installation.id)}>
                     Configure on GitHub
-                    <ExternalLinkIcon />
-                  </Button>
+                  </GitHubLink>
                 </ItemActions>
               )}
             </Item>
@@ -568,7 +594,7 @@ function Installations({
             <Button
               variant="ghost"
               size="sm"
-              className="self-start"
+              className="-ml-2 mt-1.5 mb-1 self-start pl-1"
               onClick={onInstall}
             >
               <PlusIcon />

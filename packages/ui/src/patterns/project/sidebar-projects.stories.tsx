@@ -42,7 +42,6 @@ function Projects(props: Partial<HomeMenuProps>) {
     >
       <HomeMenu
         {...homeMenu}
-        projectActions={{ onOpenSettings: openProjectSettings }}
         selected={{ kind: "channel", channelId: "project-a-discussion" }}
         projectMenuItems={(projectId) => (
           <ProjectMenuItems
@@ -53,6 +52,7 @@ function Projects(props: Partial<HomeMenuProps>) {
               )?.currentIssue,
             )}
             canLeave={projectId !== "project-a"}
+            onOpenSettings={() => openProjectSettings(projectId)}
           />
         )}
         {...props}
@@ -93,10 +93,20 @@ export const JoinedProjectChannel: Story = {
     await expect(channel).toHaveAttribute("aria-current", "page");
     await expect(channel).toHaveTextContent(/^general$/);
     await expect(channel).toHaveAccessibleDescription("Main channel");
-    const settings = within(canvasElement).getByRole("button", {
-      name: "Project settings for Project A",
+    const canvas = within(canvasElement);
+    const more = canvas.getByRole("button", {
+      name: "More actions for Project A",
     });
-    await userEvent.click(settings);
+    await expect(more).not.toBeVisible();
+    canvas.getByRole("button", { name: "Add project" }).focus();
+    await userEvent.tab();
+    await expect(more).toHaveFocus();
+    await expect(more).toBeVisible();
+    await userEvent.click(more);
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await body.findByRole("menuitem", { name: "Project settings" }),
+    );
     await expect(openProjectSettings).toHaveBeenCalledWith("project-a");
   },
 };
@@ -202,6 +212,11 @@ export const ProjectLabelMenu: Story = {
       keys: "[MouseRight]",
       target: await within(canvasElement).findByText("Project A"),
     });
+    await expect(
+      await within(canvasElement.ownerDocument.body).findByRole("menuitem", {
+        name: "Project settings",
+      }),
+    ).toBeVisible();
   },
 };
 

@@ -129,10 +129,6 @@ export function useHomeProjectActions(
     title: projectSettingsTitle(project.name),
   });
   const projectActions: HomeMenuProjectActions = {
-    onOpenSettings: (id) => {
-      const row = byId.get(id);
-      if (row) p.navigate(projectSettings(row.project));
-    },
     onOpenIssues: (id, target) => open(issues(id), target),
     onCopyIssuesLink: (id) => copy(issues(id)),
     onOpenCurrentIssue: (id, target) => {

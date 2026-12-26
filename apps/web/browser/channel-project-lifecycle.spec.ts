@@ -119,9 +119,34 @@ test("project folder channels follow main-channel rotation, workspace admin limi
         .filter({ hasText: "general" }),
     ).toHaveCount(0);
 
-    // B joins Project A's general through Browse channels.
+    // Both menus expose project settings. Only a non-owner can leave.
+    for (const page of [ownerPage, peerPage]) {
+      const group = projectGroup(page, "Project A");
+      const label = group.getByText("Project A", { exact: true });
+      await label.hover();
+      const more = group.getByRole("button", {
+        name: "More actions for Project A",
+      });
+      await more.click();
+      await expect(
+        page.getByRole("menuitem", { name: "Project settings" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("menuitem", { name: "Leave project" }),
+      ).toHaveCount(page === peerPage ? 1 : 0);
+      await page.keyboard.press("Escape");
+      await expect(more).toBeFocused();
+    }
+
+    // B joins Project A's general from its project menu.
     await peerProject
-      .getByRole("button", { name: "Browse channels", exact: true })
+      .getByText("Project A", { exact: true })
+      .click({ button: "right" });
+    await expect(
+      peerPage.getByRole("menuitem", { name: "Project settings" }),
+    ).toBeVisible();
+    await peerPage
+      .getByRole("menuitem", { name: "Browse channels", exact: true })
       .click();
     const peerBrowse = peerPage.getByRole("dialog", {
       name: "Browse channels",

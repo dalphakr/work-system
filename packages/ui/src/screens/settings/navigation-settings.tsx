@@ -4,7 +4,13 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@work-system/ui/components/ui/native-select";
-import { useId } from "react";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@work-system/ui/components/ui/tabs";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 
 const areas = [
   ["main", "Main frame"],
@@ -129,6 +135,125 @@ function NavigationChoice<T extends string>({
   );
 }
 
+function FrameSettings({
+  actionFor,
+  onChange,
+  pending,
+  error,
+}: Pick<
+  NavigationSettingsContentProps,
+  "actionFor" | "onChange" | "pending" | "error"
+>) {
+  const errorArea = areas.find(([area]) =>
+    error?.field.startsWith(`${area}.`),
+  )?.[0];
+  const [frame, setFrame] = useState<Area>(errorArea ?? "main");
+  const strip = useRef<HTMLDivElement>(null);
+
+  // A fresh failure reveals its frame once. The caller recreates error on render.
+  useLayoutEffect(() => {
+    if (!errorArea || !error?.field || !error.message) return;
+    setFrame(errorArea);
+    const viewport = strip.current;
+    if (viewport?.contains(viewport.ownerDocument.activeElement)) {
+      viewport
+        .querySelector<HTMLElement>(`[data-frame="${errorArea}"]`)
+        ?.focus({ preventScroll: true });
+    }
+  }, [errorArea, error?.field, error?.message]);
+
+  const centerSelected = useCallback(() => {
+    const list = strip.current;
+    if (!list || list.scrollWidth <= list.clientWidth) return;
+    const tab = list.querySelector<HTMLElement>(`[data-frame="${frame}"]`);
+    if (!tab) return;
+    // Scroll just the list. The browser clamps the first and last tabs to its edges.
+    const row = list.getBoundingClientRect();
+    const selected = tab.getBoundingClientRect();
+    list.scrollLeft +=
+      (selected.left + selected.right - row.left - row.right) / 2;
+  }, [frame]);
+
+  useLayoutEffect(() => {
+    centerSelected();
+    const list = strip.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(centerSelected);
+    observer.observe(list);
+    // An error dot can shift the selection without changing the list width.
+    for (const tab of list.children) observer.observe(tab);
+    return () => observer.disconnect();
+  }, [centerSelected]);
+
+  return (
+    <div className="flex min-w-0 flex-col gap-2 border-t pt-4">
+      <h3 className="text-sm font-medium">Open links and items</h3>
+      <Tabs
+        value={frame}
+        className="min-w-0 gap-3"
+        onValueChange={(value) => {
+          const next = areas.find(([area]) => area === value);
+          if (next) setFrame(next[0]);
+        }}
+      >
+        <TabsList
+          ref={strip}
+          variant="default"
+          aria-label="Frame"
+          activateOnFocus
+          className="no-scrollbar relative w-full min-w-0 justify-start overflow-x-auto overflow-y-hidden"
+        >
+          {areas.map(([area, label]) => (
+            <TabsTrigger
+              key={area}
+              value={area}
+              data-frame={area}
+              className="h-full shrink-0 basis-auto after:hidden"
+              onFocus={area === frame ? centerSelected : undefined}
+              onClick={area === frame ? centerSelected : undefined}
+            >
+              {label}
+              {area === errorArea && (
+                <>
+                  <span
+                    aria-hidden
+                    className="size-1.5 shrink-0 rounded-full bg-destructive"
+                  />
+                  <span className="sr-only">, has an error</span>
+                </>
+              )}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent
+          key={frame}
+          value={frame}
+          tabIndex={-1}
+          className="grid min-w-0 gap-2"
+        >
+          {gestures.map(([gesture, name]) => {
+            const field: NavigationField = `${frame}.${gesture}`;
+            return (
+              <NavigationChoice
+                key={gesture}
+                field={field}
+                label={name}
+                value={actionFor(frame, gesture)}
+                options={frame === "drawer" ? drawerActions : actions}
+                onChange={(value) => onChange({ field, value })}
+                disabled={
+                  pending || (frame === "drawer" && gesture === "longPress")
+                }
+                error={error}
+              />
+            );
+          })}
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
 /** Settings › Preferences › Navigation. The caller supplies the saved values and S-61 defaults. */
 export function NavigationSettingsContent({
   sidebarMode,
@@ -172,32 +297,12 @@ export function NavigationSettingsContent({
         disabled={pending}
         error={error}
       />
-      <div className="grid gap-5 border-t pt-4">
-        {areas.map(([area, label]) => (
-          <fieldset key={area} className="min-w-0 grid gap-2">
-            <legend className="sticky top-0 z-10 w-full bg-background py-1 text-base font-medium">
-              {label}
-            </legend>
-            {gestures.map(([gesture, name]) => {
-              const field: NavigationField = `${area}.${gesture}`;
-              return (
-                <NavigationChoice
-                  key={gesture}
-                  field={field}
-                  label={name}
-                  value={actionFor(area, gesture)}
-                  options={area === "drawer" ? drawerActions : actions}
-                  onChange={(value) => onChange({ field, value })}
-                  disabled={
-                    pending || (area === "drawer" && gesture === "longPress")
-                  }
-                  error={error}
-                />
-              );
-            })}
-          </fieldset>
-        ))}
-      </div>
+      <FrameSettings
+        actionFor={actionFor}
+        onChange={onChange}
+        pending={pending}
+        error={error}
+      />
       <div className="flex flex-wrap items-start gap-3 border-t pt-4">
         <p
           id={resetScope}

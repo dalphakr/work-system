@@ -7,6 +7,11 @@ import {
 } from "@work-system/ui/components/ui/field";
 import { Input } from "@work-system/ui/components/ui/input";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
+import {
+  type AddressCopyProps,
+  addressCopyProps,
+  SettingsCopyField,
+} from "@work-system/ui/screens/settings/settings-parts";
 import { RefreshCwIcon } from "lucide-react";
 import { useId, useRef } from "react";
 
@@ -18,19 +23,17 @@ export function GitHubDeliveryStatus({
   waiting: boolean;
 }) {
   return (
-    <span role="status">
-      {verified ? (
-        "Webhooks are active"
-      ) : (
-        <Badge variant="secondary">
-          {waiting ? "Waiting for first delivery" : "Polling"}
-        </Badge>
-      )}
-    </span>
+    <Badge role="status" variant={verified ? "green" : "secondary"}>
+      {verified
+        ? "Webhooks are active"
+        : waiting
+          ? "Waiting for first delivery"
+          : "Polling"}
+    </Badge>
   );
 }
 
-export type GitHubWebhookControlsProps = {
+export type GitHubWebhookControlsProps = AddressCopyProps & {
   webhook: {
     url: string | null;
     secretConfigured: boolean;
@@ -54,6 +57,7 @@ export function GitHubWebhookControls({
   onSave,
   onCheck,
   onDisable,
+  ...copy
 }: GitHubWebhookControlsProps) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -64,21 +68,20 @@ export function GitHubWebhookControls({
       data-slot="github-webhook-controls"
       className="flex min-w-0 flex-col gap-4"
     >
-      {showAddress && webhook.url && (
-        <Field>
-          <FieldLabel htmlFor={`${id}-url`}>Webhook URL</FieldLabel>
-          <Input id={`${id}-url`} value={webhook.url} readOnly />
-        </Field>
-      )}
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <GitHubDeliveryStatus
-          verified={webhook.verified}
-          waiting={!!webhook.url && webhook.secretConfigured}
-        />
+      <div className="flex min-w-0 flex-col gap-3">
+        {showAddress && webhook.url && (
+          <SettingsCopyField
+            label="Webhook URL"
+            showLabel
+            copyDisabled={pending}
+            {...addressCopyProps(webhook.url, copy)}
+          />
+        )}
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           size="sm"
+          className="self-start"
           aria-busy={active === "check"}
           disabled={pending}
           onClick={onCheck}
@@ -92,6 +95,7 @@ export function GitHubWebhookControls({
         </Button>
       </div>
       <form
+        className="flex flex-col gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           if (pending || !input.current?.value) return;
@@ -101,7 +105,7 @@ export function GitHubWebhookControls({
         }}
       >
         <Field>
-          <FieldLabel htmlFor={`${id}-secret`}>
+          <FieldLabel htmlFor={`${id}-secret`} className="leading-5">
             {webhook.secretConfigured ? "New signing secret" : "Signing secret"}
           </FieldLabel>
           <div className="flex flex-wrap items-center gap-2">
@@ -135,19 +139,19 @@ export function GitHubWebhookControls({
             Use the same secret in the GitHub App's webhook settings.
           </FieldDescription>
         </Field>
+        {error && (
+          <p role="alert" className="text-sm text-destructive wrap-anywhere">
+            {error}
+          </p>
+        )}
       </form>
-      {error && (
-        <p role="alert" className="text-sm text-destructive wrap-anywhere">
-          {error}
-        </p>
-      )}
       {webhook.secretConfigured && (
         <div className="border-t pt-3">
           <Button
             type="button"
-            variant="destructive"
+            variant="ghost-destructive"
             size="sm"
-            className="min-h-min max-w-full text-left whitespace-normal"
+            className="-ml-2 min-h-min max-w-full border-l-0 pl-2 text-left whitespace-normal"
             aria-busy={active === "disable"}
             disabled={pending}
             onClick={() => {

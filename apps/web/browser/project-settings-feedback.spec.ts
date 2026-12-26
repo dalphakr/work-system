@@ -17,22 +17,20 @@ import {
 } from "./loading-feedback";
 import { connectGithub } from "./project-pair";
 
-async function openSettings(page: Page, workspaceURL: string, direct = false) {
+async function openSettings(page: Page, workspaceURL: string, useMore = false) {
   await page.setViewportSize({ width: 1424, height: 900 });
   await page.goto(workspaceURL);
   const home = page.getByRole("navigation", { name: "Home", exact: true });
-  if (direct) {
+  const heading = home.getByText("Project flow", { exact: true });
+  if (useMore) {
+    await heading.hover();
     await home
       .getByRole("button", {
-        name: "Project settings for Project flow",
+        name: "More actions for Project flow",
         exact: true,
       })
       .click();
-    return page.locator('[data-slot="project-settings-screen"]');
-  }
-  await home
-    .getByText("Project flow", { exact: true })
-    .click({ button: "right" });
+  } else await heading.click({ button: "right" });
   await page
     .getByRole("menuitem", { name: "Project settings", exact: true })
     .click();
@@ -170,6 +168,14 @@ test("Project Settings shows only the requested member's repository retry and ke
       .getByRole("button", { name: "Try again" })
       .and(row.locator('[aria-busy="true"]'));
     await expect(retry).toBeVisible();
+    const denied = row.getByText("Couldn't grant repository access", {
+      exact: true,
+    });
+    const waiting = row.getByText("Waiting for repository access", {
+      exact: true,
+    });
+    await expect(denied).toBeVisible();
+    await expect(waiting).toHaveCount(0);
     await page.route(
       `**/api/commands/${grantCommands.retry.name}`,
       async (route) => {
@@ -189,6 +195,8 @@ test("Project Settings shows only the requested member's repository retry and ke
     await clickClock(retry);
     const first = await expectVisibleAt(pending);
     await expect(pending).toBeDisabled();
+    await expect(waiting).toBeVisible();
+    await expect(denied).toHaveCount(0);
     await expect(
       settings
         .getByRole("button", { name: "Try again" })
@@ -200,6 +208,8 @@ test("Project Settings shows only the requested member's repository retry and ke
         hasText: "QA request failed.",
       }),
     );
+    await expect(denied).toBeVisible();
+    await expect(waiting).toHaveCount(0);
     await clickClock(retry);
     const retryFirst = await expectVisibleAt(pending);
     github.collaboratorResponses.reviewer = 200;

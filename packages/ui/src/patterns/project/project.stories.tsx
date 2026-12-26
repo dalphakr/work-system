@@ -83,31 +83,33 @@ function previewIdentifier(name: string, repository: string) {
 
 /** New project with the values wired to state. */
 function NewProject({
-  initialValues = existingRepositoryValues,
+  initialValues = {},
   ...props
-}: Partial<NewProjectDialogProps> & { initialValues?: NewProjectValues }) {
-  const [edits, setEdits] = useState<Partial<NewProjectValues>>({});
-  const values = { ...initialValues, ...edits };
-  values.owner ??= (props.owners ?? owners)[0]?.login ?? null;
-  if (
-    values.source === "existing" &&
-    edits.repository !== undefined &&
-    edits.name === undefined
-  ) {
-    values.name = edits.repository?.split("/")[1] ?? "";
-  }
-  const slug = suggestRepositoryName(values.name);
-  if (!props.errors?.repositoryName)
-    values.repositoryName = edits.repositoryName ?? slug;
-  if (!props.errors?.identifier)
-    values.identifier =
+}: Partial<NewProjectDialogProps> & {
+  initialValues?: Partial<NewProjectValues>;
+}) {
+  const [edits, setEdits] = useState(initialValues);
+  const source = edits.source ?? "existing";
+  const repository = source === "existing" ? (edits.repository ?? null) : null;
+  const name = edits.name ?? repository?.split("/")[1]?.slice(0, 50) ?? "";
+  const slug = suggestRepositoryName(name);
+  const values: NewProjectValues = {
+    source,
+    repository,
+    owner: edits.owner ?? (props.owners ?? owners)[0]?.login ?? null,
+    name,
+    repositoryName: edits.repositoryName ?? slug,
+    identifier:
       edits.identifier ??
       previewIdentifier(
-        values.name,
-        values.source === "new"
-          ? values.repositoryName || slug
-          : (values.repository?.split("/")[1] ?? slug),
-      );
+        name,
+        source === "new"
+          ? edits.repositoryName || slug
+          : (repository?.split("/")[1] ?? slug),
+      ),
+    visibility: edits.visibility ?? (source === "new" ? "public" : "private"),
+    memberIds: edits.memberIds ?? [creatorId],
+  };
   return (
     <NewProjectDialog
       open
@@ -128,47 +130,27 @@ function NewProject({
   );
 }
 
+export const NewProjectDefault: Story = {
+  render: () => <NewProject />,
+};
+
 /** Existing repository with the PJ-04 defaults filled in. */
 export const NewProjectExistingRepository: Story = {
-  render: () => <NewProject />,
+  render: () => <NewProject initialValues={existingRepositoryValues} />,
 };
 
 /** Repositories already connected to a project are disabled. */
 export const NewProjectRepositoryList: Story = {
-  render: () => (
-    <NewProject
-      initialValues={{ ...existingRepositoryValues, repository: null }}
-    />
-  ),
+  render: () => <NewProject />,
   play: ({ canvasElement }) => openCombobox(canvasElement, "Repository"),
 };
 
 export const NewProjectRepositoriesLoading: Story = {
-  render: () => (
-    <NewProject
-      repositories={null}
-      initialValues={{
-        ...existingRepositoryValues,
-        repository: null,
-        name: "",
-        identifier: "",
-      }}
-    />
-  ),
+  render: () => <NewProject repositories={null} />,
 };
 
 export const NewProjectNoRepositories: Story = {
-  render: () => (
-    <NewProject
-      repositories={[]}
-      initialValues={{
-        ...existingRepositoryValues,
-        repository: null,
-        name: "",
-        identifier: "",
-      }}
-    />
-  ),
+  render: () => <NewProject repositories={[]} />,
   play: ({ canvasElement }) => openCombobox(canvasElement, "Repository"),
 };
 
@@ -177,13 +159,37 @@ export const NewProjectNewRepository: Story = {
 };
 
 export const NewProjectNameFirst: Story = {
+  render: () => <NewProject initialValues={{ source: "new" }} />,
+};
+
+export const NewProjectEditedRepositoryName: Story = {
   render: () => (
     <NewProject
       initialValues={{
-        ...newRepositoryValues,
-        name: "",
-        repositoryName: "",
-        identifier: "",
+        source: "new",
+        name: "Mobile App v2",
+        repositoryName: "mobile",
+      }}
+    />
+  ),
+};
+
+export const NewProjectClearedRepositoryName: Story = {
+  render: () => (
+    <NewProject
+      initialValues={{ ...newRepositoryValues, repositoryName: "" }}
+    />
+  ),
+};
+
+export const NewProjectLongValues: Story = {
+  render: () => (
+    <NewProject
+      owners={[{ login: "international-customer-success" }, ...owners]}
+      initialValues={{
+        source: "new",
+        name: "International Customer Success Operations Platform",
+        memberIds: memberOptions.map((member) => member.id),
       }}
     />
   ),
@@ -192,7 +198,7 @@ export const NewProjectNameFirst: Story = {
 export const NewProjectInvalidRepository: Story = {
   render: () => (
     <NewProject
-      initialValues={{ ...newRepositoryValues, repositoryName: "Design/site" }}
+      initialValues={{ ...newRepositoryValues, repositoryName: "Mobile/site" }}
       errors={{ repositoryName: "invalid" }}
     />
   ),
@@ -228,7 +234,6 @@ export const NewProjectFieldErrors: Story = {
   render: () => (
     <NewProject
       initialValues={{
-        ...existingRepositoryValues,
         repository: "teamname/website",
         name: "Website",
         identifier: "PRA",
