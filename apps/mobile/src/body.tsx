@@ -17,7 +17,12 @@ import { inspect } from "./files/kinds";
 import { internalLink } from "./links";
 import { native } from "./native";
 import { firstLine, nameOf, type Route } from "./navigation";
-import { download, fileSize, fromBase64 } from "./transfer";
+import {
+  type AttachmentBytes,
+  download,
+  fileSize,
+  fromBase64,
+} from "./transfer";
 import { useApp, useCommand, usePeople, useRead } from "./workspace";
 
 export function useBlobUrl(
@@ -58,7 +63,14 @@ function Attachment({
   const info = useRead(c.attachment, { id }, near && available, "files");
   const preview = useQuery({
     queryKey: ["files", "inline", id],
-    queryFn: ({ signal }) => download(api, id, signal),
+    queryFn: ({ signal, client, queryKey }) =>
+      download(
+        api,
+        id,
+        signal,
+        undefined,
+        client.getQueryData<AttachmentBytes>(queryKey),
+      ),
     enabled:
       near &&
       available &&

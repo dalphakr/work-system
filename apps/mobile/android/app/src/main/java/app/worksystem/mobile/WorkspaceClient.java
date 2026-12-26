@@ -241,6 +241,8 @@ final class WorkspaceClient {
                     return "data:image/webp;base64," + Base64.encodeToString(response.body().bytes(), Base64.NO_WRAP);
                 }
                 if (op.equals("mediaOpen")) {
+                    if (response.code() == 204) return object("status", 204,
+                            "revision", response.header("X-Work-System-Revision",""));
                     String text = response.peekBody(65536).string();
                     JSONObject problem;
                     try { problem = new JSONObject(text); }

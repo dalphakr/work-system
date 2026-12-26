@@ -379,6 +379,23 @@ test("host project media over authenticated HTTP", {
   );
 
   await t.test(
+    "a cached document is reauthorized without another transfer and stale copies are refreshed",
+    async () => {
+      const cached = { ...input, knownRevision: revision };
+      const before = upstream.blobs.length;
+      await refusal(post(cached, {}, other), 404, "not_found");
+      const response = await post(cached);
+      assert.equal(response.status, 204);
+      assert.equal(response.headers.get("X-Work-System-Revision"), revision);
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+      assert.equal((await response.arrayBuffer()).byteLength, 0);
+      assert.equal(upstream.blobs.length, before);
+      await bytes(post({ ...input, knownRevision: tip }), 200, sample);
+      assert.equal(upstream.blobs.length, before + 1);
+    },
+  );
+
+  await t.test(
     "one byte range is normalized for GitHub, with strong or bare If-Match",
     async () => {
       for (const [range, normalized, start, end] of [

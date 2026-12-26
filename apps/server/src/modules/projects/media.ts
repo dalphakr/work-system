@@ -194,6 +194,17 @@ async function openMedia(
     signal.throwIfAborted();
   }
 
+  // A foreground session revalidates the open document on reconnect and on
+  // heartbeat. Recheck access before acknowledging a cached revision. Never
+  // use a client's revision as the selector for an upstream read.
+  if (!range && input.knownRevision === file.sha) {
+    await authorize(ctx, true);
+    const headers = state.responseHeaders;
+    headers.set("cache-control", "private, no-store");
+    headers.set(projectMediaRevisionHeader, file.sha);
+    headers.set("etag", etag);
+    return new Response(null, { status: 204, headers });
+  }
   let upstream: Response | undefined;
   try {
     if (length) upstream = await file.open(range, signal);

@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { mime } from "./plugin-file-mime.ts";
 import { fileCommands } from "./projects.ts";
 import { serverPreviewFormat } from "./server-preview.ts";
@@ -9,6 +9,12 @@ export const projectMediaRevisionHeader = "X-Work-System-Revision";
 
 export const projectMediaInput = fileCommands.readAtRef.input
   .partial({ ref: true })
+  .extend({
+    knownRevision: z
+      .string()
+      .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+      .optional(),
+  })
   .refine(
     ({ ref, refOrigin }) =>
       !refOrigin || (!!ref && refOrigin.kind !== "local-head"),

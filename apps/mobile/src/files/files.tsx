@@ -31,7 +31,13 @@ import {
 import { DocumentBody, useBlobUrl } from "../body";
 import { firstLine, publicThreads, type Route } from "../navigation";
 import { More } from "../timeline";
-import { download, exportCopy, fileSize, fromBase64 } from "../transfer";
+import {
+  type AttachmentBytes,
+  download,
+  exportCopy,
+  fileSize,
+  fromBase64,
+} from "../transfer";
 import {
   Empty,
   Filter,
@@ -53,7 +59,7 @@ import {
   useTask,
 } from "../workspace";
 import { children, inspect } from "./kinds";
-import { readProjectMedia } from "./project-media";
+import { type ProjectBlob, readProjectMedia } from "./project-media";
 import "./files.css";
 
 type FolderRoute = Extract<Route, { kind: "folder" }>;
@@ -206,9 +212,13 @@ function OpenFile({ route }: { route: ProjectFile }) {
     queryKey: ["files", "project-media", projectId, path, ref],
     enabled: media,
     gcTime: 0,
-    queryFn: ({ signal }) =>
-      readProjectMedia(api, { projectId, path, ref }, signal, (offset, total) =>
-        set(`${fileSize(offset)} / ${fileSize(total)}`),
+    queryFn: ({ signal, client, queryKey }) =>
+      readProjectMedia(
+        api,
+        { projectId, path, ref },
+        signal,
+        (offset, total) => set(`${fileSize(offset)} / ${fileSize(total)}`),
+        client.getQueryData<ProjectBlob>(queryKey),
       ),
   });
   const latest = useRead(
@@ -253,9 +263,13 @@ function OpenAttachment({ route }: { route: Attachment }) {
   const query = useQuery({
     queryKey: ["files", "attachment", route.id],
     gcTime: 0,
-    queryFn: ({ signal }) =>
-      download(api, route.id, signal, (offset, total) =>
-        set(`${fileSize(offset)} / ${fileSize(total)}`),
+    queryFn: ({ signal, client, queryKey }) =>
+      download(
+        api,
+        route.id,
+        signal,
+        (offset, total) => set(`${fileSize(offset)} / ${fileSize(total)}`),
+        client.getQueryData<AttachmentBytes>(queryKey),
       ),
   });
   return (

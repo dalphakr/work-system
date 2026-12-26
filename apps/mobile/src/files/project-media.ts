@@ -24,14 +24,19 @@ function invalid() {
   );
 }
 
+export type ProjectBlob = { bytes: Uint8Array<ArrayBuffer>; revision: string };
 /** One authorized GitHub blob, without placing the GitHub token or cookie in the reader. */
 export async function readProjectMedia(
   api: Workspace,
-  input: ProjectMediaInput,
+  input: Omit<ProjectMediaInput, "knownRevision">,
   signal: AbortSignal,
   progress?: (bytes: number, total: number) => void,
-) {
-  const body = projectMediaInput.parse(input);
+  cached?: ProjectBlob,
+): Promise<ProjectBlob> {
+  const body = projectMediaInput.parse({
+    ...input,
+    knownRevision: cached?.revision,
+  });
   const format = projectMediaFormat(body.path);
   if (!format) throw invalid();
   const transfer = randomId();
@@ -49,6 +54,11 @@ export async function readProjectMedia(
       { ...handle, body },
       controller.signal,
     );
+    controller.signal.throwIfAborted();
+    if (result.status === 204) {
+      if (!cached || result.revision !== cached.revision) throw invalid();
+      return cached;
+    }
     if (result.status !== 200) {
       const problem = commandErrorResponse.safeParse(result.body).data?.error;
       if (result.status === 401 || problem?.code === "unauthenticated")

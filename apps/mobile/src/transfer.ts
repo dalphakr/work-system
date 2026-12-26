@@ -75,15 +75,37 @@ export async function upload(
   } while (offset < file.size);
 }
 
+export type AttachmentBytes = {
+  id: string;
+  name: string;
+  bytes: Uint8Array<ArrayBuffer>;
+  preview: string | null;
+};
+
 export async function download(
   api: Workspace,
   id: string,
   signal: AbortSignal,
   progress?: (bytes: number, total: number) => void,
-) {
+  cached?: AttachmentBytes,
+): Promise<AttachmentBytes> {
   const info = await api.call(c.attachment, { id }, signal);
-  if (!info.ready || info.size > maxAttachmentBytes || info.size < 0)
+  if (
+    info.id !== id ||
+    !info.ready ||
+    info.size > maxAttachmentBytes ||
+    info.size < 0
+  )
     throw new Error("This attachment isn't available.");
+  // A completed attachment is immutable. Re-authorize it on each refresh,
+  // but keep playback and PDF position when the original is already open.
+  if (
+    cached?.id === id &&
+    cached.name === info.name &&
+    cached.bytes.byteLength === info.size &&
+    cached.preview === info.preview
+  )
+    return cached;
   const bytes = new Uint8Array(info.size);
   let offset = 0;
   while (offset < bytes.byteLength) {
@@ -96,7 +118,7 @@ export async function download(
     offset += part.length;
     progress?.(offset, bytes.length);
   }
-  return { name: info.name, bytes, preview: info.preview };
+  return { id, name: info.name, bytes, preview: info.preview };
 }
 
 let exporting = false;
