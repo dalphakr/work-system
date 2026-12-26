@@ -244,7 +244,16 @@ test("DB-05 Issue and PR directory rows agree with the current reader and lifecy
     await assert.rejects(editOnly({ status: "closed" }), refused);
     assert.equal((await getIssue(b)).title, "Ship");
     await editOnly({ status: "todo" });
+    if (table === projectPulls) {
+      await setState("files_merged");
+      await assert.rejects(editOnly({ status: "completed" }), refused);
+      assert.equal((await editOnly({ status: "closed" })).status, "closed");
+    }
+    await setState("closed");
+    assert.equal((await editOnly({ status: "completed" })).status, "completed");
     await setState("merged");
+    assert.equal((await editOnly({ status: "closed" })).status, "closed");
+    await editOnly({ status: "todo" });
   }
   await checkPullImpact(projectPulls, gh);
   await db.insert(pullActivities).values({

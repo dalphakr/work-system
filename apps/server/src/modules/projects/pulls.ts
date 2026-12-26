@@ -30,6 +30,7 @@ import {
   type IssueStatus,
   issueCommands,
   issueIdentifier,
+  issuePullEffect,
   type MergeMethod,
   projectFileTypesCommand,
   pullActivityDetails,
@@ -905,15 +906,9 @@ export async function requireIssueOnly(
   const data = files.length
     ? undefined
     : await standaloneIssuePull(ctx, issueId);
-  const affected = (state: string) =>
-    status === "need_review"
-      ? state === "draft"
-      : status === "closed"
-        ? state !== "files_merged"
-        : true;
   if (
-    files.some((pull) => affected(pull.state)) ||
-    (data && affected(data.state))
+    files.some((pull) => issuePullEffect(status, pull.state)) ||
+    (data && issuePullEffect(status, data.state))
   )
     throw new CommandError(
       "linked_pull_change",

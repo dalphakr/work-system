@@ -44,6 +44,11 @@ export interface Scenario {
   exerciseRecovery(): Promise<string>;
   connectAgent(): Promise<string>;
   answerMention(): Promise<string>;
+  linkOnEdit(
+    kind: "files" | "data" | "mixed",
+    state: "draft" | "open" | "merged",
+  ): Promise<string>;
+  issueResponses: number[];
   mediaResponses: number[];
   owner: Sender;
   guest: Sender;
@@ -288,15 +293,20 @@ export const test = base.extend<{ scenario: Scenario }>({
       },
     );
     const out = once(child, "exit");
-    const receive = async () =>
-      Promise.race([
-        once(child, "message").then(([v]) => String(v)),
-        out.then(() => {
-          throw Error("The mobile fixture stopped early");
-        }),
-      ]);
+    const receive = async () => {
+      while (true) {
+        const message = await Promise.race([
+          once(child, "message").then(([v]): unknown => v),
+          out.then(() => {
+            throw Error("The mobile fixture stopped early");
+          }),
+        ]);
+        if (typeof message === "string") return message;
+      }
+    };
     const workspaceURL = await receive();
     const mediaResponses: number[] = [];
+    const issueResponses: number[] = [];
     child.on("message", (event: unknown) => {
       if (
         event &&
@@ -305,6 +315,14 @@ export const test = base.extend<{ scenario: Scenario }>({
         typeof event.mediaStatus === "number"
       )
         mediaResponses.push(event.mediaStatus);
+      if (
+        event &&
+        typeof event === "object" &&
+        "issueStatus" in event &&
+        typeof event.issueStatus === "number"
+      ) {
+        issueResponses.push(event.issueStatus);
+      }
     });
     const contexts = await Promise.all(
       [0, 1, 2].map(() => playwright.request.newContext()),
@@ -497,6 +515,21 @@ export const test = base.extend<{ scenario: Scenario }>({
           return result;
         },
         mediaResponses,
+        issueResponses,
+        linkOnEdit(kind, state) {
+          const result = receive();
+          child.send({
+            linkOnEdit: {
+              projectId,
+              channelId,
+              issueId: threadId,
+              authorId: peerId,
+              kind,
+              state,
+            },
+          });
+          return result;
+        },
         owner,
         guest,
         email,

@@ -720,6 +720,19 @@ export const pullRequest = z.object({
   updatedAt: z.string(),
 });
 export type PullRequest = z.infer<typeof pullRequest>;
+
+/** Side effects of an issue transition on a linked file, mixed or data pull.
+ * The selection UI and the server's write-time check must agree. */
+export function issuePullEffect(
+  status: IssueStatus,
+  state: PullRequest["state"],
+) {
+  if (state === "closed" || state === "merged") return;
+  if (status === "need_review" && state === "draft") return "ready";
+  if (status === "closed" && state !== "files_merged") return "close";
+  if (status === "completed")
+    return state === "files_merged" ? "apply" : "merge";
+}
 const reviewBody = z.string().trim().max(64000);
 const reviewVerdict = z.enum(["comment", "approve", "request_changes"]);
 const inline = z.object({

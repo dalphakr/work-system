@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { issuePullEffect, issueStatus } from "@work-system/protocol/projects";
 import { isPostAfterReadCursor as desktopPosition } from "../../web/src/features/conversations/read-cursor.ts";
 import { parseWorkspaceLink } from "../src/address.ts";
 import type { Session } from "../src/api.ts";
@@ -145,6 +146,29 @@ test("mobile has no path to private threads, device agents, community installs o
         name,
         /\.(?:list|get|listTree|read|readAtRef|describe|rows|query)$/,
       );
+  }
+});
+
+test("an issue status depends on work remaining on the linked pull", () => {
+  for (const status of issueStatus.options) {
+    assert.equal(issuePullEffect(status, "merged"), undefined);
+    assert.equal(issuePullEffect(status, "closed"), undefined);
+  }
+  for (const state of ["open", "draft", "files_merged"] as const) {
+    for (const status of ["in_progress", "backlog", "todo"] as const)
+      assert.equal(issuePullEffect(status, state), undefined);
+    assert.equal(
+      issuePullEffect("need_review", state),
+      state === "draft" ? "ready" : undefined,
+    );
+    assert.equal(
+      issuePullEffect("closed", state),
+      state === "files_merged" ? undefined : "close",
+    );
+    assert.equal(
+      issuePullEffect("completed", state),
+      state === "files_merged" ? "apply" : "merge",
+    );
   }
 });
 

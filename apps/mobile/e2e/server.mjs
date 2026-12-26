@@ -1,10 +1,13 @@
 // The app cannot create or edit product data. Seed an isolated database in the
 // server fixture, never in the client or an existing workspace.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { openDatabase } from "../../../packages/db/src/connection.ts";
 import { agentMentionReplies } from "../../../packages/db/src/schema/agent-mention-replies.ts";
 import { cloudAgents } from "../../../packages/db/src/schema/cloud-agents.ts";
+import { threads } from "../../../packages/db/src/schema/conversations.ts";
+import { dataOnlyPulls } from "../../../packages/db/src/schema/data-pulls.ts";
+import { projectPulls } from "../../../packages/db/src/schema/projects.ts";
 import { openWriteOverlay } from "../../../packages/db/src/write-overlay.ts";
 import { makeRegistry } from "../../server/src/commands.ts";
 import { context } from "../../server/src/context.ts";
@@ -34,9 +37,15 @@ const server = await listenToCommands(
 // Record completion at the server, since the viewer can keep showing a cached
 // page or playback position while a conditional refresh is still in flight.
 server.server.on("request", (req, response) => {
-  if (req.url !== "/api/project-media") return;
+  const kind =
+    req.url === "/api/project-media"
+      ? "mediaStatus"
+      : req.url === "/api/commands/projects.issue.update"
+        ? "issueStatus"
+        : null;
+  if (!kind) return;
   response.once("finish", () => {
-    if (process.connected) process.send?.({ mediaStatus: response.statusCode });
+    if (process.connected) process.send?.({ [kind]: response.statusCode });
   });
 });
 const stop = attachEvents(
@@ -131,11 +140,68 @@ function exerciseRecovery() {
   );
   process.send?.("recovery-ready");
 }
+// Another member links a pull after the client has read its issue but before
+// the server processes the next edit. The normal command handler must decide
+// whether that edit would also change the files or data.
+function linkOnEdit({ projectId, channelId, authorId, issueId, kind, state }) {
+  server.beforeNextCommand("projects.issue.update", async () => {
+    const threadId = randomUUID();
+    const title = "Update the June campaign";
+    await host.db.transaction(async (db) => {
+      await db.insert(threads).values({
+        id: threadId,
+        channelId,
+        authorId,
+        parentThreadId: issueId,
+        rootId: issueId,
+        path: [issueId],
+        type: "pr",
+        body: title,
+        isPrivate: false,
+        publishedAt: new Date().toISOString(),
+      });
+      if (kind === "data") {
+        await db.insert(dataOnlyPulls).values({
+          threadId,
+          issueId,
+          title,
+          state,
+          version: 1,
+          changes: [],
+          requestHash: "mobile-fixture",
+        });
+      } else {
+        await db.insert(projectPulls).values({
+          threadId,
+          issueId,
+          authorId,
+          projectId,
+          title,
+          state,
+          number: 407,
+          nodeId: "PR_407",
+          url: "https://example.test/pull/407",
+          headSha: "a".repeat(40),
+          headBranch: "june",
+          baseBranch: "main",
+          mergeability: "clean",
+          changedFiles: 1,
+          additions: 3,
+          deletions: 2,
+          dataVersion: kind === "mixed" ? 1 : 0,
+          reviewRequired: false,
+        });
+      }
+    });
+  });
+  process.send?.("link-ready");
+}
 process.on("message", (message) => {
   if (message === "seed") void run();
   else if (message === "recovery") exerciseRecovery();
   else if (message?.connectAgent) void connectAgent(message.connectAgent);
   else if (message === "answerMention") void answerMention();
+  else if (message?.linkOnEdit) linkOnEdit(message.linkOnEdit);
 });
 process.once("disconnect", async () => {
   await stop();
