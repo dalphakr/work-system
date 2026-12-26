@@ -28,4 +28,16 @@ public class WorkspaceOriginTest {
         assertFalse(WorkspaceOrigin.mobilePost("public", true, false));
         assertFalse(WorkspaceOrigin.mobilePost("public", false, true));
     }
+
+    @Test public void issueEditsNeverConfirmPullChanges() {
+        for (String status : new String[]{"need_review", "closed", "completed"}) {
+            assertFalse(WorkspaceOrigin.issueEdit(status, false, false));
+            assertTrue(WorkspaceOrigin.issueEdit(status, true, false));
+            assertFalse(WorkspaceOrigin.issueEdit(status, true, true));
+        }
+        for (String status : new String[]{"", "backlog", "todo", "in_progress"}) {
+            assertTrue(WorkspaceOrigin.issueEdit(status, false, false));
+            assertFalse(WorkspaceOrigin.issueEdit(status, false, true));
+        }
+    }
 }

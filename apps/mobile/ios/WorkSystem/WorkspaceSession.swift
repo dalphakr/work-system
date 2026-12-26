@@ -319,6 +319,15 @@ final class WorkspaceSession {
             if name == "thread.create" {
                 guard (body["visibility"] as? String ?? "public") == "public",
                       body["pull_request"] == nil, body["review"] == nil else { throw MobileError.unavailable }
+            } else if name == "projects.issue.update" {
+                guard body["requestId"] == nil, body["confirmMerges"] == nil else {
+                    throw MobileError.unavailable
+                }
+                if let status = body["status"] as? String,
+                   !["backlog", "todo", "in_progress"].contains(status),
+                   body["issueOnly"] as? Bool != true {
+                    throw MobileError.unavailable
+                }
             }
             message = try request(origin, path: "/api/commands/" + name)
             message.httpMethod = "POST"

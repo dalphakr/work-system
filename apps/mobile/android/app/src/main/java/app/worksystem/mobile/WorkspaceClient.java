@@ -206,6 +206,10 @@ final class WorkspaceClient {
                 if (name.equals("thread.create") &&
                         !WorkspaceOrigin.mobilePost(body.optString("visibility","public"),
                                 body.has("pull_request"),body.has("review"))) throw new IOException();
+                if (name.equals("projects.issue.update") &&
+                        !WorkspaceOrigin.issueEdit(body.optString("status", ""),
+                                Boolean.TRUE.equals(body.opt("issueOnly")),
+                                body.has("confirmMerges") || body.has("requestId"))) throw new IOException();
                 request = endpoint(address,"/api/commands/" + name)
                         .post(RequestBody.create(body.toString(),MediaType.get("application/json")))
                         .build();

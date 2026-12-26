@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { contextCommands as context } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { issueCommands as issues } from "@work-system/protocol/projects";
 import { searchCommands as search } from "@work-system/protocol/search";
 
 test("the mobile bridge requests matching list and badge filters without changing writes", async () => {
@@ -61,4 +62,24 @@ test("the mobile bridge requests matching list and badge filters without changin
   }
   await rejected(api.call(c.save, { threadId }));
   assert.deepEqual(messages.at(-1)?.body, { threadId });
+  for (const status of ["need_review", "completed", "closed"] as const) {
+    await rejected(api.call(issues.update, { threadId, status }));
+    assert.deepEqual(messages.at(-1)?.body, {
+      threadId,
+      status,
+      issueOnly: true,
+    });
+  }
+  await rejected(api.call(issues.update, { threadId, priority: "low" }));
+  assert.deepEqual(messages.at(-1)?.body, { threadId, priority: "low" });
+  const before = messages.length;
+  await assert.rejects(
+    api.call(issues.update, {
+      threadId,
+      status: "completed",
+      confirmMerges: [{ pullId: "pull" }],
+    }),
+    { code: "unsupported" },
+  );
+  assert.equal(messages.length, before);
 });

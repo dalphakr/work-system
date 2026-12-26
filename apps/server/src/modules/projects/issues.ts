@@ -76,6 +76,7 @@ import {
   applyIssueChange,
   type DelegatedPullEffects,
   delegatedPullEffects,
+  requireIssueOnly,
 } from "./pulls.ts";
 export const ended = (status: IssueStatus) =>
   status === "completed" || status === "closed";
@@ -644,18 +645,22 @@ function registerIssueActions(
           await validateAssignee(ctx, project.id, changes.assigneeId);
           assigned = changes.assigneeId;
         }
-        const pullEffects = await delegatedPullEffects(
-          ctx,
-          threadId,
-          project,
-          changes.status,
-          parsedUpdate.confirmMerges,
-          mixedMergeBlock,
-        );
-        readyPulls = pullEffects.readyPulls;
-        mergePulls = pullEffects.mergePulls;
-        closePulls = pullEffects.closePulls;
-        twoSteps = pullEffects.twoSteps;
+        if (parsedUpdate.issueOnly) {
+          await requireIssueOnly(ctx, threadId, changes.status);
+        } else {
+          const pullEffects = await delegatedPullEffects(
+            ctx,
+            threadId,
+            project,
+            changes.status,
+            parsedUpdate.confirmMerges,
+            mixedMergeBlock,
+          );
+          readyPulls = pullEffects.readyPulls;
+          mergePulls = pullEffects.mergePulls;
+          closePulls = pullEffects.closePulls;
+          twoSteps = pullEffects.twoSteps;
+        }
       }
       return {
         requiresApproval,
@@ -786,7 +791,15 @@ export function registerIssues(
   });
   registry.register(
     c.update,
-    async ({ threadId, requestId, confirmMerges, ...changes }, ctx) => {
+    async (
+      { threadId, issueOnly, requestId, confirmMerges, ...changes },
+      ctx,
+    ) => {
+      if (issueOnly && (requestId || confirmMerges))
+        throw new CommandError(
+          "invalid_input",
+          "An issue-only edit cannot confirm a merge.",
+        );
       const statusOnly =
         changes.status !== undefined && Object.keys(changes).length === 1;
       const { project, thread, row } = statusOnly
@@ -837,18 +850,22 @@ export function registerIssues(
       if (changes.assigneeId && changes.assigneeId !== row.assigneeId) {
         await validateAssignee(ctx, project.id, changes.assigneeId);
       }
-      await applyIssueChange(
-        ctx,
-        threadId,
-        project,
-        thread.channelId,
-        changes,
-        confirmMerges,
-        requestId,
-        activeRuntime?.(),
-        sqlAvailable,
-        mixedMergeBlock,
-      );
+      if (issueOnly) {
+        await requireIssueOnly(ctx, threadId, changes.status);
+      } else {
+        await applyIssueChange(
+          ctx,
+          threadId,
+          project,
+          thread.channelId,
+          changes,
+          confirmMerges,
+          requestId,
+          activeRuntime?.(),
+          sqlAvailable,
+          mixedMergeBlock,
+        );
+      }
       const [next] = await ctx.db
         .update(projectIssues)
         .set({

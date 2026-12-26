@@ -11,6 +11,11 @@ final class WorkspaceOrigin {
         return "public".equals(visibility) && !pull && !review;
     }
 
+    static boolean issueEdit(String status, boolean issueOnly, boolean confirmsMerge) {
+        return !confirmsMerge && (issueOnly || status.isEmpty() || status.equals("backlog")
+                || status.equals("todo") || status.equals("in_progress"));
+    }
+
     static String validate(String candidate, boolean localConfirmed) {
         URI uri = URI.create(candidate);
         String host = uri.getHost();

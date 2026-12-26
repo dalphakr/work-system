@@ -120,6 +120,9 @@ export const mergeConfirmation = z.object({
   method: mergeMethod.optional(),
 });
 export const updateIssue = issueRef.merge(issueFields.partial()).extend({
+  // Refuse a transition that also changes a linked pull request. Strict
+  // parsing makes older servers reject this intent rather than ignore it.
+  issueOnly: z.literal(true).optional(),
   requestId: z.uuid().optional(),
   confirmMerges: z.array(mergeConfirmation).max(100).optional(),
 });

@@ -82,6 +82,8 @@
   "projects.issue.get",
   "projects.issue.list",
   "projects.issue.createFromThread",
+  "projects.issue.update",
+  "projects.issue.regenerateTitle",
   "projects.pull.get",
   "rdb.list",
   "rdb.get",

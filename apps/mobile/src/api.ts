@@ -40,9 +40,28 @@ const permitted = new Set(allowlist);
 // Ask for pages and counters in the same scope as the phone. Filtering a
 // full page after pagination can leave the first visible page empty. Older
 // servers strip optional fields, so keep the presentation-side checks too.
-function conversationPage(name: string, input: unknown) {
+function mobileInput(name: string, input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   switch (name) {
+    case "projects.issue.update":
+      // A pull request can be linked after the last refresh. Let the server
+      // check the current issue before any transition with side effects.
+      if ("confirmMerges" in input || "requestId" in input) {
+        throw new RequestError(
+          "unsupported",
+          "Merging isn't available on mobile.",
+          0,
+        );
+      }
+      if (
+        "status" in input &&
+        (input.status === "need_review" ||
+          input.status === "completed" ||
+          input.status === "closed")
+      ) {
+        return { ...input, issueOnly: true };
+      }
+      return input;
     case "unread.getSummary":
     case "notification.list":
     case "thread.listFollowed":
@@ -95,9 +114,7 @@ export class Workspace {
         "This action isn't available on mobile.",
         0,
       );
-    const parsed = command.input.safeParse(
-      conversationPage(command.name, input),
-    );
+    const parsed = command.input.safeParse(mobileInput(command.name, input));
     if (!parsed.success)
       throw new RequestError(
         "invalid_input",

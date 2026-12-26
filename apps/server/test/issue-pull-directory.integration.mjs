@@ -140,6 +140,15 @@ test("DB-05 Issue and PR directory rows agree with the current reader and lifecy
   ]);
   assert.equal(Date.parse(i[9]), Date.parse("2026-11-24T09:30:00.000Z"));
   assert.equal(i[10], null);
+  const editOnly = (changes) =>
+    cmd(a, "projects.issue.update", {
+      threadId: issueId,
+      issueOnly: true,
+      ...changes,
+    });
+  // A client without a merge flow can still complete an unlinked issue.
+  assert.equal((await editOnly({ status: "completed" })).status, "completed");
+  await editOnly({ status: "todo" });
   for (const status of ["completed", "todo", "closed"]) {
     await cmd(a, "projects.issue.update", { threadId: issueId, status });
     const current = await getIssue(b);
@@ -210,6 +219,34 @@ test("DB-05 Issue and PR directory rows agree with the current reader and lifecy
     changedFiles: 1,
     reviewRequired: false,
   });
+  // The client may have loaded the issue before this pull was linked.
+  // Validate the current state before any GitHub operation.
+  async function checkPullImpact(table, id) {
+    const setState = (state) =>
+      db.update(table).set({ state }).where(eq(table.threadId, id));
+    await setState("draft");
+    const refused = { code: "linked_pull_change", status: 409 };
+    for (const status of ["closed", "need_review", "completed"]) {
+      await assert.rejects(editOnly({ status }), refused);
+    }
+    assert.equal((await getIssue(b)).status, "todo");
+    assert.equal((await editOnly({ priority: "low" })).priority, "low");
+    await editOnly({ priority: "high" });
+    await setState("open");
+    assert.equal(
+      (await editOnly({ status: "need_review" })).status,
+      "need_review",
+    );
+    await assert.rejects(
+      editOnly({ status: "completed", title: "Never applied" }),
+      refused,
+    );
+    await assert.rejects(editOnly({ status: "closed" }), refused);
+    assert.equal((await getIssue(b)).title, "Ship");
+    await editOnly({ status: "todo" });
+    await setState("merged");
+  }
+  await checkPullImpact(projectPulls, gh);
   await db.insert(pullActivities).values({
     id: randomUUID(),
     pullId: gh,
@@ -256,29 +293,26 @@ test("DB-05 Issue and PR directory rows agree with the current reader and lifecy
     body: "Data only",
   });
   await db.update(threads).set({ type: "pr" }).where(eq(threads.id, data));
-  await db
-    .insert(dataOnlyPulls)
-    .values({
-      threadId: data,
-      issueId,
-      title: "Data only",
-      state: "merged",
-      version: 2,
-      changes: [],
-      requestHash: "fixture",
-    });
+  await db.insert(dataOnlyPulls).values({
+    threadId: data,
+    issueId,
+    title: "Data only",
+    state: "merged",
+    version: 2,
+    changes: [],
+    requestHash: "fixture",
+  });
   const applyId = randomUUID();
-  await db
-    .insert(dataPullHistory)
-    .values({
-      id: applyId,
-      pullId: data,
-      rdbId: ws,
-      memberId: a.id,
-      version: 1,
-      changes: [],
-      createdAt: merged,
-    });
+  await db.insert(dataPullHistory).values({
+    id: applyId,
+    pullId: data,
+    rdbId: ws,
+    memberId: a.id,
+    version: 1,
+    changes: [],
+    createdAt: merged,
+  });
+  await checkPullImpact(dataOnlyPulls, data);
   const sqlData = `select github_number,merged_at from work_system.pull_requests where id='${data}'`;
   assert.deepEqual(await query(b, sqlData), [[null, null]]);
   await db
