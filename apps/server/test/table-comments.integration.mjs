@@ -76,12 +76,14 @@ test("DC-01/03/06/08 table and row comments follow the current reader and origin
       ...extra,
     });
   const rows = (who) => cmd(who, "table.rows", addr);
-  const counts = async (who) => [
-    (await info(who)).threadCount,
-    (await cmd(who, "table.list", { rdb, schema: "public" })).tables.find(
-      (r) => r.name === "items",
-    ).thread_count,
-    ...(await rows(who)).rows.map((r) => r.thread_count),
+  const counts = async (who, scope = {}) => [
+    (await cmd(who, "dataChannel.get", { ...addr, ...scope })).threadCount,
+    (
+      await cmd(who, "table.list", { rdb, schema: "public", ...scope })
+    ).tables.find((r) => r.name === "items").thread_count,
+    ...(await cmd(who, "table.rows", { ...addr, ...scope })).rows.map(
+      (r) => r.thread_count,
+    ),
   ];
   const created = () =>
     db.$count(events, eq(events.type, "dataChannel.created"));
@@ -159,6 +161,10 @@ test("DC-01/03/06/08 table and row comments follow the current reader and origin
   });
   assert.deepEqual(await counts(a), [3, 3, 2, 0]);
   assert.deepEqual(await counts(b), [2, 2, 1, 0]);
+  assert.deepEqual(
+    await counts(a, { excludePrivateThreads: true }),
+    [2, 2, 1, 0],
+  );
   const filtered = (who) =>
     cmd(who, "thread.listInChannel", { channelId, row_anchor: anchor });
   assert.equal((await filtered(a)).threads.length, 2);

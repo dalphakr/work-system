@@ -97,6 +97,13 @@ test("first posts share a channel, preserve quotes and disclose only readable co
       visibility: "private",
     });
     assert.equal((await get(a, privateFile)).threadCount, 1);
+    const shared = await get(a, {
+      ...privateFile,
+      excludePrivateThreads: true,
+    });
+    assert.equal(shared.threadCount, 0);
+    assert.equal(shared.channelId, null);
+    assert.deepEqual(shared.anchors, []);
     assert.equal((await get(b, privateFile)).channelId, null);
     await assert.rejects(
       call(b, "thread.get", { threadId: privatePost.id }),

@@ -73,6 +73,11 @@ function mobileInput(name: string, input: unknown) {
     case "thread.listShares":
     case "thread.listFiles":
     case "file.listMentions":
+    case "fileChannel.get":
+    case "dataChannel.get":
+    case "table.list":
+    case "table.rows":
+    case "entity.get":
     case "context.getThread":
     case "thread.listSentChannels":
     case "later.savedCount":

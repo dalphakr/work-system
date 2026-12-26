@@ -137,6 +137,9 @@ test("mobile has no path to private threads, device agents, community installs o
       name,
       /^(plugin|local|agent|data\.|dataBranch|sql|github\.|pullRequest|review)|private|publish/i,
     );
+    // Resolve a file's discussion at Send. No file content is written and
+    // thread.create handles the actual comment under the member's authority.
+    if (name === "fileChannel.ensure") continue;
     if (
       /^(?:rdb|table|schema|entity|metric|metricView|dataChannel|fileChannel|projects\.files)\./.test(
         name,

@@ -138,6 +138,7 @@ export function registerEntityDetail(
           table: entity.key_table,
         },
         result.row.row_anchor,
+        input.excludePrivateThreads,
       );
     const current = await scope();
     if (

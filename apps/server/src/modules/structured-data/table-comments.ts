@@ -234,7 +234,10 @@ async function storedId(ctx: CommandContext, a: DataChannelAddress) {
     );
   return row?.id;
 }
-async function visibleRoots(ctx: CommandContext) {
+async function visibleRoots(
+  ctx: CommandContext,
+  excludePrivateThreads = false,
+) {
   if (ctx.pluginSqlView)
     await bindFixedRowViewer(
       { db: ctx.db, actor: ctx.actor, sessionId: currentRequest().sessionId },
@@ -244,6 +247,7 @@ async function visibleRoots(ctx: CommandContext) {
     isNull(threads.parentThreadId),
     isNull(threads.deletedAt),
     visiblePost(ctx.actor.memberId),
+    excludePrivateThreads ? eq(threads.isPrivate, false) : undefined,
     ctx.pluginSqlView &&
       inArray(
         threads.id,
@@ -256,6 +260,7 @@ export async function tableCommentCounts(
   ctx: CommandContext,
   schema: string,
   rdbId = ctx.actor.workspaceId,
+  excludePrivateThreads = false,
 ) {
   if (rdbId === ctx.actor.workspaceId) {
     const counts = await ctx.db
@@ -266,7 +271,7 @@ export async function tableCommentCounts(
         and(
           eq(tableChannels.workspaceId, ctx.actor.workspaceId),
           eq(tableChannels.schemaName, schema),
-          await visibleRoots(ctx),
+          await visibleRoots(ctx, excludePrivateThreads),
         ),
       )
       .groupBy(tableChannels.tableName);
@@ -281,14 +286,15 @@ export async function tableCommentCounts(
         eq(externalTableChannels.workspaceId, ctx.actor.workspaceId),
         eq(externalTableChannels.rdbId, rdbId),
         eq(externalTableChannels.schemaName, schema),
-        await visibleRoots(ctx),
+        await visibleRoots(ctx, excludePrivateThreads),
       ),
     )
     .groupBy(externalTableChannels.tableName);
   return new Map(counts.map((row) => [row.name, row.n]));
 }
 export function registerTableComments(registry: Registry) {
-  registry.register(dataChannelCommands.get, async (input, ctx) => {
+  registry.register(dataChannelCommands.get, async (request, ctx) => {
+    const { excludePrivateThreads, ...input } = request;
     const rdb = await access(ctx, input, false);
     const a = { ...input, rdb: rdb.id };
     const id = await storedId(ctx, a);
@@ -304,7 +310,12 @@ export function registerTableComments(registry: Registry) {
       ? await ctx.db
           .select({ n: count() })
           .from(threads)
-          .where(and(eq(threads.channelId, id), await visibleRoots(ctx)))
+          .where(
+            and(
+              eq(threads.channelId, id),
+              await visibleRoots(ctx, excludePrivateThreads),
+            ),
+          )
       : [];
     return {
       channelId: id ?? null,
@@ -897,6 +908,7 @@ export async function entityRowThreads(
   ctx: CommandContext,
   a: Address,
   anchor: RowAnchor,
+  excludePrivateThreads = false,
 ) {
   const [mapping] = await mappingAt(ctx, a);
   if (!mapping) return [];
@@ -906,7 +918,7 @@ export async function entityRowThreads(
     .where(
       and(
         eq(threads.channelId, mapping.channelId),
-        await visibleRoots(ctx),
+        await visibleRoots(ctx, excludePrivateThreads),
         await resolveAnchorFilter(ctx, mapping.channelId, anchor),
       ),
     )
@@ -929,7 +941,7 @@ export async function entityRowThreads(
 
 export async function attachCommentCounts(
   ctx: CommandContext,
-  a: Address,
+  a: Address & { excludePrivateThreads?: boolean },
   page: OriginalRowsPage,
 ) {
   const wanted = page.rows.flatMap((row) =>
@@ -959,7 +971,7 @@ export async function attachCommentCounts(
       .where(
         and(
           eq(threads.channelId, mapping.channelId),
-          await visibleRoots(ctx),
+          await visibleRoots(ctx, a.excludePrivateThreads),
           sql`${tableRowAnchors.anchor} in (select value from pg_catalog.jsonb_array_elements(${JSON.stringify(wanted)}::jsonb))`,
         ),
       )
@@ -1002,7 +1014,7 @@ export async function attachCommentCounts(
     .where(
       and(
         eq(threads.channelId, mapping.channelId),
-        await visibleRoots(ctx),
+        await visibleRoots(ctx, a.excludePrivateThreads),
         sql`${tableRowAnchors.anchor} in (select value from pg_catalog.jsonb_array_elements(${JSON.stringify(candidateAnchors)}::jsonb))`,
       ),
     );

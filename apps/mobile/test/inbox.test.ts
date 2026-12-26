@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { contextCommands as context } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { getEntity } from "@work-system/protocol/entities";
 import { issueCommands as issues } from "@work-system/protocol/projects";
+import { tableCommands } from "@work-system/protocol/rdb-structure";
 import { searchCommands as search } from "@work-system/protocol/search";
+import { commentDestination, readDiscussion } from "../src/discussion.ts";
 
 test("the mobile bridge requests matching list and badge filters without changing writes", async () => {
   const messages: { name: string; body: Record<string, unknown> }[] = [];
@@ -55,16 +58,37 @@ test("the mobile bridge requests matching list and badge filters without changin
   await rejected(
     api.call(c.fileMentions, { projectId: "project", path: "brief.md" }),
   );
+  const file = { projectId: "project", path: "brief.md" };
+  const source = { rdb: "workspace", schema: "sales" };
+  await rejected(readDiscussion(api, { kind: "file", file }));
+  assert.equal(messages.at(-1)?.name, "fileChannel.get");
+  await rejected(readDiscussion(api, { kind: "data", data: source }));
+  assert.equal(messages.at(-1)?.name, "dataChannel.get");
+  await rejected(api.call(tableCommands.list, source));
+  await rejected(api.call(tableCommands.rows, { ...source, table: "orders" }));
+  await rejected(
+    api.call(getEntity, { rdb: source.rdb, entity: "orders", key: ["1001"] }),
+  );
   await rejected(
     api.call(context.getThread, { threadId, summariesOnly: true }),
   );
   assert.equal(messages.at(-1)?.body.summariesOnly, true);
-  for (const request of messages.slice(-10)) {
+  for (const request of messages.slice(-15)) {
     assert.equal(request.body.excludePrivateThreads, true);
     assert.equal(request.body.excludeRunEvents, undefined);
   }
   await rejected(api.call(c.save, { threadId }));
   assert.deepEqual(messages.at(-1)?.body, { threadId });
+  const count = messages.length;
+  const table = { ...source, table: "orders" };
+  assert.deepEqual(
+    await commentDestination(api, { kind: "data", data: table }),
+    { data_channel: table },
+  );
+  assert.equal(messages.length, count);
+  await rejected(commentDestination(api, { kind: "file", file }));
+  assert.equal(messages.at(-1)?.name, "fileChannel.ensure");
+  assert.deepEqual(messages.at(-1)?.body, file);
   for (const status of ["need_review", "completed", "closed"] as const) {
     await rejected(api.call(issues.update, { threadId, status }));
     assert.deepEqual(messages.at(-1)?.body, {

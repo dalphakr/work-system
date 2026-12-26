@@ -445,7 +445,7 @@ export function registerRdbStructure(
     return { ...detail, schema: input.schema, name: input.table };
   });
   registry.register(tableCommands.list, async (input, ctx) => {
-    const { rdb, schema } = input;
+    const { rdb, schema, excludePrivateThreads } = input;
     const branch =
       schema === "work_system" ? undefined : await branchStructure(input, ctx);
     if (branch) {
@@ -458,7 +458,12 @@ export function registerRdbStructure(
         if (source && !comments.has(source.schema))
           comments.set(
             source.schema,
-            await tableCommentCounts(ctx, source.schema, branch.rdb),
+            await tableCommentCounts(
+              ctx,
+              source.schema,
+              branch.rdb,
+              excludePrivateThreads,
+            ),
           );
       return {
         tables: [...tables.values()]
@@ -486,7 +491,12 @@ export function registerRdbStructure(
       const target = await readableDataRdb(ctx, rdb);
       if (!target)
         throw new CommandError("not_found", "Database not found.", 404);
-      const comments = await tableCommentCounts(ctx, schema, target.summary.id);
+      const comments = await tableCommentCounts(
+        ctx,
+        schema,
+        target.summary.id,
+        excludePrivateThreads,
+      );
       return {
         tables: relations.map((row) => ({
           ...row,
@@ -495,7 +505,12 @@ export function registerRdbStructure(
         })),
       };
     }
-    const comments = await tableCommentCounts(ctx, schema);
+    const comments = await tableCommentCounts(
+      ctx,
+      schema,
+      ctx.actor.workspaceId,
+      excludePrivateThreads,
+    );
     const counts =
       schema === "work_system" ? await productCounts(ctx, relations) : null;
     return {

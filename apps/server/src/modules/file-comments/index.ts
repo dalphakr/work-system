@@ -89,7 +89,8 @@ export function register(registry: Registry) {
     }
     return { channelId };
   });
-  registry.register(fileCommentCommands.get, async (file, ctx) => {
+  registry.register(fileCommentCommands.get, async (input, ctx) => {
+    const { excludePrivateThreads, ...file } = input;
     const project = await requireProject(ctx, file.projectId);
     const pathState = await readDefaultPathState(ctx, file);
     const canPost =
@@ -110,6 +111,7 @@ export function register(registry: Registry) {
       isNull(threads.parentThreadId),
       isNull(threads.deletedAt),
       visiblePost(ctx.actor.memberId),
+      excludePrivateThreads ? eq(threads.isPrivate, false) : undefined,
     );
     const [total] = await ctx.db
       .select({ value: count() })
