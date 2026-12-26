@@ -1,42 +1,35 @@
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from "@work-system/ui/components/ui/alert";
-import { Button } from "@work-system/ui/components/ui/button";
+import { Alert, AlertTitle } from "@work-system/ui/components/ui/alert";
 import {
   Field,
-  FieldLabel,
   FieldLegend,
   FieldSet,
 } from "@work-system/ui/components/ui/field";
+import { Label } from "@work-system/ui/components/ui/label";
 import {
   RadioGroup,
   RadioGroupItem,
 } from "@work-system/ui/components/ui/radio-group";
+import { Separator } from "@work-system/ui/components/ui/separator";
 import { RetryButton } from "@work-system/ui/patterns/feedback/retry-button";
-import { BellOffIcon, CircleAlertIcon } from "lucide-react";
-import { useId } from "react";
+import { ChevronRightIcon, CircleAlertIcon } from "lucide-react";
+import { type ReactNode, type RefObject, useId } from "react";
+import { DeviceSettings, type DeviceSettingsProps } from "./device-settings";
+import { description, row } from "./settings-row";
 
-/** The account's banner setting (05 NS-04). Values follow preference.setNotificationBanner. */
 export type BannerSetting = "all" | "mentions_replies_dms" | "off";
-
-/**
- * The OS permission for banners on this device (05 NT-16).
- * - granted: banners can show
- * - desktop-denied: the app is turned off in System Settings
- */
-export type BannerPermission = "granted" | "desktop-denied";
 
 export interface NotificationSettingsProps {
   value: BannerSetting;
-  /** Saves at once. On failure, restore value and pass the failed choice in saveState. */
   onValueChange?: (value: BannerSetting) => void;
   saveState?:
     | { state: "saving" }
     | { state: "error"; attemptedValue: BannerSetting };
-  permission?: BannerPermission;
-  onOpenSystemSettings?: () => void;
+  conversations?: {
+    summary: ReactNode;
+    trigger: RefObject<HTMLButtonElement | null>;
+    onOpenConversations: () => void;
+  };
+  device?: DeviceSettingsProps;
 }
 
 const bannerOptions: { value: BannerSetting; label: string }[] = [
@@ -48,78 +41,113 @@ const bannerOptions: { value: BannerSetting; label: string }[] = [
   { value: "off", label: "Nothing" },
 ];
 
-/** The Notifications section of the settings Dialog (05 설정의 Notifications). */
 export function NotificationSettings({
   value,
   onValueChange,
   saveState,
-  permission = "granted",
-  onOpenSystemSettings,
+  conversations,
+  device,
 }: NotificationSettingsProps) {
   const id = useId();
+  const saving = saveState?.state === "saving";
 
   return (
-    <div data-slot="notification-settings" className="flex flex-col gap-4">
-      {permission === "desktop-denied" && (
-        <Alert>
-          <BellOffIcon />
-          <AlertTitle>
-            Banners are turned off for Work System in System Settings.
-          </AlertTitle>
-          <AlertDescription>
-            <Button
-              variant="outline"
-              size="xs"
-              className="mt-1 text-foreground"
-              onClick={onOpenSystemSettings}
-            >
-              Open System Settings
-            </Button>
-          </AlertDescription>
-        </Alert>
-      )}
-      <FieldSet className="min-w-0 max-w-sm">
-        <FieldLegend variant="label" className="mb-3">
-          Show banners for
-        </FieldLegend>
-        <RadioGroup
-          value={value}
-          className="aria-busy:opacity-50"
-          disabled={saveState?.state === "saving"}
-          aria-busy={saveState?.state === "saving" || undefined}
-          onValueChange={(next) => {
-            const option = bannerOptions.find(
-              (candidate) => candidate.value === next,
-            );
-            if (option) onValueChange?.(option.value);
-          }}
-        >
-          {bannerOptions.map((option) => (
-            <Field key={option.value} orientation="horizontal">
-              <RadioGroupItem
-                value={option.value}
-                id={`${id}-${option.value}`}
-              />
-              <FieldLabel
-                htmlFor={`${id}-${option.value}`}
-                className="font-normal leading-5"
+    <div
+      data-slot="notification-settings"
+      className="flex min-w-0 flex-col gap-5 text-sm"
+    >
+      <section className="flex flex-col gap-4">
+        <FieldSet className="min-w-0">
+          <FieldLegend id={id} className="mb-3">
+            Show banners for
+          </FieldLegend>
+          <RadioGroup
+            aria-labelledby={id}
+            value={value}
+            className="gap-0 divide-y overflow-hidden rounded-lg border bg-card aria-busy:opacity-50"
+            disabled={saving}
+            aria-busy={saving || undefined}
+            onValueChange={(next) => {
+              const option = bannerOptions.find(
+                (candidate) => candidate.value === next,
+              );
+              if (option) onValueChange?.(option.value);
+            }}
+          >
+            {bannerOptions.map((option) => (
+              <Field
+                key={option.value}
+                orientation="horizontal"
+                className="relative has-focus-visible:bg-muted not-has-data-disabled:hover:bg-muted/50"
               >
-                {option.label}
-              </FieldLabel>
-            </Field>
-          ))}
-        </RadioGroup>
-      </FieldSet>
-      {saveState?.state === "error" && (
-        <Alert variant="destructive">
-          <CircleAlertIcon aria-hidden />
-          <AlertTitle>Couldn't save notification settings.</AlertTitle>
-          <RetryButton
-            className="col-start-2 mt-2 justify-self-start text-foreground"
-            size="sm"
-            onClick={() => onValueChange?.(saveState.attemptedValue)}
-          />
-        </Alert>
+                <Label
+                  htmlFor={`${id}-${option.value}`}
+                  className={`${row} w-full font-normal leading-5 wrap-anywhere ${saving ? "" : "cursor-pointer"}`}
+                >
+                  <span className="min-w-0 flex-1">{option.label}</span>
+                  <RadioGroupItem
+                    id={`${id}-${option.value}`}
+                    value={option.value}
+                  />
+                </Label>
+              </Field>
+            ))}
+          </RadioGroup>
+        </FieldSet>
+        {saveState?.state === "error" && (
+          <Alert variant="destructive">
+            <CircleAlertIcon aria-hidden />
+            <AlertTitle>Couldn't save notification settings.</AlertTitle>
+            <RetryButton
+              className="col-start-2 mt-2 justify-self-start text-foreground"
+              size="sm"
+              onClick={() => onValueChange?.(saveState.attemptedValue)}
+            />
+          </Alert>
+        )}
+      </section>
+      {conversations && (
+        <>
+          <Separator />
+          <section
+            aria-labelledby={`${id}-conversations`}
+            className="flex flex-col gap-3"
+          >
+            <div className="flex flex-col gap-1">
+              <h3 id={`${id}-conversations`} className="text-base font-medium">
+                Channels and direct messages
+              </h3>
+              <p className={description}>
+                Channels default to Mentions. Direct messages default to On.
+              </p>
+            </div>
+            <button
+              type="button"
+              ref={conversations.trigger}
+              aria-labelledby={`${id}-choose`}
+              aria-describedby={`${id}-summary`}
+              className={`${row} w-full rounded-lg border bg-card text-left outline-none hover:bg-muted/50 focus-visible:border-ring focus-visible:bg-muted focus-visible:ring-3 focus-visible:ring-ring`}
+              onClick={conversations.onOpenConversations}
+            >
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span id={`${id}-choose`}>Choose for each conversation</span>
+                <span id={`${id}-summary`} className={description}>
+                  {conversations.summary}
+                </span>
+              </span>
+              <ChevronRightIcon
+                aria-hidden
+                className="size-4 text-muted-foreground"
+              />
+            </button>
+          </section>
+        </>
+      )}
+      {device && (
+        <>
+          <Separator />
+          <DeviceSettings {...device} />
+        </>
       )}
     </div>
   );

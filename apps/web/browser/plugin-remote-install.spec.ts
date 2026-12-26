@@ -8,6 +8,7 @@ import {
   failRead,
   gate,
 } from "./loading-feedback";
+import { mockPluginDirectory } from "./plugin-install";
 import { providerConsent, serviceOrigin, test } from "./remote-mcp/provider";
 
 async function connect(page: Page, button: Locator) {
@@ -54,6 +55,7 @@ test("remote MCP authorization is personal through installation, disconnect and 
     await providerConsent(owner, provider, workspaceURL, "owner");
     await providerConsent(member, provider, workspaceURL, "member");
     const page = await member.newPage();
+    await mockPluginDirectory(page);
     const url = `${serviceOrigin}/private`;
     await page.goto("/");
     await page
@@ -66,13 +68,19 @@ test("remote MCP authorization is personal through installation, disconnect and 
       .getByRole("menuitem", { name: "Add plugin…", exact: true })
       .click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByRole("tab", { name: "MCP server" }).click();
+    const remote = dialog.getByRole("tab", { name: "MCP server" });
+    await remote.click();
     await dialog.getByLabel("Server URL").fill(url);
+    await dialog.getByRole("tab", { name: "Browse plugins" }).click();
+    await expect(dialog.getByText("No plugins available")).toBeVisible();
+    await remote.click();
+    await expect(dialog.getByLabel("Server URL")).toHaveValue(url);
     await dialog.getByRole("button", { name: "Continue", exact: true }).click();
     await dialog.getByLabel("Name", { exact: true }).fill("team-notes");
     await dialog.getByRole("button", { name: "Continue", exact: true }).click();
     const add = dialog.getByRole("button", { name: "Add", exact: true });
     const start = dialog.getByRole("button", { name: "Connect", exact: true });
+    await expect(dialog.getByRole("tablist")).toHaveCount(0);
     await expect(add).toBeDisabled();
     const canceled = await connect(page, start);
     await canceled.close();

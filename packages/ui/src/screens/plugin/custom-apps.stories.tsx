@@ -34,7 +34,6 @@ import {
   initialAddPluginValues,
   type PluginRunOn,
 } from "@work-system/ui/patterns/plugin/plugin-dialogs";
-import { PluginDirectoryDialog } from "@work-system/ui/patterns/plugin/plugin-directory";
 import { PluginIcon } from "@work-system/ui/patterns/plugin/plugin-icon";
 import { PluginSidebarMenu } from "@work-system/ui/patterns/plugin/plugin-sidebar-menu";
 import { PluginTabHeader } from "@work-system/ui/patterns/plugin/plugin-tab-header";
@@ -845,13 +844,13 @@ const directoryEntry = {
 function AddFromCatalog() {
   const [plugins, setPlugins] = useState<CustomAppsPlugin[]>([]);
   const [step, setStep] = useState<"source" | "review" | null>(null);
-  const [directory, setDirectory] = useState(false);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [values, setValues] = useState(initialAddPluginValues);
   const [runOn, setRunOn] = useState<PluginRunOn>("device");
   const [location, setLocation] = useState<CatalogLocation>({ details: false });
   const [connected, setConnected] = useState(false);
+  const directory = values.source === "browse";
   const plugin = values.source === "remote" ? calendarPlugin : crmPlugin;
   const review: AddPluginReview = {
     plugin,
@@ -877,7 +876,6 @@ function AddFromCatalog() {
         navigation={{ location, onChange: setLocation }}
         plugins={[...builtInInstallations, ...plugins]}
         onAddPlugin={() => {
-          setDirectory(false);
           setSearch("");
           setCategory("");
           setValues(initialAddPluginValues);
@@ -886,95 +884,85 @@ function AddFromCatalog() {
           setStep("source");
         }}
       />
-      {step === "source" && directory ? (
-        <PluginDirectoryDialog
-          items={[directoryEntry]}
-          installed={plugins.map((row) => ({ ...row, version: "1.0.0" }))}
-          loading={false}
-          search={search}
-          category={category}
-          onSearch={setSearch}
-          onCategory={setCategory}
-          onSelect={() => setStep("review")}
-          onView={(name) => {
-            setLocation({
-              id: plugins.find((row) => row.name === name)?.id,
-              details: true,
-            });
+      {step && (
+        <AddPluginDialog
+          open
+          workspaceName={workspace.name}
+          onOpenChange={(open) => {
+            if (!open) setStep(null);
+          }}
+          content={
+            step === "source"
+              ? {
+                  step,
+                  values,
+                  projects: [{ id: projectA.id, name: projectA.name }],
+                  folders:
+                    values.projectId === projectA.id ? ["", "plugins/crm"] : [],
+                }
+              : { step, review, runOn, secrets: {} }
+          }
+          directory={{
+            items: [directoryEntry],
+            installed: plugins.map((row) => ({ ...row, version: "1.0.0" })),
+            loading: false,
+            search,
+            category,
+            onSearch: setSearch,
+            onCategory: setCategory,
+            onSelect: () => setStep("review"),
+            onView: (name) => {
+              setLocation({
+                id: plugins.find((row) => row.name === name)?.id,
+                details: true,
+              });
+              setStep(null);
+            },
+            onRetry: () => setSearch(""),
+          }}
+          onValuesChange={setValues}
+          onChooseFile={() =>
+            setValues({
+              ...values,
+              packageFile: { name: "crm-1.0.0.zip", size: 482304 },
+            })
+          }
+          onDropFile={(file) =>
+            setValues({
+              ...values,
+              packageFile: { name: file.name, size: file.size },
+            })
+          }
+          onContinue={() => setStep("review")}
+          onCancel={() => setStep(null)}
+          onBack={() => setStep("source")}
+          onRunOnChange={setRunOn}
+          onConnect={() => setConnected(true)}
+          onAdd={() => {
+            const row = customAppsPlugins.find(
+              (entry) => entry.name === plugin.name,
+            );
+            if (row) {
+              if (!directory) submitSource(values);
+              toast.add({
+                type: "success",
+                title: `${row.displayName} added`,
+                actionProps: row.hasHome
+                  ? {
+                      children: "Open",
+                      onClick: () =>
+                        setLocation({ id: row.id, details: false }),
+                    }
+                  : undefined,
+              });
+              setPlugins((previous) => [
+                ...previous.filter((entry) => entry.name !== row.name),
+                row,
+              ]);
+            }
             setStep(null);
           }}
-          onRetry={() => setSearch("")}
-          onClose={() => setStep(null)}
         />
-      ) : (
-        step && (
-          <AddPluginDialog
-            open
-            workspaceName={workspace.name}
-            onOpenChange={(open) => {
-              if (!open) setStep(null);
-            }}
-            content={
-              step === "source"
-                ? {
-                    step,
-                    values,
-                    projects: [{ id: projectA.id, name: projectA.name }],
-                    folders:
-                      values.projectId === projectA.id
-                        ? ["", "plugins/crm"]
-                        : [],
-                  }
-                : { step, review, runOn, secrets: {} }
-            }
-            onBrowsePlugins={() => {
-              setValues(initialAddPluginValues);
-              setDirectory(true);
-            }}
-            onValuesChange={setValues}
-            onChooseFile={() =>
-              setValues({
-                ...values,
-                packageFile: { name: "crm-1.0.0.zip", size: 482304 },
-              })
-            }
-            onDropFile={(file) =>
-              setValues({
-                ...values,
-                packageFile: { name: file.name, size: file.size },
-              })
-            }
-            onContinue={() => setStep("review")}
-            onCancel={() => setStep(null)}
-            onBack={() => setStep("source")}
-            onRunOnChange={setRunOn}
-            onConnect={() => setConnected(true)}
-            onAdd={() => {
-              const row = customAppsPlugins.find(
-                (entry) => entry.name === plugin.name,
-              );
-              if (row) {
-                if (!directory) submitSource(values);
-                toast.add({
-                  type: "success",
-                  title: `${row.displayName} added`,
-                  actionProps: row.hasHome
-                    ? {
-                        children: "Open",
-                        onClick: () =>
-                          setLocation({ id: row.id, details: false }),
-                      }
-                    : undefined,
-                });
-                setPlugins((previous) => [
-                  ...previous.filter((entry) => entry.name !== row.name),
-                  row,
-                ]);
-              }
-              setStep(null);
-            }}
-          />
-        )
       )}
     </Toaster>
   );
@@ -988,6 +976,9 @@ export const AddPluginFromCatalog: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Add plugin" }));
     const projectDialog = within(
       await body.findByRole("dialog", { name: "Add plugin" }),
+    );
+    await userEvent.click(
+      projectDialog.getByRole("tab", { name: "Project folder" }),
     );
     const next = projectDialog.getByRole("button", { name: "Continue" });
     await expect(next).toBeDisabled();
@@ -1027,9 +1018,9 @@ export const AddPluginFromCatalog: Story = {
     const dialogRoot = await body.findByRole("dialog", { name: "Add plugin" });
     const dialog = within(dialogRoot);
     await expect(
-      dialog.getByRole("tab", { name: "Project folder" }),
+      dialog.getByRole("tab", { name: "Browse plugins" }),
     ).toHaveAttribute("aria-selected", "true");
-    await expect(dialog.getAllByRole("tab")).toHaveLength(3);
+    await expect(dialog.getAllByRole("tab")).toHaveLength(4);
     await userEvent.click(dialog.getByRole("tab", { name: "Package" }));
     // The reopened dialog fades in from opacity 0, so wait until it has shown.
     await waitFor(() =>
@@ -1079,28 +1070,45 @@ export const BrowseFromApps: Story = {
     const body = within(canvasElement.ownerDocument.body);
     const menu = await openAddMenu(canvasElement);
     await userEvent.click(menu.getByRole("menuitem", { name: "Add plugin…" }));
-    const browse = await body.findByRole("button", { name: "Browse plugins" });
-    await waitFor(() => expect(browse).toHaveFocus());
-    await userEvent.keyboard("{Enter}{Enter}");
-    const directory = await body.findByRole("dialog", {
-      name: "Browse plugins",
+    const directory = await body.findByRole("dialog", { name: "Add plugin" });
+    const search = within(directory).getByRole("textbox", {
+      name: "Search plugins or file types",
     });
+    await waitFor(() => expect(search).toHaveFocus());
+    await userEvent.keyboard("{Enter}{Enter}");
     await expect(body.getAllByRole("dialog")).toHaveLength(1);
     await expect(
       canvasElement.ownerDocument.querySelectorAll(
         '[data-slot="dialog-overlay"]',
       ),
     ).toHaveLength(1);
-    await userEvent.type(within(directory).getByRole("textbox"), "crm");
+    await userEvent.type(search, "crm");
     await userEvent.click(
-      within(directory).getByRole("button", { name: "Install CRM" }),
+      within(directory).getByRole("tab", { name: "Package" }),
     );
+    await userEvent.click(
+      within(directory).getByRole("button", { name: "Choose file" }),
+    );
+    await userEvent.click(
+      within(directory).getByRole("tab", { name: "Browse plugins" }),
+    );
+    await expect(search).toHaveValue("crm");
+    const install = within(directory).getByRole("button", {
+      name: "Install CRM",
+    });
+    await userEvent.click(install);
+    await expect(within(directory).queryByRole("tablist")).toBeNull();
     await userEvent.click(await body.findByRole("button", { name: "Back" }));
     await expect(
       await body.findByRole("textbox", {
         name: "Search plugins or file types",
       }),
     ).toHaveValue("crm");
+    await expect(install).toHaveFocus();
+    await userEvent.click(
+      within(directory).getByRole("tab", { name: "Package" }),
+    );
+    await expect(within(directory).getByText("crm-1.0.0.zip")).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(body.queryByRole("dialog")).toBeNull());
   },

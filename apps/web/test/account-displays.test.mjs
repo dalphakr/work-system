@@ -1087,13 +1087,39 @@ test("account and registration states", async (t) => {
         render(NotificationSettings, {
           value: saveState?.state === "saving" ? "off" : "all",
           onValueChange: (value) => changes.push(value),
-          permission: "desktop-denied",
+          device: {
+            client: "mac",
+            workspace: "Workshop",
+            account: "Owner",
+            permission: "denied",
+            preferences: {
+              pauseUntil: 0,
+              quietHours: false,
+              quietStart: "22:00",
+              quietEnd: "08:00",
+              previews: true,
+              sound: false,
+              dockBadge: true,
+            },
+            soundAvailable: true,
+            update: () => false,
+          },
           saveState,
         });
       await show();
       const legend = host.querySelector("legend");
       assert.equal(legend.textContent, "Show banners for");
-      assert.equal(legend.dataset.variant, "label");
+      assert.equal(legend.dataset.variant, "legend");
+      assert.equal(all('[role="switch"]').length, 4);
+      assert.match(
+        host.textContent,
+        /Applies to Workshop as Owner on this Mac/,
+      );
+      assert.equal(
+        all("label").filter((item) => item.classList.contains("font-normal"))
+          .length,
+        3,
+      );
       assert.ok(button("Open System Settings"));
       const options = all('[role="radio"]');
       assert.equal(options.length, 3);
@@ -1115,6 +1141,353 @@ test("account and registration states", async (t) => {
       assert.match(host.textContent, /Couldn't save notification settings/);
       await act(async () => button("Try again").click());
       assert.deepEqual(changes, ["off", "off"]);
+    },
+  );
+
+  await t.test(
+    "Notifications lists only eligible rooms in sidebar order and disambiguates project names before searching",
+    async () => {
+      const { notificationConversations } = await vite.ssrLoadModule(
+        "/src/features/account/notifications.tsx",
+      );
+      const { ConversationNotifications, conversationSummary } =
+        await vite.ssrLoadModule(
+          "@work-system/ui/screens/notifications/conversation-notifications",
+        );
+      const room = (id, type, extra) => ({
+        id,
+        name: id,
+        type,
+        isDefault: false,
+        folderPath: "",
+        projectId: null,
+        joined: true,
+        archived: false,
+        notificationLevel: "mentions",
+        ...extra,
+      });
+      const rows = notificationConversations(
+        [
+          room("later", "project", {
+            projectId: "web",
+            name: "Launch",
+            notificationLevel: "muted",
+          }),
+          room("design", "project", { projectId: "spring" }),
+          room("main", "project", {
+            projectId: "spring",
+            name: "Launch",
+            isMain: true,
+            notificationLevel: "all",
+          }),
+          room("General", "workspace"),
+          room("former", "workspace", { joined: false }),
+          room("archive", "project", { archived: true }),
+          room("file", "file"),
+          room("data", "table"),
+          room("closed", "dm"),
+        ],
+        [
+          room("me", "self"),
+          room("Alex", "dm", { notificationLevel: "all" }),
+          room("Team", "group_dm", { notificationLevel: "muted" }),
+        ],
+        [
+          { id: "spring", name: "Spring Sale" },
+          { id: "web", name: "Website" },
+        ],
+      );
+      assert.deepEqual(
+        rows.map((row) => row.id),
+        ["General", "main", "design", "later", "Alex", "Team"],
+      );
+      assert.equal(conversationSummary(rows), "2 muted, 1 set to All threads");
+      assert.equal(
+        conversationSummary([rows[0], rows[4]]),
+        "All use the default",
+      );
+      const attempts = [];
+      rows[3].failed = "mentions";
+      rows[4].saving = true;
+      const show = (conversations) =>
+        render(ConversationNotifications, {
+          conversations,
+          onLevelChange: (...args) => attempts.push(args),
+        });
+      await show(rows);
+      const search = host.querySelector('input[type="search"]');
+      assert.equal(document.activeElement, search);
+      const levels = () => all('[role="combobox"]');
+      assert.deepEqual(
+        all('[data-slot="select-value"]').map((el) => el.textContent),
+        ["Mentions", "All threads", "Mentions", "Mute", "On", "Mute"],
+      );
+      assert.equal(levels()[4].getAttribute("aria-disabled"), "true");
+      assert.equal(
+        levels().filter((el) => el.getAttribute("aria-busy") === "true").length,
+        1,
+      );
+      const { userEvent } = await import("@testing-library/user-event");
+      const user = userEvent.setup({ document });
+      await act(async () => user.type(search, " WEbSite "));
+      assert.equal(levels().length, 1);
+      assert.equal(
+        levels()[0].getAttribute("aria-label"),
+        "Notifications for #Launch in Website",
+      );
+      await act(async () => button("Try again").click());
+      assert.deepEqual(attempts, [["later", "mentions"]]);
+      assert.equal(document.activeElement, levels()[0]);
+      await act(async () => user.type(search, "x"));
+      assert.match(host.textContent, /No channels or direct messages match/);
+      await show([]);
+      assert.match(
+        host.textContent,
+        /You haven’t joined any channels or direct messages yet/,
+      );
+      assert.equal(host.querySelector("input"), null);
+    },
+  );
+
+  await t.test(
+    "Notifications requests permission only on click and still saves the account choice when blocked",
+    async (t) => {
+      const { Notifications } = await vite.ssrLoadModule(
+        "/src/features/account/notifications.tsx",
+      );
+      const session = {
+        workspace: { id: "notification-settings", name: "Workspace" },
+        member: { id: "owner", name: "Owner" },
+      };
+      const calls = [];
+      let banner = "all";
+      const command = async ({ name }, input) => {
+        calls.push(name);
+        if (name === "preference.getConversation") return { banner };
+        if (name === "preference.setNotificationBanner") {
+          banner = input.banner;
+          return { ok: true };
+        }
+        if (name === "dm.list" || name === "channel.list") return [];
+        throw new Error(name);
+      };
+      let requested = 0;
+      globalThis.Notification = {
+        permission: "default",
+        async requestPermission() {
+          requested++;
+          this.permission = "denied";
+          return this.permission;
+        },
+      };
+      t.after(async () => {
+        await render("div");
+        delete globalThis.Notification;
+        client.clear();
+      });
+      await render(Notifications, { session, command });
+      await waitFor(() => button("Allow banners"));
+      assert.equal(requested, 0);
+      assert.deepEqual(calls.sort(), [
+        "channel.list",
+        "dm.list",
+        "preference.getConversation",
+      ]);
+      assert.equal(all('[role="switch"]').length, 3);
+      await act(async () => {
+        const action = button("Allow banners");
+        action.focus();
+        action.click();
+      });
+      assert.equal(requested, 1);
+      assert.match(host.textContent, /Notifications are blocked for this site/);
+      assert.equal(
+        document.activeElement,
+        host.querySelector('[aria-haspopup="menu"]'),
+      );
+      await act(async () => all('[role="radio"]')[2].click());
+      await waitFor(
+        () =>
+          banner === "off" &&
+          !host.querySelector('[aria-busy="true"]') &&
+          all('[role="radio"]')[2].getAttribute("aria-checked") === "true",
+      );
+      assert.equal(
+        all('[role="radio"]')[2].getAttribute("aria-checked"),
+        "true",
+      );
+      await render("div");
+      delete globalThis.Notification;
+      await render(Notifications, { session, command });
+      await waitFor(() =>
+        host.textContent.includes("This browser can't show banners."),
+      );
+      assert.equal(all('[role="switch"]').length, 0);
+      assert.equal(
+        all('[role="radio"]')[2].getAttribute("aria-checked"),
+        "true",
+      );
+    },
+  );
+
+  await t.test(
+    "Notifications restores failed device changes and retries only the affected row",
+    async () => {
+      const { DeviceSettings } = await vite.ssrLoadModule(
+        "@work-system/ui/screens/notifications/device-settings",
+      );
+      const preferences = {
+        pauseUntil: Date.now() + 60_000,
+        quietHours: true,
+        quietStart: "22:00",
+        quietEnd: "08:00",
+        previews: true,
+        sound: false,
+        dockBadge: true,
+      };
+      const writes = [];
+      let writable = false;
+      const show = () =>
+        render(DeviceSettings, {
+          account: "Owner",
+          workspace: "Workshop",
+          client: "mac",
+          permission: "granted",
+          preferences,
+          soundAvailable: true,
+          update(patch) {
+            writes.push(patch);
+            if (writable) Object.assign(preferences, patch);
+            return writable;
+          },
+        });
+      await show();
+      assert.match(host.textContent, /Ends the next day/);
+      const controls = all('[role="switch"]');
+      await act(async () => button("Resume").click());
+      assert.ok(button("Resume"));
+      await act(async () => controls[1].click());
+      assert.equal(controls[1].getAttribute("aria-checked"), "true");
+      const errors = all('[role="alert"]');
+      assert.equal(errors.length, 2);
+      assert.match(
+        errors[0].textContent,
+        /Couldn't save this setting on this Mac./,
+      );
+      writable = true;
+      await act(async () => errors[1].querySelector("button").click());
+      await show();
+      assert.equal(controls[1].getAttribute("aria-checked"), "false");
+      assert.equal(all('[role="alert"]').length, 1);
+      assert.ok(button("Resume"));
+      await act(async () => button("Try again").click());
+      await show();
+      assert.equal(
+        host.querySelector('[aria-haspopup="menu"]')?.textContent.trim(),
+        "Pause",
+      );
+      assert.equal(all('[role="alert"]').length, 0);
+      assert.deepEqual(writes, [
+        { pauseUntil: 0 },
+        { previews: false },
+        { previews: false },
+        { pauseUntil: 0 },
+      ]);
+    },
+  );
+
+  await t.test(
+    "Notifications updates the channel and DM caches before refetch or a socket echo",
+    async (t) => {
+      const { useConversationLevels } = await vite.ssrLoadModule(
+        "/src/features/account/notifications.tsx",
+      );
+      const { key } = await vite.ssrLoadModule(
+        "/src/features/conversations/data.ts",
+      );
+      const { dmView } = await vite.ssrLoadModule(
+        "/src/features/conversations/direct.tsx",
+      );
+      const session = {
+        workspace: { id: "workspace" },
+        member: { id: "owner" },
+      };
+      const scope = key({ session });
+      const channel = {
+        id: crypto.randomUUID(),
+        type: "workspace",
+        name: "Design",
+        joined: true,
+        participants: [],
+        notificationLevel: "mentions",
+      };
+      const dm = {
+        id: crypto.randomUUID(),
+        type: "dm",
+        name: "Evan",
+        joined: true,
+        participants: [],
+        notificationLevel: "all",
+      };
+      for (const room of [channel, dm])
+        client.setQueryData([...scope, "channel", room.id], room);
+      const other = [
+        ...key({ session: { ...session, member: { id: "other" } } }),
+        "dm",
+      ];
+      client.setQueryData(other, [dm]);
+      let levels;
+      const hold = Promise.withResolvers();
+      const saved = new Map();
+      const command = async ({ name }, input) => {
+        if (name === "channel.setNotificationLevel") {
+          saved.set(input.channelId, input.level);
+          return { ok: true };
+        }
+        if (saved.size) await hold.promise;
+        const room = name === "dm.list" ? dm : channel;
+        return [
+          {
+            ...room,
+            notificationLevel: saved.get(room.id) ?? room.notificationLevel,
+          },
+        ];
+      };
+      function Management() {
+        levels = useConversationLevels({ session, command }, true);
+        return null;
+      }
+      t.after(async () => {
+        hold.resolve();
+        await render("div");
+        client.clear();
+      });
+      await render(Management);
+      await waitFor(() => levels.rows.length === 2);
+      await act(async () => levels.save(channel.id, "muted"));
+      await waitFor(() => levels.rows[0].saving);
+      assert.equal(levels.rows[1].saving, undefined);
+      await act(async () => levels.save(dm.id, "muted"));
+      await waitFor(() => levels.rows[1].saving);
+      assert.equal(
+        client.getQueryData([...scope, "channels"])[0].notificationLevel,
+        "muted",
+      );
+      const direct = client.getQueryData([...scope, "dm"])[0];
+      assert.equal(dmView(direct, session.member.id).muted, true);
+      for (const room of [channel, dm]) {
+        assert.equal(
+          client.getQueryData([...scope, "channel", room.id]).notificationLevel,
+          "muted",
+        );
+      }
+      assert.equal(client.getQueryData(other)[0].notificationLevel, "all");
+      hold.resolve();
+      await waitFor(() => !levels.rows.some((item) => item.saving));
+      assert.deepEqual(
+        levels.rows.map((item) => item.level),
+        ["muted", "muted"],
+      );
     },
   );
 

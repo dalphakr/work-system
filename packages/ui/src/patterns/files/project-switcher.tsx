@@ -1,14 +1,26 @@
 import { Button } from "@work-system/ui/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@work-system/ui/components/ui/dropdown-menu";
-import { ChevronDownIcon } from "lucide-react";
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from "@work-system/ui/components/ui/command";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@work-system/ui/components/ui/popover";
+import {
+  ChevronDownIcon,
+  FolderKanbanIcon,
+  FolderOpenIcon,
+  FolderPlusIcon,
+  SearchIcon,
+} from "lucide-react";
+import { useState } from "react";
 import { RuntimeDisconnected } from "./file-tree-menu";
 import type { FilesClient, FilesSource } from "./files-types";
 
@@ -42,10 +54,7 @@ const nameCollator = new Intl.Collator(undefined, {
   sensitivity: "base",
 });
 
-/**
- * The project switch button of the Project Files menu and its Dropdown Menu
- * (06 프로젝트 전환 메뉴). Laid out like the workspace switch button.
- */
+/** Project picker in the Project Files sidebar (06 FS-13). */
 export function ProjectSwitcher({
   projects,
   selectedId,
@@ -56,71 +65,120 @@ export function ProjectSwitcher({
   defaultOpen,
   onOpenChange,
 }: ProjectSwitcherProps) {
+  const [open, setOpen] = useState(!!defaultOpen);
+  function changeOpen(next: boolean) {
+    setOpen(next);
+    onOpenChange?.(next);
+  }
   const selected = projects.find((project) => project.id === selectedId);
   const sorted = [...projects].sort((left, right) =>
     nameCollator.compare(left.name, right.name),
   );
-  const linkLabel =
-    selected?.source === "local" ? "Change folder…" : "Connect local folder…";
-
+  const local = selected?.source === "local";
+  const FolderIcon = local ? FolderOpenIcon : FolderPlusIcon;
+  const linkLabel = local ? "Change folder…" : "Connect local folder…";
+  const folder = (
+    <CommandItem
+      value={linkLabel}
+      disabled={client !== "desktop"}
+      onSelect={() => {
+        changeOpen(false);
+        onLinkFolder?.();
+      }}
+    >
+      <FolderIcon className="text-muted-foreground" />
+      {linkLabel}
+    </CommandItem>
+  );
   return (
-    <DropdownMenu defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger
+    <Popover open={open} onOpenChange={changeOpen}>
+      <PopoverTrigger
         render={
           <Button
-            variant="ghost"
-            size="lg"
-            className="w-full min-w-0 justify-start"
+            variant="outline"
+            size="sm"
+            aria-label={`Project: ${selected?.name}`}
+            className="h-auto min-h-7 w-full min-w-0 shrink justify-start py-0.5"
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                changeOpen(true);
+              }
+            }}
           />
         }
       >
-        <span className="truncate" title={selected?.name}>
+        <FolderKanbanIcon />
+        <span
+          className="min-w-0 whitespace-normal wrap-anywhere text-left leading-4"
+          title={selected?.name}
+        >
           {selected?.name}
         </span>
-        <ChevronDownIcon />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent>
-        <DropdownMenuRadioGroup
-          value={selectedId}
-          onValueChange={(projectId: string) => onSelectProject?.(projectId)}
-        >
-          {sorted.map((project) => (
-            <DropdownMenuRadioItem key={project.id} value={project.id}>
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="flex items-center gap-2">
-                  <span
-                    className="min-w-0 flex-1 truncate"
-                    title={project.name}
-                  >
-                    {project.name}
-                  </span>
-                  <span className="text-muted-foreground">{project.key}</span>
-                </span>
-                <span
-                  className="truncate text-xs text-muted-foreground"
-                  title={project.branch}
+        <ChevronDownIcon className="ml-auto text-muted-foreground" />
+      </PopoverTrigger>
+      <PopoverContent align="start" aria-label="Projects" className="w-72 p-0">
+        <Command label="Search projects">
+          <CommandInput placeholder="Search projects" />
+          <CommandList>
+            <CommandGroup heading="Projects">
+              {sorted.map((project) => (
+                <CommandItem
+                  key={project.id}
+                  value={`${project.name} ${project.key}`}
+                  data-checked={project.id === selectedId}
+                  onSelect={() => {
+                    changeOpen(false);
+                    if (project.id !== selectedId)
+                      onSelectProject?.(project.id);
+                  }}
                 >
-                  {project.source === "local" ? "Local" : "GitHub"} ·{" "}
-                  {project.branch}
-                </span>
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={onBrowseProjects}>
-          Browse projects…
-        </DropdownMenuItem>
-        {client === "desktop" ? (
-          <DropdownMenuItem onClick={onLinkFolder}>
-            {linkLabel}
-          </DropdownMenuItem>
-        ) : (
-          <RuntimeDisconnected>
-            <DropdownMenuItem disabled>{linkLabel}</DropdownMenuItem>
-          </RuntimeDisconnected>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+                  <FolderKanbanIcon className="text-muted-foreground" />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex items-center gap-2">
+                      <span
+                        className="min-w-0 flex-1 truncate"
+                        title={project.name}
+                      >
+                        {project.name}
+                      </span>
+                      <span className="text-muted-foreground">
+                        {project.key}
+                      </span>
+                    </span>
+                    <span
+                      className="truncate text-xs text-muted-foreground"
+                      title={project.branch}
+                    >
+                      {project.source === "local" ? "Local" : "GitHub"} ·{" "}
+                      {project.branch}
+                    </span>
+                  </span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+            <CommandEmpty>No projects found</CommandEmpty>
+            <CommandSeparator alwaysRender />
+            <CommandGroup forceMount>
+              <CommandItem
+                value="Browse projects"
+                onSelect={() => {
+                  changeOpen(false);
+                  onBrowseProjects?.();
+                }}
+              >
+                <SearchIcon className="text-muted-foreground" />
+                Browse projects…
+              </CommandItem>
+              {client === "desktop" ? (
+                folder
+              ) : (
+                <RuntimeDisconnected>{folder}</RuntimeDisconnected>
+              )}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }

@@ -12,6 +12,7 @@ import { invoke } from "../../../tests/e2e/setup-accounts";
 import { previewDarkTokens } from "./dark-preview";
 import { openSession } from "./device-data-session";
 import { withMixedFixture } from "./mixed-pull.fixture.mjs";
+import { mockPluginDirectory } from "./plugin-install";
 
 const side = (page: Page) => page.locator(".ws-side");
 const toggle = (page: Page, expanded: boolean) =>
@@ -162,6 +163,10 @@ async function checkProjectMenu(page: Page, panel: Locator, info: TestInfo) {
   await expect(
     page.getByRole("menuitem", { name: "Clear current issue" }),
   ).toBeVisible();
+  // A single line with the menu item's vertical padding is 28px.
+  await expect(
+    page.getByRole("menuitem", { name: "Reveal in Finder", exact: true }),
+  ).toHaveCSS("height", "28px");
   const bounds = await command.boundingBox();
   if (!bounds) throw Error("Missing Project settings.");
   const x = bounds.x + bounds.width - 8;
@@ -627,41 +632,48 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
         await page.screenshot({
           path: info.outputPath("wide-plugins-1424.png"),
         });
+        await mockPluginDirectory(page);
         await add.click();
         const installer = page.getByRole("dialog", { name: "Add plugin" });
         await expect(installer).toBeVisible();
         await expect(panel).toHaveCount(0);
-        const browse = installer.getByRole("button", {
+        const search = installer.getByRole("textbox", {
+          name: "Search plugins or file types",
+        });
+        await expect(search).toBeFocused();
+        const tabs = installer
+          .locator('[data-slot="dialog-header"]')
+          .getByRole("tablist");
+        await expect(tabs).toHaveAttribute("data-variant", "line");
+        const browse = tabs.getByRole("tab", {
           name: "Browse plugins",
           exact: true,
         });
-        await expect(browse).toBeFocused();
-        await expect(installer.getByRole("tab")).toHaveText([
+        await expect(browse).toHaveAttribute("aria-selected", "true");
+        await expect(tabs.getByRole("tab")).toHaveText([
+          "Browse plugins",
           "Project folder",
           "Package",
           "MCP server",
         ]);
-        await browse.press("Tab");
-        await expect(
-          installer.getByRole("tab", { name: "Project folder" }),
-        ).toBeFocused();
-        const packageTab = installer.getByRole("tab", { name: "Package" });
+        const packageTab = tabs.getByRole("tab", { name: "Package" });
         await packageTab.click();
         await expect(packageTab).toHaveAttribute("aria-selected", "true");
         await expect(
           installer.getByRole("button", { name: "Choose file" }),
         ).toBeVisible();
         await browse.click();
-        const directory = page.getByRole("dialog", { name: "Browse plugins" });
-        await expect(directory).toBeVisible();
+        await expect(browse).toHaveAttribute("aria-selected", "true");
+        await expect(installer.getByText("No plugins available")).toBeVisible();
         await expect(page.getByRole("dialog")).toHaveCount(1);
         await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(
           1,
         );
-        await expect(installer).toBeHidden();
         await page.keyboard.press("Escape");
-        await expect(directory).toBeHidden();
-        await apps.locator('[data-app-id="custom-apps"]').hover();
+        await expect(installer).toBeHidden();
+        const appsButton = apps.locator('[data-app-id="custom-apps"]');
+        await expect(appsButton).toBeFocused();
+        await appsButton.hover();
         await addToApps.hover();
         await expect(
           page.getByRole("tooltip", { name: "Add to Apps" }),
@@ -673,10 +685,12 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
         await page
           .getByRole("menuitem", { name: "Add plugin…", exact: true })
           .click();
-        await expect(browse).toBeFocused();
+        await expect(search).toBeFocused();
+        await expect(browse).toHaveAttribute("aria-selected", "true");
         await expect(panel).toHaveCount(0);
         await page.keyboard.press("Escape");
         await expect(installer).toBeHidden();
+        await expect(appsButton).toBeFocused();
         await page.mouse.move(1300, 200);
         await expect(panel).toHaveCount(0);
         await expect(apps.locator('[data-app-id="home"]')).toHaveAttribute(

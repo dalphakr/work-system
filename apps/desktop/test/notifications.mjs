@@ -70,7 +70,7 @@ test("foreground, quiet, muted, opt-out, badge and native activation follow the 
     muted: false,
     visible: false,
   };
-  await api.deliver(note);
+  await api.deliver({ ...note, sound: true });
   assert.equal(
     actions.some((a) => a.type === "deliver"),
     false,
@@ -112,6 +112,30 @@ test("foreground, quiet, muted, opt-out, badge and native activation follow the 
     title: "Alex",
     body: "Alex replied",
   });
+  for (const plainText of ["Secret text", null]) {
+    await api.deliver({ ...note, plainText, sound: true, previews: false });
+    assert.deepEqual(actions.at(-1), {
+      type: "deliver",
+      id: "n2",
+      title: "Work System",
+      body: "You have a new notification.",
+      sound: true,
+    });
+  }
+  for (const sound of [false, "true", null]) {
+    await api.deliver({ ...note, sound });
+    assert.equal("sound" in actions.at(-1), false);
+  }
+  clicks.push("n2");
+  window.dispatchEvent(new Event("work-system:notification-activated"));
+  await new Promise(setImmediate);
+  assert.deepEqual(opened, ["n1", "n2"]);
+  permission = "denied";
+  window.dispatchEvent(new Event("focus"));
+  await new Promise(setImmediate);
+  const before = actions.length;
+  await api.deliver({ ...note, sound: true });
+  assert.equal(actions.length, before);
   await api.badge(2);
   await api.remove(["n2"]);
   await api.badge(0);
@@ -154,4 +178,48 @@ test("foreground, quiet, muted, opt-out, badge and native activation follow the 
     1,
   );
   await api.stop();
+});
+
+test("a gateway switch transfers only matching device preferences with each account's layout", async () => {
+  const window = new EventTarget();
+  window.top = window;
+  const document = new EventTarget();
+  const origin = "https://server.example";
+  document.querySelector = () => ({ content: origin });
+  const key = 'work-system:shell:v1:["w","m"]';
+  const other = 'work-system:shell:v1:["w","other"]';
+  const layout = '{"tabs":["one"],"conversationDrafts":{"draft":"text"}}';
+  const value = '{"previews":false,"sound":true}';
+  const storage = new Map([
+    [key, layout],
+    [other, layout],
+    [`work-system:notifications:v1:${origin}:["w","m"]`, value],
+    [
+      'work-system:notifications:v1:https://elsewhere.example:["w","other"]',
+      value,
+    ],
+  ]);
+  vm.runInNewContext(
+    await readFile(
+      new URL("../src-tauri/src/bridge.js", import.meta.url),
+      "utf8",
+    ),
+    {
+      window,
+      document,
+      localStorage: {
+        length: storage.size,
+        key: (index) => [...storage.keys()][index],
+        getItem: (name) => storage.get(name) ?? null,
+      },
+    },
+  );
+  const snapshot = window.__workSystemReadShells();
+  assert.deepEqual(Object.keys(snapshot), [key, other]);
+  assert.deepEqual(JSON.parse(snapshot[key]), {
+    ...JSON.parse(layout),
+    deviceNotifications: { origin, value },
+  });
+  assert.equal(snapshot[other], layout);
+  assert.equal(storage.get(key), layout);
 });

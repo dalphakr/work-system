@@ -9,6 +9,7 @@ import { invoke, setupAccounts } from "../../../tests/e2e/setup-accounts";
 import { test } from "../../../tests/e2e/workspace";
 import { listen } from "../../local/src/http";
 import { Runtime } from "../../local/src/runtime";
+import { mockPluginDirectory } from "./plugin-install";
 
 async function archive(directory: string, version: string) {
   const manifest = {
@@ -53,32 +54,62 @@ test("package releases can be inspected, added and updated after a rejected ZIP"
     const first = await archive(dir, "1.0.0");
     const second = await archive(dir, "2.0.0");
     const page = await owner.newPage();
+    await page.route("**/api/commands/plugin.browse", (route) =>
+      route.abort("internetdisconnected"),
+    );
     await page.goto("/");
     await page
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
     await page.getByRole("button", { name: "Add plugin", exact: true }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByRole("tab", { name: "Package", exact: true }).click();
+    const packageTab = dialog.getByRole("tab", {
+      name: "Package",
+      exact: true,
+    });
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Can't reach the server.",
+    );
+    await expect(
+      dialog.getByRole("button", { name: "Try again" }),
+    ).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /^Install / })).toHaveCount(
+      0,
+    );
+    await packageTab.click();
+    const next = dialog.getByRole("button", { name: "Continue", exact: true });
+    await expect(next).toBeDisabled();
     await choose(
       page,
       dialog.getByRole("button", { name: "Choose file" }),
       Buffer.from("incomplete archive"),
     );
-    await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+    await next.click();
     await expect(dialog.getByText("This plugin can't be added")).toBeVisible();
     await choose(
       page,
       dialog.getByRole("button", { name: /choose|replace/i }),
       first,
     );
-    await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+    await next.click();
+    const review = dialog.getByRole("heading", { name: "Add Archive notes" });
+    await expect(review).toBeVisible();
+    await expect(dialog.getByRole("tablist")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(packageTab).toHaveAttribute("aria-selected", "true");
     await expect(
-      dialog.getByRole("heading", { name: "Add Archive notes" }),
+      dialog.getByText("release.zip", { exact: true }),
     ).toBeVisible();
+    await dialog.getByRole("tab", { name: "Browse plugins" }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Can't reach the server.",
+    );
+    await packageTab.click();
     await expect(
-      dialog.getByRole("button", { name: "Browse plugins" }),
-    ).toHaveCount(0);
+      dialog.getByText("release.zip", { exact: true }),
+    ).toBeVisible();
+    await next.click();
+    await expect(review).toBeVisible();
     await page.screenshot({ path: info.outputPath("package-review.png") });
     const added = page.waitForResponse((response) =>
       response.url().endsWith("/api/commands/plugin.add"),
@@ -217,6 +248,7 @@ test("File-only packages warn at the verified stage and preserve the failed menu
   try {
     await setupAccounts(owner.request, member.request, modelProvider);
     const page = await owner.newPage();
+    await mockPluginDirectory(page);
     await page.goto("/");
     const warning =
       "This plugin has no home screen, so members can't browse all .notes files.";

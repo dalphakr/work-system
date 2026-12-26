@@ -44,12 +44,6 @@ import {
   InputGroupText,
 } from "@work-system/ui/components/ui/input-group";
 import {
-  Item,
-  ItemContent,
-  ItemMedia,
-  ItemTitle,
-} from "@work-system/ui/components/ui/item";
-import {
   RadioGroup,
   RadioGroupItem,
 } from "@work-system/ui/components/ui/radio-group";
@@ -64,6 +58,7 @@ import {
 import { Spinner } from "@work-system/ui/components/ui/spinner";
 import {
   Tabs,
+  TabsContent,
   TabsList,
   TabsTrigger,
 } from "@work-system/ui/components/ui/tabs";
@@ -71,10 +66,16 @@ import { formatFileSize } from "@work-system/ui/patterns/files/file-format";
 import {
   ChevronRightIcon,
   CircleAlertIcon,
-  CompassIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type ReactNode, useId, useRef } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
+import { PluginDirectory, type PluginDirectoryProps } from "./plugin-directory";
 import { PluginIcon } from "./plugin-icon";
 import {
   getPluginConnectionStatus,
@@ -84,7 +85,7 @@ import {
 import { PluginRunCommand } from "./plugin-view";
 
 /** Where a plugin is added from (PA-02). */
-export type AddPluginSource = "project" | "package" | "remote";
+export type AddPluginSource = "browse" | "project" | "package" | "remote";
 
 export type AddPluginSourceValues = {
   source: AddPluginSource;
@@ -99,7 +100,7 @@ export type AddPluginSourceValues = {
 };
 
 export const initialAddPluginValues: AddPluginSourceValues = {
-  source: "project",
+  source: "browse",
   projectId: null,
   folderPath: null,
   packageFile: null,
@@ -169,8 +170,8 @@ export type AddPluginDialogProps = {
   onOpenChange?: (open: boolean) => void;
   workspaceName: string;
   content: AddPluginDialogContent;
-  /** Replaces the source step with the directory when available. */
-  onBrowsePlugins?: () => void;
+  /** Omit when discovery is unavailable. Only manual sources are shown then. */
+  directory?: PluginDirectoryProps;
   onValuesChange?: (values: AddPluginSourceValues) => void;
   /** Opens the file chooser for a package. */
   onChooseFile?: () => void;
@@ -193,6 +194,7 @@ export type AddPluginDialogProps = {
 };
 
 const sourceTabs: ReadonlyArray<{ value: AddPluginSource; label: string }> = [
+  { value: "browse", label: "Browse plugins" },
   { value: "project", label: "Project folder" },
   { value: "package", label: "Package" },
   { value: "remote", label: "MCP server" },
@@ -204,40 +206,136 @@ export function AddPluginDialog({
   onOpenChange,
   workspaceName,
   content,
-  onBrowsePlugins,
+  directory,
   ...props
 }: AddPluginDialogProps) {
-  // The directory replaces this dialog. Returning focus to Apps in between
-  // would let a repeated Enter reopen the menu behind the directory.
-  const openingDirectory = useRef(false);
-  const canBrowse = content.step === "source" && !!onBrowsePlugins;
-  function openDirectory() {
-    if (openingDirectory.current || !onBrowsePlugins) return;
-    openingDirectory.current = true;
-    onBrowsePlugins();
-  }
+  const searchRef = useRef<HTMLInputElement>(null);
+  const installRef = useRef<HTMLButtonElement>(null);
+  const continueRef = useRef<HTMLButtonElement>(null);
+  const reviewTitle = useRef<HTMLHeadingElement>(null);
+  const projectTab = useRef<HTMLButtonElement>(null);
+  const source =
+    content.step === "source"
+      ? content.values.source === "browse" && !directory
+        ? "project"
+        : content.values.source
+      : null;
+  const browsing = source === "browse";
+  const checking =
+    content.step === "source" && (!!content.checking || !!directory?.pending);
+  const previous = useRef(source);
+
+  useLayoutEffect(() => {
+    const from = previous.current;
+    previous.current = source;
+    if (!open || from === source) return;
+    if (source === null) {
+      reviewTitle.current?.focus();
+    } else if (from === null) {
+      const trigger =
+        source === "browse" ? installRef.current : continueRef.current;
+      if (trigger?.isConnected && !trigger.disabled) trigger.focus();
+      else if (source === "browse") searchRef.current?.focus();
+      else projectTab.current?.focus();
+    } else if (from === "browse" && !directory) {
+      projectTab.current?.focus();
+    }
+  }, [open, source, directory]);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-slot="add-plugin-dialog"
-        initialFocus={canBrowse ? true : undefined}
-        finalFocus={canBrowse ? () => !openingDirectory.current : undefined}
-        className="max-h-11/12 overflow-hidden sm:max-w-120"
-        style={{ maxHeight: "calc(100dvh - 16 * var(--spacing))" }}
+        initialFocus={browsing ? searchRef : undefined}
+        className={
+          browsing
+            ? "h-180 translate-y-0 overflow-hidden sm:max-w-2xl"
+            : "translate-y-0 overflow-hidden sm:max-w-120"
+        }
+        style={{
+          top: "max(2rem, calc(50% - 22.5rem))",
+          width: "calc(100% - 8 * var(--spacing))",
+          maxHeight: "calc(100dvh - 16 * var(--spacing))",
+        }}
       >
-        {content.step === "source" ? (
-          <AddPluginSourceStep
-            content={content}
-            {...props}
-            onBrowsePlugins={canBrowse ? openDirectory : undefined}
-          />
-        ) : (
-          <AddPluginReviewStep
-            content={content}
-            workspaceName={workspaceName}
-            {...props}
-          />
-        )}
+        <Tabs
+          className="min-h-0 flex-auto gap-0"
+          value={source}
+          onValueChange={(next: AddPluginSource) => {
+            if (
+              content.step !== "source" ||
+              checking ||
+              (next === "browse" && !directory)
+            )
+              return;
+            props.onValuesChange?.({ ...content.values, source: next });
+          }}
+        >
+          {content.step === "source" && (
+            <DialogHeader className="shrink-0 border-b wrap-anywhere group-has-data-[slot=dialog-body]/dialog-content:pb-0">
+              <DialogTitle className="pr-8">Add plugin</DialogTitle>
+              <TabsList
+                variant="line"
+                aria-label="Add from"
+                activateOnFocus
+                className="max-w-full self-center"
+              >
+                {sourceTabs.map((tab) =>
+                  tab.value === "browse" && !directory ? null : (
+                    <TabsTrigger
+                      key={tab.value}
+                      ref={tab.value === "project" ? projectTab : undefined}
+                      value={tab.value}
+                      disabled={checking}
+                    >
+                      {tab.label}
+                    </TabsTrigger>
+                  ),
+                )}
+              </TabsList>
+            </DialogHeader>
+          )}
+          {directory && (
+            <TabsContent
+              value="browse"
+              keepMounted
+              hidden={!browsing}
+              tabIndex={-1}
+              className="flex min-h-0 flex-col hidden:hidden"
+            >
+              <PluginDirectory
+                {...directory}
+                searchRef={searchRef}
+                installRef={installRef}
+              />
+            </TabsContent>
+          )}
+          {content.step === "review" ? (
+            <AddPluginReviewStep
+              content={content}
+              titleRef={reviewTitle}
+              workspaceName={workspaceName}
+              {...props}
+            />
+          ) : source && source !== "browse" ? (
+            <TabsContent
+              key={source}
+              value={source}
+              tabIndex={-1}
+              className="flex min-h-0 flex-auto flex-col"
+            >
+              <AddPluginSourceStep
+                content={{
+                  ...content,
+                  checking,
+                  values: { ...content.values, source },
+                }}
+                continueRef={continueRef}
+                {...props}
+              />
+            </TabsContent>
+          ) : null}
+        </Tabs>
       </DialogContent>
     </Dialog>
   );
@@ -249,7 +347,7 @@ function pluginFolderLabel(path: string) {
 
 function AddPluginSourceStep({
   content,
-  onBrowsePlugins,
+  continueRef,
   onValuesChange,
   onChooseFile,
   onDropFile,
@@ -260,6 +358,7 @@ function AddPluginSourceStep({
   "open" | "onOpenChange" | "workspaceName" | "content"
 > & {
   content: Extract<AddPluginDialogContent, { step: "source" }>;
+  continueRef: RefObject<HTMLButtonElement | null>;
 }) {
   const ids = {
     project: useId(),
@@ -277,8 +376,9 @@ function AddPluginSourceStep({
   } = content;
   const update = (patch: Partial<AddPluginSourceValues>) =>
     onValuesChange?.({ ...values, ...patch });
+  const project = projects.find((item) => item.id === values.projectId);
   const selectedFolder =
-    values.projectId !== null &&
+    project &&
     values.folderPath !== null &&
     folders?.includes(values.folderPath)
       ? values.folderPath
@@ -294,64 +394,31 @@ function AddPluginSourceStep({
 
   return (
     <>
-      <DialogHeader className="shrink-0 wrap-anywhere">
-        <DialogTitle>Add plugin</DialogTitle>
-      </DialogHeader>
-      <DialogBody className="-mt-1 min-h-0 overflow-y-auto pt-1 wrap-anywhere [&>*]:shrink-0">
-        <fieldset disabled={checking} className="flex min-w-0 flex-col gap-4">
-          {onBrowsePlugins && (
-            <Item
-              variant="outline"
-              size="sm"
-              className="hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
-              render={
-                <button
-                  type="button"
-                  disabled={checking}
-                  onClick={onBrowsePlugins}
-                />
-              }
-            >
-              <ItemMedia variant="icon">
-                <CompassIcon aria-hidden />
-              </ItemMedia>
-              <ItemContent>
-                <ItemTitle>Browse plugins</ItemTitle>
-              </ItemContent>
-              <ChevronRightIcon
-                aria-hidden
-                className="size-4 text-muted-foreground"
-              />
-            </Item>
-          )}
-          <Tabs
-            value={values.source}
-            onValueChange={(source: AddPluginSource) => update({ source })}
-          >
-            <TabsList variant="line">
-              {sourceTabs.map((tab) => (
-                <TabsTrigger key={tab.value} value={tab.value}>
-                  {tab.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+      <DialogBody className="min-h-0 overflow-y-auto pt-4 wrap-anywhere [&>*]:shrink-0">
+        <fieldset
+          disabled={checking}
+          className="flex min-w-0 flex-col gap-4 disabled:*:opacity-50"
+        >
           {values.source === "project" && (
             <>
               <Field>
-                <FieldLabel htmlFor={ids.project}>Project</FieldLabel>
+                <FieldLabel className="leading-5" htmlFor={ids.project}>
+                  Project
+                </FieldLabel>
                 <Select
-                  value={values.projectId}
+                  value={project?.id ?? null}
                   onValueChange={(projectId: string | null) =>
                     update({ projectId, folderPath: null })
                   }
                 >
                   <SelectTrigger id={ids.project} className="w-full">
-                    <SelectValue placeholder="Select a project">
-                      {(projectId: string | null) =>
-                        projects.find((project) => project.id === projectId)
-                          ?.name
-                      }
+                    <SelectValue
+                      className="min-w-0"
+                      placeholder="Select a project"
+                    >
+                      {project && (
+                        <span className="truncate">{project.name}</span>
+                      )}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
@@ -366,7 +433,9 @@ function AddPluginSourceStep({
                 </Select>
               </Field>
               <Field>
-                <FieldLabel htmlFor={ids.folder}>Folder</FieldLabel>
+                <FieldLabel className="leading-5" htmlFor={ids.folder}>
+                  Folder
+                </FieldLabel>
                 <Combobox
                   items={folders ?? []}
                   itemToStringLabel={pluginFolderLabel}
@@ -378,10 +447,10 @@ function AddPluginSourceStep({
                   <ComboboxInput
                     id={ids.folder}
                     placeholder="Search folders"
-                    disabled={values.projectId === null}
-                    showTrigger={folders !== null}
+                    disabled={!project}
+                    showTrigger={!!project && folders !== null}
                   >
-                    {values.projectId !== null && folders === null && (
+                    {project && folders === null && (
                       <InputGroupAddon align="inline-end">
                         <Spinner />
                       </InputGroupAddon>
@@ -411,7 +480,7 @@ function AddPluginSourceStep({
               onDrop={(event) => {
                 event.preventDefault();
                 const file = event.dataTransfer.files[0];
-                if (file) onDropFile?.(file);
+                if (file && !checking) onDropFile?.(file);
               }}
             >
               {values.packageFile ? (
@@ -434,10 +503,13 @@ function AddPluginSourceStep({
           )}
           {values.source === "remote" && (
             <Field>
-              <FieldLabel htmlFor={ids.serverUrl}>Server URL</FieldLabel>
+              <FieldLabel className="leading-5" htmlFor={ids.serverUrl}>
+                Server URL
+              </FieldLabel>
               <Input
                 id={ids.serverUrl}
                 type="url"
+                className="text-sm"
                 placeholder="https://"
                 value={values.serverUrl}
                 onChange={(event) => update({ serverUrl: event.target.value })}
@@ -447,9 +519,12 @@ function AddPluginSourceStep({
           {values.source === "remote" &&
             (nameConflict || values.remoteName !== undefined) && (
               <Field>
-                <FieldLabel htmlFor={ids.name}>Name</FieldLabel>
+                <FieldLabel className="leading-5" htmlFor={ids.name}>
+                  Name
+                </FieldLabel>
                 <Input
                   id={ids.name}
+                  className="text-sm"
                   value={values.remoteName ?? nameConflict?.name ?? ""}
                   onChange={(event) =>
                     update({ remoteName: event.currentTarget.value })
@@ -464,7 +539,11 @@ function AddPluginSourceStep({
         <Button variant="outline" onClick={onCancel}>
           Cancel
         </Button>
-        <Button disabled={!ready || checking} onClick={onContinue}>
+        <Button
+          ref={continueRef}
+          disabled={!ready || checking}
+          onClick={onContinue}
+        >
           {checking ? (
             <>
               <Spinner />
@@ -481,6 +560,7 @@ function AddPluginSourceStep({
 
 function AddPluginReviewStep({
   content,
+  titleRef,
   workspaceName,
   onRunOnChange,
   serverUnavailableReason,
@@ -490,6 +570,7 @@ function AddPluginReviewStep({
   onAdd,
 }: Omit<AddPluginDialogProps, "open" | "onOpenChange" | "content"> & {
   content: Extract<AddPluginDialogContent, { step: "review" }>;
+  titleRef: RefObject<HTMLHeadingElement | null>;
 }) {
   const { review, runOn, secrets, starting = false, startError } = content;
   const { plugin } = review;
@@ -508,12 +589,17 @@ function AddPluginReviewStep({
   return (
     <>
       <DialogHeader className="shrink-0 wrap-anywhere">
-        <DialogTitle>Add {plugin.displayName}</DialogTitle>
+        <DialogTitle ref={titleRef} tabIndex={-1} className="pr-8 outline-none">
+          Add {plugin.displayName}
+        </DialogTitle>
       </DialogHeader>
       <DialogBody className="min-h-0 overflow-y-auto wrap-anywhere [&>*]:shrink-0">
         <div className="flex items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-            <PluginIcon icon={plugin.icon} className="size-5" />
+          <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted">
+            <PluginIcon
+              icon={plugin.icon}
+              className={plugin.icon ? "size-10" : "size-5"}
+            />
           </div>
           <div className="flex min-w-0 flex-col">
             <span className="truncate font-medium">{plugin.displayName}</span>
@@ -540,8 +626,12 @@ function AddPluginReviewStep({
           {review.fileTypes.length > 0 && (
             <ReviewRow label="File types">
               {review.fileTypes.length > 5 ? (
-                <details>
-                  <summary className="cursor-pointer text-sm">
+                <details className="group/formats">
+                  <summary className="flex w-fit cursor-pointer list-none items-center gap-1 text-sm [&::-webkit-details-marker]:hidden">
+                    <ChevronRightIcon
+                      aria-hidden
+                      className="size-4 shrink-0 text-muted-foreground transition-transform group-open/formats:rotate-90"
+                    />
                     {review.fileTypes.length} formats
                     {review.editable &&
                     review.editable.length + (review.conditional?.length ?? 0) <
@@ -585,36 +675,38 @@ function AddPluginReviewStep({
             </AlertTitle>
           </Alert>
         )}
-        <fieldset disabled={starting} className="flex min-w-0 flex-col gap-4">
-          {choosesRunOn && (
-            <RunOnField
-              value={runOn}
-              serverUnavailableReason={serverUnavailableReason}
-              onValueChange={(value) => onRunOnChange?.(value)}
-            />
-          )}
-          {needsSecrets && (
-            <SecretFields
-              keys={review.secretKeys}
-              values={secrets}
-              onValuesChange={onSecretsChange}
-            />
-          )}
-          {connection && (
-            <Field>
-              <FieldLabel>Account</FieldLabel>
-              {connection.connected ? (
-                <span className="text-sm">{connection.label}</span>
-              ) : (
-                <div>
-                  <Button variant="outline" onClick={onConnect}>
-                    Connect
-                  </Button>
-                </div>
-              )}
-            </Field>
-          )}
-        </fieldset>
+        {(choosesRunOn || connection) && (
+          <fieldset disabled={starting} className="flex min-w-0 flex-col gap-4">
+            {choosesRunOn && (
+              <RunOnField
+                value={runOn}
+                serverUnavailableReason={serverUnavailableReason}
+                onValueChange={(value) => onRunOnChange?.(value)}
+              />
+            )}
+            {needsSecrets && (
+              <SecretFields
+                keys={review.secretKeys}
+                values={secrets}
+                onValuesChange={onSecretsChange}
+              />
+            )}
+            {connection && (
+              <Field>
+                <FieldLabel>Account</FieldLabel>
+                {connection.connected ? (
+                  <span className="text-sm">{connection.label}</span>
+                ) : (
+                  <div>
+                    <Button variant="outline" onClick={onConnect}>
+                      Connect
+                    </Button>
+                  </div>
+                )}
+              </Field>
+            )}
+          </fieldset>
+        )}
         <DeclarationProblems nameConflict={content.nameConflict} />
         {startError && !content.nameConflict && (
           <Alert variant="destructive">

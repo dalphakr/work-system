@@ -18,6 +18,7 @@ import { repositoryName } from "../../../tests/e2e/project-flow/repository.ts";
 import { git } from "../../local/src/projects.ts";
 import { openSession } from "./device-data-session";
 import { withMixedFixture } from "./mixed-pull.fixture.mjs";
+import { mockPluginDirectory } from "./plugin-install";
 
 const boardSource = new URL(
   "../../local/skills/work-system-plugin/examples/board/",
@@ -137,7 +138,6 @@ test("07 completion 22: a Board keeps board.db in the working copy through the F
       a,
       b,
       db,
-      invoke,
       origin,
       author,
       reader,
@@ -250,6 +250,7 @@ test("07 completion 22: a Board keeps board.db in the working copy through the F
           name: "Add to Apps",
           exact: true,
         }).click();
+        await mockPluginDirectory(A);
         await A.getByRole("menuitem", {
           name: "Add plugin…",
           exact: true,

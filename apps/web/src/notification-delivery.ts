@@ -9,6 +9,11 @@ import { callCommand } from "./api";
 import type { Session } from "./feature";
 import { targetFor } from "./features/conversations/notice-target";
 import { current, type Layout } from "./layout";
+import {
+  bannersPaused,
+  browserSupportsNotificationSound,
+  notificationPreferences,
+} from "./notification-preferences";
 import { dispatchNotificationOpen } from "./notification-target";
 import { workspaceOrigin } from "./registered-workspaces";
 import { summaryKey, visibleFrames } from "./unread";
@@ -25,9 +30,14 @@ interface Banner {
   enabled: boolean;
   muted: boolean;
   visible: boolean;
+  previews?: boolean;
+  sound?: boolean;
 }
 interface NativeNotifications {
   start(accountId: string): Promise<string>;
+  permissionStatus?(): Promise<string>;
+  requestPermission?(): Promise<string>;
+  openSettings?(): Promise<void>;
   onActivate(handler: (id: string) => Promise<void>): () => void;
   badge(count: number): Promise<void>;
   remove(ids: string[]): Promise<void>;
@@ -40,6 +50,18 @@ declare global {
   }
 }
 export const noticeRefresh = "work-system:notifications-changed";
+
+function browserBannersAllowed() {
+  try {
+    return (
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted"
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function showingThread(s: Layout, post: Notice["thread"]) {
   const visible = Array.from(visibleFrames(s));
   return visible.some((id) => {
@@ -129,6 +151,32 @@ export function bannerBody(
   return { sentence, plainText };
 }
 
+// Older Mac bridges build the title from actorName and use sentence as
+// the fallback body. Redact before crossing either bridge, including those
+// legacy fields, and keep only the opaque ID for native activation.
+function bannerContent(
+  note: Notice,
+  previews: boolean,
+  direct: boolean,
+  memberName?: string | null,
+) {
+  if (!previews)
+    return {
+      actorName: "Work System",
+      direct: true,
+      location: "",
+      plainText: null,
+      sentence: "You have a new notification.",
+    };
+  const actorName = bannerActorName(note, memberName);
+  return {
+    actorName,
+    direct,
+    location: note.location,
+    ...bannerBody(note, actorName),
+  };
+}
+
 export function useNotificationDelivery(
   session: Session,
   state: Layout,
@@ -139,36 +187,69 @@ export function useNotificationDelivery(
   latest.current = { session, state, onError };
   const workspaceId = session.workspace.id,
     memberId = session.member.id;
-  const queryKey = summaryKey(workspaceOrigin(), workspaceId, memberId);
+  const origin = workspaceOrigin();
+  const queryKey = summaryKey(origin, workspaceId, memberId);
   const summary = useQuery({
     queryKey,
     queryFn: ({ signal }) => callCommand(c.summary, {}, signal),
   });
   useEffect(() => {
     const native = window.workSystemNotifications;
+    const device = notificationPreferences(origin, workspaceId, memberId);
+    const key = summaryKey(origin, workspaceId, memberId);
     const abort = new AbortController();
     const signal = abort.signal;
     const browserNotes = new Map<string, Notification>();
     const shown = new Set<string>();
     let previous: Set<string> | undefined;
-    let busy = false,
-      dirty = false,
-      allowNew = false,
-      started = false;
+    let busy = false;
+    let started = false;
+    let pending: "refresh" | "paused" | "deliver" | undefined;
+    let lastSettings = device.getSnapshot();
+    let pausedThrough = 0;
+    function syncBadge() {
+      if (!native || !started || signal.aborted) return;
+      const count = device.read().preferences.dockBadge
+        ? client.getQueryData<{ dock: number }>(key)?.dock
+        : 0;
+      if (count === undefined) return;
+      void native.badge(count).catch(() => {
+        // A Dock failure must not block banners or in-app unread counts.
+      });
+    }
+    const unsubscribeDevice = device.subscribe(() => {
+      const next = device.getSnapshot();
+      if (bannersPaused(lastSettings) && !bannersPaused(next))
+        pausedThrough = Date.now();
+      else if (lastSettings.pauseUntil && !next.pauseUntil)
+        pausedThrough = Math.min(lastSettings.pauseUntil, Date.now());
+      if (next.dockBadge !== lastSettings.dockBadge) syncBadge();
+      lastSettings = next;
+    });
     function activate(note: Notice) {
       if (signal.aborted) return;
       dispatchNotificationOpen(targetFor(latest.current.session, note));
     }
     async function banner(note: Notice) {
-      if (quiet.has(note.type)) return;
+      const before = device.read().preferences;
+      const createdAt = new Date(note.createdAt);
+      if (
+        signal.aborted ||
+        quiet.has(note.type) ||
+        bannersPaused(before) ||
+        createdAt.getTime() < pausedThrough ||
+        (before.quietHours && bannersPaused(before, createdAt))
+      )
+        return;
       const actorId = note.actorId;
       const [channel, actor, prefs] = await Promise.all([
         callCommand(c.getChannel, { channelId: note.thread.channelId }, signal),
-        actorId
+        actorId && before.previews
           ? client
               .fetchQuery({
                 queryKey: [
                   "notification-actor",
+                  origin,
                   workspaceId,
                   memberId,
                   actorId,
@@ -193,34 +274,36 @@ export function useNotificationDelivery(
         prefs.banner === "all" ||
         (prefs.banner === "mentions_replies_dms" && priority.has(note.type));
       const muted = channel.notificationLevel === "muted";
+      const { preferences, savedSound } = device.read();
       if (
         signal.aborted ||
+        bannersPaused(preferences) ||
+        createdAt.getTime() < pausedThrough ||
         !enabled ||
         visible ||
         (muted && !["mention", "agent_run"].includes(note.type))
       )
         return;
-      const actorName = bannerActorName(note, actor?.name);
-      const { sentence, plainText } = bannerBody(note, actorName);
-      const location = note.location;
-      const payload = {
-        id: note.id,
-        kind: note.type,
-        actorName,
-        location,
-        direct: channel.type === "dm",
-        plainText,
-        sentence,
-        visible,
-        enabled,
-        muted,
-      };
+      const previews = before.previews && preferences.previews;
+      const content = bannerContent(
+        note,
+        previews,
+        channel.type === "dm",
+        actor?.name,
+      );
       if (native) {
-        await native.deliver(payload);
-      } else if (
-        typeof Notification !== "undefined" &&
-        Notification.permission === "granted"
-      ) {
+        await native.deliver({
+          id: note.id,
+          kind: note.type,
+          ...content,
+          visible,
+          enabled,
+          muted,
+          previews,
+          sound: preferences.sound,
+        });
+      } else if (browserBannersAllowed()) {
+        const { actorName, location, direct, plainText, sentence } = content;
         const text = plainText ?? sentence;
         const body = Array.from(
           new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
@@ -231,12 +314,20 @@ export function useNotificationDelivery(
           .slice(0, 140)
           .join("");
         const n = new Notification(
-          payload.direct ? actorName : `${actorName} in ${location}`,
-          { body, tag: `${workspaceId}/${memberId}/${note.id}` },
+          direct ? actorName : `${actorName} in ${location}`,
+          {
+            body,
+            tag: previews ? `${workspaceId}/${memberId}/${note.id}` : note.id,
+            ...(savedSound !== undefined && browserSupportsNotificationSound()
+              ? { silent: !savedSound }
+              : {}),
+          },
         );
+        const target = targetFor(latest.current.session, note);
         n.onclick = () => {
+          if (signal.aborted) return;
           window.focus();
-          activate(note);
+          dispatchNotificationOpen(target);
           n.close();
         };
         browserNotes.set(note.id, n);
@@ -244,27 +335,25 @@ export function useNotificationDelivery(
       shown.add(note.id);
     }
     async function update(deliver: boolean) {
-      dirty = true;
-      allowNew ||= deliver;
+      if (deliver)
+        pending = bannersPaused(device.read().preferences)
+          ? "paused"
+          : "deliver";
+      else pending ??= "refresh";
       if (busy || !started) return;
       busy = true;
       try {
-        while (dirty && !signal.aborted) {
-          dirty = false;
-          const canDeliver = allowNew;
-          allowNew = false;
-          const count = await client.fetchQuery({
-            queryKey: summaryKey(workspaceOrigin(), workspaceId, memberId),
+        while (pending && !signal.aborted) {
+          const action = pending;
+          pending = undefined;
+          await client.fetchQuery({
+            queryKey: key,
             queryFn: () => callCommand(c.summary, {}, signal),
             staleTime: 0,
           });
           if (signal.aborted) return;
-          await native?.badge(count.dock);
-          if (
-            !native &&
-            (typeof Notification === "undefined" ||
-              Notification.permission !== "granted")
-          ) {
+          syncBadge();
+          if (!native && !browserBannersAllowed()) {
             previous = undefined;
             continue;
           }
@@ -288,12 +377,21 @@ export function useNotificationDelivery(
               shown.delete(id);
             }
           }
-          if (previous && canDeliver) {
+          // A list fetched during a pause can already include a new event
+          // queued after resume. Let the queued delivery apply the cutoff.
+          if (action === "paused" && pending === "deliver") continue;
+          const baseline = previous;
+          if (
+            !previous ||
+            action !== "refresh" ||
+            bannersPaused(device.read().preferences)
+          )
+            previous = new Set(unread.keys());
+          if (baseline && action === "deliver") {
             for (const [id, note] of unread) {
-              if (!previous.has(id) && !shown.has(id)) await banner(note);
+              if (!baseline.has(id) && !shown.has(id)) await banner(note);
             }
           }
-          if (!previous || canDeliver) previous = new Set(unread.keys());
         }
       } catch (error) {
         if (!signal.aborted && navigator.onLine)
@@ -310,6 +408,29 @@ export function useNotificationDelivery(
         e instanceof CustomEvent && e.detail === "notification.created",
       );
     }
+    // Establish the unread baseline when banners become available. Waiting
+    // for notification.created would consume the first new banner as history.
+    let permissionStatus: PermissionStatus | undefined;
+    function permissionChanged() {
+      if (!browserBannersAllowed()) previous = undefined;
+      else if (!previous) void update(false);
+    }
+    async function watchPermission() {
+      try {
+        const status = await window.navigator.permissions?.query({
+          name: "notifications",
+        });
+        if (!status || signal.aborted) return;
+        permissionStatus = status;
+        status.addEventListener("change", permissionChanged);
+      } catch {
+        // Browsers without notification permission events refresh on focus.
+      }
+    }
+    if (!native) {
+      window.addEventListener("focus", permissionChanged);
+      void watchPermission();
+    }
     const unsubscribe = native?.onActivate(async (id) => {
       try {
         const note = await callCommand(c.getNotice, { id }, signal);
@@ -323,6 +444,7 @@ export function useNotificationDelivery(
       () => {
         if (!signal.aborted) {
           started = true;
+          syncBadge();
           void update(false);
         }
       },
@@ -332,11 +454,14 @@ export function useNotificationDelivery(
     );
     return () => {
       abort.abort();
+      window.removeEventListener("focus", permissionChanged);
+      permissionStatus?.removeEventListener("change", permissionChanged);
       window.removeEventListener(noticeRefresh, changed);
+      unsubscribeDevice();
       unsubscribe?.();
       for (const n of browserNotes.values()) n.close();
       void native?.stop().catch(() => {});
     };
-  }, [workspaceId, memberId, client]);
+  }, [origin, workspaceId, memberId, client]);
   return summary.data;
 }

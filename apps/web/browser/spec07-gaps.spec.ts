@@ -8,6 +8,7 @@ import { pluginCommands as c } from "@work-system/protocol/plugins";
 import { invoke, setupAccounts } from "../../../tests/e2e/setup-accounts";
 import { test } from "../../../tests/e2e/workspace";
 import { chooseOpenPlacement } from "./open-placement-menu";
+import { mockPluginDirectory } from "./plugin-install";
 
 const EVIDENCE_DIR = process.env.SPEC07_EVIDENCE_DIR;
 
@@ -108,6 +109,7 @@ test("Spec 07 UI: PluginDetailsScreen (Overview/Releases/Settings/RunOn/Secrets/
   const member = await browser.newContext({ baseURL: workspaceURL });
   try {
     await setupAccounts(owner.request, member.request, modelProvider);
+    await mockPluginDirectory(owner);
     const zipBytes = await makeServerPluginZip(
       join(workspaceDataDir, "spec07-demo-zip"),
       "device",

@@ -14,7 +14,7 @@ import {
 
 export type ProjectMenuItemsProps = {
   /**
-   * linked: Reveal local folder in Finder. unlinked: Link local folder.
+   * linked: Reveal in Finder. unlinked: Link local folder.
    * unavailable: Link local folder, disabled in the browser (LF-02).
    */
   localFolder: "linked" | "unlinked" | "unavailable";
@@ -53,7 +53,7 @@ export function ProjectMenuItems({
       {localFolder === "linked" ? (
         <ContextMenuItem onClick={onRevealLocalFolder}>
           <FolderOpenIcon aria-hidden />
-          Reveal local folder in Finder
+          Reveal in Finder
         </ContextMenuItem>
       ) : (
         <ContextMenuItem

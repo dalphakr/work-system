@@ -11,7 +11,10 @@ typedef void (*ClickHandler)(const char *, const char *);
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)note
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completion {
-  completion(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
+  UNNotificationPresentationOptions options =
+    UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList;
+  if (note.request.content.sound) options |= UNNotificationPresentationOptionSound;
+  completion(options);
 }
 
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
@@ -68,7 +71,7 @@ int ws_notification_request(void) {
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   __block int status = 0;
   [UNUserNotificationCenter.currentNotificationCenter
-    requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionBadge
+    requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionBadge | UNAuthorizationOptionSound
     completionHandler:^(BOOL granted, NSError *error) {
       status = error ? -1 : granted;
       dispatch_semaphore_signal(done);
@@ -77,13 +80,14 @@ int ws_notification_request(void) {
   return status;
 }
 
-void ws_notification_deliver(const char *scope, const char *identifier, const char *title, const char *body) {
+void ws_notification_deliver(const char *scope, const char *identifier, const char *title, const char *body, bool sound) {
   if (!hasAppBundle()) return;
   @autoreleasepool {
     NSString *account = @(scope), *note = @(identifier);
     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
     content.title = @(title);
     content.body = @(body);
+    if (sound) content.sound = UNNotificationSound.defaultSound;
     content.userInfo = @{@"scope":account, @"id":note};
     NSString *key = [NSString stringWithFormat:@"%@/%@", account, note];
     UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:key content:content trigger:nil];

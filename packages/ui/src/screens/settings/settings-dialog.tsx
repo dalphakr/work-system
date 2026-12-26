@@ -23,8 +23,10 @@ import {
   UserRoundIcon,
 } from "lucide-react";
 import {
+  createContext,
   type ReactNode,
   type RefObject,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -117,6 +119,15 @@ export function SettingsDialogContent(props: SettingsDialogContentProps) {
 
 const wideSettings = "(min-width: 48rem)";
 
+const SettingsSubpage = createContext<{
+  active: boolean;
+  open: (title: string, trigger: RefObject<HTMLButtonElement | null>) => void;
+} | null>(null);
+
+export function useSettingsSubpage() {
+  return useContext(SettingsSubpage);
+}
+
 // Keep the narrow view inside the portal so each opening starts on the requested detail.
 function SettingsPanels({
   sectionRef,
@@ -153,6 +164,26 @@ function SettingsPanels({
   const navRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const savedScroll = useRef<number | null>(null);
+  const [subpage, setSubpage] = useState<string>();
+  const parent = useRef<{
+    section: SettingsSection;
+    trigger: RefObject<HTMLButtonElement | null>;
+    scroll: number;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    if (parent.current && parent.current.section !== section) {
+      parent.current = null;
+      setSubpage(undefined);
+      if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    } else if (subpage) {
+      if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    } else if (parent.current) {
+      if (bodyRef.current) bodyRef.current.scrollTop = parent.current.scroll;
+      parent.current.trigger.current?.focus({ preventScroll: true });
+      parent.current = null;
+    }
+  }, [section, subpage]);
 
   useEffect(() => {
     const wide = window.matchMedia(wideSettings);
@@ -179,6 +210,7 @@ function SettingsPanels({
   }, [sectionRef, view]);
 
   function selectSection(next: SettingsSection) {
+    if (subpage && next === section) setSubpage(undefined);
     if (view === "list") {
       setView("detail");
       if (next === section) return;
@@ -228,32 +260,48 @@ function SettingsPanels({
       <section
         ref={sectionRef}
         tabIndex={-1}
-        aria-label={sectionName}
+        aria-label={subpage ?? sectionName}
         className="flex min-h-0 min-w-0 flex-1 flex-col outline-hidden group-data-[view=list]/settings:max-md:hidden"
       >
-        <header className="flex h-14 shrink-0 items-center pr-12 pl-6 max-md:h-auto max-md:flex-col max-md:items-stretch max-md:pr-6 max-md:pb-3">
-          <div className="flex h-12 items-start pt-2 pr-6 md:hidden">
+        <header
+          className={
+            subpage
+              ? "flex shrink-0 flex-col pr-12 pb-3 pl-6 max-md:pr-6"
+              : "flex h-14 shrink-0 items-center pr-12 pl-6 max-md:h-auto max-md:flex-col max-md:items-stretch max-md:pr-6 max-md:pb-3"
+          }
+        >
+          <div
+            className={
+              subpage
+                ? "flex h-12 items-start pt-2 pr-6"
+                : "flex h-12 items-start pt-2 pr-6 md:hidden"
+            }
+          >
             <Button
               variant="ghost"
               size="sm"
-              aria-label="Back to Settings"
+              aria-label={subpage ? `Back to ${title}` : "Back to Settings"}
               className="-ml-2.5 text-sidebar-foreground"
               onClick={() => {
+                if (subpage) {
+                  setSubpage(undefined);
+                  return;
+                }
                 savedScroll.current = bodyRef.current?.scrollTop ?? 0;
                 setView("list");
               }}
             >
               <ChevronLeftIcon data-icon="inline-start" />
-              Settings
+              {subpage ? title : "Settings"}
             </Button>
-            {currentGroup && (
+            {!subpage && currentGroup && (
               <span className="ml-1 flex h-7 items-center gap-3 text-xs text-muted-foreground before:h-3 before:w-px before:bg-input">
                 {currentGroup.label}
               </span>
             )}
           </div>
           <h2 className="text-lg font-semibold max-md:text-base max-md:wrap-anywhere">
-            {title}
+            {subpage ?? title}
           </h2>
         </header>
         <div
@@ -261,7 +309,21 @@ function SettingsPanels({
           data-slot="settings-body"
           className="min-h-0 flex-1 overflow-y-auto px-6 pb-6"
         >
-          {children}
+          <SettingsSubpage.Provider
+            value={{
+              active: !!subpage,
+              open: (name, trigger) => {
+                parent.current = {
+                  section,
+                  trigger,
+                  scroll: bodyRef.current?.scrollTop ?? 0,
+                };
+                setSubpage(name);
+              },
+            }}
+          >
+            {children}
+          </SettingsSubpage.Provider>
         </div>
       </section>
     </div>

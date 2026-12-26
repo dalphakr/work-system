@@ -86,7 +86,22 @@ function FilesSidebar({ layout = "landscape", ...props }: MenuStoryProps) {
         projects={projects}
         projectId={projectA.id}
         client="desktop"
+        writable
+        defaultBranch="main"
         currentIssue={{ issueKey: "PRA-001", stage: "draft" }}
+        currentIssueTitle="Redesign the client dashboard for mobile"
+        issues={[
+          {
+            id: "issue-1",
+            issueKey: "PRA-001",
+            title: "Redesign the client dashboard for mobile",
+          },
+          {
+            id: "issue-2",
+            issueKey: "PRA-002",
+            title: "Update the release notes",
+          },
+        ]}
         state="ready"
         paths={projectAPaths}
         changes={projectAChanges}
@@ -113,6 +128,99 @@ function FilesSidebar({ layout = "landscape", ...props }: MenuStoryProps) {
 /** Local folder on the branch of the current issue PRA-001, with local changes. */
 export const Local: Story = {
   render: () => <FilesSidebar activePath="docs/spec.md" />,
+};
+
+export const Main: Story = {
+  render: () => (
+    <FilesSidebar
+      projects={[{ ...projectA, branch: "main" }, projectB]}
+      currentIssue={undefined}
+      changes={[]}
+    />
+  ),
+};
+
+export const LongProjectAndIssue: Story = {
+  render: () => (
+    <FilesSidebar
+      projects={[
+        {
+          ...projectA,
+          name: "Growth marketing and lifecycle campaigns 2027",
+          key: "GROWTH",
+          branch: "growth-128-win-back-email-sequence",
+        },
+      ]}
+      currentIssue={{ issueKey: "GROWTH-128", stage: "open" }}
+      currentIssueTitle="Win-back email sequence"
+      issues={[
+        {
+          id: "growth-131",
+          issueKey: "GROWTH-131",
+          title: "Spring promotion landing page",
+        },
+      ]}
+    />
+  ),
+};
+
+export const Switching: Story = {
+  render: () => <FilesSidebar switching />,
+};
+
+export const ReadOnly: Story = {
+  render: () => <FilesSidebar writable={false} />,
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("img", { name: "Current issue: PRA-001" }),
+    ).toBeVisible();
+    await expect(canvas.getByLabelText("Read only")).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: /Current issue:/ }),
+    ).toBeNull();
+  },
+};
+
+async function openIssueSelector(element: HTMLElement) {
+  await userEvent.click(
+    within(element).getByRole("button", { name: "Current issue: PRA-001" }),
+  );
+  return within(element.ownerDocument.body).findByRole("dialog", {
+    name: "Change current issue",
+  });
+}
+
+export const IssuePicker: Story = {
+  render: () => <FilesSidebar />,
+  play: async ({ canvasElement }) => {
+    const menu = within(await openIssueSelector(canvasElement));
+    await expect(menu.getByRole("option", { name: /PRA-001/ })).toHaveAttribute(
+      "data-checked",
+      "true",
+    );
+    await expect(menu.getByRole("option", { name: "main" })).toBeVisible();
+  },
+};
+
+export const IssuesLoading: Story = {
+  render: () => <FilesSidebar issuesState="loading" />,
+  play: async ({ canvasElement }) => {
+    await openIssueSelector(canvasElement);
+  },
+};
+
+export const IssuesError: Story = {
+  render: () => <FilesSidebar issuesState="error" />,
+  play: async ({ canvasElement }) => {
+    await openIssueSelector(canvasElement);
+  },
+};
+
+export const NoOtherIssues: Story = {
+  render: () => <FilesSidebar issues={[]} />,
+  play: async ({ canvasElement }) => {
+    await openIssueSelector(canvasElement);
+  },
 };
 
 /** No current issue: the source row shows the checked-out branch (P-046). */
@@ -153,10 +261,12 @@ export const BeforeLinkingFolder: Story = {
       />,
     );
     await expect(canvas.getByLabelText("Read only")).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: projectA.name }));
+    await userEvent.click(
+      canvas.getByRole("button", { name: `Project: ${projectA.name}` }),
+    );
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await page.findByRole("menuitem", { name: "Connect local folder…" }),
+      await page.findByRole("option", { name: "Connect local folder…" }),
     );
     await expect(onLinkFolder).toHaveBeenCalledOnce();
   },
@@ -360,7 +470,7 @@ export const EmptyAreaMenu: Story = {
   ),
 };
 
-/** 프로젝트 전환 메뉴 on the desktop with Project A linked to a local folder. */
+/** The desktop project picker with Project A linked to a local folder. */
 export const ProjectSwitcherOpen: Story = {
   render: () => (
     <div className="px-1 pt-12">

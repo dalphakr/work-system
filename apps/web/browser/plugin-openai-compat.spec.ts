@@ -12,6 +12,7 @@ import { readFileBundle } from "../../local/src/file-bundle";
 import { layoutKey } from "../src/features/account/shell-storage";
 import { pluginLocation } from "../src/features/plugins/location";
 import { test as projectTest } from "./home-project-fixture";
+import { mockPluginDirectory } from "./plugin-install";
 
 // 07 PB-08: a screen made for ChatGPT that uses only window.openai.
 const board = String.raw`<!doctype html><meta charset="utf-8">
@@ -570,6 +571,7 @@ test("installs a Skybridge package ZIP and opens its Global tool and Drawer", as
       .getByRole("navigation", { name: "Apps" })
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
+    await mockPluginDirectory(page);
     await page
       .getByRole("button", { name: "Add to Apps", exact: true })
       .click();

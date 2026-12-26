@@ -281,6 +281,7 @@ export function CustomAppsMenu({
               </EmptyDescription>
             </EmptyHeader>
             <Button
+              data-add-plugin=""
               variant="outline"
               size="sm"
               disabled={!onAddPlugin}
