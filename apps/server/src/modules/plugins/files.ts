@@ -399,6 +399,7 @@ export async function readBoundMarkdown(
   registry: Registry,
   ctx: CommandContext,
   file: LinkedFile,
+  expectedBlob?: string,
 ) {
   if (file.folder || !/\.(?:md|markdown)$/i.test(file.path)) throw missing();
   const { raw, etag } = await read(
@@ -409,6 +410,8 @@ export async function readBoundMarkdown(
     file.ref,
   );
   if (raw.encoding !== "utf8") throw missing();
+  if (expectedBlob !== undefined && raw.revision !== expectedBlob)
+    throw new CommandError("conflict", "The document has changed.", 409);
   return { body: raw.content, etag };
 }
 
