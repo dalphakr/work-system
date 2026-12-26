@@ -488,7 +488,7 @@ export const Loading: Story = {
       await expect(menuRow(canvasElement, plugin.displayName)).toBeVisible();
     await expect(
       canvasElement.querySelectorAll('[data-slot="sidebar-items-skeleton"]'),
-    ).toHaveLength(4);
+    ).toHaveLength(2);
   },
 };
 

@@ -31,6 +31,7 @@ import {
   UserRoundIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { fn } from "storybook/test";
 
 // Values from the Figma reference frames and docs/디자인/예시 데이터.md in the vault.
 
@@ -45,7 +46,11 @@ export const pinnedApps: PinnedApp[] = [
   { id: "slides", label: "Slides", icon: <PresentationIcon /> },
 ];
 
-export const homeMenu: Pick<HomeMenuProps, "workspaceChannels" | "projects"> = {
+export const homeMenu: Pick<
+  HomeMenuProps,
+  "workspaceChannels" | "projects" | "projectActions"
+> = {
+  projectActions: { onOpenSettings: fn() },
   workspaceChannels: [{ id: "all-hands", name: "전체 공지" }],
   projects: [
     {

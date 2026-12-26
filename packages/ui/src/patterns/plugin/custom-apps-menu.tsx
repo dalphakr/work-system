@@ -256,13 +256,17 @@ export function CustomAppsMenu({
       {(state !== "ready" || catalog.added.length > 0) && (
         <SidebarItems>
           <SidebarGroupLabel type="base" label="Apps" />
-          {state === "loading" && (
-            <SidebarItemsSkeleton count={hasBuiltIns ? 4 : 1} />
-          )}
+          {state === "loading" &&
+            (hasBuiltIns ? (
+              // Match the retry panel so the built-in shortcuts stay in place.
+              <div className="flex min-h-18 flex-col justify-center gap-0.5">
+                <SidebarItemsSkeleton count={2} />
+              </div>
+            ) : (
+              <SidebarItemsSkeleton count={1} />
+            ))}
           {state === "error" && (
-            // Reserve the four skeleton rows (h-8 plus three gap-0.5 spaces)
-            // while the verified Built-in list stays below the alert.
-            <div className={hasBuiltIns ? "min-h-33.5 px-2" : "px-2"}>
+            <div className={hasBuiltIns ? "min-h-18 px-2" : "px-2"}>
               <Alert variant="destructive">
                 <CircleAlertIcon aria-hidden />
                 <AlertTitle>Couldn't load plugins.</AlertTitle>
