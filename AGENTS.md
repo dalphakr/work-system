@@ -1,5 +1,13 @@
 # Work System 앱 저장소
 
+## Repository language
+
+Write all new repository content in English, including branch names, commit subjects and bodies, issues, pull requests, reviews, comments, documentation, changelogs, and release titles and notes. This also applies to templates and automated output. Keep intentionally localized resources in their target language.
+
+Check the final squash or merge commit message before merging and the generated release notes before publishing.
+
+## Project
+
 Work System의 앱 코드다. Work System은 사람과 AI Agent가 같은 스레드에서 논의하고, 그 논의가 Issue와 PR을 거쳐 파일과 데이터에 반영되는 과정을 한곳에 남기는 self-hosted 협업 도구다.
 
 제품 기획과 디자인 문서는 볼트 저장소 `/Volumes/Samsung SSD 980 PRO 1TB Media/work-system`에 있다. 이 문서에서는 볼트라고 부른다. 볼트는 Obsidian이 1분마다 자동 커밋하므로 볼트 안에서 git 명령으로 커밋하거나 브랜치를 바꾸지 않는다.
@@ -32,7 +40,7 @@ v0.1을 하루 안에 실사용할 수 있게 만드는 것이 목표다. 여러
    2. `pnpm install` 뒤에 고친 패키지의 `pnpm --filter <패키지> check`
    3. 브랜치를 push하고 `gh pr create`로 PR을 만든 뒤 `gh pr merge --squash --delete-branch`로 병합한다. main이 다른 worktree에 열려 있어 로컬 브랜치 정리만 실패하면 GitHub에서 PR 병합 여부를 확인하고, 해당 main 체크아웃은 배포에 쓰지 않는다.
 4. `pnpm-lock.yaml`이 충돌하면 main의 파일을 받은 뒤 `pnpm install`로 다시 만든다.
-5. 커밋 메시지와 PR 제목은 `feat:`, `fix:`, `refactor:`, `chore:`, `docs:`, `test:`, `ci:` 가운데 하나로 시작한다. PR 제목과 본문은 한국어로 쓰고 도구 이름을 넣지 않는다. 화면이 바뀌는 PR에는 가능하면 바뀌기 전과 후의 스크린샷을 넣는다.
+5. Start each commit subject and PR title with `feat:`, `fix:`, `refactor:`, `chore:`, `docs:`, `test:`, or `ci:`. Keep tool branding out of PR titles and descriptions. Include before and after screenshots for UI changes whenever practical.
 6. PR을 넘기기 전에 아래 "넘기기 전 자체 검수"를 모두 마친다.
 
 ## 넘기기 전 자체 검수
@@ -45,7 +53,7 @@ PR은 스스로 완성하고 검수한 뒤에 넘긴다. 검토에서 지적받�
    - 서버 명령이 행 잠금, advisory 잠금, `ctx.emit`(workspaces 행 갱신)을 함께 쓰면 잠금 순서를 확인한다. 폴더나 부모처럼 넓은 잠금을 먼저 잡고 행을 다시 읽는다. 다른 명령이 반대 순서로 잡을 수 있는 행은 첫 emit보다 먼저 잠근다. 겹칠 수 있는 두 명령을 엇갈리게 실행하는 통합 검사로 교착(40P01)이 없음을 확인한다(#1353, #1399, #1406).
    - 로컬 명령은 실제 Runtime이나 하네스 대역으로 처음부터 끝까지 부른다.
    - 화면은 브라우저나 서명 앱에서 열어 세 폭(1424, 710, 480), 플로팅과 Drawer, 라이트와 다크, 긴 글자, 빈 상태, 오류 상태를 본다. 공용 검증 잠금은 PM이 조정한 순번으로 쓴다.
-   - 로컬 런타임이 있어야 열리는 화면은 jsdom이나 SSR 렌더로 먼저 확인한다. 서명 후보에서 볼 항목은 PR 본문의 "서명 후보에서 확인" 목록에 적고, PM이 이 목록을 다음 인수 범위에 넣는다.
+   - For screens that require the local runtime, start with jsdom or server rendering. List checks that require a signed build under “Verify on the signed build” in the PR description. The PM includes them in the next acceptance run.
 3. 결함을 고치면 같은 판정, 같은 함수, 같은 문구를 쓰는 다른 화면과 명령을 `rg`로 찾는다. 같은 원인이면 함께 고치고, 고치지 않은 곳은 PR 본문에 목록으로 적는다.
 4. 바꾼 것이 닿는 곳을 같은 작업에서 맞춘다. protocol 필드를 바꾸면 서버, 로컬, 웹의 호출부를 고치고, 동작을 바꾸면 테스트와 `docs/` 문서와 `.qa` 실행기를 함께 고친다. 명세, 디자인, 다른 세션이 소유한 파일에 닿으면 PR 본문에 담당과 할 일을 적고 PM에게 알린다.
 5. 아는 결함을 남긴 채 넘기지 않는다. 범위 밖이라 남기는 것은 이유와 담당을 적는다.
@@ -79,7 +87,7 @@ PR은 스스로 완성하고 검수한 뒤에 넘긴다. 검토에서 지적받�
 - TypeScript는 strict로 쓴다. `any`와 타입 단언으로 오류를 덮지 않는다.
 - 서버의 기능은 명령으로 만든다. 명령 하나가 입력 검증(zod), 권한 검사, 실행, 이벤트 발행을 모두 포함한다. 화면과 MCP는 같은 명령을 호출한다.
 - 화면은 `packages/ui`의 컴포넌트와 토큰으로 만든다. 색, 간격, 글자 크기를 임의의 값으로 쓰지 않는다. 필요한 컴포넌트가 없으면 기능 폴더에 만들고 디자인에 요청한다.
-- 식별자와 코드 주석은 영어로, 문서와 PR은 한국어로 쓴다. UI 문구는 영어다.
+- Use English for identifiers, code comments, and UI copy.
 - 테스트는 사용자가 보는 동작을 기준으로 쓴다. 테스트를 위한 임시 파일은 작업이 끝나면 지운다.
 - 요청받지 않은 기능, 설정, 문서를 만들지 않는다.
 

@@ -1,5 +1,11 @@
 # Contributing to Work System
 
+## Repository language
+
+Use English for all contributions and discussions, including branch names, commit messages, issues, pull request titles and descriptions, reviews, comments, documentation, and release notes. Keep translations in their target language.
+
+Use the Conventional Commits format for commit subjects and pull request titles (for example, `fix: preserve unsent messages when deletion fails`).
+
 ## Before you submit
 
 By submitting an original contribution for inclusion in Work System, you offer it under the same [Elastic License 2.0](LICENSE) terms described in [NOTICE](NOTICE), unless a separate agreement applies. You retain your copyright. Make sure you have authority to contribute the work, including any necessary permission from your employer. See [GitHub's terms for contributions](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#6-contributions-under-repository-license).
