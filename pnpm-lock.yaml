@@ -462,6 +462,67 @@ importers:
         specifier: 'catalog:'
         version: 7.0.2
 
+  apps/mobile:
+    dependencies:
+      '@tanstack/react-query':
+        specifier: 'catalog:'
+        version: 5.108.4(@types/react@19.3.3)(react@19.3.1)
+      '@work-system/markdown':
+        specifier: workspace:*
+        version: link:../../packages/markdown
+      '@work-system/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@work-system/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      gemoji:
+        specifier: 8.1.0
+        version: 8.1.0
+      lucide-react:
+        specifier: 'catalog:'
+        version: 1.82.0(@types/react@19.3.3)(react@19.3.1)
+      pdfjs-dist:
+        specifier: 6.5.438
+        version: 6.5.438
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.3.1(react@19.3.1)
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@playwright/test':
+        specifier: 'catalog:'
+        version: 1.65.1
+      '@tailwindcss/vite':
+        specifier: 'catalog:'
+        version: 4.3.5(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 'catalog:'
+        version: 19.3.0(@types/react@19.3.3)
+      tailwindcss:
+        specifier: 'catalog:'
+        version: 4.3.5
+      tsx:
+        specifier: 'catalog:'
+        version: 4.23.15
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+
   apps/server:
     dependencies:
       '@hono/node-server':

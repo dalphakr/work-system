@@ -1,0 +1,186 @@
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { extname, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { APIRequestContext, Page } from "@playwright/test";
+import type { WebSocket as Socket } from "ws";
+
+const requireServer = createRequire(
+  new URL("../../server/package.json", import.meta.url),
+);
+const { WebSocket } = requireServer("ws") as typeof import("ws");
+const root = fileURLToPath(new URL("../dist/", import.meta.url));
+const site = "https://device.example.test";
+const types: Record<string, string> = {
+  ".png": "image/png",
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".css": "text/css",
+  ".woff2": "font/woff2",
+  ".json": "application/json",
+  ".wasm": "application/wasm",
+};
+
+type Request = {
+  id: string;
+  op: string;
+  origin?: string;
+  name?: string;
+  path?: string;
+  body?: Record<string, unknown>;
+  stream?: string;
+  after: number;
+  text?: string;
+  data?: string;
+  offset?: number;
+};
+type Reply = { id: string; value?: unknown; error?: string };
+type Host = Window & {
+  workSystemReceive: (msg: string) => void;
+  sendMessage: (payload: Request) => Promise<Reply>;
+  WorkSystemMobile: { postMessage: (msg: string) => void };
+};
+
+/** Transport for browser regression tests only. All auth, reads, writes and events go to the disposable server. */
+export async function browserHost(
+  page: Page,
+  client: APIRequestContext,
+  url: string,
+) {
+  const commands: string[] = [],
+    errors: string[] = [],
+    exports: Buffer[] = [];
+  let socket: Socket | undefined, registered: string | undefined;
+  let holdReply = false;
+  let parts: Buffer[] = [];
+  function cancel() {
+    const old = socket;
+    socket = undefined;
+    old?.close();
+  }
+  async function request(p: Request): Promise<unknown> {
+    if (p.op === "bind") {
+      if (p.origin !== url) throw Error("Unexpected workspace");
+      registered = url;
+      return true;
+    }
+    if (p.op === "restore")
+      return { platform: "android", origin: registered ?? null };
+    if (p.op === "clear") {
+      cancel();
+      registered = undefined;
+      return true;
+    }
+    if (p.op === "stop") {
+      cancel();
+      return true;
+    }
+    if (p.op === "exportPart") {
+      if (!p.offset) parts = [];
+      parts.push(Buffer.from(p.data ?? "", "base64"));
+      return true;
+    }
+    if (p.op === "export") {
+      exports.push(Buffer.concat(parts));
+      return true;
+    }
+    if (!["command", "stream", "avatar"].includes(p.op)) return true;
+    if (p.origin !== registered || p.origin !== url)
+      throw Error("Unregistered workspace");
+    if (p.op === "avatar") {
+      const avatar = await client.get(url + p.path);
+      if (!avatar.ok()) throw Error("Avatar unavailable");
+      return `data:image/webp;base64,${(await avatar.body()).toString("base64")}`;
+    }
+    if (p.op === "stream") {
+      cancel();
+      const { cookies } = await client.storageState();
+      const token = cookies.map((v) => `${v.name}=${v.value}`).join("; ");
+      const ws = new WebSocket(
+        url.replace("http", "ws") +
+          "/api/events?after=" +
+          p.after +
+          (p.after ? "" : "&from=latest"),
+        { headers: { Origin: url, Cookie: token } },
+      );
+      socket = ws;
+      const emit = (event: string, data?: unknown) => {
+        if (ws === socket && !page.isClosed())
+          void page
+            .evaluate(
+              (packet) =>
+                (window as Host).workSystemReceive(JSON.stringify(packet)),
+              { event, data, stream: p.stream },
+            )
+            .catch(() => {});
+      };
+      ws.on("message", (message) =>
+        emit("push", JSON.parse(message.toString())),
+      );
+      ws.on("open", () => emit("online"));
+      ws.on("close", () => emit("offline"));
+      ws.on("error", () => {});
+      return true;
+    }
+    commands.push(p.name ?? "");
+    const response = await client.post(`${url}/api/commands/${p.name}`, {
+      data: p.body,
+      headers: { Origin: url },
+    });
+    if (p.name === "thread.create" && holdReply && response.ok()) {
+      holdReply = false;
+      throw Error("The reply was lost. Try again.");
+    }
+    return { status: response.status(), body: await response.json() };
+  }
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("console", (msg) => {
+    if (
+      msg.type() === "error" &&
+      !msg.text().startsWith("Failed to load resource")
+    )
+      errors.push(msg.text().slice(0, 300));
+  });
+  await page.exposeFunction("sendMessage", async (p: Request) => {
+    try {
+      return { id: p.id, value: await request(p) };
+    } catch (e) {
+      return {
+        id: p.id,
+        error: e instanceof Error ? e.message : "Bridge failure",
+      };
+    }
+  });
+  await page.addInitScript(() => {
+    const host = window as Host;
+    host.WorkSystemMobile = {
+      postMessage: (payload) => {
+        void host
+          .sendMessage(JSON.parse(payload))
+          .then((value) => host.workSystemReceive(JSON.stringify(value)));
+      },
+    };
+  });
+  await page.route("**/*", async (route) => {
+    const target = new URL(route.request().url());
+    if (target.origin !== site) return route.abort();
+    const path = resolve(root, `.${target.pathname}`);
+    if (!path.startsWith(resolve(root) + sep)) return route.abort();
+    const data = await readFile(path);
+    return route.fulfill({
+      body: data,
+      contentType: types[extname(path)] ?? "application/octet-stream",
+    });
+  });
+  await page.goto(`${site}/index.html`);
+  return {
+    close: cancel,
+    commands,
+    errors,
+    exports,
+    loseResponse: () => {
+      holdReply = true;
+    },
+  };
+}

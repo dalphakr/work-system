@@ -1,0 +1,168 @@
+.m-compose {
+  position: relative;
+  flex: none;
+  background: var(--background);
+  border-top: var(--line);
+  padding: 4px var(--edge) calc(5px + var(--bottom));
+  max-height: 62%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.m-compose-main {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-height: 50px;
+}
+.m-compose-main textarea {
+  min-width: 0;
+  flex: 1;
+  font-size: 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  resize: none;
+  outline: 0;
+  padding: 10px 6px;
+  min-height: 44px;
+  background: transparent;
+}
+.m-compose[data-expanded] .m-compose-main {
+  flex-wrap: wrap;
+}
+.m-compose[data-expanded] .m-compose-main textarea {
+  flex: 0 0 100%;
+  order: -1;
+  padding-inline: 12px;
+}
+.m-send {
+  margin-left: auto;
+  position: relative;
+  color: var(--foreground);
+}
+.m-send::before {
+  position: absolute;
+  inset: 4px;
+  content: "";
+  border-radius: 9px;
+  border: 1px solid var(--input);
+}
+.m-send svg {
+  width: 18px;
+}
+.m-mirror {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 0 8px;
+  min-height: var(--target);
+  font-size: var(--caption);
+  border-radius: 8px;
+  color: var(--muted-foreground);
+}
+.m-mirror[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+  font-weight: 500;
+}
+.m-mirror + .m-send {
+  margin-left: 4px;
+}
+@media (max-width: 355px) {
+  .m-mirror span {
+    display: none;
+  }
+}
+.m-compose-info,
+.m-compose-mode,
+.m-format,
+.m-upload-list,
+.m-upload-list > div {
+  display: flex;
+  align-items: center;
+}
+.m-compose-info,
+.m-compose-mode {
+  padding-left: 8px;
+  border-bottom: var(--line);
+  min-height: 42px;
+}
+.m-compose-mode button {
+  height: 38px;
+}
+.m-compose-mode button[aria-pressed="true"],
+.m-compose-main button[aria-pressed="true"] {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+.m-compose-mode svg,
+.m-format svg {
+  width: 17px;
+}
+.m-compose-mode small {
+  margin-left: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-compose-info {
+  justify-content: space-between;
+  color: var(--muted-foreground);
+}
+.m-format {
+  overflow-x: auto;
+  border-top: var(--line);
+}
+.m-upload-list {
+  gap: 6px;
+  overflow-x: auto;
+  padding: 4px 8px;
+}
+.m-upload-list > div {
+  max-width: 85%;
+  flex: none;
+  padding-left: 8px;
+  gap: 4px;
+  border-radius: 8px;
+  background: var(--secondary);
+}
+.m-upload-list > div > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--caption);
+}
+.m-upload-list small {
+  display: block;
+}
+.m-upload-list button {
+  width: 40px;
+}
+.m-upload-list svg {
+  width: 16px;
+}
+.m-suggestions {
+  padding: 0 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: min(194px, 32dvh);
+  border-bottom: var(--line);
+}
+.m-suggestions > small {
+  display: block;
+  padding: 10px;
+}
+.m-suggestions .m-row:first-child {
+  background: var(--secondary);
+}
+.m-compose .m-problem {
+  padding-block: 8px;
+}
+.m-compose textarea::placeholder {
+  font-size: var(--ui-size);
+  color: var(--muted-foreground);
+}
+.m-compose textarea:read-only {
+  color: var(--soft-ink);
+}

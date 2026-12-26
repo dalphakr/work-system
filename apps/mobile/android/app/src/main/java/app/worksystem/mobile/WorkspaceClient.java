@@ -1,0 +1,206 @@
+package app.worksystem.mobile;
+
+import android.content.Context;
+import android.util.Base64;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import okhttp3.Call;
+import okhttp3.Cookie;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+/** Only bundled controls can ask the host to use a workspace session. */
+final class WorkspaceClient {
+    private final OkHttpClient client = new OkHttpClient.Builder()
+            .followRedirects(false).followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .connectTimeout(12, TimeUnit.SECONDS).readTimeout(75, TimeUnit.SECONDS)
+            .pingInterval(25, TimeUnit.SECONDS).build();
+    private final SessionVault vault;
+    private final Set<String> allowed = new HashSet<>();
+    private final ConcurrentHashMap<String,Call> requests = new ConcurrentHashMap<>();
+    private final Consumer<JSONObject> send;
+    private WebSocket socket;
+    private String origin;
+    private String cookie;
+    private int generation;
+    private boolean closed;
+
+    WorkspaceClient(Context context, Consumer<JSONObject> send) throws Exception {
+        this.send = send;
+        vault = new SessionVault(context);
+        try (InputStream stream = context.getAssets().open("commands.json");
+                java.util.Scanner scanner = new java.util.Scanner(stream, "UTF-8")) {
+            JSONArray commands = new JSONArray(scanner.useDelimiter("\\A").next());
+            for (int i = 0; i < commands.length(); i++) allowed.add(commands.getString(i));
+        }
+        JSONObject last = vault.restore();
+        origin = last.optString("origin", "");
+        if (!origin.isEmpty()) WorkspaceOrigin.validate(origin, true);
+        cookie = last.optString("cookie", "");
+    }
+
+    static JSONObject object(Object... pairs) {
+        JSONObject value = new JSONObject();
+        try {
+            for (int i = 0; i < pairs.length; i += 2) {
+                value.put((String)pairs[i], pairs[i+1] == null ? JSONObject.NULL : pairs[i+1]);
+            }
+        } catch (JSONException impossible) { throw new IllegalArgumentException(impossible); }
+        return value;
+    }
+
+    private synchronized void clear() throws IOException {
+        generation++;
+        stopStream();
+        for (Call request : requests.values()) request.cancel();
+        requests.clear();
+        cookie = "";
+        origin = "";
+        vault.clear();
+    }
+
+    private synchronized void stopStream() {
+        WebSocket last = socket;
+        socket = null;
+        if (last != null) last.cancel();
+    }
+
+    synchronized void pause() { stopStream(); }
+
+    synchronized void close() {
+        closed = true;
+        generation++;
+        stopStream();
+        client.dispatcher().cancelAll();
+        client.connectionPool().evictAll();
+    }
+
+    private synchronized Request.Builder endpoint(String address, String path) throws IOException {
+        if (closed || origin.isEmpty() || !origin.equals(address)) throw new IOException();
+        Request.Builder request = new Request.Builder().url(origin + path).header("Origin",origin);
+        if (!cookie.isEmpty()) request.header("Cookie",cookie);
+        return request;
+    }
+
+    private synchronized void stream(JSONObject message) throws Exception {
+        stopStream();
+        long after = message.getLong("after");
+        if (after < 0 || cookie.isEmpty()) throw new IOException();
+        String path = "/api/events?after=" + after + (after == 0 ? "&from=latest" : "");
+        Request ws = endpoint(message.getString("origin"),path).build();
+        String streamId = message.getString("stream");
+        socket = client.newWebSocket(ws, new WebSocketListener() {
+            private void event(WebSocket ws, String event, Object data) {
+                synchronized (WorkspaceClient.this) {
+                    if (ws != socket || closed) return;
+                    if (event.equals("offline")) socket = null;
+                    send.accept(object("event",event,"stream",streamId,"data",data));
+                }
+            }
+            @Override public void onOpen(WebSocket ws, Response response) { event(ws, "online", null); }
+            @Override public void onMessage(WebSocket ws, String text) {
+                try { event(ws,"push",new JSONObject(text)); } catch (JSONException ignored) {}
+            }
+            @Override public void onClosing(WebSocket ws, int code, String reason) {
+                ws.close(1000,null);
+                event(ws,"offline",null);
+            }
+            @Override public void onFailure(WebSocket ws, Throwable ex, Response res) { event(ws,"offline",null); }
+        });
+    }
+
+    synchronized void cancel(String id) {
+        Call pending = requests.remove(id);
+        if (pending != null) pending.cancel();
+    }
+
+    // Invoked on bounded worker threads. Long file requests never block input.
+    Object perform(JSONObject message) throws Exception {
+        String id = message.getString("id");
+        String op = message.getString("op");
+        int started;
+        Call call;
+        boolean image = op.equals("avatar");
+        synchronized(this) {
+            if (closed) throw new IOException();
+            switch(op) {
+                case "restore":
+                    return object("origin",origin.isEmpty()?null:origin,"platform","android");
+                case "bind":
+                    String value = WorkspaceOrigin.validate(message.getString("origin"),
+                            message.optBoolean("localConfirmed",false));
+                    if (!value.equals(origin)) {
+                        clear();
+                        origin = value;
+                        vault.store(object("origin",origin));
+                    }
+                    return true;
+                case "clear": clear(); return true;
+                case "stream": stream(message); return true;
+                case "stop": stopStream(); return true;
+                case "avatar":
+                case "command": break;
+                default: throw new IOException();
+            }
+            String address = message.getString("origin");
+            Request request;
+            if (image) {
+                String path = message.getString("path");
+                if (!path.matches("/api/avatars/[a-zA-Z0-9_-]+(?:\\?v=[a-f0-9]+)?")) throw new IOException();
+                request = endpoint(address,path).get().build();
+            } else {
+                String name = message.getString("name");
+                if (!allowed.contains(name)) throw new IOException();
+                JSONObject body = message.getJSONObject("body");
+                if (name.equals("thread.create") &&
+                        !WorkspaceOrigin.mobilePost(body.optString("visibility","public"),
+                                body.has("pull_request"),body.has("review"))) throw new IOException();
+                request = endpoint(address,"/api/commands/" + name)
+                        .post(RequestBody.create(body.toString(),MediaType.get("application/json")))
+                        .build();
+            }
+            started = generation;
+            call = client.newCall(request);
+            requests.put(id,call);
+        }
+        try (Response response = call.execute()) {
+            if (response.isRedirect()) throw new IOException();
+            if (image) {
+                if (!response.isSuccessful() || !"image/webp".equals(response.header("content-type"))) {
+                    throw new IOException();
+                }
+                return "data:image/webp;base64," + Base64.encodeToString(response.body().bytes(), Base64.NO_WRAP);
+            }
+            String payload = response.body().string();
+            Object data = new JSONTokener(payload).nextValue();
+            synchronized (this) {
+                if (closed || started != generation || call.isCanceled()) throw new IOException();
+                if (response.isSuccessful()) {
+                    for (Cookie set : Cookie.parseAll(call.request().url(),response.headers())) {
+                        if (!set.name().matches("(?:__Secure-)?ws-[0-9a-f]{10}\\.session_token")
+                                || (!call.request().isHttps() && set.secure())) continue;
+                        String next = set.expiresAt() <= System.currentTimeMillis() ? "" : set.name() + "=" + set.value();
+                        vault.store(object("origin",origin,"cookie",next));
+                        cookie = next;
+                    }
+                }
+            }
+            return object("status",response.code(),"body",data);
+        } finally { requests.remove(id); }
+    }
+}

@@ -1,0 +1,31 @@
+package app.worksystem.mobile;
+
+import static org.junit.Assert.*;
+
+import org.junit.Test;
+
+public class WorkspaceOriginTest {
+    @Test public void localTransportIsExplicit() {
+        for (String site : new String[]{"http://localhost:3210", "http://10.0.2.2", "http://server.local",
+                            "http://192.168.1.25", "http://[::1]:8080"}) {
+            assertThrows(IllegalArgumentException.class, () -> WorkspaceOrigin.validate(site, false));
+            assertEquals(site, WorkspaceOrigin.validate(site, true));
+        }
+    }
+
+    @Test public void registrationIsNotAnArbitraryUrl() {
+        for (String site : new String[]{"file:///app.html", "http://example.org", "http://172.32.0.1",
+                "https://account@server.test", "http://localhost#end", "https://workspace.example/path",
+                "https://workspace.example?arg=1", "https://workspace.example:0"}) {
+            assertThrows(IllegalArgumentException.class, () -> WorkspaceOrigin.validate(site, true));
+        }
+        assertEquals("https://server.test", WorkspaceOrigin.validate("https://server.test", false));
+    }
+
+    @Test public void publicPostsOnly() {
+        assertTrue(WorkspaceOrigin.mobilePost("public", false, false));
+        assertFalse(WorkspaceOrigin.mobilePost("private", false, false));
+        assertFalse(WorkspaceOrigin.mobilePost("public", true, false));
+        assertFalse(WorkspaceOrigin.mobilePost("public", false, true));
+    }
+}

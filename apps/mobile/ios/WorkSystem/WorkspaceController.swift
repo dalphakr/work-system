@@ -1,0 +1,202 @@
+import UIKit
+import WebKit
+
+private final class ScriptReceiver: NSObject, WKScriptMessageHandler {
+    weak var owner: WorkspaceController?
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, LocalAssets.allows(message.frameInfo.request.url),
+              let text = message.body as? String,
+              let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return }
+        owner?.receive(object)
+    }
+}
+
+final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+    private let session = WorkspaceSession()
+    private let chrome = WorkspaceChrome()
+    private var pending: [String: Task<Void, Never>] = [:]
+    private var browser: WKWebView!
+    private var exportURL: URL?
+    private var foreground = true
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let configuration = WKWebViewConfiguration()
+        configuration.setURLSchemeHandler(LocalAssets(), forURLScheme: LocalAssets.scheme)
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = .all
+        let receiver = ScriptReceiver()
+        receiver.owner = self
+        configuration.userContentController.add(receiver, name: "workSystemMobile")
+        browser = WKWebView(frame: .zero, configuration: configuration)
+        browser.isOpaque = false
+        browser.backgroundColor = .clear
+        browser.scrollView.contentInsetAdjustmentBehavior = .never
+        browser.scrollView.bounces = false
+        browser.navigationDelegate = self
+        browser.uiDelegate = self
+        view.backgroundColor = .systemBackground
+        chrome.mount(in: self, browser: browser) { [weak self] message in self?.send(message) }
+        session.emit = { [weak self] in self?.send($0) }
+        browser.load(URLRequest(url: LocalAssets.page))
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if action.targetFrame?.isMainFrame == true, LocalAssets.allows(action.request.url),
+           action.request.url?.path == LocalAssets.page.path {
+            decisionHandler(.allow)
+            return
+        }
+        if action.navigationType == .linkActivated, let url = action.request.url, safeExternal(url) {
+            UIApplication.shared.open(url)
+        }
+        decisionHandler(.cancel)
+    }
+
+    private func safeExternal(_ url: URL) -> Bool {
+        (url.scheme == "https" || url.scheme == "http") && url.host != nil && url.user == nil && url.password == nil
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        disconnect()
+        browser.load(URLRequest(url: LocalAssets.page))
+    }
+
+    func pause() {
+        foreground = false
+        session.stop()
+        send(["event":"pause"])
+    }
+
+    func resume() {
+        foreground = true
+        send(["event":"resume"])
+    }
+
+    func disconnect() {
+        chrome.reset()
+        for task in pending.values { task.cancel() }
+        pending.removeAll()
+        session.stop()
+        discardExport()
+    }
+
+    private func send(_ object: [String: Any]) {
+        guard let browser, LocalAssets.allows(browser.url),
+              let data = try? JSONSerialization.data(withJSONObject: object),
+              let text = String(data: data, encoding: .utf8) else { return }
+        browser.callAsyncJavaScript("window.workSystemReceive?.(message)", arguments: ["message":text],
+                                    in: nil, contentWorld: .page, completionHandler: nil)
+    }
+
+    func receive(_ args: [String: Any]) {
+        guard let id = args["id"] as? String, let op = args["op"] as? String else { return }
+        if op == "cancel" {
+            pending.removeValue(forKey:id)?.cancel()
+            return
+        }
+        if ["tabs", "bar", "hideBars", "hitAreas", "presentMenu"].contains(op) {
+            do {
+                try chrome.update(op, arguments: args)
+                send(["id": id, "value": true])
+            } catch {
+                send(["id": id, "error": "The menu could not be displayed."])
+            }
+            return
+        }
+        pending[id] = Task { [weak self] in
+            guard let self else { return }
+            defer { self.pending.removeValue(forKey: id) }
+            do {
+                let result: Any
+                switch op {
+                case "appearance":
+                    let dark = args["dark"] as? Bool ?? false
+                    self.overrideUserInterfaceStyle = dark ? .dark : .light
+                    result = true
+                case "copy":
+                    guard let text = args["text"] as? String else { throw MobileError.unavailable }
+                    UIPasteboard.general.string = text
+                    result = true
+                case "external":
+                    guard let text = args["url"] as? String, let url = URL(string:text),
+                          safeExternal(url), await UIApplication.shared.open(url) else { throw MobileError.unavailable }
+                    result = true
+                case "share":
+                    guard let text = args["text"] as? String else { throw MobileError.unavailable }
+                    try share(text, id: id)
+                    return
+                case "exportPart":
+                    try stage(args)
+                    result = true
+                case "abortExport":
+                    discardExport()
+                    result = true
+                case "export":
+                    guard let url = exportURL,
+                          let size = args["size"] as? Int,
+                          try url.resourceValues(forKeys:[.fileSizeKey]).fileSize == size,
+                          let name = args["name"] as? String,
+                          name == (name as NSString).lastPathComponent, !name.isEmpty,
+                          name != ".", name != ".." else { throw MobileError.unavailable }
+                    let target = url.deletingLastPathComponent().appendingPathComponent(name)
+                    if target != url { try FileManager.default.moveItem(at: url, to: target) }
+                    exportURL = target
+                    try share(target, id:id, remove:target.deletingLastPathComponent())
+                    exportURL = nil
+                    return
+                default:
+                    if op == "stream" && !foreground { throw MobileError.unavailable }
+                    result = try await session.perform(op, args: args)
+                }
+                if !Task.isCancelled { send(["id":id,"value":result]) }
+            } catch {
+                if !Task.isCancelled {
+                    let message = op.hasPrefix("export") ? "Couldn't save this file." :
+                        "Couldn't reach this workspace. Check your connection and try again."
+                    send(["id":id,"error":message])
+                }
+            }
+        }
+    }
+
+    private func discardExport() {
+        if let url = exportURL {
+            try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+            exportURL = nil
+        }
+    }
+
+    private func stage(_ args: [String: Any]) throws {
+        guard let encoded = args["data"] as? String, let chunk = Data(base64Encoded: encoded),
+              let offset = args["offset"] as? UInt64 else { throw MobileError.unavailable }
+        if offset == 0 {
+            discardExport()
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at:dir, withIntermediateDirectories:true)
+            exportURL = dir.appendingPathComponent("staging")
+            try chunk.write(to: exportURL!, options: .completeFileProtection)
+        } else {
+            guard let url = exportURL else { throw MobileError.unavailable }
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            guard try handle.seekToEnd() == offset else { throw MobileError.invalidResponse }
+            try handle.write(contentsOf: chunk)
+        }
+    }
+
+    private func share(_ item: Any, id: String, remove: URL? = nil) throws {
+        guard presentedViewController == nil else { throw MobileError.unavailable }
+        let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x:view.bounds.midX,y:view.bounds.midY,width:1,height:1)
+        sheet.completionWithItemsHandler = { [weak self] _, completed, _, _ in
+            if let remove { try? FileManager.default.removeItem(at: remove) }
+            self?.send(["id":id,"value":completed])
+        }
+        present(sheet,animated:true)
+    }
+}

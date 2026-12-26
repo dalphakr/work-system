@@ -1,0 +1,151 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { accountCommands } from "@work-system/protocol/account";
+import type { CommandDefinition } from "@work-system/protocol/command";
+import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { projectCommands } from "@work-system/protocol/projects";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  type CommandInput,
+  type CommandOutput,
+  messageOf,
+  refreshChat,
+  type Session,
+  type Workspace,
+} from "./api";
+import { native } from "./native";
+import type { Route, Tab } from "./navigation";
+
+export interface WorkspaceUI {
+  api: Workspace;
+  me: Session;
+  tab: Tab;
+  route: Route;
+  entryId: number;
+  go: (route: Route, replace?: boolean) => void;
+  back: () => void;
+  choose: (tab: Tab) => void;
+  root: (tab: Tab, route?: Route) => void;
+  show: (
+    title: string,
+    body: ReactNode,
+    options?: { nested?: boolean; large?: boolean },
+  ) => void;
+  close: () => void;
+  toast: (message: string) => void;
+  signOut: () => Promise<void>;
+  appearance: "system" | "light" | "dark";
+  setAppearance: (value: "system" | "light" | "dark") => void;
+  scroll: Map<number, number>;
+  screens: Map<number, Map<string, unknown>>;
+  connection: "online" | "offline" | "connecting";
+}
+export const WorkspaceContext = createContext<WorkspaceUI | null>(null);
+export function useApp() {
+  const ui = useContext(WorkspaceContext);
+  if (!ui) throw new Error("No workspace is open.");
+  return ui;
+}
+
+/** Keep filters when opening a result. These values live no longer than their navigation entry. */
+export function useScreenState<T>(key: string, initial: T) {
+  const { screens, entryId } = useApp();
+  const [value, set] = useState<T>(() => {
+    const existing = screens.get(entryId);
+    return existing?.has(key) ? (existing.get(key) as T) : initial;
+  });
+  useLayoutEffect(() => {
+    const entry = screens.get(entryId) ?? new Map<string, unknown>();
+    entry.set(key, value);
+    screens.set(entryId, entry);
+  }, [screens, entryId, key, value]);
+  return [value, set] as const;
+}
+
+export function useRead<D extends CommandDefinition>(
+  command: D,
+  input: CommandInput<D>,
+  enabled = true,
+  group = "chat",
+) {
+  const { api } = useApp();
+  return useQuery({
+    queryKey: [group, command.name, input],
+    queryFn: ({ signal }) =>
+      api.call(command, input, signal) as Promise<CommandOutput<D>>,
+    enabled,
+  });
+}
+export const useChannels = () => useRead(c.listChannels, { joinedOnly: true });
+export const useDirects = () => useRead(c.listDirect, {});
+export const useProjects = () =>
+  useRead(projectCommands.list, {}, true, "files");
+export const useSummary = () => useRead(c.summary, {}, true, "notes");
+export function usePeople() {
+  const list = useRead(
+    accountCommands.listMembers,
+    { includeDeactivated: true },
+    true,
+    "members",
+  );
+  const people = useMemo(
+    () => new Map(list.data?.members.map((m) => [m.id, m])),
+    [list.data],
+  );
+  return { ...list, people };
+}
+
+/** A second tap before React renders the pending state must not repeat a write. */
+export function useTask() {
+  const busy = useRef(false);
+  const mutation = useMutation({
+    mutationFn: async (action: () => Promise<unknown>) => action(),
+  });
+  function run(action: () => Promise<unknown>) {
+    if (busy.current) return;
+    busy.current = true;
+    mutation.mutate(action, {
+      onSettled: () => {
+        busy.current = false;
+      },
+    });
+  }
+  return {
+    run,
+    pending: mutation.isPending,
+    error: mutation.error,
+    reset: mutation.reset,
+  };
+}
+export function useCommand() {
+  const ui = useApp();
+  const cache = useQueryClient();
+  const task = useTask();
+  function send<D extends CommandDefinition>(
+    command: D,
+    input: CommandInput<D>,
+    then?: (value: CommandOutput<D>) => void,
+  ) {
+    task.run(async () => {
+      const value = await ui.api.call(command, input);
+      void refreshChat(cache);
+      if (then) then(value);
+      else ui.close();
+    });
+  }
+  return { ...task, send };
+}
+export function useCopy() {
+  const { toast } = useApp();
+  return (text: string) =>
+    void native("copy", { text })
+      .then(() => toast("Copied"))
+      .catch((error) => toast(messageOf(error)));
+}

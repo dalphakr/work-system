@@ -1,0 +1,149 @@
+import type { QueryClient } from "@tanstack/react-query";
+import type { accountCommands } from "@work-system/protocol/account";
+import {
+  type CommandDefinition,
+  commandErrorResponse,
+} from "@work-system/protocol/command";
+import type { conversationCommands as c } from "@work-system/protocol/conversations";
+import type { z } from "zod";
+import allowlist from "../public/commands.json";
+import { native, type Platform } from "./native";
+
+export type Session = z.output<typeof accountCommands.getSession.output>;
+export type Identity = z.output<typeof accountCommands.signIn.output>;
+export type Member = Session["member"];
+export type Thread = z.output<typeof c.getThread.output>["thread"];
+export type Channel = z.output<typeof c.listChannels.output>[number];
+export type FeedPost = z.output<typeof c.followed.output>[number];
+export type Notice = z.output<typeof c.notifications.output>[number];
+export type CommandInput<D extends CommandDefinition> = z.input<D["input"]>;
+export type CommandOutput<D extends CommandDefinition> = z.output<D["output"]>;
+
+export class RequestError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+export function messageOf(error: unknown) {
+  return error instanceof Error && error.message
+    ? error.message
+    : "Something went wrong. Try again.";
+}
+
+const permitted = new Set(allowlist);
+
+/** Only the native client knows the session cookie. This class is scoped to a single registration. */
+export class Workspace {
+  readonly lifetime = new AbortController();
+  expired?: () => void;
+  constructor(
+    readonly origin: string,
+    readonly platform: Platform,
+  ) {}
+
+  get device() {
+    return {
+      client: "web" as const,
+      deviceName:
+        this.platform === "ios"
+          ? "Work System on iPhone"
+          : "Work System on Android",
+    };
+  }
+
+  async call<D extends CommandDefinition>(
+    command: D,
+    input: CommandInput<D>,
+    signal?: AbortSignal,
+  ): Promise<CommandOutput<D>> {
+    if (!permitted.has(command.name))
+      throw new RequestError(
+        "unsupported",
+        "This action isn't available on mobile.",
+        0,
+      );
+    const parsed = command.input.safeParse(input);
+    if (!parsed.success)
+      throw new RequestError(
+        "invalid_input",
+        parsed.error.issues[0]?.message ?? "Check the values you entered.",
+        0,
+      );
+    if (
+      command.name === "thread.create" &&
+      ((parsed.data as { visibility: string }).visibility !== "public" ||
+        Object.hasOwn(parsed.data as object, "pull_request") ||
+        Object.hasOwn(parsed.data as object, "review"))
+    )
+      throw new RequestError(
+        "unsupported",
+        "This conversation isn't available on mobile.",
+        0,
+      );
+    const parent = this.lifetime.signal;
+    if (parent.aborted) throw new DOMException("Signed out", "AbortError");
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    parent.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
+    try {
+      const response = await native<{ status: number; body: unknown }>(
+        "command",
+        { origin: this.origin, name: command.name, body: parsed.data },
+        controller.signal,
+      );
+      if (parent.aborted || signal?.aborted)
+        throw new DOMException("Cancelled", "AbortError");
+      if (response.status < 200 || response.status >= 300) {
+        const error = commandErrorResponse.safeParse(response.body).data?.error;
+        if (error?.code === "unauthenticated" && command.name !== "auth.signIn")
+          this.expired?.();
+        throw new RequestError(
+          error?.code ?? "http_error",
+          error?.message ?? "The server couldn't complete this request.",
+          response.status,
+        );
+      }
+      const output = command.output.safeParse(response.body);
+      if (!output.success)
+        throw new RequestError(
+          "bad_response",
+          "This server returned an incompatible response.",
+          0,
+        );
+      return output.data as CommandOutput<D>;
+    } finally {
+      parent.removeEventListener("abort", stop);
+      signal?.removeEventListener("abort", stop);
+    }
+  }
+
+  dispose() {
+    this.expired = undefined;
+    this.lifetime.abort();
+  }
+}
+
+export const refreshChat = (client: QueryClient) =>
+  client.invalidateQueries({
+    predicate: (query) =>
+      ["chat", "search", "notes", "members"].includes(
+        String(query.queryKey[0]),
+      ),
+  });
+
+export function unavailable(error: unknown) {
+  return (
+    error instanceof RequestError &&
+    (error.status === 403 ||
+      error.status === 404 ||
+      error.status === 401 ||
+      error.code === "not_found")
+  );
+}
