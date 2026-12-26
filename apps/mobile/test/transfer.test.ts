@@ -241,7 +241,7 @@ test("parallel attachment reads share three slots and assemble out-of-order repl
         return { id, name: "recording.wav", preview: null, ready: true, size };
       assert.equal(command.name, "attachment.read");
       const index = offset / attachmentChunkBytes;
-      starts.push(id + "@" + index);
+      starts.push(`${id}@${index}`);
       peak = Math.max(peak, ++active);
       if (index === 0)
         await new Promise<void>((resolve) => setImmediate(resolve));

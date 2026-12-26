@@ -53,6 +53,27 @@ export async function browserHost(
   const transfers = new Map<string, Buffer>();
   let holdReply = false;
   const mediaResponses: number[] = [];
+  const events: string[] = [];
+  const starts: number[] = [];
+  const delays = new Set<ReturnType<typeof delayNext>>();
+  // Freeze the first matching result after the server read. This keeps the
+  // event stream live while we simulate a slow response arriving out of order.
+  function delayNext(command: string) {
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const gate = { command, wait, release, received: false };
+    delays.add(gate);
+    return gate;
+  }
+  async function lifecycle(event: "pause" | "resume") {
+    await page.evaluate(
+      (name) =>
+        (window as Host).workSystemReceive(JSON.stringify({ event: name })),
+      event,
+    );
+  }
   let parts: Buffer[] = [];
   function cancel() {
     const old = socket;
@@ -100,7 +121,7 @@ export async function browserHost(
     if (p.origin !== registered || p.origin !== url)
       throw Error("Unregistered workspace");
     if (p.op === "mediaOpen" && p.transfer) {
-      const response = await client.post(url + "/api/project-media", {
+      const response = await client.post(`${url}/api/project-media`, {
         data: p.body,
         headers: { Origin: url },
         maxRedirects: 0,
@@ -149,6 +170,7 @@ export async function browserHost(
     }
     if (p.op === "stream") {
       cancel();
+      starts.push(p.after);
       const { cookies } = await client.storageState();
       const token = cookies.map((v) => `${v.name}=${v.value}`).join("; ");
       const ws = new WebSocket(
@@ -169,9 +191,12 @@ export async function browserHost(
             )
             .catch(() => {});
       };
-      ws.on("message", (message) =>
-        emit("push", JSON.parse(message.toString())),
-      );
+      ws.on("message", (message) => {
+        const data = JSON.parse(message.toString());
+        if (socket === ws && typeof data?.type === "string")
+          events.push(data.type);
+        emit("push", data);
+      });
       ws.on("open", () => emit("online"));
       ws.on("close", () => emit("offline"));
       ws.on("error", () => {});
@@ -182,11 +207,22 @@ export async function browserHost(
       data: p.body,
       headers: { Origin: url },
     });
-    if (p.name === "thread.create" && holdReply && response.ok()) {
-      holdReply = false;
-      throw Error("The reply was lost. Try again.");
+    try {
+      if (p.name === "thread.create" && holdReply && response.ok()) {
+        holdReply = false;
+        throw Error("The reply was lost. Try again.");
+      }
+      const result = { status: response.status(), body: await response.json() };
+      const gate = [...delays].find((d) => !d.received && d.command === p.name);
+      if (gate) {
+        gate.received = true;
+        await gate.wait;
+        delays.delete(gate);
+      }
+      return result;
+    } finally {
+      await response.dispose();
     }
-    return { status: response.status(), body: await response.json() };
   }
   page.on("pageerror", (err) => errors.push(err.message));
   page.on("console", (msg) => {
@@ -230,7 +266,15 @@ export async function browserHost(
   });
   await page.goto(`${site}/index.html`);
   return {
-    close: cancel,
+    close: () => {
+      for (const gate of delays) gate.release();
+      cancel();
+    },
+    lifecycle,
+    events,
+    starts,
+    delayNext,
+    online: () => socket?.readyState === WebSocket.OPEN,
     activeTransfers: () => transfers.size,
     mediaResponses,
     commands,

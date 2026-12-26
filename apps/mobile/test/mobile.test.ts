@@ -33,11 +33,11 @@ test("registration preserves exact HTTPS origins and asks for explicit local HTT
   assert.equal(parseWorkspaceLink("http://127.0.0.1:3210").insecure, true);
   assert.equal(parseWorkspaceLink("http://studio.local:3210").insecure, true);
   assert.equal(parseWorkspaceLink("http://[::1]:3210").insecure, true);
-  assert.deepEqual(parseWorkspaceLink(site + "/invite/test").account, {
+  assert.deepEqual(parseWorkspaceLink(`${site}/invite/test`).account, {
     action: "invite",
     token: "test",
   });
-  assert.deepEqual(parseWorkspaceLink(site + "/reset/test").account, {
+  assert.deepEqual(parseWorkspaceLink(`${site}/reset/test`).account, {
     action: "reset",
     token: "test",
   });
@@ -46,9 +46,9 @@ test("registration preserves exact HTTPS origins and asks for explicit local HTT
     "https://user@site.test",
     "file:///tmp",
     "javascript:alert(1)",
-    site + "/other",
-    site + "?q=1",
-    site + "/invite/key#/thread/1",
+    `${site}/other`,
+    `${site}?q=1`,
+    `${site}/invite/key#/thread/1`,
   ]) {
     assert.throws(() => parseWorkspaceLink(invalid), invalid);
   }

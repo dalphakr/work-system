@@ -15,14 +15,14 @@ import {
   managementCommands,
 } from "@work-system/protocol/projects";
 import { rdbCommands } from "@work-system/protocol/rdb";
-import { test as base } from "../../../tests/e2e/project-flow/fixture";
 import { repositoryName } from "../../../tests/e2e/project-flow/repository";
+import { test as base } from "../../web/browser/home-project-fixture";
 
 function sender(request: APIRequestContext, origin: string) {
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin))
     throw Error("Use an isolated loopback workspace.");
   return async (name: string, body: unknown) => {
-    const response = await request.post(origin + "/api/commands/" + name, {
+    const response = await request.post(`${origin}/api/commands/${name}`, {
       data: body,
     });
     const value = await response.json();
@@ -41,6 +41,8 @@ function sender(request: APIRequestContext, origin: string) {
 type Sender = ReturnType<typeof sender>;
 export interface Scenario {
   origin: string;
+  connectAgent(): Promise<string>;
+  answerMention(): Promise<string>;
   mediaResponses: number[];
   owner: Sender;
   guest: Sender;
@@ -57,7 +59,7 @@ export interface Scenario {
 }
 function id() {
   const time = Date.now().toString(16).padStart(12, "0");
-  return time.slice(0, 8) + "-" + time.slice(8) + "-7" + randomUUID().slice(15);
+  return `${time.slice(0, 8)}-${time.slice(8)}-7${randomUUID().slice(15)}`;
 }
 function pdf() {
   const objects = [
@@ -77,22 +79,20 @@ function pdf() {
         ") Tj /F1 13 Tf 0 -32 Td (Northwind    /    June 2026    /    " +
         (i + 1) +
         ") Tj 0 -82 Td (Launch budget        12,400 USD) Tj 0 -28 Td (Campaign owner       Anna Park) Tj ET";
-      return (
-        "<< /Length " + line.length + " >>\nstream\n" + line + "\nendstream"
-      );
+      return `<< /Length ${line.length} >>\nstream\n${line}\nendstream`;
     }),
   ];
   let file = "%PDF-1.4\n";
   const offsets: number[] = [];
   for (const [index, content] of objects.entries()) {
     offsets.push(file.length);
-    file += index + 1 + " 0 obj\n" + content + "\nendobj\n";
+    file += `${index + 1} 0 obj\n${content}\nendobj\n`;
   }
   const xref = file.length;
   return Buffer.from(
     file +
       "xref\n0 8\n0000000000 65535 f \n" +
-      offsets.map((o) => String(o).padStart(10, "0") + " 00000 n \n").join("") +
+      offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("") +
       "trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n" +
       xref +
       "\n%%EOF\n",
@@ -117,7 +117,7 @@ export function silentAudio(size = 44 + 32000) {
 export async function readerSample(name: "intro.mp4" | "안내서.pdf") {
   const checkedIn = await readFile(
     new URL(
-      "../../../packages/ui/src/screens/plugin/samples/" + name,
+      `../../../packages/ui/src/screens/plugin/samples/${name}`,
       import.meta.url,
     ),
   );
@@ -462,7 +462,7 @@ export const test = base.extend<{ scenario: Scenario }>({
               .toString("base64"),
           });
         }
-        return "[" + name + "](attachment://" + fileId + ")";
+        return `[${name}](attachment://${fileId})`;
       };
       const links = [
         await upload("Campaign.pdf", pdf()),
@@ -480,6 +480,16 @@ export const test = base.extend<{ scenario: Scenario }>({
       const database = await table(owner, memberId);
       await use({
         origin: workspaceURL,
+        connectAgent() {
+          const result = receive();
+          child.send({ connectAgent: memberId });
+          return result;
+        },
+        answerMention() {
+          const result = receive();
+          child.send("answerMention");
+          return result;
+        },
         mediaResponses,
         owner,
         guest,
