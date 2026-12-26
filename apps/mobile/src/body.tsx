@@ -1,0 +1,380 @@
+import { useQuery } from "@tanstack/react-query";
+import {
+  type MarkdownAttachmentReference,
+  MarkdownAttachmentsProvider,
+  type MarkdownFileContext,
+  MarkdownFileProvider,
+  MarkdownView,
+  toggleTaskCheckbox,
+} from "@work-system/markdown";
+import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { fileCommands, issueCommands } from "@work-system/protocol/projects";
+import { FileIcon, LockKeyholeIcon, PaperclipIcon } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { messageOf, type Thread } from "./api";
+import { MessagePerson } from "./channels";
+import { inspect } from "./files/kinds";
+import { internalLink } from "./links";
+import { native } from "./native";
+import { firstLine, nameOf, type Route } from "./navigation";
+import { download, fileSize, fromBase64 } from "./transfer";
+import { useApp, useCommand, usePeople, useRead } from "./workspace";
+
+export function useBlobUrl(
+  bytes: Uint8Array<ArrayBuffer> | undefined,
+  type?: string | null,
+) {
+  const [item, set] = useState<{ bytes: Uint8Array; url: string }>();
+  useEffect(() => {
+    if (!bytes || !type) return;
+    const url = URL.createObjectURL(new Blob([bytes], { type }));
+    set({ bytes, url });
+    return () => URL.revokeObjectURL(url);
+  }, [bytes, type]);
+  return item?.bytes === bytes ? item?.url : undefined;
+}
+
+function Attachment({
+  refData,
+  status,
+}: {
+  refData: MarkdownAttachmentReference;
+  status?: string;
+}) {
+  const { go, api } = useApp();
+  const { id, label, kind, page } = refData;
+  const available = !status || status === "ready";
+  const el = useRef<HTMLButtonElement>(null);
+  const [near, show] = useState(false);
+  useEffect(() => {
+    if (!el.current || !available) return;
+    const observer = new IntersectionObserver(
+      (entries) => show(!!entries[0]?.isIntersecting),
+      { rootMargin: "400px" },
+    );
+    observer.observe(el.current);
+    return () => observer.disconnect();
+  }, [available]);
+  const info = useRead(c.attachment, { id }, near && available, "files");
+  const preview = useQuery({
+    queryKey: ["files", "inline", id],
+    queryFn: ({ signal }) => download(api, id, signal),
+    enabled:
+      near &&
+      available &&
+      kind === "image" &&
+      !!info.data?.preview &&
+      info.data.size <= 5242880,
+    gcTime: 15000,
+    staleTime: 60000,
+  });
+  const url = useBlobUrl(
+    near && available && info.isSuccess && preview.isSuccess
+      ? preview.data.bytes
+      : undefined,
+    preview.data?.preview,
+  );
+  if (!available || info.isError)
+    return (
+      <span className="dim">
+        <PaperclipIcon size={14} />{" "}
+        {status === "deleted" ? "Attachment deleted" : "Attachment unavailable"}
+      </span>
+    );
+  const name = info.data?.name || label || "Attachment";
+  return (
+    <button
+      type="button"
+      ref={el}
+      className="m-attachment"
+      onClick={() => go({ kind: "attachment", id, name, page })}
+    >
+      {url ? (
+        <img src={url} alt={name} />
+      ) : (
+        <>
+          <FileIcon size={16} />
+          <span className="m-ellipsis">{name}</span>
+          {info.data && <small>{fileSize(info.data.size)}</small>}
+        </>
+      )}
+    </button>
+  );
+}
+
+function ConversationReference({
+  route,
+}: {
+  route: Extract<Route, { kind: "thread" | "channel" }>;
+}) {
+  const ui = useApp();
+  const thread = useRead(
+    c.getThread,
+    { threadId: route.id },
+    route.kind === "thread",
+  );
+  const channel = useRead(
+    c.getChannel,
+    { channelId: route.id },
+    route.kind === "channel",
+  );
+  const busy = route.kind === "thread" ? thread.isPending : channel.isPending;
+  if (busy) return <span className="dim">Looking up link…</span>;
+  const target = thread.data?.thread;
+  const name =
+    route.kind === "channel"
+      ? channel.isSuccess && nameOf(channel.data, ui.me.member.id)
+      : thread.isSuccess &&
+        target &&
+        !target.deletedAt &&
+        !target.isPrivate &&
+        firstLine(target.body);
+  if (!name)
+    return (
+      <span className="dim">
+        <LockKeyholeIcon size={13} /> Private conversation
+      </span>
+    );
+  return (
+    <button type="button" className="m-reference" onClick={() => ui.go(route)}>
+      {route.kind === "channel" ? "# " : ""}
+      {name}
+    </button>
+  );
+}
+
+function IssueLink({
+  identifier,
+  label,
+}: {
+  identifier: string;
+  label: ReactNode;
+}) {
+  const ui = useApp(),
+    task = useCommand();
+  return (
+    <button
+      className="m-reference"
+      type="button"
+      disabled={task.pending}
+      onClick={() =>
+        task.run(async () => {
+          try {
+            const issue = await ui.api.call(issueCommands.get, { identifier });
+            if (issue.isPrivate)
+              ui.toast("This issue isn't available on mobile.");
+            else ui.go({ kind: "thread", id: issue.threadId });
+          } catch (error) {
+            ui.toast(messageOf(error));
+          }
+        })
+      }
+    >
+      {label}
+    </button>
+  );
+}
+
+function InlineImage({
+  projectId,
+  path,
+  version,
+}: {
+  projectId: string;
+  path: string;
+  version?: string;
+}) {
+  const ui = useApp();
+  const file = useQuery({
+    queryKey: ["files", "image", projectId, path, version],
+    queryFn: async ({ signal }) => {
+      const data = version
+        ? await ui.api.call(
+            fileCommands.readAtRef,
+            { projectId, path, ref: version },
+            signal,
+          )
+        : await ui.api.call(fileCommands.read, { projectId, path }, signal);
+      return data.encoding === "base64"
+        ? fromBase64(data.content)
+        : new TextEncoder().encode(data.content);
+    },
+    gcTime: 10000,
+  });
+  const src = useBlobUrl(
+    file.isSuccess ? file.data : undefined,
+    inspect(path).mime,
+  );
+  return (
+    <button
+      type="button"
+      className="m-attachment"
+      onClick={() => ui.go({ kind: "file", projectId, path, ref: version })}
+    >
+      {src ? (
+        <img loading="lazy" src={src} alt={path} />
+      ) : (
+        <span className="m-ellipsis">{path}</span>
+      )}
+    </button>
+  );
+}
+
+type DocumentProps = {
+  source: string;
+  projectId?: string;
+  path?: string;
+  files?: string[];
+  line?: number;
+  thread?: Thread;
+  editable?: boolean;
+  readProjectText?: MarkdownFileContext["readProjectText"];
+  resolveImage?: MarkdownFileContext["resolveImage"];
+  version?: string;
+};
+
+export function DocumentBody({
+  source,
+  thread,
+  projectId,
+  path,
+  files,
+  line,
+  editable,
+  readProjectText,
+  resolveImage,
+  version,
+}: DocumentProps) {
+  const ui = useApp(),
+    task = useCommand(),
+    { people } = usePeople();
+  const origin = ui.api.origin;
+  const context: MarkdownFileContext = {
+    origin,
+    currentProjectId: projectId,
+    documentPath: path,
+    files,
+    readProjectText,
+    resolveImage,
+    allowDrawer: false,
+    resolveCustomFile(file) {
+      const id = file.projectId ?? projectId;
+      if (!id || inspect(file.path).kind !== "image") return;
+      return {
+        preview: (
+          <InlineImage
+            projectId={id}
+            path={file.path}
+            version={file.ref ?? (id === projectId ? version : undefined)}
+          />
+        ),
+      };
+    },
+    renderIsolatedFrame: () => (
+      <span className="dim">Interactive content is available on desktop.</span>
+    ),
+    resolveMemberMention(id) {
+      const user = people.get(id);
+      return user
+        ? { name: user.name, isSelf: ui.me.member.id === id }
+        : undefined;
+    },
+    onOpenFile(file) {
+      const id = file.projectId ?? projectId;
+      if (!id) {
+        ui.toast("File unavailable.");
+        return;
+      }
+      ui.go({
+        kind: "file",
+        projectId: id,
+        path: file.path,
+        line: file.line,
+        ref: file.ref ?? (id === projectId ? version : undefined),
+        page: file.page,
+      });
+    },
+    onOpenUrl(url) {
+      const route = internalLink(url, origin);
+      if (route) ui.go(route);
+      else if (/^https?:\/\//i.test(url))
+        void native("external", { url }).catch((error) =>
+          ui.toast(messageOf(error)),
+        );
+    },
+    renderConversationLink(target, link) {
+      const route = internalLink(target, origin);
+      if (route?.kind === "thread" || route?.kind === "channel")
+        return <ConversationReference route={route} />;
+      const member = /^member:\/\/([\w-]+)$/.exec(target)?.[1];
+      const person = member && people.get(member);
+      if (person)
+        return (
+          <button
+            type="button"
+            className="m-reference"
+            onClick={() =>
+              ui.show(person.name, <MessagePerson id={person.id} />)
+            }
+          >
+            @{person.name}
+          </button>
+        );
+      return link;
+    },
+    renderProjectIssueReference: (identifier, label) => (
+      <IssueLink identifier={identifier} label={label} />
+    ),
+  };
+  return (
+    <div className="m-markdown">
+      <MarkdownFileProvider value={context}>
+        <MarkdownAttachmentsProvider
+          render={(file) => (
+            <Attachment
+              refData={file}
+              status={
+                thread?.attachmentStates?.find((v) => v.id === file.id)?.status
+              }
+            />
+          )}
+        >
+          <MarkdownView
+            source={source}
+            fileMentions={thread?.file_mentions}
+            requireSelectedFiles={!path}
+            teamMentions={thread?.teamMentions}
+            revealLine={line}
+            taskCheckboxesDisabled={!editable || task.pending}
+            onToggleTaskCheckbox={
+              editable && thread
+                ? (toggle) => {
+                    const body = toggleTaskCheckbox(
+                      source,
+                      toggle,
+                      toggle.checked,
+                    );
+                    if (body && body !== thread.body)
+                      task.send(
+                        c.editThread,
+                        {
+                          threadId: thread.id,
+                          body,
+                          file_mentions: thread.file_mentions,
+                        },
+                        () => {},
+                      );
+                  }
+                : undefined
+            }
+          />
+        </MarkdownAttachmentsProvider>
+      </MarkdownFileProvider>
+      {task.error && (
+        <p className="m-inline-error" role="alert">
+          {messageOf(task.error)}
+        </p>
+      )}
+    </div>
+  );
+}

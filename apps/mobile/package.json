@@ -1,0 +1,36 @@
+{
+  "name": "@work-system/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build && node scripts/assets.mjs",
+    "check": "pnpm run typecheck && biome check src test scripts && pnpm run test && pnpm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "catalog:",
+    "@work-system/markdown": "workspace:*",
+    "@work-system/protocol": "workspace:*",
+    "@work-system/ui": "workspace:*",
+    "gemoji": "8.1.0",
+    "lucide-react": "catalog:",
+    "pdfjs-dist": "6.5.438",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@tailwindcss/vite": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "tailwindcss": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

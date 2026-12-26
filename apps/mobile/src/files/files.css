@@ -1,0 +1,63 @@
+.m-file .m-scroll {
+  padding-bottom: 0;
+}
+.m-file-document,
+.m-text-file {
+  padding: var(--page-padding) var(--page-padding) calc(20px + var(--bottom));
+}
+.m-text-file {
+  min-width: max-content;
+  font-size: 0.8125rem;
+  line-height: 22px;
+  tab-size: 2;
+}
+.m-text-file[data-wrap] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.m-media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  height: 100%;
+  gap: 16px;
+  text-align: center;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.m-media > button {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  justify-content: safe center;
+  align-items: safe center;
+  overflow: auto;
+  touch-action: pinch-zoom pan-x pan-y;
+}
+.m-media > button:active {
+  background: transparent;
+}
+.m-media :is(img, video) {
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+}
+.m-media audio {
+  width: calc(100% - 32px);
+}
+.m-media[data-zoom] img {
+  max-width: none;
+  width: 200%;
+  height: auto;
+  flex-shrink: 0;
+}
+.m-file-pdf > .m-scroll {
+  display: flex;
+  flex-direction: column;
+}
+.m-file-document .m-markdown {
+  font-size: 1rem;
+}

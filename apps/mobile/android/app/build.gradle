@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.worksystem.mobile'
+    compileSdk 37
+    buildFeatures { buildConfig true }
+    defaultConfig {
+        applicationId 'app.worksystem.mobile'
+        minSdk 28
+        targetSdk 37
+        versionCode 1
+        versionName '0.1.0'
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir '../../dist'
+    androidResources.noCompress += ['wasm', 'woff2']
+}
+
+tasks.register('checkMobileAssets') {
+    doLast {
+        if (!file('../../dist/index.html').isFile() || !file('../../dist/commands.json').isFile()) {
+            throw new GradleException('Build the bundled phone UI with pnpm --filter @work-system/mobile build first.')
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn 'checkMobileAssets' }
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.14.0'
+    implementation 'com.squareup.okhttp3:okhttp:5.5.1'
+    testImplementation 'junit:junit:4.13.2'
+}

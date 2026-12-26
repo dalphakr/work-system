@@ -1,0 +1,246 @@
+import Foundation
+import Security
+
+enum MobileError: Error {
+    case unavailable, invalidAddress, staleSession, invalidResponse
+}
+
+enum WorkspaceAddress {
+    static func isLocal(_ host: String) -> Bool {
+        let name = host.lowercased()
+        if name == "localhost" || name.hasSuffix(".local") || name == "[::1]" || name == "::1" { return true }
+        if name.range(of: #"^\[?(f[cd][a-f0-9]{2}|fe[89ab][a-f0-9]):[a-f0-9:]+\]?$"#, options: .regularExpression) != nil {
+            return true
+        }
+        let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+        let numbers = parts.compactMap { UInt8($0) }
+        guard numbers.count == 4, parts.count == 4,
+              numbers.map({ String($0) }).joined(separator: ".") == name else { return false }
+        let pair = numbers[0...1]
+        return numbers[0] == 10 || numbers[0] == 127 ||
+            (numbers[0] == 172 && (16...31).contains(numbers[1])) ||
+            pair == [192, 168] || pair == [169, 254]
+    }
+
+    static func check(_ value: String, localConfirmed: Bool) throws -> URL {
+        guard let url = URL(string: value), let components = URLComponents(string: value),
+              let scheme = components.scheme, let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil, components.path.isEmpty,
+              components.port.map({ (1...65535).contains($0) }) ?? true,
+              value == scheme + "://" + host + (components.port.map { ":" + String($0) } ?? ""),
+              scheme == "https" || (scheme == "http" && localConfirmed && isLocal(host)) else {
+            throw MobileError.invalidAddress
+        }
+        return url
+    }
+}
+
+private struct Registration: Codable {
+    let origin: String
+    var cookie: String
+    private static let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "app.work-system.mobile") + ".session",
+        kSecAttrAccount as String: "workspace",
+    ]
+
+    static func restore() throws -> Registration? {
+        guard UserDefaults.standard.bool(forKey: "registered") else { return nil }
+        var search = query
+        search[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        let result = SecItemCopyMatching(search as CFDictionary, &item)
+        if result == errSecItemNotFound { return nil }
+        guard result == errSecSuccess, let data = item as? Data else { throw MobileError.unavailable }
+        let value = try JSONDecoder().decode(Registration.self, from: data)
+        _ = try WorkspaceAddress.check(value.origin, localConfirmed: true)
+        return value
+    }
+
+    func persist() throws {
+        let data = try JSONEncoder().encode(self)
+        let fields: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        var status = SecItemUpdate(Self.query as CFDictionary, fields as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(Self.query.merging(fields) { _, new in new } as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw MobileError.unavailable }
+        UserDefaults.standard.set(true, forKey: "registered")
+    }
+
+    static func remove() throws {
+        UserDefaults.standard.removeObject(forKey: "registered")
+        let result = SecItemDelete(query as CFDictionary)
+        guard result == errSecSuccess || result == errSecItemNotFound else { throw MobileError.unavailable }
+    }
+}
+
+private final class TransportDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+@MainActor
+final class WorkspaceSession {
+    private let commands: Set<String>
+    private var registration: Registration?
+    private var generation = 0
+    private var socket: URLSessionWebSocketTask?
+    private let transport: URLSession
+    var emit: (([String: Any]) -> Void)?
+
+    init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 75
+        transport = URLSession(configuration: config, delegate: TransportDelegate(), delegateQueue: nil)
+        if let path = Bundle.main.url(forResource: "commands", withExtension: "json", subdirectory: "dist"),
+           let data = try? Data(contentsOf: path),
+           let names = try? JSONDecoder().decode([String].self, from: data) {
+            commands = Set(names)
+        } else { commands = [] }
+    }
+
+    private func clear() throws {
+        stop()
+        generation += 1
+        registration = nil
+        try Registration.remove()
+    }
+
+    func stop() {
+        let previous = socket
+        socket = nil
+        previous?.cancel(with: .goingAway, reason: nil)
+    }
+
+    private func request(_ origin: String, path: String, socket: Bool = false) throws -> URLRequest {
+        guard let current = registration, current.origin == origin,
+              var parsed = URLComponents(string: origin + path) else { throw MobileError.staleSession }
+        if socket {
+            guard !current.cookie.isEmpty else { throw MobileError.staleSession }
+            parsed.scheme = parsed.scheme == "https" ? "wss" : "ws"
+        }
+        guard let url = parsed.url else { throw MobileError.invalidAddress }
+        var request = URLRequest(url: url)
+        request.setValue(origin, forHTTPHeaderField: "Origin")
+        if !current.cookie.isEmpty { request.setValue(current.cookie, forHTTPHeaderField: "Cookie") }
+        return request
+    }
+
+    private func stream(_ origin: String, id: String, after: Int) throws {
+        stop()
+        guard after >= 0 else { throw MobileError.invalidResponse }
+        let path = "/api/events?after=\(after)" + (after == 0 ? "&from=latest" : "")
+        let ws = transport.webSocketTask(with: try request(origin, path: path, socket: true))
+        socket = ws
+        ws.resume()
+        Task { [weak self, weak ws] in
+            guard let ws else { return }
+            do {
+                try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
+                    ws.sendPing { error in
+                        if let error { reply.resume(throwing: error) }
+                        else { reply.resume() }
+                    }
+                }
+                guard self?.socket === ws else { return }
+                self?.emit?(["event": "online", "stream": id])
+                while self?.socket === ws {
+                    let message = try await ws.receive()
+                    guard self?.socket === ws else { break }
+                    if case .string(let text) = message,
+                       let data = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
+                        self?.emit?(["event": "push", "stream": id, "data": data])
+                    }
+                }
+            } catch {
+                if self?.socket === ws {
+                    self?.socket = nil
+                    self?.emit?(["event": "offline", "stream": id])
+                }
+            }
+        }
+    }
+
+    func perform(_ op: String, args: [String: Any]) async throws -> Any {
+        let origin = args["origin"] as? String ?? ""
+        switch op {
+        case "restore":
+            registration = try Registration.restore()
+            return ["platform": "ios", "origin": registration?.origin as Any? ?? NSNull()] as [String: Any]
+        case "bind":
+            _ = try WorkspaceAddress.check(origin, localConfirmed: args["localConfirmed"] as? Bool ?? false)
+            if origin != registration?.origin {
+                try clear()
+                let current = Registration(origin: origin, cookie: "")
+                try current.persist()
+                registration = current
+            }
+            return true
+        case "clear": try clear(); return true
+        case "stream":
+            guard let streamId = args["stream"] as? String, let after = args["after"] as? Int else {
+                throw MobileError.invalidResponse
+            }
+            try stream(origin, id: streamId, after: after)
+            return true
+        case "stop": stop(); return true
+        case "command", "avatar": break
+        default: throw MobileError.unavailable
+        }
+
+        let start = generation
+        var message: URLRequest
+        if op == "avatar" {
+            guard let path = args["path"] as? String,
+                  path.range(of: #"^/api/avatars/[a-zA-Z0-9_-]+(?:\?v=[a-f0-9]+)?$"#, options: .regularExpression) != nil else {
+                throw MobileError.invalidResponse
+            }
+            message = try request(origin, path: path)
+        } else {
+            guard let name = args["name"] as? String, commands.contains(name),
+                  let body = args["body"] as? [String: Any] else { throw MobileError.unavailable }
+            if name == "thread.create" {
+                guard (body["visibility"] as? String ?? "public") == "public",
+                      body["pull_request"] == nil, body["review"] == nil else { throw MobileError.unavailable }
+            }
+            message = try request(origin, path: "/api/commands/" + name)
+            message.httpMethod = "POST"
+            message.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            message.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, result) = try await transport.data(for: message)
+        try Task.checkCancellation()
+        guard generation == start, let response = result as? HTTPURLResponse else {
+            throw MobileError.staleSession
+        }
+        if op == "avatar" {
+            guard response.statusCode == 200, response.mimeType == "image/webp" else {
+                throw MobileError.invalidResponse
+            }
+            return "data:image/webp;base64," + data.base64EncodedString()
+        }
+        let resultBody = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
+        if (200...299).contains(response.statusCode), let url = message.url,
+           let header = response.value(forHTTPHeaderField: "Set-Cookie") {
+            let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: url)
+            for cookie in cookies where cookie.name.range(of: #"^(?:__Secure-)?ws-[a-f0-9]{10}\.session_token$"#, options: .regularExpression) != nil {
+                guard !cookie.isSecure || url.scheme == "https" else { continue }
+                registration?.cookie = cookie.expiresDate.map({$0 <= Date()}) == true ? "" : cookie.name + "=" + cookie.value
+                try registration?.persist()
+            }
+        }
+        return ["status": response.statusCode, "body": resultBody] as [String: Any]
+    }
+}

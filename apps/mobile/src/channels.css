@@ -1,0 +1,78 @@
+.m-project-head,
+.m-project-head > button:first-child,
+.m-selected,
+.m-picker-action,
+.m-join {
+  display: flex;
+  align-items: center;
+}
+.m-project-menu + .m-project-menu {
+  padding-top: 8px;
+}
+.m-project-head > button:first-child {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--target);
+  padding: 0 8px;
+  gap: 6px;
+  border-radius: 8px;
+  font-weight: 500;
+  overflow: hidden;
+}
+.m-project-head .m-icon {
+  margin-right: -4px;
+}
+.m-project-head svg {
+  width: 16px;
+  color: var(--soft-ink);
+}
+.m-subchannels {
+  padding-left: 12px;
+}
+.m-folder-label {
+  font-size: var(--caption);
+  color: var(--soft-ink);
+  overflow-wrap: anywhere;
+  padding: 10px 8px 6px;
+}
+.m-preview {
+  min-height: 68px;
+  position: relative;
+  padding-block: 12px;
+}
+.m-preview + .m-preview:before {
+  position: absolute;
+  top: 0;
+  left: 52px;
+  right: 8px;
+  content: "";
+  border-top: var(--line);
+}
+.m-selected {
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 var(--page-padding);
+}
+.m-selected button {
+  padding: 6px 10px;
+  border-radius: 99px;
+  background: var(--secondary);
+}
+.m-picker-action {
+  justify-content: flex-end;
+  padding: 4px var(--page-padding) 10px;
+}
+.m-join {
+  justify-content: center;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+  border-top: var(--line);
+  padding: 10px var(--page-padding) calc(10px + var(--bottom));
+}
+.m-description {
+  padding: var(--page-padding);
+  font-size: var(--ui-size);
+  color: var(--soft-ink);
+  overflow-wrap: anywhere;
+}

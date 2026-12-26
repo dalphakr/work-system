@@ -1,0 +1,100 @@
+.m-notification,
+.m-notification > button:first-child,
+.m-feed-bar,
+.m-filter-by,
+.m-filter-control {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.m-notification {
+  border-bottom: var(--line);
+  padding-right: var(--edge);
+  align-items: flex-start;
+  gap: 0;
+}
+.m-notification > button:first-child {
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+  padding: 16px 0 16px var(--page-padding);
+  align-items: flex-start;
+  text-align: left;
+  position: relative;
+}
+.m-notification[data-unread] > button:first-child::before {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  background: var(--primary);
+  content: "";
+  top: 16px;
+  left: calc(var(--page-padding) + 26px);
+  border-radius: 50%;
+  z-index: 1;
+}
+.m-notification .m-icon {
+  margin-top: 6px;
+  color: var(--soft-ink);
+}
+.m-note-body {
+  display: flex;
+  flex: 1;
+  gap: 5px;
+  flex-direction: column;
+  line-height: 1.55;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.m-note-body b {
+  font-weight: 500;
+}
+.m-note-body small:first-of-type {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--ui-size);
+}
+.m-feed-bar {
+  flex: none;
+  justify-content: space-between;
+  padding-right: var(--edge);
+  border-bottom: var(--line);
+}
+.m-feed-bar .m-line-tabs {
+  border: 0;
+}
+.m-filter-by,
+.m-filter-control {
+  min-height: var(--target);
+  padding-inline: var(--page-padding);
+  max-width: 100%;
+  font-weight: 500;
+  text-align: left;
+}
+.m-filter-control {
+  min-width: var(--target);
+  padding-inline: 10px;
+  justify-content: center;
+}
+.m-hit {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  gap: 5px;
+  width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  padding: 14px var(--page-padding);
+  border-bottom: var(--line);
+}
+.m-hit mark {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: inherit;
+  border-radius: 3px;
+}
+.m-line-tabs button[aria-pressed="true"] {
+  color: var(--foreground);
+  box-shadow: inset 0 -2px var(--primary);
+}

@@ -1,0 +1,92 @@
+.m-pdf-controls,
+.m-pdf-find {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-inline: var(--edge);
+  background: var(--background);
+}
+.m-pdf-controls {
+  justify-content: space-evenly;
+  overflow: auto;
+  padding-bottom: var(--bottom);
+  border-top: var(--line);
+}
+.m-pdf-controls > button:not(.m-icon) {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-height: var(--target);
+  padding: 0 6px;
+}
+.m-pdf-port {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  background: var(--muted);
+  touch-action: pan-x pan-y pinch-zoom;
+}
+.m-pdf-paper {
+  background: white;
+  box-shadow: 0 1px 4px #0002;
+  position: relative;
+  color: #202020;
+  margin: auto;
+}
+.m-pdf-paper canvas,
+.m-pdf-text {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.m-pdf-text {
+  fill: transparent;
+  white-space: pre;
+}
+.m-pdf-text text {
+  pointer-events: all;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.m-pdf-text rect[data-find] {
+  fill: #ffd54c;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.m-pdf-text a rect {
+  pointer-events: all;
+}
+.m-pdf-text text::selection {
+  background: #87bcff77;
+}
+.m-pdf-find {
+  gap: 2px;
+  padding: 6px 6px 6px var(--page-padding);
+  border-bottom: var(--line);
+}
+.m-pdf-find input {
+  flex: 1;
+  min-width: 0;
+  border-radius: 9px;
+  border: 1px solid var(--input);
+  font-size: 1rem;
+  padding: 7px 10px;
+}
+.m-pdf-find input[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.m-pdf-find small {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.m-pdf-controls .m-icon svg,
+.m-pdf-find .m-icon svg {
+  width: 17px;
+}
+
+.m-pdf-find input::-webkit-search-cancel-button {
+  display: none;
+}
