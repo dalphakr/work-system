@@ -1,6 +1,18 @@
 [
   {
     "license": "MIT",
+    "lockDigest": "e7620c9ab06c22c0d92e9fca14cf8a99a30b27c1938f5d772be8851850a83a3b2d65265bb00c4c244f0a62dc1aa3b6f3d4bb041bcd74b6cd66e70be4544a8f96",
+    "name": "@acemir/cssom",
+    "notices": {
+      "LICENSE.txt": "22152d68b13f0260c7e4"
+    },
+    "scope": "development",
+    "sha256": "c0e9af80021ae7ca2756cf6ba04349499558e38e1742f2db57171ec42e5af3a4",
+    "source": "https://registry.npmjs.org/@acemir/cssom/-/cssom-0.9.33.tgz",
+    "version": "0.9.33"
+  },
+  {
+    "license": "MIT",
     "lockDigest": "e8ecdd7713e2a3d52259309e9a9e0df1c60b57664dd677119d5d5c546b6f7bb7613ceb51925791cb1df61900984b00d881a1d4dd448c9bce2d36cbcacd109ad5",
     "name": "@adobe/css-tools",
     "notices": {
@@ -25,15 +37,39 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "2b503acfcb52dd7b2608c33ceb1a16767ec591d9fd9ba45256da1c52b25823066715592783f3ef904a16b4e5a63fe49c73ab1a6161d66586e7744117c65db88f",
+    "lockDigest": "35f054bc169880a22eaba13f4412d8d66d08a21ccd1c06326891ae4caefd676dee3709b3da397598fb02e59c420b1ca58a72a14f50269f9a0d4e5c75c0df1c42",
     "name": "@asamuzakjp/css-color",
     "notices": {
       "LICENSE": "d1d289fa0bc1bd016159"
     },
     "scope": "development",
-    "sha256": "b65bd3770651faf0b081aad7c2b4b7d4ec575f466c4cc881313e4a3ed0a38759",
-    "source": "https://registry.npmjs.org/@asamuzakjp/css-color/-/css-color-3.2.0.tgz",
-    "version": "3.2.0"
+    "sha256": "b723c09deccbd82063a15987113bbe2d1259cb07abc73ac4868731fe098822d8",
+    "source": "https://registry.npmjs.org/@asamuzakjp/css-color/-/css-color-4.1.2.tgz",
+    "version": "4.1.2"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "32f473d670aa5b47eccbc433e1d9cb22f84e94ccea0d505a6d9c7a947f98cb01437635e1318dfb4a6a55d57157dc9cc6e465879fade3e875fa40faf79595c7bd",
+    "name": "@asamuzakjp/dom-selector",
+    "notices": {
+      "LICENSE": "dfdcec4b87236077b685"
+    },
+    "scope": "development",
+    "sha256": "b67786d93e1fe0aee16fb68063b7db863f77a34794fcf87fa9b28d88681ee803",
+    "source": "https://registry.npmjs.org/@asamuzakjp/dom-selector/-/dom-selector-6.8.1.tgz",
+    "version": "6.8.1"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "9fc1ae612ac8f5b17b14567f4a38707af94773cc5a5656ffec79877a59dcfcf657043d99478f4d9cdf6c30cb8374418f79e450e5dd21aa54a51298025f75a5d1",
+    "name": "@asamuzakjp/nwsapi",
+    "notices": {
+      "LICENSE": "12b0f7c1c1573f7b1496"
+    },
+    "scope": "development",
+    "sha256": "11f4e345294f955374e7fdda68d378267166098e793cc05cce96b4a62e433d4a",
+    "source": "https://registry.npmjs.org/@asamuzakjp/nwsapi/-/nwsapi-2.3.9.tgz",
+    "version": "2.3.9"
   },
   {
     "license": "Apache-2.0",
@@ -900,64 +936,77 @@
   },
   {
     "license": "MIT-0",
-    "lockDigest": "4b5d445d6272cb4333e5262f46663c9c96131457752c2355fbb717c80810b4e3aecdbe04b207ea0ee7cbfbd7acc7bdbf78b86c45d199c1a95dbbf87e138b7804",
+    "lockDigest": "73a0a95f91b5a6fb8e2935e2445279e0bcdcf3342b677a948e9e38402e4324db753a6035be67d4c4e30270a743aacbdf7d50c6d3f3079d8eb727e327d2799d52",
     "name": "@csstools/color-helpers",
     "notices": {
       "LICENSE.md": "bfcd4c64ffbf7cef4727",
       "SPDX/MIT-0.txt": "d1a87d1ed3e8eb0a5f15"
     },
     "scope": "development",
-    "sha256": "b95d5f63268d0d884b2c5caeecba9f08b81ff1ca4d75923c12673afca080d7aa",
-    "source": "https://registry.npmjs.org/@csstools/color-helpers/-/color-helpers-5.1.0.tgz",
-    "version": "5.1.0"
+    "sha256": "b9e191f859d7e82ef46b2cdc32739f885a87d0a5e1aa718e50ab61e96c21470b",
+    "source": "https://registry.npmjs.org/@csstools/color-helpers/-/color-helpers-6.1.3.tgz",
+    "version": "6.1.3"
   },
   {
     "license": "MIT",
-    "lockDigest": "dcdf286a3fb48ee530ff51f76309830c95c281307580a53a1dcfdb079d36bbdcd1d2adaf77bf3a5c91fd41faca2048059599a1662aba7a95e5e2b1ea873b0881",
+    "lockDigest": "270a3567c0d4b19f3154e2c174b31f863245bd60faa6a6944e504d419faa201da2f60ef21bc91dfd40498f673d27d4f0afebbcedc8f2f418e499fbcc6f23a4dd",
     "name": "@csstools/css-calc",
     "notices": {
       "LICENSE.md": "e74bb0fbc94c7fb0d4e0"
     },
     "scope": "development",
-    "sha256": "2971adbbee310145798494965c74d2228bcede97b2f9dd369f8d5e6909340236",
-    "source": "https://registry.npmjs.org/@csstools/css-calc/-/css-calc-2.1.4.tgz",
-    "version": "2.1.4"
+    "sha256": "245507af59d9248bdd81331135ecc83d718b1987b02fe153e1cc5fc533bee3ae",
+    "source": "https://registry.npmjs.org/@csstools/css-calc/-/css-calc-3.4.4.tgz",
+    "version": "3.4.4"
   },
   {
     "license": "MIT",
-    "lockDigest": "9dbb4ac21ddaeb1355229fd546e5d5eb8c932a76f52234c01048778abcd2f8790a8c03982d318d6fda6654d9ed67c8950477160c0d83a1fd10b4f80523505a4c",
+    "lockDigest": "24bb0a05e7bd7669c0dcbf87faf60ae2543a9f90a8637c849e1df7cdd94cbad45fad3c6daadfa115ea19d6668746de6f2f0ebb86e0cba4e9036f7ae5f40e7531",
     "name": "@csstools/css-color-parser",
     "notices": {
       "LICENSE.md": "e74bb0fbc94c7fb0d4e0"
     },
     "scope": "development",
-    "sha256": "492d6a310a91735b721329f89e3e99304ef6e87c98df70c20eed3a97a64220da",
-    "source": "https://registry.npmjs.org/@csstools/css-color-parser/-/css-color-parser-3.1.0.tgz",
-    "version": "3.1.0"
+    "sha256": "df62fedc59abaf140317723a217ce9322017f34fb6b2202fe3f61e0b63818e7c",
+    "source": "https://registry.npmjs.org/@csstools/css-color-parser/-/css-color-parser-4.2.8.tgz",
+    "version": "4.2.8"
   },
   {
     "license": "MIT",
-    "lockDigest": "0da0de5245d92a374686061a1cd25357da55ed8f41ddbeb8e2308bb3d52973755e34683a2d6011013e8ef90fbf08ea3eda083f6cce6b869300b5fef45aa7c175",
+    "lockDigest": "12909f503689b70a213c70bb7a0a17c4f193fd1d7f5b2c80870f3b30a07fec13cf66f654f88704aa8e1eaf91692e76f2d86bf0b7d2e9c72f963440f2163a17b4",
     "name": "@csstools/css-parser-algorithms",
     "notices": {
       "LICENSE.md": "e74bb0fbc94c7fb0d4e0"
     },
     "scope": "development",
-    "sha256": "11418fddd5e05444e4b24705d5313e5e26ba9b7a07c9099062fdab3206653e7e",
-    "source": "https://registry.npmjs.org/@csstools/css-parser-algorithms/-/css-parser-algorithms-3.0.5.tgz",
-    "version": "3.0.5"
+    "sha256": "a4567dd0539a801d7921beda2863589fd1b7b70f5fb2e974fbd3332c8fc99b33",
+    "source": "https://registry.npmjs.org/@csstools/css-parser-algorithms/-/css-parser-algorithms-4.0.3.tgz",
+    "version": "4.0.3"
+  },
+  {
+    "license": "MIT-0",
+    "lockDigest": "20fc7d5b7dfeb7462de5355bf98ee8202ad384e22bcb44d8e86b977d21ce6adc40d2e887a9bce2f7c19a8bdd399690405f59bf2c7ee223de9ef63708ec392fc7",
+    "name": "@csstools/css-syntax-patches-for-csstree",
+    "notices": {
+      "LICENSE.md": "bfcd4c64ffbf7cef4727",
+      "SPDX/MIT-0.txt": "d1a87d1ed3e8eb0a5f15"
+    },
+    "scope": "development",
+    "sha256": "d830a837c0d71aab1433175a4032d93002dce4351a58709fd3708c4ccba95eed",
+    "source": "https://registry.npmjs.org/@csstools/css-syntax-patches-for-csstree/-/css-syntax-patches-for-csstree-1.1.17.tgz",
+    "version": "1.1.17"
   },
   {
     "license": "MIT",
-    "lockDigest": "55dffd1150e2bba3cf26df72021eaba193fa125d711eb76f2151a3c81b07474458c0d1e02fb1493f22085b87c0349346e85b7265fbe544fa4523864cfe5b9bbf",
+    "lockDigest": "81d9057bf678294d6af18e52dc661271719c3a73b9e9d816c08b39fbdec88f5548288488b4e2149425d4ab854b6dd9d172517e492438f6c2ec9f729e575d7500",
     "name": "@csstools/css-tokenizer",
     "notices": {
       "LICENSE.md": "e74bb0fbc94c7fb0d4e0"
     },
     "scope": "development",
-    "sha256": "0a92d4d311b7acf320aadcb632acde29569711f8eadcca9f0e980f3af93f4339",
-    "source": "https://registry.npmjs.org/@csstools/css-tokenizer/-/css-tokenizer-3.0.4.tgz",
-    "version": "3.0.4"
+    "sha256": "624c2417391632095cb829ca321061dbbb6ea9747000621afab12867047bb14e",
+    "source": "https://registry.npmjs.org/@csstools/css-tokenizer/-/css-tokenizer-4.0.3.tgz",
+    "version": "4.0.3"
   },
   {
     "license": "MIT",
@@ -1895,6 +1944,18 @@
     "sha256": "7286c3611b6f1f4c4d9ec90adcbc478407ff0d28ead96567f361d53e67613e19",
     "source": "https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-0.28.2.tgz",
     "version": "0.28.2"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "21ca56f38b849f737b113b4d64c9712a17e5e8f79cf2b50d18e4c1b566cad452a1271205029b59c95aef5515418a6009c490a07373f17a9c64756586e035737c",
+    "name": "@exodus/bytes",
+    "notices": {
+      "LICENSE": "bae0ff6b3f0ec4e02b7c"
+    },
+    "scope": "development",
+    "sha256": "bc5282c79f68d01e1516385aee4ffbe6ba955f023e685f3cf2fd3ffcb00c8841",
+    "source": "https://registry.npmjs.org/@exodus/bytes/-/bytes-1.16.0.tgz",
+    "version": "1.16.0"
   },
   {
     "license": "MIT",
@@ -6268,6 +6329,18 @@
   },
   {
     "license": "MIT",
+    "lockDigest": "7d7d4e9e4d2d7553c2ee86cf581e446c9d73ecd5612eae26db164bab6617064c7331720646934c53cf27d043e05ac78a975d89ef35eceeaac3c4f2b8b11b367e",
+    "name": "bidi-js",
+    "notices": {
+      "LICENSE.txt": "52bdba9bf5fac525440e"
+    },
+    "scope": "development",
+    "sha256": "8a89fce4e2b00c5141929ecde8336e955901e8fa2c7f01c6b5c9732639dd4175",
+    "source": "https://registry.npmjs.org/bidi-js/-/bidi-js-1.1.0.tgz",
+    "version": "1.1.0"
+  },
+  {
+    "license": "MIT",
     "lockDigest": "2a8d2e5f5e682144bbc09dd16f7d05b3a4a455b2e63c100a7659bbabdf9a93d6db21e15fd0cc2e06c415eb3efe5fbebcfdc1ec7e0f96972b03589726b618ec8d",
     "name": "bignumber.js",
     "notices": {
@@ -6772,6 +6845,18 @@
   },
   {
     "license": "MIT",
+    "lockDigest": "5fbb2343371e521bb5bbb63fca5ad1645536152e8b462155a7aaca2cf836df2df1ddcdc338a030b97183a7e3c01a387a0929c28d8780ba5f29713f1b025fa548",
+    "name": "css-tree",
+    "notices": {
+      "LICENSE": "2a9c6ba313153eb389f0"
+    },
+    "scope": "development",
+    "sha256": "4c06bfe733d006103a4c070dcf8e0a3b2eb6b6a83e20e21c32d2d3b9c3ffae0a",
+    "source": "https://registry.npmjs.org/css-tree/-/css-tree-3.2.1.tgz",
+    "version": "3.2.1"
+  },
+  {
+    "license": "MIT",
     "lockDigest": "61489fb175ee9271e552c9a58326343cace03ceafbfc58c278f7c736dd23c66f37c07662e38543310eff7c63648d8dff8d5d4c0bed429996da1f3ba0c9e46da6",
     "name": "css.escape",
     "notices": {
@@ -6784,15 +6869,15 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "db3fab59dcdb6d266febfae1b6fcefa9e6501eb05aaa0a20aadf39b2a14d6da6d93ae15b09515bf243de12d66388a91bae6dfde62ae934a89878578b8909c53e",
+    "lockDigest": "ec3d843d596d46bb13921a509a4b08bbe2f1796008124eb0443309d6a96396ff8228724cf9c24b95f856233340e38780b075d235edfebcee835b5c82631f12b9",
     "name": "cssstyle",
     "notices": {
       "LICENSE": "71a9662be91fb39ec8bc"
     },
     "scope": "development",
-    "sha256": "c3698bac3074af4449a75345eabc31d5b43fdeb8267cffe0b2907c196fde5929",
-    "source": "https://registry.npmjs.org/cssstyle/-/cssstyle-4.6.0.tgz",
-    "version": "4.6.0"
+    "sha256": "2f8c94b3da0fbc0f56eaa00c1ae51c12ae2acba0a400fffdcbc858d91226fe84",
+    "source": "https://registry.npmjs.org/cssstyle/-/cssstyle-5.3.7.tgz",
+    "version": "5.3.7"
   },
   {
     "license": "MIT",
@@ -6952,15 +7037,15 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "6583f95411ec85a0c08956718db45570526973ee311a04f46cadefcf2d472cdf234cef7be4711bb98cd925c1e84046392b56b4cfc61ac899325444dad3c78d4e",
+    "lockDigest": "7ae21010d660eb1f268f77ceea8f7e7ce5bc3229942383e90ff7d906125f7a2a19572f53529338518eca8d035564596ac09d14773443ce4c9c07df7b1c4ab505",
     "name": "data-urls",
     "notices": {
       "LICENSE.txt": "745f4ee4c28f6ddde845"
     },
     "scope": "development",
-    "sha256": "207c4648a8378e07c1816b15ed67b966d250dd099c488f4b2918ea9fad54f52a",
-    "source": "https://registry.npmjs.org/data-urls/-/data-urls-5.0.0.tgz",
-    "version": "5.0.0"
+    "sha256": "5ce24f7b5c6d35b80f00c4371a8989ef08d0e6321e57a1ef8426be3ea68cd5e9",
+    "source": "https://registry.npmjs.org/data-urls/-/data-urls-6.0.1.tgz",
+    "version": "6.0.1"
   },
   {
     "license": "MIT",
@@ -7471,15 +7556,15 @@
   },
   {
     "license": "BSD-2-Clause",
-    "lockDigest": "68df7b357585e805814da85f54e22b07f352864ce2e47ec5f6bd6cf660f77038f82a8e5fdaa86156860c89b5c5ec694bbde6ff0f68a859acbc97123ded57a7de",
+    "lockDigest": "a0914d0c98379133f0003d5c367dbe5a652ae30168a34f67a5cdd875fd43ec40f8b264625abb0a9da2f1ca4ad35a0c8611cbac73cecfe5dc650257a897d92992",
     "name": "entities",
     "notices": {
       "LICENSE": "0e57eeaccc07eadeb2c7"
     },
     "scope": "runtime",
-    "sha256": "a4de957ab0852f6c91eae59a6000ced5a25a04f0b6e1c3062fbad732a6b5479d",
-    "source": "https://registry.npmjs.org/entities/-/entities-6.0.1.tgz",
-    "version": "6.0.1"
+    "sha256": "f93f36ae30dbc07243b5ca8e060dee3713fc60968a9475715606c54fa48b48d9",
+    "source": "https://registry.npmjs.org/entities/-/entities-9.0.0.tgz",
+    "version": "9.0.0"
   },
   {
     "license": "MIT",
@@ -8277,15 +8362,15 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "0944911d7c8a8f31e8bfcc8ab108c6384957cbfdc42a9c97e7a10b9e41c7df8bc3570d4dd57490d59700bd3c803ed1aa2d3b8a3ffbb133e68b9123ea17f12d33",
+    "lockDigest": "f3bde9f40b87f778019c04db1fcad4dd8be34cac72ac879677f33db622ccce7dc6f363acd31850bab72d7e76d8512ac35e8ca36c91a9276aa64e979f330ed969",
     "name": "hast-util-from-html",
     "notices": {
-      "license": "8885adee5b78b9903484"
+      "license": "ea559213e0e927a249bd"
     },
     "scope": "runtime",
-    "sha256": "7ef231301c252288e85b63e3d9f9d533cf47686ac1d0c9e0dba8c45e5677a4eb",
-    "source": "https://registry.npmjs.org/hast-util-from-html/-/hast-util-from-html-2.0.3.tgz",
-    "version": "2.0.3"
+    "sha256": "0387af006502b3cad57b03c3a798b8933beb1588481804dc6e2c4b3572febba9",
+    "source": "https://registry.npmjs.org/hast-util-from-html/-/hast-util-from-html-2.1.0.tgz",
+    "version": "2.1.0"
   },
   {
     "license": "MIT",
@@ -8469,27 +8554,27 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "c2770a779ff8d0f8fc82bc74459d9f80d222705126545c081d3e5414b4e7a6147c23a0105857fd73626833a649f60f32e29333837b0d94254d7b49b661c960d1",
+    "lockDigest": "2dab0a3daab664f9154c03998f7ef8b61ee50f5517271dcf97a741986ccc8b5280a0b77d2488910013fc9a5037a0a285e49426543dc4b413148d563a0ad0b0b7",
     "name": "hono",
     "notices": {
       "LICENSE": "2e0a854a11062f91280b"
     },
     "scope": "runtime",
-    "sha256": "643d1978b0cc9addf789a2c6b6c65c2a8f4e08d467f9fa64a463641c9c0f9b89",
-    "source": "https://registry.npmjs.org/hono/-/hono-4.13.22.tgz",
-    "version": "4.13.22"
+    "sha256": "bbd4d397b9242c93a3b6aed427621d020f8d3f7e2bc09d3419270d9c524713b8",
+    "source": "https://registry.npmjs.org/hono/-/hono-4.13.28.tgz",
+    "version": "4.13.28"
   },
   {
     "license": "MIT",
-    "lockDigest": "636da84ea214e2eb8f8047a67f3ecd0c9cfa39e29fd762ecbbe402facdc156975aeb895388c602c86c20e648b8bc5c6433041d7990e5d9a759a2a520745b9381",
+    "lockDigest": "095f535b76377fcff04f405115cd7f280550dd350789799a01be955bdbed88c15fed22e831dd4f7407385b728538511304951bf7429ab47aa5b1931657e47d1a",
     "name": "html-encoding-sniffer",
     "notices": {
       "LICENSE.txt": "745f4ee4c28f6ddde845"
     },
     "scope": "development",
-    "sha256": "11c97fd835c46da51a793b369dbee136da1bdfd41417a17b93f9b53fad77d4cb",
-    "source": "https://registry.npmjs.org/html-encoding-sniffer/-/html-encoding-sniffer-4.0.0.tgz",
-    "version": "4.0.0"
+    "sha256": "a7a05bef1ca0004694cee31438c8b16431896add18e3da805031a12268cb072a",
+    "source": "https://registry.npmjs.org/html-encoding-sniffer/-/html-encoding-sniffer-6.0.0.tgz",
+    "version": "6.0.0"
   },
   {
     "license": "MIT",
@@ -8574,18 +8659,6 @@
     "sha256": "b2397ed9013d69c3de60256cb3a55c5a651b9c860caf8470a17e70eb7129d4f6",
     "source": "https://registry.npmjs.org/human-signals/-/human-signals-8.0.1.tgz",
     "version": "8.0.1"
-  },
-  {
-    "license": "MIT",
-    "lockDigest": "e1f0a4efdc2c84c773329dab1f4eaa5ab244e22a25a8b842507f8e8ae22053ef91074fbde0d9432fcd5ab4eec65f9e6e50ab9ea34b711cdb6f13223a0fb59d33",
-    "name": "iconv-lite",
-    "notices": {
-      "LICENSE": "48186f5950f28caaafaa"
-    },
-    "scope": "development",
-    "sha256": "7127ec148f994f031eff658a50dc0629f6010775a8202213b0526ec5e30fc8f4",
-    "source": "https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.6.3.tgz",
-    "version": "0.6.3"
   },
   {
     "license": "MIT",
@@ -9117,15 +9190,15 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "0af73d59487148c128e0c7044b73fba0add069795d09f356a7ba65d8d35e8881650a82ebde47eaf646f57f17ed8b093514b57b0afa6f0dfa27c6dcd40de48e3e",
+    "lockDigest": "9a3ceac16443f58d49d4a522ed6f7b1a36b56f038e339520d0467a5032b7c52ee3ee69ddae4c28cc7b526e57e89a5cf207835ea62a0db7e076b0e4b3733560b5",
     "name": "jsdom",
     "notices": {
       "LICENSE.txt": "c96049464aa938ef69bd"
     },
     "scope": "development",
-    "sha256": "5619b4779f68dec3ae076a97ccc5b8e4aeceaef7d4821ebcfcc1eb124b192000",
-    "source": "https://registry.npmjs.org/jsdom/-/jsdom-26.1.0.tgz",
-    "version": "26.1.0"
+    "sha256": "040fb54291c0e73c0e251f1a197861265ad2fd41d18e8c4949bea930dd54c378",
+    "source": "https://registry.npmjs.org/jsdom/-/jsdom-27.4.0.tgz",
+    "version": "27.4.0"
   },
   {
     "license": "MIT",
@@ -9584,18 +9657,6 @@
     "version": "3.3.0"
   },
   {
-    "license": "ISC",
-    "lockDigest": "24d03365c5eb0ade365462ee633d337c0cc37c0bc9596e807d8943050c835790c2948da6e6c0262be3883bbb39f577ec46c587a74da3009ad169d3d1193b7a49",
-    "name": "lru-cache",
-    "notices": {
-      "LICENSE": "9647e3a9f36678c13447"
-    },
-    "scope": "development",
-    "sha256": "0ea17b527beaaaac504ea7a7aaab90db0581dc9a2e117bfbdba44789f15496ed",
-    "source": "https://registry.npmjs.org/lru-cache/-/lru-cache-10.4.3.tgz",
-    "version": "10.4.3"
-  },
-  {
     "license": "BlueOak-1.0.0",
     "lockDigest": "53837c160ce65b173c935547f0aafa950835f14ec58ef6f2eb05c75515ff659ec8c166d1320ad16cfd16adbe6ae4d5629ebca9e1241a9a91ca76fb5e708b7152",
     "name": "lru-cache",
@@ -9906,6 +9967,18 @@
     "sha256": "bbfe70a5652305df7e8e484f674975c69bddbbad048ced52dc71835e64bba37a",
     "source": "https://registry.npmjs.org/mdast-util-to-string/-/mdast-util-to-string-4.0.0.tgz",
     "version": "4.0.0"
+  },
+  {
+    "license": "CC0-1.0",
+    "lockDigest": "f58b9b9edddef00d0e2b0c58497ca12f29865b8b02b9f70b1ba55d88375419590f869a8bc65bcfe6f975f7cde0423265deda9baccef7d668da65a3faf00828b1",
+    "name": "mdn-data",
+    "notices": {
+      "LICENSE": "5537d4d10b76b81b6e8d"
+    },
+    "scope": "development",
+    "sha256": "63985bd4ce64e9a0142d70465c3a7f54c488f3ef6da3f9512d54a728cde46870",
+    "source": "https://registry.npmjs.org/mdn-data/-/mdn-data-2.27.1.tgz",
+    "version": "2.27.1"
   },
   {
     "license": "MIT",
@@ -10594,18 +10667,6 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "225541ece4bbaab3ac5589699c52241138ccc13f63c2f9a87099a633e19953f3c0077b868bd13377bbdc5a158152749cd326b8a699902133b23f57b3f6083c72",
-    "name": "nwsapi",
-    "notices": {
-      "LICENSE": "5751f13775079538032e"
-    },
-    "scope": "development",
-    "sha256": "955dacfdc21ce959bf397798e4c6125e00b8141e08dfff4f8b53956ade4ffc61",
-    "source": "https://registry.npmjs.org/nwsapi/-/nwsapi-2.2.28.tgz",
-    "version": "2.2.28"
-  },
-  {
-    "license": "MIT",
     "lockDigest": "ac98134279149c7d6c170f324fa552537cc3dec5a6bbab19848b1e63c557f8646edcfe85ec5bbe24d0e85df9251256cb2529dcdc55101d57b8714e618fe05c52",
     "name": "object-assign",
     "notices": {
@@ -10884,15 +10945,15 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "2089ef53b7da6e5df8aa68bd818f17395c61632332b87db150da5bdaaf3f63eef9e762a57a3911beabc3d7d9cca145bfb901866ea36903a4ee7eee452f905983",
+    "lockDigest": "11c47fe960dc53b6f6377bd04b12802c293d9571ad50c4315e2a34d3c38430113491abeeffb24b7c111e14fce2e379cca950d26c49f74022be04c09cf733bfff",
     "name": "parse5",
     "notices": {
       "LICENSE": "2c01a01133de3c6dddb9"
     },
     "scope": "runtime",
-    "sha256": "9316ca7af41da9e85071b62b9605aa0a6aaeb0463f833c29e7a331e7898f0420",
-    "source": "https://registry.npmjs.org/parse5/-/parse5-7.3.0.tgz",
-    "version": "7.3.0"
+    "sha256": "d5de6c6b89fb1bd6574cb236d19a19f6635a6630e41f127a88b72c177f6ca321",
+    "source": "https://registry.npmjs.org/parse5/-/parse5-8.1.1.tgz",
+    "version": "8.1.1"
   },
   {
     "license": "MIT",
@@ -12168,18 +12229,6 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "82ea25b50131fbd68c7f6803674b3ad84715f25b1747ed30f3dd794c2dc84dd9f662e7ae363740621fe57afa54f6715aa02861f51512e5975032b29f54437db7",
-    "name": "rrweb-cssom",
-    "notices": {
-      "LICENSE.txt": "22152d68b13f0260c7e4"
-    },
-    "scope": "development",
-    "sha256": "6b975deba1561fbc7c6ce1e3982e354e958a34cc36097491083b472c8a922370",
-    "source": "https://registry.npmjs.org/rrweb-cssom/-/rrweb-cssom-0.8.0.tgz",
-    "version": "0.8.0"
-  },
-  {
-    "license": "MIT",
     "lockDigest": "0cf7b9a5515a02c8a749a57a42343a81d89e7560dc4426d4ba241f41adb099657bfb10bd6c6ba5188f3e4dd466a059003da05793c0ab01b9e56362129e2278ed",
     "name": "run-applescript",
     "notices": {
@@ -12852,27 +12901,27 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "25eea9ee9924f8a33332fd975ca98013731c9a894e40577190ac3447c11836beec10b5b8e89aa735e4d7f326cf89082f835ca60a817c2d7b397f315a66f24f4c",
+    "lockDigest": "bf3831d7fc5f24f5cf7aaf42b109f5896bc0025c1188cbb2eb611750da3c4b181be53d811ca852b74b852e6c743824c8102652e6ac1a473d4876894ce149de44",
     "name": "tldts-core",
     "notices": {
       "LICENSE": "417c6c9f11c44a2e16b4"
     },
     "scope": "development",
-    "sha256": "f75448d0aa827cc18c8344c8e0f703a68d977f294d81f16d73e8126a0a9bfe84",
-    "source": "https://registry.npmjs.org/tldts-core/-/tldts-core-6.1.86.tgz",
-    "version": "6.1.86"
+    "sha256": "0a84d56d5f62eacd2877fc9bd3d760cf69766a343208a9377e3680e7cb731c0f",
+    "source": "https://registry.npmjs.org/tldts-core/-/tldts-core-7.6.10.tgz",
+    "version": "7.6.10"
   },
   {
     "license": "MIT",
-    "lockDigest": "58c8bf390d9ac554dfff292a09081788872dfa64900c5747d9f93084fc20130bc9d644b36518a29dbd331765dbf2ee3e3aa3c2866c88e8c12ee047b3349cfe15",
+    "lockDigest": "c2d17c7d5b6874e843fd5fc9983204f47ac4d72ead4da2d69424171e22770bb74c10c42a77a40f54c9d8e331e561a2f01d9dbbbeb3523246f61c01a03e86c7ed",
     "name": "tldts",
     "notices": {
       "LICENSE": "417c6c9f11c44a2e16b4"
     },
     "scope": "development",
-    "sha256": "80d90fdad94b1c9f2415bb64829a00a5d577f3b2ce97c566e5b080d5b420ccc6",
-    "source": "https://registry.npmjs.org/tldts/-/tldts-6.1.86.tgz",
-    "version": "6.1.86"
+    "sha256": "0f323a1d14a21383b68a9d4ac3c5774b8ccb0158f8c181427f5c6c85165296f8",
+    "source": "https://registry.npmjs.org/tldts/-/tldts-7.6.10.tgz",
+    "version": "7.6.10"
   },
   {
     "license": "MIT",
@@ -12912,27 +12961,27 @@
   },
   {
     "license": "BSD-3-Clause",
-    "lockDigest": "1550d8771b678f41ba426fc384d3d26fc26ee7d50b72ea77b6e2719056f92bc06fda951720b6dfd3165653c3d7f0ebf5f4e5e58db532bde385c11330917ccef8",
+    "lockDigest": "adcd655b90034f3d25e6f0d7733ffd494f6e7769f973778dc831ce6908dfd50c62bba178b3f0dcc820d1b114351368eb831ad2f628375a12b9d2766dba84340f",
     "name": "tough-cookie",
     "notices": {
       "LICENSE": "0b3ed4872179a84ccb0e"
     },
     "scope": "development",
-    "sha256": "73baea52c8cdd34f301126e7b4e47c19ec43e228d49c9db5230b1dc3039ac43b",
-    "source": "https://registry.npmjs.org/tough-cookie/-/tough-cookie-5.1.2.tgz",
-    "version": "5.1.2"
+    "sha256": "5be3014686d54674d248e4a94e43536482a28b18240e59086d1eb71787520400",
+    "source": "https://registry.npmjs.org/tough-cookie/-/tough-cookie-6.1.1.tgz",
+    "version": "6.1.1"
   },
   {
     "license": "MIT",
-    "lockDigest": "85d1796608d3aa0027b4a924958c34474dcc1b6c7f6d2cd3b64c66211c3fb13355f185ec089d6d7cb017db7961c611c99447f709108e086196c37bc8dc66923f",
+    "lockDigest": "6cb54c2cfb6cb6567888c407a451d347b1801a3da3c62f03834b3687631a7c0138b92585f7c142ff7328994e7589000c7fcfea0d46ca59fe46c6ebef55c5c487",
     "name": "tr46",
     "notices": {
       "LICENSE.md": "85455827a2fca8d94390"
     },
     "scope": "development",
-    "sha256": "62dbfa0e7959c7bf972b157afcbedd7432116891c374b7de3f78224bd7e4d7e6",
-    "source": "https://registry.npmjs.org/tr46/-/tr46-5.1.1.tgz",
-    "version": "5.1.1"
+    "sha256": "8737146639e92140a7bf77090b8a09539ec7610b60fcf9a412567cb7280e2881",
+    "source": "https://registry.npmjs.org/tr46/-/tr46-6.0.0.tgz",
+    "version": "6.0.0"
   },
   {
     "license": "MIT",
@@ -13457,27 +13506,15 @@
   },
   {
     "license": "BSD-2-Clause",
-    "lockDigest": "57075d06e903ceeef5a1f7c0411f7be6e9c1206a9f299a4cfbc657eb24a4f27621568a39098699cb3b77601bd8b51b4ef9aa0696ac4f83f07cecd19567f7eeea",
+    "lockDigest": "04c84b0ff4b0f866c90b6d42fd48326995f8d673edf1b51383e8d6c837a0edeed8378c4e334e583d221771e0029d756dab2130fcb30295440cb4c67e3c61a9a9",
     "name": "webidl-conversions",
     "notices": {
       "LICENSE.md": "cc645a131c9430f0a39f"
     },
     "scope": "development",
-    "sha256": "fd4d12781018d99e2cc68cf2d997215a0b301761ab26ac2a171116960419e454",
-    "source": "https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-7.0.0.tgz",
-    "version": "7.0.0"
-  },
-  {
-    "license": "MIT",
-    "lockDigest": "eaa37884974cc1f601b44dd80534c78687ae52b0c13d999b41ac5602a4802d5fcc7849d1e73d7177c50ab9dd910241683e4981fa1962d536529f28bce31cf5bd",
-    "name": "whatwg-encoding",
-    "notices": {
-      "LICENSE.txt": "745f4ee4c28f6ddde845"
-    },
-    "scope": "development",
-    "sha256": "86295e4f0565d4d0de730180dcc32ccf8c4a001831d361a1493b4e9a25e5c8d3",
-    "source": "https://registry.npmjs.org/whatwg-encoding/-/whatwg-encoding-3.1.1.tgz",
-    "version": "3.1.1"
+    "sha256": "016809c2063e0f2066d11deec4fa7d563455b454fab66c3563ab5b52cccbb9e9",
+    "source": "https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-8.0.1.tgz",
+    "version": "8.0.1"
   },
   {
     "license": "MIT",
@@ -13493,15 +13530,27 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "0deef619d419ccd4d40410a1b17b9e4149cf283920ff9039ce9ee9143b90023e5416810da62002534c250afce90069d3923fbe8a1a4ac0ac987b09ff5cd51b2b",
+    "lockDigest": "b1770d707382e75b8f185d0ffc3e0d56dae48d25367cdb26f62a20e19bd926c2f7ae3a030335d98649b6316b75cbe3d476080a01856830021872cefcc09e750b",
+    "name": "whatwg-mimetype",
+    "notices": {
+      "LICENSE.txt": "745f4ee4c28f6ddde845"
+    },
+    "scope": "development",
+    "sha256": "381cefd6ed7b22bff38372719eb71c037b7554ad798ab71b8fd605763c37aed8",
+    "source": "https://registry.npmjs.org/whatwg-mimetype/-/whatwg-mimetype-5.0.0.tgz",
+    "version": "5.0.0"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "db2b43934922123ff2bbdd09380a78e0f54f5243bdfa3561c9ff92c9b2a544748396f38e66174f22bafbc531fae25e168b13b670ffb0408720ba390604f3f3ea",
     "name": "whatwg-url",
     "notices": {
       "LICENSE.txt": "abf630135f66e3a34880"
     },
     "scope": "development",
-    "sha256": "b26982a9855af10a5cd8fedbdba5ac73db4b8eab1f81528104f585039fac863e",
-    "source": "https://registry.npmjs.org/whatwg-url/-/whatwg-url-14.2.0.tgz",
-    "version": "14.2.0"
+    "sha256": "278537dd22cd3614905472d13a1c8bab79d5f136b21f7e1e6bd3a9701a6e8bdd",
+    "source": "https://registry.npmjs.org/whatwg-url/-/whatwg-url-15.1.0.tgz",
+    "version": "15.1.0"
   },
   {
     "license": "ISC",

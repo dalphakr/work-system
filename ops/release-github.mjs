@@ -80,11 +80,13 @@ export function githubRelease({ tag, commit }, output) {
       const version = tag.slice(1);
       const base = `https://github.com/${repository}/releases/download/${tag}`;
       const notes = [
-        "Apple Silicon Mac · macOS 15 이상",
-        "기존 0.1.1675 이하 통합형 사용자는 통합형 설치 파일을 한 번 직접 설치하세요.",
-        `- [통합형 Work System Server](${base}/${installers[1].file}) · 이 Mac에서 워크스페이스 운영`,
-        `- [접속용 Work System](${base}/${installers[0].file}) · 기존 워크스페이스에 참여`,
-        `- [Linux 서버 빌드용 소스](${base}/${dockerArchive}) · [SHA-256](${base}/${checksums})`,
+        "Both Mac apps require Apple silicon and macOS 15 or later.",
+        "",
+        "If you use Work System Server 0.1.1675 or earlier, install the latest Work System Server manually once to enable automatic updates.",
+        "",
+        `- [Work System Server](${base}/${installers[1].file}) · Host a workspace on this Mac`,
+        `- [Work System](${base}/${installers[0].file}) · Join an existing workspace`,
+        `- [Source for building the Linux server](${base}/${dockerArchive}) · [SHA-256 checksums](${base}/${checksums})`,
         `- [Elastic License 2.0](${base}/LICENSE) · [NOTICE](${base}/NOTICE) · [Third-party notices](${base}/THIRD-PARTY-NOTICES.txt)`,
         `- [CycloneDX SBOM](${base}/sbom.cdx.json) · [Corresponding sources](${base}/Work-System-Third-Party-Sources.tar.gz) · [Signed update](${base}/integrated-update.json)`,
       ].join("\n");
