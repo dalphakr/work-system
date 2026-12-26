@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { accountCommands } from "@work-system/protocol/account";
@@ -410,7 +410,8 @@ projectTest(
         },
       }),
     );
-    const root = join(workspaceDataDir, "bundle-project");
+    // Match the canonical project root returned by the desktop folder picker.
+    const root = join(await realpath(workspaceDataDir), "bundle-project");
     await mkdir(join(root, "sales.board", "nested"), { recursive: true });
     execFileSync("git", ["init", "--quiet"], { cwd: root });
     await writeFile(

@@ -438,14 +438,17 @@ test("Spec 07 PB-13 built-in Markdown: unauthorized member sees Private conversa
     const memberPage = await member.newPage();
     await memberPage.setViewportSize({ width: 1424, height: 900 });
     await memberPage.goto(threadUrl);
-    const memberAttachment = memberPage.getByRole("button", {
-      name: "Open private-ref.md",
-      exact: true,
-    });
+    const openAttachment = (page: Page) =>
+      page
+        .getByRole("region", { name: "private-ref.md", exact: true })
+        .getByRole("button", { name: "private-ref.md", exact: true });
+    const memberAttachment = openAttachment(memberPage);
     await expect(memberAttachment).toBeVisible({ timeout: 15000 });
     await memberAttachment.click();
     const memberGuest = memberPage
-      .frameLocator('iframe[title="private-ref.md"]')
+      .locator(".ws-pane:visible")
+      .last()
+      .frameLocator('iframe[title="private-ref.md"]:visible')
       .frameLocator('iframe[title="Plugin content"]');
     await expect(
       memberGuest.getByRole("button", { name: "Private conversation" }),
@@ -475,14 +478,13 @@ test("Spec 07 PB-13 built-in Markdown: unauthorized member sees Private conversa
     const ownerPage = await owner.newPage();
     await ownerPage.setViewportSize({ width: 1424, height: 900 });
     await ownerPage.goto(threadUrl);
-    const ownerAttachment = ownerPage.getByRole("button", {
-      name: "Open private-ref.md",
-      exact: true,
-    });
+    const ownerAttachment = openAttachment(ownerPage);
     await expect(ownerAttachment).toBeVisible({ timeout: 15000 });
     await ownerAttachment.click();
     const ownerGuest = ownerPage
-      .frameLocator('iframe[title="private-ref.md"]')
+      .locator(".ws-pane:visible")
+      .last()
+      .frameLocator('iframe[title="private-ref.md"]:visible')
       .frameLocator('iframe[title="Plugin content"]');
     await expect(
       ownerGuest.getByRole("button", { name: "Private conversation" }),
