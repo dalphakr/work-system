@@ -1,24 +1,27 @@
 import UIKit
 
 /// Root tab bar study for the Work System iPhone app. Design code only.
-/// UIKit draws the bar, its Liquid Glass, the selection and the count badges in every variant.
-/// Study v4 (follows v3, which settled titles, weights, symbols and ink count badges)
-/// - v3 showed that an empty badgeValue is an 18 pt solid disc, the same size as a count. Channel unread ranks
-///   below DM and Activity counts, so the dot variants draw a 7 pt dot into Home's symbol instead and leave
-///   Home's badgeValue empty. Counts stay system badges.
-/// - Home's image is composed in both states, so the item does not move when the dot comes and goes.
-/// - The composed image follows Bold Text through a trait registration. Large Content Viewer gets the plain symbol.
+/// UIKit draws the bar, its Liquid Glass, the selection and every badge in every variant.
+/// Study v5 (follows v4)
+/// - v4 drew Home's dot into a bitmap image. Any non-symbol image on one item changed the whole bar's layout:
+///   Home's title rose, the other titles dropped about 2 pt and "Activity" truncated to "Acti…" even with nothing
+///   unread. Home keeps its SF Symbol in every variant here.
+/// - The dot is UIKit's own badge with a clear background and a 9 pt U+25CF as its value, which draws a 7 pt ink dot.
+///   UIKit's empty badge (v3) was an 18 pt solid disc, as heavy as a count, while channel unread ranks below counts.
 final class TabStudy: UITabBarController {
-    /// labels-light  v3 proposal as captured: Home uses UIKit's empty badge. Kept for a same-build comparison.
-    /// dot           Proposal. Home's dot is 7 pt, 2 pt right of the house and level with the chimney top, on a canvas 4 pt larger on every side.
-    /// dot-tight     Fallback if the larger canvas moves the item: 6 pt dot inside the symbol's own canvas.
-    static let variants: [String] = ["labels-light", "dot", "dot-tight"]
+    /// labels-light    v3 proposal as captured. Home uses UIKit's empty badge (18 pt disc). Baseline for layout and truncation.
+    /// badge-dot       Proposal. Home's badge through its own UITabBarAppearance: clear background, 9 pt dot glyph in label ink,
+    ///                 moved 5.5 pt left and 1.5 pt up so it sits just right of the house instead of where counts sit.
+    /// badge-dot-item  The same dot set only through the item's badgeColor and badge text attributes, under the bar appearance's
+    ///                 ink badge background. Shows which one UIKit honours, with the dot at the count position.
+    /// badge-dot-busy  badge-dot with 99+ on DMs and Activity, to check badge width and title truncation.
+    static let variants: [String] = ["labels-light", "badge-dot", "badge-dot-item", "badge-dot-busy"]
 
     private let variant: String
     private var unread: Bool
 
     init(variant: String, section: Int, unread: Bool) {
-        self.variant = Self.variants.contains(variant) ? variant : "dot"
+        self.variant = Self.variants.contains(variant) ? variant : "badge-dot"
         self.unread = unread
         super.init(nibName: nil, bundle: nil)
         viewControllers = Destination.allCases.map { destination in
@@ -28,10 +31,6 @@ final class TabStudy: UITabBarController {
         }
         selectedIndex = min(max(section, 0), Destination.allCases.count - 1)
         applyBadges()
-        // Bold Text changes the symbol weight. The composed Home image is redrawn to match.
-        registerForTraitChanges([UITraitLegibilityWeight.self]) { (controller: TabStudy, _: UITraitCollection) in
-            controller.applyBadges()
-        }
     }
 
     required init?(coder: NSCoder) {
@@ -42,7 +41,9 @@ final class TabStudy: UITabBarController {
         super.viewDidLoad()
         // The product tint is monochrome in every variant.
         view.tintColor = .label
-        applyQuietTitles()
+        let appearance = barAppearance(homeDot: false)
+        tabBar.standardAppearance = appearance
+        tabBar.scrollEdgeAppearance = appearance
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -61,24 +62,21 @@ final class TabStudy: UITabBarController {
         applyBadges()
     }
 
-    /// The badge each tab item carries right now, in tab order. nil means no badge, "" means UIKit's empty badge.
+    /// The badge each tab item carries right now, in tab order. nil means no badge, "" means UIKit's empty badge,
+    /// "\u{25CF}" means the dot.
     var badgeValues: [String?] {
         (tabBar.items ?? []).map { $0.badgeValue }
     }
 
-    /// What each tab shows, in tab order: a count, "badge" for UIKit's empty badge, "dot" for the dot drawn into Home's image, or nil.
+    /// What each tab shows, in tab order: a count, "badge" for UIKit's empty badge, "dot" for the dot badge, or nil.
     var indicators: [String?] {
         Destination.allCases.map { destination -> String? in
             guard unread, let value = badge(for: destination) else { return nil }
             if destination == .home {
-                return drawsHomeDot ? "dot" : "badge"
+                return value.text.isEmpty ? "badge" : "dot"
             }
             return value.text
         }
-    }
-
-    private var drawsHomeDot: Bool {
-        variant != "labels-light"
     }
 
     private func item(for destination: Destination) -> UITabBarItem {
@@ -86,6 +84,12 @@ final class TabStudy: UITabBarController {
         let symbol = UIImage(systemName: destination.symbol, withConfiguration: UIImage.SymbolConfiguration(weight: .light))
         let item = UITabBarItem(title: destination.shortTitle, image: symbol, selectedImage: symbol)
         item.accessibilityLabel = destination.spokenName
+        if destination == .home && variant != "labels-light" && variant != "badge-dot-item" {
+            // Home's own appearance carries the same titles as the bar and the dot badge style.
+            let appearance = barAppearance(homeDot: true)
+            item.standardAppearance = appearance
+            item.scrollEdgeAppearance = appearance
+        }
         style(item, for: destination)
         return item
     }
@@ -104,66 +108,28 @@ final class TabStudy: UITabBarController {
 
     private func style(_ item: UITabBarItem, for destination: Destination) {
         let value = unread ? badge(for: destination) : nil
-        // iOS 26 may not announce badges or images by itself, so the spoken value is explicit.
+        item.badgeValue = value?.text
+        // iOS 26 may not announce badges by itself, and the dot glyph must not be read out, so the spoken value is explicit.
         item.accessibilityValue = value?.spoken
-        if destination == .home && drawsHomeDot {
-            let image = homeImage(dot: value != nil)
-            item.image = image
-            item.selectedImage = image
-            item.largeContentSizeImage = UIImage(systemName: destination.symbol)
-            item.badgeValue = nil
+        if destination == .home && variant == "badge-dot-item" {
+            item.badgeColor = .clear
+            for state in [UIControl.State.normal, .selected] {
+                item.setBadgeTextAttributes([.foregroundColor: UIColor.label, .font: UIFont.systemFont(ofSize: 9)], for: state)
+            }
             return
         }
-        item.badgeValue = value?.text
+        if destination == .home && variant != "labels-light" {
+            // The dot's color, size and place come from Home's appearance.
+            return
+        }
         item.badgeColor = .label
         item.setBadgeTextAttributes([.foregroundColor: UIColor.systemBackground], for: .normal)
         item.setBadgeTextAttributes([.foregroundColor: UIColor.systemBackground], for: .selected)
     }
 
-    /// Home's symbol with the channel unread dot drawn into it, as one template image, so the dot takes the item's ink
-    /// in both states and both themes. The clear ring keeps the dot apart from the chimney.
-    private func homeImage(dot: Bool) -> UIImage {
-        let bold = traitCollection.legibilityWeight == .bold
-        // 23 pt reproduces the size UIKit gave the light outline symbols in study v3 (house ink 25 x 23 pt).
-        let configuration = UIImage.SymbolConfiguration(pointSize: 23, weight: bold ? .regular : .light)
-        guard let symbol = UIImage(systemName: Destination.home.symbol, withConfiguration: configuration) else {
-            return UIImage()
-        }
-        let tight = variant == "dot-tight"
-        let pad: CGFloat = tight ? 0 : 4
-        let diameter: CGFloat = tight ? 6 : 7
-        let ring: CGFloat = 1.5
-        // The house's ink ends about 3 pt inside the symbol canvas on the right and 2.7 pt below its top.
-        let center = tight
-            ? CGPoint(x: symbol.size.width - 3, y: 3)
-            : CGPoint(x: pad + symbol.size.width - 1, y: pad + 3.7)
-        let canvas = CGSize(width: symbol.size.width + pad * 2, height: symbol.size.height + pad * 2)
-        let drawn = UIGraphicsImageRenderer(size: canvas).image { context in
-            symbol.withTintColor(.black, renderingMode: .alwaysOriginal).draw(at: CGPoint(x: pad, y: pad))
-            guard dot else { return }
-            let outer = diameter / 2 + ring
-            context.cgContext.setBlendMode(.clear)
-            context.cgContext.fillEllipse(in: CGRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2))
-            context.cgContext.setBlendMode(.normal)
-            context.cgContext.setFillColor(UIColor.black.cgColor)
-            context.cgContext.fillEllipse(in: CGRect(x: center.x - diameter / 2, y: center.y - diameter / 2, width: diameter, height: diameter))
-        }
-        // Layout keeps using the symbol's own frame and baseline, so the larger canvas does not shift the item.
-        let symbolInsets = symbol.alignmentRectInsets
-        let insets = UIEdgeInsets(
-            top: symbolInsets.top + pad,
-            left: symbolInsets.left + pad,
-            bottom: symbolInsets.bottom + pad,
-            right: symbolInsets.right + pad
-        )
-        var composed = drawn.withAlignmentRectInsets(insets)
-        if let baseline = symbol.baselineOffsetFromBottom {
-            composed = composed.withBaselineOffset(fromBottom: baseline + pad)
-        }
-        return composed.withRenderingMode(.alwaysTemplate)
-    }
-
-    private func applyQuietTitles() {
+    /// Titles 10 Regular and 10 Medium when selected, ink count badges. With homeDot the badge is the dot instead:
+    /// no background, a 9 pt U+25CF in label ink (a 7 pt dot), moved from the count position to just right of the house.
+    private func barAppearance(homeDot: Bool) -> UITabBarAppearance {
         let appearance = UITabBarAppearance()
         appearance.configureWithDefaultBackground()
         let layouts = [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance]
@@ -171,20 +137,26 @@ final class TabStudy: UITabBarController {
             layout.normal.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 10, weight: .regular)]
             layout.selected.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 10, weight: .medium)]
             for state in [layout.normal, layout.selected] {
-                state.badgeBackgroundColor = .label
-                state.badgeTextAttributes = [.foregroundColor: UIColor.systemBackground]
+                if homeDot {
+                    state.badgeBackgroundColor = .clear
+                    state.badgeTextAttributes = [.foregroundColor: UIColor.label, .font: UIFont.systemFont(ofSize: 9)]
+                    state.badgePositionAdjustment = UIOffset(horizontal: -5.5, vertical: -1.5)
+                } else {
+                    state.badgeBackgroundColor = .label
+                    state.badgeTextAttributes = [.foregroundColor: UIColor.systemBackground]
+                }
             }
         }
-        tabBar.standardAppearance = appearance
-        tabBar.scrollEdgeAppearance = appearance
+        return appearance
     }
 
     /// Home's unread signal is channel unread (a dot). Mentions are counted once, on Activity. DMs count unread conversations.
     private func badge(for destination: Destination) -> (text: String, spoken: String)? {
+        let busy = variant == "badge-dot-busy"
         switch destination {
-        case .home: return ("", "Unread channels")
-        case .messages: return ("3", "3 unread messages")
-        case .activity: return ("5", "5 unread")
+        case .home: return (variant == "labels-light" ? "" : "\u{25CF}", "Unread channels")
+        case .messages: return busy ? ("99+", "More than 99 unread messages") : ("3", "3 unread messages")
+        case .activity: return busy ? ("99+", "More than 99 unread") : ("5", "5 unread")
         default: return nil
         }
     }

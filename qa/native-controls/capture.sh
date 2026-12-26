@@ -67,16 +67,20 @@ for model in iPhone-16-Pro iPhone-13-mini iPhone-16-Pro-Max;do
 import json, pathlib, sys
 root=pathlib.Path(sys.argv[1])
 screens=[json.loads(p.read_text()) for p in sorted(root.glob("*.json"))]
-assert len(screens)==45, len(screens)
+variants={'labels-light','badge-dot','badge-dot-item','badge-dot-busy'}
+assert {s['variant'] for s in screens}==variants
+assert all(sum(s['variant']==v for s in screens)==15 for v in variants)
 for s in screens:
     assert s['selected']==s['section'], s
     assert len(s['items'])==5, s
     assert (root/(s['id']+'.png')).is_file()
     if s['unread']:
         custom=s['variant']!='labels-light'
-        assert s['badges'][1:]==['3','5','<none>','<none>'], s
-        assert s['badges'][0]==('<none>' if custom else ''), s
-        assert s['indicators']==[('dot' if custom else 'badge'),'3','5','<none>','<none>'], s
+        counts=['99+','99+'] if s['variant']=='badge-dot-busy' else ['3','5']
+        assert s['badges'][1:]==counts+['<none>','<none>'], s
+        assert s['badges'][0]==(chr(0x25cf) if custom else ''), s
+        assert s['indicators']==[('dot' if custom else 'badge'),*counts,'<none>','<none>'], s
+        assert s['accessibilityValues'][0]=='Unread channels',s
     else:
         assert s['badges'].count('<none>')==5, s
         assert s['indicators'].count('<none>')==5, s
