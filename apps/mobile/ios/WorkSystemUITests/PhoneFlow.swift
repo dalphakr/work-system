@@ -65,19 +65,20 @@ private final class Phone {
         wait(web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch, label)
     }
 
-    func launch() throws {
+    func launch(alternate: Bool = false) throws {
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         wait(web, "Bundled workspace")
         let workspace = app.navigationBars.buttons["mobile.workspace"]
         if !workspace.waitForExistence(timeout: 6) {
             let env = ProcessInfo.processInfo.environment
-            let origin = try XCTUnwrap(env["MOBILE_TEST_ORIGIN"])
+            let prefix = alternate ? "MOBILE_OTHER_" : "MOBILE_TEST_"
+            let origin = try XCTUnwrap(env[prefix + "ORIGIN"])
             XCTAssertTrue(origin.hasPrefix("http://127.0.0.1:"))
-            let password = try XCTUnwrap(env["MOBILE_TEST_PASSWORD"])
+            let password = try XCTUnwrap(env[prefix + "PASSWORD"])
             if web.buttons["Continue"].exists {
                 let address = wait(web.textFields.firstMatch, "Workspace address")
-                capture("01-connect")
+                if !alternate { capture("01-connect") }
                 address.tap()
                 address.typeText(origin)
                 wait(web.descendants(matching: .any).matching(
@@ -95,19 +96,19 @@ private final class Phone {
             }
             email.tap()
             wait(app.keyboards.firstMatch, "Email keyboard")
-            let account = "jinsu@example.test"
+            let account = alternate ? "owner@example.test" : "jinsu@example.test"
             if (email.value as? String ?? "").isEmpty {
                 email.typeText(account)
             }
             XCTAssertEqual(email.value as? String, account, "Email should reach the sign-in form")
-            capture("02-sign-in")
+            if !alternate { capture("02-sign-in") }
             let field = wait(web.secureTextFields.firstMatch, "Password")
             field.tap()
             field.typeText(password)
             exact("Sign in")
         }
         wait(app.navigationBars.buttons["mobile.workspace"], "Workspace menu")
-        wait(button("discussion"), "Joined channels")
+        wait(button(alternate ? "general" : "discussion"), "Joined channels")
     }
 
     func discussion() {
@@ -519,5 +520,38 @@ final class PhoneFlow: XCTestCase {
         p.capture("30-thread-dark")
         p.wait(p.web.textViews.firstMatch, "Reply").tap()
         p.capture("48-multiline-dark")
+    }
+
+    @MainActor
+    func test15ChangeWorkspace() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.native("mobile.workspace")
+        p.native("Settings")
+        p.exact("Use device settings")
+        p.back()
+        p.native("mobile.workspace")
+        p.native("Sign out")
+        p.exact("Sign out")
+        p.wait(p.web.buttons["Continue"].firstMatch, "Disconnected")
+        p.app.terminate()
+
+        try p.launch(alternate: true)
+        XCTAssertFalse(p.button("discussion").exists)
+        p.tap("general")
+        p.text("Campaign review").tap()
+        p.text("Attached to this thread")
+        let input = p.wait(p.web.textViews.firstMatch, "Reply in the new workspace")
+        input.tap()
+        input.typeText("Sent from the iPhone simulator")
+        p.capture("78-sample-reply")
+        p.exact("Send")
+        p.text("Sent from the iPhone simulator")
+        p.back()
+        p.back()
+        p.tab("Files")
+        p.wait(p.button("Project flow"), "Project in the new workspace")
+        XCTAssertFalse(p.button("Dashboard").exists)
+        p.capture("79-sample-files")
     }
 }

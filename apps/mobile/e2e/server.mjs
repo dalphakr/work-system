@@ -2,8 +2,11 @@
 // server fixture, never in the client or an existing workspace.
 import { randomBytes } from "node:crypto";
 import { openDatabase } from "../../../packages/db/src/connection.ts";
+import { agentMentionReplies } from "../../../packages/db/src/schema/agent-mention-replies.ts";
+import { cloudAgents } from "../../../packages/db/src/schema/cloud-agents.ts";
 import { openWriteOverlay } from "../../../packages/db/src/write-overlay.ts";
 import { makeRegistry } from "../../server/src/commands.ts";
+import { context } from "../../server/src/context.ts";
 import { provisionExistingWorkspaces } from "../../server/src/modules/plugins/provision.ts";
 import { QueryRuntime } from "../../server/src/modules/structured-data/query.ts";
 import { attachEvents } from "../../server/src/realtime.ts";
@@ -63,8 +66,55 @@ const run = async () => {
   });
   process.send?.("ready");
 };
+// Stand in for the external service only. The real workspace owns the mention,
+// access checks, thread association, persistence and live event delivery.
+let dot;
+async function connectAgent(memberId) {
+  const [workspace] = await host.db
+    .$client`select id from work_system_internal.ws_workspace`;
+  const profile = {
+    workspaceId: workspace.id,
+    memberId,
+    service: "chatgpt_dot",
+  };
+  [dot] = await host.db
+    .insert(cloudAgents)
+    .values([
+      {
+        ...profile,
+        alias: "Dot",
+        status: "connected",
+        credentialHash: randomBytes(32).toString("hex"),
+      },
+      { ...profile, alias: "Offline", status: "disconnected" },
+    ])
+    .returning();
+  process.send?.(dot.id);
+}
+async function answerMention() {
+  const pending = await host.db.select().from(agentMentionReplies);
+  if (!dot || pending.length !== 1 || pending[0].agentId !== dot.id)
+    throw Error("Expected one request for Dot.");
+  const { workspaceId, memberId, id: agentId } = dot;
+  const id = { workspaceId, memberId, agentId };
+  const reply = await host.db.transaction((tx) =>
+    registry.commands.get("thread.replyToAgentMention").run(
+      {
+        requestId: pending[0].requestId,
+        body: "The launch report is in the project folder.",
+      },
+      {
+        ...context(tx, { ...id, role: "member" }),
+        authenticatedMentionAgent: { ...id, name: "Dot" },
+      },
+    ),
+  );
+  process.send?.(reply.id);
+}
 process.on("message", (message) => {
   if (message === "seed") void run();
+  else if (message?.connectAgent) void connectAgent(message.connectAgent);
+  else if (message === "answerMention") void answerMention();
 });
 process.once("disconnect", async () => {
   await stop();

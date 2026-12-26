@@ -3,7 +3,11 @@ import { writeFile } from "node:fs/promises";
 import { _android, expect, type Page, type TestInfo } from "@playwright/test";
 import type { Scenario } from "./samples";
 
-export async function androidDriver(serial: string, origin: string) {
+export async function androidDriver(
+  serial: string,
+  origin: string,
+  launch?: () => void,
+) {
   if (!serial.startsWith("emulator-"))
     throw Error("Expected the dedicated test emulator.");
   const devices = await _android.devices({
@@ -11,34 +15,57 @@ export async function androidDriver(serial: string, origin: string) {
     omitDriverInstall: true,
   });
   const phone = devices.find((v) => v.serial() === serial);
-  if (!phone) throw Error("No such emulator");
-  const socket = "tcp:" + new URL(origin).port;
+  const disconnect = () => Promise.all(devices.map((d) => d.close()));
+  if (!phone) {
+    await disconnect();
+    throw Error("No such emulator");
+  }
+  const socket = `tcp:${new URL(origin).port}`;
   const adb = (...args: string[]) =>
     execFileSync("adb", ["-s", serial, ...args], {
       maxBuffer: 24 * 1024 * 1024,
     });
-  adb("reverse", socket, socket);
-  const view = await phone.webView(
-    { pkg: "app.worksystem.mobile.debug" },
-    { timeout: 20000 },
-  );
-  const page = await view.page();
-  page.setDefaultTimeout(12000);
-  const initialHeight = await page.evaluate(() => innerHeight);
-  return {
-    page,
-    grab: () => adb("exec-out", "screencap", "-p"),
-    // The view resizes to the IME inset. dumpsys also contains historical
-    // input sessions, which can report a keyboard after it has been dismissed.
-    keyboard: (height: number) => initialHeight - height > 100,
-    initialHeight,
-    tap: (x: number, y: number) =>
-      adb("shell", "input", "tap", String(x), String(y)),
-    async close() {
-      adb("reverse", "--remove", socket);
-      await Promise.all(devices.map((d) => d.close()));
-    },
-  };
+  let forwarded = false;
+  let closed = false;
+  async function close() {
+    if (closed) return;
+    closed = true;
+    try {
+      if (forwarded) adb("reverse", "--remove", socket);
+    } finally {
+      await disconnect();
+    }
+  }
+  try {
+    adb("reverse", socket, socket);
+    forwarded = true;
+    launch?.();
+    const view = await phone.webView(
+      { pkg: "app.worksystem.mobile.debug" },
+      { timeout: 20000 },
+    );
+    const page = await view.page();
+    page.setDefaultTimeout(12000);
+    const initialHeight = await page.evaluate(() => innerHeight);
+    return {
+      page,
+      shell: (...args: string[]) =>
+        adb("shell", ...args)
+          .toString("utf8")
+          .trim(),
+      grab: () => adb("exec-out", "screencap", "-p"),
+      // The view resizes to the IME inset. dumpsys also contains historical
+      // input sessions, which can report a keyboard after it has been dismissed.
+      keyboard: (height: number) => initialHeight - height > 100,
+      initialHeight,
+      tap: (x: number, y: number) =>
+        adb("shell", "input", "tap", String(x), String(y)),
+      close,
+    };
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }
 type Probe = Awaited<ReturnType<typeof androidDriver>>;
 export async function catalog(
@@ -57,6 +84,28 @@ export async function catalog(
   const back = async () => click("Back");
   const close = async () => click("Close");
   const reply = () => page.locator("textarea").last();
+  const focusReply = async () => {
+    if (!phone) return reply().tap();
+    await reply().click();
+
+    const target = await reply().boundingBox();
+    const values = await page.evaluate(() => ({
+      height: innerHeight,
+      ratio: devicePixelRatio,
+      screen: window.screen.height,
+    }));
+    if (!phone.keyboard(values.height) && target) {
+      const x = Math.round((target.x + target.width / 2) * values.ratio);
+      const y = Math.round(
+        (target.y +
+          target.height / 2 +
+          Math.max(0, (values.screen - values.height) / 2)) *
+          values.ratio,
+      );
+      phone.tap(x, y);
+    }
+    await expect(reply()).toBeFocused();
+  };
   const show = async (name: string, loading = false) => {
     if (!loading) {
       await page.evaluate(async () => {
@@ -123,13 +172,13 @@ export async function catalog(
       context.outputPath("screens.json"),
       JSON.stringify(reports, null, 2),
     );
-    if (phone) await writeFile(context.outputPath(name + ".png"), phone.grab());
+    if (phone) await writeFile(context.outputPath(`${name}.png`), phone.grab());
     else
       await page.screenshot({
-        path: context.outputPath(name + ".png"),
+        path: context.outputPath(`${name}.png`),
         animations: "disabled",
       });
-    console.log("Captured " + name);
+    console.log(`Captured ${name}`);
   };
   async function settled() {
     if (
@@ -155,11 +204,75 @@ export async function catalog(
     await click("Sign in");
     await expect(text("Dashboard")).toBeVisible();
     await settled();
+    if (process.env.MOBILE_APP_THEME === "dark") {
+      await page.locator(".m-workspace").click();
+      await click("Settings");
+      await row("Dark");
+      await expect(page.locator("html")).toHaveClass(/dark/);
+      if (process.env.MOBILE_CASE === "night") await show("05-settings");
+      await back();
+      await expect(text("Dashboard")).toBeVisible();
+    }
   }
   const start = process.env.MOBILE_CASE ?? "all";
   try {
     await logIn();
     await show("03-home");
+    if (start === "night") {
+      await click("Direct messages");
+      await expect(text("Anna Park")).toBeVisible();
+      await show("11-directs");
+      await click("Notifications");
+      await expect(button("Notification actions")).toBeVisible();
+      await show("15-activity");
+      await click("Project Files");
+      await expect(text("Dashboard")).toBeVisible();
+      await show("53-files");
+      await click("Home");
+      await row("campaign-files");
+      await row("Campaign.pdf");
+      await page.locator(".m-pdf-paper canvas").first().waitFor();
+      await show("59-pdf");
+      await back();
+      await back();
+      await click("Structured Data");
+      await expect(text("Warehouse")).toBeVisible();
+      await show("64-data");
+      await row("Warehouse");
+      await row("sales");
+      await row("orders");
+      await expect(button("id, 1001")).toBeVisible();
+      await show("67-table");
+      await back();
+      await back();
+      await back();
+      await click("Home");
+      await row("discussion");
+      const topic = page
+        .getByText("Kicking off the mobile pass", { exact: false })
+        .first();
+      await expect(topic).toBeVisible();
+      await show("25-channel");
+      await topic.click();
+      await expect(
+        page.getByText("The table can stay above", { exact: false }),
+      ).toBeVisible();
+      await show("30-thread");
+      await focusReply();
+      await page.keyboard.insertText("Please confirm the changes.");
+      await show("46-draft");
+      await back();
+      await back();
+    }
+    if (start === "direct") {
+      await click("Direct messages");
+      await row("Anna Park");
+      await expect(
+        page.getByRole("article").getByText("Are we ready for the review?"),
+      ).toBeVisible();
+      await show("14-direct");
+      await back();
+    }
     if (start === "all" || start === "account") {
       await page.locator(".m-workspace").click();
       await show("04-workspace-menu");
@@ -190,7 +303,9 @@ export async function catalog(
       await show("13-compose-group");
       await back();
       await row("Anna Park");
-      await expect(text("Are we ready for the review?")).toBeVisible();
+      await expect(
+        page.getByRole("article").getByText("Are we ready for the review?"),
+      ).toBeVisible();
       await show("14-direct");
       await back();
       await click("Notifications");
@@ -227,6 +342,16 @@ export async function catalog(
       await expect(text("Anna Park")).toBeVisible();
       await show("24-search-people");
       await back();
+    }
+    if (start === "writer") {
+      await row("discussion");
+      await page
+        .getByText("Kicking off the mobile pass", { exact: false })
+        .first()
+        .click();
+      await expect(
+        page.getByText("The table can stay above", { exact: false }),
+      ).toBeVisible();
     }
     if (start === "all" || start === "chat") {
       await row("discussion");
@@ -307,31 +432,22 @@ export async function catalog(
       await row("Link a file");
       await show("44-file-picker");
       await close();
-      await reply().click();
-      if (phone) {
-        const target = await reply().boundingBox();
-        const values = await page.evaluate(() => ({
-          height: innerHeight,
-          ratio: devicePixelRatio,
-          screen: window.screen.height,
-        }));
-        if (!phone.keyboard(values.height) && target) {
-          const x = Math.round((target.x + target.width / 2) * values.ratio);
-          const y = Math.round(
-            (target.y +
-              target.height / 2 +
-              Math.max(0, (values.screen - values.height) / 2)) *
-              values.ratio,
-          );
-          phone.tap(x, y);
-        }
-      }
-      await reply().fill("Sounds good. I’ll pair with @m");
-      await expect(page.locator(".m-suggestions").first()).toBeVisible();
+    }
+    if (start === "all" || start === "chat" || start === "writer") {
+      await focusReply();
+      await page.keyboard.insertText("Sounds good. I’ll pair with @");
+      await expect(
+        page.getByLabel("Mentions").getByText("Mina Kim"),
+      ).toBeVisible();
       await show("45-mentions");
-      await reply().fill("I’ll take the table view.");
+      await reply().selectText();
+      await page.keyboard.press("Backspace");
+      await expect(reply()).toHaveValue("");
+      await page.keyboard.insertText("I’ll take the table view.");
+      await expect(reply()).toHaveValue("I’ll take the table view.");
       await show("46-draft");
       await click("Send to channel");
+      await expect(reply()).toHaveValue("I’ll take the table view.");
       await show("47-also-send");
       await reply().fill(
         "Thanks for the review.\nI’ll keep the first column visible while you scroll.\n한글 입력도 확인했습니다.",
@@ -360,7 +476,7 @@ export async function catalog(
       await back();
       await back();
     }
-    if (start === "all" || start === "files") {
+    if (start === "all" || start === "files" || start === "project") {
       await click("Project Files");
       await show("53-files");
       await row("Dashboard");

@@ -18,7 +18,10 @@ targets = [
 ]
 if not targets:
     raise ValueError("No simulator UI test targets were built")
-fixture = {key: os.environ.pop(key) for key in ["MOBILE_TEST_ORIGIN", "MOBILE_TEST_PASSWORD"]}
+fixture = {key: os.environ.pop(key) for key in [
+    "MOBILE_TEST_ORIGIN", "MOBILE_TEST_PASSWORD",
+    "MOBILE_OTHER_ORIGIN", "MOBILE_OTHER_PASSWORD",
+]}
 for target in targets:
     target.setdefault("EnvironmentVariables", {}).update(fixture)
 local = plan.with_name("PhoneIntegration.xctestrun")
