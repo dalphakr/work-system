@@ -33,6 +33,8 @@ final class WorkspaceClient {
     private final SessionVault vault;
     private final Set<String> allowed = new HashSet<>();
     private final ConcurrentHashMap<String,Call> requests = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String,MediaTransfer> transfers = new ConcurrentHashMap<>();
+    private final OkHttpClient reads = client.newBuilder().retryOnConnectionFailure(true).build();
     private final Consumer<JSONObject> send;
     private WebSocket socket;
     private String origin;
@@ -69,6 +71,7 @@ final class WorkspaceClient {
         stopStream();
         for (Call request : requests.values()) request.cancel();
         requests.clear();
+        endTransfers();
         cookie = "";
         origin = "";
         vault.clear();
@@ -86,8 +89,20 @@ final class WorkspaceClient {
         closed = true;
         generation++;
         stopStream();
+        endTransfers();
         client.dispatcher().cancelAll();
         client.connectionPool().evictAll();
+    }
+
+    private void endTransfers() {
+        for (MediaTransfer stream : transfers.values()) stream.close();
+        transfers.clear();
+    }
+
+    private static boolean readRequest(String operation, String command) {
+        return operation.equals("mediaOpen") || operation.equals("avatar")
+                || command.matches("(?:.*\\.)?(?:get|list|describe|rows|read|readAtRef|listTree|listInChannel|listReplies|getSummary|listMembers|listAgents|listFollowed|listSent|listSentChannels|listShares|listFiles|listMentions|mentionable|mentionableAgents|shareTargets|savedCount|getConversation|getChannel|getThread|getOrigin|getInfo)")
+                || command.startsWith("search.");
     }
 
     private synchronized Request.Builder endpoint(String address, String path) throws IOException {
@@ -133,6 +148,19 @@ final class WorkspaceClient {
     Object perform(JSONObject message) throws Exception {
         String id = message.getString("id");
         String op = message.getString("op");
+        if (op.equals("mediaClose")) {
+            MediaTransfer transfer = transfers.remove(message.getString("transfer"));
+            if (transfer != null) transfer.close();
+            return true;
+        }
+        if (op.equals("mediaRead")) {
+            String token = message.getString("transfer");
+            MediaTransfer transfer = transfers.get(token);
+            if (transfer == null) throw new IOException();
+            JSONObject chunk = transfer.next(message.getString("origin"),message.getInt("offset"));
+            if (transfers.get(token) != transfer) throw new IOException();
+            return chunk;
+        }
         int started;
         Call call;
         boolean image = op.equals("avatar");
@@ -153,13 +181,21 @@ final class WorkspaceClient {
                 case "clear": clear(); return true;
                 case "stream": stream(message); return true;
                 case "stop": stopStream(); return true;
+                case "mediaOpen":
                 case "avatar":
                 case "command": break;
                 default: throw new IOException();
             }
             String address = message.getString("origin");
             Request request;
-            if (image) {
+            if (op.equals("mediaOpen")) {
+                if (cookie.isEmpty() || transfers.size() >= 4
+                        || !message.getString("transfer").matches("[a-f0-9-]{36}")) throw new IOException();
+                request = endpoint(address, "/api/project-media")
+                        .header("Accept-Encoding", "identity")
+                        .post(RequestBody.create(message.getJSONObject("body").toString(),
+                                MediaType.get("application/json"))).build();
+            } else if (image) {
                 String path = message.getString("path");
                 if (!path.matches("/api/avatars/[a-zA-Z0-9_-]+(?:\\?v=[a-f0-9]+)?")) throw new IOException();
                 request = endpoint(address,path).get().build();
@@ -175,32 +211,58 @@ final class WorkspaceClient {
                         .build();
             }
             started = generation;
-            call = client.newCall(request);
+            call = (readRequest(op,message.optString("name")) ? reads : client).newCall(request);
             requests.put(id,call);
         }
-        try (Response response = call.execute()) {
-            if (response.isRedirect()) throw new IOException();
-            if (image) {
-                if (!response.isSuccessful() || !"image/webp".equals(response.header("content-type"))) {
-                    throw new IOException();
+        try {
+            Response response = call.execute();
+            if (op.equals("mediaOpen") && response.code() == 200) {
+                try {
+                    String token = message.getString("transfer");
+                    synchronized(this) {
+                        if (closed || started != generation || call.isCanceled() || transfers.size() >= 4) {
+                            throw new IOException();
+                        }
+                        MediaTransfer stream = new MediaTransfer(response,origin);
+                        if (transfers.putIfAbsent(token,stream) != null) throw new IOException();
+                        return stream.metadata();
+                    }
+                } catch (Exception error) {
+                    response.close();
+                    throw error;
                 }
-                return "data:image/webp;base64," + Base64.encodeToString(response.body().bytes(), Base64.NO_WRAP);
             }
-            String payload = response.body().string();
-            Object data = new JSONTokener(payload).nextValue();
-            synchronized (this) {
-                if (closed || started != generation || call.isCanceled()) throw new IOException();
-                if (response.isSuccessful()) {
-                    for (Cookie set : Cookie.parseAll(call.request().url(),response.headers())) {
-                        if (!set.name().matches("(?:__Secure-)?ws-[0-9a-f]{10}\\.session_token")
-                                || (!call.request().isHttps() && set.secure())) continue;
-                        String next = set.expiresAt() <= System.currentTimeMillis() ? "" : set.name() + "=" + set.value();
-                        vault.store(object("origin",origin,"cookie",next));
-                        cookie = next;
+            try (response) {
+                if (response.isRedirect()) throw new IOException();
+                if (image) {
+                    if (!response.isSuccessful() || !"image/webp".equals(response.header("content-type"))) {
+                        throw new IOException();
+                    }
+                    return "data:image/webp;base64," + Base64.encodeToString(response.body().bytes(), Base64.NO_WRAP);
+                }
+                if (op.equals("mediaOpen")) {
+                    String text = response.peekBody(65536).string();
+                    JSONObject problem;
+                    try { problem = new JSONObject(text); }
+                    catch (JSONException ignored) { problem = new JSONObject(); }
+                    return object("status", response.code(), "body", problem);
+                }
+                String payload = response.body().string();
+                Object data = new JSONTokener(payload).nextValue();
+                synchronized (this) {
+                    if (closed || started != generation || call.isCanceled()) throw new IOException();
+                    if (response.isSuccessful()) {
+                        for (Cookie set : Cookie.parseAll(call.request().url(),response.headers())) {
+                            if (!set.name().matches("(?:__Secure-)?ws-[0-9a-f]{10}\\.session_token")
+                                    || (!call.request().isHttps() && set.secure())) continue;
+                            String next = set.expiresAt() <= System.currentTimeMillis() ? "" : set.name() + "=" + set.value();
+                            vault.store(object("origin",origin,"cookie",next));
+                            cookie = next;
+                        }
                     }
                 }
+                return object("status",response.code(),"body",data);
             }
-            return object("status",response.code(),"body",data);
         } finally { requests.remove(id); }
     }
 }

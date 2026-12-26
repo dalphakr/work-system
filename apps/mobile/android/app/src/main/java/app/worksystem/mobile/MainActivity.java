@@ -196,6 +196,9 @@ public final class MainActivity extends Activity {
                         if (op.equals("stream") && !foreground) throw new IllegalStateException();
                         resolve(id,workspace.perform(request));
                     } catch (Exception failed) {
+                        if (BuildConfig.DEBUG) {
+                            android.util.Log.w("MobileTransport", op + " failed: " + failed.getClass().getSimpleName());
+                        }
                         reject(id,"Couldn't reach this workspace. Check your connection and try again.");
                     }
                 });

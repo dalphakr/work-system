@@ -108,7 +108,10 @@ export function native<T>(
       reject(signal?.reason ?? new Error("The request timed out. Try again."));
       receiver.postMessage(JSON.stringify({ op: "cancel", id }));
     };
-    const timer = setTimeout(cancel, op === "export" ? 300_000 : 90_000);
+    const timer = setTimeout(
+      cancel,
+      op === "export" || op === "mediaOpen" ? 300_000 : 90_000,
+    );
     pending.set(id, {
       resolve(value) {
         cleanup();
