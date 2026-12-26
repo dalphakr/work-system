@@ -63,4 +63,20 @@ for model in iPhone-16-Pro iPhone-13-mini iPhone-16-Pro-Max;do
   done
   stop_device
   echo "$model: $(find "$directory" -name '*.png'|wc -l) frames"
+  python3 - "$directory" <<'PY'
+import json, pathlib, sys
+root=pathlib.Path(sys.argv[1])
+screens=[json.loads(p.read_text()) for p in sorted(root.glob("*.json"))]
+assert len(screens)>=35, len(screens)
+for s in screens:
+    assert s['selected']==s['section'], s
+    assert len(s['items'])==5, s
+    assert (root/(s['id']+'.png')).is_file()
+    if s['unread']:
+        assert s['badges'][1]=='3' and s['badges'].count('<none>')==2, s
+    else:
+        assert s['badges'].count('<none>')==5, s
+    if s['accessibilityStudy']:
+        print(s['id'],s['sizeCategory'],s['bold'])
+PY
 done

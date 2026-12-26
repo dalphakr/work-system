@@ -2,21 +2,27 @@ import UIKit
 
 /// Root tab bar study for the Work System iPhone app. Design code only.
 /// UIKit draws the bar, its Liquid Glass and the selection in every variant.
-/// Study v2: Home keeps an unread signal (a dot while channels or followed threads are unread),
-/// DMs and Activity keep counts, and the badge lookup no longer shadows its own name.
+/// Study v3
+/// - Badges are part of each item when it is created, then applied again after the bar is installed
+///   (end of init, viewIsAppearing, viewDidAppear). v1 and v2 applied them only in viewDidLoad, which UIKit
+///   runs while viewControllers is still being assigned, so no badge was ever drawn.
+/// - unselectedItemTintColor and the appearance's normal icon and title colors are gone. iOS 26.5 ignored
+///   them in the v1 captures and drew every unselected item in label ink.
+/// - labels-light keeps only what iOS 26.5 honoured: regular titles when unselected, medium when selected,
+///   light symbols. Its appearance also carries the ink badge so the appearance cannot reset it to red.
 final class TabStudy: UITabBarController {
     /// current       Today's bar for comparison: long titles, filled symbol when selected, red badges (Home count, Messages count, Notifications dot).
-    /// labels        Short titles, one outline symbol in both states, secondary ink when unselected, ink badges (Home dot, DMs and Activity counts).
-    /// labels-light  Labels with light symbols and regular-weight titles set through UITabBarAppearance.
+    /// labels        Short titles in the system weight, one regular outline symbol in both states, ink badges (Home dot, DMs and Activity counts).
+    /// labels-light  Proposal. Short titles, regular when unselected and medium when selected, light outline symbols, ink badges.
     /// icons         No visible titles, the same outline symbols, spoken names for VoiceOver, ink badges.
     /// icons-red     Icons with the system red badge, to judge badge emphasis.
     static let variants: [String] = ["current", "labels", "labels-light", "icons", "icons-red"]
 
     private let variant: String
-    private let unread: Bool
+    private var unread: Bool
 
     init(variant: String, section: Int, unread: Bool) {
-        self.variant = Self.variants.contains(variant) ? variant : "labels"
+        self.variant = Self.variants.contains(variant) ? variant : "labels-light"
         self.unread = unread
         super.init(nibName: nil, bundle: nil)
         viewControllers = Destination.allCases.map { destination in
@@ -25,6 +31,7 @@ final class TabStudy: UITabBarController {
             return navigation
         }
         selectedIndex = min(max(section, 0), Destination.allCases.count - 1)
+        applyBadges()
     }
 
     required init?(coder: NSCoder) {
@@ -35,30 +42,78 @@ final class TabStudy: UITabBarController {
         super.viewDidLoad()
         // The product tint is monochrome in every variant.
         view.tintColor = .label
-        if variant != "current" {
-            tabBar.unselectedItemTintColor = .secondaryLabel
-        }
         if variant == "labels-light" {
             applyQuietTitles()
         }
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
         applyBadges()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        applyBadges()
+    }
+
+    /// Changes the unread state after the bar is on screen, the way the app updates it from the server.
+    func setUnread(_ unread: Bool) {
+        self.unread = unread
+        applyBadges()
+    }
+
+    /// The badge each tab item carries right now, in tab order. nil means no badge, "" means the dot.
+    var badgeValues: [String?] {
+        (tabBar.items ?? []).map { $0.badgeValue }
+    }
+
+    private var usesInkBadges: Bool {
+        variant != "current" && variant != "icons-red"
+    }
+
     private func item(for destination: Destination) -> UITabBarItem {
+        let item: UITabBarItem
         if variant == "current" {
-            return UITabBarItem(
+            item = UITabBarItem(
                 title: destination.longTitle,
                 image: UIImage(systemName: destination.symbol),
                 selectedImage: UIImage(systemName: destination.symbol + ".fill")
             )
+        } else {
+            // One outline symbol for both states. Selection is the system lens and the title weight.
+            let weight: UIImage.SymbolWeight = variant == "labels-light" ? .light : .regular
+            let symbol = UIImage(systemName: destination.symbol, withConfiguration: UIImage.SymbolConfiguration(weight: weight))
+            let showsTitle = variant.hasPrefix("labels")
+            item = UITabBarItem(title: showsTitle ? destination.shortTitle : nil, image: symbol, selectedImage: symbol)
+            item.accessibilityLabel = destination.spokenName
         }
-        // One outline symbol for both states. Selection is the system lens and full ink.
-        let weight: UIImage.SymbolWeight = variant == "labels-light" ? .light : .regular
-        let symbol = UIImage(systemName: destination.symbol, withConfiguration: UIImage.SymbolConfiguration(weight: weight))
-        let showsTitle = variant.hasPrefix("labels")
-        let item = UITabBarItem(title: showsTitle ? destination.shortTitle : nil, image: symbol, selectedImage: symbol)
-        item.accessibilityLabel = destination.spokenName
+        style(item, for: destination)
         return item
+    }
+
+    private func applyBadges() {
+        for (index, controller) in (viewControllers ?? []).enumerated() {
+            guard let destination = Destination(rawValue: index) else { continue }
+            style(controller.tabBarItem, for: destination)
+        }
+        // The bar's own items, in case UIKit holds copies of the controllers' items.
+        for (index, item) in (tabBar.items ?? []).enumerated() {
+            guard let destination = Destination(rawValue: index) else { continue }
+            style(item, for: destination)
+        }
+    }
+
+    private func style(_ item: UITabBarItem, for destination: Destination) {
+        let value = unread ? badge(for: destination) : nil
+        item.badgeValue = value?.text
+        // iOS 26 may not announce badges by itself, so the spoken value is explicit.
+        item.accessibilityValue = value?.spoken
+        if usesInkBadges {
+            item.badgeColor = .label
+            item.setBadgeTextAttributes([.foregroundColor: UIColor.systemBackground], for: .normal)
+            item.setBadgeTextAttributes([.foregroundColor: UIColor.systemBackground], for: .selected)
+        }
     }
 
     private func applyQuietTitles() {
@@ -66,28 +121,15 @@ final class TabStudy: UITabBarController {
         appearance.configureWithDefaultBackground()
         let layouts = [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance]
         for layout in layouts {
-            layout.normal.iconColor = .secondaryLabel
-            layout.normal.titleTextAttributes = [.foregroundColor: UIColor.secondaryLabel, .font: UIFont.systemFont(ofSize: 10, weight: .regular)]
-            layout.selected.iconColor = .label
-            layout.selected.titleTextAttributes = [.foregroundColor: UIColor.label, .font: UIFont.systemFont(ofSize: 10, weight: .medium)]
+            layout.normal.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 10, weight: .regular)]
+            layout.selected.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 10, weight: .medium)]
+            for state in [layout.normal, layout.selected] {
+                state.badgeBackgroundColor = .label
+                state.badgeTextAttributes = [.foregroundColor: UIColor.systemBackground]
+            }
         }
         tabBar.standardAppearance = appearance
         tabBar.scrollEdgeAppearance = appearance
-    }
-
-    private func applyBadges() {
-        let inkBadges = variant != "current" && variant != "icons-red"
-        for (index, destination) in Destination.allCases.enumerated() {
-            guard let item = viewControllers?[index].tabBarItem else { continue }
-            let value = unread ? self.badge(for: destination) : nil
-            item.badgeValue = value?.text
-            // iOS 26 may not announce badges by itself, so the spoken value is explicit.
-            item.accessibilityValue = value?.spoken
-            if inkBadges {
-                item.badgeColor = .label
-                item.setBadgeTextAttributes([.foregroundColor: UIColor.systemBackground], for: .normal)
-            }
-        }
     }
 
     /// Today Home carries a count of mentions and unread threads, Messages a count, Notifications a dot.
@@ -298,3 +340,4 @@ private final class StudyList: UITableViewController {
         }
     }
 }
+

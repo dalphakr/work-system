@@ -18,6 +18,7 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
     private var controller: TabStudy?
     private var index = 0
     private var entries = [(name: String, section: Int, unread: Bool, dark: Bool)]()
+    private var largeStart = 0
     private let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
@@ -31,6 +32,17 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             entries.append((name, 3, true, true))
             entries.append((name, 0, false, true))
         }
+        for name in TabStudy.variants {
+            entries.append((name, 3, true, false))
+            entries.append((name, 0, true, true))
+            entries.append((name, 1, true, true))
+            entries.append((name, 2, true, true))
+        }
+        largeStart = entries.count
+        for name in ["labels", "labels-light", "icons"] where TabStudy.variants.contains(name) {
+            entries.append((name, 0, true, false))
+            entries.append((name, 3, true, true))
+        }
         present()
     }
 
@@ -41,11 +53,21 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
         }
         let item = entries[index]
         let selected = TabStudy(variant: item.name, section: item.section, unread: item.unread)
+        if index >= largeStart {
+            selected.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            selected.traitOverrides.legibilityWeight = .bold
+        }
         controller = selected
         window?.overrideUserInterfaceStyle = item.dark ? .dark : .light
         window?.rootViewController = selected
         window?.makeKeyAndVisible()
         guard ProcessInfo.processInfo.arguments.contains("-CollectSamples") else { return }
+        if index >= 35 {
+            selected.setUnread(false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                selected.setUnread(item.unread)
+            }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in self?.markFrame() }
     }
 
@@ -55,12 +77,18 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
         let mode = item.dark ? "dark" : "light"
         let name = String(format: "%02d-", index) + "\(mode)-\(item.section)"
         let screen = window.windowScene?.screen
+        let badgeValues = controller.badgeValues.map { $0 ?? "<none>" }
         let report: [String: Any] = [
             "id": name, "variant": item.name, "section": item.section, "unread": item.unread,
             "mode": mode, "screen": String(describing: window.bounds),
             "bar": String(describing: controller.tabBar.convert(controller.tabBar.bounds, to: window)),
             "scale": screen?.scale ?? 0,
             "selected": controller.selectedIndex,
+            "badges": badgeValues,
+            "accessibilityValues": controller.tabBar.items?.map { $0.accessibilityValue ?? "" } ?? [],
+            "sizeCategory": controller.tabBar.traitCollection.preferredContentSizeCategory.rawValue,
+            "bold": controller.tabBar.traitCollection.legibilityWeight == .bold,
+            "accessibilityStudy": index >= largeStart,
             "items": controller.tabBar.items?.map { $0.accessibilityLabel ?? $0.title ?? "" } ?? []
         ]
         do {
