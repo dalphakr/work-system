@@ -106,7 +106,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
         chrome.reset()
         for task in pending.values { task.cancel() }
         pending.removeAll()
-        session.stop()
+        session.disconnect()
         discardExport()
     }
 

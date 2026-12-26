@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { fileCommentCommands } from "@work-system/protocol/file-comments";
+import { projectMediaFormat } from "@work-system/protocol/project-media";
 import { fileCommands } from "@work-system/protocol/projects";
 import {
   CopyIcon,
@@ -52,6 +53,7 @@ import {
   useTask,
 } from "../workspace";
 import { children, inspect } from "./kinds";
+import { readProjectMedia } from "./project-media";
 import "./files.css";
 
 type FolderRoute = Extract<Route, { kind: "folder" }>;
@@ -196,17 +198,35 @@ function Folder({ route }: { route: FolderRoute }) {
 
 function OpenFile({ route }: { route: ProjectFile }) {
   const { projectId, path, ref } = route;
+  const { api } = useApp();
   const project = useProjects().data?.projects.find((p) => p.id === projectId);
-  const latest = useRead(fileCommands.read, { projectId, path }, !ref, "files");
+  const media = projectMediaFormat(path) !== null;
+  const [progress, set] = useState("");
+  const remote = useQuery({
+    queryKey: ["files", "project-media", projectId, path, ref],
+    enabled: media,
+    gcTime: 0,
+    queryFn: ({ signal }) =>
+      readProjectMedia(api, { projectId, path, ref }, signal, (offset, total) =>
+        set(`${fileSize(offset)} / ${fileSize(total)}`),
+      ),
+  });
+  const latest = useRead(
+    fileCommands.read,
+    { projectId, path },
+    !ref && !media,
+    "files",
+  );
   const snapshot = useRead(
     fileCommands.readAtRef,
     { projectId, path, ref: ref ?? "" },
-    !!ref,
+    !!ref && !media,
     "files",
   );
-  const query = ref ? snapshot : latest;
+  const query = media ? remote : ref ? snapshot : latest;
   const bytes = useMemo(() => {
     if (!query.data) return;
+    if ("bytes" in query.data) return query.data.bytes;
     return query.data.encoding === "base64"
       ? fromBase64(query.data.content)
       : new TextEncoder().encode(query.data.content);
@@ -222,6 +242,7 @@ function OpenFile({ route }: { route: ProjectFile }) {
       context={context}
       query={query}
       bytes={bytes}
+      progress={media ? progress : undefined}
       revision={query.data?.revision}
     />
   );

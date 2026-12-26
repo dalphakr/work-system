@@ -79,7 +79,21 @@ private struct Registration: Codable {
     }
 }
 
-private final class TransportDelegate: NSObject, URLSessionTaskDelegate {
+private final class TransportDelegate: NSObject, URLSessionDownloadDelegate {
+    // URLSession owns the download URL until its async download returns. Do not
+    // expose that URL or the workspace credentials to the document.
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {}
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        let limit = MediaTransfer.limit(downloadTask.response)
+        if totalBytesWritten > limit || totalBytesExpectedToWrite > limit {
+            downloadTask.cancel()
+        }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
@@ -87,11 +101,54 @@ private final class TransportDelegate: NSObject, URLSessionTaskDelegate {
     }
 }
 
+private final class MediaTransfer {
+    private let file: FileHandle
+    private let size: Int
+    private let mime: String
+    private let revision: String
+    private var offset = 0
+
+    static func limit(_ response: URLResponse?) -> Int64 {
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return 65_536 }
+        let type = response?.mimeType ?? ""
+        if type == "application/pdf" { return 50 << 20 }
+        if type.hasPrefix("audio/") || type.hasPrefix("video/") { return 100 << 20 }
+        return 0
+    }
+
+    init(_ url: URL, response: HTTPURLResponse) throws {
+        guard let type = response.mimeType, let count = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              Self.limit(response) > 0, count == response.expectedContentLength, count <= Self.limit(response),
+              let sha = response.value(forHTTPHeaderField: "X-Work-System-Revision"),
+              sha.range(of: #"^[0-9a-f]{40}(?:[0-9a-f]{24})?$"#, options: .regularExpression) != nil
+        else { throw MobileError.invalidResponse }
+        file = try FileHandle(forReadingFrom: url)
+        size = count
+        mime = type
+        revision = sha
+    }
+
+    var metadata: [String: Any] {
+        ["status": 200, "size": size, "mime": mime, "revision": revision]
+    }
+
+    func next(from position: Int) throws -> [String: Any] {
+        guard offset == position, offset < size,
+              let part = try file.read(upToCount: min(size - offset, 192 * 1024)), !part.isEmpty
+        else { throw MobileError.invalidResponse }
+        offset += part.count
+        return ["offset": position, "data": part.base64EncodedString()]
+    }
+
+    deinit { try? file.close() }
+}
+
 @MainActor
 final class WorkspaceSession {
     private let commands: Set<String>
     private var registration: Registration?
     private var generation = 0
+    private var transfers: [String: MediaTransfer] = [:]
     private var socket: URLSessionWebSocketTask?
     private let transport: URLSession
     var emit: (([String: Any]) -> Void)?
@@ -112,10 +169,15 @@ final class WorkspaceSession {
     }
 
     private func clear() throws {
-        stop()
+        disconnect()
         generation += 1
         registration = nil
         try Registration.remove()
+    }
+
+    func disconnect() {
+        stop()
+        transfers.removeAll()
     }
 
     func stop() {
@@ -173,6 +235,44 @@ final class WorkspaceSession {
         }
     }
 
+    private func media(_ op: String, origin: String, args: [String: Any]) async throws -> Any {
+        guard let session = registration, session.origin == origin, !session.cookie.isEmpty,
+              let token = args["transfer"] as? String, UUID(uuidString: token) != nil
+        else { throw MobileError.staleSession }
+        if op == "mediaClose" {
+            transfers.removeValue(forKey: token)
+            return true
+        }
+        if op == "mediaRead" {
+            guard let transfer = transfers[token], let position = args["offset"] as? Int
+            else { throw MobileError.invalidResponse }
+            return try transfer.next(from: position)
+        }
+        guard let body = args["body"] as? [String: Any], transfers.count < 4, transfers[token] == nil
+        else { throw MobileError.invalidResponse }
+        let start = generation
+        var post = try request(origin, path: "/api/project-media")
+        post.httpMethod = "POST"
+        post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        post.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        post.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (url, answer) = try await transport.download(for: post, delegate: TransportDelegate())
+        // Closing the last file handle also releases the file on cancellation.
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Task.checkCancellation()
+        guard generation == start, registration?.cookie == session.cookie,
+              let http = answer as? HTTPURLResponse, http.url == post.url,
+              transfers.count < 4, transfers[token] == nil else { throw MobileError.staleSession }
+        if http.statusCode != 200 {
+            let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+            let error = bytes.count < 65_536 ? try? JSONSerialization.jsonObject(with: bytes) : nil
+            return ["status": http.statusCode, "body": error ?? NSNull()] as [String: Any]
+        }
+        let transfer = try MediaTransfer(url, response: http)
+        transfers[token] = transfer
+        return transfer.metadata
+    }
+
     func perform(_ op: String, args: [String: Any]) async throws -> Any {
         let origin = args["origin"] as? String ?? ""
         switch op {
@@ -196,6 +296,8 @@ final class WorkspaceSession {
             try stream(origin, id: streamId, after: after)
             return true
         case "stop": stop(); return true
+        case "mediaOpen", "mediaRead", "mediaClose":
+            return try await media(op, origin: origin, args: args)
         case "command", "avatar": break
         default: throw MobileError.unavailable
         }
