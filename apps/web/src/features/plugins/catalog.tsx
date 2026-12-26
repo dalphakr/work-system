@@ -167,19 +167,14 @@ export function CustomAppsMenu(p: SidebarProps) {
   const [notices] = useState(() => createToastManager());
   const client = useQueryClient(),
     pins = usePluginPins(p.session);
-  const [add, setAdd] = useState<Source | "directory" | null>(null),
+  const [add, setAdd] = useState<Source | null>(null),
     [remove, setRemove] = useState<string>();
   const workspaceNotices = useFrameToastManager();
-  function installer(
-    directory: boolean,
-    close: () => void,
-    sidebar: SidebarProps,
-  ) {
+  function installer(close: () => void, sidebar: SidebarProps) {
     return (
       <InstallPlugin
         key={JSON.stringify(catalogKey(sidebar.session))}
         {...sidebar}
-        directory={directory}
         onViewPlugin={(plugin) => {
           close();
           sidebar.navigate(details("installed", plugin.id, plugin.displayName));
@@ -209,10 +204,9 @@ export function CustomAppsMenu(p: SidebarProps) {
       />
     );
   }
-  function startInstall(directory: boolean) {
-    if (p.showDialog)
-      p.showDialog((close, sidebar) => installer(directory, close, sidebar));
-    else setAdd(directory ? "directory" : "installed");
+  function startInstall() {
+    if (p.showDialog) p.showDialog(installer);
+    else setAdd("installed");
   }
   const byId = new Map(
     data.rows.map((row) => [
@@ -277,8 +271,7 @@ export function CustomAppsMenu(p: SidebarProps) {
             ? pluginKey("dev", active.pluginId)
             : active?.pluginId
         }
-        onBrowsePlugins={() => startInstall(true)}
-        onAddPlugin={() => startInstall(false)}
+        onAddPlugin={startInstall}
         onLoadFromFolder={() => {
           if (p.showDialog)
             p.showDialog((close, sidebar) => (
@@ -346,8 +339,7 @@ export function CustomAppsMenu(p: SidebarProps) {
       {!!(action.error || pins.error) && (
         <p role="alert">{(action.error ?? pins.error)?.message}</p>
       )}
-      {(add === "installed" || add === "directory") &&
-        installer(add === "directory", () => setAdd(null), p)}
+      {add === "installed" && installer(() => setAdd(null), p)}
       {add === "dev" && <LoadDevPlugin {...p} close={() => setAdd(null)} />}
       {selected && (
         <RemoveInstalledPlugin

@@ -105,20 +105,20 @@ export function InstallPlugin(
   p: SidebarProps & {
     close: () => void;
     onAdded: (plugin: PluginItem) => void;
-    directory?: boolean;
     onViewPlugin?: (plugin: PluginItem) => void;
   },
 ) {
   const client = useQueryClient();
   const key = catalogKey(p.session);
+  const [directory, setDirectory] = useState(false);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [directoryChanged, setDirectoryChanged] = useState(false);
-  const installed = useInstalledCatalog(p.session, !!p.directory);
+  const installed = useInstalledCatalog(p.session, directory);
   const listing = useQuery({
     queryKey: [...key, "directory"],
     queryFn: ({ signal }) => p.command(c.browse, {}, signal),
-    enabled: !!p.directory,
+    enabled: directory,
     staleTime: 60000,
     retry: false,
   });
@@ -136,13 +136,13 @@ export function InstallPlugin(
   useEffect(() => () => inspecting.current?.abort(), []);
   const projects = useQuery({
     queryKey: ["plugin-projects", p.session.workspace.id, p.session.member.id],
-    enabled: !p.directory && values.source === "project",
+    enabled: !directory && values.source === "project",
     queryFn: ({ signal }) => p.command(projectCommands.browse, {}, signal),
   });
   const { projectId, folderPath } = values;
   const paths = useQuery({
     queryKey: [...key, "candidates", projectId],
-    enabled: values.source === "project" && !!projectId,
+    enabled: !directory && values.source === "project" && !!projectId,
     queryFn: ({ signal }) =>
       p.command(c.listCandidates, { projectId: projectId ?? "" }, signal),
   });
@@ -351,7 +351,7 @@ export function InstallPlugin(
       p.close();
     }
   }
-  if (p.directory && !inspected) {
+  if (directory && !inspected) {
     const rows = installed.data ?? [];
     const entries =
       listing.isError || (directoryChanged && listing.fetchStatus !== "idle")
@@ -422,6 +422,12 @@ export function InstallPlugin(
           if (!open) close();
         }}
         workspaceName={p.session.workspace.name}
+        onBrowsePlugins={() => {
+          resetReview();
+          setSelection(undefined);
+          setValues(initialAddPluginValues);
+          setDirectory(true);
+        }}
         content={
           inspected
             ? {

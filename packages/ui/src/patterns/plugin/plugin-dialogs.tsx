@@ -44,6 +44,12 @@ import {
   InputGroupText,
 } from "@work-system/ui/components/ui/input-group";
 import {
+  Item,
+  ItemContent,
+  ItemMedia,
+  ItemTitle,
+} from "@work-system/ui/components/ui/item";
+import {
   RadioGroup,
   RadioGroupItem,
 } from "@work-system/ui/components/ui/radio-group";
@@ -62,8 +68,13 @@ import {
   TabsTrigger,
 } from "@work-system/ui/components/ui/tabs";
 import { formatFileSize } from "@work-system/ui/patterns/files/file-format";
-import { CircleAlertIcon, TriangleAlertIcon } from "lucide-react";
-import { type ReactNode, useId } from "react";
+import {
+  ChevronRightIcon,
+  CircleAlertIcon,
+  CompassIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import { type ReactNode, useId, useRef } from "react";
 import { PluginIcon } from "./plugin-icon";
 import {
   getPluginConnectionStatus,
@@ -158,6 +169,8 @@ export type AddPluginDialogProps = {
   onOpenChange?: (open: boolean) => void;
   workspaceName: string;
   content: AddPluginDialogContent;
+  /** Replaces the source step with the directory when available. */
+  onBrowsePlugins?: () => void;
   onValuesChange?: (values: AddPluginSourceValues) => void;
   /** Opens the file chooser for a package. */
   onChooseFile?: () => void;
@@ -191,17 +204,33 @@ export function AddPluginDialog({
   onOpenChange,
   workspaceName,
   content,
+  onBrowsePlugins,
   ...props
 }: AddPluginDialogProps) {
+  // The directory replaces this dialog. Returning focus to Apps in between
+  // would let a repeated Enter reopen the menu behind the directory.
+  const openingDirectory = useRef(false);
+  const canBrowse = content.step === "source" && !!onBrowsePlugins;
+  function openDirectory() {
+    if (openingDirectory.current || !onBrowsePlugins) return;
+    openingDirectory.current = true;
+    onBrowsePlugins();
+  }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-slot="add-plugin-dialog"
+        initialFocus={canBrowse ? true : undefined}
+        finalFocus={canBrowse ? () => !openingDirectory.current : undefined}
         className="max-h-11/12 overflow-hidden sm:max-w-120"
         style={{ maxHeight: "calc(100dvh - 16 * var(--spacing))" }}
       >
         {content.step === "source" ? (
-          <AddPluginSourceStep content={content} {...props} />
+          <AddPluginSourceStep
+            content={content}
+            {...props}
+            onBrowsePlugins={canBrowse ? openDirectory : undefined}
+          />
         ) : (
           <AddPluginReviewStep
             content={content}
@@ -220,6 +249,7 @@ function pluginFolderLabel(path: string) {
 
 function AddPluginSourceStep({
   content,
+  onBrowsePlugins,
   onValuesChange,
   onChooseFile,
   onDropFile,
@@ -267,8 +297,33 @@ function AddPluginSourceStep({
       <DialogHeader className="shrink-0 wrap-anywhere">
         <DialogTitle>Add plugin</DialogTitle>
       </DialogHeader>
-      <DialogBody className="min-h-0 overflow-y-auto wrap-anywhere [&>*]:shrink-0">
+      <DialogBody className="-mt-1 min-h-0 overflow-y-auto pt-1 wrap-anywhere [&>*]:shrink-0">
         <fieldset disabled={checking} className="flex min-w-0 flex-col gap-4">
+          {onBrowsePlugins && (
+            <Item
+              variant="outline"
+              size="sm"
+              className="hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
+              render={
+                <button
+                  type="button"
+                  disabled={checking}
+                  onClick={onBrowsePlugins}
+                />
+              }
+            >
+              <ItemMedia variant="icon">
+                <CompassIcon aria-hidden />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>Browse plugins</ItemTitle>
+              </ItemContent>
+              <ChevronRightIcon
+                aria-hidden
+                className="size-4 text-muted-foreground"
+              />
+            </Item>
+          )}
           <Tabs
             value={values.source}
             onValueChange={(source: AddPluginSource) => update({ source })}

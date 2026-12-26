@@ -105,7 +105,7 @@ export function AppShell({
           "flex h-full shrink-0",
           // Only the rail reserves space. The App Menu and the preview extend over the main area.
           sidebarCollapsed &&
-            "relative z-10 w-1 items-start has-data-[slot=app-list-area]:w-15",
+            "relative z-10 w-1 items-start has-data-[slot=app-list-area]:w-15 has-data-[slot=menu-list-area]:z-40",
         )}
       >
         {sidebar}

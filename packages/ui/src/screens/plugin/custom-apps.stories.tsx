@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Toaster, toast } from "@work-system/ui/components/ui/toast";
 import { fileExtensionOf } from "@work-system/ui/patterns/files/file-format";
+import { RUNTIME_DISCONNECTED_HINT } from "@work-system/ui/patterns/files/file-tree-menu";
 import {
   projectA,
   projectB,
@@ -33,6 +34,7 @@ import {
   initialAddPluginValues,
   type PluginRunOn,
 } from "@work-system/ui/patterns/plugin/plugin-dialogs";
+import { PluginDirectoryDialog } from "@work-system/ui/patterns/plugin/plugin-directory";
 import { PluginIcon } from "@work-system/ui/patterns/plugin/plugin-icon";
 import { PluginSidebarMenu } from "@work-system/ui/patterns/plugin/plugin-sidebar-menu";
 import { PluginTabHeader } from "@work-system/ui/patterns/plugin/plugin-tab-header";
@@ -448,32 +450,50 @@ export const AsMember: Story = {
   },
 };
 
-async function checkActionRows(canvasElement: HTMLElement) {
+async function checkAppsLayout(canvasElement: HTMLElement) {
   const canvas = within(canvasElement);
-  const reference = menuRow(canvasElement, "Markdown").getBoundingClientRect();
-  for (const name of ["Browse plugins", "Add plugin", "Load from folder"]) {
-    const row = canvas.getByRole("button", { name });
-    await expect(row).toBeVisible();
-    const bounds = row.getBoundingClientRect();
-    await expect(bounds.left).toBeCloseTo(reference.left);
-    await expect(bounds.right).toBeCloseTo(reference.right);
-    await expect(bounds.height).toBeCloseTo(reference.height);
-  }
+  const label = (name: string) =>
+    canvas.getByText(name, {
+      selector: '[data-slot="sidebar-group-label"] span',
+    });
+  const apps = label("Apps");
+  const builtIn = label("Built-in");
+  await expect(apps).toBeVisible();
+  await expect(builtIn).toBeVisible();
+  await expect(
+    builtIn.getBoundingClientRect().top - apps.getBoundingClientRect().top,
+  ).toBeCloseTo(32 + 2 + 135 + 16);
+  await expect(
+    canvas.queryByRole("button", { name: /Browse plugins|Load from folder/ }),
+  ).not.toBeInTheDocument();
 }
 
-/** The same actions sit above Built-in before the first installation. */
+async function openAddMenu(canvasElement: HTMLElement) {
+  const body = within(canvasElement.ownerDocument.body);
+  await userEvent.click(
+    within(canvasElement).getByRole("button", { name: "Add to Apps" }),
+  );
+  const menu = await body.findByRole("menu");
+  await waitFor(() => expect(menu).toBeVisible());
+  return within(menu);
+}
+
+/** The first installation can start from either the card or the Apps menu. */
 export const Empty: Story = {
   render: () => <CustomAppsWindow plugins={builtInInstallations} />,
-  play: async ({ canvasElement }) => {
-    await checkActionRows(canvasElement);
+  play: async ({ canvasElement, canvas }) => {
+    await checkAppsLayout(canvasElement);
+    await expect(canvas.getByText("No plugins added yet")).toBeVisible();
     await expect(
-      within(canvasElement).queryByText("Apps", {
-        selector: '[data-slot="sidebar-group-label"] span',
-      }),
-    ).not.toBeInTheDocument();
+      canvas.getByText(
+        "Add a plugin from a project folder, a package, or an MCP server.",
+      ),
+    ).toBeVisible();
     await expect(
-      within(canvasElement).queryByText("No plugins added yet"),
-    ).not.toBeInTheDocument();
+      canvas.getByRole("button", { name: "Add to Apps" }),
+    ).toBeVisible();
+    const add = canvas.getByRole("button", { name: /Add plugin/ });
+    await expect(add.closest('[data-slot="empty"]')).toBeVisible();
   },
 };
 
@@ -482,13 +502,12 @@ export const Loading: Story = {
     <CustomAppsWindow state="loading" plugins={builtInInstallations} />
   ),
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await expect(canvas.getByText("Built-in")).toBeVisible();
+    await checkAppsLayout(canvasElement);
     for (const plugin of builtInInstallations)
       await expect(menuRow(canvasElement, plugin.displayName)).toBeVisible();
     await expect(
       canvasElement.querySelectorAll('[data-slot="sidebar-items-skeleton"]'),
-    ).toHaveLength(2);
+    ).toHaveLength(4);
   },
 };
 
@@ -504,6 +523,7 @@ export const LoadError: Story = {
     );
   },
   play: async ({ canvas, canvasElement }) => {
+    await checkAppsLayout(canvasElement);
     for (const plugin of builtInInstallations)
       await expect(menuRow(canvasElement, plugin.displayName)).toBeVisible();
     await expect(menuRow(canvasElement, "Markdown")).toHaveAttribute(
@@ -519,19 +539,29 @@ export const LoadError: Story = {
   },
 };
 
-/** Each action goes directly to its own dialog, including after installation. */
+/** After installation the Apps menu is the only entry to Add plugin. */
 export const AddMenu: Story = {
   render: () => <CustomAppsWindow />,
-  play: async ({ canvasElement }) => {
-    await checkActionRows(canvasElement);
-    await userEvent.click(menuRow(canvasElement, "Browse plugins"));
-    await expect(customAppsActions.onBrowsePlugins).toHaveBeenCalledTimes(1);
-    await expect(customAppsActions.onAddPlugin).not.toHaveBeenCalled();
-    await userEvent.tab();
-    await expect(menuRow(canvasElement, "Add plugin")).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
+  play: async ({ canvasElement, canvas }) => {
+    await expect(
+      canvas.queryByRole("button", {
+        name: /Add plugin|Browse plugins|Load from folder/,
+      }),
+    ).not.toBeInTheDocument();
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.hover(canvas.getByRole("button", { name: "Add to Apps" }));
+    await body.findByRole("tooltip", { name: "Add to Apps" });
+    const menu = await openAddMenu(canvasElement);
+    await expect(
+      menu.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Add plugin…", "Load from folder…"]);
+    await userEvent.click(menu.getByRole("menuitem", { name: "Add plugin…" }));
     await expect(customAppsActions.onAddPlugin).toHaveBeenCalledTimes(1);
-    await userEvent.click(menuRow(canvasElement, "Load from folder"));
+    await waitFor(() => expect(body.queryByRole("menu")).toBeNull());
+    const reopened = await openAddMenu(canvasElement);
+    await userEvent.click(
+      reopened.getByRole("menuitem", { name: "Load from folder…" }),
+    );
     await expect(customAppsActions.onLoadFromFolder).toHaveBeenCalledTimes(1);
   },
 };
@@ -540,10 +570,29 @@ export const AddMenu: Story = {
 export const AddMenuRuntimeDisconnected: Story = {
   render: () => <CustomAppsWindow client="runtime-disconnected" />,
   play: async ({ canvasElement }) => {
-    await checkActionRows(canvasElement);
-    await expect(menuRow(canvasElement, "Browse plugins")).toBeEnabled();
-    await expect(menuRow(canvasElement, "Add plugin")).toBeEnabled();
-    await expect(menuRow(canvasElement, "Load from folder")).toBeDisabled();
+    const menu = await openAddMenu(canvasElement);
+    await expect(
+      menu.getByRole("menuitem", { name: "Add plugin…" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+    const load = menu.getByRole("menuitem", { name: "Load from folder…" });
+    await expect(load).toHaveAttribute("aria-disabled", "true");
+    const trigger = load.closest<HTMLElement>('[data-slot="tooltip-trigger"]');
+    if (!trigger) throw new Error("Missing disconnected runtime tooltip");
+    await userEvent.hover(trigger);
+    await within(canvasElement.ownerDocument.body).findByRole("tooltip", {
+      name: RUNTIME_DISCONNECTED_HINT,
+    });
+  },
+};
+
+export const AddMenuWithoutFolderHandler: Story = {
+  render: () => <CustomAppsWindow onLoadFromFolder={undefined} />,
+  play: async ({ canvasElement }) => {
+    const menu = await openAddMenu(canvasElement);
+    await expect(menu.getAllByRole("menuitem")).toHaveLength(1);
+    await expect(
+      menu.getByRole("menuitem", { name: "Add plugin…" }),
+    ).toBeVisible();
   },
 };
 
@@ -572,8 +621,9 @@ export const BuiltInGlobals: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(menuRow(canvasElement, "Browse plugins")).toBeVisible();
-    await expect(menuRow(canvasElement, "Add plugin")).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Add plugin" }),
+    ).toBeVisible();
     await expect(canvas.getByText("Built-in")).toBeVisible();
     for (const [plugin, file, folder] of [
       [markdownPlugin, markdownGuide, "docs"],
@@ -781,11 +831,23 @@ export const PinAndOpenBuiltInApps: Story = {
 };
 
 const submitSource = fn<(values: AddPluginSourceValues) => void>();
+const directoryEntry = {
+  name: crmPlugin.name,
+  displayName: crmPlugin.displayName,
+  version: "1.0.0",
+  description: "Companies, deals, and notes kept as .company files.",
+  extensions: ["company"],
+  category: "Productivity",
+  size: 482304,
+};
 
 /** Add from the catalog goes through source inspection and review of a regular plugin. */
 function AddFromCatalog() {
   const [plugins, setPlugins] = useState<CustomAppsPlugin[]>([]);
   const [step, setStep] = useState<"source" | "review" | null>(null);
+  const [directory, setDirectory] = useState(false);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("");
   const [values, setValues] = useState(initialAddPluginValues);
   const [runOn, setRunOn] = useState<PluginRunOn>("device");
   const [location, setLocation] = useState<CatalogLocation>({ details: false });
@@ -794,7 +856,11 @@ function AddFromCatalog() {
   const review: AddPluginReview = {
     plugin,
     version: "1.0.0",
-    kind: values.source === "remote" ? "remote" : "package",
+    kind: directory
+      ? "screens"
+      : values.source === "remote"
+        ? "remote"
+        : "package",
     entryPoints: ["Home", "Thread"],
     fileTypes: [],
     domains: [],
@@ -811,73 +877,104 @@ function AddFromCatalog() {
         navigation={{ location, onChange: setLocation }}
         plugins={[...builtInInstallations, ...plugins]}
         onAddPlugin={() => {
+          setDirectory(false);
+          setSearch("");
+          setCategory("");
           setValues(initialAddPluginValues);
           setConnected(false);
           setRunOn("device");
           setStep("source");
         }}
       />
-      {step && (
-        <AddPluginDialog
-          open
-          workspaceName={workspace.name}
-          onOpenChange={(open) => {
-            if (!open) setStep(null);
-          }}
-          content={
-            step === "source"
-              ? {
-                  step,
-                  values,
-                  projects: [{ id: projectA.id, name: projectA.name }],
-                  folders:
-                    values.projectId === projectA.id ? ["", "plugins/crm"] : [],
-                }
-              : { step, review, runOn, secrets: {} }
-          }
-          onValuesChange={setValues}
-          onChooseFile={() =>
-            setValues({
-              ...values,
-              packageFile: { name: "crm-1.0.0.zip", size: 482304 },
-            })
-          }
-          onDropFile={(file) =>
-            setValues({
-              ...values,
-              packageFile: { name: file.name, size: file.size },
-            })
-          }
-          onContinue={() => setStep("review")}
-          onCancel={() => setStep(null)}
-          onBack={() => setStep("source")}
-          onRunOnChange={setRunOn}
-          onConnect={() => setConnected(true)}
-          onAdd={() => {
-            const row = customAppsPlugins.find(
-              (entry) => entry.name === plugin.name,
-            );
-            if (row) {
-              submitSource(values);
-              toast.add({
-                type: "success",
-                title: `${row.displayName} added`,
-                actionProps: row.hasHome
-                  ? {
-                      children: "Open",
-                      onClick: () =>
-                        setLocation({ id: row.id, details: false }),
-                    }
-                  : undefined,
-              });
-              setPlugins((previous) => [
-                ...previous.filter((entry) => entry.name !== row.name),
-                row,
-              ]);
-            }
+      {step === "source" && directory ? (
+        <PluginDirectoryDialog
+          items={[directoryEntry]}
+          installed={plugins.map((row) => ({ ...row, version: "1.0.0" }))}
+          loading={false}
+          search={search}
+          category={category}
+          onSearch={setSearch}
+          onCategory={setCategory}
+          onSelect={() => setStep("review")}
+          onView={(name) => {
+            setLocation({
+              id: plugins.find((row) => row.name === name)?.id,
+              details: true,
+            });
             setStep(null);
           }}
+          onRetry={() => setSearch("")}
+          onClose={() => setStep(null)}
         />
+      ) : (
+        step && (
+          <AddPluginDialog
+            open
+            workspaceName={workspace.name}
+            onOpenChange={(open) => {
+              if (!open) setStep(null);
+            }}
+            content={
+              step === "source"
+                ? {
+                    step,
+                    values,
+                    projects: [{ id: projectA.id, name: projectA.name }],
+                    folders:
+                      values.projectId === projectA.id
+                        ? ["", "plugins/crm"]
+                        : [],
+                  }
+                : { step, review, runOn, secrets: {} }
+            }
+            onBrowsePlugins={() => {
+              setValues(initialAddPluginValues);
+              setDirectory(true);
+            }}
+            onValuesChange={setValues}
+            onChooseFile={() =>
+              setValues({
+                ...values,
+                packageFile: { name: "crm-1.0.0.zip", size: 482304 },
+              })
+            }
+            onDropFile={(file) =>
+              setValues({
+                ...values,
+                packageFile: { name: file.name, size: file.size },
+              })
+            }
+            onContinue={() => setStep("review")}
+            onCancel={() => setStep(null)}
+            onBack={() => setStep("source")}
+            onRunOnChange={setRunOn}
+            onConnect={() => setConnected(true)}
+            onAdd={() => {
+              const row = customAppsPlugins.find(
+                (entry) => entry.name === plugin.name,
+              );
+              if (row) {
+                if (!directory) submitSource(values);
+                toast.add({
+                  type: "success",
+                  title: `${row.displayName} added`,
+                  actionProps: row.hasHome
+                    ? {
+                        children: "Open",
+                        onClick: () =>
+                          setLocation({ id: row.id, details: false }),
+                      }
+                    : undefined,
+                });
+                setPlugins((previous) => [
+                  ...previous.filter((entry) => entry.name !== row.name),
+                  row,
+                ]);
+              }
+              setStep(null);
+            }}
+          />
+        )
       )}
     </Toaster>
   );
@@ -922,7 +1019,11 @@ export const AddPluginFromCatalog: Story = {
     );
     await expect(menuRow(canvasElement, "CRM")).toBeVisible();
 
-    await userEvent.click(canvas.getByRole("button", { name: "Add plugin" }));
+    await expect(
+      canvas.queryByRole("button", { name: /Add plugin/ }),
+    ).toBeNull();
+    const menu = await openAddMenu(canvasElement);
+    await userEvent.click(menu.getByRole("menuitem", { name: "Add plugin…" }));
     const dialogRoot = await body.findByRole("dialog", { name: "Add plugin" });
     const dialog = within(dialogRoot);
     await expect(
@@ -954,7 +1055,9 @@ export const AddPluginFromCatalog: Story = {
     await expect(
       menuRow(canvasElement, calendarPlugin.displayName),
     ).toBeVisible();
-    await expect(menuRow(canvasElement, "Browse plugins")).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "Browse plugins" }),
+    ).toBeNull();
     const notification = await body.findByRole("dialog", {
       name: "Calendar added",
     });
@@ -967,5 +1070,38 @@ export const AddPluginFromCatalog: Story = {
     );
     for (const builtIn of builtInPlugins)
       await expect(menuRow(canvasElement, builtIn.displayName)).toBeVisible();
+  },
+};
+
+export const BrowseFromApps: Story = {
+  render: () => <AddFromCatalog />,
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    const menu = await openAddMenu(canvasElement);
+    await userEvent.click(menu.getByRole("menuitem", { name: "Add plugin…" }));
+    const browse = await body.findByRole("button", { name: "Browse plugins" });
+    await waitFor(() => expect(browse).toHaveFocus());
+    await userEvent.keyboard("{Enter}{Enter}");
+    const directory = await body.findByRole("dialog", {
+      name: "Browse plugins",
+    });
+    await expect(body.getAllByRole("dialog")).toHaveLength(1);
+    await expect(
+      canvasElement.ownerDocument.querySelectorAll(
+        '[data-slot="dialog-overlay"]',
+      ),
+    ).toHaveLength(1);
+    await userEvent.type(within(directory).getByRole("textbox"), "crm");
+    await userEvent.click(
+      within(directory).getByRole("button", { name: "Install CRM" }),
+    );
+    await userEvent.click(await body.findByRole("button", { name: "Back" }));
+    await expect(
+      await body.findByRole("textbox", {
+        name: "Search plugins or file types",
+      }),
+    ).toHaveValue("crm");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(body.queryByRole("dialog")).toBeNull());
   },
 };

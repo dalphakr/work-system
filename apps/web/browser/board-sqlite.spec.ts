@@ -247,7 +247,11 @@ test("07 completion 22: a Board keeps board.db in the working copy through the F
           exact: true,
         }).click();
         await A.getByRole("button", {
-          name: "Add plugin",
+          name: "Add to Apps",
+          exact: true,
+        }).click();
+        await A.getByRole("menuitem", {
+          name: "Add plugin…",
           exact: true,
         }).click();
         const source = A.getByRole("dialog", {

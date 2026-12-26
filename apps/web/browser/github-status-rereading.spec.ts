@@ -107,9 +107,29 @@ test("Account GitHub shows the Skeleton while it reads the status again after th
     await page.goto(workspaceURL);
     await page.getByRole("button", { name: "Workspace menu" }).click();
     await page.getByRole("menuitem", { name: "Workspace settings" }).click();
-    const sections = page.getByRole("button", { name: "GitHub", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const sections = dialog
+      .getByRole("navigation", { name: "Settings" })
+      .getByRole("button", { name: "GitHub", exact: true });
     const account = sections.first();
     const workspace = sections.last();
+    const expectGitHubHeader = async (group: "Account" | "Workspace") => {
+      const section = dialog.getByRole("region", {
+        name: `${group} › GitHub`,
+        exact: true,
+      });
+      const header = section.locator(":scope > header");
+      await expect(
+        header.getByRole("heading", { level: 2, name: "GitHub", exact: true }),
+      ).toBeVisible();
+      const context = header.getByText(group, { exact: true });
+      if ((page.viewportSize()?.width ?? 1424) < 768) {
+        await expect(context).toBeVisible();
+        await expect(section).toBeFocused();
+      } else {
+        await expect(context).toBeHidden();
+      }
+    };
     const setupGuide = page.getByText("Set up GitHub first.", { exact: true });
     const skeleton = page.locator('[data-slot="github-settings-skeleton"]');
     const connect = page.getByRole("button", {
@@ -119,16 +139,12 @@ test("Account GitHub shows the Skeleton while it reads the status again after th
 
     // Before installation the account section asks the owner to set up GitHub.
     await account.click();
-    await expect(
-      page.getByRole("heading", { name: "Account › GitHub", exact: true }),
-    ).toBeVisible();
+    await expectGitHubHeader("Account");
     await expect(setupGuide).toBeVisible();
     await expect(connect).toBeDisabled();
 
     await workspace.click();
-    await expect(
-      page.getByRole("heading", { name: "Workspace › GitHub", exact: true }),
-    ).toBeVisible();
+    await expectGitHubHeader("Workspace");
     const panel = page.locator('[data-slot="workspace-github-settings"]');
     const install = panel.getByRole("button", {
       name: "Install on GitHub",
@@ -170,16 +186,22 @@ test("Account GitHub shows the Skeleton while it reads the status again after th
     await expect(setupGuide).toHaveCount(0);
     for (const width of [1424, 710, 480]) {
       await page.setViewportSize({ width, height: 900 });
-      if (width < 768)
-        await expect(
-          page
-            .getByRole("combobox", { name: "Section" })
-            .locator('[data-slot="select-value"]'),
-        ).toHaveText("Account › GitHub");
+      if (width < 768) {
+        await dialog.getByRole("button", { name: "Back to Settings" }).click();
+        await expect(account).toHaveAttribute("aria-current", "page");
+        await expect(account).toBeFocused();
+        await account.click();
+        await expect(connect).toBeEnabled();
+      }
+      await expectGitHubHeader("Account");
       await page.screenshot({
         path: info.outputPath(`installed-${width}.png`),
       });
     }
+    await dialog.getByRole("button", { name: "Back to Settings" }).click();
+    await workspace.click();
+    await expectGitHubHeader("Workspace");
+    await expect(panel).toBeVisible();
   } finally {
     await owner.dispose();
   }

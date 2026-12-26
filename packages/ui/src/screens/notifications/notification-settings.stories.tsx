@@ -74,7 +74,7 @@ export const DesktopPermissionOff: Story = {
 };
 
 export const Saving: Story = {
-  args: { value: "off", saveState: { state: "saving" } },
+  args: { value: "mentions_replies_dms", saveState: { state: "saving" } },
   render: (args) => (
     <SettingsWithNotifications {...args} permission="granted" />
   ),
@@ -89,6 +89,13 @@ export const SaveFailed: Story = {
   },
   render: (args) => (
     <SettingsWithNotifications {...args} permission="granted" />
+  ),
+};
+
+export const DesktopPermissionOffAndSaveFailed: Story = {
+  ...SaveFailed,
+  render: (args) => (
+    <SettingsWithNotifications {...args} permission="desktop-denied" />
   ),
 };
 

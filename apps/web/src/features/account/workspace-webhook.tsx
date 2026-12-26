@@ -6,6 +6,7 @@ import type { githubCommands } from "@work-system/protocol/projects";
 import { GitHubWebhookControls } from "@work-system/ui/patterns/github/github-webhook-controls";
 import { useRef, useState } from "react";
 import type { ScreenProps } from "../../feature";
+import { useAddressCopy } from "./copy-address";
 
 type Action = "save" | "disable" | "check";
 type Management = NonNullable<
@@ -26,6 +27,7 @@ export function WorkspaceWebhookSettings({
   const inFlight = useRef(false);
   const [active, setActive] = useState<Action>();
   const [error, setError] = useState("");
+  const copy = useAddressCopy();
 
   async function update(
     kind: Action,
@@ -57,6 +59,7 @@ export function WorkspaceWebhookSettings({
     <GitHubWebhookControls
       webhook={webhook}
       showAddress={showAddress}
+      {...copy}
       active={active}
       error={error}
       onCheck={() => void update("check")}

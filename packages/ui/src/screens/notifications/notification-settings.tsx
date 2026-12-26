@@ -59,7 +59,7 @@ export function NotificationSettings({
   const id = useId();
 
   return (
-    <div data-slot="notification-settings" className="flex flex-col gap-6">
+    <div data-slot="notification-settings" className="flex flex-col gap-4">
       {permission === "desktop-denied" && (
         <Alert>
           <BellOffIcon />
@@ -78,10 +78,13 @@ export function NotificationSettings({
           </AlertDescription>
         </Alert>
       )}
-      <FieldSet className="max-w-sm">
-        <FieldLegend>Show banners for</FieldLegend>
+      <FieldSet className="min-w-0 max-w-sm">
+        <FieldLegend variant="label" className="mb-3">
+          Show banners for
+        </FieldLegend>
         <RadioGroup
           value={value}
+          className="aria-busy:opacity-50"
           disabled={saveState?.state === "saving"}
           aria-busy={saveState?.state === "saving" || undefined}
           onValueChange={(next) => {
@@ -99,7 +102,7 @@ export function NotificationSettings({
               />
               <FieldLabel
                 htmlFor={`${id}-${option.value}`}
-                className="font-normal"
+                className="font-normal leading-5"
               >
                 {option.label}
               </FieldLabel>

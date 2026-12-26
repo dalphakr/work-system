@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { accountCommands } from "@work-system/protocol/account";
 import { grantCommands } from "@work-system/protocol/projects";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
@@ -33,6 +34,9 @@ const { ProjectThreadIssue } = await vite.ssrLoadModule(
 );
 const { ProjectDetail } = await vite.ssrLoadModule(
   "/src/features/projects/management.tsx",
+);
+const { ProjectSettingsScreen } = await vite.ssrLoadModule(
+  "@work-system/ui/screens/project-settings/project-settings-screen",
 );
 const { useComposerIssue } = await vite.ssrLoadModule(
   "/src/features/conversations/current-issue.tsx",
@@ -346,7 +350,22 @@ test("a dated thread Issue opens the calendar only with edit access", () => {
   assert.doesNotMatch(renderThreadIssue("todo", []), trigger);
 });
 
-test("project settings reserve the repository failure and retry for failed grants", () => {
+function memberRows(html) {
+  return Array.from(
+    JSDOM.fragment(html).querySelectorAll(
+      '[data-slot="project-members"] > [data-slot="item"]',
+    ),
+  );
+}
+
+function accessBadges(row) {
+  return Array.from(row.querySelectorAll('[data-slot="badge"]'), (badge) => [
+    badge.dataset.variant,
+    badge.textContent,
+  ]);
+}
+
+test("project settings distinguish unlinked accounts, invitations and failed grants", () => {
   const projectId = "proj-1";
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -403,15 +422,92 @@ test("project settings reserve the repository failure and retry for failed grant
       }),
     ),
   );
-  assert.match(html, /GitHub not connected/);
-  assert.equal(html.match(/Waiting for repository access/g)?.length, 3);
-  assert.equal(
-    html.match(/Couldn(?:'|&#x27;)t grant repository access/g)?.length,
-    1,
+  const rows = memberRows(html);
+  assert.deepEqual(rows.map(accessBadges), [
+    [],
+    [["amber", "Waiting for repository access"]],
+    [["amber", "GitHub invitation pending"]],
+    [["destructive", "Couldn't grant repository access"]],
+  ]);
+  assert.match(rows[1].textContent, /GitHub not connected/);
+  assert.doesNotMatch(rows[2].textContent, /Accept invitation/);
+  assert.deepEqual(
+    rows.map((row) => row.textContent.includes("Try again")),
+    [false, false, false, true],
   );
-  assert.equal(html.match(/Try again/g)?.length, 1);
   assert.match(html, /Couldn&#x27;t connect to the local runtime\./);
   assert.match(html, /Restart Work System and try again\./);
+});
+
+test("members can act on their own repository access only while the repository is reachable", () => {
+  function render(access, overrides = {}, repositoryAccessible = true) {
+    const viewer = {
+      id: "me",
+      isViewer: true,
+      person: { name: "Alice" },
+      githubLogin: "alice",
+      role: "member",
+      access,
+      ...overrides,
+    };
+    const html = renderToStaticMarkup(
+      React.createElement(ProjectSettingsScreen, {
+        workspaceName: "Work",
+        nameDraft: "Alpha",
+        onAcceptInvitation: assert.fail,
+        onRetryAccess: assert.fail,
+        content: {
+          state: "ready",
+          project: {
+            name: "Alpha",
+            identifier: "PRA",
+            repository: "org/repo",
+            visibility: "public",
+            archived: false,
+            role: "member",
+            repositoryAccessible,
+          },
+          members: [
+            viewer,
+            {
+              id: "peer",
+              person: { name: "Blair" },
+              githubLogin: "blair",
+              role: "member",
+              access,
+            },
+          ],
+        },
+      }),
+    );
+    const [own, peer] = memberRows(html);
+    assert.equal(peer.querySelector("button"), null);
+    return own;
+  }
+
+  assert.match(render("pending").textContent, /Accept invitation on GitHub/);
+  assert.match(render("failed").textContent, /Try again/);
+  for (const access of ["pending", "failed"]) {
+    assert.equal(render(access, {}, false).querySelector("button"), null);
+  }
+  for (const access of ["revoke", "retained"]) {
+    const row = render(access);
+    assert.deepEqual(accessBadges(row), [
+      ["amber", "Waiting for repository access"],
+    ]);
+    assert.equal(row.querySelector("button"), null);
+  }
+  const accessError = "Couldn't reach GitHub. Try again in a few minutes.";
+  const failed = render("failed", { accessError });
+  assert.equal(failed.querySelector('[role="alert"]').textContent, accessError);
+  const retrying = render("failed", { accessError, retryingAccess: true });
+  assert.deepEqual(accessBadges(retrying), [
+    ["amber", "Waiting for repository access"],
+  ]);
+  const retry = retrying.querySelector('button[aria-busy="true"]');
+  assert.equal(retry.textContent, "Try again");
+  assert.ok(retry.disabled);
+  assert.equal(retrying.querySelector('[role="alert"]'), null);
 });
 
 test("composer current issue button uses the same status-aware PR stage rule", () => {

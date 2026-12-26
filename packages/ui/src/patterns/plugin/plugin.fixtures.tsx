@@ -80,7 +80,6 @@ export const pdfPlugin = {
 } as const satisfies PluginIdentity & { description: string; version: string };
 
 export const customAppsActions = {
-  onBrowsePlugins: fn<() => void>(),
   onAddPlugin: fn<() => void>(),
   onLoadFromFolder: fn<() => void>(),
 };

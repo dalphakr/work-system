@@ -119,7 +119,7 @@ test("Spec 07 UI: PluginDetailsScreen (Overview/Releases/Settings/RunOn/Secrets/
     await page
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
-    await page.getByText("Add plugin", { exact: true }).click();
+    await page.getByRole("button", { name: "Add plugin", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("tab", { name: "Package", exact: true }).click();
     const [chooser] = await Promise.all([
@@ -310,7 +310,10 @@ test("Spec 07 UI: PluginDetailsScreen (Overview/Releases/Settings/RunOn/Secrets/
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
     await px19Page
-      .getByRole("button", { name: "Add plugin", exact: true })
+      .getByRole("button", { name: "Add to Apps", exact: true })
+      .click();
+    await px19Page
+      .getByRole("menuitem", { name: "Add plugin…", exact: true })
       .click();
     const px19Dialog = px19Page.getByRole("dialog");
     await px19Dialog.getByRole("tab", { name: "Package", exact: true }).click();

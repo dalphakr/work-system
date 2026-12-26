@@ -1,29 +1,21 @@
 import { useMutation } from "@tanstack/react-query";
-import { Button } from "@work-system/ui/components/ui/button";
+import { useEffect } from "react";
 import { copyText } from "../../clipboard";
-import { Failure, Field } from "./fields";
 
-export function CopyAddress({
-  label,
-  address,
-}: {
-  label: string;
-  address: string;
-}) {
-  const copy = useMutation({ mutationFn: () => copyText(address) });
-  return (
-    <div className="grid gap-2">
-      <Field label={label} value={address} readOnly />
-      <Button
-        className="justify-self-start"
-        variant="outline"
-        size="sm"
-        onClick={() => copy.mutate()}
-        aria-label={`Copy ${label}`}
-      >
-        Copy
-      </Button>
-      <Failure error={copy.error} />
-    </div>
-  );
+/** Keep copy feedback associated with the address that was actually copied. */
+export function useAddressCopy() {
+  const { mutate, reset, variables, isSuccess, isError } = useMutation({
+    mutationFn: copyText,
+  });
+  const copied = isSuccess ? variables : undefined;
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(reset, 2000);
+    return () => clearTimeout(timer);
+  }, [copied, reset]);
+  return {
+    onCopy: mutate,
+    copied,
+    copyFailed: isError ? variables : undefined,
+  };
 }

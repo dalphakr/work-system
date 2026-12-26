@@ -11,11 +11,7 @@ const running = {
   shareOrigin: "http://studio-mac.local:43123",
 };
 
-test("Settings › Server shows Running, the LAN addresses and a retry when no address exists (02 A-60, A-61)", async ({
-  workspaceURL,
-  page,
-  modelProvider,
-}, info) => {
+test.beforeEach(async ({ workspaceURL, page, modelProvider }) => {
   const send = async (command: string, input: Record<string, unknown>) => {
     const response = await page.request.post(
       `${workspaceURL}/api/commands/${command}`,
@@ -61,6 +57,12 @@ test("Settings › Server shows Running, the LAN addresses and a retry when no a
       },
     });
   }, workspaceURL);
+});
+
+test("Settings › Server shows Running, the LAN addresses and a retry when no address exists (02 A-60, A-61)", async ({
+  workspaceURL,
+  page,
+}, info) => {
   let settings: Record<string, unknown> = running;
   let reads = 0;
   await page.route("**/api/commands/server.getNetworkSettings", (route) => {
@@ -242,4 +244,139 @@ test("Settings › Server shows Running, the LAN addresses and a retry when no a
     await expectAddresses(lanDialog);
     await page.keyboard.press("Escape");
   }
+});
+
+test("GitHub and Server scroll long addresses inside fixed copy fields (02 A-62)", async ({
+  page,
+  workspaceURL,
+}, info) => {
+  const origin =
+    "https://work-system-engineering-north-america.product-development.workspace.example.com:43123";
+  const callback = `${origin}/github/callback`;
+  const webhook = `${origin}/github/webhook`;
+  await page.route("**/api/commands/server.getNetworkSettings", (route) =>
+    route.fulfill({
+      json: {
+        ...running,
+        lanAccess: true,
+        publicAddress: origin,
+        shareOrigin: origin,
+      },
+    }),
+  );
+  await page.route("**/api/commands/projects.github.status", (route) =>
+    route.fulfill({
+      json: {
+        configured: true,
+        organization: "teamname",
+        login: null,
+        account: null,
+        needsReconnect: false,
+        addressStatus: {
+          callback: { url: callback, verified: true },
+          webhook: { url: webhook, verified: false },
+        },
+        management: {
+          app: { name: "Work System TeamName" },
+          installations: [
+            { id: "1", account: { login: "teamname" }, repositories: "all" },
+          ],
+          delivery: "polling",
+          webhook: { url: webhook, secretConfigured: true, verified: false },
+          members: { connected: 1, total: 1, notConnected: [] },
+          error: null,
+        },
+      },
+    }),
+  );
+  await page.addInitScript(() => {
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (value: string) => {
+          copied = value;
+        },
+        readText: async () => copied,
+      },
+    });
+  });
+  await page.setViewportSize({ width: 1424, height: 900 });
+  await page.goto(workspaceURL);
+  await expect(
+    page.getByRole("button", { name: "Workspace menu" }),
+  ).toBeVisible();
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("work-system:open-settings", {
+        detail: { section: "workspace-github" },
+      }),
+    ),
+  );
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const startKey = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
+  const endKey = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
+  const capture = (name: string) =>
+    page.screenshot({
+      animations: "disabled",
+      path: info.outputPath(`${name}.png`),
+    });
+  const checkAddress = async (label: string, value: string, name: string) => {
+    const field = dialog.getByRole("textbox", { name: label, exact: true });
+    const group = dialog.locator('[data-slot="input-group"]').filter({
+      has: page.getByRole("textbox", { name: label, exact: true }),
+    });
+    const copy = group.getByRole("button");
+    await expect(field).toHaveValue(value);
+    await expect(field).toHaveAttribute("type", "text");
+    await expect(field).toHaveJSProperty("readOnly", true);
+    await expect(field).toHaveCSS("font-family", /Geist Variable/);
+    await expect(field).toHaveCSS("font-weight", "400");
+    await expect(field).toHaveCSS("font-size", "14px");
+    await expect(copy).toHaveAccessibleName(`Copy ${label}`);
+    await group.scrollIntoViewIfNeeded();
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    await capture(`${name}-start`);
+    const buttonBox = await copy.boundingBox();
+    const groupBox = await group.boundingBox();
+    expect(buttonBox).toMatchObject({ width: 24, height: 24 });
+    expect(groupBox).toMatchObject({ height: 32 });
+    const offset = () => field.evaluate((el) => el.scrollLeft);
+    const max = await field.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(max).toBeGreaterThan(0);
+    expect(await offset()).toBe(0);
+    await field.hover();
+    await page.mouse.wheel(120, 0);
+    await expect.poll(offset).toBeGreaterThan(0);
+    await field.click();
+    await field.press(startKey);
+    await field.press(`Shift+${endKey}`);
+    expect(
+      await field.evaluate((el: HTMLInputElement) => [
+        el.selectionStart,
+        el.selectionEnd,
+      ]),
+    ).toEqual([0, value.length]);
+    await field.press(endKey);
+    await expect
+      .poll(async () => Math.abs(max - (await offset())))
+      .toBeLessThanOrEqual(1);
+    await capture(`${name}-end`);
+    await copy.hover();
+    await expect(page.getByRole("tooltip")).toHaveText("Copy");
+    await copy.click();
+    await expect(page.getByRole("tooltip")).toHaveText("Copied");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      value,
+    );
+    await expect(field).toBeFocused();
+    expect(Math.abs(max - (await offset()))).toBeLessThanOrEqual(1);
+    expect(await copy.boundingBox()).toEqual(buttonBox);
+    expect(await group.boundingBox()).toEqual(groupBox);
+    await capture(`${name}-copied`);
+    await page.mouse.move(230, 100);
+  };
+  await checkAddress("Callback URL", callback, "github-callback");
+  await checkAddress("Webhook URL", webhook, "github-webhook");
+  await dialog.getByRole("button", { name: "Server", exact: true }).click();
+  await checkAddress("Workspace address", origin, "server-workspace");
 });

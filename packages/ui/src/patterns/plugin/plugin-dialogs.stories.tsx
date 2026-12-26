@@ -17,6 +17,7 @@ import {
   AllowPluginDialog,
   ChangeRunOnDialogContent,
   CloseWithoutSavingDialogContent,
+  initialAddPluginValues,
   NewCustomFileDialog,
   RemovePluginDialogContent,
   SetUpPluginDialog,
@@ -70,12 +71,16 @@ const calendarReview: AddPluginReview = {
   secretKeys: [],
 };
 
+const browsePlugins = fn<() => void>();
+
 /** Add plugin with the values wired to state. */
 function AddPlugin({
   content,
+  directoryAvailable = true,
   serverUnavailableReason,
 }: {
   content: AddPluginDialogContent;
+  directoryAvailable?: boolean;
   serverUnavailableReason?: string;
 }) {
   const [state, setState] = useState(content);
@@ -84,6 +89,7 @@ function AddPlugin({
       open
       workspaceName={workspace.name}
       content={state}
+      onBrowsePlugins={directoryAvailable ? browsePlugins : undefined}
       serverUnavailableReason={serverUnavailableReason}
       onValuesChange={(values) =>
         state.step === "source" && setState({ ...state, values })
@@ -97,6 +103,55 @@ function AddPlugin({
     />
   );
 }
+
+export const AddSource: Story = {
+  render: () => (
+    <AddPlugin
+      content={{
+        step: "source",
+        values: initialAddPluginValues,
+        projects,
+        folders: null,
+      }}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const dialog = within(
+      await within(canvasElement.ownerDocument.body).findByRole("dialog"),
+    );
+    const browse = dialog.getByRole("button", { name: "Browse plugins" });
+    await waitFor(() => expect(browse).toHaveFocus());
+    await userEvent.tab();
+    await expect(
+      dialog.getByRole("tab", { name: "Project folder" }),
+    ).toHaveFocus();
+    await userEvent.click(browse);
+    await expect(browsePlugins).toHaveBeenCalledTimes(1);
+  },
+};
+
+export const AddWithoutDirectory: Story = {
+  render: () => (
+    <AddPlugin
+      directoryAvailable={false}
+      content={{
+        step: "source",
+        values: initialAddPluginValues,
+        projects,
+        folders: null,
+      }}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const dialog = within(
+      await within(canvasElement.ownerDocument.body).findByRole("dialog"),
+    );
+    await expect(
+      dialog.queryByRole("button", { name: "Browse plugins" }),
+    ).toBeNull();
+    await expect(dialog.getAllByRole("tab")).toHaveLength(3);
+  },
+};
 
 /** First step from a project folder. */
 export const AddFromProjectFolder: Story = {
@@ -190,6 +245,15 @@ export const AddChecking: Story = {
       }}
     />
   ),
+  play: async ({ canvasElement }) => {
+    const dialog = within(
+      await within(canvasElement.ownerDocument.body).findByRole("dialog"),
+    );
+    await expect(
+      dialog.getByRole("button", { name: "Browse plugins" }),
+    ).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  },
 };
 
 /** The declaration check failed. */
@@ -243,6 +307,7 @@ function NameTaken() {
             }
           : { step, values, projects, folders: [], nameConflict: conflict }
       }
+      onBrowsePlugins={browsePlugins}
       onBack={() => setStep("source")}
       onValuesChange={setValues}
       onContinue={() => {
@@ -293,6 +358,9 @@ export const AddReview: Story = {
       await within(canvasElement.ownerDocument.body).findByRole("dialog"),
     );
     const options = dialog.getAllByRole("radio");
+    await expect(
+      dialog.queryByRole("button", { name: "Browse plugins" }),
+    ).toBeNull();
     await expect(options[0]).toHaveAccessibleName("Each member's computer");
     await expect(options[0]).toBeChecked();
     await expect(dialog.queryByLabelText("CRM_API_KEY")).toBeNull();

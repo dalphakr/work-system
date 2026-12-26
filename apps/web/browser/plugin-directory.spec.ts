@@ -82,10 +82,29 @@ test("the plugin directory stays open across sidebar changes, filters extensions
       .getByRole("navigation", { name: "Apps" })
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
-    await page
-      .getByRole("button", { name: "Browse plugins", exact: true })
-      .click();
+    await expect(page.getByText("No plugins added yet")).toBeVisible();
+    await expect(page.getByText("Built-in", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Browse plugins|Load from folder/ }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "Add plugin" }).click();
     const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveAccessibleName("Add plugin");
+    const browseRow = dialog.getByRole("button", { name: "Browse plugins" });
+    await expect(browseRow).toBeFocused();
+    await expect(dialog.getByRole("tab")).toHaveText([
+      "Project folder",
+      "Package",
+      "MCP server",
+    ]);
+    await page.keyboard.press("Tab");
+    await expect(
+      dialog.getByRole("tab", { name: "Project folder" }),
+    ).toBeFocused();
+    expect(browse).toBe(0);
+    await browseRow.dblclick();
+    await expect(dialog).toHaveAccessibleName("Browse plugins");
+    await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(1);
     await dialog.getByRole("button", { name: "Try again" }).click();
     const search = dialog.getByRole("textbox");
     await search.fill("photo");
@@ -105,6 +124,8 @@ test("the plugin directory stays open across sidebar changes, filters extensions
     await expect(search).toHaveValue(".XLSX");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
+    await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(0);
+    expect(browse).toBe(2);
     expect(added).toHaveLength(0);
   } finally {
     await owner.close();
@@ -243,10 +264,48 @@ test("a Global-only plugin needs a fresh review and explicit Add after each dire
       .getByRole("navigation", { name: "Apps" })
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
-    await page
-      .getByRole("button", { name: "Browse plugins", exact: true })
-      .click();
+    const trigger = page.getByRole("button", {
+      name: "Add to Apps",
+      exact: true,
+    });
+    await trigger.press("Enter");
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem")).toHaveText([
+      "Add plugin…",
+      "Load from folder…",
+    ]);
+    await expect(
+      menu.getByRole("menuitem", { name: "Load from folder…" }),
+    ).toBeDisabled();
+    await expect(
+      menu.getByRole("menuitem", { name: "Add plugin…" }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveAccessibleName("Add plugin");
+    await expect(
+      dialog.getByRole("button", { name: "Browse plugins" }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(dialog).toHaveAccessibleName("Browse plugins");
+    await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(1);
+    await expect(menu).toHaveCount(0);
+    await expect(dialog.getByRole("textbox")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await page.getByRole("menuitem", { name: "Add plugin…" }).click();
+    await dialog.getByRole("tab", { name: "Package" }).click();
+    await dialog.getByRole("button", { name: "Browse plugins" }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await trigger.click();
+    await page.getByRole("menuitem", { name: "Add plugin…" }).click();
+    await dialog.getByRole("tab", { name: "MCP server" }).click();
+    await dialog.getByRole("button", { name: "Browse plugins" }).click();
+    await expect(dialog).toHaveAccessibleName("Browse plugins");
     const install = dialog.getByRole("button", { name: "Install Standup" });
     const add = dialog.getByRole("button", { name: "Add", exact: true });
     const notice = dialog.getByText(/directory changed/i);

@@ -44,6 +44,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CircleAlertIcon,
+  EllipsisIcon,
   FolderIcon,
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
@@ -103,14 +104,13 @@ export function SidebarItemsSeparator() {
 /** A plus button at the end of a group label that opens a menu, such as Create channel and Browse channels. */
 export type SidebarGroupLabelMenu = {
   label: string;
+  hideTooltip?: boolean;
   /** DropdownMenuItem rows. */
   items: ReactNode;
 };
 
 export type SidebarGroupLabelProps = {
   label: string;
-  /** Give a named group more weight than the section it belongs to. */
-  prominent?: boolean;
   /** A leading 16px icon, such as layers for a schema. */
   icon?: ReactNode;
   /** Status indicators immediately after the name, such as a lock and multiple Badges. */
@@ -125,6 +125,12 @@ export type SidebarGroupLabelProps = {
   onCollapsedChange?: (collapsed: boolean) => void;
 } & (
   | { type: "base"; menu?: SidebarGroupLabelMenu }
+  | {
+      type: "project";
+      /** The same items as the project row's context menu. */
+      items: ReactNode;
+      badge?: ReactNode;
+    }
   | {
       type: "action";
       actionLabel: string;
@@ -180,7 +186,12 @@ export function SidebarGroupLabel(props: SidebarGroupLabelProps) {
   const { label, icon, afterLabel, active, onSelect, onKeep, collapsed } =
     props;
   const statusId = useId();
-  const menu = props.type === "action" ? undefined : props.menu;
+  const project = props.type === "project";
+  const menu: SidebarGroupLabelMenu | undefined = project
+    ? { label: `More actions for ${label}`, items: props.items }
+    : props.type === "action"
+      ? undefined
+      : props.menu;
   const hasEnd =
     props.type !== "base" || menu !== undefined || collapsed !== undefined;
   const selectable = onSelect !== undefined || onKeep !== undefined;
@@ -205,8 +216,8 @@ export function SidebarGroupLabel(props: SidebarGroupLabelProps) {
       aria-current={!selectable && active ? "page" : undefined}
       className={cn(
         "flex w-full items-center gap-2 rounded-md text-xs font-medium",
-        props.prominent && "text-sm",
-        hasEnd ? "px-2 py-1.5" : "p-2",
+        project && "group/project relative h-8",
+        hasEnd ? "py-1.5 pr-1 pl-2" : "p-2",
         selectable && "py-0 pl-0",
         props.type === "action" || (props.type === "base" && icon)
           ? "text-muted-foreground"
@@ -252,22 +263,47 @@ export function SidebarGroupLabel(props: SidebarGroupLabelProps) {
         </SidebarGroupButton>
       )}
       {menu && (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <button
-                type="button"
-                aria-label={menu.label}
-                className={groupLabelButton}
-              />
-            }
-          >
-            <PlusIcon />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-48">
-            {menu.items}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <span
+          className={
+            project && props.badge
+              ? "flex shrink-0 items-center gap-1"
+              : "contents"
+          }
+        >
+          <DropdownMenu>
+            <Tooltip disabled={menu.hideTooltip}>
+              <TooltipTrigger
+                render={
+                  <DropdownMenuTrigger
+                    aria-label={menu.label}
+                    className={cn(
+                      groupLabelButton,
+                      // Keep the trigger tabbable without reserving a gap at rest.
+                      project &&
+                        "absolute w-0 overflow-hidden opacity-0 group-hover/project:static group-hover/project:w-5 group-hover/project:opacity-100 group-focus-within/project:static group-focus-within/project:w-5 group-focus-within/project:opacity-100 aria-expanded:static aria-expanded:w-5 aria-expanded:bg-sidebar-accent aria-expanded:opacity-100",
+                    )}
+                  />
+                }
+              >
+                {project ? (
+                  <EllipsisIcon aria-hidden />
+                ) : (
+                  <PlusIcon aria-hidden />
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {project ? "More actions" : menu.label}
+              </TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent
+              align="start"
+              className={project ? "w-52" : "w-48"}
+            >
+              {menu.items}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {project && props.badge}
+        </span>
       )}
       {collapsed !== undefined && (
         <button

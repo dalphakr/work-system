@@ -59,7 +59,12 @@ test("remote MCP authorization is personal through installation, disconnect and 
     await page
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
-    await page.getByText("Add plugin", { exact: true }).click();
+    await page
+      .getByRole("button", { name: "Add to Apps", exact: true })
+      .click();
+    await page
+      .getByRole("menuitem", { name: "Add plugin…", exact: true })
+      .click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("tab", { name: "MCP server" }).click();
     await dialog.getByLabel("Server URL").fill(url);

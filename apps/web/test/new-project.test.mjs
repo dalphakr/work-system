@@ -120,6 +120,13 @@ test("New project dialog", async (t) => {
     await user.clear(field(label));
     await user.paste(value);
   };
+  const chooseNew = async () => {
+    await wait(() =>
+      button("New repository")?.matches(':enabled:not([aria-disabled="true"])'),
+    );
+    await user.click(button("New repository"));
+    await wait(() => field("Repository name"));
+  };
   function open(
     t,
     {
@@ -153,7 +160,7 @@ test("New project dialog", async (t) => {
           return { members: [{ id: "me", name: "Author", active: true }] };
         case "projects.github.repositories":
           return {
-            repositories: ["team/website", "team/claimed"],
+            repositories: ["team/website", "team/mobile-app", "team/claimed"],
             connections: [
               { repository: "team/claimed", projectName: "Hidden" },
             ],
@@ -193,13 +200,88 @@ test("New project dialog", async (t) => {
   }
 
   await t.test(
-    "name first, available identifier, independent edits, and new repository submission",
+    "existing repositories come first and their defaults stay with the selected repository",
+    async (t) => {
+      open(t);
+      await wait(() => field("Repository"));
+      assert.deepEqual(
+        Array.from(document.querySelectorAll('[role="tab"]'), (tab) => [
+          tab.textContent,
+          tab.getAttribute("aria-selected"),
+        ]),
+        [
+          ["Existing repository", "true"],
+          ["New repository", "false"],
+        ],
+      );
+      assert.ok(
+        document.querySelector("fieldset input") === field("Repository"),
+      );
+      assert.equal(field("Project name").value, "");
+      assert.notEqual(document.activeElement, field("Project name"));
+      await user.click(field("Repository"));
+      await wait(() => option("team/mobile-app"));
+      await user.click(option("team/mobile-app"));
+      await wait(() => !create().disabled);
+      assert.equal(field("Project name").value, "mobile-app");
+      assert.equal(field("Identifier").value, "MOA");
+      await chooseNew();
+      assert.equal(field("Project name").value, "");
+      assert.equal(field("Repository name").value, "");
+      assert.equal(field("Identifier").value, "");
+      assert.ok(create().disabled);
+      await user.click(button("Existing repository"));
+      await wait(() => !create().disabled);
+      assert.equal(field("Repository").value, "team/mobile-app");
+      assert.equal(field("Project name").value, "mobile-app");
+      assert.equal(field("Identifier").value, "MOA");
+      await chooseNew();
+      await fill("Project name", "Mobile App");
+      assert.equal(field("Repository name").value, "Mobile-App");
+      assert.equal(field("Identifier").value, "MOA");
+      await fill("Repository name", "mobile");
+      field("Repository name").setSelectionRange(2, 2);
+      await fill("Project name", "Mobile App v2");
+      assert.equal(field("Repository name").value, "mobile");
+      assert.equal(field("Repository name").selectionStart, 2);
+      assert.equal(field("Identifier").value, "MOV");
+      await user.clear(field("Repository name"));
+      await wait(() => !create().disabled);
+      assert.equal(field("Repository name").placeholder, "Mobile-App-v2");
+      await fill("Identifier", "pra");
+      await user.click(button("Existing repository"));
+      await wait(() => document.body.textContent.includes("already in use"));
+      assert.equal(field("Repository").value, "team/mobile-app");
+      assert.equal(field("Project name").value, "Mobile App v2");
+      assert.equal(field("Identifier").value, "PRA");
+      assert.ok(create().disabled);
+    },
+  );
+
+  await t.test(
+    "a manual visibility choice survives switching repository sources",
+    async (t) => {
+      open(t);
+      await chooseNew();
+      const visibility = () => document.querySelectorAll('[role="radio"]');
+      assert.equal(visibility()[0].getAttribute("aria-checked"), "true");
+      await user.click(visibility()[1]);
+      await user.click(button("Existing repository"));
+      await chooseNew();
+      assert.equal(visibility()[1].getAttribute("aria-checked"), "true");
+    },
+  );
+
+  await t.test(
+    "new repository starts with the name and submits independent edits",
     async (t) => {
       const attempts = open(t);
-      await wait(() => field("Project name") === document.activeElement);
-      assert.equal(
-        document.querySelector("fieldset input"),
-        field("Project name"),
+      await chooseNew();
+      assert.ok(document.activeElement === button("New repository"));
+      await user.tab();
+      assert.ok(document.activeElement === field("Project name"));
+      assert.ok(
+        document.querySelector("fieldset input") === field("Project name"),
       );
       assert.ok(create().disabled);
       await fill("Project name", "Project A");
@@ -239,7 +321,7 @@ test("New project dialog", async (t) => {
     "identifier edits leave repository suggestions live and invalid values block creation",
     async (t) => {
       const attempts = open(t);
-      await wait(() => field("Project name"));
+      await chooseNew();
       const name = "\uc11c\uc6b8 \ucea0\ud398\uc778";
       await fill("Project name", name);
       await wait(() => !create().disabled);
@@ -253,8 +335,10 @@ test("New project dialog", async (t) => {
       assert.equal(field("Identifier").getAttribute("aria-invalid"), "true");
       assert.ok(create().disabled);
       await fill("Identifier", "app");
+      field("Identifier").setSelectionRange(1, 1);
       await fill("Project name", "Project B");
       assert.equal(field("Identifier").value, "APP");
+      assert.equal(field("Identifier").selectionStart, 1);
       assert.equal(field("Repository name").value, "Project-B");
       await fill("Repository name", ".bad/name");
       assert.equal(
@@ -264,10 +348,19 @@ test("New project dialog", async (t) => {
       assert.ok(create().disabled);
       await user.clear(field("Repository name"));
       await wait(() => !create().disabled);
+      assert.equal(field("Repository name").value, "");
       assert.equal(field("Repository name").placeholder, "Project-B");
+      await user.clear(field("Identifier"));
+      await fill("Project name", "Project C");
+      assert.equal(field("Identifier").value, "");
+      assert.ok(create().disabled);
+      assert.equal(field("Repository name").value, "");
+      assert.equal(field("Repository name").placeholder, "Project-C");
+      await fill("Identifier", "app");
+      await wait(() => !create().disabled);
       await user.click(create());
       await wait(() => attempts.length === 1);
-      assert.equal(attempts[0].repository, "team/Project-B");
+      assert.equal(attempts[0].repository, "team/Project-C");
     },
   );
 
@@ -284,7 +377,7 @@ test("New project dialog", async (t) => {
           }
         },
       });
-      await wait(() => field("Project name"));
+      await chooseNew();
       await fill("Project name", "Project A");
       await wait(() => requested);
       assert.equal(field("Identifier").value, "PRA");

@@ -62,23 +62,16 @@
 .ws-shell[data-sidebar-cover] .ws-side:not(.is-collapsed, [data-rail-preview]) {
   @apply bottom-0 border-e border-border bg-sidebar shadow-sm;
 }
-/* The menu floats over the pane. Resizing it must never move the rail or
-   cover the first tab, even if the saved sidebar is wider than the toolbar. */
+/* The rail and its panel share the shell height, independent of the tab area.
+   Keep the collapsed toolbar width even when the saved sidebar is wider. */
 .ws-side[data-rail-preview] {
   @apply pointer-events-none bottom-0;
 }
-.ws-side[data-rail-preview] [data-slot="sidebar"] {
-  @apply overflow-visible;
-}
 .ws-side[data-rail-preview] [data-slot="app-menu"] {
-  @apply pointer-events-auto;
   width: var(--collapsed-app-menu-width);
 }
 .ws-side[data-rail-preview] [data-slot="service-menu"] {
-  @apply pointer-events-auto;
-}
-.ws-side[data-rail-preview] [data-slot="menu-list-area"] {
-  @apply mb-1 rounded-lg border border-border bg-sidebar shadow-md;
+  max-width: calc(100vw - var(--spacing) * 2);
 }
 .ws-sidebar-backdrop {
   @apply absolute inset-0 z-30 cursor-default bg-transparent;

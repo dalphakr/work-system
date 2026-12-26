@@ -57,7 +57,7 @@ test("package releases can be inspected, added and updated after a rejected ZIP"
     await page
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
-    await page.getByText("Add plugin", { exact: true }).click();
+    await page.getByRole("button", { name: "Add plugin", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("tab", { name: "Package", exact: true }).click();
     await choose(
@@ -76,6 +76,9 @@ test("package releases can be inspected, added and updated after a rejected ZIP"
     await expect(
       dialog.getByRole("heading", { name: "Add Archive notes" }),
     ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: "Browse plugins" }),
+    ).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("package-review.png") });
     const added = page.waitForResponse((response) =>
       response.url().endsWith("/api/commands/plugin.add"),
@@ -91,6 +94,10 @@ test("package releases can be inspected, added and updated after a rejected ZIP"
     const row = page
       .locator('[data-slot="custom-apps-item"]')
       .getByRole("button", { name: "Archive notes", exact: true });
+    await expect(row).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add plugin" })).toHaveCount(
+      0,
+    );
     await row.click({ button: "right" });
     await page
       .getByRole("menuitem", { name: "Plugin details", exact: true })
@@ -220,7 +227,10 @@ test("File-only packages warn at the verified stage and preserve the failed menu
         .getByRole("button", { name: "Custom Apps", exact: true })
         .click();
       await page
-        .getByRole("button", { name: "Add plugin", exact: true })
+        .getByRole("button", { name: "Add to Apps", exact: true })
+        .click();
+      await page
+        .getByRole("menuitem", { name: "Add plugin…", exact: true })
         .click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("tab", { name: "Package", exact: true }).click();

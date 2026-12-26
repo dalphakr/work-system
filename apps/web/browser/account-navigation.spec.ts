@@ -718,12 +718,29 @@ test("a second account's reply updates the bell, Home and only hidden thread fra
       .getByRole("button", { name: "Notifications", exact: true })
       .last()
       .click();
-    await expect(
-      page
-        .getByRole("dialog")
-        .getByText(/Show banners for|System Settings › Notifications/i)
-        .first(),
-    ).toBeVisible();
+    const banners = page.getByRole("dialog").getByRole("group", {
+      name: "Show banners for",
+    });
+    await expect(banners.getByRole("radio")).toHaveCount(3);
+    await expect
+      .poll(() =>
+        banners.evaluate((group) => {
+          const legend = group.querySelector("legend");
+          const [first, second, third] = group.querySelectorAll(
+            '[data-slot="field"]',
+          );
+          if (!legend || !first || !second || !third) return null;
+          const start = first.getBoundingClientRect().top;
+          return [
+            getComputedStyle(legend).fontSize,
+            start - legend.getBoundingClientRect().bottom,
+            second.getBoundingClientRect().top - start,
+            third.getBoundingClientRect().top -
+              second.getBoundingClientRect().top,
+          ];
+        }),
+      )
+      .toEqual(["14px", 12, 28, 28]);
   } finally {
     await guest.close();
   }

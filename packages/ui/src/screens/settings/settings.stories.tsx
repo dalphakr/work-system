@@ -19,7 +19,9 @@ import {
 } from "@work-system/ui/patterns/account/workspace-menu";
 import { AccountGitHubSettings } from "@work-system/ui/patterns/github/account-github-settings";
 import {
+  AppAddressesExample,
   jinsuGitHub,
+  longWorkspaceAddress,
   memberConnections,
   organizationInstallation,
   WebhookExample,
@@ -120,6 +122,7 @@ type ServerExample = Partial<
 /** The host Mac's server settings (02 A-60~A-62), with the draft and the switch kept in state. */
 function ServerSection({ example }: { example: ServerExample }) {
   const [allowed, setAllowed] = useState(example.localNetwork?.allowed ?? true);
+  const [copied, setCopied] = useState<string>();
   const [draft, setDraft] = useState(
     example.publicAddress?.draft ?? example.publicAddress?.saved ?? "",
   );
@@ -132,7 +135,8 @@ function ServerSection({ example }: { example: ServerExample }) {
       status="running"
       onRestart={() => {}}
       shareAddress={allowed ? (addresses[0] ?? null) : null}
-      onCopy={() => {}}
+      onCopy={setCopied}
+      copied={copied}
       {...example}
       localNetwork={{
         onAllowedChange: setAllowed,
@@ -154,7 +158,13 @@ function ServerSection({ example }: { example: ServerExample }) {
   );
 }
 
-type NavigationExample = "defaults" | "long" | "failed" | "pending";
+type NavigationExample =
+  | "defaults"
+  | "long"
+  | "failed"
+  | "frame-failed"
+  | "reset-failed"
+  | "pending";
 type ActionFor = NavigationSettingsContentProps["actionFor"];
 type Area = Parameters<ActionFor>[0];
 type Gesture = Parameters<ActionFor>[1];
@@ -200,9 +210,26 @@ function NavigationSection({ example }: { example: NavigationExample }) {
           "mainSplitLeft.link": "floating",
           "drawer.button": "floating",
         }
-      : {},
+      : example === "pending"
+        ? { "main.thread": "floating" }
+        : {},
   );
-  const [failed, setFailed] = useState(example === "failed");
+  const [error, setError] = useState<NavigationSettingsContentProps["error"]>(
+    () => {
+      const message = "Couldn't save this setting. Can't reach the server.";
+      if (example === "failed") return { field: "sidebar-mode", message };
+      if (example === "frame-failed")
+        return { field: "mainSplitLeft.link", message };
+      if (example === "reset-failed") {
+        return {
+          field: "reset",
+          message:
+            "Couldn't reset navigation settings. Can't reach the server.",
+        };
+      }
+      return undefined;
+    },
+  );
   return (
     <NavigationSettingsContent
       sidebarMode={sidebar}
@@ -211,16 +238,9 @@ function NavigationSection({ example }: { example: NavigationExample }) {
         actions[`${area}.${gesture}`] ?? navigationDefaults[area][gesture]
       }
       pending={example === "pending"}
-      error={
-        failed
-          ? {
-              field: "sidebar-mode",
-              message: "Couldn't save this setting. Can't reach the server.",
-            }
-          : undefined
-      }
+      error={error}
       onChange={(edit) => {
-        setFailed(false);
+        setError(undefined);
         switch (edit.field) {
           case "reset":
             setSidebar("preview");
@@ -319,6 +339,7 @@ function Section({
           canManage={canManageWorkspace}
           accountType="organization"
           organization={organizationInstallation.account.login}
+          appAddresses={canManageWorkspace && <AppAddressesExample verified />}
           webhookControls={<WebhookExample verified />}
           content={{
             state: "ready",
@@ -455,6 +476,33 @@ export const NavigationSaving: Story = {
 export const NavigationSaveFailed: Story = {
   render: () => <Settings initialSection="navigation" navigation="failed" />,
 };
+export const NavigationFrameSaveFailed: Story = {
+  render: () => (
+    <Settings initialSection="navigation" navigation="frame-failed" />
+  ),
+};
+export const NavigationFrameErrorAway: Story = {
+  ...NavigationFrameSaveFailed,
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const failed = await page.findByRole("tab", {
+      name: /First split frame.*has an error/,
+    });
+    await expect(failed).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByLabelText("Link")).toHaveAccessibleDescription(
+      /Couldn't save this setting/,
+    );
+    await userEvent.click(page.getByRole("tab", { name: "Main frame" }));
+    await expect(failed).toHaveAttribute("aria-selected", "false");
+    await expect(failed).toHaveAccessibleName(/has an error/);
+    await expect(page.queryByRole("alert")).not.toBeInTheDocument();
+  },
+};
+export const NavigationResetFailed: Story = {
+  render: () => (
+    <Settings initialSection="navigation" navigation="reset-failed" />
+  ),
+};
 export const NavigationRecovery: Story = {
   ...NavigationSaveFailed,
   play: async ({ canvasElement, userEvent }) => {
@@ -466,7 +514,8 @@ export const NavigationRecovery: Story = {
     await userEvent.selectOptions(first, "current_tab");
     await expect(first).toHaveValue("current_tab");
     await expect(first).not.toHaveAttribute("aria-invalid");
-    const drawer = within(page.getByRole("group", { name: "Drawer" }));
+    await userEvent.click(page.getByRole("tab", { name: "Drawer" }));
+    const drawer = within(page.getByRole("tabpanel", { name: "Drawer" }));
     await expect(drawer.getByLabelText("Long press")).toBeDisabled();
     await userEvent.click(
       page.getByRole("button", { name: "Reset to defaults" }),
@@ -582,7 +631,15 @@ export const Narrow: Story = {
 };
 /** Workspace › Server on the host Mac (02 A-60~A-62). */
 export const Server: Story = {
-  render: () => <Settings initialSection="workspace-server" server={{}} />,
+  render: () => (
+    <Settings
+      initialSection="workspace-server"
+      server={{
+        publicAddress: { saved: "https://work.example.com" },
+        shareAddress: "https://work.example.com",
+      }}
+    />
+  ),
 };
 export const ServerRestarting: Story = {
   render: () => (
@@ -672,9 +729,11 @@ export const ServerPublicAddressTested: Story = {
       initialSection="workspace-server"
       server={{
         publicAddress: {
-          draft: "https://work.teamname.com",
+          saved: "https://work.example.com",
+          draft: "https://workspace.marketing.teamname.example.com",
           tested: true,
         },
+        shareAddress: "https://work.example.com",
       }}
     />
   ),
@@ -700,9 +759,61 @@ export const ServerCopyFailed: Story = {
     />
   ),
 };
+export const ServerLongAddress: Story = {
+  render: () => (
+    <Settings
+      initialSection="workspace-server"
+      server={{
+        publicAddress: { saved: longWorkspaceAddress },
+        shareAddress: longWorkspaceAddress,
+      }}
+    />
+  ),
+};
 export const ServerNarrow: Story = {
   globals: { viewport: { value: "narrow", isRotated: false } },
   render: () => <Settings initialSection="workspace-server" server={{}} />,
+};
+
+export const HeaderNarrow: Story = {
+  ...Server,
+  globals: { viewport: { value: "narrow", isRotated: false } },
+};
+export const HeaderMedium: Story = {
+  ...Server,
+  globals: { viewport: { value: "medium", isRotated: false } },
+};
+export const AccountGitHubNarrow: Story = {
+  globals: HeaderNarrow.globals,
+  render: () => <Settings initialSection="github" />,
+};
+export const WorkspaceGitHubNarrow: Story = {
+  ...WorkspaceGitHub,
+  globals: HeaderNarrow.globals,
+};
+export const AppearanceMedium: Story = {
+  ...Appearance,
+  globals: HeaderMedium.globals,
+};
+export const SectionListNarrow: Story = {
+  ...HeaderNarrow,
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(
+      await page.findByRole("dialog", { name: "Settings" }),
+    );
+    const back = dialog.queryByRole("button", { name: "Back to Settings" });
+    if (back) await userEvent.click(back);
+    const list = within(dialog.getByRole("navigation", { name: "Settings" }));
+    await expect(list.getByRole("button", { name: "Server" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  },
+};
+export const SectionListMedium: Story = {
+  ...SectionListNarrow,
+  globals: HeaderMedium.globals,
 };
 
 export const ChangeEmail: Story = {

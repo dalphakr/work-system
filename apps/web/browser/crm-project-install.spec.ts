@@ -20,7 +20,7 @@ async function openCatalog(page: Page, url: string) {
   await page.goto(url);
   await page.getByRole("button", { name: "Custom Apps", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Add plugin", exact: true }),
+    page.getByRole("button", { name: "Add to Apps", exact: true }),
   ).toBeVisible();
 }
 
@@ -137,7 +137,12 @@ test("the reviewed CRM is unloaded from Dev, installed on the workspace server a
     expect((await unloaded).ok()).toBe(true);
     await expect(crmRow(page)).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Add plugin", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Add to Apps", exact: true })
+      .click();
+    await page
+      .getByRole("menuitem", { name: "Add plugin…", exact: true })
+      .click();
     const source = page.getByRole("dialog", {
       name: "Add plugin",
       exact: true,

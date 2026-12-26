@@ -7,7 +7,9 @@ import { test } from "../../../tests/e2e/workspace";
 async function openPreferences(page: Page) {
   await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("menuitem", { name: /^Settings(?:\s|$)/ }).click();
-  return page.locator('select[id="floating.thread"]');
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("tab", { name: "Floating tab" }).click();
+  return settings.locator('select[id="floating.thread"]');
 }
 
 test("floating Replies use the thread preference and a reference to the same reply uses the link preference", async ({

@@ -195,7 +195,7 @@ test("07 PB-09: an SDK plugin's tool asks for input over its view and in the Age
     await page
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
-    await page.getByText("Add plugin", { exact: true }).click();
+    await page.getByRole("button", { name: "Add plugin", exact: true }).click();
     const add = page.getByRole("dialog");
     await add.getByRole("tab", { name: "Package", exact: true }).click();
     const [chooser] = await Promise.all([

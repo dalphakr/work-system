@@ -607,6 +607,252 @@ test("account and registration states", async (t) => {
   );
 
   await t.test(
+    "A-62: GitHub URLs keep their full value, selection and verification when copying or retrying",
+    async (t) => {
+      const { GitHubSettings } = await vite.ssrLoadModule(
+        "/src/features/projects/github.tsx",
+      );
+      t.mock.method(globalThis, "WebSocket", function SilentSocket() {
+        return { close() {} };
+      });
+      const origin =
+        "https://work-system-engineering-north-america.product-development.workspace.example.com:43123";
+      const callback = `${origin}/github/callback`;
+      const webhook = `${origin}/github/webhook`;
+      const writes = [];
+      const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          async writeText(value) {
+            writes.push(value);
+            if (writes.length === 1) throw Error("Clipboard unavailable");
+          },
+        },
+      });
+      t.after(() => {
+        if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+        else delete navigator.clipboard;
+      });
+      const management = {
+        app: { name: "Work System TeamName" },
+        installations: [
+          { id: "1", account: { login: "teamname" }, repositories: "all" },
+        ],
+        members: { connected: 1, total: 1, notConnected: [] },
+        delivery: "polling",
+        webhook: { url: webhook, secretConfigured: true, verified: false },
+      };
+      const addressStatus = {
+        callback: { url: callback, verified: true },
+        webhook: { url: webhook, verified: false },
+      };
+      const show = async (id, data) => {
+        await render(GitHubSettings, {
+          location: { kind: "github-workspace" },
+          session: {
+            workspace: { id },
+            member: { id: "admin", role: "admin" },
+          },
+          command: async (def, input) => {
+            assert.equal(def.name, "projects.github.status");
+            assert.deepEqual(input, { includeAddressStatus: true });
+            return { management, ...data };
+          },
+        });
+        await waitFor(
+          () => all('[data-slot="github-setup-step"]').length === 3,
+        );
+      };
+      await show("urls", { addressStatus });
+      const [create, install, receive] = all('[data-slot="github-setup-step"]');
+      const fields = all('input[type="text"][readonly]');
+      assert.deepEqual(
+        fields.map((input) => input.value),
+        [management.app.name, callback, webhook],
+      );
+      assert.deepEqual(
+        fields.map((input) => input.labels[0].textContent),
+        ["App name", "Callback URL", "Webhook URL"],
+      );
+      assert.equal(all('button[aria-label^="Copy "]').length, 2);
+      const description = (field) =>
+        field
+          .getAttribute("aria-describedby")
+          .split(" ")
+          .map((id) => document.getElementById(id).textContent);
+      assert.deepEqual(description(fields[1]), ["Verified"]);
+      assert.deepEqual(description(fields[2]), ["Waiting for verification"]);
+      assert.match(
+        description(
+          create.querySelector('[aria-label="GitHub App addresses"]'),
+        )[0],
+        /If your workspace address changes/,
+      );
+      assert.equal(
+        install.querySelector("header [data-slot=badge]").textContent,
+        "Installed on teamname",
+      );
+      assert.equal(receive.querySelectorAll('[role="status"]').length, 1);
+      assert.equal(
+        receive.querySelector('header [role="status"]').textContent,
+        "Waiting for first delivery",
+      );
+      assert.equal(receive.querySelector('input[type="text"]'), null);
+      const field = fields[1];
+      const copy = field
+        .closest('[data-slot="input-group"]')
+        .querySelector("button");
+      await act(async () => {
+        copy.focus();
+        copy.click();
+      });
+      await waitFor(() => create.querySelector('[role="alert"]'));
+      assert.equal(document.activeElement, field);
+      assert.deepEqual(
+        [field.selectionStart, field.selectionEnd],
+        [0, callback.length],
+      );
+      assert.deepEqual(description(field), [
+        "Verified",
+        "Couldn't copy the address. Select it and copy it.",
+      ]);
+      field.setSelectionRange(callback.length, callback.length);
+      const down = new window.MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+      });
+      assert.equal(copy.dispatchEvent(down), false);
+      await act(async () => copy.click());
+      await waitFor(() => copy.getAttribute("aria-label") === "Copied");
+      assert.deepEqual(writes, [callback, callback]);
+      assert.equal(document.activeElement, field);
+      assert.equal(field.selectionStart, callback.length);
+      assert.deepEqual(description(field), ["Verified"]);
+      assert.equal(create.querySelector('[role="alert"]'), null);
+      await show("setup", {
+        management: { ...management, app: null, installations: [] },
+        addressStatus,
+      });
+      assert.match(host.textContent, /If GitHub asks for a URL during setup/);
+      assert.equal(
+        all('[data-slot="github-setup-step"][aria-disabled="true"]').length,
+        2,
+      );
+      await show("legacy", {});
+      const fallback = host.querySelector(
+        '[data-slot="github-webhook-controls"]',
+      );
+      assert.equal(fallback.querySelector("input[readonly]").value, webhook);
+      await act(async () =>
+        fallback.querySelector('[aria-label="Copy Webhook URL"]').click(),
+      );
+      await waitFor(() => fallback.querySelector('[aria-label="Copied"]'));
+      assert.equal(writes.at(-1), webhook);
+    },
+  );
+
+  await t.test(
+    "A-62: unavailable GitHub addresses never get copy controls or stale verification",
+    async () => {
+      const { GitHubAppAddresses } = await vite.ssrLoadModule(
+        "@work-system/ui/patterns/github/github-app-addresses",
+      );
+      const unavailable = { url: null, verified: true };
+      let opened = 0;
+      const props = {
+        appCreated: false,
+        callback: unavailable,
+        webhook: unavailable,
+        viewer: "this-device",
+        onSetPublicAddress: () => opened++,
+        onCopy: () => assert.fail("Unavailable address was copied"),
+      };
+      await render(GitHubAppAddresses, props);
+      assert.match(host.textContent, /need a public HTTPS address/);
+      assert.doesNotMatch(host.textContent, /matching URL|Verified/);
+      assert.equal(all("input").length, 0);
+      await act(async () => button("Set public address").click());
+      assert.equal(opened, 1);
+      await render(GitHubAppAddresses, { ...props, viewer: "member" });
+      assert.equal(all("button").length, 0);
+      await render(GitHubAppAddresses, {
+        ...props,
+        webhook: {
+          url: "https://work.example.com/github/webhook",
+          verified: false,
+        },
+      });
+      assert.match(host.textContent, /Callback URLUnavailable/);
+      assert.equal(all("input").length, 1);
+      assert.deepEqual(
+        all("button").map((control) => control.getAttribute("aria-label")),
+        ["Copy Webhook URL"],
+      );
+    },
+  );
+
+  await t.test(
+    "A-62: Server local, tested and workspace address copies never submit a public address change",
+    async () => {
+      const { ServerSettings } = await vite.ssrLoadModule(
+        "@work-system/ui/screens/settings/server-settings",
+      );
+      const local = [
+        "http://studio-mac.local:43123",
+        "http://192.168.0.24:43123",
+      ];
+      const draft = "https://workspace.marketing.teamname.example.com";
+      const saved = "https://work.example.com";
+      const writes = [];
+      const props = {
+        status: "running",
+        localNetwork: { allowed: true, addresses: local },
+        publicAddress: {
+          saved,
+          draft,
+          tested: true,
+          onSave: () => writes.push("save"),
+        },
+        shareAddress: saved,
+      };
+      await render(ServerSettings, {
+        ...props,
+        onCopy: (value) => writes.push(value),
+      });
+      const values = [
+        ...local,
+        `${draft}/github/callback`,
+        `${draft}/github/webhook`,
+        saved,
+      ];
+      assert.equal(host.querySelector('input[type="url"]').readOnly, false);
+      const inputs = all('input[type="text"][readonly]');
+      assert.deepEqual(
+        inputs.map((input) => input.value),
+        values,
+      );
+      for (const input of inputs) {
+        const group = input.closest('[data-slot="input-group"]');
+        const copy = group.querySelector("button");
+        assert.equal(copy.type, "button");
+        await act(async () => {
+          input.focus();
+          copy.click();
+        });
+        assert.equal(
+          input.selectionEnd - input.selectionStart,
+          input.value.length,
+        );
+      }
+      assert.deepEqual(writes, values);
+      await render(ServerSettings, props);
+      assert.equal(all('[data-slot="input-group"] button').length, 0);
+      assert.equal(all('input[type="text"][readonly]').length, values.length);
+    },
+  );
+
+  await t.test(
     "V12/A08: installation scope and delivery verification vary independently",
     async () => {
       const { WorkspaceGitHubSettings } = await vite.ssrLoadModule(
@@ -636,6 +882,11 @@ test("account and registration states", async (t) => {
           '[aria-label="Done"]',
         );
       await show(1);
+      const badges = () =>
+        all('[data-slot="github-setup-step"] header [data-slot="badge"]').map(
+          (badge) => badge.dataset.variant,
+        );
+      assert.deepEqual(badges(), ["green", "green", "secondary"]);
       assert.match(host.textContent, /1 repository/);
       assert.match(host.textContent, /Only selected repositories/);
       assert.match(host.textContent, /Polling/);
@@ -645,6 +896,7 @@ test("account and registration states", async (t) => {
       assert.match(host.textContent, /Waiting for first delivery/);
       assert.equal(done(), false);
       await show("all", "webhooks", true);
+      assert.deepEqual(badges(), ["green", "green", "green"]);
       assert.doesNotMatch(
         host.textContent,
         /Only selected repositories|choose All repositories/i,
@@ -685,6 +937,20 @@ test("account and registration states", async (t) => {
           },
         });
         const input = host.querySelector('input[type="password"]');
+        assert.deepEqual(
+          all("button").map((item) => item.textContent),
+          [
+            "",
+            "Check status",
+            "Replace secret",
+            "Disable webhook reception on this server",
+          ],
+        );
+        assert.equal(button("Check status").dataset.variant, "outline");
+        assert.equal(
+          button("Disable webhook reception on this server").dataset.variant,
+          "ghost-destructive",
+        );
         if (label === "Replace secret") input.value = "sample";
         await act(async () => button(label).click());
         assert.equal(all('[data-slot="spinner"]').length, 1);
@@ -703,6 +969,218 @@ test("account and registration states", async (t) => {
   );
 
   await t.test(
+    "Notifications keeps the saved banner choice on failure and retries the attempted value",
+    async () => {
+      const { NotificationSettings } = await vite.ssrLoadModule(
+        "@work-system/ui/screens/notifications/notification-settings",
+      );
+      const changes = [];
+      const show = (saveState) =>
+        render(NotificationSettings, {
+          value: saveState?.state === "saving" ? "off" : "all",
+          onValueChange: (value) => changes.push(value),
+          permission: "desktop-denied",
+          saveState,
+        });
+      await show();
+      const legend = host.querySelector("legend");
+      assert.equal(legend.textContent, "Show banners for");
+      assert.equal(legend.dataset.variant, "label");
+      assert.ok(button("Open System Settings"));
+      const options = all('[role="radio"]');
+      assert.equal(options.length, 3);
+      const nothing = all("label").find(
+        (label) => label.textContent === "Nothing",
+      );
+      await act(async () => nothing.click());
+      assert.deepEqual(changes, ["off"]);
+      await show({ state: "saving" });
+      assert.equal(options[2].getAttribute("aria-checked"), "true");
+      assert.equal(
+        host.querySelector('[role="radiogroup"]').getAttribute("aria-busy"),
+        "true",
+      );
+      await act(async () => options[1].click());
+      assert.deepEqual(changes, ["off"]);
+      await show({ state: "error", attemptedValue: "off" });
+      assert.equal(options[0].getAttribute("aria-checked"), "true");
+      assert.match(host.textContent, /Couldn't save notification settings/);
+      await act(async () => button("Try again").click());
+      assert.deepEqual(changes, ["off", "off"]);
+    },
+  );
+
+  const frames = [
+    ["main", "Main frame"],
+    ["mainSplitLeft", "First split frame"],
+    ["mainSplitRight", "Second split frame"],
+    ["floating", "Floating tab"],
+    ["drawer", "Drawer"],
+  ];
+  const frameTabs = () =>
+    all('[role="tablist"][aria-label="Frame"] [role="tab"]');
+  const selectedFrame = () =>
+    frameTabs().find((tab) => tab.getAttribute("aria-selected") === "true");
+
+  await t.test(
+    "Navigation exposes all 25 choices through the frame tabs without saving tab changes",
+    async () => {
+      const { NavigationSettingsContent } = await vite.ssrLoadModule(
+        "@work-system/ui/screens/settings/navigation-settings",
+      );
+      const { defaultAction } = await vite.ssrLoadModule("/src/navigation.ts");
+      const { userEvent } = await import("@testing-library/user-event");
+      const user = userEvent.setup({ document });
+      const changes = [];
+      await render(NavigationSettingsContent, {
+        sidebarMode: "preview",
+        floatingClickOutside: "keepOpen",
+        actionFor: defaultAction,
+        onChange: (edit) => changes.push(edit),
+      });
+      assert.match(host.textContent, /Open links and items/);
+      assert.equal(selectedFrame().textContent, "Main frame");
+      assert.deepEqual(
+        frameTabs().map((tab) => tab.textContent),
+        frames.map(([, name]) => name),
+      );
+      for (const [area, name] of frames) {
+        await act(async () => button(name).click());
+        const tab = selectedFrame();
+        assert.equal(tab.textContent, name);
+        const [panel] = all('[role="tabpanel"]');
+        assert.equal(panel.id, tab.getAttribute("aria-controls"));
+        assert.equal(panel.getAttribute("aria-labelledby"), tab.id);
+        const controls = all('[role="tabpanel"] select');
+        const gestures = ["button", "thread", "link", "file", "longPress"];
+        assert.deepEqual(
+          controls.map((control) => control.id),
+          gestures.map((gesture) => `${area}.${gesture}`),
+        );
+        for (const [i, control] of controls.entries()) {
+          assert.equal(control.value, defaultAction(area, gestures[i]));
+          assert.equal(control.disabled, control.id === "drawer.longPress");
+          assert.equal(
+            !!control.querySelector('option[value="drawer"]'),
+            area !== "drawer",
+          );
+        }
+      }
+      await act(async () => selectedFrame().focus());
+      for (const [key, label] of [
+        ["ArrowRight", "Main frame"],
+        ["ArrowRight", "First split frame"],
+        ["End", "Drawer"],
+        ["Home", "Main frame"],
+        ["ArrowLeft", "Drawer"],
+        ["ArrowLeft", "Floating tab"],
+      ]) {
+        await act(async () => user.keyboard(`{${key}}`));
+        assert.equal(selectedFrame().textContent, label);
+        assert.equal(document.activeElement, selectedFrame());
+      }
+      await act(async () => user.tab());
+      assert.equal(document.activeElement.id, "floating.button");
+      assert.deepEqual(changes, []);
+    },
+  );
+
+  await t.test(
+    "The segmented frame list centers the selected tab without scrolling the settings body",
+    async (t) => {
+      const { NavigationSettingsContent } = await vite.ssrLoadModule(
+        "@work-system/ui/screens/settings/navigation-settings",
+      );
+      await render(NavigationSettingsContent, {
+        key: "narrow",
+        sidebarMode: "preview",
+        floatingClickOutside: "keepOpen",
+        actionFor: () => "newTab",
+        onChange: () =>
+          assert.fail("Switching frames must not save a preference"),
+      });
+      const list = host.querySelector('[role="tablist"][aria-label="Frame"]');
+      const middle = button("Second split frame");
+      assert.equal(list.dataset.variant, "default");
+      // Model a 400px strip with the middle segment already fully visible.
+      Object.defineProperties(list, {
+        clientWidth: { value: 400 },
+        scrollWidth: { value: 510 },
+      });
+      t.mock.method(list, "getBoundingClientRect", () => ({
+        left: 40,
+        right: 440,
+      }));
+      t.mock.method(middle, "getBoundingClientRect", () => ({
+        left: 251 - list.scrollLeft,
+        right: 389 - list.scrollLeft,
+      }));
+      host.scrollTop = 24;
+      list.scrollLeft = 12;
+      await act(async () => middle.click());
+      assert.equal(selectedFrame(), middle);
+      assert.equal(list.scrollLeft, 80);
+      list.scrollLeft = 0;
+      await act(async () => middle.focus());
+      assert.equal(document.activeElement, middle);
+      assert.equal(list.scrollLeft, 80);
+      assert.equal(host.scrollTop, 24);
+      host.scrollTop = 0;
+    },
+  );
+
+  await t.test(
+    "A new frame error is revealed once, even when the user switches tabs during a save",
+    async () => {
+      const { NavigationSettingsContent } = await vite.ssrLoadModule(
+        "@work-system/ui/screens/settings/navigation-settings",
+      );
+      const show = (pending, field, message = "Save failed.") =>
+        render(NavigationSettingsContent, {
+          sidebarMode: "preview",
+          floatingClickOutside: "keepOpen",
+          actionFor: () => "newTab",
+          onChange: () => {},
+          pending,
+          error: field ? { field, message } : undefined,
+        });
+      await show(true);
+      await act(async () => {
+        button("Drawer").focus();
+        button("Drawer").click();
+      });
+      assert.equal(selectedFrame().textContent, "Drawer");
+      assert.ok(all("select").every((select) => select.disabled));
+      await show(false, "floating.button");
+      const failed = selectedFrame();
+      assert.equal(failed.textContent, "Floating tab, has an error");
+      assert.equal(document.activeElement, failed);
+      assert.ok(failed.querySelector('[aria-hidden="true"].bg-destructive'));
+      assert.equal(
+        host.querySelector('[aria-invalid="true"]').id,
+        "floating.button",
+      );
+      await act(async () => button("Main frame").click());
+      await show(false, "floating.button");
+      assert.equal(selectedFrame().textContent, "Main frame");
+      assert.equal(failed.textContent, "Floating tab, has an error");
+      assert.equal(all('[role="alert"]').length, 0);
+      await show(false, "floating.thread");
+      assert.equal(selectedFrame(), failed);
+      assert.equal(
+        host.querySelector('[aria-invalid="true"]').id,
+        "floating.thread",
+      );
+      await act(async () => button("Main frame").click());
+      await show(false, "floating.thread", "Permission denied.");
+      assert.equal(selectedFrame(), failed);
+      await show(false);
+      assert.equal(failed.textContent, "Floating tab");
+      assert.equal(all('[role="alert"]').length, 0);
+    },
+  );
+
+  await t.test(
     "02-10: associate each rejected save with its control and clear it on recovery",
     async (t) => {
       const { NavigationSettings } = await vite.ssrLoadModule(
@@ -710,11 +1188,11 @@ test("account and registration states", async (t) => {
       );
       const requests = [];
       let reject = true;
-      const first = Promise.withResolvers();
+      let saving;
       t.mock.method(globalThis, "fetch", async (url, init) => {
         assert.equal(url, "/api/commands/me.updatePreferences");
         requests.push(JSON.parse(init.body));
-        if (requests.length === 1) await first.promise;
+        await saving.promise;
         if (reject)
           return Response.json(
             { error: { code: "forbidden", message: "Permission denied." } },
@@ -723,22 +1201,16 @@ test("account and registration states", async (t) => {
         return Response.json({ navigation: {} });
       });
       await render(NavigationSettings, {
-        preferences: {},
+        preferences: { "mainSplitRight.link": "floating" },
         session: { workspace: { id: "w" }, member: { id: "m" } },
         sidebarMode: "preview",
         floatingClickOutside: "keepOpen",
       });
-      assert.equal(all("fieldset").length, 5);
-      assert.equal(all("fieldset select").length, 25);
       const get = (id) => document.getElementById(id);
-      assert.ok(get("drawer.longPress").disabled);
-      assert.equal(get("drawer.longPress").value, "none");
-      assert.equal(
-        all('select[id^="drawer."] option[value="drawer"]').length,
-        0,
-      );
+      assert.equal(selectedFrame().textContent, "Main frame");
       const reset = button("Reset to defaults");
       async function submit(control, value) {
+        saving = Promise.withResolvers();
         await act(async () => {
           if (control === reset) control.click();
           else {
@@ -748,19 +1220,27 @@ test("account and registration states", async (t) => {
             );
           }
         });
-        if (requests.length === 1) {
-          await waitFor(() => reset.disabled);
-          assert.ok(all("select").every((select) => select.disabled));
-          first.resolve();
+        await waitFor(() => reset.disabled);
+        assert.ok(all("select").every((select) => select.disabled));
+        if (control === reset) {
+          assert.equal(get("mainSplitRight.link").value, "newTab");
+        } else {
+          assert.equal(control.value, value);
         }
+        if (control.id === "mainSplitLeft.thread") {
+          await act(async () => button("Drawer").click());
+          assert.equal(selectedFrame().textContent, "Drawer");
+          assert.ok(get("drawer.thread").disabled);
+        }
+        saving.resolve();
         await waitFor(() => {
           if (reset.disabled) return false;
           const error = host.querySelector('[data-slot="field-error"]');
           if (!reject) return !error;
           return (
             error &&
-            control
-              .getAttribute("aria-describedby")
+            (control === reset ? reset : get(control.id))
+              ?.getAttribute("aria-describedby")
               ?.split(" ")
               .includes(error.id)
           );
@@ -784,9 +1264,11 @@ test("account and registration states", async (t) => {
           { navigation: { "mainSplitRight.thread": "split" } },
         ],
       ]) {
+        const frame = frames.find(([area]) => id.startsWith(`${area}.`));
+        if (frame) await act(async () => button(frame[1]).click());
+        const previous = get(id).value;
+        await submit(get(id), next);
         const control = get(id);
-        const previous = control.value;
-        await submit(control, next);
         assert.deepEqual(requests.at(-1), expected);
         assert.equal(control.value, previous);
         const [error] = all('[data-slot="field-error"]');
@@ -813,6 +1295,8 @@ test("account and registration states", async (t) => {
       reject = true;
       await submit(reset);
       assert.deepEqual(requests.at(-1), { reset: true });
+      assert.equal(get("mainSplitRight.link").value, "floating");
+      assert.equal(selectedFrame().textContent, "Second split frame");
       assert.equal(all('[aria-invalid="true"]').length, 0);
       const [scope, error] = reset
         .getAttribute("aria-describedby")
@@ -852,16 +1336,14 @@ test("account and registration states", async (t) => {
         sidebarMode: "current_tab",
         floatingClickOutside: "minimize",
       });
-      assert.deepEqual(
-        all("legend").map((e) => e.textContent),
-        [
-          "Main frame",
-          "First split frame",
-          "Second split frame",
-          "Floating tab",
-          "Drawer",
-        ],
-      );
+      for (const [label, id, expected] of [
+        ["First split frame", "mainSplitLeft.thread", "newTab"],
+        ["Second split frame", "mainSplitRight.thread", "split"],
+        ["Floating tab", "floating.link", "inPlace"],
+      ]) {
+        await act(async () => button(label).click());
+        assert.equal(document.getElementById(id).value, expected);
+      }
       const reset = button("Reset to defaults");
       assert.match(
         document.getElementById(reset.getAttribute("aria-describedby"))

@@ -12,14 +12,14 @@ import {
   AlertDialogTitle,
 } from "@work-system/ui/components/ui/alert-dialog";
 import { ServerSettings as ServerSettingsScreen } from "@work-system/ui/screens/settings/server-settings";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { failureReason, failureText } from "../../action-failure";
 import { CommandError } from "../../api";
-import { copyText } from "../../clipboard";
 import type { ScreenProps } from "../../feature";
 import { serverInfoQuery } from "../../web-release";
 import { projectKey } from "../projects/data";
 import { accountKey } from "./api";
+import { useAddressCopy } from "./copy-address";
 import { ReadFailure, retryingRead } from "./fields";
 
 declare global {
@@ -64,15 +64,7 @@ export function ServerSettings(p: Pick<ScreenProps, "session" | "command">) {
   const openLog = useMutation({
     mutationFn: async () => window.workSystemServer?.openLog(),
   });
-  const copy = useMutation({
-    mutationFn: (address: string) => copyText(address),
-  });
-  const copied = copy.isSuccess ? copy.variables : undefined;
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => copy.reset(), 2000);
-    return () => clearTimeout(timer);
-  }, [copied, copy]);
+  const copy = useAddressCopy();
   const lan = useMutation({
     mutationFn: (enabled: boolean) =>
       p.command(accountCommands.setLanAccess, { enabled }),
@@ -208,9 +200,7 @@ export function ServerSettings(p: Pick<ScreenProps, "session" | "command">) {
           onClear: () => setConfirmClear(true),
         }}
         shareAddress={settings.shareOrigin ?? null}
-        onCopy={(next) => copy.mutate(next)}
-        copied={copied}
-        copyFailed={copy.isError ? copy.variables : undefined}
+        {...copy}
       />
       <AlertDialog open={confirmRestart} onOpenChange={setConfirmRestart}>
         <AlertDialogContent>
