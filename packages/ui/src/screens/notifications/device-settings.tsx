@@ -204,6 +204,20 @@ function Pause({
 
 type Range = Pick<DevicePreferences, "quietStart" | "quietEnd">;
 
+// Center the selection once on mount without overriding subsequent navigation.
+function centerTime(popup: HTMLDivElement | null) {
+  if (!popup) return;
+  const frame = requestAnimationFrame(() => {
+    const list = popup.querySelector<HTMLElement>('[role="listbox"]');
+    const choice = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (list && choice) {
+      list.scrollTop =
+        choice.offsetTop - (list.clientHeight - choice.offsetHeight) / 2;
+    }
+  });
+  return () => cancelAnimationFrame(frame);
+}
+
 function QuietTimes({
   quietStart,
   quietEnd,
@@ -243,7 +257,14 @@ function QuietTimes({
           >
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent
+            alignItemWithTrigger={false}
+            side="top"
+            align="start"
+            ref={centerTime}
+            // token-check-ignore-next-line: Nine 28px time rows with one row reserved per scroll arrow.
+            className="max-h-[min(var(--available-height),15.75rem)] overflow-hidden [&>[role=listbox]]:relative [&>[role=listbox]]:max-h-[inherit] [&>[role=listbox]]:overflow-y-auto [&>[role=listbox]]:overscroll-contain [&>[role=listbox]]:scroll-py-7 [&>[role=listbox]]:snap-y [&>[role=listbox]]:snap-mandatory [&_[role=option]]:snap-start"
+          >
             {times.map(({ value, label }) => (
               <SelectItem key={value} value={value}>
                 {label}

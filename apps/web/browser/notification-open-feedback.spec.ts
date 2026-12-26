@@ -82,9 +82,7 @@ test("opening a notification shows its thread while the read receipt is held", a
     const visibleWhileHeld = await expectVisibleAt(body);
     await captureWidths(page, info, "notification-body-before-read");
     const tabs = page.locator(".ws-top");
-    await tabs
-      .locator('button[data-tab-end="true"][aria-label="New tab"]')
-      .click();
+    await tabs.locator('button[data-tab-end][aria-label="New tab"]').click();
     await expect(body).toBeHidden();
 
     const failedResponse = page.waitForResponse((response) =>
@@ -181,13 +179,11 @@ test("notification bulk read shares progress across the menu, list, and shortcut
         await expect(
           page.locator('[data-sidebar-overlay="true"]'),
         ).toBeVisible();
-        const expand = page.getByRole("button", {
-          name: "Expand sidebar",
-          exact: true,
-        });
-        if (await expand.isVisible()) await expand.press("Enter");
+        // Wait for the sidebar to collapse even when the overlay flag stays set.
+        await page
+          .getByRole("button", { name: "Expand sidebar", exact: true })
+          .press("Enter");
       }
-      if (!(await panel.isVisible())) await bell.click();
       await expect(button).toBeVisible();
       await expect(button).toHaveAttribute("aria-busy", "true");
       await page.screenshot({
@@ -197,11 +193,12 @@ test("notification bulk read shares progress across the menu, list, and shortcut
     }
     await page.setViewportSize({ width: 1424, height: 900 });
     await expect(page.locator('[data-sidebar-overlay="true"]')).toBeHidden();
-    if (!(await panel.isVisible())) await bell.click();
     await expect(button).toBeVisible();
     fail.release();
     const failed = await expectVisibleAt(
-      page.getByRole("alert").filter({ hasText: "QA request failed." }),
+      page
+        .locator('[data-slot="toast"]')
+        .getByText("QA request failed.", { exact: true }),
     );
     expect(await unread()).toBe(true);
     await clickClock(button);
