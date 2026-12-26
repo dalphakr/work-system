@@ -7,7 +7,6 @@ import secrets
 import signal
 import subprocess
 import threading
-import time
 
 motion_device = os.environ["MOBILE_SIMULATOR_ID"]
 root = Path(os.environ["MOBILE_ARTIFACTS"]) / "motion"
@@ -44,9 +43,18 @@ class Recorder(BaseHTTPRequestHandler):
             recording = subprocess.Popen(
                 ["xcrun", "simctl", "io", motion_device, "recordVideo", str(destination)],
                 stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                bufsize=1, text=True,
             )
-            time.sleep(1.2)
-            if recording.poll() is not None:
+            ready = threading.Event()
+            def observe(proc):
+                for line in proc.stdout:
+                    print(line, end="", flush=True)
+                    if "recording started" in line.lower():
+                        ready.set()
+            threading.Thread(target=observe, args=(recording,), daemon=True).start()
+            if not ready.wait(timeout=30) or recording.poll() is not None:
                 self.send_error(500)
                 return
         else:

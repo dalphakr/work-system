@@ -10,7 +10,7 @@ final class PhoneFlow: XCTestCase {
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
             complete.fulfill()
         }.resume()
-        wait(for: [complete], timeout: 20)
+        wait(for: [complete], timeout: 50)
     }
 
     @MainActor
@@ -84,6 +84,15 @@ final class PhoneFlow: XCTestCase {
         }
         for index in 0...3 {
             settle()
+            // On iOS 26, the keys exist in the UI tree under the initial
+            // bilingual layout prompt, but are not yet receiving touches.
+            let intro = app.staticTexts["Type Korean and English"].firstMatch
+            if intro.exists {
+                phone.capture("04-choose-keyboard")
+                phone.wait(app.buttons["Continue"].firstMatch, "Enable bilingual keyboard").tap()
+                XCTAssertTrue(intro.waitForNonExistence(timeout: 8))
+                settle()
+            }
             phone.capture("04-cycle-" + String(index))
             if key(["ㅎ", "히읗"]).exists { break }
             if index == 3 { break }

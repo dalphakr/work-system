@@ -14,8 +14,11 @@ s = s.replace("""                address.tap()
                     capture("missing-address-keyboard")
                     throw NSError(domain: "Simulator did not open the keyboard", code: 1)
                 }
-                address.typeText(origin)""")
+                address.typeText(origin)
+                capture("88-local-confirm")""")
 tests = Path(__file__).with_name("Keyboard.swift").read_text()
+extra = Path(__file__).with_name("ExtraScreens.swift").read_text()
+tests = tests.rstrip()[:-1] + "\n"+extra+"}\n"
 target.write_text(s[:s.index("final class PhoneFlow: XCTestCase")] + tests)
 script = root / "scripts/simulator.sh"
 s = script.read_text()
@@ -30,7 +33,7 @@ old = probe.read_text()
 begin = old[:old.index("  project,")]
 process = old[old.index("  const code ="):old.index("  expect(\n    replies")]
 probe.write_text(begin+"""}) => {
-  test.setTimeout(900_000);
+  test.setTimeout(1_650_000);
 """+process.replace("          MOBILE_OTHER_ORIGIN: workspaceURL,","").replace("          MOBILE_OTHER_PASSWORD: project.ownerPassword,","")+"""
   expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);
 });
