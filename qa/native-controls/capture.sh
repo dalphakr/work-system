@@ -67,24 +67,29 @@ for model in iPhone-16-Pro iPhone-13-mini iPhone-16-Pro-Max;do
 import json, pathlib, sys
 root=pathlib.Path(sys.argv[1])
 screens=[json.loads(p.read_text()) for p in sorted(root.glob("*.json"))]
-variants={'labels-light','badge-dot','badge-dot-item','badge-dot-busy'}
+variants={'outline','filled','filled-small','filled-small-busy','filled-small-capped'}
 assert {s['variant'] for s in screens}==variants
-assert all(sum(s['variant']==v for s in screens)==15 for v in variants)
+assert all(sum(s['variant']==v for s in screens)==(15 if v=='outline' else 29) for v in variants)
 for s in screens:
     assert s['selected']==s['section'], s
     assert len(s['items'])==5, s
     assert (root/(s['id']+'.png')).is_file()
     if s['unread']:
-        custom=s['variant']!='labels-light'
-        counts=['99+','99+'] if s['variant']=='badge-dot-busy' else ['3','5']
-        assert s['badges'][1:]==counts+['<none>','<none>'], s
-        assert s['badges'][0]==(chr(0x25cf) if custom else ''), s
-        assert s['indicators']==[('dot' if custom else 'badge'),*counts,'<none>','<none>'], s
-        assert s['accessibilityValues'][0]=='Unread channels',s
+        mark = s['variant']=='outline' or s['section']!=0
+        if s['variant']=='filled-small-busy':
+            counts=['99+','99+']
+        elif s['variant']=='filled-small-capped':
+            counts=['9+','9+']
+        else:
+            counts=['3','5']
+        assert s['badges']==['' if mark else '<none>', *counts,'<none>','<none>'],s
+        assert s['indicators']==['badge' if mark else '<none>', *counts,'<none>','<none>'],s
+        if mark: assert s['accessibilityValues'][0]=='Unread channels',s
     else:
         assert s['badges'].count('<none>')==5, s
         assert s['indicators'].count('<none>')==5, s
-    if s['accessibilityStudy']:
-        print(s['id'],s['sizeCategory'],s['bold'])
+    if 'nil' in s['images'] or 'nil' in s['selectedImages']:
+        print('Missing symbol:',s['id'],s['images'],s['selectedImages'])
+print('Effective content size categories:',sorted({s['sizeCategory'] for s in screens}))
 PY
 done

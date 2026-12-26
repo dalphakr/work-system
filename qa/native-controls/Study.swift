@@ -20,6 +20,24 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
     private var entries = [(name: String, section: Int, unread: Bool, dark: Bool)]()
     private var updateStart = 0
     private var largeStart = 0
+    private var extendedStart = 0
+    private let additive: [(Int, Bool, Bool, UIContentSizeCategory, Bool, Bool, Bool)] = [
+        // Section, unread, dark, text, bold, increased contrast, scrolled content
+        (4, true, true, .large, false, false, false),
+        (1, false, false, .large, false, false, false),
+        (2, false, true, .large, false, false, false),
+        (4, false, true, .large, false, false, false),
+        (3, true, false, .large, true, false, false),
+        (0, true, true, .extraExtraLarge, false, false, false),
+        (2, true, false, .accessibilityMedium, false, false, false),
+        (2, true, true, .accessibilityLarge, false, false, false),
+        (3, true, false, .accessibilityExtraLarge, false, false, false),
+        (3, true, true, .accessibilityExtraExtraLarge, true, false, false),
+        (0, true, false, .accessibilityExtraExtraExtraLarge, true, true, true),
+        (3, true, true, .large, false, true, false),
+        (0, true, false, .large, false, false, true),
+        (0, true, true, .large, false, false, true)
+    ]
     private let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
@@ -47,6 +65,12 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             entries.append((name, 0, true, false))
             entries.append((name, 3, true, true))
         }
+        extendedStart = entries.count
+        for name in TabStudy.variants where name != "outline" {
+            for sample in additive {
+                entries.append((name, sample.0, sample.1, sample.2))
+            }
+        }
         present()
     }
 
@@ -57,7 +81,12 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
         }
         let item = entries[index]
         let selected = TabStudy(variant: item.name, section: item.section, unread: item.unread)
-        if index >= largeStart {
+        if index >= extendedStart {
+            let sample = additive[(index - extendedStart) % additive.count]
+            selected.traitOverrides.preferredContentSizeCategory = sample.3
+            if sample.4 { selected.traitOverrides.legibilityWeight = .bold }
+            if sample.5 { selected.traitOverrides.accessibilityContrast = .high }
+        } else if index >= largeStart {
             selected.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
             selected.traitOverrides.legibilityWeight = .bold
         }
@@ -71,6 +100,9 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 selected.setUnread(item.unread)
             }
+        }
+        if index >= extendedStart && additive[(index - extendedStart) % additive.count].6 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { selected.showScrolledContent() }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in self?.markFrame() }
     }
@@ -95,6 +127,10 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             "sizeCategory": controller.tabBar.traitCollection.preferredContentSizeCategory.rawValue,
             "bold": controller.tabBar.traitCollection.legibilityWeight == .bold,
             "accessibilityStudy": index >= largeStart,
+            "extended": index >= extendedStart,
+            "contrast": controller.tabBar.traitCollection.accessibilityContrast == .high,
+            "scrolled": index >= extendedStart && additive[(index - extendedStart) % additive.count].6,
+            "selectedImages": controller.tabBar.items?.map { String(describing: $0.selectedImage?.size) } ?? [],
             "items": controller.tabBar.items?.map { $0.accessibilityLabel ?? $0.title ?? "" } ?? []
         ]
         do {
