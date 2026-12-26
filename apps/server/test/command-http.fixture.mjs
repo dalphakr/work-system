@@ -6,6 +6,7 @@ import { commandFailure } from "../src/commands.ts";
 import { context } from "../src/context.ts";
 import { mcpResponse } from "../src/mcp.ts";
 import { principal } from "../src/modules/account/auth.ts";
+import { avatarResponse } from "../src/modules/account/profile.ts";
 import { requests } from "../src/modules/account/request.ts";
 import {
   cliPath,
@@ -71,6 +72,10 @@ export async function listenToCommands(t, db, registry, secret) {
   });
   registerCommandHttp(app, db, registry, requestState);
   registerProjectMediaHttp(app, db, requestState);
+  app.get("/api/avatars/:id", (c) => {
+    const state = requestState(c.req.raw, c.env.incoming.socket.remoteAddress);
+    return db.transaction((tx) => avatarResponse(tx, state, c.req.param("id")));
+  });
   // The CLI download a Cloud Agent updates itself from, as in start.ts.
   app.get(cliPath, () => new Response(cliScript));
   // The cloud Agents' read-only MCP and its OAuth server, as in start.ts.

@@ -8,9 +8,8 @@ import { fileURLToPath } from "node:url";
 import { getRequestListener, type HttpBindings } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { installationSecret, openDatabase } from "@work-system/db/connection";
-import { avatars, workspaces } from "@work-system/db/schema/account";
+import { workspaces } from "@work-system/db/schema/account";
 import { generationWriteOverlay } from "@work-system/db/write-overlay";
-import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { isAllowedProofOrigin } from "./address-identity-origins.ts";
 import { appNotice, configuredDownloadUrl } from "./app-notice.ts";
@@ -37,6 +36,7 @@ import { mcpResponse } from "./mcp.js";
 import type { RequestState } from "./modules/account/auth.js";
 import { principal } from "./modules/account/auth.js";
 import { startModelRecovery } from "./modules/account/model.ts";
+import { avatarResponse } from "./modules/account/profile.ts";
 import { releaseInfo } from "./modules/account/release-info.ts";
 import { requests } from "./modules/account/request.ts";
 import { stopServerCodex } from "./modules/account/server-codex/logins.ts";
@@ -387,21 +387,9 @@ app.get("/api/avatars/:id", async (c) => {
     c.req.raw,
     c.env.incoming.socket.remoteAddress ?? "",
   );
-  return database.db.transaction(async (tx) => {
-    await principal(tx, state);
-    const [photo] = await tx
-      .select()
-      .from(avatars)
-      .where(eq(avatars.memberId, c.req.param("id")));
-    if (!photo) throw new CommandError("not_found", "Photo not found.", 404);
-    return new Response(Buffer.from(photo.data, "base64"), {
-      headers: {
-        "content-type": "image/webp",
-        "cache-control": "private, max-age=3600",
-        "x-content-type-options": "nosniff",
-      },
-    });
-  });
+  return database.db.transaction((tx) =>
+    avatarResponse(tx, state, c.req.param("id")),
+  );
 });
 app.all("/api/*", () =>
   Response.json(
