@@ -1,4 +1,4 @@
-name: iPhone keyboard study
+name: iPhone interaction study
 on:
   push:
     branches: [test/mobile-system-controls]
@@ -32,7 +32,7 @@ jobs:
           pnpm --filter @work-system/mobile build
           pnpm exec playwright install chromium
           python3 ../study/qa/mobile-keyboard/prepare.py
-      - name: Check Korean composition in an isolated iPhone simulator
+      - name: Check reply delivery and secondary actions on an iPhone simulator
         working-directory: product
         env:
           MOBILE_ARTIFACTS: ${{ runner.temp }}/screens
@@ -40,7 +40,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: iPhone-keyboard-study
+          name: iPhone-interaction-study
           retention-days: 7
           path: |
             ${{ runner.temp }}/screens/attachments/manifest.json

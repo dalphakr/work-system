@@ -1,5 +1,5 @@
-import os
 """Replace only the phone's test plan, never the app or the readers."""
+import os
 from pathlib import Path
 import subprocess
 root = Path("apps/mobile")
@@ -21,7 +21,8 @@ s = s.replace("""                address.tap()
                     NSPredicate(format: "label BEGINSWITH %@", "I trust this network")
                 ).firstMatch, "Local network confirmation")
                 capture("88-local-confirm")""")
-tests = Path(__file__).with_name("Keyboard.swift").read_text()
+reading = os.environ.get("MOBILE_STUDY", "reading") == "reading"
+tests = Path(__file__).with_name("Reading.swift" if reading else "Keyboard.swift").read_text()
 extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ.get("EXTRA_SCREENS") else ""
 tests = tests.rstrip()[:-1] + "\n"+extra+"}\n"
 target.write_text(s[:s.index("final class PhoneFlow: XCTestCase")] + tests)
@@ -43,4 +44,15 @@ probe.write_text(begin+"""}) => {
   expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);
 });
 """)
+if reading:
+    probe.write_text(probe.read_text().replace(
+        '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);',
+        """  const first="Please check the delivery date.";
+  const next="I will check the numbers here.";
+  function selected(rows: typeof replies.threads) {
+    return rows.filter((v)=> v.body===first||v.body===next).map(v=>[v.body,v.sendToChannel]);
+  }
+  expect(selected(replies.threads)).toEqual([[first,true],[next,false]]);
+  const channel=c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:scenario.channelId}));
+  expect(selected(channel.threads)).toEqual([[first,true]]);"""))
 subprocess.run(["git", "diff", "--exit-code", "--", "apps/mobile/src", "apps/mobile/ios/WorkSystem", "apps/mobile/public"],check=True)
