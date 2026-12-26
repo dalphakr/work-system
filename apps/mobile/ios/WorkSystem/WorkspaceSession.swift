@@ -263,6 +263,9 @@ final class WorkspaceSession {
         guard generation == start, registration?.cookie == session.cookie,
               let http = answer as? HTTPURLResponse, http.url == post.url,
               transfers.count < 4, transfers[token] == nil else { throw MobileError.staleSession }
+        if http.statusCode == 204 {
+            return ["status": 204, "revision": http.value(forHTTPHeaderField: "X-Work-System-Revision") ?? ""] as [String: Any]
+        }
         if http.statusCode != 200 {
             let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
             let error = bytes.count < 65_536 ? try? JSONSerialization.jsonObject(with: bytes) : nil

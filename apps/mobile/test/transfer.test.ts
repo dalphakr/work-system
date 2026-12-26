@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import { projectMediaFormat } from "@work-system/protocol/project-media";
+
+type Message = {
+  op: string;
+  id: string;
+  offset?: number;
+  name?: string;
+  transfer?: string;
+  body?: { knownRevision?: string };
+};
+const origin = "https://northwind.example.test";
+const doc = { projectId: "dashboard", path: "reports/파일.PDF" };
+const revision = "a".repeat(40);
+const payload = { size: 6, mime: "application/pdf", status: 200, revision };
+const seen: Message[] = [];
+let handler: (request: Message) => unknown = () => undefined;
+
+// This test runs in its own Node test process. The mock is limited to the OS boundary.
+const device = {
+  workSystemReceive: (_text: string) => {},
+  WorkSystemMobile: {
+    postMessage(message: string) {
+      const request: Message = JSON.parse(message);
+      seen.push(request);
+      const value = handler(request);
+      queueMicrotask(() =>
+        device.workSystemReceive(JSON.stringify({ id: request.id, value })),
+      );
+    },
+  },
+};
+Object.defineProperty(globalThis, "window", {
+  value: device,
+  configurable: true,
+});
+const { Workspace } = await import("../src/api.ts");
+const { readProjectMedia } = await import("../src/files/project-media.ts");
+const { download } = await import("../src/transfer.ts");
+function setup() {
+  seen.splice(0);
+  handler = (m) =>
+    m.op === "mediaOpen"
+      ? payload
+      : m.op === "mediaRead"
+        ? { offset: m.offset, data: m.offset ? "BAUG" : "AQID" }
+        : true;
+  return new Workspace(origin, "ios");
+}
+const signal = () => new AbortController().signal;
+
+test("a completed file is reauthorized, never replayed across a changed access decision", async () => {
+  const api = setup();
+  const steps: number[] = [];
+  const original = await readProjectMedia(api, doc, signal(), (n) =>
+    steps.push(n),
+  );
+  assert.deepEqual([...original.bytes], [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(steps, [3, 6]);
+  assert.deepEqual(
+    seen.map((m) => m.op),
+    ["mediaOpen", "mediaRead", "mediaRead", "mediaClose"],
+  );
+  assert.equal(new Set(seen.map((m) => m.transfer)).size, 1);
+  handler = () => ({ status: 204, revision });
+  const saved = await readProjectMedia(api, doc, signal(), undefined, original);
+  assert.equal(saved, original);
+  assert.equal(seen.at(-2)?.body?.knownRevision, revision);
+  assert.equal(seen.at(-1)?.op, "mediaClose");
+  handler = () => ({ status: 204, revision: "b".repeat(40) });
+  await assert.rejects(
+    readProjectMedia(api, doc, signal(), undefined, saved),
+    /verified/,
+  );
+  handler = () => ({ status: 403 });
+  await assert.rejects(readProjectMedia(api, doc, signal(), undefined, saved), {
+    status: 403,
+  });
+  let expired = 0;
+  api.expired = () => {
+    expired++;
+  };
+  handler = () => ({ status: 401 });
+  await assert.rejects(readProjectMedia(api, doc, signal(), undefined, saved), {
+    status: 401,
+  });
+  assert.equal(expired, 1);
+});
+
+test("only authorized project media enters the binary bridge, never URLs or a device path", async () => {
+  const api = setup();
+  for (const path of [
+    "https://example.test/demo.pdf",
+    "/tmp/secret.pdf",
+    "images/../file.pdf",
+    "~/file.mp4",
+    "code.ts",
+    "document.md",
+    "table.xlsx",
+    "logo.png",
+  ]) {
+    await assert.rejects(readProjectMedia(api, { ...doc, path }, signal()));
+  }
+  assert.equal(seen.length, 0);
+  assert.equal(projectMediaFormat("draft.pdf")?.limit, 50 * 1024 ** 2);
+  assert.equal(projectMediaFormat("video.mp4")?.limit, 100 * 1024 ** 2);
+});
+
+test("reject incomplete, oversized and mismatched media and close each transport handle", async () => {
+  const api = setup();
+  for (const metadata of [
+    { status: 204, revision },
+    { ...payload, size: -1 },
+    { ...payload, size: 50 * 1024 ** 2 + 1 },
+    { ...payload, size: 3.4 },
+    { ...payload, mime: "text/html" },
+    { ...payload, revision: "broken" },
+  ]) {
+    handler = () => metadata;
+    await assert.rejects(readProjectMedia(api, doc, signal()), /verified/);
+    assert.equal(seen.at(-1)?.op, "mediaClose");
+  }
+  for (const next of [
+    { offset: 1, data: "AQID" },
+    { offset: 0, data: "" },
+    { offset: 0, data: "QUJDREVGRw==" },
+  ]) {
+    handler = (m) => (m.op === "mediaOpen" ? payload : next);
+    await assert.rejects(readProjectMedia(api, doc, signal()), /verified/);
+    assert.equal(seen.at(-1)?.op, "mediaClose");
+  }
+});
+
+test("going back or signing out between chunks cancels the download", async () => {
+  for (const action of ["back", "sign out"]) {
+    const api = setup();
+    const controller = new AbortController();
+    await assert.rejects(
+      readProjectMedia(api, doc, controller.signal, () => {
+        if (action === "back") controller.abort();
+        else api.dispose();
+      }),
+      { name: "AbortError" },
+    );
+    assert.deepEqual(
+      seen.map((m) => m.op),
+      ["mediaOpen", "mediaRead", "mediaClose"],
+    );
+  }
+});
+
+test("metadata rechecks preserve a playing chat attachment and hide it on revocation", async () => {
+  const api = setup(),
+    id = randomUUID();
+  handler = (m) => ({
+    status: 200,
+    body:
+      m.name === "attachment.get"
+        ? { id, name: "demo.wav", size: 3, ready: true, preview: null }
+        : { data: "AQID" },
+  });
+  const clip = await download(api, id, signal());
+  assert.equal(await download(api, id, signal(), undefined, clip), clip);
+  assert.deepEqual(
+    seen.map((m) => m.name),
+    ["attachment.get", "attachment.read", "attachment.get"],
+  );
+  handler = () => ({ status: 404 });
+  await assert.rejects(download(api, id, signal(), undefined, clip), {
+    status: 404,
+  });
+});
