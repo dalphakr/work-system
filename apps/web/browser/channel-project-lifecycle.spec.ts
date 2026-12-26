@@ -29,7 +29,14 @@ function projectGroup(page: Page, name: string) {
 function sidebarChannel(page: Page, name: string) {
   return homeNav(page)
     .locator('[data-slot="sidebar-channel-item"]')
-    .filter({ hasText: name });
+    .filter({ hasText: name })
+    .getByRole("button");
+}
+
+async function expectMainChannel(page: Page, name: string) {
+  const channel = sidebarChannel(page, name);
+  await expect(channel).toHaveAccessibleDescription("Main channel");
+  await expect(channel).not.toContainText("Main");
 }
 
 async function docsOrder(page: Page) {
@@ -93,11 +100,13 @@ test("project folder channels follow main-channel rotation, workspace admin limi
     await expect(
       ownerProject.getByRole("button", { name: "Issues", exact: true }),
     ).toBeVisible();
-    await expect(
-      ownerProject
-        .locator('[data-slot="sidebar-channel-item"]')
-        .filter({ hasText: "general" }),
-    ).toBeVisible();
+    const general = ownerProject.getByRole("button", {
+      name: "general",
+      exact: true,
+    });
+    await expect(general).toBeVisible();
+    await expect(general).toHaveText("general");
+    await expect(general).toHaveAccessibleDescription("Main channel");
     await expect(
       peerProject.getByRole("button", { name: "Issues", exact: true }),
     ).toBeVisible();
@@ -152,9 +161,9 @@ test("project folder channels follow main-channel rotation, workspace admin limi
       ownerPage.locator(".ws-top [data-slot=tab][data-state=active]"),
     ).toContainText("문서");
     await expect(ownerProject.getByText("docs", { exact: true })).toBeVisible();
-    await expect(sidebarChannel(ownerPage, "문서")).toContainText("Main");
+    await expectMainChannel(ownerPage, "문서");
 
-    // B joins # 문서 via Browse channels and gets the same docs folder and Main label.
+    // B joins # 문서 via Browse channels and gets the same main channel in docs.
     await peerPage.goto("/#/channels");
     await expect(peerBrowse).toBeVisible();
     const docsBrowseRow = peerBrowse
@@ -173,7 +182,7 @@ test("project folder channels follow main-channel rotation, workspace admin limi
       .click();
     await expect(peerBrowse).toHaveCount(0);
     await expect(peerProject.getByText("docs", { exact: true })).toBeVisible();
-    await expect(sidebarChannel(peerPage, "문서")).toContainText("Main");
+    await expectMainChannel(peerPage, "문서");
 
     // B posts in # 문서; server records the sub-channel event in general without raising unread count (C-23, C-25).
     const peerComposer = peerPage.locator(
@@ -248,8 +257,10 @@ test("project folder channels follow main-channel rotation, workspace admin limi
           return order.translation >= 0 && order.translation < order.docs;
         })
         .toBe(true);
-      await expect(sidebarChannel(page, "번역")).toContainText("Main");
-      await expect(sidebarChannel(page, "문서")).not.toContainText("Main");
+      await expectMainChannel(page, "번역");
+      await expect(sidebarChannel(page, "문서")).toHaveAccessibleDescription(
+        "",
+      );
     }
 
     // Earlier sub-channel event in general stays recorded after main changes (C-23, C-26).
@@ -350,8 +361,8 @@ test("project folder channels follow main-channel rotation, workspace admin limi
     await expect(archiveTranslation).toHaveCount(0);
     await expect(sidebarChannel(ownerPage, "번역")).toHaveCount(0);
     await expect(sidebarChannel(peerPage, "번역")).toHaveCount(0);
-    await expect(sidebarChannel(ownerPage, "문서")).toContainText("Main");
-    await expect(sidebarChannel(peerPage, "문서")).toContainText("Main");
+    await expectMainChannel(ownerPage, "문서");
+    await expectMainChannel(peerPage, "문서");
 
     // Archive # 문서 too -> docs has no active main channel.
     await openSidebarChannel(ownerPage, "문서");
@@ -398,16 +409,18 @@ test("project folder channels follow main-channel rotation, workspace admin limi
       .click();
     await expect(ownerBrowse).toHaveCount(0);
     await ownerPage.getByRole("button", { name: "Unarchive" }).click();
-    await expect(sidebarChannel(ownerPage, "번역")).toContainText("Main");
-    await expect(sidebarChannel(peerPage, "번역")).toContainText("Main");
+    await expectMainChannel(ownerPage, "번역");
+    await expectMainChannel(peerPage, "번역");
 
     // Unarchive # 문서 while docs already has a main channel -> # 번역 stays main, # 문서 is not (C-26).
     await ownerPage.goto(`/#/channel/${docsChannel.id}`);
     await ownerPage.getByRole("button", { name: "Unarchive" }).click();
     await expect(sidebarChannel(ownerPage, "문서")).toBeVisible();
     await expect(sidebarChannel(peerPage, "문서")).toBeVisible();
-    await expect(sidebarChannel(ownerPage, "번역")).toContainText("Main");
-    await expect(sidebarChannel(ownerPage, "문서")).not.toContainText("Main");
+    await expectMainChannel(ownerPage, "번역");
+    await expect(sidebarChannel(ownerPage, "문서")).toHaveAccessibleDescription(
+      "",
+    );
     await expect(peerComposer).toBeVisible();
 
     // 8.10: Archiving Project A turns B's already-open # 문서 tab read-only in real time,

@@ -59,6 +59,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import {
+  type PointerEvent,
   type PointerEventHandler,
   type ReactElement,
   type ReactNode,
@@ -144,8 +145,10 @@ export type SidebarButtonSlot = (button: ReactElement) => ReactNode;
 
 export type SidebarProps = {
   layout?: SidebarLayout;
-  /** Collapsed: only the App Menu stays (02 S-07). Use AppShell's sidebarCollapsed together. */
+  /** Hide the detail menu. Narrow windows keep only the App Menu. */
   collapsed?: boolean;
+  /** Keep the landscape app rail visible while collapsed. */
+  railOnly?: boolean;
   /** A ShellAppId, the id of a pinned app, or TAB_LIST_APP_ID. */
   selectedAppId: string;
   pinnedApps: PinnedApp[];
@@ -203,6 +206,11 @@ export type SidebarProps = {
   /** Menu of the selected app, such as HomeMenu or VerticalTabList. */
   children?: ReactNode;
   onSelectApp?: (appId: string) => void;
+  /** Supply on both the collapsed rail and its preview to replace app tooltips. */
+  onPreviewApp?: (
+    appId: string,
+    event: PointerEvent<HTMLButtonElement>,
+  ) => void;
   onOpenAccountMenu?: () => void;
   onOpenWorkspaceMenu?: () => void;
   /**
@@ -217,6 +225,7 @@ export type SidebarProps = {
   onOpenNotificationSettings?: () => void;
   onOpenSearch?: () => void;
   onToggleSidebar?: () => void;
+  onDismissOverlay?: () => void;
   preview?: boolean;
   onTogglePointerEnter?: PointerEventHandler<HTMLButtonElement>;
   onTogglePointerLeave?: PointerEventHandler<HTMLButtonElement>;
@@ -235,6 +244,7 @@ export type SidebarProps = {
 export function Sidebar({
   layout = "landscape",
   collapsed = false,
+  railOnly = false,
   selectedAppId,
   pinnedApps,
   onReorderPinnedApps,
@@ -260,6 +270,7 @@ export function Sidebar({
   accountMenu,
   children,
   onSelectApp,
+  onPreviewApp,
   onOpenAccountMenu,
   onOpenWorkspaceMenu,
   onOpenNotifications,
@@ -268,6 +279,7 @@ export function Sidebar({
   onOpenNotificationSettings,
   onOpenSearch,
   onToggleSidebar,
+  onDismissOverlay,
   preview,
   onTogglePointerEnter,
   onTogglePointerLeave,
@@ -279,6 +291,20 @@ export function Sidebar({
   onShowPluginDetails,
 }: SidebarProps) {
   const [updateToasts] = useState(() => createToastManager());
+  const compact = collapsed && !railOnly;
+
+  function appButtonProps(appId: string) {
+    const selected = appId === selectedAppId;
+    return {
+      appId,
+      layout,
+      selected,
+      expanded: onPreviewApp && !collapsed && !notificationsOpen && selected,
+      onPreviewApp,
+      onSelect: () => onSelectApp?.(appId),
+    };
+  }
+
   const updateButton = appUpdate && (
     <AppUpdateButton
       update={appUpdate}
@@ -292,13 +318,11 @@ export function Sidebar({
     return (
       <AppButton
         key={app.id}
+        {...appButtonProps(app.id)}
         label={app.label}
         shortcut={appShortcut}
-        layout={layout}
-        selected={app.id === selectedAppId}
         disabled={disabledAppIds.includes(app.id)}
         unread={appUnread?.[app.id]}
-        onSelect={() => onSelectApp?.(app.id)}
         menu={
           <ContextMenuItem
             disabled={disabledAppIds.includes(app.id)}
@@ -322,11 +346,9 @@ export function Sidebar({
     >
       {(app) => (
         <AppButton
+          {...appButtonProps(app.id)}
           label={app.label}
-          layout={layout}
-          selected={app.id === selectedAppId}
           disabled={disabledAppIds.includes(app.id)}
-          onSelect={() => onSelectApp?.(app.id)}
           menu={
             <>
               <ContextMenuItem
@@ -389,11 +411,14 @@ export function Sidebar({
     <div
       data-slot="app-menu"
       data-tauri-drag-region="deep"
-      className="flex h-11 w-full shrink-0 items-center overflow-hidden px-2"
+      className={cn(
+        "flex h-11 w-full shrink-0 items-center overflow-hidden px-2",
+        railOnly && "pointer-events-auto",
+      )}
     >
       <AppUpdateAnnouncement
         update={appUpdate}
-        visible={!collapsed}
+        visible={!compact}
         toastManager={updateToasts}
       />
       {/* The desktop app draws the native macOS window controls here. */}
@@ -426,6 +451,18 @@ export function Sidebar({
               aria-label={toggleLabel}
               aria-expanded={!collapsed}
               onClick={onToggleSidebar}
+              onKeyDownCapture={(event) => {
+                // The focused toggle's tooltip consumes Escape in WebKit.
+                if (
+                  onDismissOverlay &&
+                  event.key === "Escape" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault();
+                  onDismissOverlay();
+                }
+              }}
               onPointerEnter={onTogglePointerEnter}
               onPointerLeave={onTogglePointerLeave}
             >
@@ -524,7 +561,7 @@ export function Sidebar({
     </div>
   );
 
-  if (collapsed) {
+  if (compact) {
     return (
       <aside
         data-slot="sidebar"
@@ -725,38 +762,51 @@ export function Sidebar({
     <aside
       data-slot="sidebar"
       data-layout={layout}
-      className="flex h-full w-75 shrink-0 flex-col overflow-hidden"
+      data-collapsed={collapsed ? "" : undefined}
+      data-rail-only={railOnly ? "" : undefined}
+      className={cn(
+        "flex h-full w-75 shrink-0 flex-col overflow-hidden",
+        railOnly && "pointer-events-none",
+      )}
     >
       {appMenu}
       {layout === "landscape" ? (
-        <div data-slot="service-menu" className="flex min-h-0 w-full flex-1">
+        <div
+          data-slot="service-menu"
+          className={cn("flex min-h-0 w-full flex-1", preview && "bg-sidebar")}
+        >
           <div
             data-slot="app-list-area"
-            className="flex h-full shrink-0 flex-col pb-1 pl-1"
+            className={cn(
+              "flex h-full w-14 shrink-0 flex-col pb-1 pl-1",
+              (railOnly || preview) && "w-15 pr-1",
+              railOnly && "pointer-events-auto",
+            )}
           >
             <nav
               aria-label="Apps"
               data-slot="app-list"
-              className="flex min-h-0 flex-1 flex-col items-center gap-2 overflow-hidden rounded-lg bg-sidebar p-2 shadow-sm"
+              className="no-scrollbar flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto rounded-lg bg-sidebar pb-2 shadow-sm"
             >
-              {showTabListButton && (
-                <>
-                  <AppButton
-                    label="Tabs"
-                    shortcut={SHELL_SHORTCUTS.verticalTabs}
-                    layout={layout}
-                    selected={tabListSelected}
-                    onSelect={selectTabList}
-                    menu={tabListMenu}
-                  >
-                    <GalleryVerticalEndIcon />
-                  </AppButton>
-                  <Separator />
-                </>
-              )}
-              <div className="flex flex-col gap-2">{appButtons}</div>
-              {pinnedApps.length > 0 && <Separator />}
-              {pinnedAppList}
+              {/* Scroll the apps above the account, keeping room for unread badges and focus rings. */}
+              <div className="no-scrollbar -mb-2 flex min-h-13 w-full flex-1 scroll-py-2 flex-col items-center gap-2 overflow-y-auto p-2">
+                {showTabListButton && (
+                  <>
+                    <AppButton
+                      {...appButtonProps(TAB_LIST_APP_ID)}
+                      label="Tabs"
+                      shortcut={SHELL_SHORTCUTS.verticalTabs}
+                      menu={tabListMenu}
+                    >
+                      <GalleryVerticalEndIcon />
+                    </AppButton>
+                    <Separator />
+                  </>
+                )}
+                <div className="flex shrink-0 flex-col gap-2">{appButtons}</div>
+                {pinnedApps.length > 0 && <Separator />}
+                {pinnedAppList}
+              </div>
               {updateButton}
               <SidebarMenuButton
                 content={accountMenu}
@@ -777,7 +827,7 @@ export function Sidebar({
               </SidebarMenuButton>
             </nav>
           </div>
-          {menuListArea}
+          {!railOnly && menuListArea}
         </div>
       ) : (
         <div
@@ -813,6 +863,7 @@ export function Sidebar({
                       <Button
                         variant="ghost"
                         size="lg"
+                        data-app-id={TAB_LIST_APP_ID}
                         aria-current={tabListSelected ? "page" : undefined}
                         className="w-full aria-[current=page]:bg-border aria-[current=page]:bg-clip-border"
                         onClick={selectTabList}
@@ -900,10 +951,10 @@ function PinnedAppList({
     <ul
       aria-label="Pinned apps"
       className={cn(
-        "min-h-0 gap-2 overflow-y-auto",
+        "gap-2 overflow-y-auto",
         layout === "landscape"
-          ? "flex flex-1 flex-col"
-          : "grid grid-cols-6 *:justify-self-center",
+          ? "flex min-h-9 flex-1 flex-col"
+          : "grid min-h-0 grid-cols-6 *:justify-self-center",
       )}
     >
       {apps.map((app) => (
@@ -1010,16 +1061,18 @@ function ShellTooltip({
   shortcut,
   side,
   disabled = false,
+  suppress = false,
   children,
 }: {
   label: string;
   shortcut?: string;
   side: "bottom" | "right";
   disabled?: boolean;
+  suppress?: boolean;
   children: ReactElement;
 }) {
   return (
-    <Tooltip>
+    <Tooltip disabled={suppress}>
       {disabled ? (
         // A disabled button gets no pointer events, so the wrapper opens the Tooltip.
         <TooltipTrigger render={<span className="flex" />}>
@@ -1041,20 +1094,26 @@ function ShellTooltip({
 }
 
 function AppButton({
+  appId,
   label,
   shortcut,
   layout,
   selected,
+  expanded,
+  onPreviewApp,
   disabled = false,
   unread,
   onSelect,
   menu,
   children,
 }: {
+  appId: string;
   label: string;
   shortcut?: string;
   layout: SidebarLayout;
   selected: boolean;
+  expanded?: boolean;
+  onPreviewApp?: SidebarProps["onPreviewApp"];
   disabled?: boolean;
   unread?: ShellAppUnread;
   onSelect: () => void;
@@ -1081,14 +1140,22 @@ function AppButton({
           shortcut={shortcut}
           side={layout === "landscape" ? "right" : "bottom"}
           disabled={disabled}
+          suppress={Boolean(onPreviewApp)}
         >
           <Button
             variant="ghost"
             size="icon-lg"
+            data-app-id={appId}
             aria-label={accessibleLabel}
             aria-current={selected ? "page" : undefined}
+            aria-expanded={disabled ? undefined : expanded}
             disabled={disabled}
             className="aria-[current=page]:bg-border aria-[current=page]:bg-clip-border"
+            onPointerEnter={
+              !disabled && onPreviewApp
+                ? (event) => onPreviewApp(appId, event)
+                : undefined
+            }
             onClick={onSelect}
           >
             {children}

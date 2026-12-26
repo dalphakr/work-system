@@ -130,11 +130,11 @@ export function ArchivedDatabasesSettings({
     <ul aria-label="Archived databases" className="divide-y divide-border">
       {content.databases.map((database) => (
         <li key={database.id}>
-          <Item className="flex-nowrap px-0">
+          <Item className="px-0">
             <ItemMedia variant="icon">
               <DatabaseIcon />
             </ItemMedia>
-            <ItemContent>
+            <ItemContent className="basis-36">
               <ItemTitle className="max-w-full">
                 <span className="truncate" title={database.displayName}>
                   {database.displayName}
@@ -147,7 +147,7 @@ export function ArchivedDatabasesSettings({
                   />
                 )}
               </ItemTitle>
-              <ItemDescription className="line-clamp-1">
+              <ItemDescription className="line-clamp-none text-caption/5 tracking-normal wrap-anywhere">
                 {database.name}
               </ItemDescription>
             </ItemContent>

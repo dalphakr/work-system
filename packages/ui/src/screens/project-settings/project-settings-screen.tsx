@@ -24,6 +24,7 @@ import {
   FieldDescription,
   FieldError,
   FieldLabel,
+  FieldTitle,
 } from "@work-system/ui/components/ui/field";
 import { Input } from "@work-system/ui/components/ui/input";
 import {
@@ -213,7 +214,7 @@ export function ProjectSettingsScreen({
       <div data-slot="tab-body" className="min-h-0 flex-1 overflow-y-auto">
         <div
           className={cn(
-            "mx-auto flex min-h-full w-full max-w-160 flex-col gap-8 py-6",
+            "mx-auto flex min-h-full w-full max-w-160 flex-col gap-6 py-6",
             layout === "wide" ? "px-6" : "px-4",
           )}
         >
@@ -429,9 +430,9 @@ function SettingsSection({
   return (
     <section
       aria-labelledby={titleId}
-      className="flex flex-col gap-4 border-t pt-6 first:border-t-0 first:pt-0"
+      className="flex flex-col gap-4 border-t pt-6 first:border-t-0 first:pt-0 [&_[data-slot=radio-group]_label]:font-normal"
     >
-      <div className="flex min-h-7 items-center justify-between gap-2">
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
         <h2 id={titleId} className="text-base font-medium">
           {title}
         </h2>
@@ -476,54 +477,60 @@ function GeneralSection({
   return (
     <SettingsSection title="General">
       <Field>
-        <FieldLabel htmlFor={nameId}>Project name</FieldLabel>
         {canEdit ? (
-          <div className="flex gap-2">
-            <Input
-              id={nameId}
-              value={nameDraft}
-              maxLength={50}
-              disabled={savingName}
-              aria-describedby={nameError ? `${nameId}-error` : undefined}
-              onChange={(event) => onNameDraftChange?.(event.target.value)}
-            />
-            <Button
-              variant="outline"
-              aria-busy={savingName}
-              disabled={!nameChanged || savingName}
-              onClick={onSaveName}
-            >
-              {savingName && <Spinner aria-hidden />}
-              {savingName ? "Saving…" : "Save"}
-            </Button>
-          </div>
+          <>
+            <FieldLabel htmlFor={nameId}>Project name</FieldLabel>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                id={nameId}
+                className="grow basis-40"
+                value={nameDraft}
+                maxLength={50}
+                disabled={savingName}
+                aria-invalid={nameError ? true : undefined}
+                aria-describedby={nameError ? `${nameId}-error` : undefined}
+                onChange={(event) => onNameDraftChange?.(event.target.value)}
+              />
+              <Button
+                variant="outline"
+                aria-busy={savingName}
+                disabled={!nameChanged || savingName}
+                onClick={onSaveName}
+              >
+                {savingName && <Spinner aria-hidden />}
+                {savingName ? "Saving…" : "Save"}
+              </Button>
+            </div>
+          </>
         ) : (
-          <span id={nameId} className="text-sm">
-            {project.name}
-          </span>
+          <>
+            <FieldTitle>Project name</FieldTitle>
+            <span className="text-sm wrap-anywhere">{project.name}</span>
+          </>
         )}
         {canEdit && nameError && (
           <FieldError id={`${nameId}-error`}>{nameError}</FieldError>
         )}
       </Field>
       <Field>
-        <FieldLabel>Identifier</FieldLabel>
+        <FieldTitle>Identifier</FieldTitle>
         <span className="text-sm">{project.identifier}</span>
-        <FieldDescription>
+        <FieldDescription className="text-caption/5 tracking-normal">
           Used in issue IDs like {project.identifier}-001. Can't be changed.
         </FieldDescription>
       </Field>
       <Field>
-        <FieldLabel>Repository</FieldLabel>
+        <FieldTitle>Repository</FieldTitle>
         <div className="flex">
           <Button
-            variant="ghost"
-            size="sm"
+            variant="outline"
+            className="min-w-0 flex-1 justify-between font-normal"
+            title={project.repository}
             onClick={onOpenRepository}
             disabled={project.repositoryAccessible !== true}
             aria-describedby={repositoryError ? repositoryErrorId : undefined}
           >
-            {project.repository}
+            <span className="truncate">{project.repository}</span>
             <ExternalLinkIcon />
           </Button>
         </div>
@@ -594,14 +601,14 @@ function MembersSection({
     >
       <div
         data-slot="project-members"
-        className="flex flex-col rounded-lg border"
+        className="flex flex-col divide-y divide-border"
       >
         {members.map((member) => (
-          <Item key={member.id} size="sm" className="flex-nowrap">
+          <Item key={member.id} size="sm" className="px-0">
             <ItemMedia>
               <PersonAvatar person={member.person} />
             </ItemMedia>
-            <ItemContent className="min-w-0">
+            <ItemContent className="min-w-0 basis-56">
               <ItemTitle className="block w-full truncate">
                 {member.person.name}
               </ItemTitle>
@@ -625,7 +632,7 @@ function MembersSection({
                 }
               />
             </ItemContent>
-            <ItemActions>
+            <ItemActions className="ml-auto">
               {canChangeRole(member) ? (
                 <Select
                   value={member.role}
@@ -705,10 +712,10 @@ function RemainingAccessList({ people }: { people: ProjectRemainingAccess[] }) {
       </h3>
       <div
         data-slot="remaining-access"
-        className="flex flex-col rounded-lg border"
+        className="flex flex-col divide-y divide-border"
       >
         {people.map((entry) => (
-          <Item key={entry.id} size="sm" className="flex-nowrap">
+          <Item key={entry.id} size="sm" className="flex-nowrap px-0">
             <ItemMedia>
               <PersonAvatar person={entry.person} />
             </ItemMedia>
@@ -831,7 +838,7 @@ function LocalFolderSection({
         </div>
       )}
       {(folder.state === "linked" || folder.state === "not-found") && (
-        <Item variant="outline" size="sm" className="@container items-start">
+        <Item size="sm" className="@container items-start px-0">
           <ItemMedia variant="icon">
             <FolderGit2Icon />
           </ItemMedia>
@@ -868,7 +875,7 @@ function LocalFolderSection({
               Change folder
             </Button>
             <Button
-              variant="ghost"
+              variant="ghost-destructive"
               size="sm"
               aria-label={`Unlink ${folder.path}`}
               onClick={onUnlinkFolder}
@@ -953,12 +960,14 @@ function DangerZone({
   }
   return (
     <SettingsSection title="Danger zone">
-      <ItemGroup className="gap-2">
+      <ItemGroup className="divide-y divide-border">
         {visible.map((action) => (
-          <Item key={action.title} role="listitem" variant="outline" size="sm">
-            <ItemContent className="min-w-0">
+          <Item key={action.title} role="listitem" className="px-0" size="sm">
+            <ItemContent className="min-w-0 basis-56">
               <ItemTitle>{action.title}</ItemTitle>
-              <ItemDescription>{action.description}</ItemDescription>
+              <ItemDescription className="line-clamp-none text-caption/5 tracking-normal">
+                {action.description}
+              </ItemDescription>
               {action.disabledReason && (
                 <p id={reasonId} className="text-sm text-muted-foreground">
                   {action.disabledReason}

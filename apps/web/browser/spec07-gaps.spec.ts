@@ -309,9 +309,8 @@ test("Spec 07 UI: PluginDetailsScreen (Overview/Releases/Settings/RunOn/Secrets/
       .getByRole("navigation", { name: "Apps" })
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
-    await px19Page.locator('button[aria-label="Add plugin"]').click();
     await px19Page
-      .getByRole("menuitem", { name: "Add plugin…", exact: true })
+      .getByRole("button", { name: "Add plugin", exact: true })
       .click();
     const px19Dialog = px19Page.getByRole("dialog");
     await px19Dialog.getByRole("tab", { name: "Package", exact: true }).click();

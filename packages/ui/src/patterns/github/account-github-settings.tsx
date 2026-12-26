@@ -1,6 +1,5 @@
 import {
   Alert,
-  AlertAction,
   AlertDescription,
   AlertTitle,
 } from "@work-system/ui/components/ui/alert";
@@ -108,20 +107,20 @@ export function AccountGitHubSettings({
             <AlertDescription>
               GitHub no longer accepts the approval you gave Work System.
             </AlertDescription>
-            <AlertAction>
-              <Button variant="outline" size="xs" onClick={onConnect}>
+            <div className="col-start-2 mt-2">
+              <Button variant="outline" size="sm" onClick={onConnect}>
                 Reconnect
               </Button>
-            </AlertAction>
+            </div>
           </Alert>
         ))}
       {account ? (
-        <Item data-slot="github-account" variant="outline" size="sm">
+        <Item data-slot="github-account" className="px-0" size="sm">
           <ItemMedia>
             <GitHubAccountAvatar account={account} />
           </ItemMedia>
-          <ItemContent className="min-w-0">
-            <ItemTitle className="block w-full truncate">
+          <ItemContent className="min-w-0 basis-32">
+            <ItemTitle className="block w-full line-clamp-none wrap-anywhere">
               {account.login}
             </ItemTitle>
           </ItemContent>
@@ -135,7 +134,9 @@ export function AccountGitHubSettings({
                 onDisconnectOpenChange?.(open);
               }}
             >
-              <AlertDialogTrigger render={<Button variant="ghost" size="sm" />}>
+              <AlertDialogTrigger
+                render={<Button variant="ghost-destructive" size="sm" />}
+              >
                 Disconnect
               </AlertDialogTrigger>
               <DisconnectGitHubDialogContent

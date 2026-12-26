@@ -6,6 +6,7 @@ import {
   calendarPlugin,
   companyIcon,
   crmPlugin,
+  customAppsActions,
   customAppsPlugins,
   finderTagsPlugin,
   markdownPlugin,
@@ -350,6 +351,7 @@ function DetailsWindow(props: DetailsStoryProps) {
           workspace={workspace}
         >
           <CustomAppsMenu
+            {...customAppsActions}
             state="ready"
             plugins={customAppsPlugins}
             activePluginName={plugin.name}
@@ -790,6 +792,7 @@ export const FloatingTab: Story = {
             workspace={workspace}
           >
             <CustomAppsMenu
+              {...customAppsActions}
               state="ready"
               plugins={customAppsPlugins}
               client="desktop"

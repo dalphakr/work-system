@@ -145,7 +145,7 @@ test("03 D-28: Issue list loads the next 50 and shortcuts follow the focused Iss
         await A.screenshot({ path: info.outputPath("issue-drawer-due.png") });
         await dismiss(A);
 
-        await A.getByRole("button", { name: "General Main" }).click();
+        await home.getByRole("button", { name: /^General\b/ }).click();
         const threadRow = A.locator(`[data-thread-row-focus="${starter.id}"]`);
         await expect(threadRow).toBeVisible();
         await threadRow.press("i");

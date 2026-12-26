@@ -9,7 +9,7 @@ import {
   StoryWindow,
   workspace,
 } from "@work-system/ui/shell/stories/fixtures";
-import { userEvent, within } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 import { ProjectMenuItems } from "./project-menu-items";
 
 const meta = {
@@ -29,6 +29,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+const openProjectSettings = fn();
+
 /** The home menu of the Sidebar with the Projects group of 03 PJ-18. */
 function Projects(props: Partial<HomeMenuProps>) {
   return (
@@ -40,6 +42,7 @@ function Projects(props: Partial<HomeMenuProps>) {
     >
       <HomeMenu
         {...homeMenu}
+        projectActions={{ onOpenSettings: openProjectSettings }}
         selected={{ kind: "channel", channelId: "project-a-discussion" }}
         projectMenuItems={(projectId) => (
           <ProjectMenuItems
@@ -64,7 +67,7 @@ function JoinedProject({
 }: {
   currentIssue?: CurrentIssueBadgeProps;
 }) {
-  const channel = { id: "project-a-general", name: "general" };
+  const channel = { id: "project-a-general", name: "general", main: true };
   return (
     <Projects
       selected={{ kind: "channel", channelId: channel.id }}
@@ -83,6 +86,76 @@ function JoinedProject({
 
 export const JoinedProjectChannel: Story = {
   render: () => <JoinedProject />,
+  play: async ({ canvasElement }) => {
+    const channel = within(canvasElement).getByRole("button", {
+      name: "general",
+    });
+    await expect(channel).toHaveAttribute("aria-current", "page");
+    await expect(channel).toHaveTextContent(/^general$/);
+    await expect(channel).toHaveAccessibleDescription("Main channel");
+    const settings = within(canvasElement).getByRole("button", {
+      name: "Project settings for Project A",
+    });
+    await userEvent.click(settings);
+    await expect(openProjectSettings).toHaveBeenCalledWith("project-a");
+  },
+};
+
+const selectChannel = fn();
+
+/** A folder's main channel counts only mentions while muted. */
+export const FolderChannels: Story = {
+  render: () => (
+    <Projects
+      onSelect={selectChannel}
+      selected={{ kind: "channel", channelId: "general" }}
+      projects={[
+        {
+          id: "project-a",
+          name: "Project A",
+          channels: [{ id: "general", name: "general", main: true }],
+          folders: [
+            {
+              id: "docs",
+              name: "docs",
+              channels: [
+                {
+                  id: "guides",
+                  name: "guides",
+                  main: true,
+                  notificationLevel: "mute",
+                  unreadCount: 7,
+                  mentionCount: 2,
+                },
+                { id: "translations", name: "translations" },
+              ],
+            },
+          ],
+        },
+      ]}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const channel = canvas.getByRole("button", { name: /^guides/ });
+    await expect(channel).toHaveAccessibleDescription("Main channel");
+    await expect(channel).not.toHaveTextContent("Main");
+    await expect(
+      canvas.getByRole("button", { name: "translations" }),
+    ).not.toHaveAccessibleDescription();
+    await expect(within(channel).getByLabelText("Muted")).toBeVisible();
+    await expect(within(channel).getByLabelText("2 unread")).toBeVisible();
+    const root = canvas.getByRole("button", { name: "general" });
+    const bounds = channel.getBoundingClientRect();
+    const reference = root.getBoundingClientRect();
+    await expect(bounds.left).toBeCloseTo(reference.left);
+    await expect(bounds.right).toBeCloseTo(reference.right);
+    await userEvent.click(channel);
+    await expect(selectChannel).toHaveBeenCalledWith({
+      kind: "channel",
+      channelId: "guides",
+    });
+  },
 };
 
 export const CurrentTodoIssue: Story = {

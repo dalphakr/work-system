@@ -159,11 +159,15 @@ export function DatabaseSettingsScreen({
                 value={database.visibility === "public" ? "Public" : "Private"}
               />
             )}
-            <Field>
+            <Field
+              orientation="horizontal"
+              className="flex-wrap justify-between"
+            >
               <FieldTitle>Members</FieldTitle>
               <div>
                 <Button
                   variant="outline"
+                  size="sm"
                   onClick={onOpenMembers}
                   disabled={!onOpenMembers}
                 >
@@ -192,7 +196,7 @@ export function DatabaseSettingsScreen({
                   hostError={connection.hostError}
                   onChange={connection.onValuesChange}
                 />
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Button
                     variant="outline"
                     disabled={
@@ -278,7 +282,7 @@ export function DatabaseReviewSection({
         <Field orientation="horizontal">
           <FieldContent>
             <FieldLabel htmlFor={id}>Require review</FieldLabel>
-            <FieldDescription>
+            <FieldDescription className="text-caption/5 tracking-normal">
               Changes are applied only through pull requests approved by another
               member.
             </FieldDescription>
@@ -296,7 +300,7 @@ export function DatabaseReviewSection({
           <p className="text-sm">
             {required ? "Review is on" : "Review is off"}
           </p>
-          <FieldDescription>
+          <FieldDescription className="text-caption/5 tracking-normal">
             Changes are applied only through pull requests approved by another
             member.
           </FieldDescription>
@@ -307,7 +311,7 @@ export function DatabaseReviewSection({
 }
 
 const settingsColumn =
-  "mx-auto flex w-full max-w-160 flex-col gap-8 px-4 py-6 @lg/db-settings:px-6";
+  "mx-auto flex w-full max-w-160 flex-col gap-6 px-4 py-6 @lg/db-settings:px-6";
 
 function DisplayNameField({
   value,
@@ -333,10 +337,10 @@ function DisplayNameField({
     >
       <Field>
         <FieldLabel htmlFor={id}>Display name</FieldLabel>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Input
             id={id}
-            className="min-w-0"
+            className="grow basis-40"
             value={draft}
             maxLength={80}
             disabled={saving}
@@ -359,9 +363,11 @@ function DisplayNameField({
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <FieldSet>
+    <FieldSet className="min-w-0">
       <FieldLegend>{title}</FieldLegend>
-      <FieldGroup className="gap-5">{children}</FieldGroup>
+      <FieldGroup className="gap-4 pt-2 [&_[data-slot=radio-group]_label]:font-normal">
+        {children}
+      </FieldGroup>
     </FieldSet>
   );
 }
@@ -380,8 +386,14 @@ function ReadOnlyField({
   return (
     <Field>
       <FieldTitle>{label}</FieldTitle>
-      <p className={cn("text-sm", mono && "font-mono")}>{value}</p>
-      {description && <FieldDescription>{description}</FieldDescription>}
+      <p className={cn("text-sm wrap-anywhere", mono && "font-mono")}>
+        {value}
+      </p>
+      {description && (
+        <FieldDescription className="text-caption/5 tracking-normal">
+          {description}
+        </FieldDescription>
+      )}
     </Field>
   );
 }

@@ -17,10 +17,19 @@ import {
 } from "./loading-feedback";
 import { connectGithub } from "./project-pair";
 
-async function openSettings(page: Page, workspaceURL: string) {
+async function openSettings(page: Page, workspaceURL: string, direct = false) {
   await page.setViewportSize({ width: 1424, height: 900 });
   await page.goto(workspaceURL);
   const home = page.getByRole("navigation", { name: "Home", exact: true });
+  if (direct) {
+    await home
+      .getByRole("button", {
+        name: "Project settings for Project flow",
+        exact: true,
+      })
+      .click();
+    return page.locator('[data-slot="project-settings-screen"]');
+  }
   await home
     .getByText("Project flow", { exact: true })
     .click({ button: "right" });
@@ -44,7 +53,7 @@ test("Project Settings keeps the draft visible through a failed save and retries
   const success = gate();
   let requests = 0;
   try {
-    const settings = await openSettings(page, workspaceURL);
+    const settings = await openSettings(page, workspaceURL, true);
     const input = settings.getByLabel("Project name");
     const save = settings.getByRole("button", { name: "Save", exact: true });
     const pending = settings.getByRole("button", { name: "Saving…" });

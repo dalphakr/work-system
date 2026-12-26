@@ -3,9 +3,7 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@work-system/ui/components/ui/alert";
-import { Badge } from "@work-system/ui/components/ui/badge";
 import { Button } from "@work-system/ui/components/ui/button";
-import { Card } from "@work-system/ui/components/ui/card";
 import {
   Field,
   FieldContent,
@@ -44,6 +42,7 @@ import {
   GitHubSettingsSkeleton,
   WaitingForGitHub,
 } from "./github-parts";
+import { GitHubDeliveryStatus } from "./github-webhook-controls";
 
 export type GitHubInstallation = {
   id: string;
@@ -139,14 +138,18 @@ export function WorkspaceGitHubSettings({
   }
   const { app, installations, delivery, members } = content;
   const installed = installations.length > 0;
+  const deliveryControls = installed && canManage && webhookControls;
 
   return (
-    <div data-slot="workspace-github-settings" className="flex flex-col gap-4">
+    <div
+      data-slot="workspace-github-settings"
+      className="flex min-w-0 flex-col gap-5"
+    >
       <SetupStep
         number={1}
         title="Create GitHub App"
         done={app !== null}
-        status={app && <Badge variant="green">App created</Badge>}
+        status={app && "App created"}
         description={
           app
             ? undefined
@@ -183,11 +186,7 @@ export function WorkspaceGitHubSettings({
         title="Install on GitHub"
         disabled={app === null}
         done={installed}
-        status={
-          installed && (
-            <Badge variant="green">{installedStatus(installations)}</Badge>
-          )
-        }
+        status={installed && installedStatus(installations)}
         description={
           !installed
             ? "Install it on your GitHub account or organization and choose All repositories so every repository can be connected to a project."
@@ -214,9 +213,10 @@ export function WorkspaceGitHubSettings({
         disabled={!installed}
         done={installed && delivery === "webhooks"}
         status={
-          installed && (
-            <DeliveryBadge
-              delivery={delivery}
+          installed &&
+          !deliveryControls && (
+            <GitHubDeliveryStatus
+              verified={delivery === "webhooks"}
               waiting={
                 !!content.webhookUrl && !!content.webhookSecretConfigured
               }
@@ -232,7 +232,7 @@ export function WorkspaceGitHubSettings({
             : "Pull requests, reviews, and pushes on GitHub show up in Work System."
         }
       >
-        {installed && canManage && webhookControls}
+        {deliveryControls}
       </SetupStep>
       {app && <MemberConnections members={members} />}
     </div>
@@ -247,28 +247,11 @@ function installedStatus(installations: GitHubInstallation[]) {
   return `Installed on ${installations.length} accounts`;
 }
 
-function DeliveryBadge({
-  delivery,
-  waiting,
-}: {
-  delivery: GitHubChangeDelivery;
-  waiting: boolean;
-}) {
-  if (delivery === "webhooks") {
-    return <Badge variant="green">Webhooks are active</Badge>;
-  }
-  return (
-    <Badge variant="secondary">
-      {waiting ? "Waiting for first delivery" : "Polling"}
-    </Badge>
-  );
-}
-
 type SetupStepProps = {
   number: number;
   title: string;
   description?: string;
-  /** Badge on the right of the title once the step is done. */
+  /** Current state of this step, including delivery that is still pending. */
   status?: ReactNode;
   done?: boolean;
   /** The step waits for an earlier step. */
@@ -285,29 +268,39 @@ function SetupStep({
   disabled = false,
   children,
 }: SetupStepProps) {
+  const titleId = useId();
   return (
-    <Card
-      size="sm"
+    <section
       data-slot="github-setup-step"
+      aria-labelledby={titleId}
       aria-disabled={disabled || undefined}
-      className={cn(disabled && "opacity-50")}
+      className={cn(
+        "flex gap-3 border-t pt-5 first:border-t-0 first:pt-0",
+        disabled && "text-muted-foreground",
+      )}
     >
-      <div className="flex gap-3 px-3">
-        <StepMarker number={number} done={done} />
-        <div className="flex min-w-0 flex-1 flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-              <h3 className="text-sm font-medium">{title}</h3>
-              {status}
-            </div>
-            {description && (
-              <p className="text-sm text-muted-foreground">{description}</p>
+      <StepMarker number={number} done={done} />
+      <div className="flex min-w-0 flex-1 flex-col gap-4">
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <h3 id={titleId} className="text-base font-medium">
+              {title}
+            </h3>
+            {status && (
+              <span className="min-w-0 text-caption/5 tracking-normal text-muted-foreground wrap-anywhere">
+                {status}
+              </span>
             )}
           </div>
-          {children}
+          {description && (
+            <p className="text-caption/5 tracking-normal text-muted-foreground">
+              {description}
+            </p>
+          )}
         </div>
+        {children}
       </div>
-    </Card>
+    </section>
   );
 }
 
@@ -316,12 +309,12 @@ function StepMarker({ number, done }: { number: number; done: boolean }) {
     return (
       <CircleCheckIcon
         aria-label="Done"
-        className="size-5 shrink-0 text-success-foreground"
+        className="mt-1 size-4 shrink-0 text-success-foreground"
       />
     );
   }
   return (
-    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground">
+    <span className="mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border text-xs font-medium text-muted-foreground">
       {number}
     </span>
   );
@@ -359,7 +352,7 @@ function CreateAppForm({
   const inputId = useId();
   const ready = accountType === "personal" || organization.trim() !== "";
   return (
-    <div data-slot="create-github-app" className="flex flex-col gap-3">
+    <div data-slot="create-github-app" className="flex flex-col gap-4">
       <Field data-disabled={waiting || undefined}>
         <FieldLabel id={id}>Account type</FieldLabel>
         <RadioGroup
@@ -377,7 +370,10 @@ function CreateAppForm({
                 id={`${id}-${option.value}`}
               />
               <FieldContent>
-                <FieldLabel htmlFor={`${id}-${option.value}`}>
+                <FieldLabel
+                  className="font-normal"
+                  htmlFor={`${id}-${option.value}`}
+                >
                   {option.label}
                 </FieldLabel>
               </FieldContent>
@@ -386,10 +382,7 @@ function CreateAppForm({
         </RadioGroup>
       </Field>
       {accountType === "organization" && (
-        <Field
-          data-disabled={waiting || undefined}
-          data-invalid={organizationError ? true : undefined}
-        >
+        <Field data-disabled={waiting || undefined}>
           <FieldLabel htmlFor={inputId}>Organization name</FieldLabel>
           <Input
             id={inputId}
@@ -398,9 +391,14 @@ function CreateAppForm({
             required
             placeholder="teamname"
             aria-invalid={organizationError ? true : undefined}
+            aria-describedby={
+              organizationError ? `${inputId}-error` : undefined
+            }
             onChange={(event) => onOrganizationChange?.(event.target.value)}
           />
-          {organizationError && <FieldError>{organizationError}</FieldError>}
+          {organizationError && (
+            <FieldError id={`${inputId}-error`}>{organizationError}</FieldError>
+          )}
         </Field>
       )}
       <StepAction
@@ -458,7 +456,7 @@ function StepAction({
         <AlertTitle className="wrap-anywhere">{error}</AlertTitle>
         <AlertDescription className="mt-2 text-foreground">
           <RetryButton
-            size="xs"
+            size="sm"
             disabled={!canRun}
             onClick={() => {
               setRetrying(true);
@@ -486,9 +484,9 @@ function CreatedApp({
       data-slot="github-app"
       className="flex flex-wrap items-center justify-between gap-2"
     >
-      <span className="min-w-0 truncate text-sm">{name}</span>
+      <span className="min-w-0 text-sm wrap-anywhere">{name}</span>
       {canManage && (
-        <Button variant="ghost" size="sm" onClick={onEdit}>
+        <Button variant="link" className="underline" size="sm" onClick={onEdit}>
           Edit on GitHub
           <ExternalLinkIcon />
         </Button>
@@ -524,14 +522,14 @@ function Installations({
             <Item
               key={installation.id}
               role="listitem"
-              variant="outline"
+              className="px-0"
               size="xs"
             >
               <ItemMedia>
                 <GitHubAccountAvatar account={installation.account} size="sm" />
               </ItemMedia>
-              <ItemContent className="min-w-0">
-                <ItemTitle className="block w-full truncate">
+              <ItemContent className="min-w-0 basis-32">
+                <ItemTitle className="block w-full line-clamp-none wrap-anywhere">
                   {installation.account.login}
                 </ItemTitle>
                 <ItemDescription>
@@ -545,7 +543,8 @@ function Installations({
               {canManage && (
                 <ItemActions>
                   <Button
-                    variant="ghost"
+                    variant="link"
+                    className="underline"
                     size="sm"
                     onClick={() => onConfigure?.(installation.id)}
                   >
@@ -587,28 +586,30 @@ function Installations({
 }
 
 function MemberConnections({ members }: { members: GitHubMemberConnections }) {
+  const titleId = useId();
   return (
     <section
       data-slot="github-member-connections"
-      className="flex flex-col gap-3"
+      aria-labelledby={titleId}
+      className="flex flex-col gap-4 border-t pt-5"
     >
       <div className="flex flex-col gap-1">
-        <h3 className="text-sm font-medium">
+        <h3 id={titleId} className="text-base font-medium">
           {members.connected} of {members.total} members have connected GitHub
         </h3>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-caption/5 tracking-normal text-muted-foreground">
           Members connect their own account in Account settings.
         </p>
       </div>
       {members.notConnected.length > 0 && (
-        <ItemGroup>
+        <ItemGroup aria-label="Not connected yet">
           {members.notConnected.map((person) => (
-            <Item key={person.name} role="listitem" size="xs">
+            <Item key={person.name} role="listitem" size="xs" className="px-0">
               <ItemMedia>
                 <PersonAvatar person={person} size="sm" />
               </ItemMedia>
               <ItemContent className="min-w-0">
-                <ItemTitle className="block w-full truncate">
+                <ItemTitle className="block w-full line-clamp-none wrap-anywhere">
                   {person.name}
                 </ItemTitle>
               </ItemContent>

@@ -19,6 +19,7 @@ import {
   calendarPlugin,
   crmCompanies,
   crmPlugin,
+  customAppsActions,
   customAppsPlugins,
   markdownPlugin,
   mediaPlugin,
@@ -209,6 +210,7 @@ function CustomAppsWindow({
   if (!shown)
     return (
       <CustomAppsMenu
+        {...customAppsActions}
         state="ready"
         client="desktop"
         {...props}
@@ -311,6 +313,7 @@ function CustomAppsWindow({
             />
           ) : (
             <CustomAppsMenu
+              {...customAppsActions}
               state="ready"
               client="desktop"
               {...props}
@@ -445,9 +448,33 @@ export const AsMember: Story = {
   },
 };
 
-/** No packages have been added to this workspace. */
+async function checkActionRows(canvasElement: HTMLElement) {
+  const canvas = within(canvasElement);
+  const reference = menuRow(canvasElement, "Markdown").getBoundingClientRect();
+  for (const name of ["Browse plugins", "Add plugin", "Load from folder"]) {
+    const row = canvas.getByRole("button", { name });
+    await expect(row).toBeVisible();
+    const bounds = row.getBoundingClientRect();
+    await expect(bounds.left).toBeCloseTo(reference.left);
+    await expect(bounds.right).toBeCloseTo(reference.right);
+    await expect(bounds.height).toBeCloseTo(reference.height);
+  }
+}
+
+/** The same actions sit above Built-in before the first installation. */
 export const Empty: Story = {
   render: () => <CustomAppsWindow plugins={builtInInstallations} />,
+  play: async ({ canvasElement }) => {
+    await checkActionRows(canvasElement);
+    await expect(
+      within(canvasElement).queryByText("Apps", {
+        selector: '[data-slot="sidebar-group-label"] span',
+      }),
+    ).not.toBeInTheDocument();
+    await expect(
+      within(canvasElement).queryByText("No plugins added yet"),
+    ).not.toBeInTheDocument();
+  },
 };
 
 export const Loading: Story = {
@@ -492,25 +519,31 @@ export const LoadError: Story = {
   },
 };
 
-/** The plus of Apps. */
+/** Each action goes directly to its own dialog, including after installation. */
 export const AddMenu: Story = {
   render: () => <CustomAppsWindow />,
   play: async ({ canvasElement }) => {
-    const button = await within(canvasElement).findByRole("button", {
-      name: "Add plugin",
-    });
-    await userEvent.click(button);
+    await checkActionRows(canvasElement);
+    await userEvent.click(menuRow(canvasElement, "Browse plugins"));
+    await expect(customAppsActions.onBrowsePlugins).toHaveBeenCalledTimes(1);
+    await expect(customAppsActions.onAddPlugin).not.toHaveBeenCalled();
+    await userEvent.tab();
+    await expect(menuRow(canvasElement, "Add plugin")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect(customAppsActions.onAddPlugin).toHaveBeenCalledTimes(1);
+    await userEvent.click(menuRow(canvasElement, "Load from folder"));
+    await expect(customAppsActions.onLoadFromFolder).toHaveBeenCalledTimes(1);
   },
 };
 
-/** Load from folder… needs the desktop app (PA-12). */
+/** Only loading a development plugin needs the local runtime (PA-12). */
 export const AddMenuRuntimeDisconnected: Story = {
   render: () => <CustomAppsWindow client="runtime-disconnected" />,
   play: async ({ canvasElement }) => {
-    const button = await within(canvasElement).findByRole("button", {
-      name: "Add plugin",
-    });
-    await userEvent.click(button);
+    await checkActionRows(canvasElement);
+    await expect(menuRow(canvasElement, "Browse plugins")).toBeEnabled();
+    await expect(menuRow(canvasElement, "Add plugin")).toBeEnabled();
+    await expect(menuRow(canvasElement, "Load from folder")).toBeDisabled();
   },
 };
 
@@ -539,12 +572,13 @@ export const BuiltInGlobals: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText("No plugins added yet")).toBeVisible();
+    await expect(menuRow(canvasElement, "Browse plugins")).toBeVisible();
+    await expect(menuRow(canvasElement, "Add plugin")).toBeVisible();
     await expect(canvas.getByText("Built-in")).toBeVisible();
-    for (const [plugin, file] of [
-      [markdownPlugin, markdownGuide],
-      [mediaPlugin, recording],
-      [pdfPlugin, pdfGuide],
+    for (const [plugin, file, folder] of [
+      [markdownPlugin, markdownGuide, "docs"],
+      [mediaPlugin, recording, "docs/assets"],
+      [pdfPlugin, pdfGuide, "docs"],
     ] as const) {
       const row = menuRow(canvasElement, plugin.displayName);
       await userEvent.click(row);
@@ -563,8 +597,9 @@ export const BuiltInGlobals: Story = {
       const project = within(
         canvas.getByRole("region", { name: file.projectName }),
       );
-      await expect(project.getByText(file.path)).toBeVisible();
       const link = project.getByRole("link", { name: file.name });
+      await expect(within(link).getByText(file.name)).toBeVisible();
+      await expect(within(link).getByText(folder)).toBeVisible();
       await expect(link).toHaveAttribute("href", file.resourceUri);
       await userEvent.click(link);
       await expect(openFile).toHaveBeenLastCalledWith({
@@ -853,13 +888,7 @@ export const AddPluginFromCatalog: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const body = within(canvasElement.ownerDocument.body);
-    const empty = canvas
-      .getByText("No plugins added yet")
-      .closest<HTMLElement>('[data-slot="empty"]');
-    if (!empty) throw new Error("Missing empty Apps group");
-    await userEvent.click(
-      within(empty).getByRole("button", { name: "Add plugin" }),
-    );
+    await userEvent.click(canvas.getByRole("button", { name: "Add plugin" }));
     const projectDialog = within(
       await body.findByRole("dialog", { name: "Add plugin" }),
     );
@@ -894,9 +923,6 @@ export const AddPluginFromCatalog: Story = {
     await expect(menuRow(canvasElement, "CRM")).toBeVisible();
 
     await userEvent.click(canvas.getByRole("button", { name: "Add plugin" }));
-    await userEvent.click(
-      await body.findByRole("menuitem", { name: "Add plugin…" }),
-    );
     const dialogRoot = await body.findByRole("dialog", { name: "Add plugin" });
     const dialog = within(dialogRoot);
     await expect(
@@ -928,9 +954,7 @@ export const AddPluginFromCatalog: Story = {
     await expect(
       menuRow(canvasElement, calendarPlugin.displayName),
     ).toBeVisible();
-    await expect(
-      canvas.queryByText("No plugins added yet"),
-    ).not.toBeInTheDocument();
+    await expect(menuRow(canvasElement, "Browse plugins")).toBeVisible();
     const notification = await body.findByRole("dialog", {
       name: "Calendar added",
     });

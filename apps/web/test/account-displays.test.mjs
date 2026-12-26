@@ -19,6 +19,7 @@ test("account and registration states", async (t) => {
     "HTMLButtonElement",
     "HTMLInputElement",
     "HTMLFormElement",
+    "FileReader",
     "Node",
     "ShadowRoot",
     "requestAnimationFrame",
@@ -104,6 +105,139 @@ test("account and registration states", async (t) => {
       await act(async () => button("Continue").click());
       assert.deepEqual(calls, [corrected, corrected]);
       assert.doesNotMatch(host.textContent, /isn't a Work System server/);
+    },
+  );
+
+  await t.test(
+    "A-50: Profile, thread and project avatars follow upload, replacement, reopen and removal without a socket echo",
+    async (t) => {
+      const { AccountSettingsSection } = await vite.ssrLoadModule(
+        "/src/features/account/settings-sections.tsx",
+      );
+      const { commands } = await vite.ssrLoadModule(
+        "/src/features/account/api.ts",
+      );
+      const { meKey } = await vite.ssrLoadModule(
+        "/src/navigation-settings.tsx",
+      );
+      const { usePeople } = await vite.ssrLoadModule(
+        "/src/features/conversations/data.ts",
+      );
+      const { postAuthor } = await vite.ssrLoadModule(
+        "/src/features/conversations/post-author.ts",
+      );
+      const { useData } = await vite.ssrLoadModule(
+        "/src/features/projects/data.ts",
+      );
+      const { ThreadAvatar } = await vite.ssrLoadModule(
+        "@work-system/ui/patterns/thread/thread-parts",
+      );
+      const { PersonAvatar } = await vite.ssrLoadModule(
+        "@work-system/ui/patterns/pr/person-avatar",
+      );
+      const { userEvent } = await import("@testing-library/user-event");
+      const user = userEvent.setup({ document });
+      const session = {
+        workspace: { id: "photos" },
+        member: { id: "author", name: "Jane Chen", active: true, avatar: null },
+      };
+      const first = "/api/avatars/author?v=4318398d1b706bba";
+      const next = "/api/avatars/author?v=6eef897838140c72";
+      const photos = [];
+      let member = session.member;
+      const command = async (def, input) => {
+        if (def === commands.getSession) return { ...session, member };
+        if (def === commands.listMembers) return { members: [member] };
+        assert.equal(def.name, "me.updateProfile");
+        photos.push(input.photo);
+        const avatar =
+          input.photo === null ? null : photos.length === 1 ? first : next;
+        member = { ...member, avatar };
+        return member;
+      };
+      function SilentSocket() {
+        return { close() {} };
+      }
+      t.mock.method(globalThis, "WebSocket", SilentSocket);
+      // JSDOM doesn't decode images. Let Base UI preload only the current server URL.
+      function PhotoImage() {
+        return {
+          set src(value) {
+            this.complete = true;
+            this.naturalWidth = value === member.avatar ? 256 : 0;
+          },
+        };
+      }
+      t.mock.method(window, "Image", PhotoImage);
+      function Surfaces() {
+        const access = { session, command };
+        const people = usePeople(access);
+        const roster = useData(access, commands.listMembers, {
+          includeDeactivated: true,
+        });
+        const author = (query) =>
+          postAuthor({ authorId: member.id }, query.data.members);
+        return h(
+          "div",
+          null,
+          h(AccountSettingsSection, { ...access, section: "profile" }),
+          people.data && h(ThreadAvatar, { person: author(people) }),
+          roster.data && h(PersonAvatar, { person: author(roster) }),
+        );
+      }
+      const images = () =>
+        all('[data-slot="avatar-image"]').map((img) => img.getAttribute("src"));
+      const initials = () =>
+        all('[data-slot="avatar-fallback"]').map((el) => el.textContent);
+      const expectPhoto = async (src) => {
+        await waitFor(
+          () =>
+            button("Remove photo")?.disabled === false &&
+            images().length === 3 &&
+            images().every((url) => url === src),
+        );
+        assert.deepEqual(images(), [src, src, src]);
+        assert.deepEqual(initials(), []);
+        assert.equal(client.getQueryData(meKey(session)).member.avatar, src);
+      };
+      const upload = async (bytes) => {
+        const file = new window.File([bytes], "profile.png", {
+          type: "image/png",
+        });
+        await act(async () =>
+          user.upload(host.querySelector('input[type="file"]'), file),
+        );
+      };
+      const other = [
+        "projects",
+        session.workspace.id,
+        "another",
+        commands.listMembers.name,
+        {},
+      ];
+      client.setQueryData(other, { members: [] });
+      client.setQueryData(meKey(session), session);
+      await render(Surfaces);
+      await waitFor(() => initials().length === 3);
+      await upload("blue");
+      await expectPhoto(first);
+      await upload("red");
+      await expectPhoto(next);
+      assert.equal(client.getQueryState(other).isInvalidated, false);
+      await render("div");
+      client.clear();
+      await render(Surfaces);
+      await expectPhoto(next);
+      await act(async () => button("Remove photo").click());
+      await waitFor(() => !button("Remove photo") && initials().length === 3);
+      assert.deepEqual(images(), []);
+      assert.deepEqual(initials(), ["JC", "JC", "JC"]);
+      assert.equal(client.getQueryData(meKey(session)).member.avatar, null);
+      assert.deepEqual(photos, [
+        "data:image/png;base64,Ymx1ZQ==",
+        "data:image/png;base64,cmVk",
+        null,
+      ]);
     },
   );
 

@@ -71,20 +71,20 @@ export function WaitingForGitHub({
   );
 }
 
-/** Placeholder cards while a GitHub settings section loads. */
+/** Match the number of sections shown by the account and workspace views. */
 export function GitHubSettingsSkeleton({ cards }: { cards: number }) {
   return (
     <div
       data-slot="github-settings-skeleton"
       aria-busy="true"
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-5"
     >
       {Array.from({ length: cards }, (_, index) => (
         <div
           key={index}
-          className="flex flex-col gap-2 rounded-xl p-3 ring-1 ring-border"
+          className="flex flex-col gap-2 border-t pt-5 first:border-t-0 first:pt-0"
         >
-          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-6 w-40 max-w-full" />
           <Skeleton className="h-4 w-full" />
         </div>
       ))}

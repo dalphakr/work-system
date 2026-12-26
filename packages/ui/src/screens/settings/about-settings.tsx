@@ -91,6 +91,12 @@ export function AboutSettings({
       update === "backing-up" ||
       update === "checking-update");
   const failed = retryable || update === "install-failed";
+  const showCheck =
+    !retryPending &&
+    (update === "idle" ||
+      update === "checking" ||
+      update === "up-to-date" ||
+      update === "downloading");
   const progressing =
     update === "downloading" ||
     update === "backing-up" ||
@@ -103,8 +109,8 @@ export function AboutSettings({
             <img className="size-10" src={appIconUrl} alt="Work System" />
           </ItemMedia>
         )}
-        <ItemContent>
-          <ItemTitle>App</ItemTitle>
+        <ItemContent className="basis-48">
+          <ItemTitle className="text-base">App</ItemTitle>
           <ItemDescription>{releaseText(app)}</ItemDescription>
           {message && (
             <p
@@ -119,46 +125,53 @@ export function AboutSettings({
             </p>
           )}
           {update === "backup-failed" && failureReason && (
-            <ItemDescription>{failureReason}</ItemDescription>
+            <ItemDescription className="line-clamp-none wrap-anywhere">
+              {failureReason}
+            </ItemDescription>
+          )}
+          {(retryable || retryPending) && (
+            <RetryButton
+              className="mt-1 self-start"
+              size="sm"
+              pending={retryPending}
+              onClick={onRetry}
+            />
+          )}
+          {update === "install-failed" && (
+            <Button
+              className="mt-1 self-start"
+              variant="outline"
+              size="sm"
+              onClick={onDownloadInstaller}
+            >
+              Download installer
+            </Button>
           )}
         </ItemContent>
-        {update && (
+        {(update === "ready" || showCheck) && (
           <ItemActions>
-            {update === "ready" && (
+            {update === "ready" ? (
               <Button size="sm" onClick={onRestart}>
                 Restart now
               </Button>
-            )}
-            {(retryable || retryPending) && (
-              <RetryButton size="sm" pending={retryPending} onClick={onRetry} />
-            )}
-            {update === "install-failed" && (
-              <Button variant="outline" size="sm" onClick={onDownloadInstaller}>
-                Download installer
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={update === "checking" || update === "downloading"}
+                onClick={onCheckForUpdates}
+              >
+                {update === "checking" && <Spinner />}
+                Check for updates
               </Button>
             )}
-            {!retryPending &&
-              (update === "idle" ||
-                update === "checking" ||
-                update === "up-to-date" ||
-                update === "downloading") && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={update === "checking" || update === "downloading"}
-                  onClick={onCheckForUpdates}
-                >
-                  {update === "checking" && <Spinner />}
-                  Check for updates
-                </Button>
-              )}
           </ItemActions>
         )}
       </Item>
       <Separator />
       <Item className="px-0">
         <ItemContent>
-          <ItemTitle>Server</ItemTitle>
+          <ItemTitle className="text-base">Server</ItemTitle>
           <ItemDescription>{releaseText(server)}</ItemDescription>
         </ItemContent>
       </Item>

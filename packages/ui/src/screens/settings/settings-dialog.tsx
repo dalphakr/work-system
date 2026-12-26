@@ -171,7 +171,7 @@ export function SettingsDialogContent({
           className="flex min-h-0 min-w-0 flex-1 flex-col outline-hidden"
         >
           <header className="flex h-14 shrink-0 items-center pr-12 pl-6">
-            <h2 className="hidden text-base font-semibold md:block">{title}</h2>
+            <h2 className="hidden text-lg font-semibold md:block">{title}</h2>
             <Select
               items={items}
               value={section}

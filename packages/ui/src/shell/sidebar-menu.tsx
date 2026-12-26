@@ -109,6 +109,8 @@ export type SidebarGroupLabelMenu = {
 
 export type SidebarGroupLabelProps = {
   label: string;
+  /** Give a named group more weight than the section it belongs to. */
+  prominent?: boolean;
   /** A leading 16px icon, such as layers for a schema. */
   icon?: ReactNode;
   /** Status indicators immediately after the name, such as a lock and multiple Badges. */
@@ -141,6 +143,39 @@ export type SidebarGroupLabelProps = {
 const groupLabelButton =
   "flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring [&_svg]:size-4";
 
+export function SidebarGroupButton({
+  label,
+  shortcut,
+  onClick,
+  children,
+}: {
+  label: string;
+  shortcut?: string;
+  onClick?: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            className={groupLabelButton}
+            onClick={onClick}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {label}
+        {shortcut && <Kbd>{shortcut}</Kbd>}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function SidebarGroupLabel(props: SidebarGroupLabelProps) {
   const { label, icon, afterLabel, active, onSelect, onKeep, collapsed } =
     props;
@@ -170,7 +205,8 @@ export function SidebarGroupLabel(props: SidebarGroupLabelProps) {
       aria-current={!selectable && active ? "page" : undefined}
       className={cn(
         "flex w-full items-center gap-2 rounded-md text-xs font-medium",
-        hasEnd ? "py-1.5 pr-1 pl-2" : "p-2",
+        props.prominent && "text-sm",
+        hasEnd ? "px-2 py-1.5" : "p-2",
         selectable && "py-0 pl-0",
         props.type === "action" || (props.type === "base" && icon)
           ? "text-muted-foreground"
@@ -207,24 +243,13 @@ export function SidebarGroupLabel(props: SidebarGroupLabelProps) {
       )}
       {props.type === "badge" && props.badge}
       {props.type === "action" && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                aria-label={props.actionLabel}
-                className={groupLabelButton}
-                onClick={props.onAction}
-              />
-            }
-          >
-            <PlusIcon />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">
-            {props.actionLabel}
-            {props.actionShortcut && <Kbd>{props.actionShortcut}</Kbd>}
-          </TooltipContent>
-        </Tooltip>
+        <SidebarGroupButton
+          label={props.actionLabel}
+          shortcut={props.actionShortcut}
+          onClick={props.onAction}
+        >
+          <PlusIcon />
+        </SidebarGroupButton>
       )}
       {menu && (
         <DropdownMenu>
@@ -276,6 +301,9 @@ export function SidebarFolderLabel({ name }: { name: string }) {
 export type SidebarMenuItemProps = {
   label: string;
   labelPlaceholder?: ReactNode;
+  /** Additional context for screen readers without changing the row name. */
+  description?: string;
+  disabled?: boolean;
   /** A 16px icon, usually a lucide icon. */
   icon: ReactNode;
   active?: boolean;
@@ -326,10 +354,12 @@ function SidebarMenuItemLabel({
   );
 }
 
-/** A first-level sidebar row ("Sidebar Item / Expanded / 1st Level" in Figma). */
-export function SidebarMenuItem({
+function SidebarRowButton({
   label,
   labelPlaceholder,
+  description,
+  disabled,
+  nested,
   icon,
   active = false,
   badge,
@@ -337,15 +367,19 @@ export function SidebarMenuItem({
   dimmed = false,
   onSelect,
   onKeep,
-}: SidebarMenuItemProps) {
+}: SidebarMenuItemProps & { nested?: boolean }) {
   return (
     <button
       type="button"
-      data-slot="sidebar-menu-item"
+      data-slot={nested ? undefined : "sidebar-menu-item"}
+      disabled={disabled}
       aria-current={active ? "page" : undefined}
       aria-label={labelPlaceholder ? label : undefined}
+      aria-description={description}
       className={cn(
-        "flex h-8 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-sidebar-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground",
+        "flex w-full min-w-0 items-center gap-2 rounded-md text-left text-sm text-sidebar-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:pointer-events-none disabled:opacity-50 aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground",
+        // token-check-ignore-next-line: keep the nested icon at 25px indentation plus 8px padding inside the full-width target.
+        nested ? "h-7 pr-2 pl-8.25" : "h-8 px-2 py-1.5",
         badge && "pr-1",
       )}
       onClick={onSelect}
@@ -365,49 +399,25 @@ export function SidebarMenuItem({
   );
 }
 
+/** A first-level sidebar row ("Sidebar Item / Expanded / 1st Level" in Figma). */
+export function SidebarMenuItem(props: SidebarMenuItemProps) {
+  return <SidebarRowButton {...props} />;
+}
+
 /** A second-level sidebar row ("Sidebar Item / Expanded / 2nd Level" in Figma). */
-export function SidebarSubMenuItem({
-  label,
-  icon,
-  active = false,
-  badge,
-  muted = false,
-  dimmed = false,
-  onSelect,
-  onKeep,
-}: SidebarMenuItemProps) {
+export function SidebarSubMenuItem(props: SidebarMenuItemProps) {
   return (
     <div
       data-slot="sidebar-sub-menu-item"
       // With the 2px row gap the row is 30px, so the 28px buttons stay 4px apart as in Figma.
-      // token-check-ignore-next-line: the Figma 2nd level item starts its button 25px in, 10px after the 1px guide line.
-      className="relative flex h-7.5 w-full items-center pr-6 pl-6.25"
+      className="relative flex h-7.5 w-full items-center"
     >
       <span
         aria-hidden="true"
         // The guide line reaches 1px into the row gap on each side so consecutive rows join.
-        className="absolute -inset-y-px left-3.75 w-px bg-sidebar-border"
+        className="pointer-events-none absolute -inset-y-px left-3.75 w-px bg-sidebar-border"
       />
-      <button
-        type="button"
-        aria-current={active ? "page" : undefined}
-        className={cn(
-          "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-sm text-sidebar-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground",
-          badge && "pr-1",
-        )}
-        onClick={onSelect}
-        onDoubleClick={onKeep}
-      >
-        <span className="flex size-4 shrink-0 items-center justify-center text-sidebar-foreground [&_svg]:size-4">
-          {icon}
-        </span>
-        <SidebarMenuItemLabel
-          label={label}
-          badge={badge}
-          muted={muted}
-          dimmed={dimmed}
-        />
-      </button>
+      <SidebarRowButton {...props} nested />
     </div>
   );
 }
@@ -655,7 +665,7 @@ export type SidebarChannelItemProps = {
   /** 1: a workspace channel or a channel of the top-level folder. 2: a channel inside a folder. */
   level: 1 | 2;
   name: string;
-  /** The main channel of its folder (01 C-21). Main follows the name. */
+  /** The main channel of its folder (01 C-21). */
   main?: boolean;
   active?: boolean;
   /** Unread threads (01 R-03). */
@@ -688,17 +698,6 @@ export function SidebarChannelItem({
   const muted = notificationLevel === "mute";
   // A muted channel counts only mentions (05 NS-01).
   const count = muted ? mentionCount : unreadCount;
-  const badge =
-    main || count > 0 ? (
-      <span className="flex shrink-0 items-center gap-1.5">
-        {main ? (
-          <span className="text-xs text-muted-foreground">Main</span>
-        ) : null}
-        {count > 0 ? (
-          <UnreadBadge count={count} emphasized={mentionCount > 0} />
-        ) : null}
-      </span>
-    ) : undefined;
   const Item = level === 1 ? SidebarMenuItem : SidebarSubMenuItem;
 
   return (
@@ -706,9 +705,14 @@ export function SidebarChannelItem({
       <ContextMenuTrigger data-slot="sidebar-channel-item" className="w-full">
         <Item
           label={name}
+          description={main ? "Main channel" : undefined}
           icon={<HashIcon />}
           active={active}
-          badge={badge}
+          badge={
+            count > 0 && (
+              <UnreadBadge count={count} emphasized={mentionCount > 0} />
+            )
+          }
           muted={muted}
           onSelect={onSelect}
           onKeep={onKeep}

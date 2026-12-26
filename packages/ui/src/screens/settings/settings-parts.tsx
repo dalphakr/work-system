@@ -6,12 +6,6 @@ import {
   FieldLabel,
 } from "@work-system/ui/components/ui/field";
 import { Input } from "@work-system/ui/components/ui/input";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@work-system/ui/components/ui/input-group";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { type ComponentProps, useId } from "react";
@@ -39,32 +33,31 @@ export function SettingsCopyField({
 }) {
   const inputId = useId();
   return (
-    <div className="flex flex-col gap-1.5">
-      {showLabel && (
-        <FieldLabel
-          htmlFor={inputId}
-          className="font-normal text-muted-foreground"
-        >
-          {label}
-        </FieldLabel>
-      )}
-      <InputGroup>
-        <InputGroupInput
+    <div className="flex min-w-0 flex-col gap-2">
+      {showLabel && <FieldLabel htmlFor={inputId}>{label}</FieldLabel>}
+      <div className="flex flex-wrap items-center gap-2">
+        <textarea
           id={inputId}
+          rows={1}
+          className="field-sizing-content min-w-0 grow basis-40 resize-none bg-transparent font-mono text-sm wrap-anywhere"
           readOnly
           aria-label={showLabel ? undefined : label}
           value={value}
           onFocus={(event) => event.target.select()}
         />
         {onCopy && (
-          <InputGroupAddon align="inline-end">
-            <InputGroupButton aria-label={`Copy ${label}`} onClick={onCopy}>
-              {copied ? <CheckIcon /> : <CopyIcon />}
-              {copied ? "Copied" : "Copy"}
-            </InputGroupButton>
-          </InputGroupAddon>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={`Copy ${label}`}
+            onClick={onCopy}
+          >
+            {copied ? <CheckIcon /> : <CopyIcon />}
+            {copied ? "Copied" : "Copy"}
+          </Button>
         )}
-      </InputGroup>
+      </div>
       {copyFailed && (
         <FieldError>
           Couldn't copy the address. Select it and copy it.
@@ -103,34 +96,32 @@ export function SettingsTextField({
   const changed = draft.trim() !== value && draft.trim().length > 0;
   return (
     <form
-      className="flex flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault();
         if (changed && !saving) onSave?.();
       }}
     >
-      <Field data-invalid={error ? true : undefined} className="max-w-sm">
+      <Field>
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
-        <Input
-          id={id}
-          aria-invalid={error ? true : undefined}
-          disabled={saving}
-          value={draft}
-          onChange={(event) => onDraftChange?.(event.target.value)}
-          {...inputProps}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id={id}
+            className="grow basis-40"
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `${id}-error` : undefined}
+            disabled={saving}
+            value={draft}
+            onChange={(event) => onDraftChange?.(event.target.value)}
+            {...inputProps}
+          />
+          <Button type="submit" variant="outline" disabled={!changed || saving}>
+            {saving && <Spinner />}
+            Save
+          </Button>
+        </div>
         {description && <FieldDescription>{description}</FieldDescription>}
-        {error && <FieldError>{error}</FieldError>}
+        {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
       </Field>
-      <Button
-        type="submit"
-        size="sm"
-        className="self-start"
-        disabled={!changed || saving}
-      >
-        {saving && <Spinner />}
-        Save
-      </Button>
     </form>
   );
 }

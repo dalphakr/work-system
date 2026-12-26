@@ -64,8 +64,9 @@ import {
   LinkIcon,
   SettingsIcon,
 } from "lucide-react";
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { MembersCombobox, type ProjectMemberOption } from "./members-combobox";
+import { suggestRepositoryName } from "./new-project-defaults";
 
 export type ProjectVisibility = "public" | "private";
 
@@ -91,7 +92,7 @@ export type NewProjectValues = {
   repository: string | null;
   /** Login of the account that will own a new repository. */
   owner: string | null;
-  /** New repository name. Empty uses the default shown as the placeholder. */
+  /** Editable suggestion. Clearing it uses the same default as the placeholder. */
   repositoryName: string;
   name: string;
   identifier: string;
@@ -100,6 +101,7 @@ export type NewProjectValues = {
 };
 
 export type NewProjectFieldErrors = {
+  repositoryName?: "invalid";
   /** The picked repository got connected to another project. */
   repositoryConnected?: boolean;
   /** @deprecated Use `repositoryConnected`. Still shows the error, without the name. */
@@ -141,7 +143,8 @@ export type NewProjectDialogProps = {
   canManageWorkspace: boolean;
   workspaceName: string;
   values: NewProjectValues;
-  onValuesChange?: (values: NewProjectValues) => void;
+  /** Send only edits so generated values never become overrides. */
+  onValuesChange?: (changes: Partial<NewProjectValues>) => void;
   /** Repositories the creator can connect. Null while they load. */
   repositories: NewProjectRepository[] | null;
   /** Accounts the App is installed on. A new repository goes to one of them. */
@@ -151,6 +154,7 @@ export type NewProjectDialogProps = {
   /** The creator is always a member (PJ-04). */
   creatorId: string;
   errors?: NewProjectFieldErrors;
+  checkingIdentifier?: boolean;
   creating?: boolean;
   /** The step that failed and the reason. The values stay. */
   failure?: { step: NewProjectStep; reason: string };
@@ -165,11 +169,6 @@ export type NewProjectDialogProps = {
   onConfigureRepositories?: () => void;
 };
 
-/** PJ-04: characters other than letters, digits, -, _, and . become -. */
-function defaultRepositoryName(projectName: string) {
-  return projectName.trim().replace(/[^A-Za-z0-9._-]/g, "-");
-}
-
 /** New project Dialog (PJ-03~PJ-06). Same frame as the Create a channel Dialog of 01. */
 export function NewProjectDialog({
   open,
@@ -178,12 +177,13 @@ export function NewProjectDialog({
   canManageWorkspace,
   workspaceName,
   values,
-  onValuesChange,
+  onValuesChange: update,
   repositories,
   owners,
   memberOptions,
   creatorId,
   errors,
+  checkingIdentifier = false,
   creating = false,
   failure,
   onCreate,
@@ -200,30 +200,41 @@ export function NewProjectDialog({
     identifier: useId(),
     members: useId(),
   };
-  const update = (patch: Partial<NewProjectValues>) =>
-    onValuesChange?.({ ...values, ...patch });
+  const nameRef = useRef<HTMLInputElement>(null);
+  // The dialog can open with only Cancel while the GitHub check is pending.
+  useEffect(() => {
+    if (open && github === "ready") nameRef.current?.focus();
+  }, [open, github]);
   const repositoryConnected =
     errors?.repositoryConnected === true ||
     errors?.repositoryConnectedTo !== undefined;
   const repositoryPicked =
     values.source === "existing"
-      ? values.repository !== null
-      : values.owner !== null;
+      ? repositories?.some((item) => item.fullName === values.repository) &&
+        !repositoryConnected
+      : owners.some((item) => item.login === values.owner) &&
+        !errors?.repositoryName;
   const canCreate =
     github === "ready" &&
     repositoryPicked &&
     values.name.trim() !== "" &&
-    values.identifier !== "" &&
+    values.identifier.trim() !== "" &&
+    !errors?.identifier &&
+    !checkingIdentifier &&
     !creating;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-slot="new-project-dialog" className="sm:max-w-120">
+      <DialogContent
+        data-slot="new-project-dialog"
+        initialFocus={github === "ready" ? nameRef : undefined}
+        className="max-h-11/12 sm:max-w-120"
+      >
         <DialogHeader>
           <DialogTitle>New project</DialogTitle>
         </DialogHeader>
         {github === "ready" ? (
-          <DialogBody>
+          <DialogBody className="min-h-0 overflow-y-auto">
             {failure && (
               <Alert variant="destructive">
                 <CircleAlertIcon />
@@ -233,17 +244,34 @@ export function NewProjectDialog({
             )}
             <fieldset
               disabled={creating}
-              className="flex min-w-0 flex-col gap-4"
+              className="flex min-w-0 shrink-0 flex-col gap-4"
             >
+              <Field>
+                <FieldLabel htmlFor={ids.name}>Project name</FieldLabel>
+                <Input
+                  ref={nameRef}
+                  id={ids.name}
+                  value={values.name}
+                  maxLength={50}
+                  onChange={(event) => update?.({ name: event.target.value })}
+                />
+              </Field>
               <Tabs
                 value={values.source}
-                onValueChange={(source: NewProjectSource) => update({ source })}
+                onValueChange={(source: NewProjectSource) =>
+                  update?.({
+                    source,
+                    visibility: source === "new" ? "public" : "private",
+                  })
+                }
               >
                 <TabsList className="w-full">
+                  <TabsTrigger value="new" disabled={!owners.length}>
+                    New repository
+                  </TabsTrigger>
                   <TabsTrigger value="existing">
                     Existing repository
                   </TabsTrigger>
-                  <TabsTrigger value="new">New repository</TabsTrigger>
                 </TabsList>
               </Tabs>
               {values.source === "existing" ? (
@@ -256,7 +284,7 @@ export function NewProjectDialog({
                     }
                     value={values.repository}
                     onValueChange={(repository: string | null) =>
-                      update({ repository })
+                      update?.({ repository })
                     }
                   >
                     <ComboboxInput
@@ -323,16 +351,19 @@ export function NewProjectDialog({
                 </Field>
               ) : (
                 <div className="flex gap-2">
-                  <Field className="w-auto min-w-0 shrink-0">
+                  <Field className="w-40 min-w-0 shrink-0">
                     <FieldLabel htmlFor={ids.owner}>Owner</FieldLabel>
                     <Select
                       value={values.owner}
                       onValueChange={(owner: string | null) =>
-                        update({ owner })
+                        update?.({ owner })
                       }
                     >
-                      <SelectTrigger id={ids.owner} className="w-40">
-                        <SelectValue placeholder="Select an owner" />
+                      <SelectTrigger id={ids.owner} className="w-full">
+                        <SelectValue
+                          className="min-w-0 truncate"
+                          placeholder="Select an owner"
+                        />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
@@ -346,30 +377,41 @@ export function NewProjectDialog({
                       </SelectContent>
                     </Select>
                   </Field>
-                  <Field className="min-w-0 flex-1">
+                  <Field
+                    className="min-w-0 flex-1"
+                    data-invalid={!!errors?.repositoryName || undefined}
+                  >
                     <FieldLabel htmlFor={ids.repositoryName}>
                       Repository name
                     </FieldLabel>
                     <Input
                       id={ids.repositoryName}
                       value={values.repositoryName}
-                      placeholder={defaultRepositoryName(values.name)}
+                      maxLength={100}
+                      placeholder={
+                        values.repositoryName
+                          ? undefined
+                          : suggestRepositoryName(values.name)
+                      }
+                      aria-invalid={!!errors?.repositoryName || undefined}
+                      aria-describedby={
+                        errors?.repositoryName
+                          ? `${ids.repositoryName}-error`
+                          : undefined
+                      }
                       onChange={(event) =>
-                        update({ repositoryName: event.target.value })
+                        update?.({ repositoryName: event.target.value })
                       }
                     />
+                    {errors?.repositoryName && (
+                      <FieldError id={`${ids.repositoryName}-error`}>
+                        Use English letters, numbers, hyphens, underscores or
+                        periods. Don't start with a period.
+                      </FieldError>
+                    )}
                   </Field>
                 </div>
               )}
-              <Field>
-                <FieldLabel htmlFor={ids.name}>Project name</FieldLabel>
-                <Input
-                  id={ids.name}
-                  value={values.name}
-                  maxLength={50}
-                  onChange={(event) => update({ name: event.target.value })}
-                />
-              </Field>
               <Field
                 data-invalid={errors?.identifier !== undefined || undefined}
               >
@@ -379,33 +421,35 @@ export function NewProjectDialog({
                   value={values.identifier}
                   maxLength={10}
                   aria-invalid={errors?.identifier !== undefined || undefined}
+                  aria-describedby={`${ids.identifier}-hint`}
                   onChange={(event) =>
-                    update({ identifier: event.target.value })
+                    update?.({ identifier: event.target.value.toUpperCase() })
                   }
                 />
                 {errors?.identifier ? (
-                  <FieldError>
+                  <FieldError id={`${ids.identifier}-hint`}>
                     {errors.identifier === "taken"
                       ? "This identifier is already in use"
                       : "Use 2 to 10 capital letters or numbers, starting with a letter"}
                   </FieldError>
                 ) : (
-                  <FieldDescription>
-                    Used in issue IDs like PRA-001. Can't be changed later.
+                  <FieldDescription id={`${ids.identifier}-hint`}>
+                    Used in issue IDs like {values.identifier.trim() || "PRA"}
+                    -001. Can't be changed later.
                   </FieldDescription>
                 )}
               </Field>
               <VisibilityField
                 workspaceName={workspaceName}
                 value={values.visibility}
-                onValueChange={(visibility) => update({ visibility })}
+                onValueChange={(visibility) => update?.({ visibility })}
               />
               <MembersField
                 inputId={ids.members}
                 options={memberOptions}
                 creatorId={creatorId}
                 value={values.memberIds}
-                onValueChange={(memberIds) => update({ memberIds })}
+                onValueChange={(memberIds) => update?.({ memberIds })}
               />
             </fieldset>
           </DialogBody>

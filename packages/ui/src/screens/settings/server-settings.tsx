@@ -11,13 +11,7 @@ import {
   FieldTitle,
 } from "@work-system/ui/components/ui/field";
 import { Input } from "@work-system/ui/components/ui/input";
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemTitle,
-} from "@work-system/ui/components/ui/item";
+import { Separator } from "@work-system/ui/components/ui/separator";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { Switch } from "@work-system/ui/components/ui/switch";
 import { CircleAlertIcon, CircleCheckIcon, RotateCwIcon } from "lucide-react";
@@ -124,29 +118,29 @@ export function ServerSettings({
     copyFailed: copyFailed === address,
   });
   return (
-    <div data-slot="server-settings" className="flex flex-col gap-8">
+    <div data-slot="server-settings" className="flex min-w-0 flex-col gap-5">
       <div className="flex flex-col gap-2">
-        <Item className="flex-nowrap border-0 px-0 py-0">
-          <ItemContent>
-            <ItemTitle>Server status</ItemTitle>
-            <ItemDescription>{statusLabel[status]}</ItemDescription>
-          </ItemContent>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h3 className="text-base font-medium">Server status</h3>
+            <span className="text-sm text-muted-foreground">
+              {statusLabel[status]}
+            </span>
+          </div>
           {showRestart && (
-            <ItemActions>
-              <Button
-                variant={failure?.onTryAgain ? "ghost" : "outline"}
-                size="sm"
-                disabled={restarting}
-                aria-haspopup="dialog"
-                aria-describedby={restartHint}
-                onClick={onRestart}
-              >
-                {restarting && <Spinner data-icon="inline-start" />}
-                {restarting ? "Restarting server…" : "Restart server"}
-              </Button>
-            </ItemActions>
+            <Button
+              variant={failure?.onTryAgain ? "ghost" : "outline"}
+              size="sm"
+              disabled={restarting}
+              aria-haspopup="dialog"
+              aria-describedby={restartHint}
+              onClick={onRestart}
+            >
+              {restarting && <Spinner data-icon="inline-start" />}
+              {restarting ? "Restarting server…" : "Restart server"}
+            </Button>
           )}
-        </Item>
+        </div>
         {failure && (
           <div role="alert" className="flex items-start gap-2 text-sm">
             <CircleAlertIcon
@@ -187,22 +181,17 @@ export function ServerSettings({
         )}
       </div>
 
-      <FieldSet>
-        <FieldLegend variant="label">Local network</FieldLegend>
+      <Separator />
+      <FieldSet className="min-w-0">
+        <FieldLegend>Local network</FieldLegend>
         <FieldGroup className="gap-4">
           <Field orientation="horizontal">
-            <Switch
-              id={switchId}
-              checked={localNetwork.allowed}
-              disabled={!localNetwork.onAllowedChange}
-              onCheckedChange={localNetwork.onAllowedChange}
-            />
             <FieldContent>
-              <FieldLabel htmlFor={switchId} className="font-normal">
+              <FieldLabel htmlFor={switchId}>
                 Allow local network access
               </FieldLabel>
               {!localNetwork.allowed && (
-                <FieldDescription>
+                <FieldDescription className="text-caption/5 tracking-normal">
                   Teammates on your local network can't connect.
                 </FieldDescription>
               )}
@@ -212,10 +201,16 @@ export function ServerSettings({
                 </FieldError>
               )}
             </FieldContent>
+            <Switch
+              id={switchId}
+              checked={localNetwork.allowed}
+              disabled={!localNetwork.onAllowedChange}
+              onCheckedChange={localNetwork.onAllowedChange}
+            />
           </Field>
           {localNetwork.allowed &&
             (localNetwork.addresses.length > 0 ? (
-              <Field className="max-w-md">
+              <Field>
                 <FieldTitle>Local network address</FieldTitle>
                 {localNetwork.addresses.map((address) => (
                   <SettingsCopyField
@@ -224,7 +219,7 @@ export function ServerSettings({
                     {...copyProps(address)}
                   />
                 ))}
-                <FieldDescription>
+                <FieldDescription className="text-caption/5 tracking-normal">
                   If a teammate can't connect, check that their Mac is on the
                   same network and that macOS Local Network and firewall
                   settings allow Work System.
@@ -234,7 +229,7 @@ export function ServerSettings({
               // A one-line notice inside the section (P-243).
               <div
                 role="status"
-                className="flex max-w-md items-center gap-2 text-sm text-muted-foreground"
+                className="flex items-center gap-2 text-sm text-muted-foreground"
               >
                 <span className="min-w-0 flex-1">No local network address</span>
                 {localNetwork.onRetry && (
@@ -253,92 +248,103 @@ export function ServerSettings({
         </FieldGroup>
       </FieldSet>
 
+      <Separator />
       <form
-        className="flex flex-col gap-3"
+        className="flex min-w-0 flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
           if (publicAddress.tested && !unchanged && !busy)
             publicAddress.onSave?.();
         }}
       >
-        <Field
-          data-invalid={publicAddress.error ? true : undefined}
-          className="max-w-md"
-        >
-          <FieldLabel htmlFor={addressId}>Public address</FieldLabel>
-          <Input
-            id={addressId}
-            type="url"
-            placeholder="https://workspace.example.com"
-            aria-invalid={publicAddress.error ? true : undefined}
-            disabled={busy}
-            value={publicAddress.draft}
-            onChange={(event) =>
-              publicAddress.onDraftChange?.(event.target.value)
-            }
-          />
-          {publicAddress.error ? (
-            <FieldError className="wrap-anywhere">
-              {publicAddress.error}
-            </FieldError>
-          ) : checkedAddress ? (
+        <Field>
+          <h3>
+            <FieldLabel htmlFor={addressId} className="text-base">
+              Public address
+            </FieldLabel>
+          </h3>
+          {!publicAddress.error && !checkedAddress && (
             <FieldDescription
-              role="status"
-              className="flex items-center gap-1.5"
+              id={`${addressId}-help`}
+              className="text-caption/5 tracking-normal"
             >
-              <CircleCheckIcon className="size-3.5 shrink-0" />
-              Address checked.
-            </FieldDescription>
-          ) : (
-            <FieldDescription>
               An HTTPS address from your own domain or tunnel, for teammates
               outside your network.
             </FieldDescription>
           )}
-        </Field>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={unchanged || draft === "" || busy}
-            onClick={publicAddress.onTest}
-          >
-            {publicAddress.testing && <Spinner data-icon="inline-start" />}
-            Test connection
-          </Button>
-          <Button
-            type="submit"
-            size="sm"
-            disabled={!publicAddress.tested || unchanged || busy}
-          >
-            {publicAddress.saving && <Spinner data-icon="inline-start" />}
-            Save
-          </Button>
-          {publicAddress.saved && publicAddress.onClear && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              id={addressId}
+              className="grow basis-48"
+              type="url"
+              placeholder="https://workspace.example.com"
+              aria-invalid={publicAddress.error ? true : undefined}
+              aria-describedby={`${addressId}-help`}
               disabled={busy}
-              onClick={publicAddress.onClear}
-            >
-              Clear
-            </Button>
+              value={publicAddress.draft}
+              onChange={(event) =>
+                publicAddress.onDraftChange?.(event.target.value)
+              }
+            />
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={unchanged || draft === "" || busy}
+                onClick={publicAddress.onTest}
+              >
+                {publicAddress.testing && <Spinner data-icon="inline-start" />}
+                Test connection
+              </Button>
+              <Button
+                type="submit"
+                disabled={!publicAddress.tested || unchanged || busy}
+              >
+                {publicAddress.saving && <Spinner data-icon="inline-start" />}
+                Save
+              </Button>
+              {publicAddress.saved && publicAddress.onClear && (
+                <Button
+                  type="button"
+                  variant="ghost-destructive"
+                  size="sm"
+                  disabled={busy}
+                  onClick={publicAddress.onClear}
+                >
+                  Clear
+                </Button>
+              )}
+            </div>
+          </div>
+          {publicAddress.error ? (
+            <FieldError id={`${addressId}-help`} className="wrap-anywhere">
+              {publicAddress.error}
+            </FieldError>
+          ) : (
+            checkedAddress && (
+              <FieldDescription
+                id={`${addressId}-help`}
+                role="status"
+                className="flex items-center gap-1.5 text-caption/5 tracking-normal"
+              >
+                <CircleCheckIcon className="size-3.5 shrink-0" />
+                Address checked.
+              </FieldDescription>
+            )
           )}
-        </div>
+        </Field>
         {checkedAddress && (
           <>
-            <FieldDescription className="max-w-md wrap-anywhere">
+            <FieldDescription className="text-caption/5 tracking-normal wrap-anywhere">
               After you save, new invites, password resets and Copy link use{" "}
               {checkedAddress}. Links you already shared keep their address, so
               share new links if it stops working.
             </FieldDescription>
             {/* Its own group under the address, with the names GitHub's settings use, since a
                 narrow dialog cuts the URLs before /callback and /webhook. */}
-            <Field className="mt-3 max-w-md">
-              <FieldTitle>GitHub App URLs</FieldTitle>
-              <FieldDescription>
+            <FieldSet className="min-w-0">
+              <FieldLegend>GitHub App URLs</FieldLegend>
+              <FieldDescription className="text-caption/5 tracking-normal">
                 If you use a GitHub App, update these URLs in its GitHub
                 settings.
               </FieldDescription>
@@ -352,21 +358,22 @@ export function ServerSettings({
                 showLabel
                 {...copyProps(githubUrls.webhook)}
               />
-            </Field>
+            </FieldSet>
           </>
         )}
       </form>
 
+      <Separator />
       {shareAddress ? (
-        <Field className="max-w-md">
-          <FieldTitle>Workspace address</FieldTitle>
+        <Field>
+          <h3 className="text-base font-medium">Workspace address</h3>
+          <FieldDescription className="text-caption/5 tracking-normal">
+            Invites and Copy link use this address.
+          </FieldDescription>
           <SettingsCopyField
             label="Workspace address"
             {...copyProps(shareAddress)}
           />
-          <FieldDescription>
-            Invites and Copy link use this address.
-          </FieldDescription>
         </Field>
       ) : (
         <p className="text-sm text-muted-foreground">

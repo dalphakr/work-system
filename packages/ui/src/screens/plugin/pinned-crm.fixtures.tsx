@@ -1,6 +1,7 @@
 import { CustomAppsMenu } from "@work-system/ui/patterns/plugin/custom-apps-menu";
 import {
   crmPlugin,
+  customAppsActions,
   customAppsPlugins,
 } from "@work-system/ui/patterns/plugin/plugin.fixtures";
 import { PluginIcon } from "@work-system/ui/patterns/plugin/plugin-icon";
@@ -83,6 +84,7 @@ export function PinnedCrmWindow({
             />
           ) : (
             <CustomAppsMenu
+              {...customAppsActions}
               state="ready"
               client="desktop"
               activePluginName={crmPlugin.name}

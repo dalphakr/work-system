@@ -87,7 +87,6 @@ test("Dev details ask for Agent tool permission again when the CRM command chang
     await page
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
-    await page.locator('button[aria-label="Add plugin"]').click();
     let projectReads = 0;
     page.on("request", (request) => {
       if (
@@ -104,7 +103,9 @@ test("Dev details ask for Agent tool permission again when the CRM command chang
       },
       { times: 1 },
     );
-    await clickClock(page.getByRole("menuitem", { name: "Load from folder…" }));
+    await clickClock(
+      page.getByRole("button", { name: "Load from folder", exact: true }),
+    );
     const load = page.getByRole("dialog", { name: "Load from folder" });
     const projectChoice = load.getByLabel("Project", { exact: true });
     await expect(projectChoice).toHaveAttribute("aria-busy", "true");

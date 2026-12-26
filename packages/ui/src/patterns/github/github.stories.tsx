@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { userEvent, within } from "storybook/test";
+import { expect, userEvent, within } from "storybook/test";
 import {
   AccountGitHubSettings,
   type AccountGitHubSettingsProps,
@@ -12,6 +12,8 @@ import {
   memberConnections,
   organizationInstallation,
   personalInstallation,
+  WebhookExample,
+  webhookUrl,
 } from "./github.fixtures";
 import type { GitHubAccount } from "./github-parts";
 import {
@@ -47,6 +49,8 @@ const installed: WorkspaceGitHubSettingsContent = {
   app,
   installations: [organizationInstallation],
   delivery: "webhooks",
+  webhookUrl,
+  webhookSecretConfigured: true,
   members: memberConnections,
 };
 
@@ -69,6 +73,7 @@ function Workspace({
     >
       <WorkspaceGitHubSettings
         content={installed}
+        webhookControls={<WebhookExample verified />}
         canManage={canManage}
         accountType={accountType}
         onAccountTypeChange={setAccountType}
@@ -166,29 +171,130 @@ export const WorkspacePolling: Story = {
         installations: [organizationInstallation, personalInstallation],
         delivery: "polling",
         webhookUrl: null,
+        webhookSecretConfigured: false,
       }}
+      webhookControls={<WebhookExample url={null} secretConfigured={false} />}
     />
   ),
 };
+
+const awaitingDelivery: WorkspaceGitHubSettingsContent = {
+  ...installed,
+  installations: [{ ...personalInstallation, repositories: 1 }],
+  delivery: "polling",
+};
+
+async function receiveChanges(canvasElement: HTMLElement) {
+  const page = within(canvasElement.ownerDocument.body);
+  const section = await page.findByRole("region", { name: "Receive changes" });
+  section.scrollIntoView({ block: "center" });
+  return within(section);
+}
 
 export const WorkspaceAwaitingDelivery: Story = {
   globals: narrow,
   render: () => (
     <Workspace
-      content={{
-        ...installed,
-        installations: [{ ...personalInstallation, repositories: 1 }],
-        delivery: "polling",
-        webhookUrl: "https://work.example.com/webhook",
-        webhookSecretConfigured: true,
-      }}
+      content={awaitingDelivery}
+      webhookControls={<WebhookExample />}
     />
   ),
+  play: async ({ canvasElement }) => {
+    const delivery = await receiveChanges(canvasElement);
+    const secret = delivery.getByLabelText("New signing secret");
+    await expect(secret).toHaveAccessibleDescription(
+      "Use the same secret in the GitHub App's webhook settings.",
+    );
+    await expect(delivery.getByRole("status")).toHaveTextContent(
+      "Waiting for first delivery",
+    );
+    await expect(delivery.queryByText(/at this URL/i)).not.toBeInTheDocument();
+    await expect(
+      delivery.getByRole("button", { name: "Check status" }),
+    ).toBeEnabled();
+    await expect(
+      delivery.getByRole("button", { name: /Disable webhook/ }),
+    ).toHaveAttribute("data-variant", "destructive");
+    await expect(
+      delivery.getByRole("button", { name: "Replace secret" }),
+    ).toBeEnabled();
+  },
+};
+
+export const WorkspaceSigningSecret: Story = {
+  render: () => (
+    <Workspace
+      content={{ ...awaitingDelivery, webhookSecretConfigured: false }}
+      webhookControls={<WebhookExample showAddress secretConfigured={false} />}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const delivery = await receiveChanges(canvasElement);
+    await expect(delivery.getByLabelText("Webhook URL")).toHaveValue(
+      webhookUrl,
+    );
+    await expect(delivery.getByLabelText("Signing secret")).toBeRequired();
+    await expect(delivery.getByRole("status")).toHaveTextContent("Polling");
+    await expect(
+      delivery.queryByRole("button", { name: /Disable webhook/ }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const WorkspaceCheckingDelivery: Story = {
+  render: () => (
+    <Workspace
+      content={awaitingDelivery}
+      webhookControls={<WebhookExample active="check" />}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const delivery = await receiveChanges(canvasElement);
+    await expect(
+      delivery.getByRole("button", { name: "Check status" }),
+    ).toHaveAttribute("aria-busy", "true");
+    await expect(delivery.getByLabelText("New signing secret")).toBeDisabled();
+    for (const button of delivery.getAllByRole("button")) {
+      await expect(button).toBeDisabled();
+    }
+  },
+};
+
+export const WorkspaceReplaceSecretFailed: Story = {
+  globals: narrow,
+  render: () => (
+    <Workspace
+      content={awaitingDelivery}
+      webhookControls={
+        <WebhookExample error="Couldn't save the signing secret. Enter it again to retry." />
+      }
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const delivery = await receiveChanges(canvasElement);
+    await expect(delivery.getByRole("alert")).toHaveTextContent(
+      "Couldn't save the signing secret.",
+    );
+    await expect(delivery.getByLabelText("New signing secret")).toHaveValue("");
+  },
 };
 
 /** A workspace Member sees the status without buttons. */
 export const WorkspaceMemberView: Story = {
   render: () => <Workspace canManage={false} />,
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const delivery = within(
+      await page.findByRole("region", { name: "Receive changes" }),
+    );
+    await expect(delivery.getByRole("status")).toHaveTextContent(
+      "Webhooks are active",
+    );
+    await expect(delivery.queryByRole("button")).not.toBeInTheDocument();
+    await expect(
+      delivery.queryByLabelText(/signing secret/i),
+    ).not.toBeInTheDocument();
+  },
 };
 
 export const WorkspaceMemberViewNarrow: Story = {

@@ -21,8 +21,8 @@ export type AppShellProps = {
    */
   tabList?: "horizontal" | "vertical";
   /**
-   * The sidebar is collapsed (02 S-07): its App Menu stays at the top left and the
-   * Tab Area reaches the left edge of the window. Pass the same value to the Sidebar.
+   * Keep the tab area beside the rail (or at the window edge in compact mode).
+   * Leave this on while the Sidebar previews an app over the tab area.
    */
   sidebarCollapsed?: boolean;
   /** A Sidebar with the menu of the selected app. */
@@ -94,13 +94,18 @@ export function AppShell({
     <div
       data-slot="app-shell"
       data-layout={layout}
-      className="relative flex size-full overflow-hidden bg-sidebar text-foreground"
+      className={cn(
+        "relative flex size-full overflow-hidden bg-sidebar text-foreground",
+        sidebarCollapsed && "group/collapsed",
+      )}
     >
       <div
         data-slot="sidebar-area"
         className={cn(
-          "flex shrink-0",
-          sidebarCollapsed ? "absolute top-0 left-0 z-10" : "h-full",
+          "flex h-full shrink-0",
+          // Only the rail reserves space. The App Menu and the preview extend over the main area.
+          sidebarCollapsed &&
+            "relative z-10 w-1 items-start has-data-[slot=app-list-area]:w-15",
         )}
       >
         {sidebar}
@@ -112,7 +117,6 @@ export function AppShell({
           (workspaceUpdate || tabList === "vertical") &&
             !sidebarCollapsed &&
             "pt-1",
-          sidebarCollapsed && "pl-1",
           workspaceUpdate && "pb-1",
         )}
       >
@@ -128,8 +132,10 @@ export function AppShell({
           <>
             {tabList === "horizontal" && (
               <div data-slot="tab-list-row" className="flex w-full shrink-0">
-                {/* Keeps the tab list beside the App Menu of a collapsed sidebar (4px main padding + 296px = 300px). */}
-                {sidebarCollapsed && <div className="w-74 shrink-0" />}
+                {/* First tab at 308px with the rail (60 + 248), 300px in compact mode (4 + 296). */}
+                {sidebarCollapsed && (
+                  <div className="w-74 shrink-0 group-has-data-[slot=app-list-area]/collapsed:w-62" />
+                )}
                 <div className="min-w-0 flex-1">
                   <HorizontalTabList
                     tabs={tabs}

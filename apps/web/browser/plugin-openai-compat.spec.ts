@@ -569,10 +569,7 @@ test("installs a Skybridge package ZIP and opens its Global tool and Drawer", as
       .getByRole("navigation", { name: "Apps" })
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
-    await page.locator('button[aria-label="Add plugin"]').click();
-    await page
-      .getByRole("menuitem", { name: "Add plugin…", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Add plugin", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("tab", { name: "Package" }).click();
     const choosing = page.waitForEvent("filechooser");

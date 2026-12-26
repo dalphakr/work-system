@@ -120,9 +120,10 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
         const apps = side(page).getByRole("navigation", { name: "Apps" });
         await expect(feed.getByText(thread, { exact: true })).toBeVisible();
         await expect(toggle(page, false)).toBeVisible();
+        await expect(apps).toBeVisible();
         await expect(
-          side(page).getByRole("navigation", { name: "Apps" }),
-        ).toBeHidden();
+          side(page).locator('[data-slot="menu-list-area"]'),
+        ).toHaveCount(0);
         await edit.fill("Local unsent draft");
 
         const measurements = [];
@@ -136,7 +137,9 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
           });
           const before = await frameGeometry(pane);
           expect(before.scroll).toBeLessThan(0);
-          expect(before.x).toBe(0);
+          expect(before.x).toBe(width === 480 ? 0 : 60);
+          if (width === 480) await expect(apps).toBeHidden();
+          else await expect(apps).toBeVisible();
           await page.screenshot({
             path: info.outputPath(`narrow-closed-${width}.png`),
           });
@@ -202,7 +205,9 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
             "background-color",
             "rgba(0, 0, 0, 0)",
           );
-          await expect(side(page)).not.toHaveCSS("box-shadow", "none");
+          await expect(
+            side(page).locator('[data-slot="menu-list-area"]'),
+          ).not.toHaveCSS("box-shadow", "none");
           expect((await side(page).boundingBox())?.width).toBe(edge.x);
           expect(await page.screenshot({ clip: edge })).not.toEqual(beforeEdge);
           expect(await page.screenshot({ clip: content })).toEqual(original);
@@ -255,6 +260,7 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
         await expect(backdrop).toHaveCount(0);
         await expect(page.locator(".ws-top")).toContainText("readme.md");
         await page.keyboard.press("Meta+Backslash");
+        await expect(toggle(page, true)).toBeFocused();
         await page.keyboard.press("Escape");
         await expect(toggle(page, false)).toBeFocused();
 
@@ -311,7 +317,101 @@ test("P-326 overlays the narrow sidebar without moving the frame and remembers w
         await expect(backdrop).toHaveCount(0);
         await page.setViewportSize({ width: 1424, height: 900 });
         await expect(toggle(page, false)).toBeVisible();
+        const panel = side(page).locator('[data-slot="menu-list-area"]');
+        await apps.locator('[data-app-id="home"]').click();
+        await panel
+          .getByRole("button", { name: channel.name, exact: true })
+          .click();
+        await expect(panel).toHaveCount(0);
+        await expect(side(page)).toHaveClass(/is-collapsed/);
+        await expect(edit).toHaveText("Local unsent draft");
+        await page.setViewportSize({ width: 1728, height: 1084 });
+        expect(await apps.boundingBox()).toMatchObject({
+          x: 4,
+          y: 44,
+          width: 52,
+          height: 1036,
+        });
+        expect(await frameGeometry(pane)).toMatchObject({ x: 60, y: 44 });
+        await page.screenshot({ path: info.outputPath("collapsed-1728.png") });
+        await page.setViewportSize({ width: 1424, height: 900 });
         const wideBeforeHover = await frameGeometry(pane);
+        expect(wideBeforeHover.x).toBe(60);
+        await expect(apps).toBeVisible();
+        const rail = await apps.boundingBox();
+        expect(rail).toMatchObject({ x: 4, y: 44, width: 52 });
+        await page.screenshot({
+          path: info.outputPath("wide-collapsed-1424.png"),
+        });
+        const activeURL = page.url();
+        const toolbar = side(page).locator('[data-slot="app-menu"]');
+        const toolbarBefore = await toolbar.boundingBox();
+        expect(toolbarBefore?.width).toBe(300);
+        expect(
+          (await topTabs.locator("[data-tab-item]").first().boundingBox())?.x,
+        ).toBe(308);
+        await edit.focus();
+        for (const id of [
+          "home",
+          "dm",
+          "project-files",
+          "structured-data",
+          "agents",
+          "custom-apps",
+        ]) {
+          const button = apps.locator(`button[data-app-id="${id}"]`);
+          await button.hover();
+          await expect(button).toHaveAttribute("aria-expanded", "true");
+          await expect(panel).toBeVisible();
+          expect(await toolbar.boundingBox()).toEqual(toolbarBefore);
+          expect(await panel.boundingBox()).toMatchObject({ x: 60, y: 44 });
+          await expect(edit).toBeFocused();
+          expect(await apps.boundingBox()).toEqual(rail);
+          expect(await frameGeometry(pane)).toEqual(wideBeforeHover);
+          expect(page.url()).toBe(activeURL);
+        }
+        const browse = panel.getByRole("button", {
+          name: "Browse plugins",
+          exact: true,
+        });
+        const add = panel.getByRole("button", {
+          name: "Add plugin",
+          exact: true,
+        });
+        await browse.hover();
+        await expect(add).toBeVisible();
+        expect((await browse.boundingBox())?.width).toBe(
+          (await add.boundingBox())?.width,
+        );
+        expect((await browse.boundingBox())?.width).toBeGreaterThan(250);
+        await page.screenshot({
+          path: info.outputPath("wide-plugins-1424.png"),
+        });
+        await add.click({ position: { x: 250, y: 14 } });
+        const installer = page.getByRole("dialog", { name: "Add plugin" });
+        await expect(installer).toBeVisible();
+        await expect(panel).toHaveCount(0);
+        await installer.getByRole("tab", { name: "Package" }).click();
+        await page.keyboard.press("Escape");
+        await expect(installer).toBeHidden();
+        await page.mouse.move(1300, 200);
+        await expect(panel).toHaveCount(0);
+        await expect(apps.locator('[data-app-id="home"]')).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await expect(edit).toHaveText("Local unsent draft");
+        const files = apps.locator('[data-app-id="project-files"]');
+        await files.focus();
+        await files.press("Enter");
+        await expect(panel.getByRole("tree")).toBeVisible();
+        await apps.locator('[data-app-id="custom-apps"]').hover();
+        await expect(browse).toBeVisible();
+        await files.hover();
+        await expect(panel.getByRole("tree")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(files).toBeFocused();
+        await expect(panel).toHaveCount(0);
         await page.mouse.move(1300, 200);
         await toggle(page, false).hover();
         await expect(keepOpen).toBeVisible();
