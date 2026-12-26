@@ -1,25 +1,30 @@
 final class PhoneFlow: XCTestCase {
     @MainActor
-    func record(_ name: String) async throws {
+    func record(_ name: String) throws {
         let server = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_MOTION"])
         guard server.hasPrefix("http://127.0.0.1:") else { throw URLError(.badURL) }
         let url = try XCTUnwrap(URL(string: server + "/" + name))
-        let (_, response) = try await URLSession.shared.data(from: url)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        let complete = expectation(description: "Simulator recording " + name)
+        URLSession.shared.dataTask(with: url) { _, response, error in
+            XCTAssertNil(error)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            complete.fulfill()
+        }.resume()
+        wait(for: [complete], timeout: 20)
     }
 
     @MainActor
-    func testHangulInput() async throws {
+    func testHangulInput() throws {
         let phone = Phone(self)
         try phone.launch()
         phone.thread()
         let app = phone.app
         let input = phone.wait(phone.web.textViews.firstMatch, "Reply")
-        try await record("open")
+        try record("open")
         input.tap()
         phone.wait(app.keyboards.firstMatch, "Reply keyboard")
         phone.capture("00-english")
-        try await record("stop")
+        try record("stop")
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         settings.launch()
         func settle() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.85)) }

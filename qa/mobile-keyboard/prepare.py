@@ -4,7 +4,17 @@ import subprocess
 root = Path("apps/mobile")
 target = root / "ios/WorkSystemUITests/PhoneFlow.swift"
 s = target.read_text()
-s = s.replace('        if !workspace.waitForExistence(timeout: 6) {\n','        // The WebView is visible before the bundled app has resolved its session.\n        // Wait for an actual route, even on a cold installation.\n        let deadline = Date(timeIntervalSinceNow: 45)\n        while !workspace.exists && !web.buttons["Continue"].firstMatch.exists && !web.buttons["Sign in"].firstMatch.exists && Date() < deadline {\n            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))\n        }\n        if !workspace.exists {\n')
+s = s.replace("""                address.tap()
+                address.typeText(origin)""","""                func focusAddress() {
+                    address.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
+                }
+                focusAddress()
+                if !app.keyboards.firstMatch.waitForExistence(timeout: 10) { focusAddress() }
+                if !app.keyboards.firstMatch.waitForExistence(timeout: 12) {
+                    capture("missing-address-keyboard")
+                    throw NSError(domain: "Simulator did not open the keyboard", code: 1)
+                }
+                address.typeText(origin)""")
 tests = Path(__file__).with_name("Keyboard.swift").read_text()
 target.write_text(s[:s.index("final class PhoneFlow: XCTestCase")] + tests)
 script = root / "scripts/simulator.sh"
