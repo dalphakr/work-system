@@ -172,3 +172,49 @@ test("metadata rechecks preserve a playing chat attachment and hide it on revoca
     status: 404,
   });
 });
+
+test("the Android reader consumes exactly the authorized byte count from a one-use, local stream", async (t) => {
+  const api = setup();
+  handler = () => ({ ...payload, localStream: true });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "location");
+  Object.defineProperty(globalThis, "location", {
+    value: { origin: "https://appassets.androidplatform.net" },
+    configurable: true,
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "location", previous);
+    else Reflect.deleteProperty(globalThis, "location");
+  });
+  let count = 6;
+  const responses = t.mock.method(
+    globalThis,
+    "fetch",
+    async (url: string, options: RequestInit) => {
+      assert.equal(url, "/reader");
+      assert.equal(options.credentials, "omit");
+      assert.equal(options.cache, "no-store");
+      assert.equal(options.redirect, "error");
+      assert.equal(options.mode, "same-origin");
+      assert.equal(
+        new Headers(options.headers).get("x-work-system-transfer"),
+        seen.at(-1)?.transfer,
+      );
+      return new Response(new Uint8Array(count).fill(42), {
+        headers: { "content-type": "application/octet-stream" },
+      });
+    },
+  );
+  assert.deepEqual(
+    [...(await readProjectMedia(api, doc, signal())).bytes],
+    [42, 42, 42, 42, 42, 42],
+  );
+  for (count of [0, 5, 7])
+    await assert.rejects(readProjectMedia(api, doc, signal()), /verified/);
+  Object.defineProperty(globalThis, "location", {
+    value: { origin: "https://northwind.example.test" },
+  });
+  await assert.rejects(readProjectMedia(api, doc, signal()), /verified/);
+  assert.equal(responses.mock.calls.length, 4);
+  assert.equal(seen.filter((v) => v.op === "mediaRead").length, 0);
+  assert.equal(seen.filter((v) => v.op === "mediaClose").length, 5);
+});

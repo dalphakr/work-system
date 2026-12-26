@@ -432,8 +432,12 @@ export async function catalog(
         .waitFor({ timeout: 12000 });
       await show("58-project-guide");
       if (!firstStudy) {
+        const previous = sample.mediaResponses.length;
         await click("File menu");
         await row("Reload");
+        await expect
+          .poll(() => sample.mediaResponses.slice(previous))
+          .toContain(204);
         await page.locator(".m-pdf-paper canvas").first().waitFor();
       }
       if (!firstStudy && !phone) {

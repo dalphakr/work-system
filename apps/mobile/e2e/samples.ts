@@ -41,6 +41,7 @@ function sender(request: APIRequestContext, origin: string) {
 type Sender = ReturnType<typeof sender>;
 export interface Scenario {
   origin: string;
+  mediaResponses: number[];
   owner: Sender;
   guest: Sender;
   email: string;
@@ -278,6 +279,16 @@ export const test = base.extend<{ scenario: Scenario }>({
         }),
       ]);
     const workspaceURL = await receive();
+    const mediaResponses: number[] = [];
+    child.on("message", (event: unknown) => {
+      if (
+        event &&
+        typeof event === "object" &&
+        "mediaStatus" in event &&
+        typeof event.mediaStatus === "number"
+      )
+        mediaResponses.push(event.mediaStatus);
+    });
     const contexts = await Promise.all(
       [0, 1, 2].map(() => playwright.request.newContext()),
     );
@@ -453,6 +464,7 @@ export const test = base.extend<{ scenario: Scenario }>({
       const database = await table(owner, memberId);
       await use({
         origin: workspaceURL,
+        mediaResponses,
         owner,
         guest,
         email,
