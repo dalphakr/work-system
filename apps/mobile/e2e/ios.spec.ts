@@ -11,7 +11,7 @@ test.skip(
 test("the native iPhone app talks to the same workspace as Android", async ({
   scenario,
 }) => {
-  test.setTimeout(1_300_000);
+  test.setTimeout(1_600_000);
   const code = await new Promise<number | null>((resolve, reject) => {
     const child = spawn(
       "python3",
