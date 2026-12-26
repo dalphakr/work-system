@@ -22,6 +22,41 @@ async function choose(page: Page, trigger: Locator, name: string) {
   await page.getByRole("option", { name, exact: true }).click();
 }
 
+async function openTime(
+  page: Page,
+  trigger: Locator,
+  expected: [string, string, string],
+) {
+  await trigger.click();
+  const list = page.getByRole("listbox").filter({
+    has: page.getByRole("option", { name: expected[1], exact: true }),
+  });
+  await expect(list.getByRole("option", { selected: true })).toHaveText(
+    expected[1],
+  );
+  await expect
+    .poll(() =>
+      list.evaluate((box) => {
+        const bounds = box.getBoundingClientRect();
+        const up = box.parentElement?.querySelector(
+          '[data-slot="select-scroll-up-button"]',
+        );
+        const down = box.parentElement?.querySelector(
+          '[data-slot="select-scroll-down-button"]',
+        );
+        const top = up?.getBoundingClientRect().bottom ?? bounds.top;
+        const bottom = down?.getBoundingClientRect().top ?? bounds.bottom;
+        return Array.from(box.querySelectorAll('[role="option"]'))
+          .filter((option) => {
+            const rect = option.getBoundingClientRect();
+            return rect.top >= top - 0.5 && rect.bottom <= bottom + 0.5;
+          })
+          .map((option) => option.textContent);
+      }),
+    )
+    .toEqual(expect.arrayContaining(expected));
+}
+
 test("notification settings update open channel and DM controls and retain saved levels after a retry and reload", async ({
   browser,
   workspaceURL,
@@ -284,9 +319,11 @@ test("device controls request permission only on demand, roll back failed pauses
     const from = dialog.getByRole("combobox", { name: "From", exact: true });
     const to = dialog.getByRole("combobox", { name: "to", exact: true });
     await expect(dialog.getByText("Ends the next day")).toBeVisible();
-    await choose(page, from, "9:30 PM");
+    await openTime(page, from, ["9:30 PM", "10:00 PM", "10:30 PM"]);
+    await page.getByRole("option", { name: "9:30 PM", exact: true }).click();
     await expect(from).toBeFocused();
-    await choose(page, to, "9:30 PM");
+    await openTime(page, to, ["7:30 AM", "8:00 AM", "8:30 AM"]);
+    await page.getByRole("option", { name: "9:30 PM", exact: true }).click();
     await expect(
       dialog.getByText("Choose different start and end times."),
     ).toBeVisible();

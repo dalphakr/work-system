@@ -204,18 +204,45 @@ function Pause({
 
 type Range = Pick<DevicePreferences, "quietStart" | "quietEnd">;
 
-// Center the selection once on mount without overriding subsequent navigation.
-function centerTime(popup: HTMLDivElement | null) {
-  if (!popup) return;
-  const frame = requestAnimationFrame(() => {
-    const list = popup.querySelector<HTMLElement>('[role="listbox"]');
+function useTimePosition() {
+  const popup = useRef<HTMLDivElement>(null);
+  const opening = useRef(false);
+  function center() {
+    if (!opening.current) return;
+    const list = popup.current?.querySelector<HTMLElement>('[role="listbox"]');
     const choice = list?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (list && choice) {
-      list.scrollTop =
-        choice.offsetTop - (list.clientHeight - choice.offsetHeight) / 2;
+    if (!list || !choice || !list.clientHeight) return;
+    const top = choice.offsetTop - list.scrollTop;
+    const height = choice.offsetHeight;
+    // Allow one neighboring option plus one arrow row on each scrollable side.
+    if (
+      (list.scrollTop > 0 && top < 2 * height) ||
+      (list.scrollTop + list.clientHeight < list.scrollHeight &&
+        top + 3 * height > list.clientHeight)
+    ) {
+      list.scrollTop = choice.offsetTop - (list.clientHeight - height) / 2;
     }
-  });
-  return () => cancelAnimationFrame(frame);
+  }
+  function cancel() {
+    opening.current = false;
+  }
+  return {
+    onOpenChange(open: boolean) {
+      opening.current = open;
+      if (open) requestAnimationFrame(center);
+    },
+    onOpenChangeComplete(open: boolean) {
+      // Initial focus may scroll to the nearest edge after the first frame.
+      if (open) center();
+      cancel();
+    },
+    content: {
+      ref: popup,
+      onWheelCapture: cancel,
+      onPointerDownCapture: cancel,
+      onKeyDownCapture: cancel,
+    },
+  };
 }
 
 function QuietTimes({
@@ -224,6 +251,8 @@ function QuietTimes({
   save,
 }: Range & { save: (range: Range) => void }) {
   const error = useId();
+  const start = useTimePosition();
+  const end = useTimePosition();
   // An equal pair is a temporary edit. Never replace the last valid schedule with it.
   const [draft, setDraft] = useState<{ saved: Range; value: Range }>();
   const range =
@@ -232,12 +261,15 @@ function QuietTimes({
       : { quietStart, quietEnd };
   const invalid = range.quietStart === range.quietEnd;
   function select(key: keyof Range, label: string) {
+    const position = key === "quietStart" ? start : end;
     return (
       <>
         <span>{label}</span>
         <Select
           items={times}
           value={range[key]}
+          onOpenChange={position.onOpenChange}
+          onOpenChangeComplete={position.onOpenChangeComplete}
           onValueChange={(value) => {
             if (!value) return;
             const next = { ...range, [key]: value };
@@ -261,7 +293,7 @@ function QuietTimes({
             alignItemWithTrigger={false}
             side="top"
             align="start"
-            ref={centerTime}
+            {...position.content}
             // token-check-ignore-next-line: Nine 28px time rows with one row reserved per scroll arrow.
             className="max-h-[min(var(--available-height),15.75rem)] overflow-hidden [&>[role=listbox]]:relative [&>[role=listbox]]:max-h-[inherit] [&>[role=listbox]]:overflow-y-auto [&>[role=listbox]]:overscroll-contain [&>[role=listbox]]:scroll-py-7 [&>[role=listbox]]:snap-y [&>[role=listbox]]:snap-mandatory [&_[role=option]]:snap-start"
           >
