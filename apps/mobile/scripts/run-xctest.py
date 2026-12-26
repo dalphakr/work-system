@@ -8,11 +8,19 @@ import subprocess
 products = Path(os.environ["MOBILE_DERIVED"]) / "Build" / "Products"
 plan = next(products.glob("WorkSystem_*.xctestrun"))
 configuration = plistlib.loads(plan.read_bytes())
-for suite in configuration["TestConfigurations"]:
-    for target in suite["TestTargets"]:
-        env = target.setdefault("EnvironmentVariables", {})
-        for key in ["MOBILE_TEST_ORIGIN", "MOBILE_TEST_PASSWORD"]:
-            env[key] = os.environ.pop(key)
+# Schemes without a test plan generate a flat v1 xctestrun. Test plans use v2.
+targets = [
+    target for suite in configuration.get("TestConfigurations", [])
+    for target in suite["TestTargets"]
+] or [
+    value for value in configuration.values()
+    if isinstance(value, dict) and "TestBundlePath" in value
+]
+if not targets:
+    raise ValueError("No simulator UI test targets were built")
+fixture = {key: os.environ.pop(key) for key in ["MOBILE_TEST_ORIGIN", "MOBILE_TEST_PASSWORD"]}
+for target in targets:
+    target.setdefault("EnvironmentVariables", {}).update(fixture)
 local = plan.with_name("PhoneIntegration.xctestrun")
 try:
     local.write_bytes(plistlib.dumps(configuration))

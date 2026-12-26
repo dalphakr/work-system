@@ -41,8 +41,9 @@ xcodebuild -project ios/WorkSystem.xcodeproj -scheme WorkSystem -configuration R
 test -s "$MOBILE_DERIVED/Build/Products/Release-iphoneos/Work System.app/dist/index.html"
 xcrun simctl bootstatus "$device"
 xcrun simctl install "$device" "$bundle"
-xcrun simctl launch "$device" app.work-system.mobile
-sleep 4
+xcrun simctl launch --stdout="$base/launch.log" --stderr="$base/launch.err" "$device" app.work-system.mobile
+sleep 18
 xcrun simctl io "$device" screenshot "$evidence/launch.png"
+grep -E '^(Mobile launch |Mobile page )' "$base"/launch.* || true
 xcrun simctl terminate "$device" app.work-system.mobile
 pnpm exec playwright test --config playwright.config.ts ios.spec.ts --project=chromium

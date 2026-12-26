@@ -22,6 +22,17 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     override func viewDidLoad() {
         super.viewDidLoad()
         let configuration = WKWebViewConfiguration()
+        #if DEBUG && targetEnvironment(simulator)
+        // The simulator's cold launch is separate from UI testing. Keep diagnostics
+        // limited to boot stages, with no workspace address or input content.
+        configuration.userContentController.addUserScript(WKUserScript(source: """
+          window.__mobileBoot = [];
+          window.addEventListener('error', e => {
+            window.__mobileBoot.push(e.error?.name || e.target?.tagName || "script");
+          }, true);
+          window.addEventListener("securitypolicyviolation", e => window.__mobileBoot.push(e.effectiveDirective));
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        #endif
         configuration.setURLSchemeHandler(LocalAssets(), forURLScheme: LocalAssets.scheme)
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -42,6 +53,21 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
         session.emit = { [weak self] in self?.send($0) }
         browser.load(URLRequest(url: LocalAssets.page))
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        DispatchQueue.main.asyncAfter(deadline: .now()+2) { [weak self] in
+            guard let self else { return }
+            print("Mobile launch browser=\(self.browser.frame) window=\(self.view.window != nil)")
+            self.browser.evaluateJavaScript("""
+            JSON.stringify([document.readyState, document.querySelector('#root')?.childElementCount,
+              typeof window.workSystemReceive, document.querySelectorAll('input').length, window.__mobileBoot])
+            """) { value, _ in
+                print("Mobile page \(value as? String ?? "unknown")")
+            }
+        }
+    }
+    #endif
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
