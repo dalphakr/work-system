@@ -1,15 +1,12 @@
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { APIRequestContext, Page } from "@playwright/test";
-import type { WebSocket as Socket } from "ws";
+import { WebSocket } from "ws";
 
-const requireServer = createRequire(
-  new URL("../../server/package.json", import.meta.url),
-);
-const { WebSocket } = requireServer("ws") as typeof import("ws");
-const root = fileURLToPath(new URL("../dist/", import.meta.url));
+const root =
+  process.env.MOBILE_CAPTURE_DIST ??
+  fileURLToPath(new URL("../dist/", import.meta.url));
 const site = "https://device.example.test";
 const types: Record<string, string> = {
   ".png": "image/png",
@@ -30,13 +27,14 @@ type Request = {
   path?: string;
   body?: Record<string, unknown>;
   stream?: string;
+  transfer?: string;
   after: number;
   text?: string;
   data?: string;
   offset?: number;
 };
 type Reply = { id: string; value?: unknown; error?: string };
-type Host = Window & {
+type Host = typeof window & {
   workSystemReceive: (msg: string) => void;
   sendMessage: (payload: Request) => Promise<Reply>;
   WorkSystemMobile: { postMessage: (msg: string) => void };
@@ -51,7 +49,8 @@ export async function browserHost(
   const commands: string[] = [],
     errors: string[] = [],
     exports: Buffer[] = [];
-  let socket: Socket | undefined, registered: string | undefined;
+  let socket: WebSocket | undefined, registered: string | undefined;
+  const transfers = new Map<string, Buffer>();
   let holdReply = false;
   let parts: Buffer[] = [];
   function cancel() {
@@ -70,6 +69,7 @@ export async function browserHost(
     if (p.op === "clear") {
       cancel();
       registered = undefined;
+      transfers.clear();
       return true;
     }
     if (p.op === "stop") {
@@ -85,9 +85,56 @@ export async function browserHost(
       exports.push(Buffer.concat(parts));
       return true;
     }
-    if (!["command", "stream", "avatar"].includes(p.op)) return true;
+    if (
+      ![
+        "command",
+        "stream",
+        "avatar",
+        "mediaOpen",
+        "mediaRead",
+        "mediaClose",
+      ].includes(p.op)
+    )
+      return true;
     if (p.origin !== registered || p.origin !== url)
       throw Error("Unregistered workspace");
+    if (p.op === "mediaOpen" && p.transfer) {
+      const response = await client.post(url + "/api/project-media", {
+        data: p.body,
+        headers: { Origin: url },
+        maxRedirects: 0,
+      });
+      try {
+        if (!response.ok())
+          return {
+            status: response.status(),
+            body: await response.json().catch(() => null),
+          };
+        const data = await response.body();
+        transfers.set(p.transfer, data);
+        const meta = response.headers();
+        return {
+          status: response.status(),
+          size: Number(meta["content-length"]),
+          mime: meta["content-type"]?.split(";")[0],
+          revision: meta["x-work-system-revision"],
+        };
+      } finally {
+        await response.dispose();
+      }
+    }
+    if (p.op === "mediaRead" && p.transfer && p.offset !== undefined) {
+      const data = transfers.get(p.transfer);
+      if (!data) throw Error("Transfer cancelled");
+      return {
+        offset: p.offset,
+        data: data.subarray(p.offset, p.offset + 192 * 1024).toString("base64"),
+      };
+    }
+    if (p.op === "mediaClose" && p.transfer) {
+      transfers.delete(p.transfer);
+      return true;
+    }
     if (p.op === "avatar") {
       const avatar = await client.get(url + p.path);
       if (!avatar.ok()) throw Error("Avatar unavailable");
@@ -165,6 +212,7 @@ export async function browserHost(
   await page.route("**/*", async (route) => {
     const target = new URL(route.request().url());
     if (target.origin !== site) return route.abort();
+    if (target.protocol === "blob:") return route.continue();
     const path = resolve(root, `.${target.pathname}`);
     if (!path.startsWith(resolve(root) + sep)) return route.abort();
     const data = await readFile(path);
@@ -176,6 +224,7 @@ export async function browserHost(
   await page.goto(`${site}/index.html`);
   return {
     close: cancel,
+    activeTransfers: () => transfers.size,
     commands,
     errors,
     exports,

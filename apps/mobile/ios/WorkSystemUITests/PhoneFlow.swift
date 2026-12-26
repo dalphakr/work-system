@@ -1,93 +1,370 @@
 import XCTest
 
-/// The test host runs a disposable server on the same Mac as the iPhone simulator.
-final class PhoneFlow: XCTestCase {
-    @MainActor
-    func testWorkspace() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
+/// Each flow launches the installed simulator app. Only XCTest receives test credentials.
+@MainActor
+private final class Phone {
+    let app = XCUIApplication()
+    var web: XCUIElement { app.webViews.firstMatch }
+    let test: XCTestCase
+
+    init(_ test: XCTestCase) {
+        self.test = test
+        test.continueAfterFailure = false
+    }
+
+    func capture(_ name: String) {
+        // Include the keyboard, UIKit popovers and the final frame of the transition.
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.45))
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        test.add(image)
+    }
+
+    @discardableResult
+    func wait(_ element: XCUIElement, _ name: String) -> XCUIElement {
+        let ok = element.waitForExistence(timeout: 16)
+        if !ok {
+            capture("Missing " + name)
+            print(app.debugDescription)
+        }
+        XCTAssertTrue(ok, name)
+        return element
+    }
+
+    func button(_ title: String) -> XCUIElement {
+        web.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", title)).firstMatch
+    }
+
+    func tap(_ label: String) { wait(button(label), label).tap() }
+    func exact(_ label: String) { wait(web.buttons[label].firstMatch, label).tap() }
+    func native(_ label: String) { wait(app.buttons[label].firstMatch, label).tap() }
+    func back() { wait(app.navigationBars.buttons["mobile.back"], "Back").tap() }
+    func more() { wait(app.navigationBars.buttons["mobile.action"], "Action").tap() }
+    func tab(_ label: String) { wait(app.tabBars.buttons[label], label).tap() }
+    func close() { exact("Close") }
+
+    @discardableResult
+    func text(_ label: String) -> XCUIElement {
+        wait(web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch, label)
+    }
+
+    func launch() throws {
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        func capture(_ name: String) {
-            let image = XCTAttachment(screenshot: app.screenshot())
-            image.name = name
-            image.lifetime = .keepAlways
-            add(image)
+        wait(web, "Bundled workspace")
+        if !app.navigationBars.buttons["mobile.workspace"].waitForExistence(timeout: 3) {
+            let env = ProcessInfo.processInfo.environment
+            let origin = try XCTUnwrap(env["MOBILE_TEST_ORIGIN"])
+            XCTAssertTrue(origin.hasPrefix("http://127.0.0.1:"))
+            let password = try XCTUnwrap(env["MOBILE_TEST_PASSWORD"])
+            let address = wait(web.textFields.firstMatch, "Workspace address")
+            capture("01-connect")
+            address.tap()
+            address.typeText(origin)
+            wait(web.descendants(matching: .any).matching(
+                NSPredicate(format: "label BEGINSWITH %@", "I trust this network")
+            ).firstMatch, "Local network confirmation").tap()
+            exact("Continue")
+            let email = wait(web.textFields.firstMatch, "Email")
+            email.tap()
+            email.typeText("jinsu@example.test")
+            capture("02-sign-in")
+            let field = wait(web.secureTextFields.firstMatch, "Password")
+            field.tap()
+            field.typeText(password)
+            exact("Sign in")
         }
-        func wait(_ element: XCUIElement, _ name: String) -> XCUIElement {
-            let ok = element.waitForExistence(timeout: 16)
-            if !ok {
-                capture("Missing " + name)
-                print(app.debugDescription)
-            }
-            XCTAssertTrue(ok, name)
-            return element
+        wait(app.navigationBars.buttons["mobile.workspace"], "Workspace menu")
+        wait(button("discussion"), "Joined channels")
+    }
+
+    func discussion() {
+        tap("discussion")
+        text("Kicking off the mobile pass")
+    }
+
+    func thread() {
+        discussion()
+        text("Kicking off the mobile pass").tap()
+        text("The table can stay above")
+    }
+
+    func assets() {
+        tab("Files")
+        tap("Dashboard")
+        tap("assets")
+        wait(button("Campaign.pdf"), "PDF in the repository")
+    }
+}
+
+final class PhoneFlow: XCTestCase {
+    @MainActor
+    func test01Account() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.capture("03-home")
+        p.native("mobile.workspace")
+        p.wait(p.app.buttons["Settings"].firstMatch, "Settings")
+        p.capture("04-workspace-menu")
+        p.native("Settings")
+        p.wait(p.web.buttons["Upload photo"].firstMatch, "Profile")
+        p.capture("05-settings")
+        p.tap("About Work System")
+        p.capture("06-about")
+        p.back()
+        p.back()
+        p.exact("Create a channel")
+        p.capture("07-new-channel")
+        p.close()
+        p.tap("Browse channels")
+        p.capture("08-channels")
+        p.exact("Archived")
+        p.capture("09-archived-empty")
+        p.back()
+        p.exact("More for Dashboard")
+        p.capture("10-project-menu")
+        p.close()
+    }
+
+    @MainActor
+    func test02Conversations() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.tab("Messages")
+        p.wait(p.button("Anna Park"), "Direct message")
+        p.capture("11-directs")
+        p.exact("New message")
+        p.capture("12-compose-dm")
+        p.tap("Anna Park")
+        p.tap("Mina Kim")
+        p.capture("13-compose-group")
+        p.back()
+        p.tap("Anna Park")
+        p.text("Are we ready for the review?")
+        p.capture("14-direct")
+        p.back()
+        p.tab("Notifications")
+        p.wait(p.button("Notification actions"), "Notification")
+        p.capture("15-activity")
+        p.tap("Notification actions")
+        p.capture("16-activity-actions")
+    }
+
+    @MainActor
+    func test03Home() throws {
+        let p = Phone(self)
+        try p.launch()
+        for (name, label) in [("17-following", "Threads"), ("18-sent", "Sent"), ("19-later", "Later"), ("20-issues", "My issues")] {
+            p.tap(label)
+            p.capture(name)
+            p.back()
         }
-        let web = app.webViews.firstMatch
-        _ = wait(web, "Bundled workspace")
-        let address = wait(web.textFields.firstMatch, "Workspace address")
-        capture("Connect")
-        let env = ProcessInfo.processInfo.environment
-        guard let origin = env["MOBILE_TEST_ORIGIN"], origin.hasPrefix("http://127.0.0.1:"),
-              let password = env["MOBILE_TEST_PASSWORD"] else { throw XCTSkip("Run the simulator suite with the workspace fixture.") }
-        address.tap()
-        address.typeText(origin)
-        wait(web.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "I trust this network")).firstMatch,
-             "Local network confirmation").tap()
-        wait(web.buttons["Continue"], "Continue").tap()
-        let email = wait(web.textFields.firstMatch, "Email")
-        email.tap()
-        email.typeText("owner@example.test")
-        let field = wait(web.secureTextFields.firstMatch, "Password")
+    }
+
+    @MainActor
+    func test04Search() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.more()
+        let field = p.wait(p.web.searchFields.firstMatch, "Search")
         field.tap()
-        field.typeText(password)
-        wait(web.buttons["Sign in"], "Sign in").tap()
-        _ = wait(app.tabBars.firstMatch, "System tab bar")
-        let channel = wait(web.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@", "general")).firstMatch, "General")
-        capture("Home")
-        wait(app.navigationBars.buttons["mobile.workspace"], "Workspace menu").tap()
-        _ = wait(app.buttons["Settings"].firstMatch, "Settings")
-        capture("Workspace menu")
-        app.buttons["Settings"].firstMatch.tap()
-        _ = wait(web.buttons["Upload photo"].firstMatch, "Account")
-        wait(app.navigationBars.buttons["mobile.back"], "Back").tap()
-        _ = wait(channel, "General")
-        channel.tap()
-        _ = wait(web.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "Campaign review")).firstMatch, "Incoming message")
-        capture("Channel")
-        wait(app.navigationBars.buttons["mobile.action"], "Channel menu").tap()
-        _ = wait(app.buttons["Members"].firstMatch, "Members")
-        capture("Channel menu")
-        app.buttons["Members"].firstMatch.tap()
-        wait(web.buttons["Close"].firstMatch, "Close").tap()
-        let post = wait(web.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "Campaign review")).firstMatch, "Thread")
-        post.press(forDuration: 1)
-        _ = wait(app.buttons["Copy link"].firstMatch, "Message menu")
-        capture("Context menu")
-        app.buttons["Copy link"].firstMatch.tap()
-        post.tap()
-        _ = wait(web.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "Attached to this thread")).firstMatch, "Reply")
-        capture("Thread")
-        let input = wait(web.textViews.firstMatch, "Write a reply")
+        field.typeText("dashboard")
+        p.capture("21-search")
+        p.more()
+        p.capture("22-search-filters")
+        p.close()
+        p.exact("Channels")
+        p.capture("23-search-channel")
+        p.exact("People")
+        p.capture("24-search-people")
+    }
+
+    @MainActor
+    func test05Channel() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.discussion()
+        p.capture("25-channel")
+        p.more()
+        p.wait(p.app.buttons["Members"].firstMatch, "Members")
+        p.capture("26-channel-menu")
+        p.native("Members")
+        p.capture("27-members")
+        p.close()
+        p.more()
+        p.native("Notifications")
+        p.capture("28-notifications")
+        p.app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.8)).tap()
+        p.more()
+        p.native("Edit details")
+        p.capture("29-details")
+        p.close()
+        p.text("Kicking off the mobile pass").press(forDuration: 1)
+        p.wait(p.app.buttons["Copy link"].firstMatch, "Message menu")
+        p.capture("25-context-menu")
+        p.native("Copy link")
+    }
+
+    @MainActor
+    func test06Thread() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.thread()
+        p.capture("30-thread")
+        p.more()
+        p.wait(p.app.buttons["Share"].firstMatch, "Share")
+        p.capture("31-thread-menu")
+        p.native("Share")
+        p.capture("32-share")
+        p.tap("Mina Kim")
+        p.capture("33-share-note")
+        p.close()
+        p.more()
+        p.native("View context")
+        p.capture("34-context")
+        p.close()
+        p.exact("Add reaction")
+        p.capture("35-emoji")
+        p.close()
+        for (name, label) in [("36-shares", "Shares"), ("37-linked-issues", "Issues"), ("38-thread-files", "Files")] {
+            p.tap(label)
+            p.capture(name)
+        }
+        p.tap("Replies")
+        p.text("I’ll check the numbers.").tap()
+        p.capture("39-subthread")
+    }
+
+    @MainActor
+    func test07Actions() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.thread()
+        p.text("I’ll check the numbers.").press(forDuration: 1)
+        p.wait(p.app.buttons["Copy link"].firstMatch, "Reply menu")
+        p.capture("40-own-menu")
+        p.native("Edit")
+        p.capture("41-edit")
+        p.close()
+        p.text("I’ll check the numbers.").press(forDuration: 1)
+        p.native("Delete")
+        p.capture("42-delete")
+        p.close()
+    }
+
+    @MainActor
+    func test08Reply() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.thread()
+        let input = p.wait(p.web.textViews.firstMatch, "Reply")
         input.tap()
-        input.typeText("Sent from the iPhone simulator")
-        capture("Composer")
-        wait(web.buttons["Send"].firstMatch, "Send").tap()
-        _ = wait(web.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "Sent from the iPhone simulator")).firstMatch, "Server response")
-        wait(app.navigationBars.buttons["mobile.action"], "Thread menu").tap()
-        _ = wait(app.buttons["Save for later"].firstMatch, "Save for later")
-        capture("Thread actions")
-        app.buttons["Save for later"].firstMatch.tap()
-        wait(app.navigationBars.buttons["mobile.back"], "Back to channel").tap()
-        wait(app.navigationBars.buttons["mobile.back"], "Back to workspace").tap()
-        wait(app.tabBars.buttons["Files"], "Files").tap()
-        _ = wait(web.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Project flow")).firstMatch, "Project files")
-        capture("Files")
-        wait(app.tabBars.buttons["Data"], "Data").tap()
-        capture("Data")
-        app.terminate()
-        app.launch()
-        _ = wait(app.navigationBars.buttons["mobile.workspace"], "Restored session")
-        capture("Signed in")
+        let draft = "I’ll take the table view."
+        input.typeText(draft)
+        p.capture("46-draft")
+        p.exact("Send to channel")
+        p.capture("47-also-send")
+        p.exact("Send to channel")
+        input.tap()
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
+        input.typeText("Please confirm the changes.")
+        p.exact("Send")
+        p.text("Please confirm the changes.")
+        p.capture("52-reply-sent")
+        p.app.terminate()
+        try p.launch()
+        p.capture("77-home-read")
+    }
+
+    @MainActor
+    func test09Repository() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.tab("Files")
+        p.wait(p.button("Dashboard"), "Project files")
+        p.capture("53-files")
+        p.tap("Dashboard")
+        p.wait(p.button("README.md"), "Readme")
+        p.capture("54-folder")
+        p.tap("README.md")
+        p.text("June campaign")
+        p.capture("55-markdown")
+        p.more()
+        p.wait(p.app.buttons["Save a copy"].firstMatch, "File commands")
+        p.capture("56-file-menu")
+        p.native("Copy file path")
+        p.back()
+        p.tap("assets")
+        p.tap("Cover.svg")
+        p.capture("57-image")
+        p.back()
+        p.tap("Outline.wav")
+        p.capture("58-project-audio")
+        p.back()
+        p.tap("intro.mp4")
+        p.capture("58-project-video")
+        p.back()
+        p.tap("안내서.pdf")
+        p.wait(p.button("Next page"), "Read the three-page GitHub sample")
+        p.capture("58-project-guide")
+    }
+
+    @MainActor
+    func test10Document() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.assets()
+        p.tap("Campaign.pdf")
+        p.wait(p.button("Next page"), "Open PDF")
+        p.capture("58-project-pdf")
+        p.exact("Find")
+        let search = p.wait(p.web.searchFields.firstMatch, "Find in PDF")
+        search.tap()
+        search.typeText("budget")
+        p.text("1/2")
+        p.capture("60-pdf-find")
+        p.exact("Next result")
+        p.text("2/2")
+        p.capture("61-pdf-next")
+        p.exact("Close find")
+        p.exact("Rotate")
+        p.capture("62-pdf-rotate")
+    }
+
+    @MainActor
+    func test11Data() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.tab("Data")
+        p.wait(p.button("Warehouse"), "Warehouse")
+        p.capture("64-data")
+        p.tap("Warehouse")
+        p.capture("65-database")
+        p.tap("sales")
+        p.capture("66-schema")
+        p.tap("orders")
+        p.wait(p.button("id, 1001"), "Orders")
+        p.capture("67-table")
+        p.exact("id, 1001")
+        p.capture("68-row")
+        p.tap("Customers")
+        p.capture("69-entity")
+        p.back()
+        p.more()
+        p.capture("70-table-menu")
+        p.native("Filter rows")
+        p.capture("71-filter")
+        p.close()
+        p.more()
+        p.native("Visible columns")
+        p.capture("72-columns")
+        p.close()
+        p.exact("Structure")
+        p.capture("73-structure")
+        p.back()
+        p.back()
+        p.tap("Monthly revenue")
+        p.capture("75-metric")
     }
 }

@@ -1,0 +1,512 @@
+import { execFileSync } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { _android, expect, type Page, type TestInfo } from "@playwright/test";
+import type { Scenario } from "./samples";
+
+export async function androidDriver(serial: string, origin: string) {
+  if (!serial.startsWith("emulator-"))
+    throw Error("Expected the dedicated test emulator.");
+  const devices = await _android.devices({
+    port: Number(process.env.ANDROID_ADB_SERVER_PORT ?? 5037),
+    omitDriverInstall: true,
+  });
+  const phone = devices.find((v) => v.serial() === serial);
+  if (!phone) throw Error("No such emulator");
+  const socket = "tcp:" + new URL(origin).port;
+  const adb = (...args: string[]) =>
+    execFileSync("adb", ["-s", serial, ...args], {
+      maxBuffer: 24 * 1024 * 1024,
+    });
+  adb("reverse", socket, socket);
+  const view = await phone.webView(
+    { pkg: "app.worksystem.mobile.debug" },
+    { timeout: 20000 },
+  );
+  const page = await view.page();
+  page.setDefaultTimeout(12000);
+  return {
+    page,
+    grab: () => adb("exec-out", "screencap", "-p"),
+    keyboard: () =>
+      /mInputShown=true|mIsInputViewShown=true/.test(
+        adb("shell", "dumpsys", "input_method").toString(),
+      ),
+    tap: (x: number, y: number) =>
+      adb("shell", "input", "tap", String(x), String(y)),
+    async close() {
+      adb("reverse", "--remove", socket);
+      await Promise.all(devices.map((d) => d.close()));
+    },
+  };
+}
+type Probe = Awaited<ReturnType<typeof androidDriver>>;
+export async function catalog(
+  page: Page,
+  context: TestInfo,
+  sample: Scenario,
+  phone?: Probe,
+) {
+  const reports: unknown[] = [];
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true }).first();
+  const click = async (name: string) => button(name).click({ timeout: 6000 });
+  const text = (title: string) =>
+    page.getByText(title, { exact: true }).first();
+  const row = (title: string) => text(title).click({ timeout: 6000 });
+  const back = async () => click("Back");
+  const close = async () => click("Close");
+  const reply = () => page.locator("textarea").last();
+  const show = async (name: string, loading = false) => {
+    if (!loading) {
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        );
+      });
+      await page
+        .waitForFunction(
+          () => !document.querySelector(".m-loading"),
+          undefined,
+          { timeout: 3000 },
+        )
+        .catch(() => {});
+    }
+    if (phone) await new Promise((resolve) => setTimeout(resolve, 420));
+    const measurements = await page.evaluate(() => {
+      const boxes = [
+        ".m-header",
+        ".m-page",
+        ".m-scroll",
+        ".m-tabs",
+        ".m-sheet",
+        ".m-compose",
+        "textarea",
+        ".m-send",
+        ".m-mirror",
+        ".m-suggestions",
+        ".m-line-tabs",
+        ".m-grid",
+      ];
+      return {
+        width: innerWidth,
+        height: innerHeight,
+        scale: devicePixelRatio,
+        visualHeight: window.visualViewport?.height,
+        scrollWidth: document.documentElement.scrollWidth,
+        boxes: Object.fromEntries(
+          boxes.map((sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return [sel, null];
+            const { top, left, width, height } = el.getBoundingClientRect();
+            return [
+              sel,
+              { top, left, width, height, scrollWidth: el.scrollWidth },
+            ];
+          }),
+        ),
+        errors: [...document.querySelectorAll("[role=alert]")].map(
+          (v) => v.textContent,
+        ),
+      };
+    });
+    const evidence = { name, ...measurements, keyboard: phone?.keyboard() };
+    reports.push(evidence);
+    await writeFile(
+      context.outputPath("screens.json"),
+      JSON.stringify(reports, null, 2),
+    );
+    if (phone) await writeFile(context.outputPath(name + ".png"), phone.grab());
+    else
+      await page.screenshot({
+        path: context.outputPath(name + ".png"),
+        animations: "disabled",
+      });
+    console.log("Captured " + name);
+  };
+  async function settled() {
+    if (
+      await page
+        .locator(".m-loading")
+        .isVisible()
+        .catch(() => false)
+    )
+      await page
+        .locator(".m-loading")
+        .first()
+        .waitFor({ state: "hidden", timeout: 5000 });
+  }
+  async function logIn() {
+    await expect(page.getByPlaceholder("team.example.com")).toBeVisible();
+    await show("01-connect");
+    await page.getByPlaceholder("team.example.com").fill(sample.origin);
+    await page.getByRole("checkbox").check();
+    await click("Continue");
+    await page.getByLabel("Email", { exact: true }).fill(sample.email);
+    await show("02-sign-in");
+    await page.getByLabel("Password", { exact: true }).fill(sample.password);
+    await click("Sign in");
+    await expect(text("Dashboard")).toBeVisible();
+    await settled();
+  }
+  const start = process.env.MOBILE_CASE ?? "all";
+  try {
+    await logIn();
+    await show("03-home");
+    if (start === "all" || start === "account") {
+      await page.locator(".m-workspace").click();
+      await show("04-workspace-menu");
+      await click("Settings");
+      await show("05-settings");
+      await row("About Work System");
+      await show("06-about");
+      await back();
+      await back();
+      await click("Create a channel");
+      await show("07-new-channel");
+      await close();
+      await click("Browse channels");
+      await show("08-channels");
+      await click("Archived");
+      await show("09-archived-empty");
+      await back();
+      await click("More for Dashboard");
+      await show("10-project-menu");
+      await close();
+      await click("Direct messages");
+      await expect(text("Anna Park")).toBeVisible();
+      await show("11-directs");
+      await click("New message");
+      await show("12-compose-dm");
+      await row("Anna Park");
+      await row("Mina Kim");
+      await show("13-compose-group");
+      await back();
+      await row("Anna Park");
+      await expect(text("Are we ready for the review?")).toBeVisible();
+      await show("14-direct");
+      await back();
+      await click("Notifications");
+      await page.locator(".m-notification").first().waitFor({ timeout: 5000 });
+      await show("15-activity");
+      await click("Notification actions");
+      await show("16-activity-actions");
+      await close();
+      await click("Home");
+      for (const [label, filename] of [
+        ["Threads", "17-following"],
+        ["Sent", "18-sent"],
+        ["Later", "19-later"],
+        ["My issues", "20-issues"],
+      ] as const) {
+        await row(label);
+        await settled();
+        await show(filename);
+        await back();
+      }
+      await click("Search");
+      await page.getByPlaceholder("Search workspace").fill("dashboard");
+      await page.locator(".m-hit").first().waitFor({ timeout: 7000 });
+      await show("21-search");
+      await click("Search filters");
+      await show("22-search-filters");
+      await close();
+      await click("Channels");
+      await page.getByPlaceholder("Search workspace").fill("discussion");
+      await expect(text("discussion")).toBeVisible();
+      await show("23-search-channel");
+      await click("People");
+      await page.getByPlaceholder("Search workspace").fill("Anna");
+      await expect(text("Anna Park")).toBeVisible();
+      await show("24-search-people");
+      await back();
+    }
+    if (start === "all" || start === "chat") {
+      await row("discussion");
+      await expect(
+        page.getByText("Kicking off the mobile pass", { exact: false }).first(),
+      ).toBeVisible();
+      await show("25-channel");
+      await click("Conversation menu");
+      await show("26-channel-menu");
+      await row("Members");
+      await show("27-members");
+      await close();
+      await click("Conversation menu");
+      await row("Notifications");
+      await show("28-notifications");
+      await close();
+      await click("Conversation menu");
+      await row("Edit details");
+      await show("29-details");
+      await close();
+      await page
+        .getByText("Kicking off the mobile pass", { exact: false })
+        .first()
+        .click();
+      await expect(
+        page.getByText("The table can stay above", { exact: false }),
+      ).toBeVisible();
+      await show("30-thread");
+      await click("Thread menu");
+      await show("31-thread-menu");
+      await row("Share");
+      await show("32-share");
+      await page.getByPlaceholder("Find a channel or person").fill("Mina");
+      await page
+        .getByRole("dialog")
+        .getByText("Mina Kim", { exact: true })
+        .click();
+      await show("33-share-note");
+      await close();
+      await click("Thread menu");
+      await row("View context");
+      await show("34-context");
+      await close();
+      await click("Add reaction");
+      await show("35-emoji");
+      await close();
+      for (const [title, name] of [
+        ["Shares", "36-shares"],
+        ["Issues", "37-linked-issues"],
+        ["Files", "38-thread-files"],
+      ] as const) {
+        await page
+          .locator(".m-line-tabs")
+          .getByText(title, { exact: false })
+          .first()
+          .click();
+        await show(name);
+      }
+      await page
+        .locator(".m-line-tabs")
+        .getByText("Replies", { exact: false })
+        .first()
+        .click();
+      await row("I’ll check the numbers.");
+      await show("39-subthread");
+      await back();
+      await click("Message actions for Jinsu Choi");
+      await show("40-own-menu");
+      await row("Edit");
+      await show("41-edit");
+      await close();
+      await click("Message actions for Jinsu Choi");
+      await row("Delete");
+      await show("42-delete");
+      await close();
+      await click("Attach");
+      await show("43-attach");
+      await row("Link a file");
+      await show("44-file-picker");
+      await close();
+      await reply().click();
+      if (phone) {
+        const target = await reply().boundingBox();
+        const values = await page.evaluate(() => ({
+          height: innerHeight,
+          ratio: devicePixelRatio,
+          screen: window.screen.height,
+        }));
+        if (!phone.keyboard() && target) {
+          const x = Math.round((target.x + target.width / 2) * values.ratio);
+          const y = Math.round(
+            (target.y +
+              target.height / 2 +
+              Math.max(0, (values.screen - values.height) / 2)) *
+              values.ratio,
+          );
+          phone.tap(x, y);
+        }
+      }
+      await reply().fill("Sounds good. I’ll pair with @m");
+      await expect(page.locator(".m-suggestions").first()).toBeVisible();
+      await show("45-mentions");
+      await reply().fill("I’ll take the table view.");
+      await show("46-draft");
+      await click("Send to channel");
+      await show("47-also-send");
+      await reply().fill(
+        "Thanks for the review.\nI’ll keep the first column visible while you scroll.\n한글 입력도 확인했습니다.",
+      );
+      await show("48-multiline");
+      await click("Formatting");
+      await show("49-formatting");
+      await click("Formatting");
+      await click("Issue");
+      await show("50-issue-settings");
+      await close();
+      await reply().fill("");
+      await reply().dispatchEvent("compositionstart", { data: "ㅎ" });
+      await expect(reply()).toHaveAttribute("placeholder", "");
+      await reply().dispatchEvent("compositionend", { data: "한" });
+      await reply().fill("한");
+      await show("51-hangul");
+      await reply().fill("Please confirm the changes.");
+      await click("Send");
+      await expect(text("Please confirm the changes.")).toBeVisible();
+      await show("52-reply-sent");
+      await back();
+      await back();
+    }
+    if (start === "all" || start === "files") {
+      await click("Project Files");
+      await show("53-files");
+      await row("Dashboard");
+      await expect(text("README.md")).toBeVisible();
+      await show("54-folder");
+      await row("README.md");
+      await expect(text("June campaign")).toBeVisible();
+      await show("55-markdown");
+      await click("File menu");
+      await show("56-file-menu");
+      await close();
+      await back();
+      await row("assets");
+      await row("Cover.svg");
+      await expect(page.getByRole("img", { name: "Cover.svg" })).toBeVisible();
+      await show("57-image");
+      await back();
+      const firstStudy =
+        !!process.env.MOBILE_TEST_APK || !!process.env.MOBILE_CAPTURE_DIST;
+      await row("Outline.wav");
+      await page
+        .locator(firstStudy ? "[role=alert]" : "audio")
+        .first()
+        .waitFor({ timeout: 6000 });
+      if (!firstStudy)
+        await expect
+          .poll(() =>
+            page
+              .locator("audio")
+              .evaluate((el: HTMLAudioElement) => el.duration),
+          )
+          .toBe(2);
+      await show("58-project-audio");
+      await back();
+      await row("Campaign.pdf");
+      await page
+        .locator(firstStudy ? "[role=alert]" : ".m-pdf-paper canvas")
+        .first()
+        .waitFor({ timeout: 10000 });
+      await show("58-project-pdf");
+      await back();
+      await row("intro.mp4");
+      if (firstStudy) await page.locator("[role=alert]").first().waitFor();
+      else {
+        const video = page.locator("video");
+        await video.waitFor({ timeout: 9000 });
+        await expect(video.locator("track")).toHaveCount(1);
+        await video.evaluate(async (el: HTMLVideoElement) => {
+          el.muted = true;
+          await el.play();
+        });
+        await expect
+          .poll(() => video.evaluate((el: HTMLVideoElement) => el.videoWidth))
+          .toBe(480);
+        await expect
+          .poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime))
+          .toBeGreaterThan(0.25);
+        await video.evaluate((el: HTMLVideoElement) => {
+          el.pause();
+          el.currentTime = 1;
+        });
+      }
+      await show("58-project-video");
+      await back();
+      await row("안내서.pdf");
+      await page
+        .locator(firstStudy ? "[role=alert]" : ".m-pdf-paper canvas")
+        .first()
+        .waitFor({ timeout: 12000 });
+      await show("58-project-guide");
+      if (!firstStudy && !phone) {
+        await click("File menu");
+        await row("Save a copy");
+        await page.getByRole("dialog").waitFor({ state: "hidden" });
+      }
+      await back();
+      await back();
+      await row("src");
+      await row("stats.ts");
+      await expect(page.locator(".m-text-file")).toBeVisible();
+      await show("63-code");
+      await back();
+      await back();
+      await back();
+      await click("Home");
+      await row("campaign-files");
+      await expect(text("Campaign.pdf")).toBeVisible();
+      await show("58-attachments");
+      await row("Outline.wav");
+      await page.locator("audio").waitFor({ timeout: 7000 });
+      await show("58-audio");
+      await back();
+      await row("Campaign notes.md");
+      await expect(text("Campaign notes")).toBeVisible();
+      await show("58-attachment-markdown");
+      await back();
+      await row("Campaign.pdf");
+      await page.locator(".m-pdf-paper canvas").waitFor({ timeout: 18000 });
+      await show("59-pdf");
+      await click("Find");
+      await page.getByRole("searchbox").fill("budget");
+      await expect(page.getByText("1/2", { exact: true })).toBeVisible();
+      await show("60-pdf-find");
+      await click("Next result");
+      await show("61-pdf-next");
+      await click("Close find");
+      await click("Rotate");
+      await show("62-pdf-rotate");
+      await back();
+      await back();
+    }
+    if (start === "all" || start === "data") {
+      await click("Structured Data");
+      await expect(text("Warehouse")).toBeVisible();
+      await show("64-data");
+      await row("Warehouse");
+      await expect(text("sales")).toBeVisible();
+      await show("65-database");
+      await row("sales");
+      await expect(text("orders")).toBeVisible();
+      await show("66-schema");
+      await row("orders");
+      await expect(button("id, 1001")).toBeVisible();
+      await show("67-table");
+      await click("id, 1001");
+      await show("68-row");
+      await page
+        .getByRole("dialog")
+        .getByText("Customers", { exact: true })
+        .click();
+      await show("69-entity");
+      await back();
+      await click("Table options");
+      await show("70-table-menu");
+      await row("Filter rows");
+      await show("71-filter");
+      await close();
+      await click("Table options");
+      await row("Visible columns");
+      await show("72-columns");
+      await close();
+      await click("Structure");
+      await show("73-structure");
+      await page.locator(".m-column summary").first().click();
+      await show("74-column");
+      await back();
+      await back();
+      await row("Monthly revenue");
+      await show("75-metric");
+      await page.getByLabel("Group by").selectOption("region");
+      await show("76-grouped");
+      await back();
+      await back();
+    }
+    await click("Home");
+    await show("77-home-read");
+  } finally {
+    if (!page.isClosed()) await show("final-state", true).catch(() => {});
+  }
+}
