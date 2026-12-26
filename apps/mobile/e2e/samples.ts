@@ -97,8 +97,8 @@ function pdf() {
       "\n%%EOF\n",
   );
 }
-function silentAudio() {
-  const data = Buffer.alloc(44 + 32000);
+function silentAudio(size = 44 + 32000) {
+  const data = Buffer.alloc(size);
   data.write("RIFF", 0);
   data.writeUInt32LE(data.length - 8, 4);
   data.write("WAVEfmt ", 8);
@@ -147,6 +147,16 @@ async function files(cwd: string, bare: string) {
   );
   await writeFile(join(cwd, "assets/Campaign.pdf"), pdf());
   await writeFile(join(cwd, "assets/Outline.wav"), silentAudio());
+  if (process.env.MOBILE_MEDIA_LIMITS === "1") {
+    await writeFile(
+      join(cwd, "assets/Long recording.wav"),
+      silentAudio(100 * 1024 ** 2),
+    );
+    await writeFile(
+      join(cwd, "assets/Too large.pdf"),
+      Buffer.alloc(50 * 1024 ** 2 + 1),
+    );
+  }
   await writeFile(
     join(cwd, "assets/intro.mp4"),
     await readerSample("intro.mp4"),

@@ -53,20 +53,26 @@ private final class Phone {
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         wait(web, "Bundled workspace")
-        if !app.navigationBars.buttons["mobile.workspace"].waitForExistence(timeout: 3) {
+        let workspace = app.navigationBars.buttons["mobile.workspace"]
+        if !workspace.waitForExistence(timeout: 6) {
             let env = ProcessInfo.processInfo.environment
             let origin = try XCTUnwrap(env["MOBILE_TEST_ORIGIN"])
             XCTAssertTrue(origin.hasPrefix("http://127.0.0.1:"))
             let password = try XCTUnwrap(env["MOBILE_TEST_PASSWORD"])
-            let address = wait(web.textFields.firstMatch, "Workspace address")
-            capture("01-connect")
-            address.tap()
-            address.typeText(origin)
-            wait(web.descendants(matching: .any).matching(
-                NSPredicate(format: "label BEGINSWITH %@", "I trust this network")
-            ).firstMatch, "Local network confirmation").tap()
-            exact("Continue")
-            let email = wait(web.textFields.firstMatch, "Email")
+            if web.buttons["Continue"].exists {
+                let address = wait(web.textFields.firstMatch, "Workspace address")
+                capture("01-connect")
+                address.tap()
+                address.typeText(origin)
+                wait(web.descendants(matching: .any).matching(
+                    NSPredicate(format: "label BEGINSWITH %@", "I trust this network")
+                ).firstMatch, "Local network confirmation").tap()
+                exact("Continue")
+            }
+            // The workspace lookup may outlive the keyboard animation. The
+            // address input is still first until the sign-in form mounts.
+            wait(web.buttons["Sign in"].firstMatch, "Sign-in form")
+            let email = wait(web.textFields["Email"].firstMatch, "Email")
             email.tap()
             email.typeText("jinsu@example.test")
             capture("02-sign-in")
@@ -260,15 +266,11 @@ final class PhoneFlow: XCTestCase {
         p.thread()
         let input = p.wait(p.web.textViews.firstMatch, "Reply")
         input.tap()
-        let draft = "I’ll take the table view."
-        input.typeText(draft)
+        input.typeText("Please confirm the changes.")
         p.capture("46-draft")
         p.exact("Send to channel")
         p.capture("47-also-send")
         p.exact("Send to channel")
-        input.tap()
-        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
-        input.typeText("Please confirm the changes.")
         p.exact("Send")
         p.text("Please confirm the changes.")
         p.capture("52-reply-sent")
@@ -308,6 +310,9 @@ final class PhoneFlow: XCTestCase {
         p.tap("안내서.pdf")
         p.wait(p.button("Next page"), "Read the three-page GitHub sample")
         p.capture("58-project-guide")
+        p.more()
+        p.native("Reload")
+        p.wait(p.button("Next page"), "Reauthorized document")
     }
 
     @MainActor
@@ -366,5 +371,42 @@ final class PhoneFlow: XCTestCase {
         p.back()
         p.tap("Monthly revenue")
         p.capture("75-metric")
+    }
+
+    @MainActor
+    func test12Attachments() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.tap("campaign-files")
+        p.wait(p.button("Campaign.pdf"), "Chat attachments")
+        p.capture("58-attachments")
+        p.tap("Outline.wav")
+        p.capture("58-audio")
+        p.back()
+        p.tap("Campaign notes.md")
+        p.text("Campaign notes")
+        p.capture("58-attachment-markdown")
+        p.back()
+        p.tap("Campaign.pdf")
+        p.wait(p.button("Next page"), "PDF in the conversation")
+        p.capture("59-pdf")
+    }
+
+    @MainActor
+    func test13Compose() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.thread()
+        let input = p.wait(p.web.textViews.firstMatch, "Compose a reply")
+        input.tap()
+        input.typeText("Sounds good. I’ll pair with @m")
+        p.capture("45-mentions")
+        input.typeText(" tomorrow.\nWe can look at the table together.\nThe first column should stay visible.")
+        p.capture("48-multiline")
+        p.exact("Formatting")
+        p.capture("49-formatting")
+        p.exact("Formatting")
+        p.exact("Attach")
+        p.capture("43-attach")
     }
 }

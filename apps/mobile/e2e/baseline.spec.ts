@@ -42,6 +42,7 @@ test("mobile screen inventory", async ({
           true,
         );
         expect(host.activeTransfers()).toBe(0);
+        expect(host.mediaResponses).toContain(204);
       }
       if (host.errors.length)
         console.log("Client errors:", host.errors.slice(-5));
