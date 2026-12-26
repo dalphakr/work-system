@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { attachmentChunkBytes } from "@work-system/protocol/conversations";
 import { projectMediaFormat } from "@work-system/protocol/project-media";
 
 type Message = {
@@ -217,4 +218,113 @@ test("the Android reader consumes exactly the authorized byte count from a one-u
   assert.equal(responses.mock.calls.length, 4);
   assert.equal(seen.filter((v) => v.op === "mediaRead").length, 0);
   assert.equal(seen.filter((v) => v.op === "mediaClose").length, 5);
+});
+
+test("parallel attachment reads share three slots and assemble out-of-order replies at their original offsets", async (t) => {
+  const api = setup();
+  const size = attachmentChunkBytes * 4 + 7;
+  const progress: number[] = [];
+  let active = 0,
+    peak = 0;
+  const delivered: number[] = [];
+  const starts: string[] = [];
+  const first = randomUUID(),
+    second = randomUUID();
+  t.mock.method(
+    api,
+    "call",
+    async (
+      command: { name: string },
+      { id, offset }: { id: string; offset: number },
+    ) => {
+      if (command.name === "attachment.get")
+        return { id, name: "recording.wav", preview: null, ready: true, size };
+      assert.equal(command.name, "attachment.read");
+      const index = offset / attachmentChunkBytes;
+      starts.push(id + "@" + index);
+      peak = Math.max(peak, ++active);
+      if (index === 0)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      const data = Buffer.alloc(
+        Math.min(size - offset, attachmentChunkBytes),
+        index + 1,
+      ).toString("base64");
+      if (id === first) delivered.push(index);
+      active--;
+      return { data };
+    },
+  );
+  const result = await Promise.all([
+    download(api, first, signal(), (n) => progress.push(n)),
+    download(api, second, signal()),
+  ]);
+  assert.equal(peak, 3);
+  assert.equal(starts.length, 10);
+  assert.equal(new Set(starts).size, 10);
+  assert.notEqual(delivered[0], 0);
+  assert.deepEqual(
+    progress,
+    [...progress].sort((a, b) => a - b),
+  );
+  assert.equal(progress.at(-1), size);
+  for (const item of result) {
+    assert.equal(item.bytes.length, size);
+    assert.ok(
+      item.bytes.every(
+        (v, i) => v === 1 + Math.floor(i / attachmentChunkBytes),
+      ),
+    );
+  }
+});
+
+test("a missing or revoked part aborts other reads and never returns a partial attachment", async (t) => {
+  for (const reason of ["revoked", "short", "dismissed"]) {
+    const api = setup();
+    const id = randomUUID();
+    const controller = new AbortController();
+    let cancelled = 0;
+    t.mock.method(
+      api,
+      "call",
+      async (
+        command: { name: string },
+        { offset }: { offset: number },
+        signal: AbortSignal,
+      ) => {
+        if (command.name === "attachment.get")
+          return {
+            id,
+            name: "note.pdf",
+            ready: true,
+            preview: null,
+            size: attachmentChunkBytes * 5,
+          };
+        if (offset === 0) {
+          await Promise.resolve();
+          if (reason === "revoked") throw new Error("Access withdrawn");
+          if (reason === "dismissed") controller.abort();
+          return { data: "AA==" };
+        }
+        return new Promise((_, reject) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              cancelled++;
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+      },
+    );
+    await assert.rejects(
+      download(api, id, controller.signal),
+      reason === "revoked"
+        ? /Access withdrawn/
+        : reason === "short"
+          ? /incomplete/
+          : { name: "AbortError" },
+    );
+    assert.equal(cancelled, 2);
+  }
 });

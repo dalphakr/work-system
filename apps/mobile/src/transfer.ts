@@ -5,6 +5,7 @@ import {
 } from "@work-system/protocol/conversations";
 import type { Session, Workspace } from "./api";
 import { native } from "./native";
+import { readSlots } from "./read-slots";
 
 export function toBase64(bytes: Uint8Array) {
   let value = "";
@@ -82,6 +83,11 @@ export type AttachmentBytes = {
   preview: string | null;
 };
 
+// The native client has five network workers. Leave capacity for chat and
+// account traffic even when several inline images come into view together.
+const readers = 3;
+const readPart = readSlots(readers);
+
 export async function download(
   api: Workspace,
   id: string,
@@ -89,7 +95,9 @@ export async function download(
   progress?: (bytes: number, total: number) => void,
   cached?: AttachmentBytes,
 ): Promise<AttachmentBytes> {
-  const info = await api.call(c.attachment, { id }, signal);
+  const info = await readPart(api, signal, () =>
+    api.call(c.attachment, { id }, signal),
+  );
   if (
     info.id !== id ||
     !info.ready ||
@@ -107,18 +115,45 @@ export async function download(
   )
     return cached;
   const bytes = new Uint8Array(info.size);
-  let offset = 0;
-  while (offset < bytes.byteLength) {
+  const requests = new AbortController();
+  const stop = () => requests.abort();
+  let next = 0;
+  let received = 0;
+  const worker = async () => {
+    while (next < bytes.length) {
+      const offset = next;
+      next += attachmentChunkBytes;
+      const size = Math.min(attachmentChunkBytes, bytes.length - offset);
+      // Keep the server's per-chunk authorization. Write each response to
+      // its absolute position rather than relying on arrival order.
+      const result = await readPart(api, requests.signal, () =>
+        api.call(c.download, { id, offset }, requests.signal),
+      );
+      requests.signal.throwIfAborted();
+      if (result.data.length !== Math.ceil(size / 3) * 4)
+        throw new Error("The download is incomplete.");
+      const part = fromBase64(result.data);
+      if (part.length !== size) throw new Error("The download is incomplete.");
+      bytes.set(part, offset);
+      received += size;
+      progress?.(received, bytes.length);
+    }
+  };
+  signal.throwIfAborted();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    const count = Math.min(
+      readers,
+      Math.ceil(bytes.length / attachmentChunkBytes),
+    );
+    await Promise.all(Array.from({ length: count }, worker));
     signal.throwIfAborted();
-    const result = await api.call(c.download, { id, offset }, signal);
-    const part = fromBase64(result.data);
-    if (!part.length || offset + part.length > bytes.length)
-      throw new Error("The download is incomplete.");
-    bytes.set(part, offset);
-    offset += part.length;
-    progress?.(offset, bytes.length);
+    api.lifetime.signal.throwIfAborted();
+    return { id, name: info.name, bytes, preview: info.preview };
+  } finally {
+    signal.removeEventListener("abort", stop);
+    stop();
   }
-  return { id, name: info.name, bytes, preview: info.preview };
 }
 
 let exporting = false;
