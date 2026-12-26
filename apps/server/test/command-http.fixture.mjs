@@ -15,6 +15,7 @@ import {
 import { cloudAgentMcpResponse } from "../src/modules/cloud-agents/mcp.ts";
 import { oauthRoutes } from "../src/modules/cloud-agents/oauth.ts";
 import { packageResponse } from "../src/modules/plugins/device-runtime.ts";
+import { registerProjectMediaHttp } from "../src/modules/projects/media.ts";
 
 export async function listenToCommands(t, db, registry, secret) {
   const app = new Hono();
@@ -69,6 +70,7 @@ export async function listenToCommands(t, db, registry, secret) {
     setupCode: "",
   });
   registerCommandHttp(app, db, registry, requestState);
+  registerProjectMediaHttp(app, db, requestState);
   // The CLI download a Cloud Agent updates itself from, as in start.ts.
   app.get(cliPath, () => new Response(cliScript));
   // The cloud Agents' read-only MCP and its OAuth server, as in start.ts.

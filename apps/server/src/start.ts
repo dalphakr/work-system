@@ -57,6 +57,7 @@ import {
 } from "./modules/plugins/runtime.ts";
 import { receiveGithubCallback } from "./modules/projects/callback.js";
 import { sealStoredGithubSecrets } from "./modules/projects/github-secrets.ts";
+import { registerProjectMediaHttp } from "./modules/projects/media.ts";
 import { startProjectSync } from "./modules/projects/sync.js";
 import { syncGithubWebhook } from "./modules/projects/webhook-sync.ts";
 import { inheritedContainerControl } from "./modules/structured-data/container-control.ts";
@@ -312,6 +313,7 @@ function requestState(request: Request, peer: string): RequestState {
   };
 }
 registerCommandHttp(app, database.db, registry, requestState, attachWorkspace);
+registerProjectMediaHttp(app, database.db, requestState);
 app.post("/mcp", (c) =>
   mcpResponse(
     c.req.raw,
