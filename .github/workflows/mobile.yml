@@ -67,12 +67,26 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            apps/mobile/android/*.gradle
+            apps/mobile/android/app/build.gradle
+            apps/mobile/android/gradle.properties
+            apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @work-system/mobile run build
       - name: Build both Android variants
         working-directory: apps/mobile/android
+        shell: bash
         run: |
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:bundleRelease
+          tasks=(:app:testDebugUnitTest :app:assembleDebug :app:bundleRelease)
+          log="$RUNNER_TEMP/android-build.log"
+          if ! ./gradlew --no-daemon "${tasks[@]}" 2>&1 | tee "$log"; then
+            # Only retry rate-limited artifact downloads on a cold runner.
+            grep -Eq 'Could not (GET|HEAD).*Received status code 429' "$log" || exit 1
+            sleep 30
+            ./gradlew --no-daemon "${tasks[@]}"
+          fi
           unzip -t app/build/outputs/apk/debug/app-debug.apk assets/notices.txt
           unzip -t app/build/outputs/bundle/release/app-release.aab base/assets/notices.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
