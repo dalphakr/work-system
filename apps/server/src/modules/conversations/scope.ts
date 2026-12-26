@@ -5,7 +5,7 @@ import {
 } from "@work-system/db/schema/conversations";
 import { externalTableChannels } from "@work-system/db/schema/table-comments";
 import { isDataChannel } from "@work-system/protocol/data-channels";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, type SQLWrapper, sql } from "drizzle-orm";
 import type { CommandContext } from "../../registry.ts";
 import { listProjects } from "../projects/access.ts";
 import {
@@ -79,13 +79,31 @@ export async function accessibleChannels(ctx: CommandContext) {
     );
   });
 }
-export async function scope(ctx: CommandContext) {
+export type InboxFilter = {
+  excludePrivateThreads?: boolean;
+  excludeRunEvents?: boolean;
+};
+
+/** A display filter in addition to visiblePost. It never grants read access. */
+export function sharedBranch(
+  excludePrivateThreads?: boolean,
+  isPrivate: SQLWrapper = threads.isPrivate,
+  path: SQLWrapper = threads.path,
+) {
+  if (!excludePrivateThreads) return;
+  return sql`(not ${isPrivate} and not exists (
+    select 1 from ${threads} hidden where hidden.id = any(${path}) and hidden.is_private
+  ))`;
+}
+
+export async function scope(ctx: CommandContext, filter?: InboxFilter) {
   return and(
     inArray(
       threads.channelId,
       (await accessibleChannels(ctx)).map((c) => c.id),
     ),
     visiblePost(ctx.actor.memberId),
+    sharedBranch(filter?.excludePrivateThreads),
     isNull(threads.deletedAt),
   );
 }

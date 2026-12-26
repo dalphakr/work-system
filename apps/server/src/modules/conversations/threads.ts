@@ -82,6 +82,7 @@ import { notifyReview } from "./pull-notifications.ts";
 import { threadReactionGroups } from "./reactions.ts";
 import { usesSeparateChannelReads } from "./read-cursor.ts";
 import { detailNoticeKeys } from "./reply-reads.ts";
+import { sharedBranch } from "./scope.ts";
 import { deleteThreadContent } from "./thread-deletion.ts";
 import {
   type TimelinePosition,
@@ -372,7 +373,7 @@ async function listPage(
   position: TimelinePosition<
     string,
     { threadId: string } | { eventId: string } | { at: string }
-  >,
+  > & { excludePrivateThreads?: boolean },
   limit: number,
   // 01 C-23: mixes the channel's sub-channel events into the page.
   withEvents = false,
@@ -498,6 +499,7 @@ async function listPage(
             children && and(isNotNull(children.id), publicChildRoot),
           ),
           visiblePost(ctx.actor.memberId),
+          sharedBranch(position.excludePrivateThreads),
           hasVisibleContent(ctx.actor.memberId),
           anchorPredicate,
           bound(side),
@@ -542,7 +544,7 @@ async function listPage(
     (row) => row.id,
   );
   const items = rows.flatMap((row) => row.thread ?? []);
-  const views = await threadViews(ctx, items);
+  const views = await threadViews(ctx, items, position);
   const broadcastReplies = parentId
     ? []
     : items.filter((t) => t.sendToChannel && t.parentThreadId);
@@ -762,7 +764,16 @@ export function registerThreads(
   registry.register(
     c.listThreads,
     async (
-      { channelId, before, after, around, limit, subChannels, row_anchor },
+      {
+        channelId,
+        before,
+        after,
+        around,
+        limit,
+        subChannels,
+        row_anchor,
+        excludePrivateThreads,
+      },
       ctx,
     ) => {
       const channel = await requireChannel(ctx, channelId);
@@ -772,7 +783,7 @@ export function registerThreads(
         ctx,
         channelId,
         null,
-        { before, after, around },
+        { before, after, around, excludePrivateThreads },
         limit,
         !row_anchor && subChannels === "events",
         subChannels === "threads" ? childFeedChannels(ctx, channel) : undefined,
@@ -780,10 +791,19 @@ export function registerThreads(
       );
     },
   );
-  registry.register(c.listReplies, async ({ threadId, before, limit }, ctx) => {
-    const t = await requireThread(ctx, threadId);
-    return listPage(ctx, t.channelId, t.id, { before }, limit);
-  });
+  registry.register(
+    c.listReplies,
+    async ({ threadId, before, limit, excludePrivateThreads }, ctx) => {
+      const t = await requireThread(ctx, threadId);
+      return listPage(
+        ctx,
+        t.channelId,
+        t.id,
+        { before, excludePrivateThreads },
+        limit,
+      );
+    },
+  );
   registry.register(c.getThread, async ({ threadId }, ctx) => {
     const observed = await detailNoticeKeys(ctx, threadId);
     const t = await requireThread(ctx, threadId);

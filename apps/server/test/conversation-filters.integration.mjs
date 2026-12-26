@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { openDatabase } from "@work-system/db/connection";
+import { models, workspaces } from "@work-system/db/schema/account";
+import { notifications } from "@work-system/db/schema/conversations";
+import { makeRegistry } from "../src/commands.ts";
+import { listenToCommands } from "./command-http.fixture.mjs";
+import { signup } from "./directory-session.fixture.mjs";
+
+test("conversation exclusions apply before cursors and counters without changing the default inbox", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ws-inbox-"));
+  const host = await openDatabase(dir);
+  t.after(async () => {
+    await host.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const db = host.db,
+    workspaceId = randomUUID(),
+    secret = randomBytes(32).toString("hex");
+  await db.insert(workspaces).values({ id: workspaceId, name: "Inbox" });
+  const me = await signup(host, "Reader", workspaceId, secret);
+  await db.insert(models).values({
+    workspaceId,
+    creatorId: me.id,
+    modelId: "fixture",
+    alias: "Fixture",
+    baseUrl: "http://localhost",
+    secret: "",
+    keyLast4: "",
+  });
+  const peer = await signup(host, "Peer", workspaceId, secret);
+  const { invoke } = await listenToCommands(t, db, makeRegistry(), secret);
+  const call = (name, body = {}) => invoke(me, name, body);
+  const shared = { excludePrivateThreads: true },
+    filter = { ...shared, excludeRunEvents: true };
+  const { id: channelId } = await call("channel.create", { name: "shared" });
+  await invoke(peer, "channel.join", { channelId });
+  const post = (body, more = {}) =>
+    call("thread.create", { channelId, id: randomUUID(), body, ...more });
+  const visible = await post("Published sample");
+  const reply = await post("Public answer", { parentThreadId: visible.id });
+  const hiddenReply = await post("Private answer", {
+    parentThreadId: visible.id,
+    visibility: "private",
+  });
+  const hidden = await post("Private sample", { visibility: "private" });
+  const other = await call("channel.create", { name: "only-drafts" });
+  await post("Unpublished note", {
+    channelId: other.id,
+    visibility: "private",
+  });
+  await call("later.save", { threadId: hidden.id });
+  await call("thread.follow", { threadId: visible.id });
+
+  await db.insert(notifications).values({
+    id: randomUUID(),
+    userId: me.id,
+    threadId: visible.id,
+    type: "agent_run",
+    actorAgent: "codex",
+    detail: "completed",
+    eventData: { type: "agent_run", state: "completed", runId: randomUUID() },
+  });
+  const summary = await call("unread.getSummary", filter);
+  assert.equal(summary.home, 0);
+  assert.equal(summary.notifications, 0);
+  assert.equal(summary.threads, 0);
+  const followed = () =>
+    call("thread.listFollowed", { ...filter, filter: "unread" });
+  assert.deepEqual(await followed(), []);
+  assert.deepEqual(
+    (await call("thread.listFollowed", filter)).map((row) => row.id),
+    [visible.id],
+  );
+  assert.deepEqual(summary.unreadThreadIds, []);
+  assert.deepEqual(await call("notification.list", filter), []);
+  assert.equal((await call("later.savedCount", shared)).count, 0);
+  assert.deepEqual(await call("later.list", filter), []);
+  assert.deepEqual(
+    (await call("thread.listSentChannels", shared)).map((v) => v.id),
+    [channelId],
+  );
+  assert.deepEqual(
+    (await call("thread.listSent", { ...filter, limit: 1 })).map((v) => v.id),
+    [reply.id],
+  );
+  const page = await call("thread.listInChannel", {
+    ...shared,
+    channelId,
+    limit: 1,
+  });
+  assert.deepEqual(
+    page.threads.map((v) => v.id),
+    [visible.id],
+  );
+  assert.equal(page.nextBefore, null);
+  assert.equal(page.threads[0].replyCount, 1);
+  assert.equal(
+    (await call("thread.listInChannel", { channelId })).threads.find(
+      (v) => v.id === visible.id,
+    )?.replyCount,
+    2,
+  );
+  const answers = await call("thread.listReplies", {
+    ...shared,
+    threadId: visible.id,
+    limit: 1,
+  });
+  assert.deepEqual(
+    answers.threads.map((v) => v.id),
+    [reply.id],
+  );
+  assert.equal(answers.nextBefore, null);
+  const search = await call("search.threads", { ...shared, query: "sample" });
+  assert.equal(search.count, 1);
+  assert.equal(search.results[0].isPrivate, false);
+  await call("later.save", { threadId: visible.id });
+  assert.deepEqual(
+    (await call("later.list", filter)).map((v) => v.id),
+    [visible.id],
+  );
+  assert.equal((await call("later.savedCount", shared)).count, 1);
+
+  // The phone has not marked the desktop-only event read or changed sharing.
+  assert.equal((await call("unread.getSummary")).notifications, 1);
+  assert.equal((await call("notification.list"))[0].type, "agent_run");
+  assert.equal((await call("later.savedCount")).count, 2);
+  assert.equal((await call("search.threads", { query: "sample" })).count, 2);
+  assert.ok(
+    (await call("thread.listReplies", { threadId: visible.id })).threads.some(
+      (v) => v.id === hiddenReply.id,
+    ),
+  );
+  assert.equal(
+    (
+      await invoke(peer, "search.threads", {
+        query: "sample",
+        excludePrivateThreads: false,
+      })
+    ).count,
+    1,
+  );
+  const ordinary = await invoke(peer, "thread.create", {
+    channelId,
+    id: randomUUID(),
+    body: "[@Reader](member://" + me.id + ") new reply",
+    parentThreadId: visible.id,
+  });
+  const after = await call("unread.getSummary", filter);
+  assert.equal(after.notifications, 1);
+  assert.equal(after.home, 1);
+  assert.equal(after.threads, 1);
+  assert.deepEqual(
+    (await followed()).map((row) => row.id),
+    [visible.id],
+  );
+  assert.ok(after.unreadThreadIds.includes(ordinary.id));
+  assert.deepEqual(
+    (await call("notification.list", filter)).map((v) => v.thread.id),
+    [ordinary.id],
+  );
+  assert.equal((await call("unread.getSummary")).notifications, 2);
+});

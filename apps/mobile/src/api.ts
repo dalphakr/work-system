@@ -37,6 +37,29 @@ export function messageOf(error: unknown) {
 
 const permitted = new Set(allowlist);
 
+// Ask for pages and counters in the same scope as the phone. Filtering a
+// full page after pagination can leave the first visible page empty. Older
+// servers strip optional fields, so keep the presentation-side checks too.
+function conversationPage(name: string, input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  switch (name) {
+    case "unread.getSummary":
+    case "notification.list":
+    case "thread.listFollowed":
+    case "thread.listSent":
+    case "later.list":
+      return { ...input, excludePrivateThreads: true, excludeRunEvents: true };
+    case "thread.listInChannel":
+    case "thread.listReplies":
+    case "thread.listSentChannels":
+    case "later.savedCount":
+    case "search.threads":
+      return { ...input, excludePrivateThreads: true };
+    default:
+      return input;
+  }
+}
+
 /** Only the native client knows the session cookie. This class is scoped to a single registration. */
 export class Workspace {
   readonly lifetime = new AbortController();
@@ -67,7 +90,9 @@ export class Workspace {
         "This action isn't available on mobile.",
         0,
       );
-    const parsed = command.input.safeParse(input);
+    const parsed = command.input.safeParse(
+      conversationPage(command.name, input),
+    );
     if (!parsed.success)
       throw new RequestError(
         "invalid_input",

@@ -45,6 +45,7 @@ export const searchSort = z.enum(["relevance", "newest", "oldest"]);
 export const threadSearch = z
   .object({
     query: searchQuery,
+    excludePrivateThreads: z.boolean().optional(),
     channel: id.optional(),
     project: id.optional(),
     author: id.optional(),
