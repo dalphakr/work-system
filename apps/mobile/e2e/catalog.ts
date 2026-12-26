@@ -202,6 +202,11 @@ export async function catalog(
     await show("02-sign-in");
     await page.getByLabel("Password", { exact: true }).fill(sample.password);
     await click("Sign in");
+    if (start === "recovery") {
+      await expect(text("Threads")).toBeVisible();
+      await expect(text("Dashboard")).toHaveCount(0);
+      await show("80-home-loading", true);
+    }
     await expect(text("Dashboard")).toBeVisible();
     await settled();
     if (process.env.MOBILE_APP_THEME === "dark") {
@@ -216,8 +221,70 @@ export async function catalog(
   }
   const start = process.env.MOBILE_CASE ?? "all";
   try {
+    if (start === "recovery")
+      expect(await sample.exerciseRecovery()).toBe("recovery-ready");
     await logIn();
     await show("03-home");
+    if (start === "recovery") {
+      const filter = async (name: string, value?: string) => {
+        const field = page.getByPlaceholder(name);
+        await field.click();
+        if (value) await field.fill(value);
+        await expect(field).toBeFocused();
+        if (phone)
+          await expect
+            .poll(async () =>
+              phone.keyboard(await page.evaluate(() => innerHeight)),
+            )
+            .toBe(true);
+      };
+      const hideIme = async () => {
+        if (!phone) return;
+        phone.shell("input", "keyevent", "KEYCODE_BACK");
+        await expect
+          .poll(async () =>
+            phone.keyboard(await page.evaluate(() => innerHeight)),
+          )
+          .toBe(false);
+      };
+      await row("Threads");
+      await expect(button("Try again")).toBeVisible();
+      await show("81-feed-failed");
+      await click("Try again");
+      await expect(
+        page.getByText("Kicking off the mobile pass", { exact: false }).first(),
+      ).toBeVisible();
+      await show("82-feed-recovered");
+      await back();
+      await row("Browse channels");
+      await filter("Find a channel", "bookkeeping");
+      await expect(text("No matching channels.")).toBeVisible();
+      await show("83-channel-filter");
+      await hideIme();
+      await back();
+      await click("Search");
+      await filter("Search workspace");
+      await show("84-search-focus");
+      await hideIme();
+      await back();
+      await click("Direct messages");
+      await click("New message");
+      await filter("Name or email", "Mina");
+      await expect(text("Mina Kim")).toBeVisible();
+      await show("85-person-filter");
+      await hideIme();
+      await back();
+      await click("Project Files");
+      await filter("Find a project", "Dash");
+      await expect(text("Dashboard")).toBeVisible();
+      await show("86-file-filter");
+      await hideIme();
+      await click("Structured Data");
+      await filter("Find a database", "Ware");
+      await expect(text("Warehouse")).toBeVisible();
+      await show("87-data-filter");
+      return;
+    }
     if (start === "night") {
       await click("Direct messages");
       await expect(text("Anna Park")).toBeVisible();

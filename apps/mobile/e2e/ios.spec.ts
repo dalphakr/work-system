@@ -15,7 +15,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
   page,
   workspaceURL,
 }) => {
-  test.setTimeout(1_920_000);
+  test.setTimeout(2_400_000);
   // The final scenario signs out, connects to a different server and sends
   // a reply there. All members and both servers are local to the runner.
   expect(workspaceURL).not.toBe(scenario.origin);
@@ -45,6 +45,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     parentThreadId: root.id,
     body: "Attached to this thread",
   });
+  expect(await scenario.exerciseRecovery()).toBe("recovery-ready");
   const code = await new Promise<number | null>((resolve, reject) => {
     const child = spawn(
       "python3",
@@ -63,7 +64,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     child.once("error", reject);
     child.once("exit", resolve);
   });
-  expect(code).toBe(0);
+  expect.soft(code).toBe(0);
   const replies = c.listReplies.output.parse(
     await scenario.owner(c.listReplies.name, { threadId: scenario.threadId }),
   );
