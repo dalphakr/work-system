@@ -14,6 +14,7 @@ type Metadata = {
   mime?: string;
   size?: number;
   revision?: string;
+  localStream?: boolean;
 };
 
 function invalid() {
@@ -25,6 +26,55 @@ function invalid() {
 }
 
 export type ProjectBlob = { bytes: Uint8Array<ArrayBuffer>; revision: string };
+async function readLocalStream(
+  transfer: string,
+  bytes: Uint8Array,
+  signal: AbortSignal,
+  progress?: (bytes: number, total: number) => void,
+) {
+  // The address is constant. Neither a file nor a workspace can choose a URL
+  // for this request. The Android host can serve the handle only once.
+  if (location.origin !== "https://appassets.androidplatform.net")
+    throw invalid();
+  const response = await fetch("/reader", {
+    headers: { "X-Work-System-Transfer": transfer },
+    mode: "same-origin",
+    credentials: "omit",
+    cache: "no-store",
+    redirect: "error",
+    signal,
+  });
+  if (
+    response.status !== 200 ||
+    !response.body ||
+    response.headers.get("content-type")?.split(";")[0] !==
+      "application/octet-stream"
+  ) {
+    await response.body?.cancel();
+    throw invalid();
+  }
+  const reader = response.body.getReader();
+  let offset = 0,
+    last = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      signal.throwIfAborted();
+      if (value.byteLength > bytes.length - offset) throw invalid();
+      bytes.set(value, offset);
+      offset += value.byteLength;
+      if (performance.now() - last > 120 || offset === bytes.length) {
+        progress?.(offset, bytes.length);
+        last = performance.now();
+      }
+    }
+    if (offset !== bytes.length) throw invalid();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
 /** One authorized GitHub blob, without placing the GitHub token or cookie in the reader. */
 export async function readProjectMedia(
   api: Workspace,
@@ -84,6 +134,11 @@ export async function readProjectMedia(
     )
       throw invalid();
     const bytes = new Uint8Array(size);
+    if (result.localStream) {
+      await readLocalStream(transfer, bytes, controller.signal, progress);
+      controller.signal.throwIfAborted();
+      return { bytes, revision };
+    }
     let offset = 0;
     while (offset < size) {
       const part = await native<{ offset: number; data: string }>(

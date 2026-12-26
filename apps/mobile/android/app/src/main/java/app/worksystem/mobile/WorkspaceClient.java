@@ -2,6 +2,7 @@ package app.worksystem.mobile;
 
 import android.content.Context;
 import android.util.Base64;
+import android.webkit.WebResourceResponse;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashSet;
@@ -11,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import okhttp3.Call;
 import okhttp3.Cookie;
+import okhttp3.ConnectionPool;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -27,14 +29,19 @@ import org.json.JSONTokener;
 final class WorkspaceClient {
     private final OkHttpClient client = new OkHttpClient.Builder()
             .followRedirects(false).followSslRedirects(false)
-            .retryOnConnectionFailure(false)
+            .retryOnConnectionFailure(true)
             .connectTimeout(12, TimeUnit.SECONDS).readTimeout(75, TimeUnit.SECONDS)
             .pingInterval(25, TimeUnit.SECONDS).build();
     private final SessionVault vault;
     private final Set<String> allowed = new HashSet<>();
     private final ConcurrentHashMap<String,Call> requests = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String,MediaTransfer> transfers = new ConcurrentHashMap<>();
-    private final OkHttpClient reads = client.newBuilder().retryOnConnectionFailure(true).build();
+    // Commands without a deduplication key must never be replayed. Don't give
+    // them a pooled connection that may already be closed by a mobile proxy.
+    private final OkHttpClient oneShot = client.newBuilder()
+            .retryOnConnectionFailure(false)
+            .connectionPool(new ConnectionPool(0, 1, TimeUnit.SECONDS))
+            .build();
     private final Consumer<JSONObject> send;
     private WebSocket socket;
     private String origin;
@@ -85,6 +92,12 @@ final class WorkspaceClient {
 
     synchronized void pause() { stopStream(); }
 
+    synchronized WebResourceResponse openTransfer(String token) {
+        if (closed || origin.isEmpty() || cookie.isEmpty()) return null;
+        MediaTransfer stream = transfers.get(token);
+        return stream == null ? null : stream.open(origin);
+    }
+
     synchronized void close() {
         closed = true;
         generation++;
@@ -92,17 +105,12 @@ final class WorkspaceClient {
         endTransfers();
         client.dispatcher().cancelAll();
         client.connectionPool().evictAll();
+        oneShot.connectionPool().evictAll();
     }
 
     private void endTransfers() {
         for (MediaTransfer stream : transfers.values()) stream.close();
         transfers.clear();
-    }
-
-    private static boolean readRequest(String operation, String command) {
-        return operation.equals("mediaOpen") || operation.equals("avatar")
-                || command.matches("(?:.*\\.)?(?:get|list|describe|rows|read|readAtRef|listTree|listInChannel|listReplies|getSummary|listMembers|listAgents|listFollowed|listSent|listSentChannels|listShares|listFiles|listMentions|mentionable|mentionableAgents|shareTargets|savedCount|getConversation|getChannel|getThread|getOrigin|getInfo)")
-                || command.startsWith("search.");
     }
 
     private synchronized Request.Builder endpoint(String address, String path) throws IOException {
@@ -152,14 +160,6 @@ final class WorkspaceClient {
             MediaTransfer transfer = transfers.remove(message.getString("transfer"));
             if (transfer != null) transfer.close();
             return true;
-        }
-        if (op.equals("mediaRead")) {
-            String token = message.getString("transfer");
-            MediaTransfer transfer = transfers.get(token);
-            if (transfer == null) throw new IOException();
-            JSONObject chunk = transfer.next(message.getString("origin"),message.getInt("offset"));
-            if (transfers.get(token) != transfer) throw new IOException();
-            return chunk;
         }
         int started;
         Call call;
@@ -211,7 +211,11 @@ final class WorkspaceClient {
                         .build();
             }
             started = generation;
-            call = (readRequest(op,message.optString("name")) ? reads : client).newCall(request);
+            JSONObject payload = message.optJSONObject("body");
+            boolean repeatable = !op.equals("command") || MobileRetry.permitted(
+                    message.optString("name"), payload == null ? "" : payload.optString("id"),
+                    payload == null ? "" : payload.optString("shareId"));
+            call = (repeatable ? client : oneShot).newCall(request);
             requests.put(id,call);
         }
         try {
@@ -223,7 +227,7 @@ final class WorkspaceClient {
                         if (closed || started != generation || call.isCanceled() || transfers.size() >= 4) {
                             throw new IOException();
                         }
-                        MediaTransfer stream = new MediaTransfer(response,origin);
+                        MediaTransfer stream = new MediaTransfer(call,response,origin);
                         if (transfers.putIfAbsent(token,stream) != null) throw new IOException();
                         return stream.metadata();
                     }

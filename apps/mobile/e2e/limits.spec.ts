@@ -56,9 +56,13 @@ test("a cancelled GitHub read releases the handle and a full-size recording stay
     await clip.evaluate((el: HTMLAudioElement) => {
       el.currentTime = 12;
     });
+    const previous = scenario.mediaResponses.length;
     await button("File menu");
     await tap("Reload");
     await view.getByRole("dialog").waitFor({ state: "hidden" });
+    await expect
+      .poll(() => scenario.mediaResponses.slice(previous))
+      .toContain(204);
     if (host) await expect.poll(() => host.mediaResponses).toContain(204);
     await expect
       .poll(() => clip.evaluate((el: HTMLAudioElement) => el.currentTime))
@@ -68,7 +72,7 @@ test("a cancelled GitHub read releases the handle and a full-size recording stay
       JSON.stringify({
         size: 100 * 1024 ** 2,
         readyMs: ready,
-        status: host?.mediaResponses,
+        status: scenario.mediaResponses,
       }),
     );
     console.log("Opened 100 MiB in", ready, "ms");

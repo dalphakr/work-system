@@ -26,6 +26,14 @@ const server = await listenToCommands(
   registry,
   secret,
 );
+// Record completion at the server, since the viewer can keep showing a cached
+// page or playback position while a conditional refresh is still in flight.
+server.server.on("request", (req, response) => {
+  if (req.url !== "/api/project-media") return;
+  response.once("finish", () => {
+    if (process.connected) process.send?.({ mediaStatus: response.statusCode });
+  });
+});
 const stop = attachEvents(
   server.server,
   host.db,

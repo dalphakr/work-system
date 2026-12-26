@@ -96,6 +96,16 @@ public final class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
+                // Only the app's renderer can claim an outstanding read. A link,
+                // subdocument or image has no per-request header or valid handle.
+                if (!request.isForMainFrame() && request.getMethod().equals("GET")
+                        && uri.toString().equals(SITE + "/reader")) {
+                    for (var header : request.getRequestHeaders().entrySet()) {
+                        if (!header.getKey().equalsIgnoreCase("X-Work-System-Transfer")) continue;
+                        WebResourceResponse response = workspace.openTransfer(header.getValue());
+                        if (response != null) return response;
+                    }
+                }
                 if (request.getMethod().equals("GET") && uri.toString().startsWith(SITE + "/assets/")) {
                     WebResourceResponse resource = assets.shouldInterceptRequest(uri);
                     if (resource != null) {

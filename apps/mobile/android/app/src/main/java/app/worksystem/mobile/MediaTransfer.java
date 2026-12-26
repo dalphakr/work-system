@@ -1,27 +1,29 @@
 package app.worksystem.mobile;
 
-import android.util.Base64;
+import android.webkit.WebResourceResponse;
 
 import java.io.Closeable;
-import java.io.DataInputStream;
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
 
+import okhttp3.Call;
 import okhttp3.Response;
 import org.json.JSONObject;
 
-/** A single read from GitHub, delivered to the bundled renderer in bounded chunks. */
+/** Streams one previously authorized response to the local renderer. */
 final class MediaTransfer implements Closeable {
-    private static final int CHUNK = 192 * 1024;
     private final Response response;
-    private final DataInputStream input;
+    private final Call call;
     private final String origin;
     private final int size;
     private final String mime;
     private final String revision;
-    private int offset;
+    private boolean consumed;
 
-    MediaTransfer(Response response, String origin) throws IOException {
+    MediaTransfer(Call call, Response response, String origin) throws IOException {
         this.response = response;
+        this.call = call;
         this.origin = origin;
         String contentType = response.header("Content-Type", "");
         mime = contentType.split(";")[0].trim();
@@ -33,20 +35,27 @@ final class MediaTransfer implements Closeable {
             throw new IOException("File metadata unavailable");
         }
         size = (int) length;
-        input = new DataInputStream(response.body().byteStream());
     }
 
     JSONObject metadata() {
-        return WorkspaceClient.object("status", 200, "size", size, "mime", mime, "revision", revision);
+        return WorkspaceClient.object("status", 200, "size", size, "mime", mime,
+                "revision", revision, "localStream", true);
     }
 
-    synchronized JSONObject next(String address, int start) throws IOException {
-        if (!origin.equals(address) || offset != start || offset >= size) throw new IOException();
-        byte[] bytes = new byte[Math.min(size - offset, CHUNK)];
-        input.readFully(bytes);
-        offset += bytes.length;
-        return WorkspaceClient.object("offset", start, "data", Base64.encodeToString(bytes, Base64.NO_WRAP));
+    synchronized WebResourceResponse open(String address) {
+        if (!origin.equals(address) || consumed || call.isCanceled()) return null;
+        consumed = true;
+        Map<String,String> headers = new HashMap<>();
+        headers.put("Cache-Control","private, no-store");
+        headers.put("Content-Length", Integer.toString(size));
+        headers.put("Content-Security-Policy","default-src 'none'");
+        headers.put("X-Content-Type-Options","nosniff");
+        return new WebResourceResponse("application/octet-stream",null,200,"OK",headers,
+                response.body().byteStream());
     }
 
-    @Override public void close() { response.close(); }
+    @Override public void close() {
+        call.cancel();
+        response.close();
+    }
 }
