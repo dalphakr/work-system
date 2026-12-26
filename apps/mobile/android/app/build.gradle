@@ -3,25 +3,25 @@ plugins {
 }
 
 android {
-    namespace 'app.worksystem.mobile'
-    compileSdk 37
-    buildFeatures { buildConfig true }
+    namespace = 'app.worksystem.mobile'
+    compileSdk = 37
+    buildFeatures { buildConfig = true }
     defaultConfig {
-        applicationId 'app.worksystem.mobile'
-        minSdk 28
-        targetSdk 37
-        versionCode 1
-        versionName '0.1.0'
+        applicationId = 'app.worksystem.mobile'
+        minSdk = 28
+        targetSdk = 37
+        versionCode = 1
+        versionName = '0.1.0'
     }
     buildTypes {
         debug {
-            applicationIdSuffix '.debug'
-            versionNameSuffix '-debug'
+            applicationIdSuffix = '.debug'
+            versionNameSuffix = '-debug'
         }
     }
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     sourceSets.main.assets.srcDir '../../dist'
     androidResources.noCompress += ['wasm', 'woff2']
