@@ -37,8 +37,13 @@ import { bodyAttachmentStates } from "./attachments.ts";
 import { cloudAgentAuthors } from "./cloud-agent-access.ts";
 import { readableFileMentions } from "./file-mention-records.ts";
 import { threadReactionGroups } from "./reactions.ts";
+import { type InboxFilter, sharedBranch } from "./scope.ts";
 
-export async function threadViews(ctx: CommandContext, rows: Thread[]) {
+export async function threadViews(
+  ctx: CommandContext,
+  rows: Thread[],
+  filter?: InboxFilter,
+) {
   if (!rows.length) return [];
   const ids = rows.map((row) => row.id);
   const visibleRows = rows.filter((row) => !row.deletedAt);
@@ -71,6 +76,7 @@ export async function threadViews(ctx: CommandContext, rows: Thread[]) {
       and(
         inArray(threads.parentThreadId, ids),
         visiblePost(ctx.actor.memberId),
+        sharedBranch(filter?.excludePrivateThreads),
         isNull(threads.deletedAt),
         ne(threads.type, "activity"),
       ),

@@ -177,9 +177,19 @@ export async function findThreads(
     searchable.issueTitle,
     searchable.pullTitle,
   ];
-  const matching = ctx.db
-    .$with("matching_threads")
-    .as(ctx.db.select().from(searchable).where(matchFields(query, fields)));
+  const matching = ctx.db.$with("matching_threads").as(
+    ctx.db
+      .select()
+      .from(searchable)
+      .where(
+        and(
+          matchFields(query, fields),
+          input.excludePrivateThreads
+            ? eq(searchable.isPrivate, false)
+            : undefined,
+        ),
+      ),
+  );
   const orderedFields = [
     matching.body,
     matching.issueId,

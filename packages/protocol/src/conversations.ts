@@ -317,7 +317,17 @@ function command<N extends string, I extends z.ZodType, O extends z.ZodType>(
     agentReadable,
   });
 }
+// Narrow the query before paging. A client that does not display these rows
+// needs the same filter on the list, its count and its continuation cursor.
+const sharedPosts = {
+  excludePrivateThreads: z.boolean().optional(),
+};
+const inboxFilter = {
+  ...sharedPosts,
+  excludeRunEvents: z.boolean().optional(),
+};
 const page = {
+  ...sharedPosts,
   before: id.optional(),
   limit: z.number().int().min(1).max(100).default(50),
 };
@@ -600,7 +610,7 @@ export const conversationCommands = {
   followed: command(
     "thread.listFollowed",
     "List followed branches",
-    z.object({ ...paging, filter: readFilter }),
+    z.object({ ...paging, ...inboxFilter, filter: readFilter }),
     z.array(feedThread),
     true,
   ),
@@ -609,6 +619,7 @@ export const conversationCommands = {
     "List posts you sent",
     z.object({
       ...paging,
+      ...inboxFilter,
       before: sentCursor.optional(),
       privateOnly: z.boolean().optional(),
       channelId: id.optional(),
@@ -619,7 +630,7 @@ export const conversationCommands = {
   sentChannels: command(
     "thread.listSentChannels",
     "List readable channels with posts you sent",
-    z.object({}),
+    z.object(sharedPosts),
     z.array(z.object({ id, name: z.string() })),
     true,
   ),
@@ -630,6 +641,7 @@ export const conversationCommands = {
     "List saved posts",
     z.object({
       ...paging,
+      ...inboxFilter,
       state: z.enum(["saved", "completed"]).default("saved"),
     }),
     z.array(feedThread),
@@ -638,7 +650,7 @@ export const conversationCommands = {
   savedCount: command(
     "later.savedCount",
     "Count your accessible saved posts",
-    z.object({}),
+    z.object(sharedPosts),
     z.object({ count: z.number().int() }),
     true,
   ),
@@ -662,6 +674,7 @@ export const conversationCommands = {
     "List your notifications",
     z.object({
       ...paging,
+      ...inboxFilter,
       limit: z.number().int().min(1).max(100).default(50),
       before: z
         .object({
@@ -723,7 +736,7 @@ export const conversationCommands = {
   summary: command(
     "unread.getSummary",
     "Get unread counts",
-    z.object({}),
+    z.object(inboxFilter),
     z.object({
       channels: z.array(z.object({ channelId: id, count: z.number() })),
       unreadChannelIds: z.array(id),

@@ -4,12 +4,12 @@ import {
   threadReads,
   threads,
 } from "@work-system/db/schema/conversations";
-import { and, asc, eq, isNull, type SQLWrapper, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, type SQLWrapper, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { postedAt } from "../../post-times.ts";
 import type { CommandContext } from "../../registry.ts";
 import { type Thread, visibleNotification, visiblePost } from "./access.ts";
-import { scope } from "./scope.ts";
+import { type InboxFilter, scope } from "./scope.ts";
 
 // Quiet notifications stay in the inbox. Only mentions count in muted channels.
 export function countsForUnread(
@@ -72,7 +72,7 @@ export async function firstUnreadReplyId(ctx: CommandContext, root: Thread) {
   return row?.id ?? null;
 }
 
-export async function unreadThreads(ctx: CommandContext) {
+export async function unreadThreads(ctx: CommandContext, filter?: InboxFilter) {
   const unseen = await ctx.db
     .select({
       threadId: threads.id,
@@ -88,7 +88,10 @@ export async function unreadThreads(ctx: CommandContext) {
     .innerJoin(threads, eq(threads.id, notifications.threadId))
     .where(
       and(
-        await scope(ctx),
+        await scope(ctx, filter),
+        filter?.excludeRunEvents
+          ? ne(notifications.type, "agent_run")
+          : undefined,
         visibleNotification(
           ctx.actor.memberId,
           ctx.actor.workspaceId,
@@ -103,7 +106,7 @@ export async function unreadThreads(ctx: CommandContext) {
     .from(threads)
     .innerJoin(parent, parentOfReply)
     .leftJoin(threadReads, readerPosition(ctx.actor.memberId))
-    .where(and(await scope(ctx), unreadDirect(ctx.actor.memberId)));
+    .where(and(await scope(ctx, filter), unreadDirect(ctx.actor.memberId)));
   const unreadThreadIds = new Set(newerReplies.map((r) => r.id));
   for (const note of unseen)
     if (note.counted) {
