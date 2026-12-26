@@ -796,15 +796,9 @@ export function registerThreads(
   );
   registry.register(
     c.listReplies,
-    async ({ threadId, before, limit, excludePrivateThreads }, ctx) => {
-      const t = await readThread(ctx, threadId, excludePrivateThreads);
-      return listPage(
-        ctx,
-        t.channelId,
-        t.id,
-        { before, excludePrivateThreads },
-        limit,
-      );
+    async ({ threadId, limit, ...position }, ctx) => {
+      const t = await readThread(ctx, threadId, position.excludePrivateThreads);
+      return listPage(ctx, t.channelId, t.id, position, limit);
     },
   );
   registry.register(c.getThread, async (input, ctx) => {

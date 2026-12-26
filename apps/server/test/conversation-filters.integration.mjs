@@ -166,6 +166,53 @@ test("conversation exclusions apply before cursors and counters without changing
   );
   assert.equal((await call("unread.getSummary")).notifications, 2);
 
+  // A search hit can sit well above the newest page of replies. Center
+  // the view inside this parent, not inside the rest of the channel.
+  const root = await post("Launch notes");
+  const answer = (body, extra = {}) =>
+    post(body, { parentThreadId: root.id, ...extra });
+  const older = await answer("Older");
+  const leading = await answer("Just before");
+  const anchor = await answer("At the search hit");
+  const personal = await answer("My note", { visibility: "private" });
+  const newer = await answer("After");
+  const pageOf = (position) =>
+    call("thread.listReplies", {
+      threadId: root.id,
+      ...shared,
+      limit: 1,
+      ...position,
+    });
+  const center = await pageOf({ around: { threadId: anchor.id } });
+  assert.deepEqual(
+    center.threads.map((v) => v.id),
+    [leading.id, anchor.id],
+  );
+  assert.equal(center.nextBefore, leading.id);
+  assert.equal(center.nextAfter, anchor.id);
+  const back = await pageOf({ before: center.nextBefore });
+  assert.deepEqual(
+    back.threads.map((v) => v.id),
+    [older.id],
+  );
+  assert.equal(back.nextBefore, null);
+  assert.ok(!("nextAfter" in back));
+  const forward = await pageOf({ after: center.nextAfter });
+  assert.deepEqual(
+    forward.threads.map((v) => v.id),
+    [newer.id],
+  );
+  assert.equal(forward.nextAfter, null);
+  for (const other of [personal.id, reply.id, visible.id]) {
+    await assert.rejects(pageOf({ around: { threadId: other } }), {
+      code: "not_found",
+    });
+    await assert.rejects(pageOf({ after: other }), { code: "not_found" });
+  }
+  await assert.rejects(pageOf({ after: anchor.id, before: newer.id }), {
+    code: "invalid_input",
+  });
+
   const detail = { threadId: visible.id, ...shared };
   const onPhone = await call("thread.get", detail);
   assert.equal(onPhone.thread.replyCount, 2);

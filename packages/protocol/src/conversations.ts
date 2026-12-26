@@ -353,7 +353,20 @@ export type ChannelEventItem = z.infer<typeof channelEventItem>;
 const timeline = z.object({
   threads: z.array(conversationThread),
   nextBefore: id.nullable(),
+  // Only around and after requests include this cursor.
+  nextAfter: id.nullable().optional(),
 });
+const replyPage = threadId
+  .extend({
+    ...page,
+    after: id.optional(),
+    around: z.strictObject({ threadId: id }).optional(),
+  })
+  .refine(
+    (value) =>
+      [value.before, value.after, value.around].filter(Boolean).length <= 1,
+    "Choose one of before, after, or around.",
+  );
 // 01 R-04, C-14: a channel timeline can open around an item or a time and
 // page toward newer items from there. Only one position is allowed.
 const channelPage = channelId
@@ -378,10 +391,7 @@ const channelPage = channelId
       [value.before, value.after, value.around].filter(Boolean).length <= 1,
     "Choose one of before, after, or around.",
   );
-// nextAfter is only sent for after and around requests, so clients that
-// predate it keep reading the same response.
 const channelTimeline = timeline.extend({
-  nextAfter: id.nullable().optional(),
   // Only for subChannels "events", oldest first like threads. nextBefore and
   // nextAfter then name the page's outermost thread or event.
   events: z.array(channelEventItem).optional(),
@@ -943,7 +953,7 @@ export const conversationCommands = {
   listReplies: command(
     "thread.listReplies",
     "Read direct replies",
-    threadId.extend(page),
+    replyPage,
     timeline,
     true,
   ),
