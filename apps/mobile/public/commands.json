@@ -97,5 +97,7 @@
   "metric.query",
   "dataChannel.get",
   "context.getChannel",
-  "context.getThread"
+  "context.getThread",
+  "context.editThread",
+  "context.refresh"
 ]

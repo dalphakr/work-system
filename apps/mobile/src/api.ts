@@ -37,9 +37,6 @@ export function messageOf(error: unknown) {
 
 const permitted = new Set(allowlist);
 
-// Ask for pages and counters in the same scope as the phone. Filtering a
-// full page after pagination can leave the first visible page empty. Older
-// servers strip optional fields, so keep the presentation-side checks too.
 function mobileInput(name: string, input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   switch (name) {
@@ -62,6 +59,8 @@ function mobileInput(name: string, input: unknown) {
         return { ...input, issueOnly: true };
       }
       return input;
+    // Filtering after pagination can leave the first visible page empty.
+    // Keep the presentation-side checks for older servers too.
     case "unread.getSummary":
     case "notification.list":
     case "thread.listFollowed":

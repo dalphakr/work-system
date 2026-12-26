@@ -55,7 +55,10 @@ test("the mobile bridge requests matching list and badge filters without changin
   await rejected(
     api.call(c.fileMentions, { projectId: "project", path: "brief.md" }),
   );
-  await rejected(api.call(context.getThread, { threadId }));
+  await rejected(
+    api.call(context.getThread, { threadId, summariesOnly: true }),
+  );
+  assert.equal(messages.at(-1)?.body.summariesOnly, true);
   for (const request of messages.slice(-10)) {
     assert.equal(request.body.excludePrivateThreads, true);
     assert.equal(request.body.excludeRunEvents, undefined);

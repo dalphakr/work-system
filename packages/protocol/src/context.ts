@@ -119,6 +119,8 @@ export const contextCommands = {
     input: z.object({
       threadId: id,
       excludePrivateThreads: z.boolean().optional(),
+      // Client readers can request the editable Markdown without Agent envelopes.
+      summariesOnly: z.literal(true).optional(),
       parts: z.array(part).min(1).default(["preceding", "body", "following"]),
     }),
     output: z.object({

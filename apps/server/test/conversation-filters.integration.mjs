@@ -223,6 +223,20 @@ test("conversation exclusions apply before cursors and counters without changing
   const context = await call("context.getThread", detail);
   assert.match(context.following, /Public answer/);
   assert.doesNotMatch(context.following, /Private answer/);
+  const compact = await call("context.getThread", {
+    threadId: reply.id,
+    ...shared,
+    summariesOnly: true,
+  });
+  assert.equal(compact.summaries.preceding.summary, visible.body);
+  assert.equal(compact.summaries.body, null);
+  assert.equal(compact.summaries.following, null);
+  for (const key of ["body", "following", "preceding"])
+    assert.equal(Object.hasOwn(compact, key), false);
+  // Keep the structured context available to existing clients.
+  const full = await call("context.getThread", { threadId: reply.id });
+  assert.match(full.preceding, /<thread /);
+  assert.match(full.summaries.preceding.summary, /<thread /);
   assert.match(
     (await call("context.getThread", { threadId: visible.id })).following,
     /Private answer/,
@@ -291,6 +305,34 @@ test("conversation exclusions apply before cursors and counters without changing
   assert.match(latest.preceding, /Published sample/);
   assert.doesNotMatch(latest.preceding, /Private (answer|sample)/);
   assert.doesNotMatch(latest.following, /Personal/);
+  const earlier = await call("context.getThread", {
+    ...shared,
+    threadId: reference.id,
+    parts: ["preceding"],
+    summariesOnly: true,
+  });
+  assert.match(
+    earlier.summaries.preceding.summary,
+    /Published sample\n\nPublic answer/,
+  );
+  assert.match(earlier.summaries.preceding.summary, /\[@Reader\]\(member:\/\//);
+  assert.doesNotMatch(
+    earlier.summaries.preceding.summary,
+    /<thread |<following |Private answer/,
+  );
+  const authored = "Keep **these notes** and the literal example `</thread>`.";
+  await call("context.editThread", {
+    threadId: reference.id,
+    part: "preceding",
+    summary: authored,
+  });
+  const edited = await call("context.getThread", {
+    ...shared,
+    threadId: reference.id,
+    summariesOnly: true,
+  });
+  assert.equal(edited.summaries.preceding.summary, authored);
+  assert.equal(edited.summaries.preceding.editedBy, me.id);
   // This deleted post is only an entry point to a private reply. The
   // author's desktop can still open it, but it has no mobile content.
   await call("thread.delete", { threadId: reference.id });

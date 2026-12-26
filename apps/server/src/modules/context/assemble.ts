@@ -70,6 +70,9 @@ const placeholder = (detail: string, tool: string) =>
   `<omitted read="${tool}">${attr(detail)}</omitted>`;
 type Piece = {
   text: string;
+  // Preserve the authored text separately. A post may itself contain
+  // examples of the tags used by the Agent's context format.
+  markdown?: string;
   ids: string[];
   kind: "recent" | "event" | "discussion" | "post" | "summary";
 };
@@ -77,7 +80,14 @@ const piece = (
   text: string,
   kind: Piece["kind"],
   ids: string[] = [],
-): Piece => ({ text, kind, ids });
+  markdown?: string,
+): Piece => ({ text, kind, ids, markdown });
+export function summaryMarkdown(pieces: Piece[]) {
+  return pieces
+    .map((p) => p.markdown)
+    .filter(Boolean)
+    .join("\n\n");
+}
 function post(p: Post, cache?: string | null, change?: string) {
   const times = postTimes(p);
   const values: Record<string, string | number | null> = {
@@ -104,7 +114,7 @@ function post(p: Post, cache?: string | null, change?: string) {
     .map(([k, v]) => `${k}="${attr(v ?? "")}"`)
     .join(" ");
   const body = p.deletedAt ? "[deleted]" : (cache ?? p.body);
-  return piece(`<thread ${head}>\n${body}\n</thread>`, "post", [p.id]);
+  return piece(`<thread ${head}>\n${body}\n</thread>`, "post", [p.id], body);
 }
 function eventLine(e: Activity) {
   // 04 8-3 and 8-7: "{time} {member} replied {id} to {parent} in #{channel} [issue PRA-001: {title}]: {first line}".
@@ -241,6 +251,7 @@ export async function parts(
           `<following summarized="true">\n${summary.followingSummary}\n</following>`,
           "summary",
           [...ids],
+          summary.followingSummary,
         ),
       );
     for (const r of all)
@@ -274,6 +285,7 @@ export async function parts(
           block.map((b) => b.text).join("\n"),
           "recent",
           block.flatMap((b) => b.ids),
+          readable === publicOnly ? summaryMarkdown(block) : undefined,
         ),
       ];
     starts.set(p.id, result.preceding.length);

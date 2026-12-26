@@ -5,7 +5,13 @@ import {
   requireChannel,
   requireThread,
 } from "../conversations/access.js";
-import { assemble, channelInfo, parts, precedingMaterial } from "./assemble.js";
+import {
+  assemble,
+  channelInfo,
+  parts,
+  precedingMaterial,
+  summaryMarkdown,
+} from "./assemble.js";
 import { loadPosts, watermark } from "./data.js";
 import { dataChannelLocation } from "./location.ts";
 import { rememberPreceding } from "./preceding.ts";
@@ -30,7 +36,10 @@ export function register(registry: Registry) {
   );
   registry.register(
     c.getThread,
-    async ({ threadId, parts: requested, excludePrivateThreads }, ctx) => {
+    async (
+      { threadId, parts: requested, excludePrivateThreads, summariesOnly },
+      ctx,
+    ) => {
       const thread = await readThread(ctx, threadId, excludePrivateThreads);
       const channel = await requireChannel(ctx, thread.channelId);
       const info =
@@ -72,7 +81,9 @@ export function register(registry: Registry) {
               changesSinceEdit: edited.changes,
             }
           : {
-              summary: material.map((p) => p.text).join("\n"),
+              summary: summariesOnly
+                ? summaryMarkdown(material)
+                : material.map((p) => p.text).join("\n"),
               editedBy: null,
               updatedAt: (builtAt ?? new Date()).toISOString(),
               sources,
@@ -99,6 +110,7 @@ export function register(registry: Registry) {
           ...(requested.includes("preceding") ? { preceding } : {}),
         },
       };
+      if (summariesOnly) return output;
       for (const key of requested)
         output[key] = result[key].map((p) => p.text).join("\n");
       return output;
