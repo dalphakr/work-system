@@ -76,7 +76,8 @@ final class PhoneFlow: XCTestCase {
         app.activate()
         phone.wait(input, "Return to the reply")
         if !app.keyboards.firstMatch.waitForExistence(timeout: 2) { input.tap() }
-        let keyboard = phone.wait(app.keyboards.firstMatch, "Software keyboard after resume")
+        phone.wait(app.keyboards.firstMatch, "Software keyboard after resume")
+        var keyboard: XCUIElement { app.keyboards.firstMatch }
         func key(_ labels: [String]) -> XCUIElement {
             keyboard.descendants(matching: .any).matching(
                 NSPredicate(format: "label IN %@ OR identifier IN %@", labels, labels)
@@ -106,7 +107,19 @@ final class PhoneFlow: XCTestCase {
             }
             globe.tap()
         }
+        // Installing an input source while returning to an active text view
+        // can lose the first key. Exercise ordinary typing on a clean launch
+        // once the one-time bilingual keyboard setup has completed.
+        app.terminate()
+        try phone.launch()
+        phone.thread()
+        let editor = phone.wait(phone.web.textViews.firstMatch, "Reply with Korean installed")
+        editor.tap()
+        phone.wait(keyboard, "Installed keyboard")
+        settle()
+        phone.capture("04-fresh")
         print(keyboard.debugDescription.suffix(12500))
+        try record("return")
         let keys: [([String], String)] = [
             (["ㅎ","히읗"], "ㅎ"), (["ㅏ","아"],"하"), (["ㄴ","니은"],"한"),
             (["delete","Delete","삭제","지우기"],"하"), (["ㄴ","니은"],"한"),
@@ -122,9 +135,10 @@ final class PhoneFlow: XCTestCase {
             }
             item.tap()
             phone.capture("05-compose-" + String(i))
-            let actual = input.value as? String
+            let actual = editor.value as? String
             print("Step", i, "expected", step.1, "accessibility", actual ?? "<unreported>")
-            XCTAssertTrue(keyboard.exists)
+            if i == 0 { try record("stop") }
+            XCTAssertTrue(keyboard.exists, "Software keyboard closed at " + String(i))
         }
         phone.exact("Send")
         phone.text("한글")

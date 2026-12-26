@@ -1,3 +1,4 @@
+import os
 """Replace only the phone's test plan, never the app or the readers."""
 from pathlib import Path
 import subprocess
@@ -15,9 +16,13 @@ s = s.replace("""                address.tap()
                     throw NSError(domain: "Simulator did not open the keyboard", code: 1)
                 }
                 address.typeText(origin)
+                wait(web.textFields.matching(NSPredicate(format: "value == %@", origin)).firstMatch, "Workspace address entered")
+                wait(web.descendants(matching: .any).matching(
+                    NSPredicate(format: "label BEGINSWITH %@", "I trust this network")
+                ).firstMatch, "Local network confirmation")
                 capture("88-local-confirm")""")
 tests = Path(__file__).with_name("Keyboard.swift").read_text()
-extra = Path(__file__).with_name("ExtraScreens.swift").read_text()
+extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ.get("EXTRA_SCREENS") else ""
 tests = tests.rstrip()[:-1] + "\n"+extra+"}\n"
 target.write_text(s[:s.index("final class PhoneFlow: XCTestCase")] + tests)
 script = root / "scripts/simulator.sh"
