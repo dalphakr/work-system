@@ -8,6 +8,7 @@ import { type CommandContext, CommandError } from "../../registry.js";
 import {
   type Channel,
   findThread,
+  readThread,
   requireChannel,
   requireThread,
   type Thread,
@@ -149,12 +150,14 @@ export async function parts(
   deadline: number,
   {
     sharedSource = false,
+    excludePrivateThreads,
     readable,
     coveredUntil,
     edits = true,
     excluded = new Set<string>(),
   }: {
     sharedSource?: boolean;
+    excludePrivateThreads?: boolean;
     readable?: Readable;
     coveredUntil?: string | null;
     edits?: boolean;
@@ -166,7 +169,9 @@ export async function parts(
   summaries: ReturnType<typeof savedSummaries>;
   edited: { row: EditedPreceding; changes: number } | null;
 }> {
-  const target = threadId ? await requireThread(ctx, threadId) : null;
+  const target = threadId
+    ? await readThread(ctx, threadId, excludePrivateThreads)
+    : null;
   if (target && target.channelId !== channel.id)
     throw new CommandError("not_found", "Thread not found.", 404);
   const recent =
@@ -177,9 +182,13 @@ export async function parts(
           before: target ? (target.publishedAt ?? target.createdAt) : undefined,
           after: coveredUntil,
           publicOnly: readable === publicOnly,
+          excludePrivateThreads,
         });
   const roots = target ? [target.rootId, ...recent] : recent;
-  const loaded = await loadPosts(ctx, channel, { rootIds: roots });
+  const loaded = await loadPosts(ctx, channel, {
+    rootIds: roots,
+    excludePrivateThreads,
+  });
   const posts = readable ? loaded.filter((p) => readable.post(p)) : loaded;
   const byId = new Map(posts.map((p) => [p.id, p]));
   const current = threadId ? byId.get(threadId) : null;
@@ -319,6 +328,7 @@ export async function parts(
         holder.threadId !== current.id && current.path[0] === holder.threadId
           ? await parts(ctx, channel, holder.threadId, deadline, {
               sharedSource,
+              excludePrivateThreads,
               readable,
               coveredUntil,
               edits: false,
@@ -360,7 +370,7 @@ export async function parts(
       (p) => p.sourceThreadId && !excluded.has(p.id),
     )) {
       const source = share.sourceThreadId
-        ? await findThread(ctx, share.sourceThreadId)
+        ? await findThread(ctx, share.sourceThreadId, excludePrivateThreads)
         : null;
       if (!source || source.deletedAt) continue;
       if (readable && !(await readable.source(source))) continue;
@@ -371,6 +381,7 @@ export async function parts(
         : "";
       const nested = await parts(ctx, sourceChannel, source.id, deadline, {
         sharedSource: true,
+        excludePrivateThreads,
         readable,
         excluded,
       });

@@ -15,7 +15,11 @@ import { issueIdentifier } from "@work-system/protocol/projects";
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import { rewriteConversationLinksForPreview } from "../../agent-private-links.ts";
 import type { CommandContext } from "../../registry.js";
-import { type Channel, visiblePost } from "../conversations/access.js";
+import {
+  type Channel,
+  sharedBranch,
+  visiblePost,
+} from "../conversations/access.js";
 import { projectFolderMains } from "../conversations/folder-main.ts";
 
 import { firstLine } from "./first-line.ts";
@@ -72,7 +76,12 @@ const publicTree = sql<boolean>`${threads.dataReviewRdbId} is null and not ${thr
 export async function loadPosts(
   ctx: CommandContext,
   channel: Channel,
-  filter: { rootIds?: string[]; publicOnly?: boolean; ids?: string[] } = {},
+  filter: {
+    rootIds?: string[];
+    publicOnly?: boolean;
+    ids?: string[];
+    excludePrivateThreads?: boolean;
+  } = {},
 ) {
   return ctx.db
     .select({
@@ -120,6 +129,7 @@ export async function loadPosts(
       and(
         eq(threads.channelId, channel.id),
         filter.publicOnly ? publicTree : undefined,
+        sharedBranch(filter.excludePrivateThreads),
         visiblePost(ctx.actor.memberId),
         ctx.pluginPosts,
         filter.rootIds
@@ -144,6 +154,7 @@ export async function recentRoots(
     before?: string;
     after?: string | null;
     publicOnly?: boolean;
+    excludePrivateThreads?: boolean;
   },
 ) {
   const posted = sql`coalesce(${threads.publishedAt},${threads.createdAt})`;
@@ -160,6 +171,7 @@ export async function recentRoots(
           visiblePost(ctx.actor.memberId),
           ctx.pluginPosts,
           options?.publicOnly ? publicTree : undefined,
+          sharedBranch(options?.excludePrivateThreads),
           except ? sql`${threads.id} <> ${except}` : undefined,
           // 04 8-4: top-level preceding threads are posted before this post
           // and after the channel Context's covered_until timestamp.

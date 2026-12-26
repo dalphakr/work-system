@@ -51,6 +51,11 @@ function conversationPage(name: string, input: unknown) {
       return { ...input, excludePrivateThreads: true, excludeRunEvents: true };
     case "thread.listInChannel":
     case "thread.listReplies":
+    case "thread.get":
+    case "thread.listShares":
+    case "thread.listFiles":
+    case "file.listMentions":
+    case "context.getThread":
     case "thread.listSentChannels":
     case "later.savedCount":
     case "search.threads":

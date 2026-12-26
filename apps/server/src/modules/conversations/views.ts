@@ -29,6 +29,7 @@ import { threadLinkCounts } from "../projects/thread-link-counts.ts";
 import { rowAnchorViews } from "../structured-data/table-comments.ts";
 import {
   channelView,
+  sharedBranch,
   type Thread,
   visibleChannel,
   visiblePost,
@@ -37,7 +38,7 @@ import { bodyAttachmentStates } from "./attachments.ts";
 import { cloudAgentAuthors } from "./cloud-agent-access.ts";
 import { readableFileMentions } from "./file-mention-records.ts";
 import { threadReactionGroups } from "./reactions.ts";
-import { type InboxFilter, sharedBranch } from "./scope.ts";
+import type { InboxFilter } from "./scope.ts";
 
 export async function threadViews(
   ctx: CommandContext,

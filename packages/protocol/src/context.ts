@@ -118,6 +118,7 @@ export const contextCommands = {
     description: "Read selected context parts of a visible thread",
     input: z.object({
       threadId: id,
+      excludePrivateThreads: z.boolean().optional(),
       parts: z.array(part).min(1).default(["preceding", "body", "following"]),
     }),
     output: z.object({

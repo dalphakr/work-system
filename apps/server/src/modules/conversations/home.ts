@@ -25,6 +25,7 @@ import {
   missing,
   requireJoinedChannel,
   requireThread,
+  sharedBranch,
   visibleDataReview,
   visibleNotification,
 } from "./access.ts";
@@ -34,12 +35,7 @@ import { channelLocationLabel } from "./location.ts";
 import { notificationViews } from "./notification-views.ts";
 import { usesSeparateChannelReads } from "./read-cursor.ts";
 import { markThreadRead } from "./reply-reads.ts";
-import {
-  accessibleChannels,
-  type InboxFilter,
-  scope,
-  sharedBranch,
-} from "./scope.ts";
+import { accessibleChannels, type InboxFilter, scope } from "./scope.ts";
 import { postedAt } from "./threads.ts";
 import { countsForUnread, unreadThreads } from "./unread.ts";
 

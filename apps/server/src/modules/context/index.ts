@@ -1,6 +1,10 @@
 import { contextCommands as c } from "@work-system/protocol/context";
 import { CommandError, type Registry } from "../../registry.js";
-import { requireChannel, requireThread } from "../conversations/access.js";
+import {
+  readThread,
+  requireChannel,
+  requireThread,
+} from "../conversations/access.js";
 import { assemble, channelInfo, parts, precedingMaterial } from "./assemble.js";
 import { loadPosts, watermark } from "./data.js";
 import { dataChannelLocation } from "./location.ts";
@@ -26,8 +30,8 @@ export function register(registry: Registry) {
   );
   registry.register(
     c.getThread,
-    async ({ threadId, parts: requested }, ctx) => {
-      const thread = await requireThread(ctx, threadId);
+    async ({ threadId, parts: requested, excludePrivateThreads }, ctx) => {
+      const thread = await readThread(ctx, threadId, excludePrivateThreads);
       const channel = await requireChannel(ctx, thread.channelId);
       const info =
         !thread.parentThreadId && requested.includes("preceding")
@@ -39,7 +43,7 @@ export function register(registry: Registry) {
         channel,
         threadId,
         deadline,
-        { coveredUntil: info?.coveredUntil },
+        { coveredUntil: info?.coveredUntil, excludePrivateThreads },
       );
       let preceding: {
         summary: string;

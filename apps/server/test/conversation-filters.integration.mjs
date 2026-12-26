@@ -7,6 +7,7 @@ import test from "node:test";
 import { openDatabase } from "@work-system/db/connection";
 import { models, workspaces } from "@work-system/db/schema/account";
 import { notifications } from "@work-system/db/schema/conversations";
+import { projectMembers, projects } from "@work-system/db/schema/projects";
 import { makeRegistry } from "../src/commands.ts";
 import { listenToCommands } from "./command-http.fixture.mjs";
 import { signup } from "./directory-session.fixture.mjs";
@@ -147,7 +148,7 @@ test("conversation exclusions apply before cursors and counters without changing
   const ordinary = await invoke(peer, "thread.create", {
     channelId,
     id: randomUUID(),
-    body: "[@Reader](member://" + me.id + ") new reply",
+    body: `[@Reader](member://${me.id}) new reply`,
     parentThreadId: visible.id,
   });
   const after = await call("unread.getSummary", filter);
@@ -164,4 +165,96 @@ test("conversation exclusions apply before cursors and counters without changing
     [ordinary.id],
   );
   assert.equal((await call("unread.getSummary")).notifications, 2);
+
+  const detail = { threadId: visible.id, ...shared };
+  const onPhone = await call("thread.get", detail);
+  assert.equal(onPhone.thread.replyCount, 2);
+  assert.equal(onPhone.visiblePrivateDirectReplies, 0);
+  const onDesktop = await call("thread.get", { threadId: visible.id });
+  assert.equal(onDesktop.thread.replyCount, 3);
+  assert.equal(onDesktop.visiblePrivateDirectReplies, 1);
+  const context = await call("context.getThread", detail);
+  assert.match(context.following, /Public answer/);
+  assert.doesNotMatch(context.following, /Private answer/);
+  assert.match(
+    (await call("context.getThread", { threadId: visible.id })).following,
+    /Private answer/,
+  );
+  for (const name of [
+    "thread.get",
+    "thread.listFiles",
+    "thread.listReplies",
+    "thread.listShares",
+    "context.getThread",
+  ]) {
+    await assert.rejects(call(name, { ...shared, threadId: hidden.id }), {
+      code: "not_found",
+    });
+  }
+
+  const projectId = randomUUID(),
+    path = "public/brief.md";
+  await db.insert(projects).values({
+    id: projectId,
+    identifier: "PLAN",
+    name: "Planning",
+    workspaceId,
+    repository: "fixture/planning",
+    repositoryId: projectId,
+    defaultBranch: "main",
+    visibility: "private",
+  });
+  await db
+    .insert(projectMembers)
+    .values({ projectId, userId: me.id, role: "owner" });
+  const files = { projectId, path };
+  const reference = await post("Shared [[brief]]", {
+    file_mentions: [{ ordinal: 0, ...files }],
+  });
+  const note = await post("Personal [[brief]]", {
+    parentThreadId: reference.id,
+    visibility: "private",
+    file_mentions: [{ ordinal: 0, ...files }],
+  });
+  const listed = async (filter = {}) =>
+    (await call("thread.listFiles", { threadId: reference.id, ...filter }))
+      .files;
+  const mentions = async (filter = {}) =>
+    (await call("file.listMentions", { ...files, ...filter })).threads;
+  assert.deepEqual(
+    (await listed()).map((f) => f.mentionCount),
+    [2],
+  );
+  assert.deepEqual(
+    (await listed(shared)).map((f) => f.mentionCount),
+    [1],
+  );
+  assert.deepEqual(
+    (await mentions()).map((p) => p.id).sort(),
+    [reference.id, note.id].sort(),
+  );
+  assert.deepEqual(
+    (await mentions(shared)).map((p) => [p.id, p.replyCount]),
+    [[reference.id, 0]],
+  );
+  const latest = await call("context.getThread", {
+    ...shared,
+    threadId: reference.id,
+  });
+  assert.match(latest.preceding, /Published sample/);
+  assert.doesNotMatch(latest.preceding, /Private (answer|sample)/);
+  assert.doesNotMatch(latest.following, /Personal/);
+  // This deleted post is only an entry point to a private reply. The
+  // author's desktop can still open it, but it has no mobile content.
+  await call("thread.delete", { threadId: reference.id });
+  const desktop = await call("thread.listInChannel", { channelId });
+  assert.ok(desktop.threads.some((p) => p.id === reference.id));
+  const mobile = await call("thread.listInChannel", { channelId, ...shared });
+  assert.ok(!mobile.threads.some((p) => p.id === reference.id));
+  await assert.rejects(
+    call("thread.get", { threadId: reference.id, ...shared }),
+    {
+      code: "not_found",
+    },
+  );
 });

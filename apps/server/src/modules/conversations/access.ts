@@ -285,15 +285,38 @@ export function visiblePost(userId: string | SQL) {
   );
 }
 
-export const hasVisibleContent = (
-  memberId: string,
-) => sql`(${threads.deletedAt} is null or exists (
-  select 1 from ${threads} d where ${threads.id} = any(d.path) and d.deleted_at is null
-  and ${visibleDataReview(sql`d.data_review_rdb_id`, memberId)}
-  and (not d.is_private or d.author_id = ${memberId})
-  and not exists (select 1 from ${threads} a where a.id = any(d.path) and a.is_private and a.author_id <> ${memberId})))`;
+/** A display filter in addition to visiblePost. It never grants read access. */
+export function sharedBranch(
+  excludePrivateThreads?: boolean,
+  isPrivate: SQLWrapper = threads.isPrivate,
+  path: SQLWrapper = threads.path,
+) {
+  if (!excludePrivateThreads) return;
+  return sql`(not ${isPrivate} and not exists (
+    select 1 from ${threads} hidden where hidden.id = any(${path}) and hidden.is_private
+  ))`;
+}
 
-export async function findThread(ctx: CommandContext, threadId: string) {
+export function hasVisibleContent(
+  memberId: string,
+  excludePrivateThreads?: boolean,
+) {
+  const visibleDescendant =
+    sharedBranch(excludePrivateThreads, sql`d.is_private`, sql`d.path`) ??
+    sql`
+    (not d.is_private or d.author_id = ${memberId})
+    and not exists (select 1 from ${threads} a where a.id = any(d.path) and a.is_private and a.author_id <> ${memberId})`;
+  return sql`(${threads.deletedAt} is null or exists (
+    select 1 from ${threads} d where ${threads.id} = any(d.path) and d.deleted_at is null
+    and ${visibleDataReview(sql`d.data_review_rdb_id`, memberId)}
+    and ${visibleDescendant}))`;
+}
+
+export async function findThread(
+  ctx: CommandContext,
+  threadId: string,
+  excludePrivateThreads?: boolean,
+) {
   const [t] = await ctx.db
     .select()
     .from(threads)
@@ -301,7 +324,8 @@ export async function findThread(ctx: CommandContext, threadId: string) {
       and(
         eq(threads.id, threadId),
         visiblePost(ctx.actor.memberId),
-        hasVisibleContent(ctx.actor.memberId),
+        sharedBranch(excludePrivateThreads),
+        hasVisibleContent(ctx.actor.memberId, excludePrivateThreads),
       ),
     );
   if (!t || !(await visibleChannel(ctx.db, ctx.actor, t.channelId)))
@@ -309,12 +333,20 @@ export async function findThread(ctx: CommandContext, threadId: string) {
   return t;
 }
 
+export async function readThread(
+  ctx: CommandContext,
+  threadId: string,
+  excludePrivateThreads?: boolean,
+) {
+  return (await findThread(ctx, threadId, excludePrivateThreads)) ?? missing();
+}
+
 export async function requireThread(
   ctx: CommandContext,
   threadId: string,
   access: "read" | "write" | "author" | "data-only" | "data-author" = "read",
 ) {
-  let t = (await findThread(ctx, threadId)) ?? missing();
+  let t = await readThread(ctx, threadId);
   if (access !== "read") {
     await requireChannel(
       ctx,
@@ -326,7 +358,7 @@ export async function requireThread(
       .from(threads)
       .where(eq(threads.id, t.id))
       .for("update");
-    t = (await findThread(ctx, threadId)) ?? missing();
+    t = await readThread(ctx, threadId);
     if (t.deletedAt || t.type === "activity") missing();
     if (
       (access === "author" || access === "data-author") &&

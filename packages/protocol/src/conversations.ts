@@ -587,7 +587,7 @@ export const conversationCommands = {
   listFiles: command(
     "thread.listFiles",
     "List files mentioned in the accessible branch",
-    threadId,
+    threadId.extend(sharedPosts),
     z.object({
       files: z.array(
         z.object({
@@ -603,7 +603,7 @@ export const conversationCommands = {
   fileMentions: command(
     "file.listMentions",
     "List visible posts that directly mention a file",
-    z.object({ projectId: id, path: relativeFilePath }),
+    z.object({ projectId: id, path: relativeFilePath, ...sharedPosts }),
     z.object({ threads: z.array(conversationThread) }),
     true,
   ),
@@ -950,7 +950,7 @@ export const conversationCommands = {
   getThread: command(
     "thread.get",
     "Read a thread and its ancestors",
-    threadId,
+    threadId.extend(sharedPosts),
     z.object({
       thread: conversationThread,
       ancestors: z.array(conversationThread),
@@ -1171,7 +1171,7 @@ export const conversationCommands = {
   listShares: command(
     "thread.listShares",
     "Read accessible shares",
-    threadId,
+    threadId.extend(sharedPosts),
     z.array(conversationThread),
     true,
   ),

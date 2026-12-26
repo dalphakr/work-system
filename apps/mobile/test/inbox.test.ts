@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { contextCommands as context } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { searchCommands as search } from "@work-system/protocol/search";
 
@@ -47,7 +48,14 @@ test("the mobile bridge requests matching list and badge filters without changin
   await rejected(api.call(c.listThreads, { channelId }));
   await rejected(api.call(c.listReplies, { threadId }));
   await rejected(api.call(search.threads, { query: "review" }));
-  for (const request of messages.slice(-5)) {
+  await rejected(api.call(c.getThread, { threadId }));
+  await rejected(api.call(c.listShares, { threadId }));
+  await rejected(api.call(c.listFiles, { threadId }));
+  await rejected(
+    api.call(c.fileMentions, { projectId: "project", path: "brief.md" }),
+  );
+  await rejected(api.call(context.getThread, { threadId }));
+  for (const request of messages.slice(-10)) {
     assert.equal(request.body.excludePrivateThreads, true);
     assert.equal(request.body.excludeRunEvents, undefined);
   }
