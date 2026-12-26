@@ -2,9 +2,11 @@ import UIKit
 
 /// Root tab bar study for the Work System iPhone app. Design code only.
 /// UIKit draws the bar, its Liquid Glass and the selection in every variant.
+/// Study v2: Home keeps an unread signal (a dot while channels or followed threads are unread),
+/// DMs and Activity keep counts, and the badge lookup no longer shadows its own name.
 final class TabStudy: UITabBarController {
-    /// current       Today's bar for comparison: long titles, filled symbol when selected, red badges on three tabs.
-    /// labels        Short titles, one outline symbol in both states, secondary ink when unselected, ink badges on DMs and Activity.
+    /// current       Today's bar for comparison: long titles, filled symbol when selected, red badges (Home count, Messages count, Notifications dot).
+    /// labels        Short titles, one outline symbol in both states, secondary ink when unselected, ink badges (Home dot, DMs and Activity counts).
     /// labels-light  Labels with light symbols and regular-weight titles set through UITabBarAppearance.
     /// icons         No visible titles, the same outline symbols, spoken names for VoiceOver, ink badges.
     /// icons-red     Icons with the system red badge, to judge badge emphasis.
@@ -77,10 +79,10 @@ final class TabStudy: UITabBarController {
         let inkBadges = variant != "current" && variant != "icons-red"
         for (index, destination) in Destination.allCases.enumerated() {
             guard let item = viewControllers?[index].tabBarItem else { continue }
-            let badge = unread ? badge(for: destination) : nil
-            item.badgeValue = badge?.text
+            let value = unread ? self.badge(for: destination) : nil
+            item.badgeValue = value?.text
             // iOS 26 may not announce badges by itself, so the spoken value is explicit.
-            item.accessibilityValue = badge?.spoken
+            item.accessibilityValue = value?.spoken
             if inkBadges {
                 item.badgeColor = .label
                 item.setBadgeTextAttributes([.foregroundColor: UIColor.systemBackground], for: .normal)
@@ -88,12 +90,14 @@ final class TabStudy: UITabBarController {
         }
     }
 
-    /// Today Home, Messages and Notifications all carry a badge.
-    /// The proposals badge DMs and Activity only, because mentions in channels already arrive in Activity.
+    /// Today Home carries a count of mentions and unread threads, Messages a count, Notifications a dot.
+    /// The proposals keep Home's unread signal as a dot (channel unread and mentions alike) and count mentions once, on Activity.
+    /// An empty badgeValue is UIKit's dot. Check its size in the screenshots.
     private func badge(for destination: Destination) -> (text: String, spoken: String)? {
         switch (variant == "current", destination) {
         case (true, .home): return ("12", "12 unread")
-        case (_, .messages): return ("3", "3 unread conversations")
+        case (false, .home): return ("", "Unread channels")
+        case (_, .messages): return ("3", "3 unread messages")
         case (true, .activity): return ("", "Unread notifications")
         case (false, .activity): return ("5", "5 unread")
         default: return nil
