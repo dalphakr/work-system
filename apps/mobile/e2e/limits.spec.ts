@@ -1,0 +1,82 @@
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
+import { androidDriver } from "./catalog";
+import { browserHost } from "./host";
+import { test } from "./samples";
+
+test.skip(
+  process.env.MOBILE_MEDIA_LIMITS !== "1",
+  "Set MOBILE_MEDIA_LIMITS=1 for the 150 MiB boundary fixtures.",
+);
+test("a cancelled GitHub read releases the handle and a full-size recording stays playable", async ({
+  page,
+  playwright,
+  scenario,
+}, info) => {
+  test.setTimeout(260000);
+  const serial = process.env.MOBILE_ANDROID_SERIAL;
+  const client = await playwright.request.newContext();
+  const phone = serial ? await androidDriver(serial, scenario.origin) : null;
+  const view = phone?.page ?? page;
+  const host = phone ? null : await browserHost(view, client, scenario.origin);
+  try {
+    view.setDefaultTimeout(12000);
+    const tap = async (name: string) =>
+      view.getByText(name, { exact: true }).first().click();
+    const button = async (name: string) =>
+      view.getByRole("button", { name, exact: true }).first().click();
+    await view.getByPlaceholder("team.example.com").fill(scenario.origin);
+    await view.getByRole("checkbox").check();
+    await button("Continue");
+    await view.getByLabel("Email", { exact: true }).fill(scenario.email);
+    await view.getByLabel("Password", { exact: true }).fill(scenario.password);
+    await button("Sign in");
+    await button("Project Files");
+    await tap("Dashboard");
+    await tap("assets");
+    await tap("Too large.pdf");
+    await expect(view.getByRole("alert")).toContainText(/too large/i);
+    await button("Back");
+    await tap("Long recording.wav");
+    await view
+      .getByText(/MB|Opening file/)
+      .first()
+      .waitFor();
+    await button("Back");
+    const started = Date.now();
+    await tap("Long recording.wav");
+    const clip = view.locator("audio");
+    await clip.waitFor({ timeout: 145000 });
+    await expect
+      .poll(() => clip.evaluate((el: HTMLAudioElement) => el.duration), {
+        timeout: 14000,
+      })
+      .toBeCloseTo((100 * 1024 ** 2 - 44) / 16000, 2);
+    const ready = Date.now() - started;
+    await clip.evaluate((el: HTMLAudioElement) => {
+      el.currentTime = 12;
+    });
+    await button("File menu");
+    await tap("Reload");
+    await view.getByRole("dialog").waitFor({ state: "hidden" });
+    if (host) await expect.poll(() => host.mediaResponses).toContain(204);
+    await expect
+      .poll(() => clip.evaluate((el: HTMLAudioElement) => el.currentTime))
+      .toBeCloseTo(12);
+    await writeFile(
+      info.outputPath("throughput.json"),
+      JSON.stringify({
+        size: 100 * 1024 ** 2,
+        readyMs: ready,
+        status: host?.mediaResponses,
+      }),
+    );
+    console.log("Opened 100 MiB in", ready, "ms");
+    if (phone) await writeFile(info.outputPath("recording.png"), phone.grab());
+    if (host) await expect.poll(() => host.activeTransfers()).toBe(0);
+  } finally {
+    await phone?.close();
+    host?.close();
+    await client.dispose();
+  }
+});

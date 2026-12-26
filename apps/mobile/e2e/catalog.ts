@@ -24,13 +24,14 @@ export async function androidDriver(serial: string, origin: string) {
   );
   const page = await view.page();
   page.setDefaultTimeout(12000);
+  const initialHeight = await page.evaluate(() => innerHeight);
   return {
     page,
     grab: () => adb("exec-out", "screencap", "-p"),
-    keyboard: () =>
-      /mInputShown=true|mIsInputViewShown=true/.test(
-        adb("shell", "dumpsys", "input_method").toString(),
-      ),
+    // The view resizes to the IME inset. dumpsys also contains historical
+    // input sessions, which can report a keyboard after it has been dismissed.
+    keyboard: (height: number) => initialHeight - height > 100,
+    initialHeight,
     tap: (x: number, y: number) =>
       adb("shell", "input", "tap", String(x), String(y)),
     async close() {
@@ -110,7 +111,13 @@ export async function catalog(
         ),
       };
     });
-    const evidence = { name, ...measurements, keyboard: phone?.keyboard() };
+    const evidence = {
+      name,
+      ...measurements,
+      keyboard: phone?.keyboard(measurements.height),
+      keyboardInset:
+        phone && Math.max(0, phone.initialHeight - measurements.height),
+    };
     reports.push(evidence);
     await writeFile(
       context.outputPath("screens.json"),
@@ -308,7 +315,7 @@ export async function catalog(
           ratio: devicePixelRatio,
           screen: window.screen.height,
         }));
-        if (!phone.keyboard() && target) {
+        if (!phone.keyboard(values.height) && target) {
           const x = Math.round((target.x + target.width / 2) * values.ratio);
           const y = Math.round(
             (target.y +
@@ -344,7 +351,11 @@ export async function catalog(
       await show("51-hangul");
       await reply().fill("Please confirm the changes.");
       await click("Send");
-      await expect(text("Please confirm the changes.")).toBeVisible();
+      await expect(
+        page
+          .getByRole("article")
+          .getByText("Please confirm the changes.", { exact: true }),
+      ).toBeVisible();
       await show("52-reply-sent");
       await back();
       await back();
@@ -420,6 +431,11 @@ export async function catalog(
         .first()
         .waitFor({ timeout: 12000 });
       await show("58-project-guide");
+      if (!firstStudy) {
+        await click("File menu");
+        await row("Reload");
+        await page.locator(".m-pdf-paper canvas").first().waitFor();
+      }
       if (!firstStudy && !phone) {
         await click("File menu");
         await row("Save a copy");
@@ -435,6 +451,8 @@ export async function catalog(
       await back();
       await back();
       await click("Home");
+    }
+    if (start === "all" || start === "files" || start === "attachments") {
       await row("campaign-files");
       await expect(text("Campaign.pdf")).toBeVisible();
       await show("58-attachments");

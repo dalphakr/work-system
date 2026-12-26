@@ -52,6 +52,7 @@ export async function browserHost(
   let socket: WebSocket | undefined, registered: string | undefined;
   const transfers = new Map<string, Buffer>();
   let holdReply = false;
+  const mediaResponses: number[] = [];
   let parts: Buffer[] = [];
   function cancel() {
     const old = socket;
@@ -105,6 +106,12 @@ export async function browserHost(
         maxRedirects: 0,
       });
       try {
+        mediaResponses.push(response.status());
+        if (response.status() === 204)
+          return {
+            status: 204,
+            revision: response.headers()["x-work-system-revision"],
+          };
         if (!response.ok())
           return {
             status: response.status(),
@@ -225,6 +232,7 @@ export async function browserHost(
   return {
     close: cancel,
     activeTransfers: () => transfers.size,
+    mediaResponses,
     commands,
     errors,
     exports,
