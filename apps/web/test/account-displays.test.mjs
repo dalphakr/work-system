@@ -753,6 +753,114 @@ test("account and registration states", async (t) => {
   );
 
   await t.test(
+    "A-62: horizontal wheels move an overflowing address without taking focus or changing its selection",
+    async () => {
+      const { SettingsCopyField } = await vite.ssrLoadModule(
+        "@work-system/ui/screens/settings/settings-parts",
+      );
+      const address =
+        "https://work-system-engineering-north-america.product-development.workspace.example.com:43123/github/callback";
+      const props = { label: "Callback URL", value: address };
+      await render(SettingsCopyField, { ...props, value: null });
+      await render(SettingsCopyField, props);
+      const input = host.querySelector("input");
+      // jsdom has neither layout nor default wheel scrolling.
+      Object.defineProperties(input, {
+        clientWidth: { value: 555 },
+        scrollWidth: { value: 760, configurable: true },
+      });
+      const wheel = (deltaX, deltaY = 0, extra = {}) => {
+        const event = new window.WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaX,
+          deltaY,
+          ...extra,
+        });
+        input.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      input.setSelectionRange(3, 10);
+      assert.equal(wheel(120), true);
+      assert.equal(input.scrollLeft, 120);
+      assert.notEqual(document.activeElement, input);
+      assert.equal(wheel(0, 90), false);
+      assert.equal(wheel(1, 90), false);
+      assert.equal(wheel(50, 0, { ctrlKey: true }), false);
+      assert.equal(input.scrollLeft, 120);
+      assert.equal(wheel(-120), true);
+      assert.equal(input.scrollLeft, 0);
+      assert.deepEqual([input.selectionStart, input.selectionEnd], [3, 10]);
+      assert.equal(input.value, address);
+      Object.defineProperty(input, "scrollWidth", {
+        value: 555,
+        configurable: true,
+      });
+      assert.equal(wheel(120), false);
+      assert.equal(input.scrollLeft, 0);
+      await render(SettingsCopyField, { ...props, value: null });
+      Object.defineProperty(input, "scrollWidth", { value: 760 });
+      assert.equal(wheel(120), false);
+      assert.equal(input.scrollLeft, 0);
+    },
+  );
+
+  await t.test(
+    "A-62: read-only edge shortcuts reveal either end and extend from the native selection anchor",
+    async () => {
+      const { SettingsCopyField } = await vite.ssrLoadModule(
+        "@work-system/ui/screens/settings/settings-parts",
+      );
+      const value = "https://work.example.com/github/webhook";
+      await render(SettingsCopyField, { label: "Webhook URL", value });
+      const input = host.querySelector("input");
+      Object.defineProperties(input, {
+        clientWidth: { value: 140 },
+        scrollWidth: { value: 270 },
+      });
+      const press = (key, extra = {}) => {
+        const event = new window.KeyboardEvent("keydown", {
+          key,
+          bubbles: true,
+          cancelable: true,
+          ...extra,
+        });
+        input.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      const selection = () => [
+        input.selectionStart,
+        input.selectionEnd,
+        input.scrollLeft,
+      ];
+      await act(async () => input.focus());
+      input.scrollLeft = 90;
+      press("ArrowLeft", { metaKey: true });
+      assert.deepEqual(selection(), [0, 0, 0]);
+      press("ArrowRight", { metaKey: true, shiftKey: true });
+      assert.deepEqual(selection(), [0, value.length, 130]);
+      press("ArrowRight", { metaKey: true });
+      assert.deepEqual(selection(), [value.length, value.length, 130]);
+      input.setSelectionRange(3, 9, "backward");
+      press("ArrowLeft", { metaKey: true, shiftKey: true });
+      assert.deepEqual(selection(), [0, 9, 0]);
+      assert.equal(input.selectionDirection, "backward");
+      press("ArrowRight", { metaKey: true, shiftKey: true });
+      assert.deepEqual(selection(), [9, value.length, 130]);
+      assert.equal(input.selectionDirection, "forward");
+      assert.equal(press("ArrowLeft", { shiftKey: true }), false);
+      assert.equal(press("ArrowLeft", { altKey: true }), false);
+      assert.equal(
+        press("ArrowLeft", { metaKey: true, isComposing: true }),
+        false,
+      );
+      assert.equal(press("c", { metaKey: true }), false);
+      assert.equal(press("Tab"), false);
+      assert.equal(input.value, value);
+    },
+  );
+
+  await t.test(
     "A-62: unavailable GitHub addresses never get copy controls or stale verification",
     async () => {
       const { GitHubAppAddresses } = await vite.ssrLoadModule(

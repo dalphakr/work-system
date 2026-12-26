@@ -48,6 +48,75 @@ export function addressCopyProps(
   };
 }
 
+/** WebKit can deliver wheel and line-boundary keys without moving read-only text. */
+export function useReadOnlyTextInput(value: string | null) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const field = input.current;
+    if (!field || !value) return;
+    const scroll = (event: WheelEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        Math.abs(event.deltaX) <= Math.abs(event.deltaY)
+      )
+        return;
+      const limit = field.scrollWidth - field.clientWidth;
+      if (limit <= 0) return;
+      const scale =
+        event.deltaMode === event.DOM_DELTA_PAGE
+          ? field.clientWidth
+          : event.deltaMode === event.DOM_DELTA_LINE
+            ? Number.parseFloat(getComputedStyle(field).lineHeight)
+            : 1;
+      const left = field.scrollLeft;
+      field.scrollLeft = Math.max(
+        0,
+        Math.min(limit, left + event.deltaX * scale),
+      );
+      if (field.scrollLeft !== left) event.preventDefault();
+    };
+    const moveToEdge = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.ctrlKey ||
+        !event.metaKey ||
+        (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+      )
+        return;
+      const { selectionStart, selectionEnd, selectionDirection } = field;
+      if (selectionStart === null || selectionEnd === null) return;
+      event.preventDefault();
+      const end = event.key === "ArrowRight";
+      const edge = end ? field.value.length : 0;
+      // Shift moves only the active end, even after reversing direction.
+      const anchor = event.shiftKey
+        ? selectionDirection === "backward"
+          ? selectionEnd
+          : selectionStart
+        : edge;
+      field.setSelectionRange(
+        Math.min(anchor, edge),
+        Math.max(anchor, edge),
+        end ? "forward" : "backward",
+      );
+      field.scrollLeft = end ? field.scrollWidth - field.clientWidth : 0;
+    };
+    // React's delegated wheel listener is passive. Cancel only a handled pan
+    // so browsers with native wheel scrolling don't apply the delta twice.
+    field.addEventListener("wheel", scroll, { passive: false });
+    field.addEventListener("keydown", moveToEdge);
+    return () => {
+      field.removeEventListener("wheel", scroll);
+      field.removeEventListener("keydown", moveToEdge);
+    };
+  }, [value]);
+  return input;
+}
+
 /** A read-only address with Copy at its end, such as a local network address. */
 export function SettingsCopyField({
   label,
@@ -75,7 +144,7 @@ export function SettingsCopyField({
   copyFailed?: boolean;
 }) {
   const inputId = useId();
-  const input = useRef<HTMLInputElement>(null);
+  const input = useReadOnlyTextInput(value);
   const button = useRef<HTMLButtonElement>(null);
   const statusId = showLabel && status ? `${inputId}-status` : undefined;
   const errorId = copyFailed ? `${inputId}-error` : undefined;

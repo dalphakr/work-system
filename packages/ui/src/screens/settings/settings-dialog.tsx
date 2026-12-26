@@ -217,6 +217,8 @@ function SettingsPanels({
                 label={entry.label}
                 icon={entry.icon}
                 active={entry.value === section}
+                // macOS WebKit skips native buttons without an explicit tab stop.
+                tabIndex={view === "list" ? 0 : undefined}
                 onSelect={() => selectSection(entry.value)}
               />
             ))}

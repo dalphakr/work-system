@@ -340,6 +340,7 @@ export type SidebarMenuItemProps = {
   /** Additional context for screen readers without changing the row name. */
   description?: string;
   disabled?: boolean;
+  tabIndex?: number;
   /** A 16px icon, usually a lucide icon. */
   icon: ReactNode;
   active?: boolean;
@@ -395,6 +396,7 @@ function SidebarRowButton({
   labelPlaceholder,
   description,
   disabled,
+  tabIndex,
   nested,
   icon,
   active = false,
@@ -409,6 +411,7 @@ function SidebarRowButton({
       type="button"
       data-slot={nested ? undefined : "sidebar-menu-item"}
       disabled={disabled}
+      tabIndex={tabIndex}
       aria-current={active ? "page" : undefined}
       aria-label={labelPlaceholder ? label : undefined}
       aria-description={description}

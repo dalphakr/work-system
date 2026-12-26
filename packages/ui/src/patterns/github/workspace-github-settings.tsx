@@ -30,6 +30,7 @@ import { cn } from "@work-system/ui/lib/utils";
 import { RetryButton } from "@work-system/ui/patterns/feedback/retry-button";
 import { PersonAvatar } from "@work-system/ui/patterns/pr/person-avatar";
 import type { ThreadPerson } from "@work-system/ui/patterns/thread/thread-parts";
+import { useReadOnlyTextInput } from "@work-system/ui/screens/settings/settings-parts";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -505,6 +506,7 @@ function CreatedApp({
   onEdit?: () => void;
 }) {
   const id = useId();
+  const input = useReadOnlyTextInput(name);
   return (
     <div data-slot="github-app" className="flex min-w-0 flex-col gap-1">
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
@@ -514,6 +516,7 @@ function CreatedApp({
         {canManage && <GitHubLink onClick={onEdit}>Edit on GitHub</GitHubLink>}
       </div>
       <Input
+        ref={input}
         id={id}
         type="text"
         value={name}

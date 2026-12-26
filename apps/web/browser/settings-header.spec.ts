@@ -19,6 +19,7 @@ test("narrow Settings keeps the current detail across Back and resize and moves 
     await page.goto("/");
     const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
     const back = dialog.getByRole("button", { name: "Back to Settings" });
+    const close = dialog.getByRole("button", { name: "Close", exact: true });
     const nav = dialog.getByRole("navigation", { name: "Settings" });
     const row = nav.getByRole("button", { name: "Profile", exact: true });
     const signIn = nav.getByRole("button", { name: "Sign-in", exact: true });
@@ -106,6 +107,10 @@ test("narrow Settings keeps the current detail across Back and resize and moves 
     await expect(row).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(signIn).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(row).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(signIn).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(dialog.getByRole("region", { name: "Sign-in" })).toBeFocused();
     await expect(
@@ -123,7 +128,13 @@ test("narrow Settings keeps the current detail across Back and resize and moves 
       appearance.getByRole("heading", { name: "Appearance", exact: true }),
     ).toBeVisible();
     await back.click();
-    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    const lastRow = nav.getByRole("button", { name: "About", exact: true });
+    await lastRow.focus();
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(lastRow).toBeFocused();
+    await close.click();
     await expect(dialog).toBeHidden();
     await openProfile();
     await page.keyboard.press("Escape");
