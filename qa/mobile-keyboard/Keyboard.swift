@@ -1,22 +1,33 @@
 final class PhoneFlow: XCTestCase {
     @MainActor
-    func testHangulInput() throws {
+    func record(_ name: String) async throws {
+        let server = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_MOTION"])
+        guard server.hasPrefix("http://127.0.0.1:") else { throw URLError(.badURL) }
+        let url = try XCTUnwrap(URL(string: server + "/" + name))
+        let (_, response) = try await URLSession.shared.data(from: url)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    }
+
+    @MainActor
+    func testHangulInput() async throws {
         let phone = Phone(self)
         try phone.launch()
         phone.thread()
         let app = phone.app
         let input = phone.wait(phone.web.textViews.firstMatch, "Reply")
+        try await record("open")
         input.tap()
         phone.wait(app.keyboards.firstMatch, "Reply keyboard")
         phone.capture("00-english")
+        try await record("stop")
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         settings.launch()
         func settle() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.85)) }
         func row(_ labels: [String], scroll: Int = 3) throws {
             settle()
-            let match = NSPredicate(format: "label IN %@ OR identifier IN %@", labels, labels)
+            let match = NSPredicate(format: "label IN %@ OR identifier IN %@ OR label BEGINSWITH %@", labels, labels, labels[0] + ",")
             for i in 0...scroll {
-                for candidates in [settings.staticTexts, settings.buttons, settings.cells] {
+                for candidates in [settings.cells, settings.buttons, settings.staticTexts] {
                     let element = candidates.matching(match).firstMatch
                     if element.exists && element.isHittable {
                         element.tap()
@@ -32,7 +43,9 @@ final class PhoneFlow: XCTestCase {
         }
         try row(["General", "GeneralSettings"])
         try row(["Keyboard", "KeyboardSettings"])
-        try row(["Keyboards", "KEYBOARDS"])
+        let keyboards = settings.cells.matching(identifier: "KEYBOARDS").firstMatch
+        phone.wait(keyboards, "Keyboard management row").tap()
+        settle()
         phone.capture("01-keyboards")
         if !settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Korean")).firstMatch.exists {
             try row(["Add New Keyboard…", "Add New Keyboard...", "Add New Keyboard", "Add New Keyboard… "])
@@ -42,6 +55,7 @@ final class PhoneFlow: XCTestCase {
                 search.tap()
                 search.typeText("Korean")
             }
+            phone.capture("02-candidates")
             try row(["Korean", "Korean (Republic of Korea)", "한국어"], scroll: 12)
             settle()
             phone.capture("02-select")

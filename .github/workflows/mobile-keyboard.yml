@@ -47,3 +47,4 @@ jobs:
             ${{ runner.temp }}/screens/attachments/*.png
             ${{ runner.temp }}/screens/attachments/*.jpg
             ${{ runner.temp }}/screens/attachments/*.jpeg
+            ${{ runner.temp }}/screens/motion/*.mov

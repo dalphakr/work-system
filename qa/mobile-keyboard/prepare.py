@@ -13,7 +13,8 @@ cut = s.index("xcodebuild -project", s.index("ditto -c -k"))
 s = s[:cut] + s[s.index("xcrun simctl bootstatus",cut):]
 script.write_text(s)
 driver = root / "scripts/run-xctest.py"
-driver.write_text(driver.read_text().replace('    "MOBILE_OTHER_ORIGIN", "MOBILE_OTHER_PASSWORD",',''))
+motion = Path(__file__).with_name("motion.py").read_text()
+driver.write_text(motion+"\n"+driver.read_text().replace('    "MOBILE_OTHER_ORIGIN", "MOBILE_OTHER_PASSWORD",','').replace('for target in targets:', 'fixture["MOBILE_MOTION"] = motion_url\nfor target in targets:'))
 probe = root / "e2e/ios.spec.ts"
 old = probe.read_text()
 begin = old[:old.index("  project,")]
