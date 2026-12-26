@@ -40,6 +40,7 @@ xcodebuild -project ios/WorkSystem.xcodeproj -scheme WorkSystem -configuration R
   -destination 'generic/platform=iOS' -derivedDataPath "$MOBILE_DERIVED" CODE_SIGNING_ALLOWED=NO build
 test -s "$MOBILE_DERIVED/Build/Products/Release-iphoneos/Work System.app/dist/index.html"
 xcrun simctl bootstatus "$device"
+xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3
 xcrun simctl install "$device" "$bundle"
 xcrun simctl launch --stdout="$base/launch.log" --stderr="$base/launch.err" "$device" app.work-system.mobile
 sleep 18
