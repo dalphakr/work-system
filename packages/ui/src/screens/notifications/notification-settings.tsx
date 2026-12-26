@@ -79,7 +79,7 @@ export function NotificationSettings({
         </Alert>
       )}
       <FieldSet className="max-w-sm">
-        <FieldLegend variant="label">Show banners for</FieldLegend>
+        <FieldLegend>Show banners for</FieldLegend>
         <RadioGroup
           value={value}
           disabled={saveState?.state === "saving"}

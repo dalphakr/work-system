@@ -2,6 +2,17 @@
 .ws-shell {
   @apply relative flex h-dvh min-h-0 min-w-0 overflow-hidden bg-sidebar text-foreground;
   --collapsed-app-menu-width: calc(var(--spacing) * 61);
+  --collapsed-tab-gap: 0px;
+  --rail-inset: 0px;
+}
+.ws-shell[data-sidebar-rail] {
+  --rail-inset: calc(var(--spacing) * 15);
+}
+@media (width >= 1024px) {
+  .ws-shell[data-sidebar-rail] {
+    --collapsed-app-menu-width: calc(var(--spacing) * 75);
+    --collapsed-tab-gap: calc(var(--spacing) * 2);
+  }
 }
 /* Keep the empty live region mounted without covering the desktop's embedded pages.
    A toast (or other portal content) restores the full overlay before it paints. */
@@ -48,8 +59,26 @@
   @apply absolute start-0 top-0 z-40;
   max-width: 100%;
 }
-.ws-shell[data-sidebar-cover] .ws-side:not(.is-collapsed) {
+.ws-shell[data-sidebar-cover] .ws-side:not(.is-collapsed, [data-rail-preview]) {
   @apply bottom-0 border-e border-border bg-sidebar shadow-sm;
+}
+/* The menu floats over the pane. Resizing it must never move the rail or
+   cover the first tab, even if the saved sidebar is wider than the toolbar. */
+.ws-side[data-rail-preview] {
+  @apply pointer-events-none bottom-0;
+}
+.ws-side[data-rail-preview] [data-slot="sidebar"] {
+  @apply overflow-visible;
+}
+.ws-side[data-rail-preview] [data-slot="app-menu"] {
+  @apply pointer-events-auto;
+  width: var(--collapsed-app-menu-width);
+}
+.ws-side[data-rail-preview] [data-slot="service-menu"] {
+  @apply pointer-events-auto;
+}
+.ws-side[data-rail-preview] [data-slot="menu-list-area"] {
+  @apply mb-1 rounded-lg border border-border bg-sidebar shadow-md;
 }
 .ws-sidebar-backdrop {
   @apply absolute inset-0 z-30 cursor-default bg-transparent;
@@ -83,9 +112,25 @@
   @apply absolute start-0 top-0 z-10;
   width: var(--collapsed-app-menu-width);
 }
+.ws-shell[data-sidebar-rail] .ws-main {
+  margin-inline-start: var(--rail-inset);
+}
+/* The title bar spans more than the rail. Let clicks below it reach the pane. */
+.ws-shell[data-sidebar-rail] .ws-side.is-collapsed {
+  @apply pointer-events-none bottom-0;
+}
+.ws-shell[data-sidebar-rail]
+  .ws-side.is-collapsed
+  :is([data-slot="app-menu"], [data-slot="app-list-area"]) {
+  @apply pointer-events-auto;
+}
 .ws-shell[data-sidebar-cover] .ws-top,
 .ws-side.is-collapsed ~ main .ws-top {
-  margin-inline-start: var(--collapsed-app-menu-width);
+  margin-inline-start: calc(
+    var(--collapsed-app-menu-width) +
+    var(--collapsed-tab-gap) -
+    var(--rail-inset)
+  );
 }
 .ws-top {
   @apply flex h-11 shrink-0 items-center gap-2;

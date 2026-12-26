@@ -40,7 +40,8 @@ function sidebarChannel(page: Page, name: string) {
   return page
     .getByRole("navigation", { name: "Home", exact: true })
     .locator('[data-slot="sidebar-channel-item"]')
-    .filter({ hasText: name });
+    .filter({ hasText: name })
+    .getByRole("button");
 }
 
 async function openChannel(page: Page, name: string) {
@@ -255,8 +256,11 @@ projectTest(
         return order.translation >= 0 && order.translation < order.docs;
       })
       .toBe(true);
-    await expect(sidebarChannel(page, "번역")).toContainText("Main");
-    await expect(sidebarChannel(page, "문서")).not.toContainText("Main");
+    await expect(sidebarChannel(page, "번역")).toHaveAccessibleDescription(
+      "Main channel",
+    );
+    await expect(sidebarChannel(page, "번역")).not.toContainText("Main");
+    await expect(sidebarChannel(page, "문서")).toHaveAccessibleDescription("");
     await capture(page, "20-set-main");
     await page.getByRole("button", { name: "Channel actions" }).click();
     await expect(

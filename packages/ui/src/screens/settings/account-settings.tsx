@@ -157,9 +157,11 @@ export function SignInSettings({
   return (
     <ItemGroup>
       <Item className="px-0">
-        <ItemContent>
+        <ItemContent className="basis-40">
           <ItemTitle>Email</ItemTitle>
-          <ItemDescription>{email}</ItemDescription>
+          <ItemDescription className="line-clamp-none wrap-anywhere">
+            {email}
+          </ItemDescription>
         </ItemContent>
         <ItemActions>
           <Button variant="outline" size="sm" onClick={onChangeEmail}>
@@ -169,9 +171,9 @@ export function SignInSettings({
       </Item>
       <Separator />
       <Item className="px-0">
-        <ItemContent>
+        <ItemContent className="basis-40">
           <ItemTitle>Password</ItemTitle>
-          <ItemDescription>
+          <ItemDescription className="line-clamp-none">
             Changing it signs you out on your other devices.
           </ItemDescription>
         </ItemContent>
@@ -532,7 +534,7 @@ export function SessionsSettings({
                   <Badge variant="secondary">This device</Badge>
                 ) : (
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
                     aria-label={`Sign out ${session.deviceName}`}
                     aria-busy={pending.includes(session.id) || undefined}
@@ -548,16 +550,18 @@ export function SessionsSettings({
           </div>
         ))}
       </ItemGroup>
-      <Button
-        variant="outline"
-        className="self-start"
-        aria-busy={endingOthers || undefined}
-        disabled={!hasOthers || endingSessions}
-        onClick={onSignOutOthers}
-      >
-        {endingOthers && <Spinner aria-hidden />}
-        Sign out of all other sessions
-      </Button>
+      <div className="border-t pt-4">
+        <Button
+          variant="outline"
+          size="sm"
+          aria-busy={endingOthers || undefined}
+          disabled={!hasOthers || endingSessions}
+          onClick={onSignOutOthers}
+        >
+          {endingOthers && <Spinner aria-hidden />}
+          Sign out of all other sessions
+        </Button>
+      </div>
     </div>
   );
 }

@@ -4,11 +4,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { accountCommands } from "@work-system/protocol/account";
-import { listen } from "../../local/src/http";
-import { Runtime } from "../../local/src/runtime";
 import { pluginCommands as c } from "@work-system/protocol/plugins";
 import { invoke, setupAccounts } from "../../../tests/e2e/setup-accounts";
 import { test } from "../../../tests/e2e/workspace";
+import { listen } from "../../local/src/http";
+import { Runtime } from "../../local/src/runtime";
 
 async function archive(directory: string, version: string) {
   const manifest = {
@@ -219,9 +219,8 @@ test("File-only packages warn at the verified stage and preserve the failed menu
         .getByRole("navigation", { name: "Apps" })
         .getByRole("button", { name: "Custom Apps", exact: true })
         .click();
-      await page.locator('button[aria-label="Add plugin"]').click();
       await page
-        .getByRole("menuitem", { name: "Add plugin…", exact: true })
+        .getByRole("button", { name: "Add plugin", exact: true })
         .click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("tab", { name: "Package", exact: true }).click();

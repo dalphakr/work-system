@@ -37,6 +37,7 @@ import {
   type PointerEventHandler,
   type ReactElement,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
   useEffect,
   useRef,
   useState,
@@ -153,6 +154,10 @@ function sidebarLimit(
 export function Sidebar({
   state,
   collapsed,
+  rail,
+  previewApp,
+  onPreviewApp,
+  onKeepApp,
   narrow,
   preview,
   reveal,
@@ -160,7 +165,7 @@ export function Sidebar({
   onTogglePointerEnter,
   onTogglePointerLeave,
   onPointerLeave,
-  onDestination,
+  onDestination: dismiss,
   openNotifications,
   edit,
   session,
@@ -183,6 +188,13 @@ export function Sidebar({
   appUpdate?: AppUpdateReady;
   state: Layout;
   collapsed: boolean;
+  rail: boolean;
+  previewApp?: string;
+  onPreviewApp: (
+    id: string,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => void;
+  onKeepApp: (id: string) => void;
   narrow: boolean;
   preview: boolean;
   reveal: () => void;
@@ -239,12 +251,43 @@ export function Sidebar({
           ),
       ) ?? [],
   );
+  const shellId = (id: AppId) =>
+    ({
+      home: "home",
+      dm: "dm",
+      files: "project-files",
+      agents: "agents",
+      data: "structured-data",
+      custom: "custom-apps",
+    })[id];
   const [pinnedId, selectPinned] = useState<string>();
-  const pinnedMenu =
-    state.app === "custom"
+  const [showTabs, setShowTabs] = useState(true);
+  // A hover only changes the menu being shown. Persist the app on selection.
+  const previewBuiltin = apps.find((app) => shellId(app.id) === previewApp);
+  const menuApp = previewBuiltin?.id ?? state.app;
+  const pinnedMenu = previewApp
+    ? pinned.find((row) => row.id === previewApp)
+    : state.app === "custom"
       ? pinned.find((row) => row.id === pinnedId)
       : undefined;
-  const [showTabs, setShowTabs] = useState(true);
+  const showingTabs =
+    vertical && (previewApp ? previewApp === TAB_LIST_APP_ID : showTabs);
+  const showingNotifications = !previewApp && state.notificationsOpen;
+  function selectMenu(id: string) {
+    const tabs = id === TAB_LIST_APP_ID;
+    const app = apps.find((app) => shellId(app.id) === id);
+    const plugin = pinned.find((row) => row.id === id);
+    if (!tabs && !app && !plugin) return;
+    setShowTabs(tabs);
+    selectPinned(plugin?.id);
+    edit((s) => {
+      if (tabs) s.notificationsOpen = false;
+      else selectApp(s, app?.id ?? "custom");
+    });
+  }
+  function keepPreview() {
+    if (previewApp) selectMenu(previewApp);
+  }
   useEffect(() => {
     const show = () => {
       selectPinned(undefined);
@@ -329,6 +372,10 @@ export function Sidebar({
     onDestination();
     edit((s) => jump(s, historyFrame, index));
   }
+  function onDestination() {
+    keepPreview();
+    dismiss();
+  }
   function open(place: ScreenLocation, background = false, keepMenu = false) {
     if (!keepMenu) onDestination();
     if (place.kind === "new-dm" && !background) {
@@ -350,6 +397,9 @@ export function Sidebar({
     location,
     command: callCommand,
     showDialog(render) {
+      // The dialog is mounted outside the menu and owns input until closed.
+      // A portalled dialog may swallow the pointer leave from the preview.
+      if (preview) dismiss();
       const entry = {
         render,
         close() {
@@ -390,15 +440,6 @@ export function Sidebar({
   const Notifications = features.find((f) => f.notifications)?.notifications;
   const has = (kind: string) =>
     features.some((f) => f.screens.some((screen) => screen.kind === kind));
-  const shellId = (id: AppId) =>
-    ({
-      home: "home",
-      dm: "dm",
-      files: "project-files",
-      agents: "agents",
-      data: "structured-data",
-      custom: "custom-apps",
-    })[id];
   const active = {
     workspaceId: session.workspace.id,
     memberId: session.member.id,
@@ -452,6 +493,7 @@ export function Sidebar({
     <div
       ref={sidebar}
       className={`ws-side ${collapsed ? "is-collapsed" : ""}`}
+      data-rail-preview={(rail && preview) || undefined}
       style={!narrow && !collapsed ? { width } : undefined}
       onPointerLeave={onPointerLeave}
       onClickCapture={(event) => {
@@ -460,13 +502,16 @@ export function Sidebar({
     >
       <ShellSidebar
         appUpdate={appUpdate}
-        layout={portrait ? "portrait" : "landscape"}
+        layout={!rail && portrait ? "portrait" : "landscape"}
+        railOnly={rail && collapsed}
+        onDismissOverlay={
+          !collapsed && (narrow || preview) ? dismiss : undefined
+        }
+        onPreviewApp={rail ? onPreviewApp : undefined}
         collapsed={collapsed}
         preview={preview}
         selectedAppId={
-          vertical && showTabs
-            ? TAB_LIST_APP_ID
-            : (pinnedMenu?.id ?? shellId(state.app))
+          showingTabs ? TAB_LIST_APP_ID : (pinnedMenu?.id ?? shellId(menuApp))
         }
         pinnedApps={pinned.map((row) => ({
           id: row.id,
@@ -504,25 +549,14 @@ export function Sidebar({
         }}
         workspace={{ name: session.workspace.name }}
         notificationsUnread={Boolean(unread?.notifications)}
-        notificationsOpen={Boolean(Notifications) && state.notificationsOpen}
+        notificationsOpen={Boolean(Notifications) && showingNotifications}
         otherWorkspacesUnread={otherUnread}
         appUnread={marks}
         onSelectApp={(id) => {
-          if (id === TAB_LIST_APP_ID) {
-            // 05 NT-12: the tab list button closes the notification list like an app.
-            setShowTabs(true);
-            edit((s) => {
-              s.notificationsOpen = false;
-            });
-            return;
-          }
+          selectMenu(id);
+          if (rail) onKeepApp(id);
           const selected = pinned.find((row) => row.id === id);
-          selectPinned(selected?.id);
-          if (selected) {
-            setShowTabs(false);
-            edit((s) => {
-              selectApp(s, "custom");
-            });
+          if (selected)
             open(
               pluginLocation(
                 { pluginId: selected.id, entrypoint: "global" },
@@ -531,24 +565,18 @@ export function Sidebar({
               false,
               true,
             );
-            return;
-          }
-          const app = apps.find((app) => shellId(app.id) === id);
-          if (app) {
-            edit((s) => {
-              selectApp(s, app.id);
-            });
-            setShowTabs(false);
-          }
         }}
-        onToggleSidebar={onToggle}
+        onToggleSidebar={() => {
+          keepPreview();
+          onToggle();
+        }}
         onTogglePointerEnter={onTogglePointerEnter}
         onTogglePointerLeave={onTogglePointerLeave}
         onOpenHistory={history}
         renderHistoryButton={historyButton}
         onClearHistory={() => edit(clearHistory)}
         onOpenNotifications={() => {
-          if (!collapsed && state.notificationsOpen)
+          if (!collapsed && showingNotifications)
             edit((s) => {
               s.notificationsOpen = false;
             });
@@ -657,7 +685,7 @@ export function Sidebar({
             <AccountMenuContent
               name={session.member.name}
               email={session.member.email}
-              side={portrait ? "top" : "right"}
+              side={portrait && !rail ? "top" : "right"}
               extraItems={extra("accountMenu", [
                 "profile",
                 "settings",
@@ -679,12 +707,12 @@ export function Sidebar({
         <div
           className={
             // The Structured Data menu scrolls only its table list, so it takes the menu's height.
-            state.app === "data"
+            menuApp === "data"
               ? "flex h-full min-w-0 flex-col px-1"
               : "flex min-h-full min-w-0 flex-col px-1"
           }
         >
-          {Notifications && state.notificationsOpen ? (
+          {Notifications && showingNotifications ? (
             <div className="-mx-1 flex flex-1 flex-col">
               <Notifications
                 {...sidebarProps}
@@ -692,7 +720,7 @@ export function Sidebar({
                 markingAllAsRead={markingAllNotificationsRead}
               />
             </div>
-          ) : vertical && showTabs ? (
+          ) : showingTabs ? (
             tabs
           ) : pinnedMenu ? (
             <PluginSidebarMenu
@@ -740,7 +768,7 @@ export function Sidebar({
             />
           ) : (
             <>
-              {state.app === "home" && (
+              {menuApp === "home" && (
                 <div className="-mx-1 flex flex-1 flex-col">
                   <WorkspaceHome
                     {...sidebarProps}
@@ -754,7 +782,7 @@ export function Sidebar({
               {sections
                 .filter(
                   (sec) =>
-                    sec.app === state.app &&
+                    sec.app === menuApp &&
                     !(
                       sec.app === "home" &&
                       ["projects", "workspace-channels"].includes(sec.id)
@@ -774,7 +802,7 @@ export function Sidebar({
                   >
                     {/* No divider below the menu header (design 03). The AI Models & Agents
                         menu lists its items without dividers. */}
-                    {index > 0 && state.app !== "agents" && (
+                    {index > 0 && menuApp !== "agents" && (
                       <Separator className="my-2" />
                     )}
                     {!ownHeading && (

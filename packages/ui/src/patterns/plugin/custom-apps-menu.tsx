@@ -4,7 +4,6 @@ import {
   AlertTitle,
 } from "@work-system/ui/components/ui/alert";
 import { Badge } from "@work-system/ui/components/ui/badge";
-import { Button } from "@work-system/ui/components/ui/button";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -12,21 +11,16 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@work-system/ui/components/ui/context-menu";
-import { DropdownMenuItem } from "@work-system/ui/components/ui/dropdown-menu";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@work-system/ui/components/ui/empty";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@work-system/ui/components/ui/tooltip";
 import { RetryButton } from "@work-system/ui/patterns/feedback/retry-button";
-import { RuntimeDisconnected } from "@work-system/ui/patterns/files/file-tree-menu";
+import {
+  RUNTIME_DISCONNECTED_HINT,
+  RuntimeDisconnected,
+} from "@work-system/ui/patterns/files/file-tree-menu";
 import type { FilesClient } from "@work-system/ui/patterns/files/files-types";
 import {
   OpenMenuItems,
@@ -41,9 +35,9 @@ import {
 import {
   CircleAlertIcon,
   CircleOffIcon,
+  CompassIcon,
   FolderOpenIcon,
   InfoIcon,
-  LayoutGridIcon,
   PinIcon,
   PinOffIcon,
   PlusIcon,
@@ -89,7 +83,7 @@ export type CustomAppsMenuProps = {
   activePluginId?: string;
   /** Address of the focused plugin for consumers that have only a location. */
   activePluginName?: string;
-  /** Load from folder… needs the local runtime (PA-12). */
+  /** Load from folder needs the local runtime (PA-12). */
   client: FilesClient;
   onAddPlugin?: () => void;
   onBrowsePlugins?: () => void;
@@ -145,6 +139,16 @@ export function CustomAppsMenu({
 }: CustomAppsMenuProps) {
   const catalog = getCustomAppsCatalog(plugins);
   const hasBuiltIns = catalog.builtIn.length > 0;
+  const disconnected = client === "runtime-disconnected";
+  const loadFromFolder = onLoadFromFolder && (
+    <SidebarMenuItem
+      label="Load from folder"
+      icon={<FolderOpenIcon aria-hidden />}
+      disabled={disconnected}
+      description={disconnected ? RUNTIME_DISCONNECTED_HINT : undefined}
+      onSelect={onLoadFromFolder}
+    />
+  );
   const activeId =
     activePluginId ?? plugins.find((row) => row.name === activePluginName)?.id;
 
@@ -226,89 +230,61 @@ export function CustomAppsMenu({
 
   return (
     <>
-      <SidebarItems>
-        <SidebarGroupLabel
-          type="base"
-          label="Apps"
-          menu={{
-            label: "Add plugin",
-            items: (
-              <>
-                {onBrowsePlugins && (
-                  <DropdownMenuItem onClick={onBrowsePlugins}>
-                    <LayoutGridIcon aria-hidden />
-                    Browse plugins…
-                  </DropdownMenuItem>
+      {(onBrowsePlugins || onAddPlugin || loadFromFolder) && (
+        <SidebarItems>
+          {onBrowsePlugins && (
+            <SidebarMenuItem
+              label="Browse plugins"
+              icon={<CompassIcon aria-hidden />}
+              onSelect={onBrowsePlugins}
+            />
+          )}
+          {onAddPlugin && (
+            <SidebarMenuItem
+              label="Add plugin"
+              icon={<PlusIcon aria-hidden />}
+              onSelect={onAddPlugin}
+            />
+          )}
+          {loadFromFolder && disconnected ? (
+            <RuntimeDisconnected>{loadFromFolder}</RuntimeDisconnected>
+          ) : (
+            loadFromFolder
+          )}
+        </SidebarItems>
+      )}
+      {(state !== "ready" || catalog.added.length > 0) && (
+        <SidebarItems>
+          <SidebarGroupLabel type="base" label="Apps" />
+          {state === "loading" &&
+            (hasBuiltIns ? (
+              // Match the retry panel so the built-in shortcuts stay in place.
+              <div className="flex min-h-18 flex-col justify-center gap-0.5">
+                <SidebarItemsSkeleton count={2} />
+              </div>
+            ) : (
+              <SidebarItemsSkeleton count={1} />
+            ))}
+          {state === "error" && (
+            <div className={hasBuiltIns ? "min-h-18 px-2" : "px-2"}>
+              <Alert variant="destructive">
+                <CircleAlertIcon aria-hidden />
+                <AlertTitle>Couldn't load plugins.</AlertTitle>
+                {onRetry && (
+                  <AlertDescription className="mt-2">
+                    <RetryButton
+                      className="text-foreground"
+                      size="xs"
+                      onClick={onRetry}
+                    />
+                  </AlertDescription>
                 )}
-                <DropdownMenuItem onClick={onAddPlugin}>
-                  <PlusIcon aria-hidden />
-                  Add plugin…
-                </DropdownMenuItem>
-                {client === "desktop" ? (
-                  <DropdownMenuItem onClick={onLoadFromFolder}>
-                    <FolderOpenIcon aria-hidden />
-                    Load from folder…
-                  </DropdownMenuItem>
-                ) : (
-                  <RuntimeDisconnected>
-                    <DropdownMenuItem disabled>
-                      <FolderOpenIcon aria-hidden />
-                      Load from folder…
-                    </DropdownMenuItem>
-                  </RuntimeDisconnected>
-                )}
-              </>
-            ),
-          }}
-        />
-        {onBrowsePlugins && (
-          <div className="flex px-2 pb-1">
-            <Button variant="ghost" size="sm" onClick={onBrowsePlugins}>
-              <LayoutGridIcon data-icon="inline-start" />
-              Browse plugins
-            </Button>
-          </div>
-        )}
-        {state === "loading" && (
-          <SidebarItemsSkeleton count={hasBuiltIns ? 4 : 1} />
-        )}
-        {state === "error" && (
-          // Reserve the four skeleton rows (h-8 plus three gap-0.5 spaces)
-          // while the verified Built-in list stays below the alert.
-          <div className={hasBuiltIns ? "min-h-33.5 px-2" : "px-2"}>
-            <Alert variant="destructive">
-              <CircleAlertIcon aria-hidden />
-              <AlertTitle>Couldn't load plugins.</AlertTitle>
-              {onRetry && (
-                <AlertDescription className="mt-2">
-                  <RetryButton
-                    className="text-foreground"
-                    size="xs"
-                    onClick={onRetry}
-                  />
-                </AlertDescription>
-              )}
-            </Alert>
-          </div>
-        )}
-        {state === "ready" && catalog.added.length === 0 && (
-          <Empty className="min-h-33.5 gap-3 p-4">
-            <EmptyHeader className="gap-1">
-              <EmptyTitle>No plugins added yet</EmptyTitle>
-              <EmptyDescription className="text-xs/relaxed">
-                Add a plugin from a project folder, a package, or an MCP server.
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button variant="outline" size="sm" onClick={onAddPlugin}>
-                <PlusIcon data-icon="inline-start" />
-                Add plugin
-              </Button>
-            </EmptyContent>
-          </Empty>
-        )}
-        {state === "ready" && catalog.added.map(renderRow)}
-      </SidebarItems>
+              </Alert>
+            </div>
+          )}
+          {state === "ready" && catalog.added.map(renderRow)}
+        </SidebarItems>
+      )}
       {(hasBuiltIns || state === "loading") && (
         <SidebarItems>
           <SidebarGroupLabel type="base" label="Built-in" />

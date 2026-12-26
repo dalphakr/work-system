@@ -49,12 +49,12 @@ export const existingRepositoryValues: NewProjectValues = {
   memberIds: ["jinsu"],
 };
 
-/** New repository with PJ-04 defaults: Public, repository name left to the default. */
+/** New repository with the editable PJ-04 defaults. */
 export const newRepositoryValues: NewProjectValues = {
   source: "new",
   repository: null,
   owner: "teamname",
-  repositoryName: "",
+  repositoryName: "Design",
   name: "Design",
   identifier: "DES",
   visibility: "public",

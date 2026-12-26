@@ -62,6 +62,7 @@ export interface NavigationSettingsContentProps {
 function NavigationChoice<T extends string>({
   field,
   label,
+  description,
   value,
   options,
   onChange,
@@ -70,6 +71,7 @@ function NavigationChoice<T extends string>({
 }: {
   field: NavigationField;
   label: string;
+  description?: string;
   value: T;
   options: readonly (readonly [T, string])[];
   onChange: (value: T) => void;
@@ -79,19 +81,26 @@ function NavigationChoice<T extends string>({
   const message = error?.field === field ? error.message : undefined;
   return (
     <div className="grid min-w-0 gap-1">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <label
-          htmlFor={field}
-          className={
-            field === "sidebar-mode" || field === "floating-click-outside"
-              ? "text-sm font-medium"
-              : "text-sm"
-          }
-        >
-          {label}
-        </label>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex grow basis-36 flex-col gap-1">
+          <label
+            htmlFor={field}
+            className={
+              field === "sidebar-mode" || field === "floating-click-outside"
+                ? "text-sm font-medium"
+                : "text-sm"
+            }
+          >
+            {label}
+          </label>
+          {description && (
+            <p className="text-caption/5 tracking-normal text-muted-foreground">
+              {description}
+            </p>
+          )}
+        </div>
         <NativeSelect
-          className="min-w-0 max-w-1/2 shrink-0"
+          className="w-52 min-w-0 max-w-full"
           id={field}
           value={value}
           disabled={disabled}
@@ -141,17 +150,17 @@ export function NavigationSettingsContent({
       <NavigationChoice
         field="sidebar-mode"
         label="Open sidebar items"
+        description={
+          sidebarMode === "preview"
+            ? "Double-click a preview or start writing to keep it open."
+            : undefined
+        }
         value={sidebarMode}
         options={sidebarOptions}
         onChange={(value) => onChange({ field: "sidebar-mode", value })}
         disabled={pending}
         error={error}
       />
-      {sidebarMode === "preview" && (
-        <p className="text-xs text-muted-foreground">
-          Double-click a preview or start writing to keep it open.
-        </p>
-      )}
       <NavigationChoice
         field="floating-click-outside"
         label="Click outside a floating tab"
@@ -163,10 +172,10 @@ export function NavigationSettingsContent({
         disabled={pending}
         error={error}
       />
-      <div className="grid gap-4">
+      <div className="grid gap-5 border-t pt-4">
         {areas.map(([area, label]) => (
           <fieldset key={area} className="min-w-0 grid gap-2">
-            <legend className="sticky top-0 z-10 w-full bg-background py-1 text-sm font-medium">
+            <legend className="sticky top-0 z-10 w-full bg-background py-1 text-base font-medium">
               {label}
             </legend>
             {gestures.map(([gesture, name]) => {
@@ -189,14 +198,18 @@ export function NavigationSettingsContent({
           </fieldset>
         ))}
       </div>
-      <div className="flex flex-col gap-2">
-        <p id={resetScope} className="text-sm text-muted-foreground">
+      <div className="flex flex-wrap items-start gap-3 border-t pt-4">
+        <p
+          id={resetScope}
+          className="grow basis-56 text-caption/5 tracking-normal text-muted-foreground"
+        >
           Reset how sidebar items open, what happens when you click outside a
           floating tab, and how links and items open in all frames, floating
           tabs, and drawers.
         </p>
         <Button
           variant="outline"
+          size="sm"
           aria-describedby={
             resetError ? `${resetScope} ${resetFailure}` : resetScope
           }
@@ -206,7 +219,7 @@ export function NavigationSettingsContent({
           Reset to defaults
         </Button>
         {resetError && (
-          <FieldError id={resetFailure} className="wrap-anywhere">
+          <FieldError id={resetFailure} className="basis-full wrap-anywhere">
             {resetError}
           </FieldError>
         )}

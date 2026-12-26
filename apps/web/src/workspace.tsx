@@ -188,6 +188,15 @@ export interface WorkspaceProps {
 }
 
 const narrowSidebar = "(width < 1024px)";
+// Reserve the 60px rail only where a 480px pane still fits.
+const roomForRail = "(width >= 544px)";
+
+function canPreview(event: ReactPointerEvent<HTMLButtonElement>) {
+  return (
+    (event.pointerType === "mouse" || event.pointerType === "pen") &&
+    window.matchMedia("(any-hover: hover) and (any-pointer: fine)").matches
+  );
+}
 
 const floatingInside = [
   ".ws-floating-position",
@@ -298,24 +307,35 @@ export function Workspace({
     () => window.matchMedia(narrowSidebar).matches,
   );
   const [sidebarDrawer, setSidebarDrawer] = useState(false);
-  const [sidebarPreview, setSidebarPreview] = useState(false);
+  const [railFits, setRailFits] = useState(
+    () => window.matchMedia(roomForRail).matches,
+  );
+  const [peek, setPeek] = useState<{ app?: string; sticky?: boolean }>();
+  const sidebarPreview = !!peek;
+  const hasRail = railFits && (narrow || state.collapsed);
   const overSidebarToggle = useRef(false);
   const suppressSidebarPreview = useRef(false);
   useLayoutEffect(() => {
     const query = window.matchMedia(narrowSidebar);
+    const rail = window.matchMedia(roomForRail);
     const change = () => {
       setSidebarDrawer(false);
-      setSidebarPreview(false);
+      setPeek(undefined);
+      setRailFits(rail.matches);
       suppressSidebarPreview.current = overSidebarToggle.current;
       setNarrow(query.matches);
     };
     query.addEventListener("change", change);
-    return () => query.removeEventListener("change", change);
+    rail.addEventListener("change", change);
+    return () => {
+      query.removeEventListener("change", change);
+      rail.removeEventListener("change", change);
+    };
   }, []);
   const overlayOpen = sidebarPreview || (narrow && sidebarDrawer);
   const sidebarCollapsed = !overlayOpen && (narrow || state.collapsed);
   const revealSidebar = useCallback(() => {
-    setSidebarPreview(false);
+    setPeek(undefined);
     if (narrow) setSidebarDrawer(true);
     else
       edit((s) => {
@@ -336,14 +356,17 @@ export function Workspace({
     }
   }
   function previewSidebar(event: ReactPointerEvent<HTMLButtonElement>) {
-    if (
-      (event.pointerType !== "mouse" && event.pointerType !== "pen") ||
-      !window.matchMedia("(any-hover: hover) and (any-pointer: fine)").matches
-    )
-      return;
+    if (!canPreview(event)) return;
     overSidebarToggle.current = true;
     if (sidebarCollapsed && !suppressSidebarPreview.current && !event.buttons)
-      setSidebarPreview(true);
+      setPeek({});
+  }
+  function previewApp(
+    app: string,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) {
+    if (!canPreview(event) || event.buttons) return;
+    setPeek({ app, sticky: peek?.sticky });
   }
   function leaveSidebarToggle() {
     overSidebarToggle.current = false;
@@ -359,12 +382,21 @@ export function Workspace({
   function dismissSidebarDrawer(restoreFocus = false) {
     if (!overlayOpen) return;
     suppressSidebarPreview.current = overSidebarToggle.current;
-    setSidebarPreview(false);
+    setPeek(undefined);
     setSidebarDrawer(false);
-    if (restoreFocus) focusSidebarToggle();
+    if (restoreFocus) {
+      const button =
+        peek?.app &&
+        document.querySelector<HTMLButtonElement>(
+          `.ws-side button[data-app-id="${CSS.escape(peek.app)}"]`,
+        );
+      if (button) button.focus({ preventScroll: true });
+      else focusSidebarToggle();
+    }
   }
   function openNotifications() {
     edit((s) => showNotifications(s, !narrow && !sidebarPreview));
+    if (sidebarPreview) setPeek({ sticky: true });
     if (narrow && !overlayOpen) setSidebarDrawer(true);
   }
   useHistoryPermissions(state, edit, session);
@@ -1024,6 +1056,7 @@ export function Workspace({
           selectApp(s, app.id);
         });
         announceAppChosen();
+        if (sidebarCollapsed || sidebarPreview) setPeek({ sticky: true });
       }
     } else if (mod && code === "KeyR") {
       reloadFrame(state.focus);
@@ -1449,6 +1482,7 @@ export function Workspace({
       className="ws-shell flex-1"
       data-window-controls-in-banner={modelNeedsAttention || undefined}
       data-sidebar-overlay={narrow || undefined}
+      data-sidebar-rail={hasRail || undefined}
       data-sidebar-cover={narrow || sidebarPreview || undefined}
       {...drag.handlers}
       data-dragging={!!drag.preview || undefined}
@@ -1486,13 +1520,19 @@ export function Workspace({
         sidebarMode={sidebarMode}
         state={state}
         collapsed={sidebarCollapsed}
+        rail={hasRail && !sidebarDrawer}
+        previewApp={peek?.app}
+        onPreviewApp={previewApp}
+        onKeepApp={(app) => setPeek({ app, sticky: true })}
         narrow={narrow}
         preview={sidebarPreview}
         reveal={revealSidebar}
         onToggle={toggleSidebar}
         onTogglePointerEnter={previewSidebar}
         onTogglePointerLeave={leaveSidebarToggle}
-        onPointerLeave={() => setSidebarPreview(false)}
+        onPointerLeave={() => {
+          if (!peek?.sticky) setPeek(undefined);
+        }}
         onDestination={() => dismissSidebarDrawer()}
         openNotifications={openNotifications}
         edit={edit}

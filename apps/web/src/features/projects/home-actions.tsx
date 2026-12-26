@@ -123,7 +123,16 @@ export function useHomeProjectActions(
     id,
     title: `${byId.get(id)?.project.name} | Issues`,
   });
+  const projectSettings = (project: Project) => ({
+    kind: "project",
+    id: project.id,
+    title: projectSettingsTitle(project.name),
+  });
   const projectActions: HomeMenuProjectActions = {
+    onOpenSettings: (id) => {
+      const row = byId.get(id);
+      if (row) p.navigate(projectSettings(row.project));
+    },
     onOpenIssues: (id, target) => open(issues(id), target),
     onCopyIssuesLink: (id) => copy(issues(id)),
     onOpenCurrentIssue: (id, target) => {
@@ -159,11 +168,7 @@ export function useHomeProjectActions(
       if (!row) return null;
       const { project, query } = row,
         checkout = query?.data;
-      const settings = {
-        kind: "project",
-        id,
-        title: projectSettingsTitle(project.name),
-      };
+      const settings = projectSettings(project);
       return (
         <ProjectMenuItems
           localFolder={

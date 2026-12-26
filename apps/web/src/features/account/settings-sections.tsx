@@ -34,7 +34,10 @@ import { type ReactNode, useEffect, useState } from "react";
 import { notifyFailure } from "../../action-failure";
 import type { ScreenProps } from "../../feature";
 import { canManageIntegratedServer } from "../../registered-workspaces";
+import { key as conversationKey } from "../conversations/data";
+import { projectKey } from "../projects/data";
 import { GitHubSettings } from "../projects/github";
+import { searchScope } from "../search/queries";
 import { WorkspaceArchivedDatabases } from "../structured-data/archived-databases";
 import { WorkspaceAbout } from "./about";
 import { messageError } from "./access-form";
@@ -120,6 +123,7 @@ function Names({
   command: Peer["command"];
   refresh: () => Promise<void>;
 }) {
+  const client = useQueryClient();
   const feedback = useSaveFeedback();
   const name = workspace ? identity.workspace.name : identity.member.name;
   const [draft, setDraft] = useState<string | null>(null);
@@ -143,7 +147,28 @@ function Names({
     mutationFn: async (file: File | null) =>
       command(settings.profile, { photo: file ? await readPhoto(file) : null }),
     gcTime: 0,
-    onSuccess: refresh,
+    onSuccess: () => {
+      // These views cache their own copies of the member image. Refresh them
+      // even if the socket misses the member.updated event during reconnect.
+      const access = { session: identity, command };
+      const conversations = conversationKey(access);
+      const search = searchScope(access);
+      const databases = ["rdb", identity.workspace.id, identity.member.id];
+      for (const queryKey of [
+        [...conversations, "members"],
+        [...conversations, "channel-members"],
+        [...conversations, "channel"],
+        [...conversations, "dm"],
+        [...conversations, "notices"],
+        [...projectKey(access), commands.listMembers.name],
+        [...search, "filter-members"],
+        [...search, "filter-direct"],
+        [...databases, "members"],
+        [...databases, "member-candidates"],
+      ])
+        void client.invalidateQueries({ queryKey });
+      return refresh();
+    },
     onError: (error, file) => {
       feedback.failed(error, () => {
         photo.mutate(file);

@@ -19,6 +19,7 @@ import {
   ReceiptTextIcon,
   TimerIcon,
 } from "lucide-react";
+import { fn } from "storybook/test";
 import type { CrmCompany } from "./crm-example";
 import type { BuiltInPackageKey, CustomAppsPlugin } from "./custom-apps-menu";
 import type { PluginIdentity } from "./plugin-types";
@@ -77,6 +78,12 @@ export const pdfPlugin = {
   description: "Read PDF files.",
   version: "0.1.0",
 } as const satisfies PluginIdentity & { description: string; version: string };
+
+export const customAppsActions = {
+  onBrowsePlugins: fn<() => void>(),
+  onAddPlugin: fn<() => void>(),
+  onLoadFromFolder: fn<() => void>(),
+};
 
 export const builtInPlugins = [markdownPlugin, mediaPlugin, pdfPlugin] as const;
 export const builtInInstallations = builtInPlugins.map(

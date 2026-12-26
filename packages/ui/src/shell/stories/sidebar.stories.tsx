@@ -281,8 +281,43 @@ export const BackEntriesMenu: Story = {
   ),
 };
 
-/** Collapsed (02 S-07): only the App Menu stays. */
+/** The App Menu and landscape rail stay visible with the detail menu closed. */
 export const Collapsed: Story = {
+  render: () => (
+    <Sidebar
+      collapsed
+      railOnly
+      selectedAppId="home"
+      pinnedApps={pinnedApps}
+      account={{ name: "CN" }}
+      workspace={workspace}
+      onPreviewApp={fn()}
+    />
+  ),
+};
+
+/** Scroll to the pinned app while the update and account controls stay at the bottom. */
+export const ShortRail: Story = {
+  render: () => (
+    <div className="h-80">
+      <Sidebar
+        collapsed
+        railOnly
+        showTabListButton
+        selectedAppId="dm"
+        pinnedApps={pinnedApps}
+        appUnread={{ home: { count: 103 }, dm: { unread: true } }}
+        appUpdate={{ version: "0.1.1", onRestart: fn() }}
+        account={account}
+        workspace={workspace}
+        onPreviewApp={fn()}
+      />
+    </div>
+  ),
+};
+
+/** Compact windows reserve just the App Menu. */
+export const Compact: Story = {
   render: () => (
     <Sidebar
       collapsed

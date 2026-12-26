@@ -27,6 +27,7 @@ import {
   type LinkLocalFolderDialogProps,
   type LinkLocalFolderMethod,
 } from "./link-local-folder-dialog";
+import { suggestRepositoryName } from "./new-project-defaults";
 import {
   NewProjectDialog,
   type NewProjectDialogProps,
@@ -67,12 +68,46 @@ async function openCombobox(canvasElement: HTMLElement, label: string) {
   await userEvent.click(await body.findByLabelText(label));
 }
 
+/** Stand in for projects.identifier in the offline preview. */
+function previewIdentifier(name: string, repository: string) {
+  if (!name.trim()) return "";
+  const words =
+    name.match(/[A-Za-z]+/g) ?? repository.match(/[A-Za-z]+/g) ?? [];
+  const first = words[0] ?? "Project";
+  const prefix =
+    words.length > 1
+      ? first.slice(0, 2) + words.at(-1)?.charAt(0)
+      : first.slice(0, 3);
+  return prefix.toUpperCase().padEnd(2, "X");
+}
+
 /** New project with the values wired to state. */
 function NewProject({
   initialValues = existingRepositoryValues,
   ...props
 }: Partial<NewProjectDialogProps> & { initialValues?: NewProjectValues }) {
-  const [values, setValues] = useState(initialValues);
+  const [edits, setEdits] = useState<Partial<NewProjectValues>>({});
+  const values = { ...initialValues, ...edits };
+  values.owner ??= (props.owners ?? owners)[0]?.login ?? null;
+  if (
+    values.source === "existing" &&
+    edits.repository !== undefined &&
+    edits.name === undefined
+  ) {
+    values.name = edits.repository?.split("/")[1] ?? "";
+  }
+  const slug = suggestRepositoryName(values.name);
+  if (!props.errors?.repositoryName)
+    values.repositoryName = edits.repositoryName ?? slug;
+  if (!props.errors?.identifier)
+    values.identifier =
+      edits.identifier ??
+      previewIdentifier(
+        values.name,
+        values.source === "new"
+          ? values.repositoryName || slug
+          : (values.repository?.split("/")[1] ?? slug),
+      );
   return (
     <NewProjectDialog
       open
@@ -80,7 +115,9 @@ function NewProject({
       canManageWorkspace
       workspaceName={workspaceName}
       values={values}
-      onValuesChange={setValues}
+      onValuesChange={(changes) =>
+        setEdits((previous) => ({ ...previous, ...changes }))
+      }
       repositories={repositories}
       owners={owners}
       memberOptions={memberOptions}
@@ -137,6 +174,42 @@ export const NewProjectNoRepositories: Story = {
 
 export const NewProjectNewRepository: Story = {
   render: () => <NewProject initialValues={newRepositoryValues} />,
+};
+
+export const NewProjectNameFirst: Story = {
+  render: () => (
+    <NewProject
+      initialValues={{
+        ...newRepositoryValues,
+        name: "",
+        repositoryName: "",
+        identifier: "",
+      }}
+    />
+  ),
+};
+
+export const NewProjectInvalidRepository: Story = {
+  render: () => (
+    <NewProject
+      initialValues={{ ...newRepositoryValues, repositoryName: "Design/site" }}
+      errors={{ repositoryName: "invalid" }}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    await expect(await body.findByLabelText("Repository name")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    await expect(
+      body.getByRole("button", { name: "Create project" }),
+    ).toBeDisabled();
+  },
+};
+
+export const NewProjectExistingOnly: Story = {
+  render: () => <NewProject owners={[]} />,
 };
 
 export const NewProjectMembers: Story = {

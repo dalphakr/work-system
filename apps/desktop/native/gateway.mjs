@@ -30,6 +30,7 @@ const runHarnessHeader = "x-work-system-run-harness";
 
 const serverMediaPath =
   /^\/api\/plugin-media\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+const avatarPath = /^\/api\/avatars\/[\w-]+(?:\?v=[0-9a-f]+)?$/;
 
 async function writeMediaTicket(incoming, res, upstream, origin) {
   try {
@@ -62,7 +63,7 @@ async function writeMediaTicket(incoming, res, upstream, origin) {
   }
 }
 
-// The request can select a validated ticket path, never the connection origin.
+// The request can select a validated asset path, never the connection origin.
 function streamMedia(res, address, mediaPath, method, headers, signal) {
   const transport = address.protocol === "https:" ? https : http;
   const peer = transport.request(address, {
@@ -72,6 +73,16 @@ function streamMedia(res, address, mediaPath, method, headers, signal) {
     signal,
   });
   peer.once("response", (incoming) => {
+    if (
+      mediaPath.startsWith("/api/avatars/") &&
+      (incoming.statusCode !== 200 ||
+        incoming.headers["content-type"]?.split(";")[0] !== "image/webp")
+    ) {
+      incoming.destroy();
+      return res
+        .writeHead(incoming.statusCode >= 400 ? incoming.statusCode : 502)
+        .end();
+    }
     const headers = {
       "x-content-type-options": "nosniff",
       "content-security-policy": "sandbox; default-src 'none'",
@@ -219,6 +230,18 @@ export async function gateway(
       if (url.origin !== origin) return res.writeHead(403).end();
       if (url.pathname.startsWith(setupPath))
         return appSetup.respond(req, res, url);
+      // Profile and member images use the same origin as the bundled app.
+      // Resolve them before the extensionless shell fallback.
+      if (url.pathname.startsWith("/api/avatars/")) {
+        res.setHeader("cache-control", "no-store");
+        const path = url.pathname + url.search;
+        if (!avatarPath.test(path)) return res.writeHead(404).end();
+        if (req.method !== "GET" && req.method !== "HEAD")
+          return res.writeHead(405, { allow: "GET, HEAD" }).end();
+        const cookie = cookies(req.headers.cookie);
+        if (!cookie) return res.writeHead(403).end();
+        return streamMedia(res, upstream, path, req.method, { cookie });
+      }
       if (
         url.pathname.startsWith("/api/local-media/") ||
         url.pathname.startsWith("/api/plugin-media/")

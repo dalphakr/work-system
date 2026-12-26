@@ -22,6 +22,8 @@ import {
   jinsuGitHub,
   memberConnections,
   organizationInstallation,
+  WebhookExample,
+  webhookUrl,
 } from "@work-system/ui/patterns/github/github.fixtures";
 import { WorkspaceGitHubSettings } from "@work-system/ui/patterns/github/workspace-github-settings";
 import {
@@ -317,11 +319,14 @@ function Section({
           canManage={canManageWorkspace}
           accountType="organization"
           organization={organizationInstallation.account.login}
+          webhookControls={<WebhookExample verified />}
           content={{
             state: "ready",
             app: { name: "Work System TeamName" },
             installations: [organizationInstallation],
             delivery: "webhooks",
+            webhookUrl,
+            webhookSecretConfigured: true,
             members: memberConnections,
           }}
         />
@@ -474,6 +479,9 @@ export const Appearance: Story = {
 };
 export const WorkspaceGeneral: Story = {
   render: () => <Settings initialSection="workspace-general" />,
+};
+export const WorkspaceGitHub: Story = {
+  render: () => <Settings initialSection="workspace-github" />,
 };
 export const ArchivedDatabases: Story = {
   render: () => <Settings initialSection="archived-databases" />,

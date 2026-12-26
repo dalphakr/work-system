@@ -281,7 +281,9 @@ function ShareTargetIcon({ target }: { target: ShareTarget }) {
       return <ChartLineIcon />;
     default:
       return target.person ? (
-        <ThreadStackAvatar person={target.person} />
+        <span aria-hidden="true" className="flex shrink-0">
+          <ThreadStackAvatar person={target.person} />
+        </span>
       ) : null;
   }
 }

@@ -4,8 +4,10 @@ import {
   githubCommands,
   managementCommands as m,
   projectIdentifier,
+  repositoryName,
   suggestProjectIdentifier,
 } from "@work-system/protocol/projects";
+import { suggestRepositoryName } from "@work-system/ui/patterns/project/new-project-defaults";
 import {
   NewProjectDialog,
   type NewProjectStep,
@@ -20,19 +22,9 @@ import { useGitHubConnected } from "./github-gate";
 
 export function NewProject(p: ScreenProps) {
   const connected = useGitHubConnected();
-  const [form, setForm] = useState<NewProjectValues>({
-    source: "existing",
-    repository: null,
-    owner: null,
-    repositoryName: "",
-    name: "",
-    identifier: "",
-    visibility: "private",
-    memberIds: [p.session.member.id],
-  });
-  const [edited, setEdited] = useState(false),
-    [nameEdited, setNameEdited] = useState(false),
-    [step, setStep] = useState<NewProjectStep>("save-default-branch");
+  // Only explicit edits belong in state. Each untouched field can then follow
+  // its own default, including a late identifier suggestion from the server.
+  const [edits, setEdits] = useState<Partial<NewProjectValues>>({});
   const status = useData(p, githubCommands.status, {}),
     ready =
       !!status.data?.configured &&
@@ -43,30 +35,56 @@ export function NewProject(p: ScreenProps) {
   const who = useData(p, githubCommands.owner, {}, ready),
     linked = useData(p, m.accounts, {}, ready),
     members = useData(p, accountCommands.listMembers, {});
-  const repo = form.repository ?? form.repositoryName;
+  // The legacy owner field can name an installation this member cannot use.
+  const owners = who.isError ? [] : (who.data?.owners ?? []);
+  const source =
+    edits.source ?? (who.isSuccess && !owners.length ? "existing" : "new");
+  const owner =
+    edits.owner === undefined
+      ? (owners[0]?.login ?? null)
+      : (owners.find((item) => item.login === edits.owner)?.login ?? null);
+  const selected = source === "existing" ? (edits.repository ?? null) : null;
+  const name = edits.name ?? selected?.split("/")[1]?.slice(0, 50) ?? "";
+  const defaultSlug = suggestRepositoryName(name);
+  // PJ-04 allows clearing the optional name. Use the same fallback for the
+  // identifier check and for creation, ignoring edits from the inactive tab.
+  const slug = edits.repositoryName || defaultSlug;
+  const identifierSource = source === "new" ? slug : (selected ?? defaultSlug);
+  const repository = source === "new" && owner ? `${owner}/${slug}` : selected;
+  const invalidRepository =
+    source === "new" &&
+    !!owner &&
+    !!slug &&
+    !repositoryName.safeParse(repository).success;
   const check = useData(
     p,
     m.identifier,
     {
-      name: form.name,
-      repository: repo,
-      candidate: edited ? form.identifier : undefined,
+      name: name.trim(),
+      repository: identifierSource,
+      candidate: edits.identifier?.trim(),
     },
-    !!form.name,
+    ready && !!name.trim(),
   );
-  const identifier = edited
-    ? form.identifier
-    : form.name
-      ? (check.data?.suggestion ?? suggestProjectIdentifier(form.name, repo))
-      : "";
-  const values = {
-    ...form,
+  const identifier =
+    edits.identifier ??
+    (name.trim()
+      ? (check.data?.suggestion ??
+        suggestProjectIdentifier(name, identifierSource))
+      : "");
+  const values: NewProjectValues = {
+    source,
+    owner,
+    repository: selected,
+    repositoryName: edits.repositoryName ?? defaultSlug,
+    name,
     identifier,
-    owner: form.owner ?? who.data?.owner ?? null,
+    visibility: edits.visibility ?? (source === "new" ? "public" : "private"),
+    memberIds: edits.memberIds ?? [p.session.member.id],
   };
   const repos = useQuery({
     queryKey: [...projectKey(p), "selectable-repositories"],
-    enabled: ready && form.source === "existing",
+    enabled: ready && source === "existing",
     retry: false,
     queryFn: async ({ signal }) => {
       const result: { fullName: string; connected: boolean }[] = [];
@@ -90,9 +108,7 @@ export function NewProject(p: ScreenProps) {
     },
   });
   const action = useAction(p),
-    connection = repos.data?.find(
-      (r) => r.fullName === form.repository,
-    )?.connected;
+    connection = repos.data?.find((r) => r.fullName === selected)?.connected;
   const invalid =
     !!identifier && !projectIdentifier.safeParse(identifier).success;
   const taken =
@@ -104,32 +120,9 @@ export function NewProject(p: ScreenProps) {
     if (p.dismissDialog) p.dismissDialog();
     else p.navigate({ kind: "projects", title: "Browse projects" });
   }
-  function update(next: NewProjectValues) {
+  function update(changes: Partial<NewProjectValues>) {
     action.reset();
-    if (next.source !== values.source) {
-      setForm({
-        ...form,
-        source: next.source,
-        visibility: next.source === "new" ? "public" : "private",
-        repository: null,
-        name: "",
-        identifier: "",
-      });
-      setNameEdited(false);
-      setEdited(false);
-      return;
-    }
-    if (next.identifier !== identifier) setEdited(true);
-    if (next.name !== form.name) setNameEdited(true);
-    const selected = next.repository !== form.repository;
-    setForm({
-      ...next,
-      identifier: next.identifier.toUpperCase(),
-      name:
-        selected && !nameEdited
-          ? (next.repository?.split("/")[1] ?? "")
-          : next.name,
-    });
+    setEdits((previous) => ({ ...previous, ...changes }));
   }
   const stages: NewProjectStep[] = [
     "create-repository",
@@ -144,7 +137,10 @@ export function NewProject(p: ScreenProps) {
             action.error instanceof CommandError && action.error.code === s,
         )
       : undefined;
-  const reason = action.error ?? repos.error ?? status.error;
+  const reason =
+    action.error ??
+    (source === "existing" ? repos.error : who.error) ??
+    status.error;
   return (
     <NewProjectDialog
       open
@@ -167,17 +163,15 @@ export function NewProject(p: ScreenProps) {
       canManageWorkspace={p.session.member.role !== "member"}
       values={values}
       onValuesChange={update}
-      repositories={repos.data ?? null}
-      owners={
-        who.data?.owners.map((owner) => ({
-          login: owner.login,
-          avatarSrc:
-            owner.avatarSrc ??
-            status.data?.management?.installations.find(
-              (i) => i.account.login === owner.login,
-            )?.account.avatarSrc,
-        })) ?? []
-      }
+      repositories={repos.isError ? [] : (repos.data ?? null)}
+      owners={owners.map((owner) => ({
+        login: owner.login,
+        avatarSrc:
+          owner.avatarSrc ??
+          status.data?.management?.installations.find(
+            (i) => i.account.login === owner.login,
+          )?.account.avatarSrc,
+      }))}
       creatorId={p.session.member.id}
       memberOptions={
         members.data?.members
@@ -191,6 +185,7 @@ export function NewProject(p: ScreenProps) {
           })) ?? []
       }
       errors={{
+        repositoryName: invalidRepository ? "invalid" : undefined,
         repositoryConnected:
           connection ||
           (action.error instanceof CommandError &&
@@ -198,6 +193,7 @@ export function NewProject(p: ScreenProps) {
             action.error.message.includes("repository")),
         identifier: invalid ? "invalid" : taken ? "taken" : undefined,
       }}
+      checkingIdentifier={check.isFetching}
       creating={action.isPending}
       failure={
         reason
@@ -206,7 +202,10 @@ export function NewProject(p: ScreenProps) {
                 reason instanceof CommandError &&
                 reason.code === "invalid_project_member"
                   ? "add-members"
-                  : (failedStage ?? step),
+                  : (failedStage ??
+                    (source === "new"
+                      ? "create-repository"
+                      : "save-default-branch")),
               reason: reason.message,
             }
           : undefined
@@ -227,22 +226,23 @@ export function NewProject(p: ScreenProps) {
           : undefined
       }
       onCreate={() => {
-        if (invalid || taken || connection) return;
-        setStep(
-          form.source === "new" ? "create-repository" : "save-default-branch",
-        );
+        if (
+          !repository ||
+          invalidRepository ||
+          invalid ||
+          taken ||
+          connection ||
+          check.isFetching
+        )
+          return;
         action.mutate(async () => {
-          const repository =
-            form.source === "new"
-              ? `${values.owner ?? (await p.command(githubCommands.owner, {})).owner}/${form.repositoryName || form.name.trim().replace(/[^a-zA-Z0-9_.-]/g, "-")}`
-              : (form.repository ?? "");
           const result = await p.command(m.create, {
             repository,
-            createRepository: form.source === "new",
+            createRepository: source === "new",
             identifier,
-            name: form.name,
-            visibility: form.visibility,
-            memberIds: form.memberIds,
+            name,
+            visibility: values.visibility,
+            memberIds: values.memberIds,
           });
           p.navigate({
             kind: "channel",
@@ -253,7 +253,7 @@ export function NewProject(p: ScreenProps) {
           // failed clone leaves the project as it is.
           void connectProjectFolder(
             result,
-            form.source === "new" ? "clone" : "existing",
+            source === "new" ? "clone" : "existing",
             true,
             connected,
           );

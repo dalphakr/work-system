@@ -87,7 +87,6 @@ test("Dev details ask for Agent tool permission again when the CRM command chang
     await page
       .getByRole("button", { name: "Custom Apps", exact: true })
       .click();
-    await page.locator('button[aria-label="Add plugin"]').click();
     let projectReads = 0;
     page.on("request", (request) => {
       if (
@@ -104,7 +103,9 @@ test("Dev details ask for Agent tool permission again when the CRM command chang
       },
       { times: 1 },
     );
-    await clickClock(page.getByRole("menuitem", { name: "Load from folder…" }));
+    await clickClock(
+      page.getByRole("button", { name: "Load from folder", exact: true }),
+    );
     const load = page.getByRole("dialog", { name: "Load from folder" });
     const projectChoice = load.getByLabel("Project", { exact: true });
     await expect(projectChoice).toHaveAttribute("aria-busy", "true");
@@ -129,7 +130,10 @@ test("Dev details ask for Agent tool permission again when the CRM command chang
     const failed = await expectVisibleAt(retry);
     await clickClock(retry);
     await expect(projectChoice).toBeEnabled();
-    await projectChoice.selectOption(project.id);
+    await projectChoice.click();
+    await page
+      .getByRole("option", { name: "Project flow", exact: true })
+      .click();
     expect(projectReads).toBe(2);
     const retryComplete = await expectVisibleAt(projectChoice);
     const folderPath = load.getByLabel("Project folder");
@@ -137,7 +141,9 @@ test("Dev details ask for Agent tool permission again when the CRM command chang
     await resizeSidebarDialog(page, load, 710);
     await expect(folderPath).toBeFocused();
     await expect(folderPath).toHaveValue("plugins/crm");
-    await expect(projectChoice).toHaveValue(project.id);
+    await expect(
+      projectChoice.locator('[data-slot="select-value"]'),
+    ).toHaveText("Project flow");
     await resizeSidebarDialog(page, load, 1424);
     await page.route(
       "**/local.plugin.loadDev",
@@ -162,6 +168,10 @@ test("Dev details ask for Agent tool permission again when the CRM command chang
     loadDevice.release();
     const response = await loaded;
     expect(response.ok()).toBe(true);
+    expect(response.request().postDataJSON()).toMatchObject({
+      projectId: project.id,
+      path: "plugins/crm",
+    });
     await expect(load).toBeHidden();
     const crmButton = page
       .locator('[data-slot="custom-apps-item"]')

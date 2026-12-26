@@ -10,6 +10,10 @@ import {
   type SettingsDialogContentProps,
 } from "@work-system/ui/screens/settings/settings-dialog";
 import type { GitHubAccount } from "./github-parts";
+import {
+  GitHubWebhookControls,
+  type GitHubWebhookControlsProps,
+} from "./github-webhook-controls";
 import type {
   GitHubInstallation,
   GitHubMemberConnections,
@@ -41,6 +45,27 @@ export const memberConnections: GitHubMemberConnections = {
 };
 
 export const workspaceMembers = { jinsu, anna, james };
+
+export const webhookUrl = "https://work.example.com/github/webhook";
+
+export function WebhookExample({
+  url = webhookUrl,
+  secretConfigured = true,
+  verified = false,
+  ...props
+}: Partial<GitHubWebhookControlsProps["webhook"]> &
+  Pick<GitHubWebhookControlsProps, "active" | "error" | "showAddress">) {
+  return (
+    <GitHubWebhookControls
+      webhook={{ url, secretConfigured, verified }}
+      showAddress={false}
+      onSave={() => {}}
+      onCheck={() => {}}
+      onDisable={() => {}}
+      {...props}
+    />
+  );
+}
 
 export function GitHubSettingsDialog(props: SettingsDialogContentProps) {
   return (

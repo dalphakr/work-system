@@ -29,9 +29,32 @@ test("Home aligns project groups and opens project dialogs without changing the 
     x: el.getBoundingClientRect().left,
     font: getComputedStyle(el).fontSize,
   });
-  expect(await heading.evaluate(metrics)).toEqual(
-    await workspace.evaluate(metrics),
-  );
+  const section = await workspace.evaluate(metrics);
+  expect(section.font).toBe("12px");
+  expect(
+    await home.getByText("Projects", { exact: true }).evaluate(metrics),
+  ).toEqual(section);
+  expect(await heading.evaluate(metrics)).toEqual({
+    x: section.x,
+    font: "14px",
+  });
+  const center = (el: Element) => {
+    const { x, width } = el.getBoundingClientRect();
+    return x + width / 2;
+  };
+  const search = await page
+    .locator(".ws-side")
+    .getByRole("button", { name: "Search", exact: true })
+    .evaluate(center);
+  for (const name of [
+    "Add channel",
+    "Add project",
+    "Project settings for Project flow",
+  ]) {
+    expect(
+      await home.getByRole("button", { name, exact: true }).evaluate(center),
+    ).toBe(search);
+  }
   const group = home
     .locator('[data-slot="sidebar-items"]')
     .filter({ has: page.getByText("Project flow", { exact: true }) });
@@ -54,18 +77,33 @@ test("Home aligns project groups and opens project dialogs without changing the 
     .click();
   const form = page.getByRole("dialog", { name: "New project", exact: true });
   await expectDialogSpacing(form);
-  await form.getByRole("tab", { name: "New repository" }).click();
-  await form.getByLabel("Project name", { exact: true }).fill("Demo");
+  const name = form.getByLabel("Project name", { exact: true });
+  const repository = form.getByLabel("Repository name", { exact: true });
+  const identifier = form.getByLabel("Identifier", { exact: true });
+  await expect(name).toBeFocused();
+  await name.fill("Demo");
+  await expect(repository).toHaveValue("Demo");
   await expect(form.getByRole("radio", { name: /Public/ })).toBeChecked();
-  await expect(form.getByLabel("Identifier", { exact: true })).toHaveValue(
-    /.+/,
-  );
+  await expect(identifier).toHaveValue("DEM");
   await expect(tabs).toHaveCount(tabCount);
   await expect(page).toHaveURL(originalUrl);
   await page.screenshot({
     path: info.outputPath("01-New-project-new-repository-default.png"),
     animations: "disabled",
   });
+  await repository.fill("demo-web");
+  await name.fill("Project A");
+  await expect(repository).toHaveValue("demo-web");
+  await expect(identifier).toHaveValue("PRA");
+  await identifier.fill("app");
+  await form.getByRole("tab", { name: "Existing repository" }).click();
+  await expect(form.getByRole("radio", { name: /Private/ })).toBeChecked();
+  await expect(name).toHaveValue("Project A");
+  await name.fill("Project B");
+  await form.getByRole("tab", { name: "New repository" }).click();
+  await expect(name).toHaveValue("Project B");
+  await expect(repository).toHaveValue("demo-web");
+  await expect(identifier).toHaveValue("APP");
   await page.keyboard.press("Escape");
   await expect(form).toBeHidden();
   await expect(tabs).toHaveCount(tabCount);

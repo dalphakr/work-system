@@ -50,8 +50,10 @@ async function openNewProject(page: Page, from: "home" | "browse") {
 }
 
 async function createWithNewRepository(form: Locator) {
-  await form.getByRole("tab", { name: "New repository" }).click();
   await form.getByLabel("Project name", { exact: true }).fill("Linked demo");
+  await expect(form.getByLabel("Repository name", { exact: true })).toHaveValue(
+    "Linked-demo",
+  );
   await form.getByRole("button", { name: "Create project" }).click();
 }
 
@@ -197,9 +199,13 @@ test("creating a project on screen continues to Link local folder (LF-09)", asyn
 
     // 1. Existing repository: Choose existing folder is preselected.
     const form = await openNewProject(page, "home");
+    await form.getByLabel("Project name", { exact: true }).fill("Linked demo");
+    await form.getByRole("tab", { name: "Existing repository" }).click();
     await form.getByLabel("Repository", { exact: true }).click();
     await page.getByRole("option", { name: repositoryName }).click();
-    await form.getByLabel("Project name", { exact: true }).fill("Linked demo");
+    await expect(form.getByLabel("Project name", { exact: true })).toHaveValue(
+      "Linked demo",
+    );
     const created = page.waitForResponse((r) =>
       r.url().endsWith(`/api/commands/${managementCommands.create.name}`),
     );

@@ -246,8 +246,10 @@ test("07 completion 22: a Board keeps board.db in the working copy through the F
           name: "Custom Apps",
           exact: true,
         }).click();
-        await A.locator('button[aria-label="Add plugin"]').click();
-        await A.getByRole("menuitem", { name: "Add plugin…" }).click();
+        await A.getByRole("button", {
+          name: "Add plugin",
+          exact: true,
+        }).click();
         const source = A.getByRole("dialog", {
           name: "Add plugin",
           exact: true,

@@ -19,7 +19,9 @@ function crmRow(page: Page) {
 async function openCatalog(page: Page, url: string) {
   await page.goto(url);
   await page.getByRole("button", { name: "Custom Apps", exact: true }).click();
-  await expect(page.locator('button[aria-label="Add plugin"]')).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Add plugin", exact: true }),
+  ).toBeVisible();
 }
 
 test("the reviewed CRM is unloaded from Dev, installed on the workspace server and appears in both open catalogs", async ({
@@ -135,8 +137,7 @@ test("the reviewed CRM is unloaded from Dev, installed on the workspace server a
     expect((await unloaded).ok()).toBe(true);
     await expect(crmRow(page)).toHaveCount(0);
 
-    await page.locator('button[aria-label="Add plugin"]').click();
-    await page.getByRole("menuitem", { name: "Add plugin…" }).click();
+    await page.getByRole("button", { name: "Add plugin", exact: true }).click();
     const source = page.getByRole("dialog", {
       name: "Add plugin",
       exact: true,
