@@ -38,8 +38,18 @@ final class LocalAssets: NSObject, WKURLSchemeHandler {
         case "woff2": mime = "font/woff2"
         default: mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         }
-        let response = URLResponse(url: url, mimeType: mime, expectedContentLength: content.count,
-                                   textEncodingName: mime.hasPrefix("text/") ? "utf-8" : nil)
+        // WebKit can assign an opaque origin to modules loaded on a custom scheme. Only
+        // immutable application assets are served here, never session or file responses.
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                            headerFields: [
+                                                "Content-Type": mime + (mime.hasPrefix("text/") ? "; charset=utf-8" : ""),
+                                                "Content-Length": String(content.count),
+                                                "Access-Control-Allow-Origin": "*",
+                                                "X-Content-Type-Options": "nosniff"
+                                            ]) else {
+            urlSchemeTask.didFailWithError(URLError(.badServerResponse))
+            return
+        }
         urlSchemeTask.didReceive(response)
         urlSchemeTask.didReceive(content)
         urlSchemeTask.didFinish()
