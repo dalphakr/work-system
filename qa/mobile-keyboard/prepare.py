@@ -4,6 +4,7 @@ import subprocess
 root = Path("apps/mobile")
 target = root / "ios/WorkSystemUITests/PhoneFlow.swift"
 s = target.read_text()
+s = s.replace('        if !workspace.waitForExistence(timeout: 6) {\n','        // The WebView is visible before the bundled app has resolved its session.\n        // Wait for an actual route, even on a cold installation.\n        let ready = app.buttons.matching(NSPredicate(\n            format: "identifier == %@ OR label == %@ OR label == %@",\n            "mobile.workspace", "Continue", "Sign in"\n        )).firstMatch\n        wait(ready, "Workspace or account form")\n        if !workspace.exists {\n')
 tests = Path(__file__).with_name("Keyboard.swift").read_text()
 target.write_text(s[:s.index("final class PhoneFlow: XCTestCase")] + tests)
 script = root / "scripts/simulator.sh"
