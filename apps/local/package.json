@@ -24,7 +24,7 @@
     "fflate": "0.8.3",
     "jose": "6.2.18",
     "mdast-util-from-markdown": "2.1.0",
-    "parse5": "7.3.0",
+    "parse5": "8.1.1",
     "remark-frontmatter": "^5.0.0",
     "remark-gfm": "catalog:",
     "remark-parse": "^11.0.0",
@@ -34,7 +34,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "jsdom": "26.1.0",
+    "jsdom": "27.4.0",
     "typescript": "catalog:"
   }
 }

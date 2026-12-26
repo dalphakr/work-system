@@ -1,5 +1,9 @@
 Package inventory and attribution index. Referenced license texts follow the index.
 
+@acemir/cssom 0.9.33 (MIT, development)
+https://registry.npmjs.org/@acemir/cssom/-/cssom-0.9.33.tgz
+  [22152d68b13f0260c7e4] LICENSE.txt
+
 @adobe/css-tools 4.5.0 (MIT, development)
 https://registry.npmjs.org/@adobe/css-tools/-/css-tools-4.5.0.tgz
   [42dffb46e69e9fa072ac] LICENSE
@@ -8,9 +12,17 @@ https://registry.npmjs.org/@adobe/css-tools/-/css-tools-4.5.0.tgz
 https://registry.npmjs.org/@anthropic-ai/sdk/-/sdk-0.91.1.tgz
   [d298496454d461ef3fe1] LICENSE
 
-@asamuzakjp/css-color 3.2.0 (MIT, development)
-https://registry.npmjs.org/@asamuzakjp/css-color/-/css-color-3.2.0.tgz
+@asamuzakjp/css-color 4.1.2 (MIT, development)
+https://registry.npmjs.org/@asamuzakjp/css-color/-/css-color-4.1.2.tgz
   [d1d289fa0bc1bd016159] LICENSE
+
+@asamuzakjp/dom-selector 6.8.1 (MIT, development)
+https://registry.npmjs.org/@asamuzakjp/dom-selector/-/dom-selector-6.8.1.tgz
+  [dfdcec4b87236077b685] LICENSE
+
+@asamuzakjp/nwsapi 2.3.9 (MIT, development)
+https://registry.npmjs.org/@asamuzakjp/nwsapi/-/nwsapi-2.3.9.tgz
+  [12b0f7c1c1573f7b1496] LICENSE
 
 @aws-sdk/client-bedrock-runtime 3.1185.0 (Apache-2.0, runtime)
 https://registry.npmjs.org/@aws-sdk/client-bedrock-runtime/-/client-bedrock-runtime-3.1185.0.tgz
@@ -307,25 +319,30 @@ https://registry.npmjs.org/@biomejs/cli-win32-x64/-/cli-win32-x64-2.6.9.tgz
   [c274f80372d90c012937] SPDX/Apache-2.0.txt
   [a2ffa42341739aec9cd8] https://raw.githubusercontent.com/biomejs/biome/cfef4254da12420b9c832ad4ba45e2f75f0f3f34/LICENSE-MIT
 
-@csstools/color-helpers 5.1.0 (MIT-0, development)
-https://registry.npmjs.org/@csstools/color-helpers/-/color-helpers-5.1.0.tgz
+@csstools/color-helpers 6.1.3 (MIT-0, development)
+https://registry.npmjs.org/@csstools/color-helpers/-/color-helpers-6.1.3.tgz
   [bfcd4c64ffbf7cef4727] LICENSE.md
   [d1a87d1ed3e8eb0a5f15] SPDX/MIT-0.txt
 
-@csstools/css-calc 2.1.4 (MIT, development)
-https://registry.npmjs.org/@csstools/css-calc/-/css-calc-2.1.4.tgz
+@csstools/css-calc 3.4.4 (MIT, development)
+https://registry.npmjs.org/@csstools/css-calc/-/css-calc-3.4.4.tgz
   [e74bb0fbc94c7fb0d4e0] LICENSE.md
 
-@csstools/css-color-parser 3.1.0 (MIT, development)
-https://registry.npmjs.org/@csstools/css-color-parser/-/css-color-parser-3.1.0.tgz
+@csstools/css-color-parser 4.2.8 (MIT, development)
+https://registry.npmjs.org/@csstools/css-color-parser/-/css-color-parser-4.2.8.tgz
   [e74bb0fbc94c7fb0d4e0] LICENSE.md
 
-@csstools/css-parser-algorithms 3.0.5 (MIT, development)
-https://registry.npmjs.org/@csstools/css-parser-algorithms/-/css-parser-algorithms-3.0.5.tgz
+@csstools/css-parser-algorithms 4.0.3 (MIT, development)
+https://registry.npmjs.org/@csstools/css-parser-algorithms/-/css-parser-algorithms-4.0.3.tgz
   [e74bb0fbc94c7fb0d4e0] LICENSE.md
 
-@csstools/css-tokenizer 3.0.4 (MIT, development)
-https://registry.npmjs.org/@csstools/css-tokenizer/-/css-tokenizer-3.0.4.tgz
+@csstools/css-syntax-patches-for-csstree 1.1.17 (MIT-0, development)
+https://registry.npmjs.org/@csstools/css-syntax-patches-for-csstree/-/css-syntax-patches-for-csstree-1.1.17.tgz
+  [bfcd4c64ffbf7cef4727] LICENSE.md
+  [d1a87d1ed3e8eb0a5f15] SPDX/MIT-0.txt
+
+@csstools/css-tokenizer 4.0.3 (MIT, development)
+https://registry.npmjs.org/@csstools/css-tokenizer/-/css-tokenizer-4.0.3.tgz
   [e74bb0fbc94c7fb0d4e0] LICENSE.md
 
 @date-fns/tz 1.5.0 (MIT, runtime)
@@ -640,6 +657,10 @@ https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-0.25.12.tgz
 @esbuild/win32-x64 0.28.2 (MIT, optional)
 https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-0.28.2.tgz
   [f2b90afb27a6bc02915e] LICENSE.md
+
+@exodus/bytes 1.16.0 (MIT, development)
+https://registry.npmjs.org/@exodus/bytes/-/bytes-1.16.0.tgz
+  [bae0ff6b3f0ec4e02b7c] LICENSE
 
 @floating-ui/core 1.8.0 (MIT, runtime)
 https://registry.npmjs.org/@floating-ui/core/-/core-1.8.0.tgz
@@ -2147,6 +2168,10 @@ better-call 1.4.6 (MIT, runtime)
 https://registry.npmjs.org/better-call/-/better-call-1.4.6.tgz
   [9484057226c8140cec77] LICENSE
 
+bidi-js 1.1.0 (MIT, development)
+https://registry.npmjs.org/bidi-js/-/bidi-js-1.1.0.tgz
+  [52bdba9bf5fac525440e] LICENSE.txt
+
 bignumber.js 9.3.1 (MIT, runtime)
 https://registry.npmjs.org/bignumber.js/-/bignumber.js-9.3.1.tgz
   [7ed7c157c41741191882] LICENCE.md
@@ -2315,12 +2340,16 @@ cross-spawn 7.1.2 (MIT, runtime)
 https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz
   [5e7b89989b946961a7f3] LICENSE
 
+css-tree 3.2.1 (MIT, development)
+https://registry.npmjs.org/css-tree/-/css-tree-3.2.1.tgz
+  [2a9c6ba313153eb389f0] LICENSE
+
 css.escape 1.5.1 (MIT, development)
 https://registry.npmjs.org/css.escape/-/css.escape-1.5.1.tgz
   [e7f14c40a4fc6bcd3ac4] LICENSE-MIT.txt
 
-cssstyle 4.6.0 (MIT, development)
-https://registry.npmjs.org/cssstyle/-/cssstyle-4.6.0.tgz
+cssstyle 5.3.7 (MIT, development)
+https://registry.npmjs.org/cssstyle/-/cssstyle-5.3.7.tgz
   [71a9662be91fb39ec8bc] LICENSE
 
 csstype 3.2.4 (MIT, runtime)
@@ -2375,8 +2404,8 @@ data-uri-to-buffer 4.0.1 (MIT, runtime)
 https://registry.npmjs.org/data-uri-to-buffer/-/data-uri-to-buffer-4.0.1.tgz
   [5423da63ca7fdee75fc0] README
 
-data-urls 5.0.0 (MIT, development)
-https://registry.npmjs.org/data-urls/-/data-urls-5.0.0.tgz
+data-urls 6.0.1 (MIT, development)
+https://registry.npmjs.org/data-urls/-/data-urls-6.0.1.tgz
   [745f4ee4c28f6ddde845] LICENSE.txt
 
 date-fns 4.4.0 (MIT, runtime)
@@ -2550,8 +2579,8 @@ enquirer 2.4.1 (MIT, runtime)
 https://registry.npmjs.org/enquirer/-/enquirer-2.4.1.tgz
   [80349f69c5debaf957a1] LICENSE
 
-entities 6.0.1 (BSD-2-Clause, runtime)
-https://registry.npmjs.org/entities/-/entities-6.0.1.tgz
+entities 9.0.0 (BSD-2-Clause, runtime)
+https://registry.npmjs.org/entities/-/entities-9.0.0.tgz
   [0e57eeaccc07eadeb2c7] LICENSE
 
 env-paths 2.2.1 (MIT, runtime)
@@ -2820,9 +2849,9 @@ hast-util-embedded 3.0.0 (MIT, runtime)
 https://registry.npmjs.org/hast-util-embedded/-/hast-util-embedded-3.0.0.tgz
   [d9c32f07344cb9c81607] license
 
-hast-util-from-html 2.0.3 (MIT, runtime)
-https://registry.npmjs.org/hast-util-from-html/-/hast-util-from-html-2.0.3.tgz
-  [8885adee5b78b9903484] license
+hast-util-from-html 2.1.0 (MIT, runtime)
+https://registry.npmjs.org/hast-util-from-html/-/hast-util-from-html-2.1.0.tgz
+  [ea559213e0e927a249bd] license
 
 hast-util-from-parse5 8.0.4 (MIT, runtime)
 https://registry.npmjs.org/hast-util-from-parse5/-/hast-util-from-parse5-8.0.4.tgz
@@ -2884,12 +2913,12 @@ highlight.js 11.11.2 (BSD-3-Clause, runtime)
 https://registry.npmjs.org/highlight.js/-/highlight.js-11.11.2.tgz
   [eabb8d3cadaf8d4e2ff9] LICENSE
 
-hono 4.13.22 (MIT, runtime)
-https://registry.npmjs.org/hono/-/hono-4.13.22.tgz
+hono 4.13.28 (MIT, runtime)
+https://registry.npmjs.org/hono/-/hono-4.13.28.tgz
   [2e0a854a11062f91280b] LICENSE
 
-html-encoding-sniffer 4.0.0 (MIT, development)
-https://registry.npmjs.org/html-encoding-sniffer/-/html-encoding-sniffer-4.0.0.tgz
+html-encoding-sniffer 6.0.0 (MIT, development)
+https://registry.npmjs.org/html-encoding-sniffer/-/html-encoding-sniffer-6.0.0.tgz
   [745f4ee4c28f6ddde845] LICENSE.txt
 
 html-url-attributes 3.0.1 (MIT, runtime)
@@ -2919,10 +2948,6 @@ https://registry.npmjs.org/human-signals/-/human-signals-2.1.0.tgz
 human-signals 8.0.1 (Apache-2.0, runtime)
 https://registry.npmjs.org/human-signals/-/human-signals-8.0.1.tgz
   [3d6a3d4bc7d77d235486] LICENSE
-
-iconv-lite 0.6.3 (MIT, development)
-https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.6.3.tgz
-  [48186f5950f28caaafaa] LICENSE
 
 iconv-lite 0.7.3 (MIT, runtime)
 https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.7.3.tgz
@@ -3100,8 +3125,8 @@ js-yaml 5.5.0 (MIT, runtime)
 https://registry.npmjs.org/js-yaml/-/js-yaml-5.5.0.tgz
   [bd470a9114ffb0c12555] LICENSE
 
-jsdom 26.1.0 (MIT, development)
-https://registry.npmjs.org/jsdom/-/jsdom-26.1.0.tgz
+jsdom 27.4.0 (MIT, development)
+https://registry.npmjs.org/jsdom/-/jsdom-27.4.0.tgz
   [c96049464aa938ef69bd] LICENSE.txt
 
 jsesc 3.1.0 (MIT, runtime)
@@ -3264,10 +3289,6 @@ lowlight 3.3.0 (MIT, runtime)
 https://registry.npmjs.org/lowlight/-/lowlight-3.3.0.tgz
   [ea559213e0e927a249bd] license
 
-lru-cache 10.4.3 (ISC, development)
-https://registry.npmjs.org/lru-cache/-/lru-cache-10.4.3.tgz
-  [9647e3a9f36678c13447] LICENSE
-
 lru-cache 11.5.3 (BlueOak-1.0.0, development)
 https://registry.npmjs.org/lru-cache/-/lru-cache-11.5.3.tgz
   [1a9975c75cfc205b5461] LICENSE.md
@@ -3371,6 +3392,10 @@ https://registry.npmjs.org/mdast-util-to-markdown/-/mdast-util-to-markdown-2.2.4
 mdast-util-to-string 4.0.0 (MIT, runtime)
 https://registry.npmjs.org/mdast-util-to-string/-/mdast-util-to-string-4.0.0.tgz
   [c37a32dd1cd44e7b68af] license
+
+mdn-data 2.27.1 (CC0-1.0, development)
+https://registry.npmjs.org/mdn-data/-/mdn-data-2.27.1.tgz
+  [5537d4d10b76b81b6e8d] LICENSE
 
 media-typer 1.1.1 (MIT, runtime)
 https://registry.npmjs.org/media-typer/-/media-typer-1.1.1.tgz
@@ -3601,10 +3626,6 @@ npm-run-path 6.0.0 (MIT, runtime)
 https://registry.npmjs.org/npm-run-path/-/npm-run-path-6.0.0.tgz
   [1529f88b367509508712] license
 
-nwsapi 2.2.28 (MIT, development)
-https://registry.npmjs.org/nwsapi/-/nwsapi-2.2.28.tgz
-  [5751f13775079538032e] LICENSE
-
 object-assign 4.1.1 (MIT, runtime)
 https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz
   [2bc4beb49d4852de32ae] license
@@ -3699,8 +3720,8 @@ parse-ms 4.0.0 (MIT, runtime)
 https://registry.npmjs.org/parse-ms/-/parse-ms-4.0.0.tgz
   [1529f88b367509508712] license
 
-parse5 7.3.0 (MIT, runtime)
-https://registry.npmjs.org/parse5/-/parse5-7.3.0.tgz
+parse5 8.1.1 (MIT, runtime)
+https://registry.npmjs.org/parse5/-/parse5-8.1.1.tgz
   [2c01a01133de3c6dddb9] LICENSE
 
 parseurl 1.3.3 (MIT, runtime)
@@ -4151,10 +4172,6 @@ router 2.3.0 (MIT, runtime)
 https://registry.npmjs.org/router/-/router-2.3.0.tgz
   [59ebe0cf27c449a5bf54] LICENSE
 
-rrweb-cssom 0.8.0 (MIT, development)
-https://registry.npmjs.org/rrweb-cssom/-/rrweb-cssom-0.8.0.tgz
-  [22152d68b13f0260c7e4] LICENSE.txt
-
 run-applescript 7.1.0 (MIT, runtime)
 https://registry.npmjs.org/run-applescript/-/run-applescript-7.1.0.tgz
   [1529f88b367509508712] license
@@ -4379,12 +4396,12 @@ tinyspy 4.0.6 (MIT, development)
 https://registry.npmjs.org/tinyspy/-/tinyspy-4.0.6.tgz
   [551dde9639240832bb19] LICENCE
 
-tldts-core 6.1.86 (MIT, development)
-https://registry.npmjs.org/tldts-core/-/tldts-core-6.1.86.tgz
+tldts-core 7.6.10 (MIT, development)
+https://registry.npmjs.org/tldts-core/-/tldts-core-7.6.10.tgz
   [417c6c9f11c44a2e16b4] LICENSE
 
-tldts 6.1.86 (MIT, development)
-https://registry.npmjs.org/tldts/-/tldts-6.1.86.tgz
+tldts 7.6.10 (MIT, development)
+https://registry.npmjs.org/tldts/-/tldts-7.6.10.tgz
   [417c6c9f11c44a2e16b4] LICENSE
 
 to-regex-range 5.0.1 (MIT, runtime)
@@ -4399,12 +4416,12 @@ topojson-client 3.1.0 (ISC, runtime)
 https://registry.npmjs.org/topojson-client/-/topojson-client-3.1.0.tgz
   [5d72d08481a4760883a0] LICENSE
 
-tough-cookie 5.1.2 (BSD-3-Clause, development)
-https://registry.npmjs.org/tough-cookie/-/tough-cookie-5.1.2.tgz
+tough-cookie 6.1.1 (BSD-3-Clause, development)
+https://registry.npmjs.org/tough-cookie/-/tough-cookie-6.1.1.tgz
   [0b3ed4872179a84ccb0e] LICENSE
 
-tr46 5.1.1 (MIT, development)
-https://registry.npmjs.org/tr46/-/tr46-5.1.1.tgz
+tr46 6.0.0 (MIT, development)
+https://registry.npmjs.org/tr46/-/tr46-6.0.0.tgz
   [85455827a2fca8d94390] LICENSE.md
 
 trim-lines 3.0.1 (MIT, runtime)
@@ -4592,20 +4609,20 @@ web-streams-polyfill 3.3.3 (MIT, runtime)
 https://registry.npmjs.org/web-streams-polyfill/-/web-streams-polyfill-3.3.3.tgz
   [fda0e18e4dc72fbcc54e] LICENSE
 
-webidl-conversions 7.0.0 (BSD-2-Clause, development)
-https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-7.0.0.tgz
+webidl-conversions 8.0.1 (BSD-2-Clause, development)
+https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-8.0.1.tgz
   [cc645a131c9430f0a39f] LICENSE.md
-
-whatwg-encoding 3.1.1 (MIT, development)
-https://registry.npmjs.org/whatwg-encoding/-/whatwg-encoding-3.1.1.tgz
-  [745f4ee4c28f6ddde845] LICENSE.txt
 
 whatwg-mimetype 4.0.0 (MIT, development)
 https://registry.npmjs.org/whatwg-mimetype/-/whatwg-mimetype-4.0.0.tgz
   [745f4ee4c28f6ddde845] LICENSE.txt
 
-whatwg-url 14.2.0 (MIT, development)
-https://registry.npmjs.org/whatwg-url/-/whatwg-url-14.2.0.tgz
+whatwg-mimetype 5.0.0 (MIT, development)
+https://registry.npmjs.org/whatwg-mimetype/-/whatwg-mimetype-5.0.0.tgz
+  [745f4ee4c28f6ddde845] LICENSE.txt
+
+whatwg-url 15.1.0 (MIT, development)
+https://registry.npmjs.org/whatwg-url/-/whatwg-url-15.1.0.tgz
   [abf630135f66e3a34880] LICENSE.txt
 
 which 2.0.2 (ISC, runtime)
@@ -7790,6 +7807,30 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+------ [12b0f7c1c1573f7b1496] ------
+Copyright (c) 2007-2019 Diego Perini (http://www.iport.it/)
+
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation
+files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
 ------ [1407925f61282a6b7265] ------
 MIT License
 
@@ -9276,6 +9317,27 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+------ [2a9c6ba313153eb389f0] ------
+Copyright (C) 2016-2026 by Roman Dvornov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 ------ [2ada3435165b8ecffa58] ------
 Apache License
@@ -12260,6 +12322,30 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
+------ [52bdba9bf5fac525440e] ------
+Copyright (c) 2021 Jason Johnston
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ------ [5423da63ca7fdee75fc0] ------
 Copyright (c) 2014 Nathan Rajlich &lt;nathan@tootallnate.net&gt;
 
@@ -12306,6 +12392,124 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+------ [5537d4d10b76b81b6e8d] ------
+CC0 1.0 Universal
+
+Statement of Purpose
+
+The laws of most jurisdictions throughout the world automatically confer
+exclusive Copyright and Related Rights (defined below) upon the creator and
+subsequent owner(s) (each and all, an "owner") of an original work of
+authorship and/or a database (each, a "Work").
+
+Certain owners wish to permanently relinquish those rights to a Work for the
+purpose of contributing to a commons of creative, cultural and scientific
+works ("Commons") that the public can reliably and without fear of later
+claims of infringement build upon, modify, incorporate in other works, reuse
+and redistribute as freely as possible in any form whatsoever and for any
+purposes, including without limitation commercial purposes. These owners may
+contribute to the Commons to promote the ideal of a free culture and the
+further production of creative, cultural and scientific works, or to gain
+reputation or greater distribution for their Work in part through the use and
+efforts of others.
+
+For these and/or other purposes and motivations, and without any expectation
+of additional consideration or compensation, the person associating CC0 with a
+Work (the "Affirmer"), to the extent that he or she is an owner of Copyright
+and Related Rights in the Work, voluntarily elects to apply CC0 to the Work
+and publicly distribute the Work under its terms, with knowledge of his or her
+Copyright and Related Rights in the Work and the meaning and intended legal
+effect of CC0 on those rights.
+
+1. Copyright and Related Rights. A Work made available under CC0 may be
+protected by copyright and related or neighboring rights ("Copyright and
+Related Rights"). Copyright and Related Rights include, but are not limited
+to, the following:
+
+  i. the right to reproduce, adapt, distribute, perform, display, communicate,
+  and translate a Work;
+
+  ii. moral rights retained by the original author(s) and/or performer(s);
+
+  iii. publicity and privacy rights pertaining to a person's image or likeness
+  depicted in a Work;
+
+  iv. rights protecting against unfair competition in regards to a Work,
+  subject to the limitations in paragraph 4(a), below;
+
+  v. rights protecting the extraction, dissemination, use and reuse of data in
+  a Work;
+
+  vi. database rights (such as those arising under Directive 96/9/EC of the
+  European Parliament and of the Council of 11 March 1996 on the legal
+  protection of databases, and under any national implementation thereof,
+  including any amended or successor version of such directive); and
+
+  vii. other similar, equivalent or corresponding rights throughout the world
+  based on applicable law or treaty, and any national implementations thereof.
+
+2. Waiver. To the greatest extent permitted by, but not in contravention of,
+applicable law, Affirmer hereby overtly, fully, permanently, irrevocably and
+unconditionally waives, abandons, and surrenders all of Affirmer's Copyright
+and Related Rights and associated claims and causes of action, whether now
+known or unknown (including existing as well as future claims and causes of
+action), in the Work (i) in all territories worldwide, (ii) for the maximum
+duration provided by applicable law or treaty (including future time
+extensions), (iii) in any current or future medium and for any number of
+copies, and (iv) for any purpose whatsoever, including without limitation
+commercial, advertising or promotional purposes (the "Waiver"). Affirmer makes
+the Waiver for the benefit of each member of the public at large and to the
+detriment of Affirmer's heirs and successors, fully intending that such Waiver
+shall not be subject to revocation, rescission, cancellation, termination, or
+any other legal or equitable action to disrupt the quiet enjoyment of the Work
+by the public as contemplated by Affirmer's express Statement of Purpose.
+
+3. Public License Fallback. Should any part of the Waiver for any reason be
+judged legally invalid or ineffective under applicable law, then the Waiver
+shall be preserved to the maximum extent permitted taking into account
+Affirmer's express Statement of Purpose. In addition, to the extent the Waiver
+is so judged Affirmer hereby grants to each affected person a royalty-free,
+non transferable, non sublicensable, non exclusive, irrevocable and
+unconditional license to exercise Affirmer's Copyright and Related Rights in
+the Work (i) in all territories worldwide, (ii) for the maximum duration
+provided by applicable law or treaty (including future time extensions), (iii)
+in any current or future medium and for any number of copies, and (iv) for any
+purpose whatsoever, including without limitation commercial, advertising or
+promotional purposes (the "License"). The License shall be deemed effective as
+of the date CC0 was applied by Affirmer to the Work. Should any part of the
+License for any reason be judged legally invalid or ineffective under
+applicable law, such partial invalidity or ineffectiveness shall not
+invalidate the remainder of the License, and in such case Affirmer hereby
+affirms that he or she will not (i) exercise any of his or her remaining
+Copyright and Related Rights in the Work or (ii) assert any associated claims
+and causes of action with respect to the Work, in either case contrary to
+Affirmer's express Statement of Purpose.
+
+4. Limitations and Disclaimers.
+
+  a. No trademark or patent rights held by Affirmer are waived, abandoned,
+  surrendered, licensed or otherwise affected by this document.
+
+  b. Affirmer offers the Work as-is and makes no representations or warranties
+  of any kind concerning the Work, express, implied, statutory or otherwise,
+  including without limitation warranties of title, merchantability, fitness
+  for a particular purpose, non infringement, or the absence of latent or
+  other defects, accuracy, or the present or absence of errors, whether or not
+  discoverable, all to the greatest extent permissible under applicable law.
+
+  c. Affirmer disclaims responsibility for clearing rights of other persons
+  that may apply to the Work or any use thereof, including without limitation
+  any person's Copyright and Related Rights in the Work. Further, Affirmer
+  disclaims responsibility for obtaining any necessary consents, permissions
+  or other rights required for any use of the Work.
+
+  d. Affirmer understands and acknowledges that Creative Commons is not a
+  party to this document and has no duty or obligation with respect to this
+  CC0 or use of the Work.
+
+For more information, please see
+<http://creativecommons.org/publicdomain/zero/1.0/>
 
 ------ [55bd2939a09112696fec] ------
 Apache License
@@ -12537,30 +12741,6 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
------- [5751f13775079538032e] ------
-Copyright (c) 2007-2026 Diego Perini (http://www.iport.it/)
-
-Permission is hereby granted, free of charge, to any person
-obtaining a copy of this software and associated documentation
-files (the "Software"), to deal in the Software without
-restriction, including without limitation the rights to use,
-copy, modify, merge, publish, distribute, sublicense, and/or
-sell copies of the Software, and to permit persons to whom the
-Software is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
-OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
-HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
-OTHER DEALINGS IN THE SOFTWARE.
 
 ------ [5773e68412c463534ea5] ------
 The ISC License
@@ -16531,30 +16711,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
------- [8885adee5b78b9903484] ------
-(The MIT License)
-
-Copyright (c) 2022 Titus Wormer <tituswormer@gmail.com>
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-'Software'), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 ------ [890dc55a3067ea1b2070] ------
 MIT License
 
@@ -17582,23 +17738,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-
------- [9647e3a9f36678c13447] ------
-The ISC License
-
-Copyright (c) 2010-2023 Isaac Z. Schlueter and Contributors
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
-IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ------ [978b0324c7298077c983] ------
 %%Copyright: -----------------------------------------------------------
@@ -19239,6 +19378,29 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
 CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+------ [bae0ff6b3f0ec4e02b7c] ------
+MIT License
+
+Copyright (c) 2024-2025 Exodus Movement
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ------ [bb55cf05a8cd895b6918] ------
 MIT License
@@ -21696,6 +21858,29 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+------ [dfdcec4b87236077b685] ------
+MIT License
+
+Copyright (c) 2023 asamuzaK (Kazz)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ------ [dff1a84cb70365271326] ------
 The MIT License (MIT)

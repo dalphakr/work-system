@@ -40,7 +40,7 @@
     "@testing-library/user-event": "14.6.13",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
-    "jsdom": "26.1.0",
+    "jsdom": "27.4.0",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:"

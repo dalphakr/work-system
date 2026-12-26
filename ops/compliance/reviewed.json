@@ -1327,9 +1327,13 @@
     "MIT OR Apache-2.0",
     "9b06ab35ce06120e49927b116890f224316be242020fbb27b0633cc9814ea081e29925357a458d6dc678e100daebfdf47d4642f74efbc1b0695c4f1fa74ddaba"
   ],
-  "npm:@csstools/color-helpers@5.1.0": [
+  "npm:@csstools/color-helpers@6.1.3": [
     "MIT-0",
-    "4b5d445d6272cb4333e5262f46663c9c96131457752c2355fbb717c80810b4e3aecdbe04b207ea0ee7cbfbd7acc7bdbf78b86c45d199c1a95dbbf87e138b7804"
+    "73a0a95f91b5a6fb8e2935e2445279e0bcdcf3342b677a948e9e38402e4324db753a6035be67d4c4e30270a743aacbdf7d50c6d3f3079d8eb727e327d2799d52"
+  ],
+  "npm:@csstools/css-syntax-patches-for-csstree@1.1.17": [
+    "MIT-0",
+    "20fc7d5b7dfeb7462de5355bf98ee8202ad384e22bcb44d8e86b977d21ce6adc40d2e887a9bce2f7c19a8bdd399690405f59bf2c7ee223de9ef63708ec392fc7"
   ],
   "npm:@fontsource-variable/geist-mono@5.3.0": [
     "OFL-1.1",
@@ -1466,6 +1470,10 @@
   "npm:lru-cache@11.5.3": [
     "BlueOak-1.0.0",
     "53837c160ce65b173c935547f0aafa950835f14ec58ef6f2eb05c75515ff659ec8c166d1320ad16cfd16adbe6ae4d5629ebca9e1241a9a91ca76fb5e708b7152"
+  ],
+  "npm:mdn-data@2.27.1": [
+    "CC0-1.0",
+    "f58b9b9edddef00d0e2b0c58497ca12f29865b8b02b9f70b1ba55d88375419590f869a8bc65bcfe6f975f7cde0423265deda9baccef7d668da65a3faf00828b1"
   ],
   "npm:minimatch@11.0.10": [
     "BlueOak-1.0.0",

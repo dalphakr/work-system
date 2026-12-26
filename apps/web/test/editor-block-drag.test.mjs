@@ -108,7 +108,13 @@ async function mount(t, layout = "message") {
   view.posAtCoords = () => ({ pos: callout + 2, inside: callout });
   view.coordsAtPos = () => ({ left: 20, right: 21, top: 35, bottom: 55 });
   content.editor.commands.setTextSelection(callout + 2);
+  // jsdom remembers pointer input across tests. Tab to the grip so the
+  // editor anchors its menu to the block at the cursor.
+  document.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+  );
   grip().focus();
+  assert.ok(grip().matches(":focus-visible"));
   let preview;
   const data = {
     files: [],
