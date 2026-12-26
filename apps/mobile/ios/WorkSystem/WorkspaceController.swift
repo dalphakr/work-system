@@ -89,7 +89,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
               let data = try? JSONSerialization.data(withJSONObject: object),
               let text = String(data: data, encoding: .utf8) else { return }
         browser.callAsyncJavaScript("window.workSystemReceive?.(message)", arguments: ["message":text],
-                                    in: nil, contentWorld: .page, completionHandler: nil)
+                                    in: nil, in: .page, completionHandler: nil)
     }
 
     func receive(_ args: [String: Any]) {

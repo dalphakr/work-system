@@ -4,7 +4,7 @@ import WebKit
 /// UIKit owns the bars and menu presentations. Only command names and opaque IDs cross the bridge.
 @MainActor
 final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
-                             UIContextMenuInteractionDelegate, UIEditMenuInteractionDelegate {
+                             UIContextMenuInteractionDelegate, @preconcurrency UIEditMenuInteractionDelegate {
     private struct Region: Decodable {
         let token: String
         let x, y, w, h: CGFloat
@@ -316,7 +316,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             let response = UIDeferredMenuElement.uncached { [weak self] complete in
                 guard let self, let browser = self.browser, LocalAssets.allows(browser.url) else { complete([]); return }
                 browser.callAsyncJavaScript("return window.workSystemContext?.(token)", arguments: ["token": token],
-                                            in: nil, contentWorld: .page) { [weak self] result in
+                                            in: nil, in: .page) { [weak self] result in
                     guard let self, case .success(let value) = result, let json = value as? String,
                           let bar = try? self.decodeBar(["bar": json]), bar.token == token, let groups = bar.menu else {
                         complete([])
