@@ -1,45 +1,17 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
-import { test } from "../../web/browser/home-project-fixture";
+import { test } from "./samples";
 
-const udid = process.env.MOBILE_SIMULATOR_ID;
 test.skip(
-  !udid,
-  "Use scripts/simulator.sh with Xcode and an installed iPhone simulator runtime.",
+  !process.env.MOBILE_SIMULATOR_ID,
+  "Run scripts/simulator.sh on an Xcode host.",
 );
-test("iPhone navigates the system menus and posts to the workspace", async ({
-  page,
-  project,
-  workspaceURL,
+test("the native iPhone app talks to the same workspace as Android", async ({
+  scenario,
 }) => {
-  test.setTimeout(360000);
-  const url = `${workspaceURL}/api/commands/`;
-  async function post(name: string, data: object) {
-    const res = await page.request.post(url + name, { data });
-    expect(res.status(), name).toBe(200);
-    return res.json();
-  }
-  const workspace = c.listChannels.output.parse(
-    await post(c.listChannels.name, { joinedOnly: true }),
-  );
-  const publicChannel = workspace.find(
-    (v) => v.type === "workspace" && v.isDefault,
-  );
-  if (!publicChannel) throw Error("No workspace channel");
-  const thread = c.createThread.output.parse(
-    await post(c.createThread.name, {
-      id: randomUUID(),
-      body: "Campaign review",
-      channelId: publicChannel.id,
-    }),
-  );
-  await post(c.createThread.name, {
-    parentThreadId: thread.id,
-    body: "Attached to this thread",
-  });
+  test.setTimeout(1_300_000);
   const code = await new Promise<number | null>((resolve, reject) => {
     const child = spawn(
       "python3",
@@ -47,8 +19,8 @@ test("iPhone navigates the system menus and posts to the workspace", async ({
       {
         env: {
           ...process.env,
-          MOBILE_TEST_ORIGIN: workspaceURL,
-          MOBILE_TEST_PASSWORD: project.ownerPassword,
+          MOBILE_TEST_ORIGIN: scenario.origin,
+          MOBILE_TEST_PASSWORD: scenario.password,
         },
         stdio: "inherit",
       },
@@ -58,9 +30,9 @@ test("iPhone navigates the system menus and posts to the workspace", async ({
   });
   expect(code).toBe(0);
   const replies = c.listReplies.output.parse(
-    await post(c.listReplies.name, { threadId: thread.id }),
+    await scenario.owner(c.listReplies.name, { threadId: scenario.threadId }),
   );
   expect(
-    replies.threads.filter((v) => v.body === "Sent from the iPhone simulator"),
+    replies.threads.filter((v) => v.body === "Please confirm the changes."),
   ).toHaveLength(1);
 });
