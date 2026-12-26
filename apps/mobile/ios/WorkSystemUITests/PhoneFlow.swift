@@ -70,7 +70,13 @@ private final class Phone {
         app.launch()
         wait(web, "Bundled workspace")
         let workspace = app.navigationBars.buttons["mobile.workspace"]
-        if !workspace.waitForExistence(timeout: 6) {
+        // The WebView is visible before the bundled app has resolved its session.
+        // Wait for an actual route, even on a cold installation.
+        let deadline = Date(timeIntervalSinceNow: 45)
+        while !workspace.exists && !web.buttons["Continue"].firstMatch.exists && !web.buttons["Sign in"].firstMatch.exists && Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        }
+        if !workspace.exists {
             let env = ProcessInfo.processInfo.environment
             let prefix = alternate ? "MOBILE_OTHER_" : "MOBILE_TEST_"
             let origin = try XCTUnwrap(env[prefix + "ORIGIN"])
@@ -100,12 +106,22 @@ private final class Phone {
             if (email.value as? String ?? "").isEmpty {
                 email.typeText(account)
             }
-            XCTAssertEqual(email.value as? String, account, "Email should reach the sign-in form")
+            // WebKit publishes the updated value asynchronously on a cold launch.
+            // Do not retype or continue to the password until it actually matches.
+            let populated = web.textFields.matching(NSPredicate(
+                format: "label == %@ AND value == %@", "Email", account
+            )).firstMatch
+            wait(populated, "Email should reach the sign-in form")
             if !alternate { capture("02-sign-in") }
             let field = wait(web.secureTextFields.firstMatch, "Password")
             field.tap()
             field.typeText(password)
             exact("Sign in")
+            if !alternate {
+                wait(workspace, "Home menu while channel lists load")
+                wait(button("Threads"), "Threads during startup")
+                if !button("discussion").exists { capture("80-home-loading") }
+            }
         }
         wait(app.navigationBars.buttons["mobile.workspace"], "Workspace menu")
         wait(button(alternate ? "general" : "discussion"), "Joined channels")
@@ -170,6 +186,7 @@ final class PhoneFlow: XCTestCase {
         p.wait(p.button("Anna Park"), "Direct message")
         p.capture("11-directs")
         p.exact("New message")
+        p.wait(p.button("Mina Kim"), "People loaded")
         p.capture("12-compose-dm")
         p.tap("Anna Park")
         p.tap("Mina Kim")
@@ -192,6 +209,14 @@ final class PhoneFlow: XCTestCase {
         try p.launch()
         for (name, label) in [("17-following", "Threads"), ("18-sent", "Sent"), ("19-later", "Later"), ("20-issues", "My issues")] {
             p.tap(label)
+            if label == "Threads" {
+                p.wait(p.button("Try again"), "Interrupted first load")
+                p.capture("81-feed-failed")
+                p.exact("Try again")
+                p.text("Kicking off the mobile pass")
+                p.capture("82-feed-recovered")
+            }
+            p.waitUntilLoaded()
             p.capture(name)
             p.back()
         }
@@ -204,7 +229,10 @@ final class PhoneFlow: XCTestCase {
         p.more()
         let field = p.wait(p.web.searchFields.firstMatch, "Search")
         field.tap()
+        p.wait(p.app.keyboards.firstMatch,"Search keyboard")
+        p.capture("84-search-focus")
         field.typeText("dashboard")
+        p.wait(p.button("Anna Park"), "Message search result")
         p.capture("21-search")
         p.more()
         p.capture("22-search-filters")
@@ -251,15 +279,18 @@ final class PhoneFlow: XCTestCase {
         p.wait(p.app.buttons["Share"].firstMatch, "Share")
         p.capture("31-thread-menu")
         p.native("Share")
+        p.wait(p.button("Mina Kim"), "Recipients loaded")
         p.capture("32-share")
         p.tap("Mina Kim")
         p.capture("33-share-note")
         p.close()
         p.more()
         p.native("View context")
+        p.text("This message")
         p.capture("34-context")
         p.close()
         p.exact("Add reaction")
+        p.wait(p.web.searchFields.firstMatch, "Emoji picker")
         p.capture("35-emoji")
         p.close()
         for (name, label) in [("36-shares", "Shares"), ("37-linked-issues", "Issues"), ("38-thread-files", "Files")] {
@@ -387,8 +418,10 @@ final class PhoneFlow: XCTestCase {
         p.wait(p.button("Warehouse"), "Warehouse")
         p.capture("64-data")
         p.tap("Warehouse")
+        p.wait(p.button("Monthly revenue"), "Available metrics")
         p.capture("65-database")
         p.tap("sales")
+        p.wait(p.button("orders"), "Available tables")
         p.capture("66-schema")
         p.tap("orders")
         p.wait(p.button("id, 1001"), "Orders")
@@ -396,6 +429,7 @@ final class PhoneFlow: XCTestCase {
         p.exact("id, 1001")
         p.capture("68-row")
         p.tap("Customers")
+        p.text("1001")
         p.capture("69-entity")
         p.back()
         p.more()
@@ -439,6 +473,7 @@ final class PhoneFlow: XCTestCase {
         p.wait(p.button("Campaign.pdf"), "Chat attachments")
         p.capture("58-attachments")
         p.tap("Outline.wav")
+        p.text("Outline.wav")
         p.capture("58-audio")
         p.back()
         p.tap("Campaign notes.md")
@@ -459,6 +494,7 @@ final class PhoneFlow: XCTestCase {
         let input = p.wait(p.web.textViews.firstMatch, "Compose a reply")
         input.tap()
         input.typeText("Sounds good. I’ll pair with @")
+        p.wait(p.button("Mina Kim"), "Mention suggestions")
         p.capture("45-mentions")
         input.typeText("m tomorrow.\nWe can look at the table together.\nThe first column should stay visible.")
         p.capture("48-multiline")
@@ -474,6 +510,55 @@ final class PhoneFlow: XCTestCase {
         link.tap()
         p.wait(p.button("README.md"), "Files in Dashboard")
         p.capture("44-file-picker")
+    }
+
+    @MainActor
+    func test13ChannelFilter() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.tap("Browse channels")
+        let field = p.wait(p.web.searchFields.firstMatch, "Find a channel")
+        field.tap()
+        field.typeText("bookkeeping")
+        p.text("No matching channels.")
+        p.capture("83-channel-filter")
+    }
+
+    @MainActor
+    func test13PersonFilter() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.tab("Messages")
+        p.exact("New message")
+        let field = p.wait(p.web.searchFields.firstMatch, "Name or email")
+        field.tap()
+        field.typeText("Mina")
+        p.wait(p.button("Mina Kim"), "Filtered person")
+        p.capture("85-person-filter")
+    }
+
+    @MainActor
+    func test13FileFilter() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.tab("Files")
+        let field = p.wait(p.web.searchFields.firstMatch, "Find a project")
+        field.tap()
+        field.typeText("Dash")
+        p.wait(p.button("Dashboard"), "Filtered project")
+        p.capture("86-file-filter")
+    }
+
+    @MainActor
+    func test13DatabaseFilter() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.tab("Data")
+        let field = p.wait(p.web.searchFields.firstMatch, "Find a database")
+        field.tap()
+        field.typeText("Ware")
+        p.wait(p.button("Warehouse"), "Filtered database")
+        p.capture("87-data-filter")
     }
 
     @MainActor

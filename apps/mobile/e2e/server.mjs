@@ -1,6 +1,7 @@
 // The app cannot create or edit product data. Seed an isolated database in the
 // server fixture, never in the client or an existing workspace.
 import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { openDatabase } from "../../../packages/db/src/connection.ts";
 import { agentMentionReplies } from "../../../packages/db/src/schema/agent-mention-replies.ts";
 import { cloudAgents } from "../../../packages/db/src/schema/cloud-agents.ts";
@@ -111,8 +112,28 @@ async function answerMention() {
   );
   process.send?.(reply.id);
 }
+// Hold the first two independent lists and interrupt one read. This exercises
+// real in-flight and recovery UI, without changing a production response path.
+function exerciseRecovery() {
+  for (const command of ["projects.list", "channel.list"])
+    server.beforeNextCommand(command, () => delay(5000));
+  server.beforeNextCommand("thread.listFollowed", () =>
+    Response.json(
+      {
+        error: {
+          code: "unavailable",
+          message:
+            "Couldn't load threads. Check your connection and try again.",
+        },
+      },
+      { status: 503 },
+    ),
+  );
+  process.send?.("recovery-ready");
+}
 process.on("message", (message) => {
   if (message === "seed") void run();
+  else if (message === "recovery") exerciseRecovery();
   else if (message?.connectAgent) void connectAgent(message.connectAgent);
   else if (message === "answerMention") void answerMention();
 });

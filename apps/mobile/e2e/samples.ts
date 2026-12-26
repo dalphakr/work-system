@@ -41,6 +41,7 @@ function sender(request: APIRequestContext, origin: string) {
 type Sender = ReturnType<typeof sender>;
 export interface Scenario {
   origin: string;
+  exerciseRecovery(): Promise<string>;
   connectAgent(): Promise<string>;
   answerMention(): Promise<string>;
   mediaResponses: number[];
@@ -480,6 +481,11 @@ export const test = base.extend<{ scenario: Scenario }>({
       const database = await table(owner, memberId);
       await use({
         origin: workspaceURL,
+        exerciseRecovery() {
+          const result = receive();
+          child.send("recovery");
+          return result;
+        },
         connectAgent() {
           const result = receive();
           child.send({ connectAgent: memberId });
