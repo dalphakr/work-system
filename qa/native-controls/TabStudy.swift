@@ -2,31 +2,52 @@ import UIKit
 
 /// Root tab bar study for the Work System iPhone app. Design code only.
 /// UIKit draws the bar, its Liquid Glass, the selection and every badge in every variant.
-/// Study v7 runs beside v6 and answers t1 T02 (Home's empty badge reads as a count with its number missing).
-/// - v5 badge-dot drew the dot well while Home was selected: U+25CF in label ink on a clear badge, about 7 pt, clear of
-///   the roof. It failed because a per-item appearance restyles every badge in the bar, and because item badge settings
-///   lose to a bar appearance that styles badges.
-/// - v7 styles badges on the items only. Home carries the clear dot badge, DMs and Activity carry ink count discs.
-///   dot, dot-small and dot-small-busy assign no bar appearance at all, so item title attributes set the title fonts.
-///   dot-appearance assigns a bar appearance with title fonts only and leaves its badge properties at their defaults.
-/// - v1 showed that iOS 26 draws unselected items in label ink whatever tint is set, so v7 sets no unselected tint.
-/// - Shared with v6 filled: filled symbol on the selected tab, bubbles for DMs, the split cylinder for Data, and Home's
-///   mark only while another tab is selected.
+/// Study v8 answers review t2 T2-01. v7 dot-small passed in all 156 frames, and its single-digit counts and Home dot
+/// stayed clear of the selection lens on every phone. Wider badges did not. "24" is about 21 pt wide and "99+" about
+/// 28 pt (29 pt with Bold Text), against 15 pt for one digit, so the open tab's lens edge crossed them, and on the
+/// iPhone SE and 13 mini the next tab's lens did too.
+/// - count-9 keeps dot-small unchanged for counts 1 to 9. From 10 the tab shows the same 7 pt dot as Home, and the
+///   accessibility value keeps the number. Every visible mark is then one digit or the dot, the two widths t2 cleared.
+/// - count-9-plus-busy and open-clear-busy are the two other fixes t2 suggested, run beside count-9 for comparison.
+/// - dot-small and dot-small-busy are v7's code, unchanged, so their frames can be compared byte for byte.
+/// - Shared with v7: no bar appearance, badges styled on the items only, item title fonts, filled symbol on the
+///   selected tab, bubbles for DMs, the split cylinder for Data, and Home's mark only while another tab is selected.
 final class TabStudy: UITabBarController {
-    /// dot             No bar appearance. Item title fonts. Home: small ink dot. DMs and Activity: ink discs at UIKit's font.
-    /// dot-small       dot with 10 pt Semibold numerals in the count discs.
-    /// dot-small-busy  dot-small with 24 on DMs and 99+ on Activity.
-    /// dot-appearance  dot-small, plus a bar appearance that sets only the title fonts.
-    static let variants: [String] = ["dot", "dot-small", "dot-small-busy", "dot-appearance"]
+    /// dot-small          v7 unchanged. Home dot, DMs 3 and Activity 5 as ink discs with 10 pt Semibold numerals.
+    /// dot-small-busy     v7 unchanged. dot-small with 24 on DMs and 99+ on Activity (128 unread).
+    /// count-9            Proposed. dot-small for counts 1 to 9. A count of 10 or more shows Home's dot instead.
+    /// count-9-busy       count-9 with 24 on DMs and 128 on Activity, so both show the dot.
+    /// count-9-plus-busy  Comparison. Counts of 10 or more show 9+.
+    /// open-clear-busy    Comparison. dot-small-busy, and the open tab hides its own count the way Home hides its dot.
+    static let variants: [String] = ["dot-small", "dot-small-busy", "count-9", "count-9-busy", "count-9-plus-busy", "open-clear-busy"]
+
+    /// Named unread sets for setCounts(named:). Each is (channels, messages, activity).
+    static let countSets: [String: (channels: Bool, messages: Int, activity: Int)] = [
+        "read": (false, 0, 0),
+        "few": (true, 3, 5),
+        "one": (true, 1, 1),
+        "nine": (true, 9, 9),
+        "ten": (true, 10, 10),
+        "mixed-low": (true, 9, 12),
+        "mixed-high": (true, 12, 3),
+        "busy": (true, 24, 128),
+        "edge": (true, 99, 100),
+        "no-channels": (false, 2, 0),
+    ]
 
     private let variant: String
-    private var unread: Bool
+    private var channels: Bool
+    private var messages: Int
+    private var activity: Int
 
-    private var smallCounts: Bool { variant != "dot" }
+    private var busy: Bool { variant.hasSuffix("-busy") }
 
     init(variant: String, section: Int, unread: Bool) {
-        self.variant = Self.variants.contains(variant) ? variant : "dot-small"
-        self.unread = unread
+        self.variant = Self.variants.contains(variant) ? variant : "count-9"
+        let busy = self.variant.hasSuffix("-busy")
+        channels = unread
+        messages = unread ? (busy ? 24 : 3) : 0
+        activity = unread ? (busy ? 128 : 5) : 0
         super.init(nibName: nil, bundle: nil)
         viewControllers = Destination.allCases.map { destination in
             let navigation = UINavigationController(rootViewController: StudyList(destination: destination, unread: unread))
@@ -45,11 +66,6 @@ final class TabStudy: UITabBarController {
         super.viewDidLoad()
         // The product tint is monochrome in every variant.
         view.tintColor = .label
-        if variant == "dot-appearance" {
-            let appearance = titleOnlyAppearance()
-            tabBar.standardAppearance = appearance
-            tabBar.scrollEdgeAppearance = appearance
-        }
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -78,9 +94,26 @@ final class TabStudy: UITabBarController {
     }
 
     /// Changes the unread state after the bar is on screen, the way the app updates it from the server.
+    /// true restores the variant's own counts (3 and 5, or 24 and 128 in the busy variants), false clears everything.
     func setUnread(_ unread: Bool) {
-        self.unread = unread
+        channels = unread
+        messages = unread ? (busy ? 24 : 3) : 0
+        activity = unread ? (busy ? 128 : 5) : 0
         applyBadges()
+    }
+
+    /// Sets real counts after the bar is on screen. The list under the bar keeps the look it was created with.
+    func setCounts(channels: Bool, messages: Int, activity: Int) {
+        self.channels = channels
+        self.messages = max(0, messages)
+        self.activity = max(0, activity)
+        applyBadges()
+    }
+
+    /// Sets one of countSets by name. Unknown names change nothing.
+    func setCounts(named name: String) {
+        guard let set = Self.countSets[name] else { return }
+        setCounts(channels: set.channels, messages: set.messages, activity: set.activity)
     }
 
     /// Scrolls the selected list down so the bar sits over scrolled content (scroll edge, and minimising where UIKit does it).
@@ -97,13 +130,25 @@ final class TabStudy: UITabBarController {
         (tabBar.items ?? []).map { $0.badgeValue }
     }
 
-    /// What each tab shows, in tab order: a count, "dot" for Home's mark, or nil.
+    /// What each tab shows, in tab order: a count, "dot" for the small dot, or nil.
     var indicators: [String?] {
         Destination.allCases.map { destination -> String? in
-            guard let value = badge(for: destination) else { return nil }
-            return destination == .home ? "dot" : value.text
+            guard let mark = badge(for: destination), let text = mark.text else { return nil }
+            return text == Self.dot ? "dot" : text
         }
     }
+
+    /// The spoken value each tab item carries right now, in tab order. nil means none.
+    var spokenValues: [String?] {
+        (tabBar.items ?? []).map { $0.accessibilityValue }
+    }
+
+    /// The counts behind the marks: channels (1 or 0), messages, activity.
+    var unreadCounts: [Int] {
+        [channels ? 1 : 0, messages, activity]
+    }
+
+    private static let dot = "\u{25CF}"
 
     private func item(for destination: Destination) -> UITabBarItem {
         let weight = UIImage.SymbolConfiguration(weight: .light)
@@ -132,54 +177,62 @@ final class TabStudy: UITabBarController {
         }
     }
 
-    /// Badges are styled on each item and nowhere else.
+    /// Badges are styled on each item and nowhere else. The dot is label ink on a clear badge, a count is an ink disc.
     private func style(_ item: UITabBarItem, for destination: Destination) {
-        let value = badge(for: destination)
-        item.badgeValue = value?.text
-        // iOS 26 may not announce badges by itself, so the spoken value is explicit.
-        item.accessibilityValue = value?.spoken
+        let mark = badge(for: destination)
+        item.badgeValue = mark?.text
+        // iOS 26 may not announce badges by itself, so the spoken value is explicit. It stays when the mark is hidden.
+        item.accessibilityValue = mark?.spoken
         var attributes: [NSAttributedString.Key: Any]
-        if destination == .home {
+        if destination == .home || mark?.text == Self.dot {
             item.badgeColor = .clear
             attributes = [.foregroundColor: UIColor.label, .font: UIFont.systemFont(ofSize: 9)]
         } else {
             item.badgeColor = .label
-            attributes = [.foregroundColor: UIColor.systemBackground]
-            if smallCounts {
-                attributes[.font] = UIFont.systemFont(ofSize: 10, weight: .semibold)
-            }
+            attributes = [.foregroundColor: UIColor.systemBackground, .font: UIFont.systemFont(ofSize: 10, weight: .semibold)]
         }
         item.setBadgeTextAttributes(attributes, for: .normal)
         item.setBadgeTextAttributes(attributes, for: .selected)
     }
 
-    /// Titles 10 Regular and 10 Medium when selected. Badge properties keep the appearance defaults.
-    private func titleOnlyAppearance() -> UITabBarAppearance {
-        let appearance = UITabBarAppearance()
-        appearance.configureWithDefaultBackground()
-        let layouts = [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance]
-        for layout in layouts {
-            layout.normal.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 10, weight: .regular)]
-            layout.selected.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 10, weight: .medium)]
-        }
-        return appearance
-    }
-
     /// Home's signal is channel unread. Mentions are counted once, on Activity. DMs count unread messages.
-    private func badge(for destination: Destination) -> (text: String, spoken: String)? {
-        guard unread else { return nil }
+    /// text nil with a spoken value means the mark is hidden but VoiceOver still hears the count.
+    private func badge(for destination: Destination) -> (text: String?, spoken: String)? {
         switch destination {
         case .home:
+            guard channels else { return nil }
             // Home's mark shows only while another tab is selected, because the open Home list shows the unread channels.
             if selectedIndex == Destination.home.rawValue { return nil }
-            return ("\u{25CF}", "Unread channels")
+            return (Self.dot, "Unread channels")
         case .messages:
-            return variant == "dot-small-busy" ? ("24", "24 unread messages") : ("3", "3 unread messages")
+            return count(messages, for: destination, one: "unread message", many: "unread messages", v7: "unread messages")
         case .activity:
-            return variant == "dot-small-busy" ? ("99+", "More than 99 unread") : ("5", "5 unread")
+            return count(activity, for: destination, one: "unread notification", many: "unread notifications", v7: "unread")
         default:
             return nil
         }
+    }
+
+    private func count(_ value: Int, for destination: Destination, one: String, many: String, v7: String) -> (text: String?, spoken: String)? {
+        guard value > 0 else { return nil }
+        let capped = value > 99 ? "99+" : String(value)
+        switch variant {
+        case "dot-small", "dot-small-busy":
+            // v7's strings, unchanged.
+            return (capped, value > 99 ? "More than 99 " + v7 : "\(value) " + v7)
+        case "open-clear-busy":
+            let open = selectedIndex == destination.rawValue
+            return (open ? nil : capped, spoken(value, one: one, many: many))
+        case "count-9-plus-busy":
+            return (value > 9 ? "9+" : String(value), spoken(value, one: one, many: many))
+        default:
+            return (value > 9 ? Self.dot : String(value), spoken(value, one: one, many: many))
+        }
+    }
+
+    private func spoken(_ value: Int, one: String, many: String) -> String {
+        if value > 99 { return "More than 99 " + many }
+        return value == 1 ? "1 " + one : "\(value) " + many
     }
 }
 
