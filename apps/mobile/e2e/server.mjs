@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { openDatabase } from "../../../packages/db/src/connection.ts";
 import { openWriteOverlay } from "../../../packages/db/src/write-overlay.ts";
 import { makeRegistry } from "../../server/src/commands.ts";
+import { provisionExistingWorkspaces } from "../../server/src/modules/plugins/provision.ts";
 import { QueryRuntime } from "../../server/src/modules/structured-data/query.ts";
 import { attachEvents } from "../../server/src/realtime.ts";
 import { loadServerIdentity } from "../../server/src/server-identity.ts";
@@ -42,6 +43,8 @@ const stop = attachEvents(
   host.listen,
 );
 const run = async () => {
+  const catalog = process.env.WORK_SYSTEM_REFERENCE_PACKAGES;
+  if (catalog) await provisionExistingWorkspaces(host.db, catalog);
   const [workspace] = await host.db
     .$client`select id from work_system_internal.ws_workspace`;
   query = new QueryRuntime(

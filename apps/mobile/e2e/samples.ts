@@ -98,7 +98,7 @@ function pdf() {
       "\n%%EOF\n",
   );
 }
-function silentAudio(size = 44 + 32000) {
+export function silentAudio(size = 44 + 32000) {
   const data = Buffer.alloc(size);
   data.write("RIFF", 0);
   data.writeUInt32LE(data.length - 8, 4);
@@ -128,6 +128,20 @@ export async function readerSample(name: "intro.mp4" | "안내서.pdf") {
     throw Error("The GitHub blob differs from the committed reader sample.");
   return remote;
 }
+
+export const reportPath = "reports/Sales by region.md";
+export const reportText = [
+  "# Sales by region",
+  '{% big_value metric="revenue" /%}',
+  '{% dropdown id="market" data="sales.orders" value_column="region" /%}',
+  [
+    "```sql orders",
+    "select region, sum(total) as revenue from sales.orders",
+    "where region = {{ market | 'Seoul' }} group by region",
+    "```",
+  ].join("\n"),
+  '{% bar_chart data="orders" x="region" y="revenue" /%}',
+].join("\n\n");
 
 async function files(cwd: string, bare: string) {
   const git = (...args: string[]) =>
@@ -174,6 +188,8 @@ async function files(cwd: string, bare: string) {
     join(cwd, "assets/Cover.svg"),
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 340" width="520" height="340"><rect width="520" height="340" fill="#e7edf6"/><circle cx="260" cy="154" r="96" fill="#eead6a"/><path fill="#1a4c49" d="M0 230L130 120L290 265 410 155 520 261V340H0Z"/><path fill="#376e63" d="M0 260L98 218L215 268 391 241 520 290V340H0Z"/></svg>',
   );
+  if (process.env.WORK_SYSTEM_REFERENCE_PACKAGES)
+    await writeFile(join(cwd, reportPath), reportText);
   git("add", "--", "README.md", "assets", "reports", "src");
   git("commit", "-m", "Add mobile review samples");
   git("push", bare, "main");
