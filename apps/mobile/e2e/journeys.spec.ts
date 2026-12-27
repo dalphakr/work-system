@@ -9,7 +9,7 @@ import { fileCommands, issueCommands } from "@work-system/protocol/projects";
 import { browserHost } from "./host";
 import { checkDestinations, mirrored, replyOnly } from "./mirror";
 import { publicReader } from "./public-database";
-import { test as base, type Scenario, silentAudio } from "./samples";
+import { test as base, type Scenario, sender, silentAudio } from "./samples";
 
 const test = base.extend<{ phone: Awaited<ReturnType<typeof browserHost>> }>({
   phone: async ({ page, playwright, scenario }, use) => {
@@ -37,7 +37,9 @@ const field = (page: Page) =>
 const posted = (page: Page, message: string) =>
   page.getByRole("article").getByText(message, { exact: true }).first();
 async function address(page: Page, value: string) {
-  await page.getByPlaceholder("team.example.com").fill(value);
+  const field = page.getByPlaceholder("team.example.com");
+  await field.fill(value);
+  await expect(field).toHaveValue(value);
   await page.getByRole("checkbox").check();
   await button(page, "Continue").click();
 }
@@ -109,7 +111,19 @@ test("a channel, a group direct message and a one-to-one message reach the right
   page,
   scenario,
   phone,
+  request,
 }, info) => {
+  const invite = await scenario.owner(accountCommands.createInvite.name, {
+    email: "sofia@example.test",
+  });
+  const peer = sender(request, scenario.origin);
+  const sofia = accountCommands.acceptInvite.output.parse(
+    await peer(accountCommands.acceptInvite.name, {
+      token: new URL(invite.link).pathname.split("/").pop(),
+      name: "Sofia Tan",
+      password: randomUUID(),
+    }),
+  );
   await signIn(page, scenario);
   await button(page, "Add a workspace channel").click();
   await text(page, "Create a channel").click();
@@ -125,7 +139,13 @@ test("a channel, a group direct message and a one-to-one message reach the right
   await button(page, "New message").click();
   await text(page, "Anna Park").click();
   await text(page, "Mina Kim").click();
-  await page.getByLabel("Group name (optional)").fill("Design leads");
+  // This pair already belongs to Launch team. Do not silently duplicate it.
+  await expect(button(page, "Open conversation")).toBeEnabled();
+  await expect(text(page, "Launch team")).toBeVisible();
+  await expect(page.getByLabel(/Group name/)).toHaveCount(0);
+  await button(page, "Remove Mina Kim").click();
+  await text(page, "Sofia Tan").click();
+  await page.getByLabel(/Group name/).fill("Design leads");
   await button(page, "Create group").click();
   await field(page).fill("Group check-in");
   await button(page, "Send").click();
@@ -142,7 +162,22 @@ test("a channel, a group direct message and a one-to-one message reach the right
   );
   expect(inbox.threads.map((v) => v.body)).toContain("Yes, let’s go ahead.");
   expect(inbox.threads.map((v) => v.body)).not.toContain("Group check-in");
-  expect(phone.commands).toContain("dm.createGroup");
+  expect(
+    phone.commands.filter((command) => command === "dm.createGroup"),
+  ).toHaveLength(1);
+  const groups = c.listDirect.output.parse(
+    await scenario.owner(c.listDirect.name, {
+      memberIds: [sofia.member.id, scenario.peerId],
+    }),
+  );
+  expect(groups).toHaveLength(1);
+  const shared = c.listThreads.output.parse(
+    await peer(c.listThreads.name, { channelId: groups[0]?.id }),
+  );
+  expect(shared.threads.map((v) => v.body)).toContain("Group check-in");
+  expect(shared.threads.map((v) => v.body)).not.toContain(
+    "Yes, let’s go ahead.",
+  );
 });
 
 test("a mention, an uploaded note and a GitHub link survive a reply and can be read", async ({

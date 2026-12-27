@@ -18,7 +18,7 @@ import { rdbCommands } from "@work-system/protocol/rdb";
 import { repositoryName } from "../../../tests/e2e/project-flow/repository";
 import { test as base } from "../../web/browser/home-project-fixture";
 
-function sender(request: APIRequestContext, origin: string) {
+export function sender(request: APIRequestContext, origin: string) {
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin))
     throw Error("Use an isolated loopback workspace.");
   return async (name: string, body: unknown) => {

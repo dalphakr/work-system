@@ -68,7 +68,9 @@ export function watchAuthFields(panel: HTMLDivElement | null) {
       resetCaret();
       if (!(field instanceof HTMLInputElement) || field.type === "checkbox")
         return;
-      if (!pointer) {
+      // The address can arrive prefilled after sign-out. Pasting over a
+      // selected URL must not collapse the selection and append a second URL.
+      if (signIn && !pointer) {
         const end = () => {
           if (document.activeElement === field && field.selectionStart !== null)
             field.setSelectionRange(field.value.length, field.value.length);
