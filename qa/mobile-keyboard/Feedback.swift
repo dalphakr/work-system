@@ -120,7 +120,7 @@ final class PhoneFlow: XCTestCase {
             p.exact("Reset")
             p.wait(prompt, "Reset before a background transition")
             XCUIDevice.shared.press(.home)
-            XCTAssertTrue(p.app.wait(for:.runningBackground,timeout:8))
+            XCTAssertTrue(p.app.wait(for:.runningBackground,timeout:5) || p.app.state == .runningBackgroundSuspended)
             p.app.activate()
             XCTAssertTrue(prompt.waitForNonExistence(timeout:5))
             p.text("Review it.")

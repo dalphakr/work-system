@@ -13,12 +13,13 @@ s = s.replace("                address.typeText(origin)", """                add
                 XCTAssertNotEqual(trust.value as? String, "1")
                 XCTAssertFalse(wait(web.buttons["Continue"].firstMatch, "Continue").isEnabled)
                 capture("88-local-confirm")""")
+activity = os.environ.get("MOBILE_STUDY") == "activity"
 reading = os.environ.get("MOBILE_STUDY", "reading") == "reading"
 recording = os.environ.get("MOBILE_STUDY") == "recording"
 context = os.environ.get("MOBILE_STUDY") == "context"
 feedback = recording or os.environ.get("MOBILE_STUDY") == "feedback"
 playback = os.environ.get("MOBILE_STUDY") == "playback"
-tests = Path(__file__).with_name("Playback.swift" if playback else "Feedback.swift" if feedback or context else "Reading.swift" if reading else "Keyboard.swift").read_text()
+tests = Path(__file__).with_name("Activity.swift" if activity else "Playback.swift" if playback else "Feedback.swift" if feedback or context else "Reading.swift" if reading else "Keyboard.swift").read_text()
 extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ.get("EXTRA_SCREENS") else ""
 if recording:
     tests = "final class PhoneFlow: XCTestCase {\n" + tests[tests.index("    @MainActor\n    func testBSizeLimit"):tests.index("    @MainActor\n    func testDEditContext")] + "}\n"
@@ -85,6 +86,10 @@ if reading:
   expect(selected(replies.threads)).toEqual([[first,true],[next,false]]);
   const channel=c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:scenario.channelId}));
   expect(selected(channel.threads)).toEqual([[first,true]]);"""
+if activity:
+    setup = """  const count = async () => c.summary.output.parse(await scenario.owner(c.summary.name, {})).notifications;
+  expect(await count()).toBeGreaterThan(0);"""
+    checks = """  expect(await count()).toBe(0);"""
 if feedback:
     # Keep the first large transfer pending until XCTest can exercise Back.
     # The installed client, bytes, identity check and real media handler stay intact.
