@@ -23,9 +23,11 @@ import {
 import { useState } from "react";
 import type { MenuEntry } from "../ios";
 import type { Route } from "../navigation";
+import { useReaderDiscussion } from "../reader-discussion";
 import { LineTabs, More } from "../timeline";
 import { Group, Header, IconButton, Page, Row, State } from "../ui";
 import { useApp, useCopy, useRead, useScreenState } from "../workspace";
+import { useCloseOnAccessLoss } from "./access";
 import { useDiscussion } from "./data";
 import {
   cycleSort,
@@ -109,42 +111,64 @@ function RowSheet({
   columns: Column[];
 }) {
   const ui = useApp();
+  const discussion = useReaderDiscussion(
+    row.row_anchor
+      ? {
+          kind: "data",
+          data: { rdb: route.rdbId, schema: route.schema, table: route.table },
+          anchor: row.row_anchor,
+        }
+      : undefined,
+  );
   const entities = useRead(
     listEntities,
-    { rdb: route.rdbId, includeManualLinks: true },
+    { rdb: route.rdbId, branch: route.branch, includeManualLinks: true },
     true,
     "data",
   );
   return (
     <>
-      {entities.data?.entities
-        .filter(
-          (v) =>
-            v.key_table === route.table &&
-            v.key_schema === route.schema &&
-            !v.broken,
-        )
-        .map((entity) => {
-          const key = entityKey(entity.key_columns, row.values, row.references);
-          return key ? (
-            <Group key={entity.id}>
-              <Row
-                label={entity.display_name}
-                arrow
-                icon={NetworkIcon}
-                onClick={() =>
-                  ui.go({
-                    kind: "entity",
-                    name: entity.name,
-                    entityId: entity.id,
-                    rdbId: route.rdbId,
-                    key,
-                  })
-                }
-              />
-            </Group>
-          ) : null;
-        })}
+      {discussion && (
+        <Row
+          label="Comments"
+          icon={MessageCircleIcon}
+          onClick={discussion.open}
+        />
+      )}
+      {entities.isSuccess &&
+        entities.data.entities
+          .filter(
+            (v) =>
+              v.key_table === route.table &&
+              v.key_schema === route.schema &&
+              !v.broken,
+          )
+          .map((entity) => {
+            const key = entityKey(
+              entity.key_columns,
+              row.values,
+              row.references,
+            );
+            return key ? (
+              <Group key={entity.id}>
+                <Row
+                  label={entity.display_name}
+                  arrow
+                  icon={NetworkIcon}
+                  onClick={() =>
+                    ui.go({
+                      kind: "entity",
+                      name: entity.name,
+                      entityId: entity.id,
+                      rdbId: route.rdbId,
+                      branch: route.branch,
+                      key,
+                    })
+                  }
+                />
+              </Group>
+            ) : null;
+          })}
       <Properties row={row} columns={columns} />
     </>
   );
@@ -376,6 +400,7 @@ function Structure({
                       ui.go({
                         kind: "table",
                         rdbId: route.rdbId,
+                        branch: route.branch,
                         schema: ref.schema,
                         table: ref.table,
                       })
@@ -410,27 +435,52 @@ type Options = { filters: Filter[]; sort?: Sort; hidden: string[] };
 export function TableScreen({ route }: { route: TableRoute }) {
   const ui = useApp();
   const source = { rdb: route.rdbId, schema: route.schema, table: route.table };
-  const info = useRead(tableCommands.describe, source, true, "data");
+  const address = { ...source, branch: route.branch };
+  const info = useRead(tableCommands.describe, address, true, "data");
   const [tab, choose] = useScreenState<"rows" | "structure">("tab", "rows");
   const [options, set] = useScreenState<Options>("table", {
     filters: [],
     hidden: [],
   });
   const { filters, sort, hidden } = options;
+  const pk =
+    info.data?.constraints.find((v) => v.kind === "primary key")?.columns ??
+    info.data?.columns.filter((c) => c.primary_key).map((c) => c.name);
+  const target = route.row;
+  const missingKey = target && info.isSuccess && target.length !== pk?.length;
+  const selection =
+    target && pk
+      ? pk.map((column, i) => ({
+          column,
+          operator: "=" as const,
+          value: target[i] ?? "",
+        }))
+      : [];
+  const request = {
+    ...source,
+
+    entityLink: route.entityLink,
+    filters: [...selection, ...filters],
+    sort,
+  };
   const rows = useInfiniteQuery({
-    queryKey: ["data", tableCommands.rows.name, source, filters, sort],
+    queryKey: ["data", tableCommands.rows.name, request, route.branch],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) =>
       ui.api.call(
         tableCommands.rows,
-        { ...source, filters, sort, limit: 50, cursor: pageParam },
+        route.branch
+          ? { ...request, branch: route.branch, limit: 50, cursor: pageParam }
+          : { ...request, limit: 50, cursor: pageParam },
         signal,
       ),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
-    enabled: tab === "rows" && info.isSuccess,
+    enabled: tab === "rows" && info.isSuccess && !missingKey,
   });
   const discussion = useDiscussion(source);
-  const columns = info.data?.columns ?? [];
+  const blocked = info.isError || (tab === "rows" && rows.isError);
+  useCloseOnAccessLoss(blocked);
+  const columns = info.isSuccess ? info.data.columns : [];
   const shown = columns.filter((column) => !hidden.includes(column.name));
   const key = shown.find((v) => v.primary_key);
   const visible = key ? [key, ...shown.filter((v) => v !== key)] : shown;
@@ -442,7 +492,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
   }
   const refresh = () => {
     void info.refetch();
-    if (tab === "rows") void rows.refetch();
+    if (tab === "rows" && info.isSuccess && !missingKey) void rows.refetch();
   };
   const openColumns = () =>
     ui.show(
@@ -533,8 +583,12 @@ export function TableScreen({ route }: { route: TableRoute }) {
         />
       </Group>,
     );
-  const first = rows.data?.pages[0];
-  const list = rows.data?.pages.flatMap((page) => page.rows) ?? [];
+  const first =
+    info.isSuccess && rows.isSuccess ? rows.data.pages[0] : undefined;
+  const list =
+    rows.isSuccess && info.isSuccess
+      ? rows.data.pages.flatMap((page) => page.rows)
+      : [];
   const header = (
     <>
       <Header
@@ -593,6 +647,8 @@ export function TableScreen({ route }: { route: TableRoute }) {
       <State query={info}>
         {tab === "structure" && info.data ? (
           <Structure info={info.data} route={route} />
+        ) : missingKey ? (
+          <p role="alert">This row is no longer available.</p>
         ) : (
           <State query={rows} empty={!list.length && "No rows."}>
             <table className="m-grid">

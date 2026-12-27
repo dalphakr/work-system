@@ -10,6 +10,7 @@ import { randomId } from "../native";
 import type { Route } from "../navigation";
 import { Empty, Group, Header, IconButton, Page, Row, State } from "../ui";
 import { useApp, useRead, useScreenState } from "../workspace";
+import { useCloseOnAccessLoss } from "./access";
 import { useDiscussion } from "./data";
 import { describeCount, displayCell } from "./read";
 import { Properties } from "./table";
@@ -28,7 +29,7 @@ export function MetricPage({
     rdb = route.rdbId;
   const [chosen, pick] = useScreenState("metric", "");
   const [dimension, group] = useScreenState("dimension", "");
-  const source = { rdb, branch: "original" as const, local_changes: [] };
+  const source = { rdb, branch: route.branch ?? "original", local_changes: [] };
   const data = useRead(
     getMetricView,
     { ...source, name: route.name },
@@ -40,8 +41,15 @@ export function MetricPage({
     definition?.metrics.find((v) => v.name === chosen) ??
     definition?.metrics[0];
   const query = useQuery({
-    queryKey: ["data", queryMetric.name, rdb, metric?.name, dimension],
-    enabled: !!metric && data.data?.validation === "valid",
+    queryKey: [
+      "data",
+      queryMetric.name,
+      source,
+      route.name,
+      metric?.name,
+      dimension,
+    ],
+    enabled: data.isSuccess && !!metric && data.data?.validation === "valid",
     queryFn: ({ signal }) =>
       ui.api.call(
         queryMetric,
@@ -55,6 +63,7 @@ export function MetricPage({
         signal,
       ),
   });
+  useCloseOnAccessLoss(data.isError || query.isError);
   const discussion = useDiscussion({ rdb, metric_view: route.name });
   return (
     <Page
@@ -195,6 +204,7 @@ export function EntityPage({
     getEntity,
     {
       rdb: route.rdbId,
+      branch: route.branch,
       entity: route.name,
       entityId: route.entityId,
       key: route.key,
@@ -203,7 +213,8 @@ export function EntityPage({
     true,
     "data",
   );
-  const detail = state.data,
+  useCloseOnAccessLoss(state.isError);
+  const detail = state.isSuccess ? state.data : undefined,
     entity = detail?.entity;
   const label =
     entity?.label_column && detail?.row
@@ -266,6 +277,12 @@ export function EntityPage({
                 ui.go({
                   kind: "table",
                   rdbId: route.rdbId,
+                  branch: route.branch,
+                  entityLink: {
+                    entity: route.name,
+                    entityId: route.entityId,
+                    key: route.key,
+                  },
                   schema: link.schema_name,
                   table: link.table_name,
                 })
