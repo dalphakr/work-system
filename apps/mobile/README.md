@@ -4,7 +4,7 @@ Open an existing Work System workspace from your phone. Read and reply to thread
 
 ## Connect
 
-1. Finish workspace setup on the server, including the first shared model.
+1. Update the workspace server and finish setup, including the first shared model. Use a server from the same release as the app for GitHub file access, issue editing and thread summary resets.
 2. In the phone app, enter the workspace HTTPS address or paste an invitation link. For a local server on a trusted network, use its LAN address and confirm the HTTP warning.
 3. Use your workspace account. An invitation sets up a new account. To reset a password, paste the link from the recovery email in the workspace address field.
 
@@ -19,6 +19,8 @@ Project files come from the workspace’s GitHub App. You can leave your compute
 | Access | The server checks the current member’s permissions. Cloud Agent mentions use workspace connections. Local Agents, Private Threads and community plugin installation are excluded. |
 
 File and database views are read-only. If you have permission to post, you can discuss a file, table or metric without changing it. You can send direct messages to people and groups. The Private Thread feature stays on desktop. The app receives workspace events while it is open and catches up after reconnecting. It does not register the phone for background push notifications.
+
+To reset an edited summary, open **View context**, choose the section and confirm the reset. If someone changed the summary in the meantime, reopen it to see their edit. A reset applies only to the version you confirmed and leaves the conversation intact.
 
 ### When a status change affects a pull request
 

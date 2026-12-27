@@ -73,6 +73,12 @@ const timeFormat = new Intl.DateTimeFormat("en-US", {
   hour: "numeric",
   minute: "2-digit",
 });
+const threadTime = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
 type Author = Pick<
   Thread,
   "authorId" | "authorAgent" | "authorCloudAgent" | "githubAuthor"
@@ -921,12 +927,7 @@ function Message({
           aria-description={displayTime(when)}
         >
           <time dateTime={when}>
-            {root &&
-              `${new Date(when).toLocaleDateString("en-US", {
-                month: "long",
-                day: "numeric",
-              })} at `}
-            {timeFormat.format(new Date(when))}
+            {(root ? threadTime : timeFormat).format(new Date(when))}
           </time>
           <span className="m-removing-time" aria-hidden>
             Deleting…
