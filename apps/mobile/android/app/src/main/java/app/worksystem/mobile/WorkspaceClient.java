@@ -34,6 +34,7 @@ final class WorkspaceClient {
             .pingInterval(25, TimeUnit.SECONDS).build();
     private final SessionVault vault;
     private final Set<String> allowed = new HashSet<>();
+    private final Set<String> queued = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String,Call> requests = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String,MediaTransfer> transfers = new ConcurrentHashMap<>();
     // Commands without a deduplication key must never be replayed. Don't give
@@ -76,6 +77,7 @@ final class WorkspaceClient {
     private synchronized void clear() throws IOException {
         generation++;
         stopStream();
+        queued.clear();
         for (Call request : requests.values()) request.cancel();
         requests.clear();
         endTransfers();
@@ -101,6 +103,7 @@ final class WorkspaceClient {
     synchronized void close() {
         closed = true;
         generation++;
+        queued.clear();
         stopStream();
         endTransfers();
         client.dispatcher().cancelAll();
@@ -147,7 +150,16 @@ final class WorkspaceClient {
         });
     }
 
+    // Cancellation is delivered on the bridge thread. An operation can still
+    // be waiting for a worker, with no OkHttp call to cancel yet.
+    void enqueue(String id, String op) {
+        if (op.equals("command") || op.equals("mediaOpen") || op.equals("avatar")) {
+            queued.add(id);
+        }
+    }
+
     synchronized void cancel(String id) {
+        queued.remove(id);
         Call pending = requests.remove(id);
         if (pending != null) pending.cancel();
     }
@@ -183,7 +195,11 @@ final class WorkspaceClient {
                 case "stop": stopStream(); return true;
                 case "mediaOpen":
                 case "avatar":
-                case "command": break;
+                case "command":
+                    // Claim the queued ID and register the live request under
+                    // the same lock used by cancel() and clear().
+                    if (!queued.remove(id)) throw new IOException();
+                    break;
                 default: throw new IOException();
             }
             String address = message.getString("origin");

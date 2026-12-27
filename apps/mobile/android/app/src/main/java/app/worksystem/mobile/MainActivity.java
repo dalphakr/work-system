@@ -201,6 +201,7 @@ public final class MainActivity extends Activity {
                 files.execute(() -> save(id,op,request));
                 return;
             default:
+                workspace.enqueue(id,op);
                 workers.execute(() -> {
                     try {
                         if (op.equals("stream") && !foreground) throw new IllegalStateException();
