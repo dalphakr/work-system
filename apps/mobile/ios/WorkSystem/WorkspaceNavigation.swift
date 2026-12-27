@@ -45,7 +45,7 @@ final class ConversationTitle: UIButton {
         sizeToFit()
     }
 
-    required init?(coder: NSCoder) { nil }
+    required init?(coder: NSCoder) { return nil }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
@@ -65,8 +65,9 @@ final class ConversationTitle: UIButton {
     override var intrinsicContentSize: CGSize {
         let first = heading.intrinsicContentSize
         let second = context.intrinsicContentSize
-        return CGSize(width: max(44, ceil(max(first.width, second.width))),
-                      height: max(44, ceil(first.height) + ceil(second.height)))
+        let horizontal = layoutMargins.left + layoutMargins.right
+        return CGSize(width: max(44, ceil(max(first.width, second.width)) + horizontal),
+                      height: max(44, ceil(first.height) + max(0, ceil(second.height))))
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
@@ -79,7 +80,7 @@ final class ConversationTitle: UIButton {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0 else { return }
         let first = ceil(heading.intrinsicContentSize.height)
-        let second = ceil(context.intrinsicContentSize.height)
+        let second = max(0, ceil(context.intrinsicContentSize.height))
         let total = max(1, first + second)
         // Only compress the line pair when the native bar cannot grow any further.
         let factor = min(1, bounds.height / total)
@@ -96,5 +97,6 @@ final class ConversationTitle: UIButton {
 
 /// The DOM button owns subsequent taps, including after the list has scrolled away.
 final class WorkspaceMenuAnchor: UIButton {
+    override var canBecomeFocused: Bool { false }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
 }

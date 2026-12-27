@@ -7,7 +7,10 @@ import { accountCommands } from "@work-system/protocol/account";
 import {
   CheckCheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
+  CopyIcon,
   LoaderCircleIcon,
+  ScrollTextIcon,
   SearchIcon,
   SquarePenIcon,
 } from "lucide-react";
@@ -25,6 +28,7 @@ import {
   Connect,
   Opening,
   type OpenWorkspace,
+  Profile,
   restore,
   Settings,
   SignOut,
@@ -42,8 +46,16 @@ import {
 import { DataScreen } from "./data/data";
 import { clearDrafts } from "./drafts";
 import { FileScreen } from "./files/files";
+import { DirectVisit, DiscussionScreen } from "./foundation-discussion";
 import { SystemTabs, TabBar } from "./foundation-tabs";
-import { Activity, Feed, Issues, MarkAll, Search } from "./inbox";
+import {
+  Activity,
+  DirectoryPicker,
+  Feed,
+  Issues,
+  MarkAll,
+  Search,
+} from "./inbox";
 import { useAppleBar } from "./ios";
 import { useLive } from "./live";
 import {
@@ -74,6 +86,8 @@ import {
 } from "./ui";
 import {
   useApp,
+  useCopy,
+  useRead,
   useSummary,
   WorkspaceContext,
   type WorkspaceUI,
@@ -85,7 +99,7 @@ function RootHeader() {
   const summary = useSummary().data;
   const newMessage = () => go({ kind: "newDM" });
   const markRead = () =>
-    show("Mark all as read?", <MarkAll />, { dialog: true });
+    show("Mark everything as read?", <MarkAll />, { dialog: true });
   const canRead = !!(
     summary?.notifications ||
     summary?.home ||
@@ -114,7 +128,7 @@ function RootHeader() {
         {
           title: me.member.name,
           image: "person.crop.circle",
-          run: () => go({ kind: "settings" }),
+          run: () => go({ kind: "profile" }),
         },
       ],
       [
@@ -134,7 +148,10 @@ function RootHeader() {
           title: "Sign out",
           image: "rectangle.portrait.and.arrow.right",
           destructive: true,
-          run: () => show("Sign out?", <SignOut />),
+          run: () =>
+            show(`Sign out of ${me.workspace.name}?`, <SignOut />, {
+              dialog: true,
+            }),
         },
       ],
     ],
@@ -208,16 +225,30 @@ function Screen({ route }: { route: Route }) {
       return <NewDM />;
     case "notes":
       return <Activity />;
+    case "pick":
+      return <DirectoryPicker route={route} />;
     case "search":
       return <Search route={route} />;
     case "issues":
       return <Issues projectId={route.projectId} />;
     case "feed":
       return <Feed feed={route.feed} />;
+    case "discussion":
+      return <DiscussionScreen route={route} />;
     case "channel":
-      return <ChannelScreen route={route} />;
+      return (
+        <>
+          <DirectVisit route={route} />
+          <ChannelScreen route={route} />
+        </>
+      );
     case "thread":
-      return <ThreadDetail route={route} />;
+      return (
+        <>
+          <DirectVisit route={route} />
+          <ThreadDetail route={route} />
+        </>
+      );
     case "data":
     case "database":
     case "table":
@@ -229,6 +260,10 @@ function Screen({ route }: { route: Route }) {
     case "file":
     case "attachment":
       return <FileScreen route={route} />;
+    case "profile":
+      return <Profile />;
+    case "notices":
+      return <Notices />;
     case "settings":
       return <Settings />;
     case "about":
@@ -237,23 +272,59 @@ function Screen({ route }: { route: Route }) {
 }
 
 function About() {
+  const { go } = useApp(),
+    copy = useCopy();
+  const server = useRead(accountCommands.getInfo, {}, true, "identity");
+  const version =
+    "Version 0.1.0" + (server.data ? " · Server " + server.data.version : "");
+  return (
+    <Page header={<Header title="About" />}>
+      <div className="about-head">
+        <img src="./icon.png" width={64} height={64} alt="" />
+        <b>Work System</b>
+        <small>{version}</small>
+      </div>
+      <div className="f-sep" />
+      <button
+        className="f-row ink"
+        type="button"
+        onClick={() => go({ kind: "notices" })}
+      >
+        <span className="slot">
+          <ScrollTextIcon aria-hidden strokeWidth={1.75} size={20} />
+        </span>
+        <span className="label">Third-party notices</span>
+        <span className="chev">
+          <ChevronRightIcon size={16} aria-hidden />
+        </span>
+      </button>
+      <button
+        className="f-row ink"
+        type="button"
+        onClick={() => copy("Work System " + version)}
+      >
+        <span className="slot">
+          <CopyIcon size={20} strokeWidth={1.75} aria-hidden />
+        </span>
+        <span className="label">Copy version details</span>
+      </button>
+    </Page>
+  );
+}
+function Notices() {
   const [notices, setNotices] = useState("");
   useEffect(() => {
     void fetch("./notices.txt")
-      .then((r) => r.text())
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return r.text();
+      })
       .then(setNotices)
       .catch(() => setNotices("Couldn't load license information."));
   }, []);
   return (
-    <Page header={<Header title="About Work System" />}>
-      <div className="m-form">
-        <h2>Work System</h2>
-        <p>Mobile · 0.1.0</p>
-        <details>
-          <summary>License and third-party notices</summary>
-          <pre className="m-notices">{notices || "Loading…"}</pre>
-        </details>
-      </div>
+    <Page header={<Header title="Third-party notices" />}>
+      <pre className="notices">{notices || "Loading…"}</pre>
     </Page>
   );
 }
@@ -325,6 +396,7 @@ function Phone({
   const [sheets, setSheets] = useState<SheetContent[]>([]);
   const [notice, notify] = useState("");
 
+  const recent = useRef<string[]>([]);
   const scroll = useRef(new Map<number, number>());
   const screens = useRef(new Map<number, Map<string, unknown>>());
   useLayoutEffect(() => {
@@ -403,6 +475,7 @@ function Phone({
     entryId: entry.id,
     tab: nav.tab,
     scroll: scroll.current,
+    recent: recent.current,
     screens: screens.current,
     close: () => setSheets([]),
     back,

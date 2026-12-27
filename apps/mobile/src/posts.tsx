@@ -31,6 +31,7 @@ import { MessagePerson } from "./channels";
 import { useAppleContext } from "./ios";
 import { appleUI } from "./native";
 import { displayTime, firstLine, postDate } from "./navigation";
+import { EditIssue } from "./post-issue";
 import { useHold } from "./press";
 import { Avatar, Group, IconButton, Problem, Row, State } from "./ui";
 import { useApp, usePeople, useRead } from "./workspace";
@@ -369,7 +370,7 @@ export function Post({
           )
         : [];
     return (
-      <div className="m-activity" data-post={post.id}>
+      <div className="m-activity" data-skip-read="" data-post={post.id}>
         {name}{" "}
         {names.length ? `added ${names.join(", ")}` : "left the conversation"} ·{" "}
         {postDate(when)}
@@ -396,6 +397,7 @@ export function Post({
       data-post={post.id}
       className="m-post"
       data-root={root || undefined}
+      data-skip-read={post.deletedAt ? "" : undefined}
       data-apple-menu={system.token}
       {...(appleUI ? {} : hold)}
     >
@@ -415,7 +417,8 @@ export function Post({
           type="button"
           className="m-related"
           onClick={() =>
-            ui.go({ kind: "thread", id: post.parentThreadId as string })
+            post.parentThreadId &&
+            ui.go({ kind: "thread", id: post.parentThreadId, target: post.id })
           }
         >
           <ForwardIcon size={14} />
@@ -446,6 +449,7 @@ export function Post({
           ))}
         {!root && (
           <IconButton
+            data-apple-trigger={system.token}
             label={`Message actions for ${name}`}
             icon={EllipsisIcon}
             onClick={(e) =>
@@ -527,7 +531,17 @@ export function Post({
           <span className="dim">Message deleted</span>
         )}
         {post.isIssue && active && (
-          <PostIssue post={post} open={root ? menu : open} />
+          <PostIssue
+            post={post}
+            open={
+              root
+                ? () =>
+                    ui.show("Edit issue", <EditIssue threadId={post.id} />, {
+                      large: true,
+                    })
+                : open
+            }
+          />
         )}
         <Actions
           post={post}

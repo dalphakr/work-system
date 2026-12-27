@@ -19,18 +19,25 @@ final class WorkspacePicker: NSObject, PHPickerViewControllerDelegate, UIDocumen
     }
 
     func show(_ source: String, multiple: Bool, from host: UIViewController) {
-        guard host.view.window != nil, host.presentedViewController == nil else { finish(nil); return }
+        guard host.view.window != nil, completion != nil else { finish(nil); return }
+        if let departing = host.presentedViewController, departing.isBeingDismissed,
+           let transition = departing.transitionCoordinator,
+           transition.animate(alongsideTransition: nil, completion: { [weak self, weak host] _ in
+               guard let self, let host else { return }
+               self.show(source, multiple: multiple, from: host)
+           }) { return }
+        guard host.presentedViewController == nil else { finish(nil); return }
         let controller: UIViewController
         switch source {
         case "files":
-            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
             picker.allowsMultipleSelection = multiple
             picker.delegate = self
             controller = picker
         case "photos", "images":
             var config = PHPickerConfiguration()
             config.filter = source == "images" ? .images : .any(of: [.images, .videos])
-            config.selectionLimit = multiple ? 0 : 1
+            config.selectionLimit = multiple ? 10 : 1
             config.selection = .ordered
             config.preferredAssetRepresentationMode = source == "images" ? .compatible : .current
             let picker = PHPickerViewController(configuration: config)
@@ -59,7 +66,8 @@ final class WorkspacePicker: NSObject, PHPickerViewControllerDelegate, UIDocumen
     }
 
     private func finish(_ urls: [URL]?) {
-        let reply = completion
+        // A dismissed picker and a cancelled import may finish together.
+        guard let reply = completion else { return }
         completion = nil
         reply(urls)
     }
@@ -138,3 +146,4 @@ final class WorkspacePicker: NSObject, PHPickerViewControllerDelegate, UIDocumen
         }
     }
 }
+

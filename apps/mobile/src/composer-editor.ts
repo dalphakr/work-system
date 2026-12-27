@@ -28,7 +28,11 @@ export function readEditor(root: HTMLElement) {
       return;
     }
     if (node instanceof HTMLBRElement) {
-      if (node.nextSibling || node.dataset.break !== undefined) body += "\n";
+      if (
+        node.dataset.tail === undefined &&
+        (node.nextSibling || node.dataset.break !== undefined)
+      )
+        body += "\n";
       return;
     }
     if (node !== root && node.previousSibling && node instanceof HTMLDivElement)
@@ -95,8 +99,17 @@ export function selectEditor(root: HTMLElement, caret: Caret) {
 }
 
 function textNodes(target: Node, value: string) {
-  // Keep line breaks as text. pre-wrap gives both engines identical offsets.
-  target.appendChild(document.createTextNode(value));
+  // Both engines can snap a caret after a trailing text newline back to
+  // the previous line. Explicit breaks and a final empty line keep the
+  // insertion point on the intended side of the newline.
+  for (const [i, line] of value.split("\n").entries()) {
+    if (i) {
+      const br = document.createElement("br");
+      br.dataset.break = "";
+      target.appendChild(br);
+    }
+    if (line) target.appendChild(document.createTextNode(line));
+  }
 }
 
 export function paintEditor(
@@ -171,6 +184,11 @@ export function paintEditor(
     textNodes(target, body.slice(start, to));
   }
   append(fragment, 0, body.length, true);
+  if (body.endsWith("\n")) {
+    const tail = document.createElement("br");
+    tail.dataset.tail = "";
+    fragment.appendChild(tail);
+  }
   root.replaceChildren(fragment);
   if (caret) selectEditor(root, caret);
 }

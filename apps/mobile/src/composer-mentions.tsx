@@ -1,7 +1,12 @@
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { githubCommands } from "@work-system/protocol/projects";
 import { BotIcon, UsersIcon } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import {
+  type MouseEvent,
+  type PointerEvent,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import type { Channel } from "./api";
 import { escapeText } from "./composer-text";
 import { Avatar, Problem, Row, useDebounced } from "./ui";
@@ -42,6 +47,79 @@ export function Mentions({
     matches(`${t.organization}/${t.slug} ${t.name}`),
   );
   const list = useRef<HTMLElement>(null);
+  // Some WebViews move the selection or omit the compatibility click when
+  // the IME resizes. Commit a stationary release once. A drag, scroll or
+  // cancelled contact never chooses a row. Keyboard/AT activation uses click.
+  const contact = useRef<{
+    pointer: number;
+    button: HTMLButtonElement;
+    x: number;
+    y: number;
+    top: number;
+    cancelled: boolean;
+  } | null>(null);
+  const ignoreClick = useRef(false);
+  const fallback = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useLayoutEffect(() => () => clearTimeout(fallback.current), []);
+  function choice(markdown: string) {
+    return {
+      onPointerDown(e: PointerEvent<HTMLButtonElement>) {
+        if (!e.isPrimary || e.button !== 0) return;
+        clearTimeout(fallback.current);
+        ignoreClick.current = true;
+        contact.current = {
+          pointer: e.pointerId,
+          button: e.currentTarget,
+          x: e.clientX,
+          y: e.clientY,
+          top: list.current?.scrollTop ?? 0,
+          cancelled: false,
+        };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      },
+      onPointerMove(e: PointerEvent<HTMLButtonElement>) {
+        const point = contact.current;
+        if (
+          point?.pointer === e.pointerId &&
+          Math.hypot(point.x - e.clientX, point.y - e.clientY) > 9
+        )
+          point.cancelled = true;
+      },
+      onPointerCancel() {
+        contact.current = null;
+      },
+      onPointerUp(e: PointerEvent<HTMLButtonElement>) {
+        const point = contact.current;
+        contact.current = null;
+        if (
+          !point ||
+          point.pointer !== e.pointerId ||
+          point.cancelled ||
+          point.button !== e.currentTarget ||
+          point.top !== list.current?.scrollTop ||
+          Math.hypot(point.x - e.clientX, point.y - e.clientY) > 9 ||
+          e.currentTarget.disabled
+        )
+          return;
+        // A touch may synthesize a click at this point after pointerup. Keep
+        // the row in the hit-test tree so the post underneath cannot open.
+        ignoreClick.current = false;
+        fallback.current = setTimeout(() => {
+          if (
+            point.button.isConnected &&
+            !point.button.disabled &&
+            point.top === list.current?.scrollTop
+          )
+            insert(markdown);
+        }, 120);
+      },
+      onClick(e: MouseEvent<HTMLButtonElement>) {
+        clearTimeout(fallback.current);
+        if (!e.detail || !ignoreClick.current) insert(markdown);
+        ignoreClick.current = false;
+      },
+    };
+  }
   useLayoutEffect(() => {
     const el = list.current;
     if (!el) return;
@@ -78,7 +156,7 @@ export function Mentions({
               url={channel.participants.find((v) => v.id === p.id)?.avatar}
             />
           }
-          onClick={() => insert(`[@${escapeText(p.name)}](member://${p.id}) `)}
+          {...choice(`[@${escapeText(p.name)}](member://${p.id}) `)}
         />
       ))}
       {(direct || !!bots?.length) && <h3>Agents</h3>}
@@ -106,9 +184,7 @@ export function Mentions({
                   : "Not connected yet"
             }
             disabled={a.status !== "connected" || !!a.blocked}
-            onClick={() =>
-              insert(`[@${escapeText(a.alias)}](agent://${a.id}) `)
-            }
+            {...choice(`[@${escapeText(a.alias)}](agent://${a.id}) `)}
           />
         ))
       )}
@@ -125,7 +201,7 @@ export function Mentions({
                 </span>
               }
               label={name}
-              onClick={() => insert(`${name} `)}
+              {...choice(`${name} `)}
             />
           );
         })}

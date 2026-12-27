@@ -17,16 +17,22 @@ import { useApp } from "./workspace";
 
 // A successful read of the exact post is authoritative even if the
 // create response never arrives. Neither a text match nor a push alone is.
-function confirmed(data:unknown,request:Delivery):boolean {
-  if(!data || typeof data!=="object")return false;
-  if("pages" in data && Array.isArray(data.pages))
-    return data.pages.some(page=>confirmed(page,request));
-  if("threads" in data && Array.isArray(data.threads))
-    return data.threads.some((row:Thread)=>row.id===request.id &&
-      row.authorId===request.expectedMemberId && !row.isPrivate &&
-      (!request.channelId || row.channelId===request.channelId) &&
-      (row.parentThreadId??undefined)===request.parentThreadId);
-  return false;
+function confirmed(data: unknown, request: Delivery): Thread | undefined {
+  if (!data || typeof data !== "object") return;
+  if ("pages" in data && Array.isArray(data.pages))
+    for (const page of data.pages) {
+      const match = confirmed(page, request);
+      if (match) return match;
+    }
+  if ("threads" in data && Array.isArray(data.threads))
+    return data.threads.find(
+      (row: Thread) =>
+        row.id === request.id &&
+        row.authorId === request.expectedMemberId &&
+        !row.isPrivate &&
+        (!request.channelId || row.channelId === request.channelId) &&
+        (row.parentThreadId ?? undefined) === request.parentThreadId,
+    );
 }
 
 export function useDelivery(
@@ -49,22 +55,38 @@ export function useDelivery(
   }, []);
   useEffect(() => {
     if (!items.length) return;
-    const queries=cache.getQueryCache();
+    const queries = cache.getQueryCache();
     function reconcile() {
-      const pending=outbox(key);
-      if(!pending.length)return;
-      const reads=queries.findAll({queryKey:["chat"]}).filter(q=>
-        q.queryKey[1]===c.listThreads.name || q.queryKey[1]===c.listReplies.name);
-      for(const item of pending) {
-        if(visibleIds?.includes(item.request.id) || reads.some(q=>confirmed(q.state.data,item.request))) settle(key,item);
+      const pending = outbox(key);
+      if (!pending.length) return;
+      const reads = queries
+        .findAll({ queryKey: ["chat"] })
+        .filter(
+          (q) =>
+            q.queryKey[1] === c.listThreads.name ||
+            q.queryKey[1] === c.listReplies.name,
+        );
+      for (const item of pending) {
+        for (const read of reads) {
+          const row = confirmed(read.state.data, item.request);
+          if (!row) continue;
+          if (settle(key, item) && mounted.current) done.current(row);
+          break;
+        }
+        if (visibleIds?.includes(item.request.id)) settle(key, item);
       }
     }
     reconcile();
-    return queries.subscribe(event=>{
-      if(event.type==="updated" && event.action.type==="success" &&
-        (event.query.queryKey[1]===c.listThreads.name || event.query.queryKey[1]===c.listReplies.name)) reconcile();
+    return queries.subscribe((event) => {
+      if (
+        event.type === "updated" &&
+        event.action.type === "success" &&
+        (event.query.queryKey[1] === c.listThreads.name ||
+          event.query.queryKey[1] === c.listReplies.name)
+      )
+        reconcile();
     });
-  },[items,key,visibleIds,cache]);
+  }, [items, key, visibleIds, cache]);
 
   async function send(item: Attempt) {
     const { request } = item;

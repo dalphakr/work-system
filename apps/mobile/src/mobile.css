@@ -1054,3 +1054,15 @@ html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
     scroll-behavior: auto;
   }
 }
+.m-sheet-panel:has(.ws-head) > header {
+  display: none;
+}
+.ws-head b,
+.f-menu-row > span {
+  overflow-wrap: anywhere;
+}
+.f-menu-row small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -66,7 +66,6 @@
 html[data-input="keyboard"] .m-compose .m-compose-main .m-writing:focus,
 .m-compose-form :is(input, select, textarea):focus {
   outline: none;
-  border: 0;
   box-shadow: none;
 }
 html[data-input="keyboard"] .m-compose-card:has(.m-writing:focus[data-arrived]),
@@ -227,14 +226,14 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   touch-action: pan-y;
 }
 .m-compose-card:has(.m-suggestions[data-more])::before {
-  content:"";
-  pointer-events:none;
-  position:absolute;
-  inset:auto 1px calc(100% + 5px);
-  height:24px;
-  border-radius:0 0 var(--m-radius-lg) var(--m-radius-lg);
-  background:linear-gradient(transparent,var(--m-raised));
-  z-index:4;
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: auto 1px calc(100% + 5px);
+  height: 24px;
+  border-radius: 0 0 var(--m-radius-lg) var(--m-radius-lg);
+  background: linear-gradient(transparent, var(--m-raised));
+  z-index: 4;
 }
 .m-suggestions h3 {
   padding: 8px 16px 4px;
@@ -257,7 +256,9 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   border-radius: 0;
   touch-action: pan-y;
 }
-.m-suggestions .m-row[data-current],
+.m-suggestions .m-row[data-current] {
+  background: var(--m-press-raised);
+}
 .m-suggestions .m-avatar,
 .m-agent-tag {
   background: var(--m-fill);

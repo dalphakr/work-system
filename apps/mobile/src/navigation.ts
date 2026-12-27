@@ -1,9 +1,18 @@
 import type { Channel, Thread } from "./api";
+import type { Discussion } from "./discussion";
 
 export type Tab = "home" | "dm" | "notes" | "files" | "data";
 export type Route =
   | {
-      kind: "home" | "dm" | "notes" | "settings" | "about" | "newDM";
+      kind:
+        | "home"
+        | "dm"
+        | "notes"
+        | "settings"
+        | "profile"
+        | "notices"
+        | "about"
+        | "newDM";
     }
   | {
       kind: "channelDetails" | "editChannel" | "members" | "addPeople";
@@ -11,6 +20,7 @@ export type Route =
     }
   | { kind: "newChannel"; projectId?: string }
   | { kind: "channels"; projectId?: string }
+  | { kind: "discussion"; discussion: Discussion; title: string }
   | { kind: "files" }
   | { kind: "data" }
   | { kind: "feed"; feed: "Threads" | "Sent" | "Later" }
@@ -22,6 +32,12 @@ export type Route =
       reply?: boolean;
       section?: "Replies" | "Shares" | "Issues" | "Files";
     }
+  | {
+      kind: "pick";
+      pick: "from" | "in" | "sent";
+      origin: number;
+      selected?: string;
+    }
   | { kind: "search"; channel?: string; query?: string }
   | { kind: "folder"; projectId: string; folder: string }
   | {
@@ -29,22 +45,28 @@ export type Route =
       projectId: string;
       path: string;
       line?: number;
+      endLine?: number;
+      refOrigin?: { kind: "project" } | { kind: "pull"; pullId: string };
       ref?: string;
       page?: number;
     }
   | { kind: "attachment"; id: string; name: string; page?: number }
-  | { kind: "database"; rdbId: string; schema?: string }
+  | { kind: "database"; rdbId: string; branch?: string; schema?: string }
   | {
       kind: "table";
       rdbId: string;
+      branch?: string;
       schema: string;
       table: string;
       entity?: string;
+      row?: string[];
+      entityLink?: { entity: string; entityId: string; key: string[] };
     }
-  | { kind: "metric"; rdbId: string; name: string }
+  | { kind: "metric"; rdbId: string; branch?: string; name: string }
   | {
       kind: "entity";
       rdbId: string;
+      branch?: string;
       name: string;
       entityId: string;
       key: string[];

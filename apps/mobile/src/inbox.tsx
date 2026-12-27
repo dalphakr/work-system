@@ -1,4 +1,5 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { previewText } from "@work-system/markdown/first-line";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { issueCommands, issueStatus } from "@work-system/protocol/projects";
 import {
@@ -11,30 +12,71 @@ import {
 import { notificationSentence } from "@work-system/ui/patterns/notifications/notification-item";
 import {
   BellIcon,
+  BellOffIcon,
   BookmarkIcon,
+  BookmarkMinusIcon,
+  BotIcon,
+  CalendarIcon,
   CheckCheckIcon,
+  CheckIcon,
   ChevronDownIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleDotIcon,
+  CircleIcon,
+  CircleXIcon,
+  CopyIcon,
+  CornerDownRightIcon,
   EllipsisIcon,
+  FolderClosedIcon,
+  GitPullRequestIcon,
+  GlobeIcon,
   HashIcon,
+  HistoryIcon,
+  LayersIcon,
+  LinkIcon,
+  ListTodoIcon,
+  LoaderCircleIcon,
+  type LucideIcon,
   MailCheckIcon,
   MailIcon,
+  MailOpenIcon,
+  MessageCircleIcon,
+  MessageSquareTextIcon,
   MessagesSquareIcon,
+  PencilLineIcon,
   SearchIcon,
   SendIcon,
   SlidersHorizontalIcon,
+  Undo2Icon,
   UserIcon,
   UsersRoundIcon,
+  XIcon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { CommandInput, FeedPost, Notice } from "./api";
+import { refreshChat } from "./api";
 import { MessagePerson } from "./channels";
+import { draftKey, loadDraft } from "./drafts";
+import { EmptyList, LoadError, MenuRow, Skeleton } from "./foundation-list";
+import { useAppleContext } from "./ios";
 import { distinctIssues, issuePages } from "./issue-pages";
+import { threadUrl } from "./links";
+import { appleUI } from "./native";
 import {
   firstLine,
   nameOf,
   postDate,
   publicThreads,
   type Route,
+  relativeTime,
   threadEntry,
 } from "./navigation";
 import { IssueRow, Post } from "./posts";
@@ -49,6 +91,7 @@ import {
   Group,
   Header,
   IconButton,
+  Loading,
   Page,
   Problem,
   Row,
@@ -59,6 +102,7 @@ import {
   useApp,
   useChannels,
   useCommand,
+  useCopy,
   useDirects,
   usePeople,
   useProjects,
@@ -69,10 +113,6 @@ import {
 import "./inbox.css";
 
 type FilterMode = "all" | "unread";
-const readModes = [
-  { value: "all", label: "All" },
-  { value: "unread", label: "Unread" },
-] as const;
 const batch = 32;
 function unique<T extends { id: string }>(rows: T[]) {
   return Array.from(new Map(rows.map((row) => [row.id, row])).values());
@@ -81,28 +121,12 @@ export function MarkAll() {
   const task = useCommand();
   return (
     <Confirm
-      description="Mark notifications and conversations as read across all your devices?"
-      action="Mark all read"
+      description="This clears unread activity and unread conversations on all your devices."
+      action="Mark all as read"
       onAccept={() => task.send(c.readAll, {})}
       pending={task.pending}
       error={task.error}
     />
-  );
-}
-function NoteActions({ note }: { note: Notice }) {
-  const task = useCommand();
-  return (
-    <Group>
-      <Row
-        icon={note.read ? MailIcon : MailCheckIcon}
-        label={note.read ? "Mark as unread" : "Mark as read"}
-        disabled={task.pending}
-        onClick={() =>
-          task.send(note.read ? c.unreadNotes : c.readNotes, { ids: [note.id] })
-        }
-      />
-      <Problem error={task.error} />
-    </Group>
   );
 }
 function notificationEntry(note: Notice) {
@@ -120,47 +144,193 @@ function notificationEntry(note: Notice) {
     dedicated ? null : note.thread.parentThreadId,
   );
 }
+const statuses = {
+  in_progress: ["In progress", CircleDotIcon],
+  need_review: ["Need review", GitPullRequestIcon],
+  todo: ["To-do", CircleIcon],
+  backlog: ["Backlog", CircleDashedIcon],
+  completed: ["Completed", CircleCheckIcon],
+  closed: ["Closed", CircleXIcon],
+} as const;
 function NotificationRow({ note }: { note: Notice }) {
   const ui = useApp(),
     read = useCommand();
-  const open = () => ui.show("Notification", <NoteActions note={note} />);
-  const hold = useHold(open);
-  const name = note.actor.agent || note.actor.github?.login || note.actor.name;
+  const owner = note.actor;
+  const name = owner.agent
+    ? "@" + owner.agent
+    : owner.github?.login || owner.name;
   const description = note.event
     ? notificationSentence(note.event)
     : note.detail;
   const excerpt = note.issue
-    ? `${note.issue.identifier} · ${note.issue.title}`
+    ? null
     : note.pull?.title || note.excerpt || firstLine(note.thread.body);
+  const time = relativeTime(note.createdAt);
+  const entry = notificationEntry(note);
+  const open = (reply = false) => {
+    if (!note.read) read.send(c.readNotes, { ids: [note.id] }, () => {});
+    ui.go({ ...entry, reply });
+  };
+  const mark = () =>
+    read.send(note.read ? c.unreadNotes : c.readNotes, { ids: [note.id] });
+  const canReply =
+    !!note.excerpt &&
+    !note.thread.deletedAt &&
+    ["reply", "mention", "thread_activity", "dm"].includes(
+      note.event?.type ?? note.type,
+    );
+  const menu = [
+    {
+      title: note.read ? "Mark as unread" : "Mark as read",
+      image: note.read ? "envelope" : "envelope.open",
+      icon: note.read ? MailIcon : MailOpenIcon,
+      run: mark,
+    },
+    {
+      title: "Open thread",
+      image: "text.bubble",
+      icon: MessageSquareTextIcon,
+      run: () => open(),
+    },
+    ...(canReply
+      ? [
+          {
+            title: "Reply",
+            image: "bubble.left",
+            icon: MessageCircleIcon,
+            run: () => open(true),
+          },
+        ]
+      : []),
+    ...(note.thread.isFollowing || note.type === "thread_activity"
+      ? [
+          {
+            title: "Unfollow thread",
+            image: "bell.slash",
+            icon: BellOffIcon,
+            run: () => read.send(c.unfollow, { threadId: entry.id }),
+          },
+        ]
+      : []),
+  ];
+  const context = useAppleContext(name, [menu]);
+  const hold = useHold(() =>
+    ui.show(
+      name,
+      <>
+        {menu.map((item) => (
+          <MenuRow
+            key={item.title}
+            icon={item.icon}
+            label={item.title}
+            action={item.run}
+          />
+        ))}
+      </>,
+    ),
+  );
+  const status = issueStatus.safeParse(note.issue?.status).data;
+  const Status = status ? statuses[status][1] : null;
   return (
-    <article className="m-notification" data-unread={!note.read || undefined}>
-      <button
-        type="button"
-        {...hold}
-        onClick={() => {
-          if (!note.read) read.send(c.readNotes, { ids: [note.id] }, () => {});
-          ui.go(notificationEntry(note));
-        }}
-      >
-        <Avatar name={name} url={note.actor.avatar} />
-        <span className="m-note-body">
-          <span>
-            <b>{name}</b> {description}
-          </span>
-          <small>{excerpt}</small>
-          <small className="m-ellipsis">
-            {[note.location, postDate(note.createdAt)]
-              .filter(Boolean)
-              .join(" · ")}
-          </small>
+    <button
+      type="button"
+      className={note.read ? "f-note-row" : "f-note-row unread"}
+      {...(appleUI ? {} : hold)}
+      data-apple-menu={context.token}
+      onClick={() => open()}
+      aria-label={`${name} ${description}, ${time}${note.read ? "" : ", unread"}`}
+      aria-description={excerpt ?? note.issue?.title}
+    >
+      {owner.cloudAgent ? (
+        <span className="f-avatar agent">
+          <BotIcon aria-hidden size={20} strokeWidth={1.75} />
         </span>
-      </button>
-      <IconButton
-        icon={EllipsisIcon}
-        label="Notification actions"
-        onClick={open}
-      />
-    </article>
+      ) : (
+        <Avatar name={name} size={40} url={owner.avatar} />
+      )}
+      <span className="txt">
+        <span className="sentence">
+          <span>
+            <b>{name}</b> {description.replaceAll("# ", "#\u00a0")}
+          </span>
+          <time>{time}</time>
+          {!note.read && <i className="f-dot" aria-hidden />}
+        </span>
+        {excerpt && <span className="excerpt">{excerpt}</span>}
+        {note.issue && (
+          <span className="issue-line">
+            {Status && <Status size={16} aria-hidden />}
+            <span className="id">{note.issue.identifier}</span>
+            <span className="t">{note.issue.title}</span>
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+function NextPage({
+  query,
+  label,
+}: {
+  query: {
+    hasNextPage: boolean;
+    isFetching: boolean;
+    isFetchNextPageError: boolean;
+    fetchNextPage: () => Promise<unknown>;
+  };
+  label: string;
+}) {
+  const { connection } = useApp();
+  const sentinel = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } =
+    query;
+  useEffect(() => {
+    const el = sentinel.current;
+    if (
+      !el ||
+      !hasNextPage ||
+      isFetching ||
+      isFetchNextPageError ||
+      connection !== "online"
+    )
+      return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          observer.disconnect();
+          void fetchNextPage();
+        }
+      },
+      { root: el.closest(".m-scroll"), rootMargin: "180px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [
+    hasNextPage,
+    isFetching,
+    isFetchNextPageError,
+    connection,
+    fetchNextPage,
+  ]);
+  if (!hasNextPage || connection === "offline") return null;
+  return (
+    <div className="f-more" ref={sentinel}>
+      {isFetchNextPageError ? (
+        <button
+          type="button"
+          className="f-btn outlined"
+          onClick={() => void fetchNextPage()}
+        >
+          Try again
+        </button>
+      ) : isFetching ? (
+        <>
+          <LoaderCircleIcon size={16} className="spin" aria-hidden />
+          {label}
+        </>
+      ) : null}
+    </div>
   );
 }
 export function Activity() {
@@ -213,63 +383,370 @@ export function Activity() {
         </div>
       }
     >
-      <State query={list}>
-        {rows.map((n) => (
-          <NotificationRow key={n.id} note={n} />
-        ))}
-        {!rows.length && !list.hasNextPage && (
-          <Empty icon={BellIcon}>
-            {filter === "unread"
-              ? "You're all caught up."
-              : "No notifications yet."}
-          </Empty>
-        )}
-        {list.hasNextPage && (
-          <More
-            load={() => void list.fetchNextPage()}
-            pending={list.isFetchingNextPage}
+      <section aria-label="Activity">
+        {list.isPending ? (
+          <Skeleton
+            lead="avatar"
+            widths={[180, 150, 200, 140]}
+            label="Loading activity"
           />
+        ) : list.isError &&
+          !list.isFetchNextPageError &&
+          (!list.data || ui.connection !== "offline") ? (
+          <LoadError
+            title="Couldn’t load activity."
+            error={list.error}
+            retry={list.refetch}
+          />
+        ) : (
+          <>
+            {rows.map((note) => (
+              <NotificationRow note={note} key={note.id} />
+            ))}
+            {!rows.length &&
+              !list.hasNextPage &&
+              (filter === "unread" ? (
+                <EmptyList
+                  icon={CheckCheckIcon}
+                  title="You’re all caught up"
+                  action={
+                    <button
+                      className="f-btn outlined"
+                      type="button"
+                      onClick={() => set("all")}
+                    >
+                      Show all activity
+                    </button>
+                  }
+                >
+                  New mentions, replies and assignments show up here.
+                </EmptyList>
+              ) : (
+                <Empty icon={BellIcon}>No notifications yet.</Empty>
+              ))}
+            <NextPage label="Loading earlier activity" query={list} />
+          </>
         )}
-      </State>
+      </section>
     </Page>
   );
 }
 
-function ChannelPicker({
-  select,
-  selected,
+function FeedRow({
+  post,
+  feed,
 }: {
-  select: (id: string) => void;
-  selected: string;
+  post: FeedPost;
+  feed: "Threads" | "Sent" | "Later";
 }) {
-  const channels = useRead(c.sentChannels, {}),
-    [term, set] = useState("");
+  const ui = useApp(),
+    people = usePeople().people,
+    task = useCommand(),
+    copy = useCopy(),
+    cache = useQueryClient();
+  const sent = feed === "Sent",
+    later = feed === "Later";
+  const entry = threadEntry(
+    post.id,
+    feed === "Threads" ? null : post.parentThreadId,
+  );
+  const member = post.authorId ? people.get(post.authorId) : null;
+  const name = post.authorAgent
+    ? "@" + post.authorAgent
+    : post.githubAuthor?.login || member?.name || "Former member";
+  const time = postDate(post.publishedAt ?? post.createdAt);
+  const threadId = post.id;
+  const saved = useMemo(
+    () =>
+      feed === "Threads"
+        ? loadDraft(draftKey(ui.api.origin, ui.me, post.channelId, threadId))
+        : undefined,
+    [feed, post.channelId, threadId, ui.api.origin, ui.me],
+  );
+  const draft =
+    saved && (saved.body.trim() || saved.files.length)
+      ? firstLine(saved.body)
+      : "";
+  const body = useMemo(
+    () => (post.deletedAt ? "Deleted message" : previewText(post.body)),
+    [post.body, post.deletedAt],
+  );
+  const open = () => ui.go(entry);
+  const reply = () => ui.go({ ...entry, reply: true });
+  const completed = post.savedState === "completed";
+  const toggle = () =>
+    task.send(c.complete, { threadId, completed: !completed });
+  const read = () =>
+    task.run(async () => {
+      const [detail, page] = await Promise.all([
+        ui.api.call(c.getThread, { threadId }),
+        ui.api.call(c.listReplies, { threadId, limit: 40 }),
+      ]);
+      const last = page.threads.findLast(
+        (row) =>
+          row.parentThreadId === threadId && !row.deletedAt && !row.isPrivate,
+      );
+      await ui.api.call(c.readThread, {
+        threadId,
+        lastVisibleReplyId: last?.id ?? null,
+        detailNoticeKeys: detail.detailNoticeKeys ?? [],
+      });
+      void refreshChat(cache);
+    });
+  const menu = [
+    [
+      {
+        title: "Open thread",
+        image: "text.bubble",
+        icon: MessageSquareTextIcon,
+        run: open,
+      },
+      ...(feed === "Threads" && !post.deletedAt
+        ? [
+            {
+              title: draft ? "Continue draft" : "Reply",
+              image: "bubble.left",
+              icon: MessageCircleIcon,
+              run: reply,
+            },
+          ]
+        : []),
+    ],
+    feed === "Threads"
+      ? [
+          ...(post.unread
+            ? [
+                {
+                  title: "Mark as read",
+                  image: "envelope.open",
+                  icon: MailOpenIcon,
+                  run: read,
+                },
+              ]
+            : []),
+          {
+            title: post.savedState ? "Remove from Later" : "Save for later",
+            image: "bookmark",
+            icon: BookmarkIcon,
+            run: () =>
+              task.send(post.savedState ? c.unsave : c.save, { threadId }),
+          },
+          {
+            title: "Unfollow thread",
+            image: "bell.slash",
+            icon: BellOffIcon,
+            run: () => task.send(c.unfollow, { threadId }),
+          },
+        ]
+      : later
+        ? [
+            {
+              title: completed ? "Move back to saved" : "Mark as completed",
+              image: "checkmark.circle",
+              icon: completed ? Undo2Icon : CircleCheckIcon,
+              run: toggle,
+            },
+            {
+              title: "Remove from Later",
+              image: "bookmark.slash",
+              icon: BookmarkMinusIcon,
+              run: () => task.send(c.unsave, { threadId }),
+            },
+          ]
+        : [],
+    [
+      {
+        title: "Copy link",
+        image: "link",
+        icon: LinkIcon,
+        run: () => copy(threadUrl(ui.api.origin, threadId)),
+      },
+    ],
+  ];
+  const apple = useAppleContext(name, menu);
+  const hold = useHold(
+    () =>
+      ui.show(
+        name,
+        <>
+          {menu.map(
+            (group) =>
+              group.length > 0 && (
+                <Fragment key={group[0]?.title}>
+                  {group !== menu[0] && <div className="f-menu-sep" />}
+                  {group.map((item) => (
+                    <MenuRow
+                      key={item.title}
+                      icon={item.icon}
+                      label={item.title}
+                      action={() => {
+                        ui.close();
+                        item.run();
+                      }}
+                    />
+                  ))}
+                </Fragment>
+              ),
+          )}
+        </>,
+      ),
+    "button",
+  );
+  const item = (
+    <>
+      {post.parentThreadId && post.parentFirstLine && (
+        <span className="parent">
+          <CornerDownRightIcon size={14} aria-hidden />
+          <span>Reply to “{post.parentFirstLine}”</span>
+        </span>
+      )}
+      <span className="body">{body}</span>
+      {post.isIssue && !sent && <FeedIssue id={post.id} />}
+      {(post.replyCount > 0 ||
+        sent ||
+        later ||
+        (feed === "Threads" && !draft && !post.deletedAt)) && (
+        <span className="replies">
+          {post.replyCount > 0 ? (
+            <>
+              <span className="stack">
+                {post.replyAuthors?.slice(0, 3).map((author) => {
+                  const person = author.authorId
+                    ? people.get(author.authorId)
+                    : undefined;
+                  const key =
+                    author.authorCloudAgent?.id ??
+                    author.authorAgent ??
+                    author.githubAuthor?.login ??
+                    author.authorId;
+                  return author.authorAgent ? (
+                    <span key={key} className="f-avatar agent s20">
+                      <BotIcon size={12} aria-hidden />
+                    </span>
+                  ) : (
+                    <Avatar
+                      key={key}
+                      name={author.githubAuthor?.login ?? person?.name ?? ""}
+                      url={person?.avatar}
+                      size={20}
+                    />
+                  );
+                })}
+              </span>
+              <span>
+                {post.replyCount} {post.replyCount === 1 ? "reply" : "replies"}
+              </span>
+            </>
+          ) : sent ? (
+            <span className="quiet">No replies yet</span>
+          ) : null}
+          {feed === "Threads" && !post.deletedAt && !draft && (
+            <button
+              className="reply-btn"
+              type="button"
+              aria-label={`Reply to ${name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                reply();
+              }}
+            >
+              Reply
+            </button>
+          )}
+          {later && completed && (
+            <button
+              type="button"
+              className="done-btn"
+              disabled={task.pending}
+              aria-label="Move back to saved"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggle();
+              }}
+            >
+              <Undo2Icon size={16} aria-hidden />
+              Move back
+            </button>
+          )}
+        </span>
+      )}
+      {draft && !post.deletedAt && (
+        <button
+          type="button"
+          className="reply-draft"
+          aria-label={`Continue your draft reply: ${draft}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            reply();
+          }}
+        >
+          <PencilLineIcon size={16} aria-hidden />
+          <b>Draft</b>
+          <span>{draft}</span>
+        </button>
+      )}
+    </>
+  );
   return (
     <>
-      <Filter value={term} onChange={set} placeholder="Find a conversation" />
-      <Group>
-        <Row
-          label="All conversations"
-          selected={!selected}
-          onClick={() => select("")}
-        />
-        <State query={channels}>
-          {channels.data
-            ?.filter((v) => v.name.toLowerCase().includes(term.toLowerCase()))
-            .map((v) => (
-              <Row
-                key={v.id}
-                label={v.name}
-                selected={selected === v.id}
-                onClick={() => select(v.id)}
-              />
-            ))}
-        </State>
-      </Group>
+      <article
+        className={"f-post" + (sent ? " sent" : "")}
+        data-apple-menu={apple.token}
+        {...(appleUI ? {} : hold)}
+      >
+        <button
+          className="feed-link"
+          type="button"
+          aria-label={`${sent ? "You" : name} in ${post.location}, ${time}${post.unread ? ", unread" : ""}`}
+          aria-description={body}
+          onClick={open}
+        >
+          <span className="where">
+            <span>{post.location}</span>
+            {sent ? (
+              <time>{time}</time>
+            ) : (
+              post.unread && <i className="f-dot" />
+            )}
+          </span>
+        </button>
+        {sent ? (
+          item
+        ) : (
+          <div className="grid">
+            {post.authorAgent ? (
+              <span className="f-avatar agent">
+                <BotIcon size={20} aria-hidden />
+              </span>
+            ) : (
+              <Avatar name={name} size={40} url={member?.avatar} />
+            )}
+            <div className="col">
+              <span className="nameline">
+                <b>{name}</b>
+                <time>{time}</time>
+              </span>
+              {item}
+            </div>
+          </div>
+        )}
+      </article>
+      <Problem error={task.error} />
     </>
   );
 }
-function FeedRow({ post }: { post: FeedPost }) {
+function FeedIssue({ id }: { id: string }) {
+  const issue = useRead(issueCommands.get, { threadId: id });
+  if (!issue.isSuccess || issue.data.isPrivate) return null;
+  return (
+    <span className="issue-chip">
+      <ListTodoIcon size={16} aria-hidden />
+      <span className="id">{issue.data.identifier}</span>
+      <span className="t">{issue.data.title}</span>
+    </span>
+  );
+}
+function SavedRow({ post }: { post: FeedPost }) {
   const ui = useApp();
   return (
     <Post
@@ -278,13 +755,7 @@ function FeedRow({ post }: { post: FeedPost }) {
       location={
         <button
           type="button"
-          onClick={() =>
-            ui.go({
-              kind: "channel",
-              id: post.channelId,
-              at: post.publishedAt ?? post.createdAt,
-            })
-          }
+          onClick={() => ui.go(threadEntry(post.id, post.parentThreadId))}
         >
           {post.location}
           {post.parentThreadId && post.parentFirstLine
@@ -338,111 +809,306 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
     },
   });
   const items = unique(publicThreads(list.data?.pages.flat()));
-  const search = () => ui.go({ kind: "search", channel: channel || undefined });
+  const summary = useSummary();
+  const count = useRead(c.savedCount, {}, feed === "Later");
+  const place = channels.data?.find((v) => v.id === channel);
+  const unread = summary.data?.threads;
   return (
     <Page
       header={
-        <Header
-          title={feed}
-          action={
-            <IconButton icon={SearchIcon} label="Search" onClick={search} />
-          }
-        />
+        <>
+          <Header title={feed} />
+          {feed === "Sent" ? (
+            <div className="filters">
+              <button
+                type="button"
+                className="f-chip"
+                aria-label={
+                  "Conversation: " + (place?.name || "All conversations")
+                }
+                aria-pressed={!!channel}
+                onClick={() =>
+                  ui.go({
+                    kind: "pick",
+                    pick: "sent",
+                    origin: ui.entryId,
+                    selected: channel || undefined,
+                  })
+                }
+              >
+                <span>{place?.name || "All conversations"}</span>
+                <ChevronDownIcon size={16} aria-hidden />
+              </button>
+            </div>
+          ) : (
+            <div className="page-head tight">
+              <fieldset className="f-seg wide" aria-label="Show">
+                {feed === "Threads" ? (
+                  <>
+                    <button
+                      type="button"
+                      aria-pressed={filter === "all"}
+                      onClick={() => set("all")}
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={filter === "unread"}
+                      onClick={() => set("unread")}
+                    >
+                      Unread{unread ? " " + unread : ""}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      aria-pressed={!completed}
+                      onClick={() => change(false)}
+                    >
+                      Saved{count.data?.count ? " " + count.data.count : ""}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={completed}
+                      onClick={() => change(true)}
+                    >
+                      Completed
+                    </button>
+                  </>
+                )}
+              </fieldset>
+            </div>
+          )}
+        </>
       }
     >
-      {feed === "Threads" && (
-        <LineTabs
-          label={feed}
-          options={readModes}
-          current={filter}
-          select={set}
-        />
-      )}
-      {feed === "Sent" && (
-        <button
-          className="m-filter-by"
-          type="button"
-          onClick={() =>
-            ui.show(
-              "Filter by conversation",
-              <ChannelPicker
-                selected={channel}
-                select={(id) => {
-                  choose(id);
-                  ui.close();
-                }}
-              />,
-              { large: true },
-            )
+      {list.isPending ? (
+        feed === "Sent" ? (
+          <div aria-label="Loading sent messages" aria-busy="true">
+            {[1, 2, 3].map((id) => (
+              <div key={id} className="f-post sent" aria-hidden>
+                <i
+                  className="f-skel"
+                  style={{ width: 140, margin: "3px 0 14px" }}
+                />
+                <i
+                  className="f-skel"
+                  style={{ marginBottom: 12, width: "78%" }}
+                />
+                <i
+                  className="f-skel"
+                  style={{ marginBottom: 14, width: "52%" }}
+                />
+                <i className="f-skel" style={{ width: 88 }} />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Loading />
+        )
+      ) : list.isError &&
+        !list.isFetchNextPageError &&
+        (!list.data || ui.connection !== "offline") ? (
+        <LoadError
+          title={
+            feed === "Sent"
+              ? "Couldn’t load sent messages."
+              : feed === "Later"
+                ? "Couldn’t load saved messages."
+                : "Couldn’t load threads."
           }
-        >
-          <span className="m-ellipsis">
-            {channels.data?.find((v) => v.id === channel)?.name ||
-              "All conversations"}
-          </span>
-          <ChevronDownIcon size={15} />
-        </button>
-      )}
-      {feed === "Later" && (
-        <LineTabs
-          label={feed}
-          current={completed ? "completed" : "saved"}
-          options={[
-            { value: "saved", label: "Saved" },
-            { value: "completed", label: "Completed" },
-          ]}
-          select={(v) => change(v === "completed")}
+          error={list.error}
+          retry={list.refetch}
         />
-      )}
-      <State query={list}>
-        {items.map((post) => (
-          <FeedRow key={post.id} post={post} />
-        ))}
-        {!items.length && !list.hasNextPage && (
-          <Empty
-            icon={
-              feed === "Threads"
-                ? MessagesSquareIcon
-                : feed === "Sent"
-                  ? SendIcon
-                  : BookmarkIcon
-            }
-          >
-            {feed === "Later"
-              ? completed
-                ? "No completed messages."
-                : "Save messages to find them here."
-              : feed === "Sent"
-                ? "No sent messages."
-                : filter === "unread"
-                  ? "You're all caught up."
+      ) : (
+        <section aria-label={feed}>
+          {items.map((post) =>
+            feed === "Later" && !completed ? (
+              <SavedRow post={post} key={post.id} />
+            ) : (
+              <FeedRow key={post.id} post={post} feed={feed} />
+            ),
+          )}
+          {!items.length &&
+            !list.hasNextPage &&
+            (feed === "Later" ? (
+              <EmptyList
+                icon={completed ? CircleCheckIcon : BookmarkIcon}
+                title={completed ? "Nothing completed yet" : "Nothing saved"}
+              >
+                {completed
+                  ? "Saved messages you mark as completed move here."
+                  : "Long-press a message and choose Save for later."}
+              </EmptyList>
+            ) : feed === "Sent" ? (
+              <Empty icon={SendIcon}>
+                No sent messages.
+                {place && (
+                  <button
+                    type="button"
+                    className="f-btn outlined"
+                    onClick={() => choose("")}
+                  >
+                    Show all conversations
+                  </button>
+                )}
+              </Empty>
+            ) : (
+              <Empty icon={MessagesSquareIcon}>
+                {filter === "unread"
+                  ? "You’re all caught up."
                   : "Threads you follow will appear here."}
-          </Empty>
-        )}
-        {list.hasNextPage && (
-          <More
-            load={() => void list.fetchNextPage()}
-            pending={list.isFetchingNextPage}
-          />
-        )}
-      </State>
+              </Empty>
+            ))}
+          <NextPage query={list} label="Loading earlier messages" />
+        </section>
+      )}
     </Page>
   );
 }
-
+type Issue = ReturnType<typeof distinctIssues>[number];
+function Due({ date }: { date: string }) {
+  const value = new Date(date + "T00:00:00"),
+    today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const soon = new Date(today);
+  soon.setDate(soon.getDate() + 2);
+  const label = value.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(value.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}),
+  });
+  return (
+    <span
+      className={
+        "f-badge" + (value < today ? " red" : value <= soon ? " amber" : "")
+      }
+    >
+      <CalendarIcon aria-hidden size={12} />
+      {label}
+    </span>
+  );
+}
+function MyIssue({ issue, project }: { issue: Issue; project?: string }) {
+  const ui = useApp(),
+    copy = useCopy();
+  const [status, Icon] = statuses[issue.status],
+    closed = issue.status === "closed" || issue.status === "completed";
+  const open = () => ui.go({ kind: "thread", id: issue.threadId });
+  const actions = [
+    { title: "Open issue", icon: ListTodoIcon, image: "checklist", run: open },
+    {
+      title: "Copy link",
+      icon: LinkIcon,
+      image: "link",
+      run: () => copy(threadUrl(ui.api.origin, issue.threadId)),
+    },
+    {
+      title: "Copy ID",
+      icon: CopyIcon,
+      image: "doc.on.doc",
+      run: () => copy(issue.identifier),
+    },
+  ];
+  const apple = useAppleContext(issue.identifier, [
+    actions.slice(0, 1),
+    actions.slice(1),
+  ]);
+  const hold = useHold(() =>
+    ui.show(
+      issue.identifier,
+      <>
+        {actions.map((item) => (
+          <MenuRow
+            key={item.title}
+            label={item.title}
+            icon={item.icon}
+            action={() => {
+              ui.close();
+              item.run();
+            }}
+          />
+        ))}
+      </>,
+    ),
+  );
+  const priority = { none: 0, low: 1, medium: 2, high: 3 }[issue.priority];
+  return (
+    <button
+      type="button"
+      className={"f-issue" + (closed ? " closed" : "")}
+      data-apple-menu={apple.token}
+      {...(appleUI ? {} : hold)}
+      onClick={open}
+      aria-label={[
+        issue.identifier,
+        issue.title,
+        status,
+        priority ? issue.priority + " priority" : "",
+        issue.dueDate && !closed ? "due " + issue.dueDate : "",
+      ]
+        .filter(Boolean)
+        .join(", ")}
+    >
+      <span
+        className={
+          "slot" +
+          (closed ? " done" : issue.status === "need_review" ? " review" : "")
+        }
+      >
+        <Icon size={20} aria-hidden strokeWidth={1.9} />
+      </span>
+      <span className="txt">
+        <span className="t">{issue.title}</span>
+        <span className="meta">
+          {priority > 0 && (
+            <svg
+              className="prio"
+              width={16}
+              height={16}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2.4}
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M2 20h.01" />
+              {[7, 12, 17].map((x, index) => (
+                <path
+                  key={x}
+                  className={index >= priority ? "off" : undefined}
+                  d={`M${x} 20${index >= priority ? "h.01" : "V" + (16 - index * 4)}`}
+                />
+              ))}
+            </svg>
+          )}
+          <span className="id">{issue.identifier}</span>
+          <span className="proj-name">{project}</span>
+          {!closed && issue.dueDate && <Due date={issue.dueDate} />}
+        </span>
+      </span>
+    </button>
+  );
+}
+const issueOrder = [
+  "in_progress",
+  "need_review",
+  "todo",
+  "backlog",
+  "completed",
+  "closed",
+] as const;
 export function Issues({ projectId }: { projectId?: string }) {
   const ui = useApp(),
-    project = useProjects().data?.projects.find((v) => v.id === projectId);
-  const [status, set] = useScreenState("status", "open");
-  const statuses = [
-    "in_progress",
-    "need_review",
-    "todo",
-    "backlog",
-    "completed",
-    "closed",
-  ] as const;
-  const visible = statuses.filter(
+    projects = useProjects().data?.projects;
+  const [status, set] = useScreenState<"open" | "all" | Issue["status"]>(
+    "status",
+    "open",
+  );
+  const visible = issueOrder.filter(
     (value) =>
       status === "all" ||
       (status === "open"
@@ -457,181 +1123,494 @@ export function Issues({ projectId }: { projectId?: string }) {
     ),
   );
   const latest = distinctIssues(list.data?.pages);
-  const rows = visible.flatMap((value) =>
-    latest.filter((issue) => issue.status === value),
-  );
-  const options = ["open", "all", ...issueStatus.options].map((value) => ({
-    value,
-    label: value[0]?.toUpperCase() + value.slice(1).replaceAll("_", " "),
-  }));
+  const label =
+    status === "open" ? "Open" : status === "all" ? "All" : statuses[status][0];
+  const options = [
+    (["open", "all"] as const).map((value) => ({
+      title: value === "open" ? "Open" : "All",
+      selected: status === value,
+      run: () => set(value),
+    })),
+    issueOrder.map((value) => ({
+      title: statuses[value][0],
+      icon: statuses[value][1],
+      selected: status === value,
+      run: () => set(value),
+    })),
+  ];
+  const groups = visible
+    .map((value) => ({
+      value,
+      rows: latest.filter((row) => row.status === value),
+    }))
+    .filter((g) => g.rows.length);
   return (
     <Page
       header={
-        <Header
-          title={projectId ? "Issues" : "My issues"}
-          context={project?.name}
-        />
+        <>
+          <Header
+            title={projectId ? "Issues" : "My issues"}
+            context={projects?.find((v) => v.id === projectId)?.name}
+          />
+          <div className="filters">
+            <ChoiceChip name="Status" value={label} options={options} />
+          </div>
+        </>
       }
     >
-      <LineTabs
-        label="Issue status"
-        current={status}
-        options={options}
-        select={set}
-      />
-      <State
-        query={list}
-        empty={!rows.length && !list.hasNextPage && "No matching issues."}
-      >
-        {rows.map((issue) => (
-          <IssueRow
-            key={issue.threadId}
-            issue={issue}
-            list
-            open={() => ui.go({ kind: "thread", id: issue.threadId })}
-          />
-        ))}
-        {list.hasNextPage && (
-          <More
-            load={() => void list.fetchNextPage()}
-            pending={list.isFetchingNextPage}
-          />
-        )}
-      </State>
+      {list.isPending ? (
+        <Loading />
+      ) : list.isError && !list.isFetchNextPageError ? (
+        <LoadError
+          title="Couldn’t load issues."
+          error={list.error}
+          retry={list.refetch}
+        />
+      ) : (
+        <section aria-label="Issues">
+          {groups.map(({ value, rows }) => (
+            <section key={value}>
+              {visible.length > 1 && (
+                <div className="f-section">
+                  <h2>
+                    {statuses[value][0]}
+                    {!list.hasNextPage && " · " + rows.length}
+                  </h2>
+                </div>
+              )}
+              {rows.map((issue) =>
+                projectId ? (
+                  <IssueRow
+                    key={issue.threadId}
+                    issue={issue}
+                    list
+                    open={() => ui.go({ kind: "thread", id: issue.threadId })}
+                  />
+                ) : (
+                  <MyIssue
+                    key={issue.threadId}
+                    issue={issue}
+                    project={
+                      projects?.find((p) => p.id === issue.projectId)?.name
+                    }
+                  />
+                ),
+              )}
+            </section>
+          ))}
+          {!groups.length &&
+            !list.hasNextPage &&
+            (status === "open" ? (
+              <EmptyList
+                icon={CircleCheckIcon}
+                title={
+                  projectId
+                    ? "No open issues"
+                    : "No open issues assigned to you"
+                }
+              >
+                Issues are created from threads. Open a thread and choose Create
+                issue.
+              </EmptyList>
+            ) : (
+              <EmptyList
+                icon={ListTodoIcon}
+                title={
+                  status === "all"
+                    ? "No issues"
+                    : `No ${label.toLowerCase()} issues`
+                }
+                action={
+                  <button
+                    type="button"
+                    className="f-btn outlined"
+                    onClick={() => set("open")}
+                  >
+                    Show open issues
+                  </button>
+                }
+              />
+            ))}
+          <NextPage query={list} label="Loading issues" />
+        </section>
+      )}
     </Page>
   );
 }
-
 type Conditions = Omit<
   CommandInput<typeof searchCommands.threads>,
   "query" | "offset"
 >;
-function Filters({
-  initial,
-  apply,
+type Item = {
+  title: string;
+  selected?: boolean;
+  run: () => void;
+  icon?: LucideIcon;
+};
+function ChoiceChip({
+  name,
+  value,
+  options,
+  pick,
 }: {
-  initial: Conditions;
-  apply: (v: Conditions) => void;
+  name: string;
+  value?: string;
+  options?: Item[][];
+  pick?: () => void;
 }) {
-  const ui = useApp(),
-    projects = useProjects(),
-    channels = useChannels(),
-    dm = useDirects(),
-    people = usePeople();
-  const [v, set] = useState(initial);
+  const ui = useApp();
+  const menu = useAppleContext(name, options);
   return (
-    <form
-      className="m-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        apply(v);
-        ui.close();
+    <button
+      type="button"
+      className="f-chip"
+      aria-label={name + ": " + (value || "any")}
+      aria-pressed={!!value && (name !== "Status" || value !== "Open")}
+      data-apple-trigger={menu.token}
+      onClick={(e) => {
+        if (pick) return pick();
+        if (appleUI) return menu.present(e.currentTarget);
+        ui.show(
+          name,
+          <>
+            {options?.map((group, index) => (
+              <Fragment key={group[0]?.title}>
+                {index > 0 && <div className="f-menu-sep" />}
+                {group.map(({ title, selected, run, icon: Icon }) => (
+                  <button
+                    type="button"
+                    key={title}
+                    className="f-menu-row"
+                    aria-pressed={!!selected}
+                    onClick={() => {
+                      run();
+                      ui.close();
+                    }}
+                  >
+                    {Icon && <Icon aria-hidden size={20} strokeWidth={1.75} />}
+                    <span>{title}</span>
+                    {selected && <CheckIcon size={20} aria-hidden />}
+                  </button>
+                ))}
+              </Fragment>
+            ))}
+          </>,
+        );
       }}
     >
-      <label>
-        Conversation
-        <select
-          value={v.channel ?? ""}
-          onChange={(e) =>
-            set({
-              ...v,
-              channel: e.target.value || undefined,
-              project: undefined,
-            })
-          }
-        >
-          <option value="">All conversations</option>
-          {unique([...(channels.data ?? []), ...(dm.data ?? [])]).map((ch) => (
-            <option key={ch.id} value={ch.id}>
-              {nameOf(ch, ui.me.member.id)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Project
-        <select
-          value={v.project ?? ""}
-          onChange={(e) =>
-            set({
-              ...v,
-              project: e.target.value || undefined,
-              channel: undefined,
-            })
-          }
-        >
-          <option value="">All projects</option>
-          {projects.data?.projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        From
-        <select
-          value={v.author ?? ""}
-          onChange={(e) => set({ ...v, author: e.target.value || undefined })}
-        >
-          <option value="">Everyone</option>
-          {people.data?.members.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Type
-        <select
-          value={v.type ?? "all"}
-          onChange={(e) =>
-            set({ ...v, type: searchType.parse(e.target.value) })
-          }
-        >
-          <option value="all">All messages</option>
-          <option value="top_level">Top-level threads</option>
-          <option value="issue">Issues</option>
-          <option value="pr">Pull requests</option>
-        </select>
-      </label>
-      <label>
-        Within
-        <select
-          value={v.date ?? "any"}
-          onChange={(e) =>
-            set({ ...v, date: searchDate.parse(e.target.value) })
-          }
-        >
-          <option value="any">Any time</option>
-          <option value="week">Past week</option>
-          <option value="month">Past month</option>
-          <option value="year">Past year</option>
-        </select>
-      </label>
-      <label>
-        Sort by
-        <select
-          value={v.sort ?? "relevance"}
-          onChange={(e) =>
-            set({ ...v, sort: searchSort.parse(e.target.value) })
-          }
-        >
-          <option value="relevance">Relevance</option>
-          <option value="newest">Newest first</option>
-          <option value="oldest">Oldest first</option>
-        </select>
-      </label>
-      <div className="m-footer-actions">
-        <button className="m-ghost" type="button" onClick={() => set({})}>
-          Reset
-        </button>
-        <button className="m-primary" type="submit">
-          Apply filters
-        </button>
-      </div>
-    </form>
+      {name === "Status" && <span className="k">Status</span>}
+      <span>{value || name}</span>
+      <ChevronDownIcon size={16} aria-hidden />
+    </button>
+  );
+}
+
+export function DirectoryPicker({
+  route,
+}: {
+  route: Extract<Route, { kind: "pick" }>;
+}) {
+  const ui = useApp(),
+    [term, set] = useState("");
+  const { pick, origin, selected } = route;
+  const isFrom = pick === "from",
+    sent = pick === "sent";
+  const projects = useProjects(),
+    channels = useChannels(),
+    dm = useDirects(),
+    people = usePeople(),
+    posted = useRead(c.sentChannels, {}, sent);
+  const title = isFrom ? "From" : sent ? "Conversation" : "Search in";
+  const match = (text: string) =>
+    text.toLowerCase().includes(term.trim().toLowerCase());
+  function select(key: "channel" | "author" | "project", id?: string) {
+    const slot = ui.screens.get(origin);
+    if (slot) {
+      if (sent) slot.set("channel", id ?? "");
+      else {
+        const filter = slot.get("filters");
+        const existing = filter && typeof filter === "object" ? filter : {};
+        slot.set("filters", {
+          ...existing,
+          ...(key === "author"
+            ? { author: id }
+            : { project: undefined, channel: undefined, [key]: id }),
+        });
+      }
+      ui.scroll.delete(origin);
+    }
+    ui.popRoute();
+  }
+  const row = (
+    id: string | undefined,
+    name: string,
+    icon: ReactNode,
+    field: "channel" | "project" | "author" = "channel",
+    extra?: string,
+  ) => (
+    <button
+      type="button"
+      key={id ?? "all"}
+      aria-pressed={id === selected}
+      className="f-row"
+      onClick={() => select(field, id)}
+    >
+      <span className="slot">{icon}</span>
+      <span className="label">
+        {name}
+        {extra && <span className="dim"> {extra}</span>}
+      </span>
+      {selected === id && <CheckIcon size={20} aria-hidden />}
+    </button>
+  );
+  const section = (name: string, items: ReactNode[]) =>
+    items.length > 0 && (
+      <>
+        <div className="f-section">
+          <h2>{name}</h2>
+        </div>
+        {items}
+      </>
+    );
+  return (
+    <Page
+      header={
+        <>
+          <Header title={title} />
+          <div className="f-searchbar">
+            <Filter
+              value={term}
+              onChange={set}
+              placeholder={
+                isFrom
+                  ? "Find a person"
+                  : sent
+                    ? "Find a conversation"
+                    : "Find a project or conversation"
+              }
+            />
+          </div>
+        </>
+      }
+    >
+      {isFrom ? (
+        <>
+          {row(
+            undefined,
+            "Anyone",
+            <UsersRoundIcon size={20} aria-hidden />,
+            "author",
+          )}
+          <State query={people}>
+            {section(
+              "People",
+              Array.from(people.people.values())
+                .filter((m) => match(m.name + " " + m.email))
+                .map((m) =>
+                  row(
+                    m.id,
+                    m.name,
+                    <Avatar name={m.name} url={m.avatar} size={24} />,
+                    "author",
+                    m.id === ui.me.member.id ? "(you)" : undefined,
+                  ),
+                ),
+            )}
+          </State>
+        </>
+      ) : sent ? (
+        <>
+          {row(
+            undefined,
+            "All conversations",
+            <LayersIcon size={20} aria-hidden />,
+          )}
+          <State query={posted}>
+            {section(
+              "Where you posted",
+              (posted.data ?? [])
+                .filter((c) => match(c.name))
+                .map((c) =>
+                  row(c.id, c.name, <HashIcon size={20} aria-hidden />),
+                ),
+            )}
+          </State>
+        </>
+      ) : (
+        <>
+          {row(undefined, "Anywhere", <GlobeIcon size={20} aria-hidden />)}
+          <State query={projects}>
+            {section(
+              "Projects",
+              (projects.data?.projects ?? [])
+                .filter((p) => match(p.name))
+                .map((p) =>
+                  row(
+                    p.id,
+                    p.name,
+                    <FolderClosedIcon size={20} aria-hidden />,
+                    "project",
+                  ),
+                ),
+            )}
+          </State>
+          <State query={channels}>
+            {section(
+              "Channels",
+              (channels.data ?? [])
+                .filter((ch) => ch.joined && match(ch.name))
+                .map((ch) =>
+                  row(
+                    ch.id,
+                    ch.name,
+                    <HashIcon size={20} aria-hidden />,
+                    "channel",
+                    projects.data?.projects.find((p) => p.id === ch.projectId)
+                      ?.name,
+                  ),
+                ),
+            )}
+          </State>
+          <State query={dm}>
+            {section(
+              "Direct messages",
+              (dm.data ?? [])
+                .filter((ch) => match(nameOf(ch, ui.me.member.id)))
+                .map((ch) => {
+                  const person =
+                    ch.participants.find((p) => p.id !== ui.me.member.id) ??
+                    ui.me.member;
+                  return row(
+                    ch.id,
+                    ch.type === "self"
+                      ? ui.me.member.name
+                      : nameOf(ch, ui.me.member.id),
+                    ch.type === "group_dm" ? (
+                      <UsersRoundIcon size={16} aria-hidden />
+                    ) : (
+                      <Avatar
+                        size={24}
+                        name={person.name}
+                        url={person.avatar}
+                      />
+                    ),
+                    "channel",
+                    ch.type === "self" ? "(you)" : undefined,
+                  );
+                }),
+            )}
+          </State>
+        </>
+      )}
+    </Page>
+  );
+}
+const types = {
+  all: "All messages",
+  top_level: "Top-level threads",
+  issue: "Issues",
+  pr: "Pull requests",
+};
+const dates = {
+  any: "Any time",
+  week: "Past week",
+  month: "Past month",
+  year: "Past year",
+};
+const sorts = {
+  relevance: "Relevance",
+  newest: "Newest first",
+  oldest: "Oldest first",
+};
+function SearchFilters({
+  filter,
+  set,
+  full,
+}: {
+  filter: Conditions;
+  set: (next: Conditions) => void;
+  full: boolean;
+}) {
+  const ui = useApp(),
+    people = usePeople(),
+    channels = useChannels(),
+    directs = useDirects(),
+    projects = useProjects();
+  const place = [...(channels.data ?? []), ...(directs.data ?? [])].find(
+    (ch) => ch.id === filter.channel,
+  );
+  const label = place
+    ? nameOf(place, ui.me.member.id)
+    : projects.data?.projects.find((p) => p.id === filter.project)?.name;
+  const pick = (key: "in" | "from") =>
+    ui.go({
+      kind: "pick",
+      pick: key,
+      origin: ui.entryId,
+      selected:
+        key === "from" ? filter.author : (filter.project ?? filter.channel),
+    });
+  if (!full && !filter.channel && !filter.project) return null;
+  return (
+    <div className="filters">
+      <ChoiceChip name="In" value={label} pick={() => pick("in")} />
+      {full && (
+        <>
+          <ChoiceChip
+            name="From"
+            value={
+              filter.author ? people.people.get(filter.author)?.name : undefined
+            }
+            pick={() => pick("from")}
+          />
+          <ChoiceChip
+            name="Type"
+            value={
+              filter.type && filter.type !== "all"
+                ? types[filter.type]
+                : undefined
+            }
+            options={[
+              searchType.options.map((type) => ({
+                title: types[type],
+                selected: (filter.type ?? "all") === type,
+                run: () => set({ ...filter, type }),
+              })),
+            ]}
+          />
+          <ChoiceChip
+            name="Date"
+            value={
+              filter.date && filter.date !== "any"
+                ? dates[filter.date]
+                : undefined
+            }
+            options={[
+              searchDate.options.map((date) => ({
+                title: dates[date],
+                selected: (filter.date ?? "any") === date,
+                run: () => set({ ...filter, date }),
+              })),
+            ]}
+          />
+          <ChoiceChip
+            name="Sort"
+            value={
+              filter.sort && filter.sort !== "relevance"
+                ? sorts[filter.sort]
+                : undefined
+            }
+            options={[
+              searchSort.options.map((sort) => ({
+                title: sorts[sort],
+                selected: (filter.sort ?? "relevance") === sort,
+                run: () => set({ ...filter, sort }),
+              })),
+            ]}
+          />
+        </>
+      )}
+    </div>
   );
 }
 function highlight(snippet: string, spans: ThreadSearchResult["highlights"]) {
@@ -679,138 +1658,274 @@ export function Search({
       ),
     initialPageParam: 0,
     getNextPageParam: (page) => page.nextOffset ?? undefined,
-    enabled: valid && section === "threads",
+    enabled: valid,
   });
-  const channels = useRead(
-    searchCommands.channels,
-    { query },
-    valid && section === "channels",
-    "search",
-  );
-  const people = useRead(
-    searchCommands.members,
-    { query },
-    valid && section === "people",
-    "search",
-  );
-  const conditions = Object.values(criteria).filter(
-    (v) => v && v !== "any" && v !== "all" && v !== "relevance",
-  ).length;
+  const channels = useRead(searchCommands.channels, { query }, valid, "search");
+  const people = useRead(searchCommands.members, { query }, valid, "search");
   const rows = unique(
     results.data?.pages
       .flatMap((page) => page.results)
       .filter((v) => !v.isPrivate) ?? [],
   );
-  const empty = "No matches.";
+  const directory = usePeople();
+  const [recent, setRecent] = useState(() => ui.recent);
+  const remember = () => {
+    if (!valid) return;
+    ui.recent.splice(
+      0,
+      ui.recent.length,
+      query,
+      ...ui.recent.filter((v) => v !== query),
+    );
+    setRecent([...ui.recent]);
+  };
+  const counts = {
+    threads: results.data?.pages[0],
+    channels: channels.data,
+    people: people.data,
+  };
+  const active =
+    section === "threads"
+      ? results
+      : section === "channels"
+        ? channels
+        : people;
+  const filtered = Object.values(criteria).some(
+    (v) => v && v !== "all" && v !== "any" && v !== "relevance",
+  );
+  const current = term.trim() === query;
   return (
     <Page
       header={
         <>
-          <Header
-            title="Search"
-            action={
-              section === "threads" && (
-                <button
-                  className="m-filter-control"
-                  type="button"
-                  aria-label="Search filters"
-                  onClick={() =>
-                    ui.show(
-                      "Filter messages",
-                      <Filters initial={criteria} apply={update} />,
-                    )
-                  }
-                >
-                  <SlidersHorizontalIcon size={18} />
-                  <Count value={conditions} />
-                </button>
-              )
-            }
-          />
-          <Filter
-            value={term}
-            onChange={set}
-            initial={!term}
-            placeholder="Search workspace"
-          />
-          <LineTabs
-            label="Search results"
-            current={section}
-            options={sections}
-            select={choose}
-          />
+          <Header title="Search" />
+          <div className="search-top">
+            <Filter
+              value={term}
+              onChange={set}
+              initial={!term}
+              label="Search"
+              placeholder={
+                route.channel
+                  ? "Search workspace"
+                  : "Search " + ui.me.workspace.name
+              }
+              onSubmit={remember}
+            />
+          </div>
+          {valid && (
+            <div className="f-tabs" role="tablist" aria-label="Results">
+              {sections.map(({ value, label }) => {
+                const item = counts[value];
+                return (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={section === value}
+                    key={value}
+                    onClick={() => choose(value)}
+                  >
+                    {label}
+                    {current && item && (
+                      <small>
+                        {item.count}
+                        {item.countCapped ? "+" : ""}
+                      </small>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {section === "threads" &&
+            (valid || criteria.channel || criteria.project) && (
+              <SearchFilters full={valid} filter={criteria} set={update} />
+            )}
         </>
       }
     >
       {!valid ? (
-        <Empty icon={SearchIcon}>
-          {query
-            ? "Use up to 500 characters."
-            : "Search messages, channels and people."}
-        </Empty>
-      ) : (
-        <>
-          {section === "threads" && (
-            <State
-              query={results}
-              empty={!rows.length && !results.hasNextPage && empty}
-            >
-              {rows.map((v) => (
-                <button
-                  className="m-hit"
-                  type="button"
-                  key={v.id}
-                  onClick={() => ui.go(threadEntry(v.id, v.parent?.id))}
-                >
-                  <small>
-                    {v.location} · {postDate(v.publishedAt ?? v.createdAt)}
-                  </small>
-                  <strong>{v.authorAgent || v.authorName}</strong>
-                  {v.issue && (
-                    <span>
-                      {v.issue.identifier} · {v.issue.title}
-                    </span>
-                  )}
-                  {v.parent && (
-                    <small className="m-ellipsis">↳ {v.parent.firstLine}</small>
-                  )}
-                  <span>{highlight(v.snippet, v.highlights)}</span>
+        query ? (
+          <Empty icon={SearchIcon}>Use up to 500 characters.</Empty>
+        ) : recent.length ? (
+          <>
+            <div className="f-section">
+              <h2>Recent</h2>
+            </div>
+            {recent.map((v) => (
+              <div className="f-flex" key={v}>
+                <button className="f-row" type="button" onClick={() => set(v)}>
+                  <span className="slot">
+                    <HistoryIcon size={20} strokeWidth={1.75} aria-hidden />
+                  </span>
+                  <span className="label">{v}</span>
                 </button>
-              ))}
-              {results.hasNextPage && (
-                <More
-                  pending={results.isFetchingNextPage}
-                  load={() => void results.fetchNextPage()}
+                <button
+                  type="button"
+                  className="f-iconbtn recent-x"
+                  aria-label={`Remove ${v} from recent searches`}
+                  onClick={() => {
+                    ui.recent.splice(ui.recent.indexOf(v), 1);
+                    setRecent([...ui.recent]);
+                  }}
+                >
+                  <XIcon size={18} aria-hidden />
+                </button>
+              </div>
+            ))}
+          </>
+        ) : (
+          <p className="scope-hint">Search messages, channels and people.</p>
+        )
+      ) : !current || active.isPending ? (
+        <div aria-busy="true">
+          <span className="f-sr">Searching</span>
+          {[1, 2, 3].map((id) => (
+            <div className="f-result" key={id} aria-hidden>
+              <i className="f-skel" style={{ width: 150, marginBottom: 12 }} />
+              <span className="who">
+                <i
+                  className="f-skel circle"
+                  style={{ width: 24, height: 24 }}
                 />
-              )}
-            </State>
-          )}
-          {section === "channels" && (
-            <State
-              query={channels}
-              empty={!channels.data?.results.length && empty}
-            >
-              <Group>
-                {channels.data?.results.map((v) => (
-                  <Row
+                <i className="f-skel" style={{ width: 96 }} />
+              </span>
+              <i
+                className="f-skel"
+                style={{ margin: "10px 0 0 32px", width: "78%" }}
+              />
+            </div>
+          ))}
+        </div>
+      ) : active.isError ? (
+        <LoadError
+          title="Couldn’t search."
+          error={active.error}
+          retry={() => active.refetch()}
+        />
+      ) : (
+        <section aria-label="Results">
+          {section === "threads" && (
+            <>
+              {rows.map((v) => {
+                const author = v.authorAgent
+                  ? "@" + v.authorAgent
+                  : v.githubAuthor?.login || v.authorName;
+                const person = v.authorId
+                  ? directory.people.get(v.authorId)
+                  : undefined;
+                return (
+                  <button
+                    type="button"
+                    className="f-result"
                     key={v.id}
-                    icon={HashIcon}
-                    label={v.name}
-                    detail={v.project?.name || v.description}
-                    trail={<small>{v.memberCount}</small>}
-                    onClick={() => ui.go({ kind: "channel", id: v.id })}
-                  />
-                ))}
-              </Group>
-            </State>
+                    onClick={() => {
+                      remember();
+                      ui.go(threadEntry(v.id, v.parent?.id));
+                    }}
+                  >
+                    <span className="where">
+                      <span>{v.location}</span>
+                      <time>{postDate(v.publishedAt ?? v.createdAt)}</time>
+                    </span>
+                    <span className="who">
+                      {v.authorCloudAgent ? (
+                        <span className="f-avatar agent s24">
+                          <BotIcon size={14} aria-hidden />
+                        </span>
+                      ) : (
+                        <Avatar size={24} name={author} url={person?.avatar} />
+                      )}
+                      <span>{author}</span>
+                    </span>
+                    {v.parent && (
+                      <span className="ctx">
+                        <CornerDownRightIcon size={14} aria-hidden />
+                        <span>Reply to “{v.parent.firstLine}”</span>
+                      </span>
+                    )}
+                    <span className="snippet">
+                      {highlight(v.snippet, v.highlights)}
+                    </span>
+                    {v.issue && (
+                      <span className="ctx">
+                        <span>
+                          {v.issue.identifier} · {v.issue.title}
+                        </span>
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              {!rows.length && !results.hasNextPage && (
+                <EmptyList
+                  icon={SearchIcon}
+                  title={`No messages match “${query}”`}
+                  action={
+                    filtered && (
+                      <button
+                        type="button"
+                        className="f-btn outlined"
+                        onClick={() => update({})}
+                      >
+                        Clear filters
+                      </button>
+                    )
+                  }
+                >
+                  {filtered
+                    ? "Remove a filter or try other words."
+                    : "Try other words or check the spelling."}
+                </EmptyList>
+              )}
+              <NextPage query={results} label="Searching" />
+            </>
           )}
+          {section === "channels" &&
+            (channels.data?.results.length ? (
+              channels.data.results.map((v) => (
+                <button
+                  type="button"
+                  className="f-row2"
+                  key={v.id}
+                  onClick={() => {
+                    remember();
+                    ui.go({ kind: "channel", id: v.id });
+                  }}
+                >
+                  <span className="slot">
+                    <HashIcon aria-hidden size={20} strokeWidth={1.75} />
+                  </span>
+                  <span className="text">
+                    <span className="l1">
+                      <b>{v.name}</b>
+                    </span>
+                    <span className="l2">
+                      <span>
+                        {v.project?.name || "Workspace"} ·{" "}
+                        {v.joined
+                          ? "Joined"
+                          : v.memberCount === 1
+                            ? "1 member"
+                            : v.memberCount + " members"}
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              ))
+            ) : (
+              <EmptyList
+                icon={HashIcon}
+                title={`No channels match “${query}”`}
+              />
+            ))}
           {section === "people" && (
             <State
               query={people}
               empty={
                 !people.data?.members.length &&
                 !people.data?.groups.length &&
-                empty
+                "No matches."
               }
             >
               <Group>
@@ -820,7 +1935,10 @@ export function Search({
                     icon={UserIcon}
                     label={v.name}
                     detail={v.email}
-                    onClick={() => ui.show(v.name, <MessagePerson id={v.id} />)}
+                    onClick={() => {
+                      remember();
+                      ui.show(v.name, <MessagePerson id={v.id} />);
+                    }}
                   />
                 ))}
                 {people.data?.groups.map((v) => (
@@ -828,13 +1946,16 @@ export function Search({
                     key={v.id}
                     icon={UsersRoundIcon}
                     label={v.name}
-                    onClick={() => ui.go({ kind: "channel", id: v.id })}
+                    onClick={() => {
+                      remember();
+                      ui.go({ kind: "channel", id: v.id });
+                    }}
                   />
                 ))}
               </Group>
             </State>
           )}
-        </>
+        </section>
       )}
     </Page>
   );

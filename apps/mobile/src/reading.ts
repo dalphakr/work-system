@@ -9,7 +9,23 @@ import {
   useState,
 } from "react";
 import { observe } from "./native";
-import { useApp } from "./workspace";
+import { useApp, type WorkspaceUI } from "./workspace";
+
+const channelKey = "reading.channel";
+const manualUnread = "reading.paused";
+
+/** Mark as unread also applies to a channel behind the current detail.
+ * Navigation entries survive Back and are discarded on an actual reopen.
+ * They belong to the active workspace, never to a process-wide cache. */
+export function pauseChannelReads(
+  screens: WorkspaceUI["screens"],
+  channelId: string,
+) {
+  for (const screen of screens.values()) {
+    if (screen.get(channelKey) === channelId)
+      screen.set(manualUnread, channelId);
+  }
+}
 
 function postAt(el: HTMLDivElement, mode: "first" | "last") {
   const list = el.querySelectorAll<HTMLElement>("[data-post]");
@@ -22,7 +38,7 @@ function postAt(el: HTMLDivElement, mode: "first" | "last") {
     if (
       mode === "last" &&
       (bounds.top + Math.min(28, bounds.height * 0.4) > port.bottom ||
-        item.closest("[data-child-channel]"))
+        item.closest("[data-child-channel], [data-skip-read]"))
     )
       continue;
     return item;
@@ -42,7 +58,7 @@ export function useVisibleRead(
   scope: ReadScope,
   last?: string,
 ) {
-  const { api } = useApp(),
+  const { api, screens, entryId } = useApp(),
     cache = useQueryClient();
   const previous = useRef<{ id: string; keys: string[] } | undefined>(
     undefined,
@@ -50,6 +66,15 @@ export function useVisibleRead(
   const stopped = useRef(false);
   const signature = scope.keys?.join(",");
   const { kind, id, enabled } = scope;
+  useLayoutEffect(() => {
+    previous.current = undefined;
+    stopped.current = false;
+    if (kind !== "channel") return;
+    const screen = screens.get(entryId) ?? new Map<string, unknown>();
+    if (screen.get(channelKey) !== id) screen.delete(manualUnread);
+    screen.set(channelKey, id);
+    screens.set(entryId, screen);
+  }, [screens, entryId, kind, id]);
   useEffect(() => {
     const port = el.current;
     if (!port || !enabled) return;
@@ -60,6 +85,8 @@ export function useVisibleRead(
         !port ||
         paused ||
         stopped.current ||
+        (kind === "channel" &&
+          screens.get(entryId)?.get(manualUnread) === id) ||
         document.hidden ||
         document.querySelector("dialog[open]") ||
         !port.isConnected
@@ -126,9 +153,10 @@ export function useVisibleRead(
       port.removeEventListener("scroll", schedule);
       document.removeEventListener("visibilitychange", schedule);
     };
-  }, [api, cache, el, enabled, kind, id, signature, last]);
+  }, [api, cache, el, enabled, kind, id, signature, last, screens, entryId]);
   return () => {
     stopped.current = true;
+    if (kind === "channel") pauseChannelReads(screens, id);
   };
 }
 
@@ -140,6 +168,7 @@ export function useReadingPosition(
   last: string | undefined,
   start: "top" | "end" | "anchor",
   rows: number,
+  target?: string | null,
 ) {
   const { scroll, entryId } = useApp();
   const el = useRef<HTMLDivElement>(null);
@@ -183,7 +212,13 @@ export function useReadingPosition(
     if (!ready || !port) return;
     if (!settled.current) {
       const prior = scroll.get(entryId);
-      const marker = port.querySelector<HTMLElement>("[data-anchor]");
+      const focused = target
+        ? Array.from(port.querySelectorAll<HTMLElement>("[data-post]")).find(
+            (row) => row.dataset.post === target,
+          )
+        : undefined;
+      const marker =
+        focused ?? port.querySelector<HTMLElement>("[data-anchor]");
       if (prior !== undefined) port.scrollTop = prior;
       else if (marker)
         port.scrollTop +=
@@ -205,7 +240,7 @@ export function useReadingPosition(
     else if (previous.current && last && last !== previous.current)
       notify(true);
     previous.current = last;
-  }, [entryId, scroll, ready, start, rows, last, bottom]);
+  }, [entryId, scroll, ready, start, rows, last, bottom, target]);
   useEffect(() => {
     const port = el.current;
     if (!port || !ready) return;

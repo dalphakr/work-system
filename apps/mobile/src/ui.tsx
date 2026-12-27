@@ -228,11 +228,15 @@ export function Filter({
   onChange,
   placeholder = "Search",
   initial = false,
+  label,
+  onSubmit,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
   initial?: boolean;
+  label?: string;
+  onSubmit?: () => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -260,7 +264,14 @@ export function Filter({
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          aria-label={placeholder}
+          aria-label={label ?? placeholder}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && onSubmit) {
+              e.preventDefault();
+              onSubmit();
+              e.currentTarget.blur();
+            }
+          }}
           placeholder={placeholder}
           onChange={(e) => onChange(e.target.value)}
         />

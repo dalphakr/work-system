@@ -143,10 +143,7 @@ public final class MainActivity extends Activity {
                         if (!main || !SITE.equals(origin.toString()) || message.getData()==null) return;
                         boolean first = bridge == null;
                         bridge = reply;
-                        if (first) {
-                            reportInsets();
-                            applyAppearance(deviceDark());
-                        }
+                        if (first) reportInsets();
                         try { receive(new JSONObject(message.getData())); }
                         catch (JSONException ignored) {}
                     });
@@ -209,8 +206,8 @@ public final class MainActivity extends Activity {
 
     private void send(JSONObject object) {
         runOnUiThread(() -> {
-            if (bridge != null && !isDestroyed()
-                    && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            if (bridge == null || isDestroyed()) return;
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 bridge.postMessage(object.toString());
             }
         });
@@ -249,6 +246,7 @@ public final class MainActivity extends Activity {
                 files.execute(() -> save(id,op,request));
                 return;
             default:
+                if (op.equals("restore")) applyAppearance(useDeviceTheme ? deviceDark() : dark);
                 if (op.equals("clear")) picker.clear();
                 workspace.enqueue(id,op);
                 workers.execute(() -> {

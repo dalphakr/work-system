@@ -710,10 +710,10 @@
   font: var(--t-caption);
   font-variant-numeric: tabular-nums;
 }
-.f-tabs > button[aria-pressed="true"] {
+.f-tabs > button[aria-selected="true"] {
   color: var(--m-ink);
 }
-.f-tabs > button[aria-pressed="true"]::after {
+.f-tabs > button[aria-selected="true"]::after {
   content: "";
   position: absolute;
   left: 0;

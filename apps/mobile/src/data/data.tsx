@@ -1,4 +1,4 @@
-import { dataChannelCommands } from "@work-system/protocol/data-channels";
+import type { dataChannelCommands } from "@work-system/protocol/data-channels";
 import { listEntities } from "@work-system/protocol/entities";
 import { listMetrics } from "@work-system/protocol/metrics";
 import { rdbCommands } from "@work-system/protocol/rdb";
@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { CommandInput } from "../api";
 import type { Route } from "../navigation";
+import { useReaderDiscussion } from "../reader-discussion";
 import {
   Count,
   Filter,
@@ -90,14 +91,12 @@ function Databases() {
               detail={
                 v.status === "unavailable"
                   ? "Unavailable"
-                  : v.my_role === null
-                    ? "Join on desktop to view"
-                    : v.kind === "postgres"
-                      ? "Connected PostgreSQL"
-                      : v.name
+                  : v.kind === "postgres"
+                    ? "Connected PostgreSQL"
+                    : v.name
               }
-              disabled={v.status !== "available" || !v.my_role}
-              arrow={!!v.my_role}
+              disabled={v.status !== "available"}
+              arrow={v.status === "available"}
               onClick={() => ui.go({ kind: "database", rdbId: v.id })}
             />
           ))}
@@ -110,10 +109,7 @@ function Databases() {
 export function useDiscussion(
   address: CommandInput<typeof dataChannelCommands.get>,
 ) {
-  const ui = useApp();
-  const result = useRead(dataChannelCommands.get, address, true, "chat");
-  const id = result.data?.channelId;
-  return id ? () => ui.go({ kind: "channel", id }) : undefined;
+  return useReaderDiscussion({ kind: "data", data: address })?.open;
 }
 function Database({ route }: { route: DatabaseRoute }) {
   const ui = useApp(),
@@ -240,7 +236,12 @@ function Schema({ route, schema }: { route: DatabaseRoute; schema: string }) {
   const ui = useApp(),
     rdb = route.rdbId;
   const info = useRead(rdbCommands.get, { rdbId: rdb }, true, "data");
-  const data = useRead(tableCommands.list, { rdb, schema }, true, "data");
+  const data = useRead(
+    tableCommands.list,
+    { rdb, schema, branch: route.branch },
+    true,
+    "data",
+  );
   const [term, set] = useScreenState("filter", "");
   const rows = data.data?.tables.filter((v) =>
     v.name.toLowerCase().includes(term.trim().toLowerCase()),
@@ -284,12 +285,18 @@ function Schema({ route, schema }: { route: DatabaseRoute; schema: string }) {
                 (v.kind !== "table" ? v.kind.replaceAll("_", " ") : undefined)
               }
               trail={
-                v.thread_count > 0 ? (
+                ui.api.scopedDiscussions && v.thread_count > 0 ? (
                   <Count value={v.thread_count} />
                 ) : undefined
               }
               onClick={() =>
-                ui.go({ kind: "table", rdbId: rdb, schema, table: v.name })
+                ui.go({
+                  kind: "table",
+                  rdbId: rdb,
+                  branch: route.branch,
+                  schema,
+                  table: v.name,
+                })
               }
             />
           ))}

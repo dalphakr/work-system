@@ -52,6 +52,7 @@ import {
   RequestError,
   refreshChat,
 } from "./api";
+import { Composer } from "./composer";
 import { draftKey, loadDraft } from "./drafts";
 import {
   EmptyList,
@@ -1726,7 +1727,17 @@ function Details({ channel: ch }: { channel: Room }) {
   );
 }
 export function Join({ channel }: { channel: Channel }) {
+  const ui = useApp();
   const task = useCommand();
+  if (ui.route.kind === "discussion" && channel.canPost && !channel.archived)
+    return (
+      <Composer
+        channel={channel}
+        discussion={ui.route.discussion}
+        canPost={channel.canPost}
+        onSent={() => {}}
+      />
+    );
   return (
     <div className="dock-bar m-join">
       {!channel.joined && !channel.archived && ordinary(channel) ? (

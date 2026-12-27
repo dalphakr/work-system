@@ -20,15 +20,16 @@ import {
 import "pdfjs-dist/legacy/build/pdf.worker.min.mjs";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { messageOf } from "../api";
-import { internalLink } from "../links";
-import { native } from "../native";
-import { IconButton, Loading, Problem, useDebounced } from "../ui";
+
+import { useOpenLink } from "../reader-navigation";
+
+import { IconButton, Loading, Problem } from "../ui";
 import { useApp, useScreenState } from "../workspace";
+import { type Match, pageMatches, pdfSearchTerm } from "./find";
 import "./pdf.css";
 
 type Challenge = { resume: (password: string) => void; wrong: boolean };
-type Match = { page: number; offset: number; length: number };
+
 const svgNS = "http://www.w3.org/2000/svg";
 const link = z.object({
   subtype: z.literal("Link"),
@@ -159,37 +160,42 @@ function mark(layer: Element, current?: Match) {
 
 function Reader({ doc, initial }: { doc: PDFDocumentProxy; initial: number }) {
   const ui = useApp();
-  const [number, select] = useScreenState(
+  const [requested, select] = useScreenState(
     "pdf.page",
     Math.min(Math.max(1, initial), doc.numPages),
   );
+  const number = Math.min(requested, doc.numPages);
   const [turn, rotate] = useScreenState("pdf.rotate", 0);
   const [zoom, scale] = useScreenState("pdf.zoom", 1);
   const [finding, find] = useState(false);
   const [term, type] = useState(""),
     [composing, ime] = useState(false);
-  const filter = useDebounced(term.trim(), 230);
-  const [matches, found] = useState<Match[]>([]),
-    [index, setIndex] = useState(0);
-  const [scanning, busy] = useState(false);
+  const filter = pdfSearchTerm(term);
+  const [result, found] = useState<{
+    filter: string;
+    matches: Match[];
+    error?: unknown;
+  }>();
+  const [index, setIndex] = useState(0);
+  const scanning = Boolean(filter && result?.filter !== filter);
+  const matches = filter && result?.filter === filter ? result.matches : [];
   const current = matches[index];
   const port = useRef<HTMLDivElement>(null);
   const target = useRef<HTMLDivElement>(null);
   const [width, size] = useState(0);
   const [problem, fail] = useState<unknown>();
-  const [ready, show] = useState(false);
+  const [ready, show] = useState<{
+    layer: SVGSVGElement | null;
+    page: number;
+  }>();
+  const openLink = useOpenLink();
   const open = useRef<(href: string | number) => void>(() => {});
   open.current = (href) => {
     if (typeof href === "number") {
       select(href);
       return;
     }
-    const route = internalLink(href, ui.api.origin);
-    if (route) ui.go(route);
-    else
-      void native("external", { url: href }).catch((e) =>
-        ui.toast(messageOf(e)),
-      );
+    openLink(href);
   };
   useLayoutEffect(() => {
     const root = port.current;
@@ -199,44 +205,40 @@ function Reader({ doc, initial }: { doc: PDFDocumentProxy; initial: number }) {
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
-    if (composing) return;
-    let disposed = false;
-    found([]);
+    // Android can keep even a complete word marked until the next space.
+    // Debounce the live value without committing it or replacing the field.
+    found(undefined);
     setIndex(0);
-    busy(!!filter);
     if (!filter) return;
-    const query = filter.normalize().toLowerCase(),
-      list: Match[] = [];
-    void (async () => {
-      for (let page = 1; page <= doc.numPages && !disposed; page++) {
-        const text = (await content(await doc.getPage(page)))
+    let disposed = false;
+    const scan = async () => {
+      const list: Match[] = [];
+      for (let page = 1; page <= doc.numPages; page++) {
+        const pdfPage = await doc.getPage(page);
+        if (disposed) return;
+        const runs = await content(pdfPage);
+        if (disposed) return;
+        const text = runs
           .map((t) => t.str.normalize() + (t.hasEOL ? " " : ""))
-          .join("")
-          .toLowerCase();
-        for (
-          let i = text.indexOf(query);
-          i >= 0;
-          i = text.indexOf(query, i + query.length)
-        )
-          list.push({ page, offset: i, length: query.length });
+          .join("");
+        for (const hit of pageMatches(text, filter, page)) list.push(hit);
         if (page % 12 === 0)
           await new Promise((resolve) => setTimeout(resolve, 0));
+        if (disposed) return;
       }
-      if (!disposed) {
-        found(list);
-        busy(false);
-        if (list[0]) select(list[0].page);
-      }
-    })().catch((e) => {
-      if (!disposed) {
-        busy(false);
-        fail(e);
-      }
-    });
+      found({ filter, matches: list });
+      if (list[0]) select(list[0].page);
+    };
+    const timer = setTimeout(() => {
+      void scan().catch((error) => {
+        if (!disposed) found({ filter, matches: [], error });
+      });
+    }, 230);
     return () => {
       disposed = true;
+      clearTimeout(timer);
     };
-  }, [filter, doc, composing, select]);
+  }, [doc, filter, select]);
   useEffect(() => {
     const root = target.current,
       frame = port.current;
@@ -244,14 +246,14 @@ function Reader({ doc, initial }: { doc: PDFDocumentProxy; initial: number }) {
     let render: RenderTask | undefined,
       disposed = false;
     fail(undefined);
-    show(false);
+    show(undefined);
     const canvas = document.createElement("canvas");
     void (async () => {
       const page = await doc.getPage(number);
       if (disposed) return;
       const rotation = (page.rotate + turn) % 360;
       const base = page.getViewport({ scale: 1, rotation });
-      const ratio = ((width - 24) * zoom) / base.width;
+      const ratio = (Math.max(1, width - 24) * zoom) / base.width;
       const resolution = Math.min(
         Math.max(1, devicePixelRatio),
         Math.sqrt(9000000 / (base.width * base.height * ratio * ratio)),
@@ -274,7 +276,7 @@ function Reader({ doc, initial }: { doc: PDFDocumentProxy; initial: number }) {
       ]);
       if (disposed) return;
       if (layer) root.append(layer);
-      show(true);
+      show({ layer, page: number });
     })().catch((e) => {
       if (!disposed) fail(e);
     });
@@ -286,15 +288,18 @@ function Reader({ doc, initial }: { doc: PDFDocumentProxy; initial: number }) {
       root.replaceChildren();
     };
   }, [doc, number, turn, width, zoom]);
-  useEffect(() => {
-    const layer = target.current?.querySelector("svg");
-    if (!layer || !ready) return;
+  // React may batch both transitions of a boolean "ready" into one render.
+  // A replacement SVG needs marking even when the match has not changed.
+  useLayoutEffect(() => {
+    const layer = ready?.layer;
+    if (!layer?.isConnected || ready?.page !== number) return;
     mark(layer, current?.page === number ? current : undefined);
     layer
       .querySelector("[data-find]")
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [ready, current, number]);
   const move = (offset: number) => {
+    if (!matches.length) return;
     const next = (index + offset + matches.length) % matches.length;
     const m = matches[next];
     if (m) {
@@ -312,36 +317,55 @@ function Reader({ doc, initial }: { doc: PDFDocumentProxy; initial: number }) {
             ref={input}
             type="search"
             aria-label="Find in PDF"
-            value={term}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             aria-invalid={
-              !!filter && !scanning && !matches.length && !composing
+              !!filter &&
+              !scanning &&
+              !matches.length &&
+              !composing &&
+              !result?.error
             }
-            onChange={(e) => type(e.target.value)}
+            onInput={(e) => type(e.currentTarget.value)}
             onCompositionStart={() => ime(true)}
-            onCompositionEnd={() => ime(false)}
+            onCompositionEnd={(e) => {
+              type(e.currentTarget.value);
+              ime(false);
+            }}
             onKeyDown={(e) => {
-              if (!e.nativeEvent.isComposing && e.key === "Enter")
+              if (
+                !composing &&
+                !e.nativeEvent.isComposing &&
+                e.nativeEvent.keyCode !== 229 &&
+                e.key === "Enter"
+              )
                 move(e.shiftKey ? -1 : 1);
             }}
           />
           <small aria-live="polite">
             {!filter
               ? ""
-              : scanning
+              : scanning || (composing && !matches.length)
                 ? "…"
-                : matches.length
-                  ? `${index + 1}/${matches.length}`
-                  : "No results"}
+                : result?.error
+                  ? ""
+                  : matches.length
+                    ? `${index + 1}/${matches.length}`
+                    : "No results"}
           </small>
           <IconButton
             icon={ArrowUpIcon}
             label="Previous result"
+            onMouseDown={(event) => event.preventDefault()}
             disabled={!matches.length}
             onClick={() => move(-1)}
           />
           <IconButton
             icon={ArrowDownIcon}
             label="Next result"
+            onMouseDown={(event) => event.preventDefault()}
             disabled={!matches.length}
             onClick={() => move(1)}
           />
@@ -388,7 +412,11 @@ function Reader({ doc, initial }: { doc: PDFDocumentProxy; initial: number }) {
       >
         <div className="m-pdf-paper" ref={target} />
         {!ready && !problem && <Loading label="Rendering page…" />}
-        <Problem error={problem} />
+        <Problem
+          error={
+            problem ?? (filter === result?.filter ? result?.error : undefined)
+          }
+        />
       </div>
       <nav className="m-pdf-controls" aria-label="PDF controls">
         <IconButton
@@ -459,7 +487,9 @@ function Go({
       className="m-form"
       onSubmit={(event) => {
         event.preventDefault();
-        select(Number(target));
+        const page = Number(target);
+        if (!Number.isInteger(page) || page < 1 || page > max) return;
+        select(page);
         ui.close();
       }}
     >

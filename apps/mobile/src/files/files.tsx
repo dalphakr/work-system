@@ -1,36 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { conversationCommands as c } from "@work-system/protocol/conversations";
-import { fileCommentCommands } from "@work-system/protocol/file-comments";
 import { projectMediaFormat } from "@work-system/protocol/project-media";
 import { fileCommands } from "@work-system/protocol/projects";
-import {
-  CopyIcon,
-  DownloadIcon,
-  EllipsisVerticalIcon,
-  FileAudioIcon,
-  FileIcon,
-  FileImageIcon,
-  FileTextIcon,
-  FileVideoIcon,
-  FolderClosedIcon,
-  GitBranchIcon,
-  MessageCircleIcon,
-  RefreshCwIcon,
-  TextQuoteIcon,
-  WrapTextIcon,
-} from "lucide-react";
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { FileIcon } from "lucide-react";
+import { lazy, Suspense, useMemo, useState } from "react";
+import { RequestError } from "../api";
 import { DocumentBody, useBlobUrl } from "../body";
-import { firstLine, publicThreads, type Route } from "../navigation";
-import { More } from "../timeline";
+import type { Route } from "../navigation";
 import {
   type AttachmentBytes,
   download,
@@ -38,45 +13,29 @@ import {
   fileSize,
   fromBase64,
 } from "../transfer";
-import {
-  Empty,
-  Filter,
-  Group,
-  Header,
-  IconButton,
-  Loading,
-  Page,
-  Problem,
-  Row,
-  State,
-} from "../ui";
+import { Empty, Loading, Page, Problem } from "../ui";
 import {
   useApp,
-  useCopy,
   useProjects,
   useRead,
   useScreenState,
   useTask,
 } from "../workspace";
-import { children, inspect } from "./kinds";
+import { FileHeader } from "./actions";
+import { Folder, Projects } from "./browser";
+import { remoteSource } from "./document-data";
+import { inspect } from "./kinds";
+import { AudioPlayer, Picture, VideoFailure, VideoPlayer } from "./player";
 import { type ProjectBlob, readProjectMedia } from "./project-media";
+import { TextFile } from "./source";
 import "./files.css";
+import "./source.css";
 
 type FolderRoute = Extract<Route, { kind: "folder" }>;
 type ProjectFile = Extract<Route, { kind: "file" }>;
 type Attachment = Extract<Route, { kind: "attachment" }>;
 type Origin = ProjectFile | Attachment;
 const Pdf = lazy(() => import("./pdf"));
-const icons = {
-  markdown: FileTextIcon,
-  text: FileIcon,
-  binary: FileIcon,
-  image: FileImageIcon,
-  audio: FileAudioIcon,
-  video: FileVideoIcon,
-  pdf: FileTextIcon,
-};
-
 export function FileScreen({
   route,
 }: {
@@ -91,131 +50,20 @@ export function FileScreen({
   );
 }
 
-function Projects() {
-  const projects = useProjects(),
-    ui = useApp();
-  const [term, set] = useScreenState("filter", "");
-  const list = projects.data?.projects.filter((p) =>
-    p.name.toLowerCase().includes(term.trim().toLowerCase()),
-  );
-  return (
-    <Page className="menu">
-      <Filter value={term} onChange={set} placeholder="Find a project" />
-      <Group title="Project files">
-        <State
-          query={projects}
-          empty={
-            !list?.length &&
-            (term ? "No matching projects." : "No joined projects yet.")
-          }
-        >
-          {list?.map((project) => (
-            <Row
-              key={project.id}
-              icon={FolderClosedIcon}
-              label={project.name}
-              detail={project.defaultBranch}
-              arrow
-              onClick={() =>
-                ui.go({ kind: "folder", projectId: project.id, folder: "" })
-              }
-            />
-          ))}
-        </State>
-      </Group>
-    </Page>
-  );
-}
-function Folder({ route }: { route: FolderRoute }) {
-  const { folder, projectId } = route;
-  const project = useProjects().data?.projects.find((p) => p.id === projectId);
-  const files = useRead(fileCommands.listTree, { projectId }, true, "files");
-  const [term, set] = useScreenState("filter", "");
-  const [limit, increase] = useScreenState("limit", 120);
-  const ui = useApp();
-  const items = useMemo(
-    () => children(files.data?.paths ?? [], folder, term),
-    [folder, files.data?.paths, term],
-  );
-  const title = folder.split("/").at(-1) || project?.name || "Files";
-  return (
-    <Page
-      header={
-        <Header
-          title={title}
-          context={
-            folder
-              ? [project?.name, ...folder.split("/").slice(0, -1)].join(" / ")
-              : project?.defaultBranch
-          }
-          action={
-            <IconButton
-              label="Refresh files"
-              icon={RefreshCwIcon}
-              disabled={files.isFetching}
-              onClick={() => void files.refetch()}
-            />
-          }
-        />
-      }
-    >
-      <Filter
-        value={term}
-        onChange={(value) => {
-          set(value);
-          increase(120);
-        }}
-        placeholder="Search this project"
-      />
-      <State
-        query={files}
-        empty={
-          !items.length &&
-          (term ? "No matching files." : "This folder is empty.")
-        }
-      >
-        <Group>
-          {items.slice(0, limit).map((row) => (
-            <Row
-              key={row.path}
-              label={row.name}
-              detail={term && row.path !== row.name ? row.path : undefined}
-              arrow={row.folder}
-              icon={
-                row.folder ? FolderClosedIcon : icons[inspect(row.name).kind]
-              }
-              onClick={() =>
-                ui.go(
-                  row.folder
-                    ? { kind: "folder", projectId, folder: row.path }
-                    : { kind: "file", projectId, path: row.path },
-                )
-              }
-            />
-          ))}
-        </Group>
-        {limit < items.length && (
-          <More pending={false} load={() => increase(limit + 120)} />
-        )}
-      </State>
-    </Page>
-  );
-}
-
 function OpenFile({ route }: { route: ProjectFile }) {
-  const { projectId, path, ref } = route;
+  const { projectId, path, ref, refOrigin } = route;
   const { api } = useApp();
   const project = useProjects().data?.projects.find((p) => p.id === projectId);
   const media = projectMediaFormat(path) !== null;
   const [progress, set] = useState("");
   const remote = useQuery({
-    queryKey: ["files", "project-media", projectId, path, ref],
+    queryKey: ["files", "project-media", projectId, path, ref, refOrigin],
     enabled: media,
     gcTime: 0,
     queryFn: ({ signal, client, queryKey }) =>
       readProjectMedia(
         api,
-        { projectId, path, ref },
+        { projectId, path, ref, refOrigin },
         signal,
         (offset, total) => set(`${fileSize(offset)} / ${fileSize(total)}`),
         client.getQueryData<ProjectBlob>(queryKey),
@@ -229,7 +77,7 @@ function OpenFile({ route }: { route: ProjectFile }) {
   );
   const snapshot = useRead(
     fileCommands.readAtRef,
-    { projectId, path, ref: ref ?? "" },
+    { projectId, path, ref: ref ?? "", refOrigin },
     !!ref && !media,
     "files",
   );
@@ -283,145 +131,6 @@ function OpenAttachment({ route }: { route: Attachment }) {
     />
   );
 }
-function Mentions({ origin }: { origin: ProjectFile }) {
-  const ui = useApp();
-  const mentions = useRead(c.fileMentions, {
-    projectId: origin.projectId,
-    path: origin.path,
-  });
-  const items = publicThreads(mentions.data?.threads);
-  return (
-    <State query={mentions} empty={!items.length && "No mentions yet."}>
-      <Group>
-        {items.map((v) => (
-          <Row
-            key={v.id}
-            label={firstLine(v.body)}
-            icon={MessageCircleIcon}
-            onClick={() => ui.go({ kind: "thread", id: v.id })}
-          />
-        ))}
-      </Group>
-    </State>
-  );
-}
-function FileConversation({ origin }: { origin: ProjectFile }) {
-  const ui = useApp();
-  const query = useRead(fileCommentCommands.get, {
-    projectId: origin.projectId,
-    path: origin.path,
-  });
-  const id = query.data?.channelId;
-  return (
-    <Group title="Conversation">
-      <State query={query}>
-        {id && (
-          <Row
-            label="Comments"
-            icon={MessageCircleIcon}
-            trail={<small>{query.data?.threadCount}</small>}
-            onClick={() => ui.go({ kind: "channel", id })}
-          />
-        )}
-      </State>
-      <Row
-        icon={TextQuoteIcon}
-        label="Mentions"
-        onClick={() =>
-          ui.show("File mentions", <Mentions origin={origin} />, {
-            nested: true,
-          })
-        }
-      />
-    </Group>
-  );
-}
-function FileMenu({
-  origin,
-  bytes,
-  name,
-  refresh,
-  revision,
-  wrap,
-  toggle,
-}: {
-  origin: Origin;
-  bytes: Uint8Array<ArrayBuffer>;
-  name: string;
-  refresh: () => void;
-  revision?: string;
-  wrap: boolean;
-  toggle?: (next: boolean) => void;
-}) {
-  const ui = useApp(),
-    task = useTask(),
-    copy = useCopy();
-  return (
-    <>
-      <Group>
-        <Row
-          icon={DownloadIcon}
-          label="Save a copy"
-          detail={fileSize(bytes.length)}
-          disabled={task.pending}
-          onClick={() =>
-            task.run(async () => {
-              const saved = await exportCopy(name, bytes);
-              if (saved) {
-                ui.close();
-                ui.toast("Copy saved");
-              }
-            })
-          }
-        />
-        <Problem error={task.error} />
-        {toggle && (
-          <Row
-            icon={WrapTextIcon}
-            label="Wrap lines"
-            selected={wrap}
-            onClick={() => {
-              toggle(!wrap);
-              ui.close();
-            }}
-          />
-        )}
-        {origin.kind === "file" && (
-          <Row
-            icon={CopyIcon}
-            label="Copy file path"
-            onClick={() => {
-              copy(origin.path);
-              ui.close();
-            }}
-          />
-        )}
-        {revision && (
-          <Row
-            icon={GitBranchIcon}
-            label="Copy revision"
-            detail={revision}
-            onClick={() => {
-              copy(revision);
-              ui.close();
-            }}
-          />
-        )}
-        <Row
-          icon={RefreshCwIcon}
-          label="Reload"
-          onClick={() => {
-            ui.close();
-            refresh();
-          }}
-        />
-      </Group>
-      {origin.kind === "file" && !origin.ref && (
-        <FileConversation origin={origin} />
-      )}
-    </>
-  );
-}
 function Viewer({
   origin,
   name,
@@ -446,98 +155,28 @@ function Viewer({
   };
 }) {
   const ui = useApp();
-  const [wrap, set] = useScreenState("wrap", false);
+  const [wrap, set] = useScreenState("wrap", /\.(mdx|txt|log)$/i.test(name));
   const file = useMemo(() => inspect(name, bytes), [name, bytes]);
   const url = useBlobUrl(bytes, file.kind === "pdf" ? undefined : file.mime);
-  const save = useTask(),
-    copy = useCopy();
-  const inProject = origin.kind === "file";
-  const appleMenu = bytes
-    ? [
-        [
-          {
-            title: "Save a copy",
-            image: "square.and.arrow.down",
-            disabled: save.pending,
-            run: () =>
-              save.run(async () => {
-                if (await exportCopy(name, bytes)) ui.toast("Copy saved");
-              }),
-          },
-        ],
-        [
-          ...(file.kind === "text"
-            ? [
-                {
-                  title: "Wrap lines",
-                  image: "text.alignleft",
-                  selected: wrap,
-                  run: () => set(!wrap),
-                },
-              ]
-            : []),
-          ...(inProject
-            ? [
-                {
-                  title: "Copy file path",
-                  image: "doc.on.doc",
-                  run: () => copy(origin.path),
-                },
-              ]
-            : []),
-          ...(revision
-            ? [
-                {
-                  title: "Copy revision",
-                  image: "point.3.connected.trianglepath.dotted",
-                  run: () => copy(revision),
-                },
-              ]
-            : []),
-          {
-            title: "Reload",
-            image: "arrow.clockwise",
-            run: () => void query.refetch(),
-          },
-        ],
-        inProject && !origin.ref
-          ? [
-              {
-                title: "Discussion and mentions",
-                image: "bubble.left.and.bubble.right",
-                run: () => ui.show(name, <FileConversation origin={origin} />),
-              },
-            ]
-          : [],
-      ]
-    : undefined;
-  const menu = () =>
-    bytes &&
-    ui.show(
-      name,
-      <FileMenu
-        name={name}
-        bytes={bytes}
-        origin={origin}
-        revision={revision}
-        refresh={() => void query.refetch()}
-        wrap={wrap}
-        toggle={file.kind === "text" ? set : undefined}
-      />,
-    );
+  const saveTask = useTask();
+  const save = () =>
+    saveTask.run(async () => {
+      if (bytes && query.isSuccess && (await exportCopy(name, bytes)))
+        ui.toast("Copy saved");
+    });
+  const refresh = () => void query.refetch();
   const header = (
-    <Header
+    <FileHeader
+      origin={origin}
       title={name}
       context={context}
-      menu={appleMenu}
-      action={
-        <IconButton
-          label="File menu"
-          icon={EllipsisVerticalIcon}
-          disabled={!query.isSuccess}
-          onClick={menu}
-        />
-      }
+      bytes={query.isSuccess ? bytes : undefined}
+      revision={revision}
+      wrap={wrap}
+      toggle={file.kind === "text" ? () => set(!wrap) : undefined}
+      save={save}
+      pending={saveTask.pending}
+      refresh={refresh}
     />
   );
   if (query.isPending)
@@ -549,75 +188,84 @@ function Viewer({
   if (!query.isSuccess || !bytes)
     return (
       <Page header={header}>
-        <Problem error={query.error} retry={() => void query.refetch()} />
+        {file.kind === "video" &&
+        (!(query.error instanceof RequestError) || query.error.status === 0) ? (
+          <VideoFailure name={name} retry={refresh} />
+        ) : (
+          <Problem error={query.error} retry={refresh} />
+        )}
       </Page>
     );
   return (
     <Page header={header} className={`m-file m-file-${file.kind}`}>
-      <Problem error={save.error} />
+      <Problem error={saveTask.error} />
       {!bytes.length ? (
         <Empty>This file is empty.</Empty>
       ) : file.kind === "text" ? (
         <TextFile
           text={file.text ?? ""}
           wrap={wrap}
+          endLine={origin.kind === "file" ? origin.endLine : undefined}
           line={origin.kind === "file" ? origin.line : undefined}
         />
       ) : file.kind === "markdown" ? (
-        <Markdown text={file.text ?? ""} origin={origin} />
+        <Markdown text={file.text ?? ""} origin={origin} revision={revision} />
       ) : file.kind === "pdf" ? (
         <Suspense fallback={<Loading label="Opening PDF…" />}>
-          <Pdf bytes={bytes} page={origin.page} />
+          <Pdf key={revision} bytes={bytes} page={origin.page} />
         </Suspense>
       ) : file.kind === "binary" ? (
         <Empty icon={FileIcon}>
           No preview available.
-          <button type="button" className="m-outline" onClick={menu}>
-            File options
+          <button type="button" className="m-outline" onClick={save}>
+            Save a copy
           </button>
         </Empty>
       ) : url ? (
-        <Media url={url} kind={file.kind} name={name} origin={origin} />
+        <Media
+          key={url}
+          retry={refresh}
+          size={bytes.length}
+          url={url}
+          kind={file.kind}
+          name={name}
+          origin={origin}
+        />
       ) : (
         <Loading />
       )}
     </Page>
   );
 }
-function TextFile({
+function Markdown({
   text,
-  line,
-  wrap,
+  origin,
+  revision,
 }: {
   text: string;
-  line?: number;
-  wrap: boolean;
+  origin: Origin;
+  revision?: string;
 }) {
-  const el = useRef<HTMLPreElement>(null);
-  useLayoutEffect(() => {
-    const port = el.current?.closest(".m-scroll");
-    if (port && line && line > 1 && port.scrollTop === 0)
-      port.scrollTop = 22 * (line - 1);
-  }, [line]);
-  return (
-    <pre className="m-text-file" ref={el} data-wrap={wrap || undefined}>
-      {text}
-    </pre>
-  );
-}
-function Markdown({ text, origin }: { text: string; origin: Origin }) {
   const projectId = origin.kind === "file" ? origin.projectId : undefined;
   const files = useRead(
     fileCommands.listTree,
     { projectId: projectId ?? "" },
-    !!projectId,
+    !!projectId && origin.kind === "file" && !origin.ref,
     "files",
   );
   return (
     <div className="m-file-document">
       <DocumentBody
         source={text}
-        files={files.data?.paths}
+        binding={
+          origin.kind === "file" ? remoteSource(origin, revision) : undefined
+        }
+        refOrigin={origin.kind === "file" ? origin.refOrigin : undefined}
+        files={
+          files.isSuccess && origin.kind === "file" && !origin.ref
+            ? files.data.paths
+            : undefined
+        }
         projectId={projectId}
         path={origin.kind === "file" ? origin.path : origin.name}
         line={origin.kind === "file" ? origin.line : undefined}
@@ -628,16 +276,21 @@ function Markdown({ text, origin }: { text: string; origin: Origin }) {
 }
 function Media({
   url,
+  size,
+  retry,
   kind,
   name,
   origin,
 }: {
   url: string;
+  size: number;
+  retry: () => void;
   kind: "image" | "video" | "audio";
   name: string;
   origin: Origin;
 }) {
   const projectId = origin.kind === "file" ? origin.projectId : "";
+  const ref = origin.kind === "file" ? origin.ref : undefined;
   const path =
     origin.kind === "file" ? origin.path.replace(/\.[^./]+$/, ".vtt") : "";
   const mayHaveCaptions =
@@ -648,14 +301,27 @@ function Media({
     mayHaveCaptions,
     "files",
   );
-  const sidecar = useRead(
+  const current = useRead(
     fileCommands.read,
     { projectId, path },
     mayHaveCaptions && files.data?.paths.includes(path) === true,
     "files",
   );
+  const pinned = useRead(
+    fileCommands.readAtRef,
+    {
+      projectId,
+      path,
+      ref: ref ?? "",
+      refOrigin: origin.kind === "file" ? origin.refOrigin : undefined,
+    },
+    !!ref && kind !== "image",
+    "files",
+  );
+  const sidecar = ref ? pinned : current;
   const captions = useMemo(() => {
     if (
+      (ref || (files.isSuccess && files.data.paths.includes(path))) &&
       sidecar.isSuccess &&
       sidecar.data.encoding === "utf8" &&
       sidecar.data.content.startsWith("WEBVTT")
@@ -663,60 +329,11 @@ function Media({
       return new TextEncoder().encode(sidecar.data.content);
     }
     return undefined;
-  }, [sidecar.isSuccess, sidecar.data]);
+  }, [ref, files.isSuccess, files.data, path, sidecar.isSuccess, sidecar.data]);
   const track = useBlobUrl(captions, "text/vtt");
-  const [broken, set] = useState(false);
-  const [zoom, enlarge] = useState(false);
-  useEffect(() => {
-    set(false);
-    enlarge(false);
-  }, [url]);
-  if (broken)
-    return (
-      <Empty>
-        Can’t preview this format on this device. Use the file menu to save a
-        copy.
-      </Empty>
-    );
+  if (kind === "image") return <Picture name={name} url={url} />;
+  const Player = kind === "audio" ? AudioPlayer : VideoPlayer;
   return (
-    <div className="m-media" data-zoom={zoom || undefined}>
-      {kind === "image" ? (
-        <button
-          type="button"
-          aria-label="Zoom image"
-          aria-pressed={zoom}
-          onClick={() => enlarge(!zoom)}
-        >
-          <img src={url} alt={name} onError={() => set(true)} />
-        </button>
-      ) : kind === "audio" ? (
-        <>
-          <FileAudioIcon size={36} />
-          <strong>{name}</strong>
-          {/* biome-ignore lint/a11y/useMediaCaption: Show the adjacent WebVTT track only when it exists. */}
-          <audio
-            controls
-            src={url}
-            preload="metadata"
-            aria-label={name}
-            onError={() => set(true)}
-          >
-            {track && <track kind="captions" label="Captions" src={track} />}
-          </audio>
-        </>
-      ) : (
-        /* biome-ignore lint/a11y/useMediaCaption: Show the adjacent WebVTT track only when it exists. */
-        <video
-          src={url}
-          controls
-          playsInline
-          aria-label={name}
-          preload="metadata"
-          onError={() => set(true)}
-        >
-          {track && <track kind="captions" label="Captions" src={track} />}
-        </video>
-      )}
-    </div>
+    <Player name={name} size={size} url={url} track={track} retry={retry} />
   );
 }

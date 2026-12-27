@@ -118,7 +118,11 @@ function receive(text: string) {
   }
   if (!packet || typeof packet !== "object") return;
   if ("event" in packet) {
-    if (packet.event === "appearance" && typeof packet.dark === "boolean") {
+    if (
+      packet.event === "appearance" &&
+      typeof packet.dark === "boolean" &&
+      typeof document !== "undefined"
+    ) {
       const root = document.documentElement;
       root.classList.toggle("dark", packet.dark);
       root.style.colorScheme = packet.dark ? "dark" : "light";

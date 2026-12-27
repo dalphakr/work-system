@@ -164,3 +164,18 @@
     font-size: 0.8125rem;
   }
 }
+.m-stream [data-target="true"] {
+  animation: m-reply-target 2s step-end;
+}
+@keyframes m-reply-target {
+  from {
+    background: color-mix(
+      in srgb,
+      var(--warning, #d97706) 14%,
+      var(--m-canvas)
+    );
+  }
+  to {
+    background: transparent;
+  }
+}

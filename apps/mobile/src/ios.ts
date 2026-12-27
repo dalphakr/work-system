@@ -28,7 +28,7 @@ export function tabMarks(
 ): TabMarks {
   const unread = new Set(summary?.unreadChannelIds);
   let channels = 0;
-  if (!summary?.home && unread.size) {
+  if (!((summary?.home ?? 0) > 0) && unread.size) {
     for (const { id, type, joined } of conversations) {
       if (
         joined &&
@@ -42,9 +42,10 @@ export function tabMarks(
     }
   }
   return {
-    home: summary?.home
-      ? mark(summary.home, "notification")
-      : mark(channels, "channel"),
+    home:
+      summary && summary.home > 0
+        ? mark(summary.home, "notification")
+        : mark(channels, "channel"),
     dm: mark(summary?.dm ?? 0, "message"),
     notes: mark(summary?.notifications ?? 0, "notification"),
   };
@@ -244,6 +245,7 @@ let count = 0;
 let previous = "";
 let boundsObserver: ResizeObserver | undefined;
 let visibility: IntersectionObserver | undefined;
+let mutations: MutationObserver | undefined;
 const visible = new Set<HTMLElement>();
 
 function sourceRect(item: Element) {
@@ -326,6 +328,37 @@ if (appleUI) {
   });
 }
 
+const sourceSelector = "[data-apple-menu],[data-apple-trigger]";
+function watchSource(item: HTMLElement) {
+  if (item.isConnected && item.matches(sourceSelector)) {
+    boundsObserver?.observe(item);
+    visibility?.observe(item);
+  } else {
+    visible.delete(item);
+    boundsObserver?.unobserve(item);
+    visibility?.unobserve(item);
+  }
+}
+function changedSources(records: MutationRecord[]) {
+  let changed = false;
+  for (const record of records) {
+    if (record.type === "attributes" && record.target instanceof HTMLElement) {
+      watchSource(record.target);
+      changed = true;
+    }
+    for (const nodes of [record.removedNodes, record.addedNodes]) {
+      for (const node of nodes) {
+        if (!(node instanceof HTMLElement)) continue;
+        if (node.matches(sourceSelector)) watchSource(node);
+        for (const item of node.querySelectorAll<HTMLElement>(sourceSelector))
+          watchSource(item);
+        changed = true;
+      }
+    }
+  }
+  if (changed) syncRects();
+}
+
 function observeSource(token: string) {
   if (!count++) {
     previous = "";
@@ -337,27 +370,33 @@ function observeSource(token: string) {
     visibility = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (!(entry.target instanceof HTMLElement)) continue;
-        if (entry.isIntersecting) visible.add(entry.target);
+        if (entry.isIntersecting && entry.target.isConnected)
+          visible.add(entry.target);
         else visible.delete(entry.target);
       }
       syncRects();
     });
-  }
-  const items = document.querySelectorAll<HTMLElement>(
-    `[data-apple-menu="${token}"],[data-apple-trigger="${token}"]`,
-  );
-  for (const item of items) {
-    boundsObserver?.observe(item);
-    visibility?.observe(item);
+    // A single subscription covers late-mounted buttons and recycled rows.
+    // Avoid scanning the whole document once per row on a long timeline.
+    mutations = new MutationObserver(changedSources);
+    mutations.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: [
+        "data-apple-menu",
+        "data-apple-trigger",
+        "disabled",
+        "hidden",
+        "open",
+      ],
+    });
+    for (const item of document.querySelectorAll<HTMLElement>(sourceSelector))
+      watchSource(item);
   }
   syncRects();
   return () => {
     if (presented?.token === token) presented = undefined;
-    for (const item of items) {
-      visible.delete(item);
-      boundsObserver?.unobserve(item);
-      visibility?.unobserve(item);
-    }
     if (!--count) {
       document.removeEventListener("scroll", syncRects, true);
       window.removeEventListener("resize", syncRects);
@@ -365,6 +404,7 @@ function observeSource(token: string) {
       window.visualViewport?.removeEventListener("scroll", syncRects);
       boundsObserver?.disconnect();
       visibility?.disconnect();
+      mutations?.disconnect();
       visible.clear();
     }
     syncRects();

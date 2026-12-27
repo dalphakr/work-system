@@ -105,6 +105,7 @@ export function IssueSettings({
       <label>
         Issue title (optional)
         <input
+          className="m-focus-field"
           value={value.title ?? ""}
           placeholder="Use the first line"
           maxLength={200}
@@ -116,6 +117,7 @@ export function IssueSettings({
       <label>
         Assignee
         <select
+          className="m-focus-field"
           value={value.assigneeId === null ? "none" : (value.assigneeId ?? "")}
           onChange={(e) =>
             set({
@@ -144,6 +146,7 @@ export function IssueSettings({
       <label>
         Status
         <select
+          className="m-focus-field"
           value={value.status}
           onChange={(e) =>
             set({ ...value, status: issueStatus.parse(e.target.value) })
@@ -159,6 +162,7 @@ export function IssueSettings({
       <label>
         Priority
         <select
+          className="m-focus-field"
           value={value.priority}
           onChange={(e) =>
             set({ ...value, priority: issuePriority.parse(e.target.value) })
@@ -172,6 +176,7 @@ export function IssueSettings({
       <label>
         Due date
         <input
+          className="m-focus-field"
           type="date"
           value={value.dueDate ?? ""}
           onChange={(e) => set({ ...value, dueDate: e.target.value || null })}
@@ -208,29 +213,51 @@ export function LinkPrompt({
 }) {
   const [label, setLabel] = useState(text);
   const [url, setUrl] = useState("");
+  const [invalid, setInvalid] = useState(false);
   return (
     <form
       className="m-form m-compose-form"
       onSubmit={(e) => {
         e.preventDefault();
         if (!/^https?:\/\//i.test(url)) return;
-        insert(label.trim() || url, url);
+        let address: URL;
+        try {
+          address = new URL(url);
+        } catch {
+          setInvalid(true);
+          return;
+        }
+        insert(label.trim() || url, address.href);
       }}
     >
       <label>
         Text
-        <input value={label} onChange={(e) => setLabel(e.target.value)} />
+        <input
+          className="m-focus-field"
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+        />
       </label>
       <label>
         URL
         <input
+          className="m-focus-field"
           required
           type="url"
           value={url}
           pattern="https?://.+"
-          onChange={(e) => setUrl(e.target.value)}
+          aria-invalid={invalid}
+          onChange={(e) => {
+            setInvalid(false);
+            setUrl(e.target.value);
+          }}
         />
       </label>
+      {invalid && (
+        <div className="m-problem" role="alert">
+          Enter a valid URL.
+        </div>
+      )}
       <button type="submit" className="m-primary">
         Insert link
       </button>

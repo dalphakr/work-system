@@ -1,7 +1,7 @@
 import { maxAttachmentBytes } from "@work-system/protocol/conversations";
 import { FileIcon, RotateCwIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { messageOf } from "./api";
+import { messageOf, type Workspace } from "./api";
 import type { Draft } from "./drafts";
 import { randomId } from "./native";
 import { fileSize, type Upload, upload } from "./transfer";
@@ -115,9 +115,18 @@ export function UploadStrip({
   );
 }
 
-export function useUploads(complete: (file: Attachment) => void) {
+// A native File belongs to its authenticated session. Keep only interrupted
+// transfers in memory while visiting another screen. A newly opened editor
+// must never inherit files from an abandoned edit.
+const paused = new WeakMap<Workspace, Map<string, Upload[]>>();
+export function useUploads(
+  place: string | undefined,
+  complete: (file: Attachment) => void,
+) {
   const ui = useApp();
-  const [jobs, setJobs] = useState<Upload[]>([]);
+  const [jobs, setJobs] = useState<Upload[]>(() =>
+    place ? (paused.get(ui.api)?.get(place) ?? []) : [],
+  );
   const controllers = useRef(new Map<string, AbortController>());
   const current = useRef(jobs);
   function replace(next: Upload[]) {
@@ -126,10 +135,20 @@ export function useUploads(complete: (file: Attachment) => void) {
   }
   useLayoutEffect(() => {
     const active = controllers.current;
+    if (place) {
+      paused.get(ui.api)?.delete(place);
+      for (const job of current.current) if (!job.error) void start(job);
+    }
     return () => {
       for (const item of active.values()) item.abort();
+      active.clear();
+      if (place && !ui.api.lifetime.signal.aborted && current.current.length) {
+        const entries = paused.get(ui.api) ?? new Map<string, Upload[]>();
+        entries.set(place, current.current);
+        paused.set(ui.api, entries);
+      }
     };
-  }, []);
+  }, [ui.api, place]);
   function cancel(id: string) {
     controllers.current.get(id)?.abort();
     replace(current.current.filter((v) => v.id !== id));
@@ -163,7 +182,7 @@ export function useUploads(complete: (file: Attachment) => void) {
     } catch (error) {
       change({ error: messageOf(error) });
     } finally {
-      active.delete(job.id);
+      if (active.get(job.id) === abort) active.delete(job.id);
     }
   }
   function add(files: File[], count: number) {
@@ -181,5 +200,11 @@ export function useUploads(complete: (file: Attachment) => void) {
       void start(job);
     }
   }
-  return { jobs, cancel, start, add, current };
+  return {
+    jobs,
+    cancel,
+    start,
+    add,
+    pending: () => current.current.length > 0,
+  };
 }

@@ -34,6 +34,8 @@ import type { MenuEntry } from "./ios";
 import { threadUrl } from "./links";
 import { appleUI, native, randomId } from "./native";
 import { displayTime, firstLine, nameOf } from "./navigation";
+import { EditIssue } from "./post-issue";
+import { pauseChannelReads } from "./reading";
 import {
   Confirm,
   Empty,
@@ -334,14 +336,10 @@ function Delete({ post }: { post: Thread }) {
       description="Delete this message? This action can’t be undone."
       onAccept={() =>
         task.send(c.deleteThread, { threadId: post.id }, () => {
-          ui.close();
+          if (ui.route.kind === "thread" && ui.route.id === post.id)
+            ui.popRoute();
+          else ui.close();
           ui.toast("Message deleted");
-          if (
-            ui.route.kind === "thread" &&
-            ui.route.id === post.id &&
-            !post.replyCount
-          )
-            ui.back();
         })
       }
     />
@@ -404,7 +402,7 @@ export function Context({ id }: { id: string }) {
   );
 }
 
-function MakeIssue({ post }: { post: Thread }) {
+function MakeIssue({ post, projectId }: { post: Thread; projectId?: string }) {
   const ui = useApp(),
     action = useCommand();
   return (
@@ -422,6 +420,7 @@ function MakeIssue({ post }: { post: Thread }) {
             );
         }}
         action="Create issue"
+        projectId={projectId}
       />
       <Problem error={action.error} />
     </>
@@ -513,7 +512,7 @@ export function useMessageMenu(
       title: "View parent",
       icon: MessagesSquareIcon,
       image: "bubble.left.and.bubble.right",
-      run: () => ui.go({ kind: "thread", id: parent }),
+      run: () => ui.go({ kind: "thread", id: parent, target: threadId }),
     });
   if (!post.subChannel && (!parent || post.sendToChannel))
     status.push({
@@ -525,8 +524,9 @@ export function useMessageMenu(
           c.markRead,
           { threadId, channelId: post.channelId, unread: true },
           () => {
-            ui.close();
+            pauseChannelReads(ui.screens, post.channelId);
             onMarkUnread?.();
+            ui.close();
             ui.toast("Marked as unread");
           },
         ),
@@ -567,12 +567,23 @@ export function useMessageMenu(
       image: "pencil",
       run: () => open("Edit message", <Edit post={post} />),
     });
+  if (active && post.isIssue)
+    status.push({
+      title: "Edit issue",
+      icon: ListTodoIcon,
+      image: "checklist",
+      run: () => open("Edit issue", <EditIssue threadId={post.id} />, true),
+    });
   if (active && post.canCreateIssue && !post.isIssue)
     status.push({
       title: "Create issue",
       icon: ListTodoIcon,
       image: "checklist",
-      run: () => open("Create issue", <MakeIssue post={post} />),
+      run: () =>
+        open(
+          "Create issue",
+          <MakeIssue post={post} projectId={channel?.projectId ?? undefined} />,
+        ),
     });
   if (own)
     remove.push({

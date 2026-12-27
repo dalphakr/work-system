@@ -1,15 +1,15 @@
 package app.worksystem.mobile;
 
-import android.annotation.TargetApi;
 import android.graphics.Insets;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
+import androidx.annotation.RequiresApi;
 import java.util.List;
 import java.util.function.IntConsumer;
 
 /** One viewport, with paddings in physical pixels. The page never translates the IME a second time. */
-@TargetApi(30)
+@RequiresApi(30)
 final class WorkspaceInsets extends WindowInsetsAnimation.Callback implements View.OnApplyWindowInsetsListener {
     private final View container;
     private final IntConsumer report;

@@ -50,6 +50,7 @@ export interface WorkspaceUI {
   appearance: "system" | "light" | "dark";
   setAppearance: (value: "system" | "light" | "dark") => void;
   scroll: Map<number, number>;
+  recent: string[];
   screens: Map<number, Map<string, unknown>>;
   connection: "online" | "offline" | "connecting";
 }

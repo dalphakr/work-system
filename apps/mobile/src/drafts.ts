@@ -176,25 +176,39 @@ export function reconcileFiles(
   if (oldBody === nextBody || !files.length) return files;
   // Edits outside references are by far the most common case during IME
   // input. Only reparse when a change can affect Markdown interpretation.
-  if(nextBody.startsWith(oldBody) && !/[\\[\]<>`*_~【】]/u.test(nextBody.slice(oldBody.length)) && oldBody.endsWith(")"))return files;
+  if (
+    nextBody.startsWith(oldBody) &&
+    !/[\\[\]<>`*_~【】]/u.test(nextBody.slice(oldBody.length)) &&
+    oldBody.endsWith(")")
+  )
+    return files;
   const before = fileMentionTokens(oldBody, origin);
   const next = fileMentionTokens(nextBody, origin);
-  let prefix=0,suffix=0;
-  const limit=Math.min(oldBody.length,nextBody.length);
-  while(prefix<limit && oldBody[prefix]===nextBody[prefix])prefix++;
-  while(suffix<limit-prefix && oldBody.at(-suffix-1)===nextBody.at(-suffix-1))suffix++;
-  const byOffset=new Map(next.map((token,i)=>[token.start,i]));
+  let prefix = 0,
+    suffix = 0;
+  const limit = Math.min(oldBody.length, nextBody.length);
+  while (prefix < limit && oldBody[prefix] === nextBody[prefix]) prefix++;
+  while (
+    suffix < limit - prefix &&
+    oldBody.at(-suffix - 1) === nextBody.at(-suffix - 1)
+  )
+    suffix++;
+  const byOffset = new Map(next.map((token, i) => [token.start, i]));
   const selections: SelectedFileMention[] = [];
   for (const file of files) {
-    const original=before[file.ordinal];
-    if(!original)continue;
-    const start=original.end<=prefix ? original.start : original.start>=oldBody.length-suffix ?
-      original.start+nextBody.length-oldBody.length : undefined;
-    const ordinal=start===undefined ? undefined:byOffset.get(start);
-    if(ordinal===undefined)continue;
-    const token=next[ordinal];
-    if(token?.key===original.key && matchesStoredFileMention(token,file))
-      selections.push({...file,ordinal});
+    const original = before[file.ordinal];
+    if (!original) continue;
+    const start =
+      original.end <= prefix
+        ? original.start
+        : original.start >= oldBody.length - suffix
+          ? original.start + nextBody.length - oldBody.length
+          : undefined;
+    const ordinal = start === undefined ? undefined : byOffset.get(start);
+    if (ordinal === undefined) continue;
+    const token = next[ordinal];
+    if (token?.key === original.key && matchesStoredFileMention(token, file))
+      selections.push({ ...file, ordinal });
   }
   return selections;
 }

@@ -4,7 +4,6 @@ import {
   MarkdownAttachmentsProvider,
   type MarkdownFileContext,
   MarkdownFileProvider,
-  MarkdownView,
   toggleTaskCheckbox,
 } from "@work-system/markdown";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
@@ -13,10 +12,12 @@ import { FileIcon, LockKeyholeIcon, PaperclipIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { messageOf, type Thread } from "./api";
 import { MessagePerson } from "./channels";
+import { postedSource, type ReaderSource } from "./files/document-data";
 import { inspect } from "./files/kinds";
-import { internalLink } from "./links";
-import { native } from "./native";
+import { ReaderMarkdown } from "./files/report";
+import { internalLink, readerAddress } from "./links";
 import { firstLine, nameOf, type Route } from "./navigation";
+import { useOpenLink } from "./reader-navigation";
 import {
   type AttachmentBytes,
   download,
@@ -191,19 +192,21 @@ function InlineImage({
   projectId,
   path,
   version,
+  refOrigin,
 }: {
   projectId: string;
   path: string;
   version?: string;
+  refOrigin?: Extract<Route, { kind: "file" }>["refOrigin"];
 }) {
   const ui = useApp();
   const file = useQuery({
-    queryKey: ["files", "image", projectId, path, version],
+    queryKey: ["files", "image", projectId, path, version, refOrigin],
     queryFn: async ({ signal }) => {
       const data = version
         ? await ui.api.call(
             fileCommands.readAtRef,
-            { projectId, path, ref: version },
+            { projectId, path, ref: version, refOrigin },
             signal,
           )
         : await ui.api.call(fileCommands.read, { projectId, path }, signal);
@@ -221,7 +224,9 @@ function InlineImage({
     <button
       type="button"
       className="m-attachment"
-      onClick={() => ui.go({ kind: "file", projectId, path, ref: version })}
+      onClick={() =>
+        ui.go({ kind: "file", projectId, path, ref: version, refOrigin })
+      }
     >
       {src ? (
         <img loading="lazy" src={src} alt={path} />
@@ -233,6 +238,7 @@ function InlineImage({
 }
 
 type DocumentProps = {
+  binding?: ReaderSource;
   source: string;
   projectId?: string;
   path?: string;
@@ -243,9 +249,11 @@ type DocumentProps = {
   readProjectText?: MarkdownFileContext["readProjectText"];
   resolveImage?: MarkdownFileContext["resolveImage"];
   version?: string;
+  refOrigin?: Extract<Route, { kind: "file" }>["refOrigin"];
 };
 
 export function DocumentBody({
+  binding,
   source,
   thread,
   projectId,
@@ -256,11 +264,13 @@ export function DocumentBody({
   readProjectText,
   resolveImage,
   version,
+  refOrigin,
 }: DocumentProps) {
   const ui = useApp(),
     task = useCommand(),
     { people } = usePeople();
   const origin = ui.api.origin;
+  const openLink = useOpenLink();
   const context: MarkdownFileContext = {
     origin,
     currentProjectId: projectId,
@@ -277,6 +287,11 @@ export function DocumentBody({
           <InlineImage
             projectId={id}
             path={file.path}
+            refOrigin={
+              id === projectId && (!file.ref || file.ref === version)
+                ? refOrigin
+                : undefined
+            }
             version={file.ref ?? (id === projectId ? version : undefined)}
           />
         ),
@@ -302,19 +317,40 @@ export function DocumentBody({
         projectId: id,
         path: file.path,
         line: file.line,
+        endLine: file.endLine,
+        refOrigin:
+          id === projectId && (!file.ref || file.ref === version)
+            ? refOrigin
+            : undefined,
         ref: file.ref ?? (id === projectId ? version : undefined),
         page: file.page,
       });
     },
-    onOpenUrl(url) {
-      const route = internalLink(url, origin);
-      if (route) ui.go(route);
-      else if (/^https?:\/\//i.test(url))
-        void native("external", { url }).catch((error) =>
-          ui.toast(messageOf(error)),
-        );
+    onOpenUrl: openLink,
+    renderReference(ref) {
+      if (ref.kind !== "link" || !readerAddress(ref.target, origin)) return;
+      const link = (
+        <button
+          className="m-reference"
+          type="button"
+          onClick={() => openLink(ref.target)}
+        >
+          {ref.label ?? ref.target}
+        </button>
+      );
+      return ref.directive ? ref.directive.card(link) : link;
     },
     renderConversationLink(target, link) {
+      if (readerAddress(target, origin))
+        return (
+          <button
+            type="button"
+            className="m-reference"
+            onClick={() => openLink(target)}
+          >
+            {target}
+          </button>
+        );
       const route = internalLink(target, origin);
       if (route?.kind === "thread" || route?.kind === "channel")
         return <ConversationReference route={route} />;
@@ -351,7 +387,14 @@ export function DocumentBody({
             />
           )}
         >
-          <MarkdownView
+          <ReaderMarkdown
+            binding={
+              thread
+                ? thread.body === source
+                  ? postedSource(thread)
+                  : undefined
+                : binding
+            }
             source={source}
             fileMentions={thread?.file_mentions}
             requireSelectedFiles={!path}

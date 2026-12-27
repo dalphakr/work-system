@@ -58,7 +58,7 @@ import {
   saveDraft,
 } from "./drafts";
 import { useAppleContext } from "./ios";
-import { randomId } from "./native";
+import { pickFiles, randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
 import { Group, IconButton, Problem, Row } from "./ui";
 import { useApp, useProjects, useTask } from "./workspace";
@@ -101,8 +101,13 @@ const options = [
 ];
 
 export function Composer(props: Props) {
-  const { api, me } = useApp();
-  const { channel, parent, edit, discussion } = props;
+  const { api, me, route } = useApp();
+  const { channel, parent, edit } = props;
+  const discussion =
+    props.discussion ??
+    (!parent && !edit && route.kind === "discussion"
+      ? route.discussion
+      : undefined);
   if (
     api.lifetime.signal.aborted ||
     props.canPost === false ||
@@ -128,7 +133,12 @@ export function Composer(props: Props) {
   if (!target) return null;
   const place = draftKey(api.origin, me, target, parent?.id);
   return (
-    <WritingArea key={place + (edit?.id ?? "")} {...props} place={place} />
+    <WritingArea
+      key={place + (edit?.id ?? "")}
+      {...props}
+      discussion={discussion}
+      place={place}
+    />
   );
 }
 
@@ -164,6 +174,9 @@ function WritingArea({
   const [saveProblem, setSaveProblem] = useState(false);
   const [composing, ime] = useState(false);
   const marked = useRef(false);
+  const nextStyle = useRef<
+    { at: number; before: string; prefix: string; suffix: string } | undefined
+  >(undefined);
   const input = useRef<HTMLDivElement>(null),
     chooser = useRef<HTMLInputElement>(null);
   const live = useRef(true);
@@ -171,16 +184,17 @@ function WritingArea({
     start: current.body.length,
     end: current.body.length,
   });
+  const queryEnd = useRef(0);
   const [query, suggest] = useState<string>();
   const trigger = writing ? query : undefined;
   const held = useRef(false);
   const delivery = useDelivery(
-    place,
+    edit ? place + edit.id : place,
     parent ? undefined : discussion,
     onSent,
     visibleIds,
   );
-  const uploads = useUploads((file) =>
+  const uploads = useUploads(edit ? undefined : place, (file) =>
     update({ files: [...shadow.current.files, file] }),
   );
   const direct = channel && isDirect(channel);
@@ -237,7 +251,11 @@ function WritingArea({
   }
   function remember(range: Caret, body = shadow.current.body) {
     caret.current = range;
-    if (!marked.current) suggest(triggerAt(body, range));
+    if (!marked.current && !held.current) {
+      const text = triggerAt(body, range);
+      if (text) queryEnd.current = range.end;
+      suggest(text);
+    }
   }
   function resume() {
     const el = input.current;
@@ -291,6 +309,27 @@ function WritingArea({
     if (!el || busy || !active()) return;
     const { body, caret: selection } = readEditor(el);
     const end = body.length;
+    const mark = nextStyle.current;
+    if (mark && !marked.current && body !== mark.before) {
+      nextStyle.current = undefined;
+      const { at, before, prefix, suffix } = mark;
+      const right = at + body.length - before.length;
+      if (
+        right > at &&
+        body.slice(0, at) === before.slice(0, at) &&
+        body.slice(right) === before.slice(at)
+      ) {
+        const value =
+          body.slice(0, at) +
+          prefix +
+          body.slice(at, right) +
+          suffix +
+          body.slice(right);
+        const pos = right + prefix.length;
+        change(value, { start: pos, end: pos }, true);
+        return;
+      }
+    }
     change(body, selection ?? { start: end, end });
   }
   function replace(
@@ -301,6 +340,10 @@ function WritingArea({
     file?: Pick<SelectedFileMention, "projectId" | "path">,
   ) {
     if (!active() || busy) return;
+    if (marked.current) {
+      input.current?.blur();
+      if (marked.current) return;
+    }
     const old = shadow.current.body;
     const body = old.slice(0, from) + text + old.slice(to);
     change(
@@ -316,6 +359,10 @@ function WritingArea({
     token?: string,
     file?: Pick<SelectedFileMention, "projectId" | "path">,
   ) {
+    if (marked.current) {
+      input.current?.blur();
+      if (marked.current) return;
+    }
     const { start, end } = caret.current;
     let from = start;
     if (token) {
@@ -358,7 +405,7 @@ function WritingArea({
 
   function send() {
     if (!active() || busy || marked.current) return;
-    if (uploads.current.current.length) {
+    if (uploads.pending()) {
       ui.toast("Wait for uploads to finish");
       return;
     }
@@ -413,6 +460,7 @@ function WritingArea({
       });
       return;
     }
+    nextStyle.current = undefined;
     const blank = draft.parse({});
     shadow.current = blank;
     set(blank);
@@ -438,8 +486,8 @@ function WritingArea({
     onPending?.();
   }
 
-  const latestUI=useRef(ui);
-  latestUI.current=ui;
+  const latestUI = useRef(ui);
+  latestUI.current = ui;
   function show(title: string, children: ReactNode, large = false) {
     const el = input.current;
     if (!el || !active()) return;
@@ -504,15 +552,15 @@ function WritingArea({
     );
     resume();
   }
-  function choose(accept: string, camera = false) {
+  function choose(source: Parameters<typeof pickFiles>[1]) {
     const file = chooser.current;
     if (!file || !active()) return;
-    file.accept = accept;
-    file.multiple = !camera;
-    if (camera) file.setAttribute("capture", "environment");
-    else file.removeAttribute("capture");
-    file.click();
-    if (document.querySelector("dialog[open]") && (!file.closest("dialog") || file.closest("[hidden].m-sheet-body")))
+    file.multiple = source !== "camera";
+    pickFiles(file, source);
+    if (
+      document.querySelector("dialog[open]") &&
+      (!file.closest("dialog") || file.closest("[hidden].m-sheet-body"))
+    )
       close();
   }
   const choices = [
@@ -520,19 +568,19 @@ function WritingArea({
       title: "Photo library",
       image: "photo",
       icon: ImageIcon,
-      run: () => choose("image/*,video/*"),
+      run: () => choose("photos"),
     },
     {
       title: "Take photo",
       image: "camera",
       icon: CameraIcon,
-      run: () => choose("image/*", true),
+      run: () => choose("camera"),
     },
     {
       title: "Choose files",
       image: "paperclip",
       icon: PaperclipIcon,
-      run: () => choose("*/*"),
+      run: () => choose("files"),
     },
     {
       title: "Link a project file",
@@ -570,7 +618,7 @@ function WritingArea({
               "[" +
                 escapeText(label) +
                 "](" +
-                encodeURI(url).replaceAll("(", "%28").replaceAll(")", "%29") +
+                url.replaceAll("(", "%28").replaceAll(")", "%29") +
                 ")",
               from,
               end,
@@ -583,6 +631,30 @@ function WritingArea({
     }
     const mark = option.text,
       suffix = option.end ?? "";
+    if (suffix && start === end) {
+      const style = document
+        .getSelection()
+        ?.anchorNode?.parentElement?.closest<HTMLElement>("[data-prefix]");
+      if (
+        style &&
+        input.current?.contains(style) &&
+        style.dataset.prefix === mark &&
+        body.slice(end, end + suffix.length) === suffix
+      ) {
+        const at = end + suffix.length;
+        remember({ start: at, end: at });
+        resume();
+        return;
+      }
+      if (token) replace("", from, end);
+      nextStyle.current =
+        nextStyle.current?.prefix === mark
+          ? undefined
+          : { at: from, before: shadow.current.body, prefix: mark, suffix };
+      resume();
+      return;
+    }
+    nextStyle.current = undefined;
     if (
       suffix &&
       body.slice(Math.max(0, from - mark.length), from) === mark &&
@@ -678,8 +750,16 @@ function WritingArea({
         className="m-compose"
         data-expanded={expanded || undefined}
         onPointerDownCapture={(e) => {
+          if (
+            e.target instanceof Element &&
+            e.target.classList.contains("m-compose-main")
+          ) {
+            e.preventDefault();
+            resume();
+            return;
+          }
           if (e.target instanceof Element && e.target.closest("button")) {
-            snapshot();
+            if (!e.target.closest(".m-suggestions")) snapshot();
             held.current = true;
             e.preventDefault();
           }
@@ -688,10 +768,10 @@ function WritingArea({
           if (e.target instanceof Element && e.target.closest("button"))
             e.preventDefault();
         }}
-        onPointerCancelCapture={() => {
+        onPointerCancel={() => {
           if (held.current) release();
         }}
-        onPointerUpCapture={() => {
+        onPointerUp={() => {
           if (held.current) release();
         }}
         onBlur={(e) => {
@@ -722,7 +802,16 @@ function WritingArea({
               channel={channel}
               parent={parent?.id ?? edit?.parentThreadId ?? undefined}
               term={trigger.slice(1)}
-              insert={(v) => insert(v, trigger)}
+              insert={(v) => {
+                const start = queryEnd.current - trigger.length;
+                const selected = marked.current
+                  ? caret.current.end
+                  : queryEnd.current;
+                const typed = shadow.current.body.slice(start, selected);
+                if (!typed.startsWith(trigger) || /\s/.test(typed)) return;
+                held.current = false;
+                replace(v, start, selected);
+              }}
             />
           )}
           {trigger?.startsWith("/") && (
@@ -781,10 +870,10 @@ function WritingArea({
             }}
           />
           <div className="m-compose-main">
+            {/* biome-ignore lint/a11y/useSemanticElements: Rich text includes atomic non-editable mentions and file chips. */}
             <div
               ref={input}
               className="m-writing"
-              // biome-ignore lint/a11y/useSemanticElements: A multiline editor needs atomic non-editable mentions and file chips.
               role="textbox"
               aria-label={label}
               aria-multiline="true"
@@ -795,7 +884,10 @@ function WritingArea({
               suppressContentEditableWarning
               data-placeholder={!current.body && !composing ? label : undefined}
               onFocus={(e) => {
-                e.currentTarget.dataset.arrived = "";
+                if (document.documentElement.dataset.input === "keyboard") {
+                  e.currentTarget.dataset.arrived = "";
+                  selectEditor(e.currentTarget, caret.current);
+                }
                 setWriting(true);
               }}
               onScroll={(e) =>
@@ -825,12 +917,29 @@ function WritingArea({
                   e.keyCode === 229
                 )
                   return;
+                if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+                  const shortcut: Record<string, string> = {
+                    b: "Bold",
+                    i: "Italic",
+                    k: "Link",
+                  };
+                  const option = options.find(
+                    (v) => v.name === shortcut[e.key.toLowerCase()],
+                  );
+                  if (option) {
+                    e.preventDefault();
+                    snapshot();
+                    format(option);
+                    return;
+                  }
+                }
                 if (e.key === "Escape") {
                   suggest(undefined);
                   return;
                 }
                 if (e.key === "Enter") {
                   e.preventDefault();
+                  snapshot();
                   if (e.metaKey || e.ctrlKey) send();
                   else if (e.shiftKey || !acceptSuggestion()) insert("\n");
                 }
@@ -856,9 +965,9 @@ function WritingArea({
             />
           </div>
           {expanded && canMirror && (
+            /* biome-ignore lint/a11y/useSemanticElements: Preserve the editing host and software keyboard when toggling this row. */
             <button
               className="m-mirror"
-              // biome-ignore lint/a11y/useSemanticElements: This full-row checkbox preserves the active editing host through touch activation.
               role="checkbox"
               type="button"
               aria-checked={mirror}

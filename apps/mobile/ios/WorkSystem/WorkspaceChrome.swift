@@ -154,7 +154,8 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let stacked = traitCollection.verticalSizeClass != .compact && traitCollection.horizontalSizeClass != .regular
         for (index, destination) in Self.destinations.prefix(3).enumerated() {
             let key = destination.0
-            guard force || previous[key] != marks[key], let item = viewControllers?[index].tabBarItem else { continue }
+            guard force || previous[key] != marks[key], let controllers = viewControllers,
+                  controllers.indices.contains(index), let item = controllers[index].tabBarItem else { continue }
             let shown = marks[key]?.shown == true
             let attributes: [NSAttributedString.Key: Any]? = stacked
                 ? [.foregroundColor: UIColor.label, .font: UIFont.systemFont(ofSize: 9)] : nil
@@ -244,9 +245,8 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     }
 
     func reportInsets(force: Bool = false) {
-        guard let page, let browser, page.isViewLoaded, browser.superview === page.view,
+        guard let surface = page?.viewIfLoaded, let browser, browser.superview === surface,
               browser.window != nil, !browser.bounds.isEmpty else { return }
-        let surface = page.view!
         let safe = surface.safeAreaLayoutGuide.layoutFrame
         var bottom = safe.maxY
         if atRoot && !overlay && !tabBar.isHidden && tabBar.window != nil {
@@ -260,7 +260,11 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                                   left: max(0, safe.minX - frame.minX),
                                   bottom: max(0, frame.maxY - bottom),
                                   right: max(0, frame.maxX - safe.maxX))
-        let keyboard = keyboardOverlap(in: surface)
+        var keyboard = keyboardOverlap(in: surface)
+        if #available(iOS 17.0, *) {
+            let guide = surface.keyboardLayoutGuide.layoutFrame
+            if !guide.isEmpty { keyboard = max(keyboard, surface.bounds.maxY - guide.minY) }
+        }
         guard force || insets != previousInsets || keyboard != previousKeyboard else { return }
         previousInsets = insets
         previousKeyboard = keyboard
@@ -351,14 +355,16 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             guard let groups = bar.menu else { throw MobileError.invalidResponse }
             presentedToken = bar.token
             let rect = CGRect(x: x, y: y, width: args["w"] as? Double ?? 1, height: args["h"] as? Double ?? 1)
+            menuAnchor?.removeFromSuperview()
+            let button = makeAnchor(rect, forActivation: true)
+            button.menu = menu(groups, token: bar.token, title: bar.title)
+            menuAnchor = button
             if #available(iOS 17.4, *) {
-                menuAnchor?.removeFromSuperview()
-                let button = makeAnchor(rect)
-                button.menu = menu(groups, token: bar.token, title: bar.title)
-                menuAnchor = button
                 button.performPrimaryAction()
             } else {
-                legacyButtons[bar.token]?.sendActions(for: .primaryActionTriggered)
+                // Hardware and assistive clicks arrive through the DOM on older systems.
+                // Ordinary touches land directly on the corresponding legacy button.
+                if !button.accessibilityActivate() { button.sendActions(for: .primaryActionTriggered) }
             }
         default: throw MobileError.invalidResponse
         }
@@ -439,13 +445,22 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         }
         let controls = bar.actions ?? bar.action.map { [$0] } ?? []
         item.rightBarButtonItems = controls.enumerated().reversed().map { index, spec in
-            let icon = UIImage(systemName: spec.image ?? "ellipsis")
+            let icon = spec.image.flatMap { UIImage(systemName: $0) }
             let button: UIBarButtonItem
             if let groups = spec.menu {
-                button = UIBarButtonItem(image: icon, menu: menu(groups, token: token))
+                let choices = menu(groups, token: token)
+                if let icon {
+                    button = UIBarButtonItem(image: icon, menu: choices)
+                } else {
+                    button = UIBarButtonItem(title: spec.title, menu: choices)
+                }
             } else {
                 let action = UIAction(title: spec.title, image: icon) { [weak self] _ in self?.fire(token, spec.key) }
-                button = UIBarButtonItem(image: icon, primaryAction: action)
+                if let icon {
+                    button = UIBarButtonItem(image: icon, primaryAction: action)
+                } else {
+                    button = UIBarButtonItem(title: spec.title, primaryAction: action)
+                }
             }
             button.accessibilityIdentifier = index == controls.count - 1 ? "mobile.action" : "mobile.action.\(index)"
             button.accessibilityLabel = spec.title
@@ -478,10 +493,10 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         legacyButtons.removeAll()
     }
 
-    private func makeAnchor(_ rect: CGRect) -> UIButton {
+    private func makeAnchor(_ rect: CGRect, forActivation: Bool = false) -> UIButton {
         // Keep VoiceOver and keyboard activation on the original accessible DOM button.
         let button: UIButton
-        if #available(iOS 17.4, *) {
+        if forActivation {
             button = WorkspaceMenuAnchor(frame: .zero)
         } else {
             button = UIButton(type: .custom)

@@ -2,23 +2,29 @@ import { useQueryClient } from "@tanstack/react-query";
 import { accountCommands as account } from "@work-system/protocol/account";
 import { settingsCommands } from "@work-system/protocol/account-settings";
 import {
+  CameraIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   EyeIcon,
   EyeOffIcon,
   GlobeIcon,
+  ImageIcon,
   InfoIcon,
   LoaderCircleIcon,
   LogOutIcon,
   MoonIcon,
   RotateCwIcon,
   Settings2Icon,
+  SettingsIcon,
+  SmartphoneIcon,
   SunIcon,
+  Trash2Icon,
   UserRoundIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { parseWorkspaceLink, type WorkspaceLink } from "./address";
 import {
   type CommandOutput,
@@ -27,7 +33,9 @@ import {
   type Session,
   Workspace,
 } from "./api";
-import { native, observe, type Platform } from "./native";
+import { MenuRow } from "./foundation-list";
+import { useAppleContext } from "./ios";
+import { appleUI, native, observe, type Platform, pickFiles } from "./native";
 import { Avatar, Confirm, Group, Header, Page, Problem, Row } from "./ui";
 import { useApp, useTask } from "./workspace";
 
@@ -590,55 +598,64 @@ export function Opening({
     </main>
   );
 }
+function useSignOut() {
+  const { me, show } = useApp();
+  return () =>
+    show(`Sign out of ${me.workspace.name}?`, <SignOut />, { dialog: true });
+}
+
 export function WorkspaceMenu() {
-  const { me, api, go, show } = useApp();
+  const { me, api, go } = useApp();
+  const signOut = useSignOut();
   return (
     <>
-      <Group>
-        <div className="m-account">
-          <Avatar size={40} name={me.member.name} url={me.member.avatar} />
-          <div>
-            <strong>{me.member.name}</strong>
-            <small>{me.member.email}</small>
-          </div>
+      <div className="ws-head">
+        <span
+          aria-hidden
+          className="f-mark"
+          style={{ width: 40, height: 40, fontSize: 20 }}
+        >
+          {Array.from(me.workspace.name)[0]?.toUpperCase()}
+        </span>
+        <div>
+          <b>{me.workspace.name}</b>
+          <small>{api.origin.replace(/^https:\/\//, "")}</small>
         </div>
-      </Group>
-      <Group>
-        <Row
-          label={me.workspace.name}
-          detail={api.origin}
-          icon={GlobeIcon}
-          trail={<CheckIcon size={16} />}
-        />
-        <Row
-          label="Settings"
-          icon={Settings2Icon}
-          arrow
-          onClick={() => go({ kind: "settings" })}
-        />
-      </Group>
-      <Group>
-        <Row
-          icon={LogOutIcon}
-          label="Sign out"
-          danger
-          onClick={() => show("Sign out?", <SignOut />, { nested: true })}
-        />
-      </Group>
+      </div>
+      <button
+        type="button"
+        className="f-menu-row"
+        onClick={() => go({ kind: "profile" })}
+      >
+        <Avatar name={me.member.name} url={me.member.avatar} />
+        <span>
+          {me.member.name}
+          <small>{me.member.email}</small>
+        </span>
+        <ChevronRightIcon aria-hidden size={16} />
+      </button>
+      <div className="f-menu-sep" />
+      <MenuRow
+        icon={SettingsIcon}
+        label="Settings"
+        action={() => go({ kind: "settings" })}
+      />
+      <MenuRow
+        icon={InfoIcon}
+        label="About Work System"
+        action={() => go({ kind: "about" })}
+      />
+      <div className="f-menu-sep" />
+      <MenuRow icon={LogOutIcon} label="Sign out" danger action={signOut} />
     </>
   );
 }
-
 export function SignOut() {
-  const { signOut, me } = useApp();
-  const task = useTask();
+  const { signOut } = useApp(),
+    task = useTask();
   return (
     <Confirm
-      description={
-        "Sign out of " +
-        me.workspace.name +
-        " on this device? You can connect to another workspace after signing out."
-      }
+      description="You’ll need the workspace address and your password to sign in on this phone again."
       action="Sign out"
       danger
       onAccept={() => task.run(signOut)}
@@ -648,124 +665,299 @@ export function SignOut() {
   );
 }
 
+const modes = [
+  ["system", "Use device setting", SmartphoneIcon],
+  ["light", "Light", SunIcon],
+  ["dark", "Dark", MoonIcon],
+] as const;
 export function Settings() {
-  const { appearance, setAppearance, api, me, show, go } = useApp();
-  const cache = useQueryClient();
-  const task = useTask();
-  const [name, setName] = useState(me.member.name);
-  async function save(photo?: string | null) {
-    await api.call(
-      settingsCommands.profile,
-      photo === undefined ? { name: name.trim() } : { photo },
-    );
-    await cache.invalidateQueries();
-  }
+  const { me, api, go, appearance, setAppearance } = useApp();
+  const signOut = useSignOut();
   return (
     <Page header={<Header title="Settings" />}>
-      <div className="m-form">
-        <h2>Profile</h2>
-        <div className="m-photo">
-          <Avatar size={56} name={me.member.name} url={me.member.avatar} />
-          <label className="m-outline">
-            Upload photo
-            <input
-              type="file"
-              aria-label="Upload photo"
-              className="sr-only"
-              disabled={task.pending}
-              accept="image/jpeg,image/png,image/webp"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (!file) return;
-                task.run(async () => {
-                  if (
-                    file.size > 5 * 1024 * 1024 ||
-                    !/^image\/(png|jpeg|webp)$/.test(file.type)
-                  )
-                    throw new Error(
-                      "Choose a PNG, JPEG or WebP image up to 5 MB.",
-                    );
-                  const data = await new Promise<string>((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onload = () => resolve(String(reader.result));
-                    reader.onerror = () =>
-                      reject(new Error("Couldn't read this photo."));
-                    reader.readAsDataURL(file);
-                  });
-                  await save(data);
-                });
-              }}
-            />
-          </label>
-          {me.member.avatar && (
-            <button
-              type="button"
-              className="m-ghost"
-              onClick={() => task.run(() => save(null))}
-              disabled={task.pending}
-            >
-              Remove
-            </button>
-          )}
+      <button
+        type="button"
+        className="profile-card"
+        aria-label={`Edit profile, ${me.member.name}`}
+        onClick={() => go({ kind: "profile" })}
+      >
+        <Avatar name={me.member.name} size={72} url={me.member.avatar} />
+        <div>
+          <b>{me.member.name}</b>
+          <small>{me.member.email}</small>
         </div>
-        <label>
-          Name
-          <div className="m-inline">
-            <input
-              value={name}
-              maxLength={100}
-              onChange={(e) => setName(e.target.value)}
-            />
+        <ChevronRightIcon size={18} aria-hidden />
+      </button>
+      <div className="f-sep" />
+      <section aria-label="Appearance">
+        <div className="f-section">
+          <h2>Appearance</h2>
+        </div>
+        {modes.map(([value, label, Icon]) => (
+          <button
+            type="button"
+            key={value}
+            aria-pressed={value === appearance}
+            className="f-row ink"
+            onClick={() => setAppearance(value)}
+          >
+            <span className="slot">
+              <Icon size={20} strokeWidth={1.75} aria-hidden />
+            </span>
+            <span className="label">{label}</span>
+            {value === appearance && (
+              <span className="trail">
+                <CheckIcon size={20} strokeWidth={2.2} aria-hidden />
+              </span>
+            )}
+          </button>
+        ))}
+      </section>
+      <div className="f-sep" />
+      <section aria-label="Notifications">
+        <div className="f-section">
+          <h2>Notifications</h2>
+        </div>
+        <p className="f-note flush">
+          Activity, DMs and badges update while Work System is open and catch up
+          when you come back. Choose what each channel notifies you about from
+          its menu.
+        </p>
+      </section>
+      <div className="f-sep" />
+      <section aria-label="Workspace">
+        <div className="f-section">
+          <h2>Workspace</h2>
+        </div>
+        <div className="f-row2">
+          <span className="slot">
+            <GlobeIcon size={20} strokeWidth={1.75} aria-hidden />
+          </span>
+          <span className="text">
+            <span className="l1">
+              <b>{me.workspace.name}</b>
+            </span>
+            <span className="l2">
+              <span>{api.origin.replace(/^https:\/\//, "")}</span>
+            </span>
+          </span>
+        </div>
+        <button
+          type="button"
+          className="f-row ink"
+          onClick={() => go({ kind: "about" })}
+        >
+          <span className="slot">
+            <InfoIcon size={20} strokeWidth={1.75} aria-hidden />
+          </span>
+          <span className="label">About Work System</span>
+          <span className="chev">
+            <ChevronRightIcon size={16} aria-hidden />
+          </span>
+        </button>
+        <button type="button" className="f-row danger" onClick={signOut}>
+          <span className="slot">
+            <LogOutIcon size={20} strokeWidth={1.75} aria-hidden />
+          </span>
+          <span className="label">Sign out</span>
+        </button>
+      </section>
+    </Page>
+  );
+}
+async function readPhoto(file: File) {
+  if (
+    file.size > 5 * 1024 * 1024 ||
+    !/^image\/(png|jpeg|webp)$/.test(file.type)
+  )
+    throw new Error(
+      "Couldn’t use this photo. Choose a PNG, JPEG or WebP image up to 5 MB.",
+    );
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Couldn’t read this photo."));
+    reader.readAsDataURL(file);
+  });
+}
+export function Profile() {
+  const ui = useApp(),
+    task = useTask(),
+    cache = useQueryClient();
+  const { member } = ui.me;
+  const [name, setName] = useState<string>();
+  const value = name ?? member.name;
+  const invalid = !value.trim(),
+    disabled = task.pending || invalid || value.trim() === member.name;
+  const input = useRef<HTMLInputElement>(null);
+  async function save(photo?: string | null) {
+    if (photo === undefined && disabled) return;
+    const saved = await ui.api.call(
+      settingsCommands.profile,
+      photo === undefined ? { name: value.trim() } : { photo },
+    );
+    cache.setQueryData<Session>(["identity"], (prior) =>
+      prior?.member.id === saved.id ? { ...prior, member: saved } : prior,
+    );
+    void cache.invalidateQueries({
+      predicate: (q) =>
+        ["identity", "members", "avatar", "chat", "search", "notes"].includes(
+          String(q.queryKey[0]),
+        ),
+    });
+    if (photo === undefined) {
+      ui.popRoute();
+      ui.toast("Profile saved");
+    } else ui.toast(photo ? "Photo updated" : "Photo removed");
+  }
+  const pick = (source: "photos" | "camera") => {
+    if (input.current) pickFiles(input.current, source);
+    ui.close();
+  };
+  const remove = () => {
+    ui.close();
+    task.run(() => save(null));
+  };
+  const menu = useAppleContext("Profile photo", [
+    [
+      {
+        title: "Choose from library",
+        image: "photo",
+        run: () => pick("photos"),
+      },
+      { title: "Take photo", image: "camera", run: () => pick("camera") },
+    ],
+    member.avatar
+      ? [
+          {
+            title: "Remove photo",
+            image: "trash",
+            destructive: true,
+            run: remove,
+          },
+        ]
+      : [],
+  ]);
+  const submit = () => task.run(() => save());
+  return (
+    <Page
+      header={
+        <Header
+          title="Profile"
+          action={
             <button
-              className="m-outline"
               type="button"
-              disabled={
-                !name.trim() || name.trim() === me.member.name || task.pending
-              }
-              onClick={() => task.run(() => save())}
+              disabled={disabled}
+              data-busy={task.pending || undefined}
+              className="ab-text"
+              onClick={submit}
             >
               Save
             </button>
-          </div>
-        </label>
-        <small>{me.member.email}</small>
-        <Problem error={task.error} />
-      </div>
-      <Group title="Appearance">
-        {(["system", "light", "dark"] as const).map((v) => (
-          <Row
-            key={v}
-            icon={
-              v === "dark" ? MoonIcon : v === "light" ? SunIcon : UserRoundIcon
-            }
-            selected={appearance === v}
-            label={
-              v === "system"
-                ? "Use device settings"
-                : v === "light"
-                  ? "Light"
-                  : "Dark"
-            }
-            onClick={() => setAppearance(v)}
+          }
+        />
+      }
+    >
+      <form
+        className="form-page"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <div className="photo-edit">
+          <Avatar size={72} name={member.name} url={member.avatar} />
+          <input
+            hidden
+            ref={input}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            aria-label="Upload photo"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) task.run(async () => save(await readPhoto(file)));
+            }}
           />
-        ))}
-      </Group>
-      <Group title="Workspace">
-        <Row label={me.workspace.name} icon={GlobeIcon} detail={api.origin} />
-        <Row
-          label="About Work System"
-          icon={InfoIcon}
-          arrow
-          onClick={() => go({ kind: "about" })}
-        />
-        <Row
-          label="Sign out"
-          icon={LogOutIcon}
-          danger
-          onClick={() => show("Sign out?", <SignOut />)}
-        />
-      </Group>
+          <button
+            className="f-btn outlined sm"
+            type="button"
+            disabled={task.pending}
+            data-apple-trigger={menu.token}
+            onClick={(e) => {
+              if (appleUI) {
+                menu.present(e.currentTarget);
+                return;
+              }
+              ui.show(
+                "Profile photo",
+                <>
+                  <MenuRow
+                    label="Choose from library"
+                    icon={ImageIcon}
+                    action={() => pick("photos")}
+                  />
+                  <MenuRow
+                    label="Take photo"
+                    icon={CameraIcon}
+                    action={() => pick("camera")}
+                  />
+                  {member.avatar && (
+                    <>
+                      <div className="f-menu-sep" />
+                      <MenuRow
+                        label="Remove photo"
+                        icon={Trash2Icon}
+                        danger
+                        action={remove}
+                      />
+                    </>
+                  )}
+                </>,
+              );
+            }}
+          >
+            {member.avatar ? "Change photo" : "Add photo"}
+          </button>
+        </div>
+        {task.error && (
+          <p className="auth-note bad" role="alert">
+            <CircleAlertIcon aria-hidden size={16} />
+            {messageOf(task.error)}
+          </p>
+        )}
+        <div className="f-field">
+          <label htmlFor="profile-name">Name</label>
+          <div
+            className="f-input m-focus-field"
+            data-invalid={invalid || undefined}
+          >
+            <input
+              id="profile-name"
+              value={value}
+              maxLength={100}
+              readOnly={task.pending}
+              aria-invalid={invalid}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+          {invalid ? (
+            <p className="f-error" role="alert">
+              <CircleAlertIcon size={16} aria-hidden />
+              Enter your name.
+            </p>
+          ) : (
+            <p className="f-help">
+              People see this name next to your messages.
+            </p>
+          )}
+        </div>
+        <div className="f-field">
+          <span className="lbl">Email</span>
+          <p className="f-value">{member.email}</p>
+          <p className="f-help">Used to sign in. It can’t be changed here.</p>
+        </div>
+      </form>
     </Page>
   );
 }
