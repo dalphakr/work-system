@@ -587,3 +587,89 @@ test("a mention opened from Activity keeps the destination and both devices' dra
     await member.close();
   }
 });
+
+test("a rejected project link keeps its ID when another phone replies during the next draft", async ({
+  scenario: s,
+}) => {
+  test.setTimeout(185000);
+  if (!sender || !receiver || sender === receiver)
+    throw Error("Use two disposable devices.");
+  const owner = await androidDriver(sender, s.origin);
+  let member: Phone | undefined;
+  try {
+    member = await androidDriver(receiver, s.origin);
+    const a = owner.page;
+    const b = member.page;
+    await login(a, s.origin, s.password, s.email);
+    await login(b, s.origin, s.peerPassword, s.peerEmail);
+    await topic(a);
+    await topic(b);
+    const marked = "Could you review this budget?";
+    const followup = "제가 이어서 확인할게요.\n두 번째 초안입니다.";
+    const fromMember = "Please include the regional totals.";
+    const rows = async () =>
+      c.listReplies.output.parse(
+        await s.guest(c.listReplies.name, { threadId: s.threadId }),
+      ).threads;
+    const deliveries = async () =>
+      (await rows()).filter((row) => row.body.includes(marked));
+    await input(a).fill(marked + " ");
+    await press(owner, a.getByRole("button", { name: "Attach", exact: true }));
+    await text(a, "Link a project file").click();
+    const picker = a.getByRole("dialog").last();
+    const filter = picker.getByRole("searchbox");
+    await filter.fill("not-in-the-project");
+    await expect(picker.getByText("No files found")).toBeVisible();
+    await filter.fill("campaign.pdf");
+    await picker
+      .getByRole("button", { name: "Campaign.pdf, assets", exact: true })
+      .click();
+    await expect(input(a)).toContainText("Campaign.pdf");
+    expect(await s.rejectNextPost()).toBe("rejection-ready");
+    await press(owner, a.getByRole("button", { name: "Send", exact: true }));
+    const pending = a.locator("[data-pending-id]").filter({ hasText: marked });
+    const retry = pending.getByRole("button", {
+      name: "Try again",
+      exact: true,
+    });
+    await expect(retry).toBeVisible();
+    const id = await pending.getAttribute("data-pending-id");
+    expect(id).toBeTruthy();
+    expect(await deliveries()).toHaveLength(0);
+    await input(a).fill(followup);
+    leave(owner);
+    await input(b).fill(fromMember);
+    await press(member, b.getByRole("button", { name: "Send", exact: true }));
+    await expect
+      .poll(async () => (await rows()).filter((row) => row.body === fromMember))
+      .toHaveLength(1);
+    await resume(owner);
+    await expect(text(a, fromMember)).toBeVisible();
+    await expect(input(a)).toHaveText(followup);
+    await expect(retry).toBeVisible();
+    expect(await deliveries()).toHaveLength(0);
+    await retry.scrollIntoViewIfNeeded();
+    await press(owner, retry);
+    await expect.poll(deliveries).toHaveLength(1);
+    const incoming = b.getByRole("article").filter({ hasText: marked });
+    await expect(incoming).toHaveCount(1);
+    await incoming.getByText("Campaign.pdf", { exact: true }).click();
+    await expect(b.locator(".m-pdf-paper canvas").first()).toBeVisible();
+    await expect(pending).toHaveCount(0);
+    await expect(input(a)).toHaveText(followup);
+    const final = await deliveries();
+    expect(final.map((row) => row.id)).toEqual([id]);
+    expect(final[0]?.file_mentions).toMatchObject([
+      { path: "assets/Campaign.pdf" },
+    ]);
+    expect(
+      (await rows()).some((row) => row.body.includes("두 번째 초안")),
+    ).toBe(false);
+    console.log(
+      "The other phone opened the retried PDF once. The later Korean draft stayed local.",
+    );
+  } finally {
+    await member?.close();
+    await owner.close();
+  }
+});
