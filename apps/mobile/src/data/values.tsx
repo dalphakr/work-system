@@ -29,6 +29,7 @@ export function fitColumns(
   measured: number[],
   width: number,
   gutter: number,
+  large = false,
 ) {
   if (columns.length === 1) return [width];
   const last = columns.length - 1;
@@ -39,7 +40,7 @@ export function fitColumns(
         Math.ceil(measured[i] ?? 0) +
           24 +
           (i === 0 || i === last ? gutter - 12 : 0),
-        i === 0 ? Math.round(width * 0.45) : 220,
+        i === 0 ? Math.round(width * (large ? 0.55 : 0.45)) : 220,
       ),
     ),
   );
@@ -47,20 +48,48 @@ export function fitColumns(
     i > 0 && !columns[i]?.primary_key && !numeric(columns[i]?.type ?? "");
   const spare = width - sizes.reduce((a, b) => a + b, 0);
   if (spare <= 0) {
-    // Keep a glimpse of the next column without widening short columns
-    // or taking space away from a key or numeric value.
-    let visible = width;
-    for (const [i, size] of sizes.entries()) {
-      if (visible < size) {
+    const room = width - (sizes[0] ?? 0);
+    // A wide name can occupy the whole pane at large text. Keep the
+    // next column reachable at its own snap rather than clipping both.
+    if (large && flexible(1) && room >= 96)
+      sizes[1] = Math.min(room, sizes[1] ?? room);
+    // At rest and one snap over, never preview just the leading digits of
+    // an amount. Extend the preceding text cell, not the number or the key.
+    for (const start of [1, 2]) {
+      let visible = room;
+      for (let i = start; i <= last && visible > 0; i++) {
+        const size = sizes[i] ?? 0;
+        if (visible >= size) {
+          visible -= size;
+          continue;
+        }
         const previous = sizes[i - 1] ?? 0;
-        if (visible < 48 && previous > 96 && flexible(i - 1)) {
-          sizes[i - 1] = Math.max(96, previous - (48 - visible));
-        } else if (visible >= 144 && flexible(i) && i !== last) {
-          sizes[i] = visible - 48;
+        if (numeric(columns[i]?.type ?? "")) {
+          if (i > start && flexible(i - 1) && previous + visible <= 220)
+            sizes[i - 1] = previous + visible;
+        } else if (
+          start === 1 &&
+          large &&
+          i === 2 &&
+          visible < 48 &&
+          flexible(1) &&
+          room <= 220
+        ) {
+          sizes[1] = room;
+        } else if (start === 1 && !large) {
+          if (visible < 48 && previous > 96 && flexible(i - 1)) {
+            sizes[i - 1] = Math.max(96, previous - (48 - visible));
+          } else if (
+            visible >= 144 &&
+            flexible(i) &&
+            i !== last &&
+            !numeric(columns[i + 1]?.type ?? "")
+          ) {
+            sizes[i] = visible - 48;
+          }
         }
         break;
       }
-      visible -= size;
     }
     return sizes;
   }
@@ -73,6 +102,30 @@ export function fitColumns(
         ? w + spare
         : w,
   );
+}
+
+// Split only the display of a long key. Selection and navigation always
+// use the original value, including punctuation and leading zeroes.
+export function keyLines(
+  text: string,
+  room: number,
+  measure: (value: string) => number,
+  measurePrefix = measure,
+) {
+  const last = text.lastIndexOf("-");
+  const split = text.lastIndexOf("-", last - 1);
+  if (split < 1 || last <= split + 1 || last === text.length - 1) return;
+  const suffix = text.slice(split + 1);
+  if (measure(suffix) > room || measure(text) <= room) return;
+  const prefix = text.slice(0, split + 1);
+  if (measurePrefix(prefix) <= room) return { prefix, suffix };
+  let start = split;
+  while (start > 0) {
+    const next = prefix.lastIndexOf("-", start - 1);
+    if (next < 0 || measurePrefix(`…${prefix.slice(next + 1)}`) > room) break;
+    start = next;
+  }
+  return { prefix: `…${prefix.slice(start + 1)}`, suffix };
 }
 
 // The first column stays pinned. Offsets are relative to its trailing edge.
@@ -104,32 +157,11 @@ export function edgeFade(widths: number[], edge: number) {
   return 0;
 }
 
-// Measure natural chip widths once, then budget for compact controls without
-// forcing another browser layout for each possible combination.
-export function chipLayout(
-  room: number,
-  widths: { filter: number; sort: number; columns: number; reset: number },
-  active: { filter: boolean; sort: boolean; columns: boolean },
-) {
-  const { filter, sort, columns, reset } = widths;
-  const icon = 32;
-  const available = room - (reset ? 28 : 16); // 8 between chips, 12 before Reset
-  if (filter + sort + columns + reset <= available) return "full";
-  const f = active.filter ? filter : icon;
-  const s = active.sort ? sort : icon;
-  const c = active.columns ? columns : icon;
-  if (f + s + c + reset <= available) return "active";
-  if (f + s + c + icon <= available) return "short";
-  // Trim trailing controls first. Keep the filter's original words intact.
-  if (
-    active.sort &&
-    f + (s - 52) + (active.columns ? c - 6 : c) + icon <= available
-  )
-    return "tight";
-  const direction = active.sort ? 48 : icon;
-  if (f + direction + c + icon <= available) return "direction";
-  if (f + direction + icon + icon <= available) return "summary";
-  return "counted";
+// The three actions always use the same presentation. Reset keeps its label.
+export function chipLayout(width: number, scale: number, reset: boolean) {
+  const effective = width / scale;
+  if (effective >= (reset ? 388 : 314)) return "full";
+  return effective >= (reset ? 280 : 220) ? "labels" : "icons";
 }
 
 export const periods = ["All time", "Last 12 months", "Last 30 days"] as const;

@@ -49,11 +49,14 @@
 .dr-head > small {
   display: none;
 }
+.dr-tabs [role="tablist"],
+.dr-tabs small {
+  flex: none;
+}
 .dr-tabs[data-tight] small {
   position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
+  right: var(--m-gutter);
+  width: max-content;
   clip-path: inset(50%);
 }
 .dr-tabs button:focus-visible :where(span) {
@@ -89,6 +92,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.dr-banner svg,
+.dr-tools .dr-chip svg {
+  width: 1rem;
+  height: 1rem;
+}
 .dr-chip svg:not(:first-child) {
   color: var(--m-ink-2);
 }
@@ -96,28 +104,34 @@
   left: -3px;
   right: -3px;
 }
+.dr-table {
+  container: dr-view / inline-size;
+}
 .dr-banner {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   margin: 0 var(--m-gutter) 8px;
-  padding: 2px 4px 2px 12px;
-  min-height: 44px;
+  padding: 6px;
+  padding-left: 12px;
   border-radius: var(--m-radius);
-  background: var(--m-fill);
+  border: 1px solid var(--m-line);
   font: var(--t-secondary);
-  color: var(--m-ink-2);
-}
-.dr-banner span {
-  flex: 1;
-  min-width: 0;
-}
-.dr-banner button {
-  flex: none;
-  min-height: 40px;
-  padding-inline: 8px;
-  font: var(--t-label);
   color: var(--m-ink);
+}
+@container dr-view (width < 23rem) {
+  .dr-banner {
+    align-items: start;
+    padding: 12px;
+  }
+  .dr-banner svg {
+    margin-top: 0.125rem;
+  }
+  .dr-banner button {
+    grid-column: 2;
+    justify-self: start;
+  }
 }
 .dr-tabs button:focus-visible {
   outline: none;
@@ -151,92 +165,73 @@
 }
 .dr-tools .dr-chips {
   flex: none;
+  min-height: max(48px, var(--m-hit) + 8px);
+  padding-block: 4px;
 }
-.dr-chips .dr-reset {
+.dr-tools .dr-chips:not([data-fit="icons"]) {
+  min-height: 48px;
+  padding-block: 0;
+}
+.dr-tools .dr-chips button {
+  min-height: max(var(--m-control-sm), 1.25rem + 4px);
+}
+.dr-tools .dr-chips button::after {
+  inset-inline: -4px;
+}
+.dr-chips .dr-reset,
+.dr-chips .dr-count {
   margin-left: auto;
 }
-.dr-chips .dr-reset::after {
-  inset-inline: -4px;
+.dr-chips[data-fit="labels"] .dr-chip {
+  padding-inline: 10px;
+}
+.dr-chips[data-fit="labels"] .dr-chip svg,
+.dr-chips[data-fit="icons"] .dr-chip > :not(:first-child) {
+  display: none;
+}
+.dr-chips[data-fit="icons"] .dr-chip {
+  width: var(--m-hit);
+  padding: 0;
+}
+.dr-chips[data-fit="icons"] button {
+  min-height: var(--m-hit);
 }
 .dr-chip-summary {
   display: flex;
   flex-wrap: wrap;
   overflow: hidden;
-  column-gap: 12px;
+  column-gap: 0.75rem;
   color: var(--m-ink-2);
   font: var(--t-caption);
   margin-inline: var(--m-gutter);
+  padding-bottom: 8px;
 }
 .dr-chip-summary > span {
-  display: none;
   position: relative;
   flex: none;
   max-width: 100%;
   overflow-wrap: anywhere;
-  padding-bottom: 8px;
+  white-space: pre-wrap;
 }
-/* Clip each line's first separator at the gutter. Other dots sit in the gap. */
+/* The gutter clips the first separator on each wrapped line. */
 .dr-chip-summary > span::before {
   content: "·";
   position: absolute;
   right: 100%;
-  width: 12px;
+  width: 0.75rem;
   text-align: center;
 }
-.dr-filter-count,
-.dr-chips[data-fit]:not([data-fit="full"])
-  .dr-chip:not([data-active])
-  > :not(:first-child),
-.dr-chips:is(
-    [data-fit="tight"],
-    [data-fit="direction"],
-    [data-fit="summary"],
-    [data-fit="counted"]
-  )
-  .dr-sort
-  > svg:last-child,
-.dr-chips[data-fit="tight"] .dr-sort[data-active] > svg:first-child,
-.dr-chips:is([data-fit="direction"], [data-fit="summary"], [data-fit="counted"])
-  .dr-sort
-  > span,
-.dr-chips:is([data-fit="summary"], [data-fit="counted"]) .dr-fields > span,
-.dr-chips[data-fit="counted"] .dr-condition,
-.dr-chips[data-fit]:not([data-fit="full"], [data-fit="active"])
-  .dr-reset
-  > span {
+.dr-tools .dr-count {
   display: none;
 }
-.dr-chips[data-fit="counted"] .dr-filter-count {
+.dr-tabs[data-tight] + .dr-tools .dr-count {
   display: block;
+  font-variant-numeric: tabular-nums;
 }
-.dr-chips[data-fit]:not([data-fit="full"]) .dr-chip:not([data-active]),
-.dr-chips:is([data-fit="summary"], [data-fit="counted"]) .dr-fields,
-.dr-chips[data-fit]:not([data-fit="full"], [data-fit="active"]) .dr-reset {
-  padding-inline: 7px;
-  width: var(--m-control-sm);
-}
-.dr-chips[data-fit="tight"] .dr-sort[data-active] {
-  gap: 2px;
-  padding-inline: 6px;
-}
-.dr-chips[data-fit="tight"] .dr-fields[data-active] {
-  gap: 4px;
-  padding-inline: 6px;
-}
-.dr-chips:is([data-fit="direction"], [data-fit="summary"], [data-fit="counted"])
-  .dr-sort[data-active] {
-  gap: 2px;
-  padding-inline: 7px;
-}
-.dr-tabs[data-tight] + .dr-tools .dr-count,
-.dr-chips[data-fit="counted"] + .dr-chip-summary .dr-filter-summary,
-.dr-chips:is([data-fit="direction"], [data-fit="summary"], [data-fit="counted"])
-  + .dr-chip-summary
-  .dr-sort-summary,
-.dr-chips:is([data-fit="summary"], [data-fit="counted"])
-  + .dr-chip-summary
-  .dr-fields-summary {
-  display: block;
+.dr-tabs[data-tight] + .dr-tools .dr-chips .dr-count {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 .dr-metric .dr-chip[data-active],
 .dr-tools .dr-chip[data-active] {

@@ -373,7 +373,11 @@ export function TableScreen({ route }: { route: TableRoute }) {
   const pageCount = first
     ? describeCount(first.row_count, first.count_kind)
     : undefined;
-  const count = result.changed ? undefined : pageCount;
+  // The change banner leaves the original snapshot on screen until Refresh.
+  const count =
+    first?.row_count === 0 && !filters.length && !entityLink
+      ? undefined
+      : pageCount;
   const refresh = () => {
     refreshDiscussion();
     void info.refetch();
@@ -608,7 +612,12 @@ export function TableScreen({ route }: { route: TableRoute }) {
         <div className="dr-banner" role="status">
           <RefreshCwIcon size={16} strokeWidth={1.75} aria-hidden />
           <span>Rows changed since this table loaded.</span>
-          <button type="button" aria-label="Refresh rows" onClick={refresh}>
+          <button
+            type="button"
+            className="dr-button small"
+            aria-label="Refresh rows"
+            onClick={refresh}
+          >
             Refresh
           </button>
         </div>
@@ -681,13 +690,11 @@ export function TableScreen({ route }: { route: TableRoute }) {
                 className="dr-gridfoot"
                 data-complete={!rows.hasNextPage || undefined}
               >
-                <span role="status">
-                  {rows.hasNextPage
-                    ? `${list.length} of ${pageCount}`
-                    : list.length === 1
-                      ? "1 row"
-                      : `All ${describeCount(list.length, "exact")}`}
-                </span>
+                {rows.hasNextPage && (
+                  <span role="status">
+                    {list.length} of {pageCount}
+                  </span>
+                )}
                 {rows.hasNextPage && (
                   <button
                     type="button"

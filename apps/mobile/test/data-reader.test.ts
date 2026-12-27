@@ -8,6 +8,7 @@ import {
   groupDigits,
   holdRows,
   includesRecord,
+  keyLines,
   numeric,
   periodBounds,
   sortOffset,
@@ -44,10 +45,7 @@ test("a change in width or column visibility keeps the pinned key within the ava
     const sizes = fitColumns([id, label, money], [900, 500, 320], width, 16);
     assert.equal(sizes[0], Math.round(width * 0.45));
     assert.equal(sizes[2], 220);
-    assert.equal(
-      sizes[1],
-      Math.min(220, width - Math.round(width * 0.45) - 48),
-    );
+    assert.equal(sizes[1], 220);
     assert.deepEqual(fitColumns([id], [900], width, 16), [width]);
   }
   assert.deepEqual(
@@ -56,19 +54,19 @@ test("a change in width or column visibility keeps the pinned key within the ava
   );
 });
 
-test("the right edge only borrows space from flexible text wider than 96", () => {
+test("the right edge fills a partial amount with adjacent text and retains text previews", () => {
   const columns = [id, label, label, money];
   assert.deepEqual(
     fitColumns(columns, [48, 98, 61, 58], 320, 16),
-    [76, 122, 85, 86],
+    [76, 122, 122, 86],
   );
   assert.deepEqual(
     fitColumns(columns, [48, 98, 97, 58], 320, 16),
-    [76, 122, 96, 86],
+    [76, 122, 122, 86],
   );
   assert.deepEqual(
     fitColumns(columns, [48, 98, 125, 58], 384, 16),
-    [76, 122, 138, 86],
+    [76, 122, 186, 86],
   );
   assert.deepEqual(
     fitColumns([id, money, label], [48, 190, 100], 320, 16),
@@ -101,28 +99,54 @@ test("a menu sort reveals the column once beside the key and leaves visible colu
   assert.equal(edgeFade(widths, 697), 0);
 });
 
-test("table controls retain full filter words or move them into the caption", () => {
-  const combined = { filter: 196, sort: 112, columns: 64, reset: 82 };
-  const active = { filter: true, sort: true, columns: true };
-  assert.equal(chipLayout(380, combined, active), "tight");
-  assert.equal(chipLayout(370, combined, active), "direction");
-  assert.equal(chipLayout(288, combined, active), "counted");
-  assert.equal(
-    chipLayout(720, { ...combined, filter: Infinity }, active),
-    "counted",
-  );
-  const filtered = { filter: 133, sort: 90, columns: 64, reset: 82 };
-  assert.equal(
-    chipLayout(288, filtered, { ...active, sort: false }),
-    "summary",
-  );
-  const single = { filter: true, sort: false, columns: false };
-  assert.equal(chipLayout(288, filtered, single), "short");
-  assert.equal(chipLayout(370, filtered, single), "active");
-  assert.equal(
-    chipLayout(288, combined, { filter: false, sort: true, columns: false }),
-    "active",
-  );
+test("the toolbar changes all three controls together at scaled width boundaries", () => {
+  for (const scale of [1, 1.5, 2]) {
+    for (const reset of [false, true]) {
+      const full = (reset ? 388 : 314) * scale;
+      const labels = (reset ? 280 : 220) * scale;
+      assert.equal(chipLayout(full, scale, reset), "full");
+      assert.equal(chipLayout(full - 1, scale, reset), "labels");
+      assert.equal(chipLayout(labels, scale, reset), "labels");
+      assert.equal(chipLayout(labels - 1, scale, reset), "icons");
+    }
+  }
+});
+
+test("large text keeps the next amount beyond the first two snaps and reveals it on sort", () => {
+  const columns = [id, label, label, money, label];
+  const measured = [88, 206, 118, 124, 170];
+  const widths = fitColumns(columns, measured, 320, 16, true);
+  assert.deepEqual(widths, [116, 204, 204, 148, 198]);
+  const empty = fitColumns(columns, [88, 134, 116, 110, 88], 320, 16, true);
+  assert.deepEqual(empty.slice(0, 2), widths.slice(0, 2));
+  assert.equal(edgeFade(widths, 320), 0);
+  assert.equal(edgeFade(widths, 524), 0);
+  assert.equal(sortOffset(widths, 3, 0, 320), 408);
+  assert.equal(sortOffset(widths, 3, 408, 320), 408);
+  assert.equal(edgeFade(widths, 728), 32);
+  assert.equal(edgeFade(widths, 870), 0);
+  assert.deepEqual(fitColumns(columns, measured, 320, 16, true), widths);
+  assert.equal(fitColumns([id, label], [540, 300], 320, 16, true)[0], 176);
+  assert.equal(fitColumns([id, label], [540, 300], 412, 16, true)[0], 227);
+});
+
+test("large pinned keys drop whole leading tokens while keeping distinct suffixes intact", () => {
+  const measure = (value: string) => Array.from(value).length;
+  for (const suffix of ["BAY-001", "BAY-002", "PARK-007"]) {
+    const key = `NORTH-008-04-${suffix}`;
+    assert.deepEqual(keyLines(key, 9, measure), { prefix: "…008-04-", suffix });
+    assert.deepEqual(
+      keyLines(key, 12, measure, (v) => measure(v) * 0.8),
+      {
+        prefix: "NORTH-008-04-",
+        suffix,
+      },
+    );
+    assert.equal(keyLines(key, 22, measure), undefined);
+    assert.equal(keyLines(key, 5, measure), undefined);
+  }
+  assert.equal(keyLines("0000000000000004", 10, measure), undefined);
+  assert.equal(keyLines("M-345", 4, measure), undefined);
 });
 
 test("metric periods include the local day and send an exclusive end across leap year boundaries", () => {

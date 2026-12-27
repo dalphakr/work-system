@@ -7,7 +7,6 @@ import {
   ChevronDownIcon,
   Columns3Icon,
   FunnelIcon,
-  RotateCcwIcon,
 } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { useAppleContext } from "../ios";
@@ -39,12 +38,26 @@ export function TableTabs({
   useLayoutEffect(() => {
     const el = bar.current;
     if (!el) return;
-    const fit = () => {
+    const tabs = el.querySelector('[role="tablist"]');
+    const total = el.querySelector("small");
+    if (!tabs || !total) {
       el.removeAttribute("data-tight");
-      el.toggleAttribute("data-tight", el.scrollWidth > el.clientWidth + 1);
+      return;
+    }
+    const fit = () => {
+      const style = getComputedStyle(el);
+      const needed =
+        tabs.getBoundingClientRect().width +
+        total.getBoundingClientRect().width +
+        parseFloat(style.paddingLeft) +
+        parseFloat(style.paddingRight) +
+        parseFloat(style.columnGap);
+      el.toggleAttribute("data-tight", needed > el.clientWidth);
     };
     const observer = new ResizeObserver(fit);
     observer.observe(el);
+    observer.observe(tabs);
+    observer.observe(total);
     fit();
     return () => observer.disconnect();
   }, [count]);
@@ -158,45 +171,18 @@ function Controls({
   useLayoutEffect(() => {
     const bar = chips.current;
     if (!bar) return;
-    let active = true;
     const fit = () => {
-      if (!active) return;
-      bar.removeAttribute("data-fit");
-      const [filter, order, fields, reset] = Array.from(bar.children);
-      if (!filter || !order || !fields) return;
-      const style = getComputedStyle(bar);
-      const room =
-        bar.clientWidth -
-        parseFloat(style.paddingLeft) -
-        parseFloat(style.paddingRight);
-      const width = (button: Element) => {
-        const label = button.querySelector("span");
-        return label && label.scrollWidth > label.clientWidth
-          ? Number.POSITIVE_INFINITY
-          : button.getBoundingClientRect().width;
-      };
-      bar.dataset.fit = chipLayout(
-        room,
-        {
-          filter: width(filter),
-          sort: width(order),
-          columns: width(fields),
-          reset: reset?.getBoundingClientRect().width ?? 0,
-        },
-        { filter: !!condition, sort: !!sort, columns: !!hidden.length },
-      );
+      const scale =
+        parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+      bar.dataset.fit = chipLayout(bar.clientWidth, scale, configured);
     };
     const observer = new ResizeObserver(fit);
     observer.observe(bar);
-    observer.observe(document.documentElement);
+    const label = bar.closest(".dr-head")?.querySelector('[role="tab"] span');
+    if (label) observer.observe(label);
     fit();
-    if (document.fonts?.status === "loading")
-      void document.fonts.ready.then(fit);
-    return () => {
-      active = false;
-      observer.disconnect();
-    };
-  }, [sort, condition, hidden.length, shown]);
+    return () => observer.disconnect();
+  }, [configured]);
   const items: MenuItem[][] = [
     [
       {
@@ -228,7 +214,6 @@ function Controls({
     })),
   ];
   const menu = useAppleContext("Sort rows", items);
-  const Direction = sort?.direction === "asc" ? ArrowUpIcon : ArrowDownIcon;
   return (
     <div className="dr-tools" role="toolbar" aria-label="Table view">
       <div className="dr-chips" ref={chips}>
@@ -241,10 +226,7 @@ function Controls({
           onClick={() => edit("filter")}
         >
           <FunnelIcon size={16} aria-hidden />
-          <span className="dr-condition">{condition || "Filter"}</span>
-          {!!condition && (
-            <span className="dr-filter-count">{conditions.length}</span>
-          )}
+          <span>Filter</span>
         </button>
         <button
           type="button"
@@ -264,8 +246,7 @@ function Controls({
           }
         >
           <ArrowUpDownIcon size={16} aria-hidden />
-          <span>{sort?.column ?? "Sort"}</span>
-          {sort && <Direction size={14} strokeWidth={2.2} aria-hidden />}
+          <span>Sort</span>
           <ChevronDownIcon size={16} aria-hidden />
         </button>
         <button
@@ -279,9 +260,7 @@ function Controls({
           onClick={() => edit("columns")}
         >
           <Columns3Icon size={16} aria-hidden />
-          <span>
-            {hidden.length ? `${shownCount}/${columns.length}` : "Columns"}
-          </span>
+          <span>Columns</span>
         </button>
         {configured && (
           <button
@@ -292,27 +271,33 @@ function Controls({
               apply({ sort: undefined, hidden: [], filters: [], linked: false })
             }
           >
-            <RotateCcwIcon size={16} aria-hidden />
             <span>Reset</span>
           </button>
         )}
-      </div>
-      <div className="dr-chip-summary" aria-hidden="true">
-        {count && <span className="dr-count">{count}</span>}
-        {conditions.map((value, i) => (
-          <span className="dr-filter-summary" key={i}>
-            {value}
-          </span>
-        ))}
-        {sort && (
-          <span className="dr-sort-summary">
-            {sort.column} {sort.direction === "asc" ? "↑" : "↓"}
-          </span>
-        )}
-        {!!hidden.length && (
-          <span className="dr-fields-summary">{shown} columns</span>
+        {!configured && count && (
+          <small className="dr-count" aria-hidden="true">
+            {count}
+          </small>
         )}
       </div>
+      {configured && (
+        <div className="dr-chip-summary" aria-hidden="true">
+          {count && <span className="dr-count">{count}</span>}
+          {conditions.map((value, i) => (
+            <span className="dr-filter-summary" key={i}>
+              {value}
+            </span>
+          ))}
+          {sort && (
+            <span className="dr-sort-summary">
+              {sort.column} {sort.direction === "asc" ? "↑" : "↓"}
+            </span>
+          )}
+          {!!hidden.length && (
+            <span className="dr-fields-summary">{shown} columns</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

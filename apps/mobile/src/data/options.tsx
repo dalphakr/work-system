@@ -222,7 +222,31 @@ export function Filters({
   const dirty =
     JSON.stringify(items.filter((f) => !missing(f)).map(condition)) !==
     JSON.stringify(initial);
-  const ready = !items.some(missing);
+  const incomplete = items.findIndex(missing);
+  const ready = incomplete === -1;
+  const scroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = scroll.current;
+    if (!list) return;
+    // The native keyboard resizes the WebView after focus has moved.
+    const keepVisible = () => {
+      const field = document.activeElement;
+      if (!field?.matches(".dr-input") || !list.contains(field)) return;
+      const frame = list.getBoundingClientRect();
+      const input = field.getBoundingClientRect();
+      if (input.bottom > frame.bottom - 16)
+        list.scrollTop += input.bottom - frame.bottom + 16;
+      else if (input.top < frame.top + 16)
+        list.scrollTop += input.top - frame.top - 16;
+    };
+    const observer = new ResizeObserver(keepVisible);
+    observer.observe(list);
+    list.addEventListener("focusin", keepVisible);
+    return () => {
+      list.removeEventListener("focusin", keepVisible);
+      observer.disconnect();
+    };
+  }, []);
   function submit() {
     if (composing.current) return;
     if (!ready) {
@@ -260,6 +284,7 @@ export function Filters({
   return (
     <Page
       className="dr-settings dr-filters"
+      scrollRef={scroll}
       onScroll={(list) =>
         list.parentElement?.classList.toggle("scrolled", list.scrollTop > 0)
       }
@@ -291,7 +316,16 @@ export function Filters({
           submit();
         }}
       >
-        {items.length > 1 && <p>Rows match all filters.</p>}
+        {items.length > 1 && (
+          <p>
+            Rows match all filters.
+            {!ready && (
+              <span className="dr-filter-help" role="status">
+                Filter {incomplete + 1} needs a value.
+              </span>
+            )}
+          </p>
+        )}
         {items.map((f, i) => {
           const change = (patch: Partial<Draft>) =>
             set((current) =>
