@@ -608,6 +608,29 @@ final class PhoneFlow: XCTestCase {
     }
 
     @MainActor
+    func test14LiveReply() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.thread()
+        p.waitUntilLoaded()
+        let link = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
+        let url = try XCTUnwrap(URL(string: link))
+        guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        let reply = expectation(description: "Another member replied to the open thread")
+        URLSession.shared.dataTask(with: request) { _, response, error in
+            XCTAssertNil(error)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
+            reply.fulfill()
+        }.resume()
+        wait(for: [reply], timeout: 15)
+        // Faster than the polling interval, without reopening the thread.
+        p.text("The schedule is confirmed.")
+        p.capture("160-live-reply")
+    }
+
+    @MainActor
     func test15ChangeWorkspace() throws {
         let p = Phone(self)
         try p.launch()

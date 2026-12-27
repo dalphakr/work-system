@@ -22,6 +22,8 @@ fixture = {key: os.environ.pop(key) for key in [
     "MOBILE_TEST_ORIGIN", "MOBILE_TEST_PASSWORD",
     "MOBILE_OTHER_ORIGIN", "MOBILE_OTHER_PASSWORD",
 ]}
+if "MOBILE_TEST_PEER" in os.environ:
+    fixture["MOBILE_TEST_PEER"] = os.environ.pop("MOBILE_TEST_PEER")
 for target in targets:
     target.setdefault("EnvironmentVariables", {}).update(fixture)
 local = plan.with_name("PhoneIntegration.xctestrun")

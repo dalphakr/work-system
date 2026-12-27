@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
@@ -46,13 +48,40 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     body: "Attached to this thread",
   });
   expect(await scenario.exerciseRecovery()).toBe("recovery-ready");
-  const code = await new Promise<number | null>((resolve, reject) => {
+  // The test sends one reply from the other account only after the
+  // simulator has opened the thread. A cached first page cannot pass.
+  const path = "/" + randomUUID();
+  let posted = false;
+  const peer = createServer(async (request, response) => {
+    if (request.method !== "POST" || request.url !== path || posted) {
+      response.writeHead(404).end();
+      return;
+    }
+    posted = true;
+    try {
+      await scenario.guest(c.createThread.name, {
+        id: randomUUID(),
+        parentThreadId: scenario.threadId,
+        body: "The schedule is confirmed.",
+      });
+      response.writeHead(204).end();
+    } catch {
+      response.writeHead(500).end();
+    }
+  });
+  peer.listen(0, "127.0.0.1");
+  try {
+    await once(peer, "listening");
+    const address = peer.address();
+    if (!address || typeof address === "string")
+      throw Error("Missing test port");
     const child = spawn(
       "python3",
       [fileURLToPath(new URL("../scripts/run-xctest.py", import.meta.url))],
       {
         env: {
           ...process.env,
+          MOBILE_TEST_PEER: `http://127.0.0.1:${address.port}${path}`,
           MOBILE_TEST_ORIGIN: scenario.origin,
           MOBILE_TEST_PASSWORD: scenario.password,
           MOBILE_OTHER_ORIGIN: workspaceURL,
@@ -61,15 +90,25 @@ test("the native iPhone app talks to the same workspace as Android", async ({
         stdio: "inherit",
       },
     );
-    child.once("error", reject);
-    child.once("exit", resolve);
-  });
-  expect.soft(code).toBe(0);
+    const [code] = await once(child, "exit");
+    expect.soft(code).toBe(0);
+    expect.soft(posted).toBe(true);
+  } finally {
+    peer.closeAllConnections();
+    peer.close();
+  }
   const replies = c.listReplies.output.parse(
     await scenario.owner(c.listReplies.name, { threadId: scenario.threadId }),
   );
   expect(
     replies.threads.filter((v) => v.body === "Please confirm the changes."),
+  ).toHaveLength(1);
+  expect(
+    replies.threads.filter(
+      (v) =>
+        v.body === "The schedule is confirmed." &&
+        v.authorId === scenario.peerId,
+    ),
   ).toHaveLength(1);
   const other = c.listReplies.output.parse(
     await alternate(c.listReplies.name, { threadId: root.id }),
