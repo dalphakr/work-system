@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { CircleAlertIcon, RotateCwIcon } from "lucide-react";
 import {
@@ -8,6 +8,7 @@ import {
   memo,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -26,6 +27,7 @@ import {
   subscribeOutbox,
 } from "./drafts";
 import { withFailureTitle } from "./failure-text";
+import { observe } from "./native";
 import { ReplyDay } from "./reply-day";
 import { Avatar } from "./ui";
 import { useApp } from "./workspace";
@@ -50,6 +52,29 @@ function confirmed(data: unknown, request: Delivery): Thread | undefined {
     );
 }
 
+// A channel projection can arrive while the reply is off the loaded page
+// or has been temporarily removed. Only inspect the changed read on updates.
+export function watchDeliveryReads(
+  cache: QueryClient,
+  receive: (data: unknown) => void,
+) {
+  const queries = cache.getQueryCache();
+  const timeline = (key: readonly unknown[]) =>
+    key[0] === "chat" &&
+    (key[1] === c.listThreads.name || key[1] === c.listReplies.name);
+  for (const query of queries.findAll({ queryKey: ["chat"] })) {
+    if (timeline(query.queryKey)) receive(query.state.data);
+  }
+  return queries.subscribe((event) => {
+    if (
+      event.type === "updated" &&
+      event.action.type === "success" &&
+      timeline(event.query.queryKey)
+    )
+      receive(event.query.state.data);
+  });
+}
+
 export function useDelivery(
   key: string,
   discussion: Discussion | undefined,
@@ -70,38 +95,19 @@ export function useDelivery(
   }, []);
   useEffect(() => {
     if (!items.length) return;
-    const queries = cache.getQueryCache();
-    function reconcile() {
-      const pending = outbox(key);
-      if (!pending.length) return;
-      const reads = queries
-        .findAll({ queryKey: ["chat"] })
-        .filter(
-          (q) =>
-            q.queryKey[1] === c.listThreads.name ||
-            q.queryKey[1] === c.listReplies.name,
-        );
-      for (const item of pending) {
-        for (const read of reads) {
-          const row = confirmed(read.state.data, item.request);
-          if (!row) continue;
-          if (settle(key, item) && mounted.current) done.current(row);
-          break;
-        }
-        if (visibleIds?.includes(item.request.id)) settle(key, item);
+    return watchDeliveryReads(cache, (data) => {
+      for (const item of outbox(key)) {
+        const row = confirmed(data, item.request);
+        if (row && settle(key, item) && mounted.current) done.current(row);
       }
-    }
-    reconcile();
-    return queries.subscribe((event) => {
-      if (
-        event.type === "updated" &&
-        event.action.type === "success" &&
-        (event.query.queryKey[1] === c.listThreads.name ||
-          event.query.queryKey[1] === c.listReplies.name)
-      )
-        reconcile();
     });
-  }, [items, key, visibleIds, cache]);
+  }, [items, key, cache]);
+  useEffect(() => {
+    if (!visibleIds?.length) return;
+    for (const item of items) {
+      if (visibleIds.includes(item.request.id)) settle(key, item);
+    }
+  }, [items, key, visibleIds]);
 
   async function send(item: Attempt) {
     const { request } = item;
@@ -155,6 +161,17 @@ export function useDelivery(
   };
 }
 
+export function deliveryFailure(reason: string) {
+  // Interrupted requests and unreachable hosts have the same recovery.
+  // An unconfirmed receipt on restart is a different state.
+  const detail =
+    reason === "The connection was interrupted." ||
+    reason === "Connection interrupted."
+      ? "Can't reach the server."
+      : failureReason(reason);
+  return withFailureTitle("Couldn't send.", detail);
+}
+
 const PendingBody = memo(function PendingBody({
   body,
   origin,
@@ -183,6 +200,11 @@ const PendingBody = memo(function PendingBody({
 });
 
 type Discard = { item: Attempt; until: number };
+
+export function unconfirmedDiscards(removed: Discard[], data: unknown) {
+  const remaining = removed.filter((row) => !confirmed(data, row.item.request));
+  return remaining.length === removed.length ? removed : remaining;
+}
 
 // Keep only the IDs that establish order. A retry replaces its attempt,
 // and an acknowledgement can remove a neighbour during the undo window.
@@ -252,10 +274,28 @@ export function Deliveries({
   visibleIds?: readonly string[];
 }) {
   const { me, api } = useApp();
+  const cache = useQueryClient();
   const target = useContext(DeliveryHost);
   const [removed, setRemoved] = useState<Discard[]>([]);
   const [order, setOrder] = useState<string[]>([]);
-  const [announcement, announce] = useState<{ id: string; message: string }>();
+  const [announcement, announce] = useState<{
+    id: string;
+    deleted: boolean;
+    message: string;
+  }>();
+  // Listen before the first send. The keyboard can already be open when
+  // the row appears, including in channels which have no section tabs.
+  useLayoutEffect(() => {
+    if (!target) return;
+    const stop = observe((event) => {
+      if (event.event === "insets" && typeof event.keyboard === "number")
+        target.toggleAttribute("data-delivery-keyboard", event.keyboard > 0);
+    });
+    return () => {
+      stop();
+      target.removeAttribute("data-delivery-keyboard");
+    };
+  }, [target]);
   const next = removed[0]?.until;
   useEffect(() => {
     if (next === undefined) return;
@@ -276,8 +316,28 @@ export function Deliveries({
         prev.filter((row) => !visibleIds?.includes(row.item.request.id)),
       );
   }, [removed, visibleIds]);
+  useEffect(() => {
+    if (!removed.length) return;
+    return watchDeliveryReads(cache, (data) => {
+      const remaining = unconfirmedDiscards(removed, data);
+      if (remaining !== removed)
+        setRemoved((prev) =>
+          prev === removed ? remaining : unconfirmedDiscards(prev, data),
+        );
+    });
+  }, [cache, removed]);
   if (!items.length && !removed.length) return null;
   const rows = deliveryRows(items, removed, order);
+  const currentAnnouncement =
+    announcement &&
+    rows.some(
+      ({ item, until }) =>
+        item.request.id === announcement.id &&
+        item.error &&
+        (until !== undefined) === announcement.deleted,
+    )
+      ? announcement
+      : undefined;
   function discard(item: Attempt) {
     if (!item.error || !settle(place, item)) return;
     setOrder(rows.map((row) => row.item.request.id));
@@ -285,6 +345,7 @@ export function Deliveries({
     setRemoved((prev) => [...prev, { item, until }]);
     announce({
       id: item.request.id,
+      deleted: true,
       message: "Unsent message deleted. Undo is available for 5 seconds.",
     });
   }
@@ -296,6 +357,7 @@ export function Deliveries({
     )
       announce({
         id: row.item.request.id,
+        deleted: false,
         message: "Message restored. It is still unsent.",
       });
     setRemoved((prev) => prev.filter((v) => v.item !== row.item));
@@ -307,8 +369,10 @@ export function Deliveries({
         role="status"
         aria-atomic="true"
       >
-        {announcement && (
-          <span key={announcement.id}>{announcement.message}</span>
+        {currentAnnouncement && (
+          <span key={currentAnnouncement.id}>
+            {currentAnnouncement.message}
+          </span>
         )}
       </span>
       {rows.map(({ item, until }, index) => {
@@ -356,12 +420,7 @@ export function Deliveries({
                           size={14}
                           strokeWidth={2}
                         />
-                        <span>
-                          {withFailureTitle(
-                            "Couldn't send.",
-                            failureReason(item.error),
-                          )}
-                        </span>
+                        <span>{deliveryFailure(item.error)}</span>
                       </div>
                       <div className="m-delivery-actions">
                         <button
@@ -370,7 +429,10 @@ export function Deliveries({
                           aria-describedby={`delivery-error-${id}`}
                           onPointerDown={keepDraftFocus}
                           onMouseDown={keepDraftFocus}
-                          onClick={() => retry(item)}
+                          onClick={() => {
+                            if (announcement?.id === id) announce(undefined);
+                            retry(item);
+                          }}
                         >
                           <RotateCwIcon
                             aria-hidden

@@ -63,7 +63,10 @@
   user-select: text;
   -webkit-user-select: text;
 }
-.m-compose:where(:not([data-recovery])) .m-writing[data-scroll] {
+.m-compose:where(:not([data-recovery])) .m-writing[data-scroll],
+:where(.m-timeline:has(.m-stream-tail > .m-compose-outbox))
+  .m-compose[data-recovery]
+  .m-writing[data-scroll] {
   mask-image: linear-gradient(rgb(0 0 0 / 25%), black 12px);
 }
 .m-writing[data-placeholder]::before {
@@ -520,13 +523,24 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
   font-weight: 400;
   color: var(--m-ink-2);
 }
-.m-thread-panel .m-compose-outbox > [data-pending-id]:last-child {
-  padding-bottom: 20px;
+/* The channel's last row supplies 8px. In Replies the stream supplies
+   those 8px instead. Keep the remaining space inside the delivery area. */
+.m-channel-stream:has(> .m-stream-tail > .m-compose-outbox) {
+  padding-bottom: 0;
 }
-.m-thread-stream:has(.m-line-tabs[data-keyboard])
-  .m-compose-outbox
-  > [data-pending-id]:last-child {
-  padding-bottom: 12px;
+.m-channel-stream .m-compose-outbox {
+  padding-bottom: var(--delivery-end, 24px);
+}
+.m-thread-panel .m-compose-outbox > [data-pending-id]:last-child {
+  padding-bottom: var(--delivery-end, 20px);
+}
+.m-stream-tail[data-delivery-keyboard] {
+  --delivery-end: calc(12px - var(--delivery-trim, 0px));
+}
+:root[data-apple]
+  .m-timeline:has(.m-stream-tail:not([hidden]) > .m-compose-outbox)
+  > .m-compose[data-expanded]:not([data-accessory], [data-edit]) {
+  padding-bottom: max(16px, 8px + var(--safe-bottom));
 }
 .m-pending-body {
   margin-top: 2px;

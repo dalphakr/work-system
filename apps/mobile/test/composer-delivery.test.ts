@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { QueryClient } from "@tanstack/react-query";
+import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { messageBody } from "../src/composer-text.ts";
@@ -17,9 +19,13 @@ import {
 } from "../src/drafts.ts";
 
 Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
-const { deliveryRows, restoreDelivery } = await import(
-  "../src/composer-delivery.tsx"
-);
+const {
+  deliveryFailure,
+  deliveryRows,
+  restoreDelivery,
+  unconfirmedDiscards,
+  watchDeliveryReads,
+} = await import("../src/composer-delivery.tsx");
 const { UploadStrip } = await import("../src/composer-uploads.tsx");
 
 const origin = "https://workspace.example.test";
@@ -153,4 +159,84 @@ test("the failed tile precedes completed and active files with separate remove t
     render([]),
     /m-upload-pin|Uploading|Report.pdf|Draft.txt/,
   );
+});
+
+test("interrupted delivery uses the short connection reason without masking other causes", () => {
+  for (const reason of [
+    "The connection was interrupted.",
+    "Connection interrupted.",
+    "Couldn't reach this workspace. Check your connection and try again.",
+  ]) {
+    assert.equal(
+      deliveryFailure(reason),
+      "Couldn't send. Can't reach the server.",
+    );
+  }
+  assert.equal(
+    deliveryFailure("Delivery wasn’t confirmed."),
+    "Couldn't send. Delivery wasn’t confirmed.",
+  );
+  assert.equal(
+    deliveryFailure("Couldn't send. Access denied."),
+    "Couldn't send. Access denied.",
+  );
+});
+
+test("an off-page channel projection retires only its own undo and leaves the following draft alone", () => {
+  const cache = new QueryClient({
+    defaultOptions: { queries: { gcTime: Infinity } },
+  });
+  const place = randomUUID();
+  const request = message("Send to both places");
+  const second = { ...request, id: randomUUID(), sendToChannel: false };
+  const deadline = Date.now() + 5000;
+  let removed: { item: Attempt; until: number }[] = [request, second].map(
+    (entry) => ({
+      item: { request: entry, error: "Delivery wasn’t confirmed." },
+      until: deadline,
+    }),
+  );
+  const draftAfter = draft.parse({ body: "예산 확인 중\n다음 답글" });
+  saveDraft(place, draftAfter);
+  const echo = {
+    id: request.id,
+    authorId: request.expectedMemberId,
+    channelId: request.channelId,
+    parentThreadId: request.parentThreadId,
+    isPrivate: false,
+  };
+  const replies = ["chat", c.listReplies.name, request.parentThreadId];
+  const channel = ["chat", c.listThreads.name, request.channelId];
+  cache.setQueryData(replies, {
+    threads: [
+      { ...echo, authorId: randomUUID() },
+      { ...echo, parentThreadId: randomUUID() },
+      { ...echo, channelId: randomUUID() },
+      { ...echo, isPrivate: true },
+    ],
+  });
+  let reads = 0;
+  const stop = watchDeliveryReads(cache, (data) => {
+    reads++;
+    removed = unconfirmedDiscards(removed, data);
+  });
+  try {
+    cache.setQueryData(["search", c.listThreads.name], { threads: [echo] });
+    assert.equal(reads, 1);
+    assert.equal(removed.length, 2);
+    cache.setQueryData(channel, {
+      pages: [{ threads: [] }, { threads: [echo] }],
+    });
+    assert.equal(reads, 2);
+    assert.deepEqual(
+      removed.map((row) => row.item.request.id),
+      [second.id],
+    );
+    assert.equal(removed[0]?.until, deadline);
+    assert.deepEqual(loadDraft(place), draftAfter);
+    assert.equal(outbox(place).length, 0);
+  } finally {
+    stop();
+    cache.clear();
+  }
 });

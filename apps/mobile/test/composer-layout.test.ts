@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   caretOffset,
+  deliveryClearance,
   editorLines,
   stripPitch,
   suggestionRoom,
@@ -73,4 +74,37 @@ test("a pinned upload keeps the caret and controls above a short keyboard", () =
   assert.deepEqual(uploadRoom(473, 190, 48, 142), { pin: true, reserve: 93 });
   assert.deepEqual(uploadRoom(221, 100, 24, 98), { pin: false, reserve: 0 });
   assert.deepEqual(uploadRoom(262, 0, 24, 98), { pin: false, reserve: 0 });
+});
+
+test("the narrow Android keyboard keeps the failed text above a separate channel or reply draft", () => {
+  const space = 370 - 92;
+  const pitch = 24;
+  const feedback = 6 + 16 + 8 + 40;
+  const channel = space - 16 - 11 - 2 - 50;
+  const reply = channel - 48;
+  for (const [room, expectedLines, expectedTrim] of [
+    [channel, 3, 0],
+    [reply, 2, 7],
+  ] as const) {
+    const { keep, trim } = deliveryClearance(
+      feedback,
+      pitch,
+      16,
+      room - 2 * pitch,
+    );
+    const lines = editorLines(space, room, pitch, false, keep);
+    assert.equal(trim, expectedTrim);
+    assert.equal(lines, expectedLines);
+    assert.ok(room - lines * pitch >= feedback + 20 + 20 - trim);
+  }
+});
+
+test("a longer reason can consume the remaining end space but never the two draft lines", () => {
+  const { keep, trim } = deliveryClearance(86, 24, 16, 103);
+  assert.equal(trim, 12);
+  assert.equal(editorLines(278, 151, 24, false, keep), 2);
+  assert.ok(86 + 20 - trim <= 103);
+  const expanded = deliveryClearance(70, 24, 16, 317 - 48);
+  assert.equal(expanded.trim, 0);
+  assert.equal(editorLines(434, 317, 24, false, expanded.keep), 5);
 });

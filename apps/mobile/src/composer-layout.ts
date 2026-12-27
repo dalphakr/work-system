@@ -17,10 +17,29 @@ export function editorLines(
   );
 }
 
+// Both streams leave 20px after the last action with the keyboard up.
+// Give back at most 12px to fit the last line of ink above two draft lines.
+// Measure to the actions, not to a stream end already shortened by this fit.
+export function deliveryClearance(
+  feedback: number,
+  bodyLine: number,
+  bodyFont: number,
+  remaining: number,
+) {
+  const ink = bodyLine - Math.max(0, (bodyLine - bodyFont) / 2);
+  const needed = Math.ceil(ink + feedback + 20);
+  const trim = Math.min(12, Math.max(0, Math.ceil(needed - remaining)));
+  return { keep: needed - trim, trim };
+}
+
 // Only the last row can compete with the next draft. The timeline owns
 // scroll position and decides whether its reader is following the end.
-function recoverySpace(tail: Element | null | undefined) {
-  if (!tail || tail.hasAttribute("hidden")) return 0;
+function recoverySpace(
+  tail: HTMLElement | null | undefined,
+  remaining: number,
+) {
+  const none = { keep: 0, trim: 0 };
+  if (!tail || tail.hidden) return none;
   const last = tail.lastElementChild?.lastElementChild;
   const recovery = last
     ? last.matches(".m-delivery-undo")
@@ -28,21 +47,33 @@ function recoverySpace(tail: Element | null | undefined) {
       : last.querySelector(".m-delivery-error")
     : tail.previousElementSibling?.querySelector(".m-delete-feedback");
   const stream = recovery?.closest(".m-stream");
-  if (!stream || !recovery) return 0;
-  let top = recovery.getBoundingClientRect().top;
-  // A failed reply needs enough context to identify what is being retried.
-  // Keep just its last line, even for a long message or an attachment.
-  const body = stream.classList.contains("m-thread-stream")
-    ? recovery.previousElementSibling
-    : null;
-  if (body?.classList.contains("m-pending-body")) {
-    const box = body.getBoundingClientRect();
-    top = Math.max(
-      box.top,
-      box.bottom - Number.parseFloat(getComputedStyle(body).lineHeight),
+  if (!stream || !recovery) return none;
+  const box = recovery.getBoundingClientRect();
+  const body = recovery.previousElementSibling;
+  if (
+    tail.hasAttribute("data-delivery-keyboard") &&
+    body?.classList.contains("m-pending-body")
+  ) {
+    const style = getComputedStyle(body);
+    return deliveryClearance(
+      box.bottom - body.getBoundingClientRect().bottom,
+      Number.parseFloat(style.lineHeight),
+      Number.parseFloat(style.fontSize),
+      remaining,
     );
   }
-  return Math.max(0, Math.ceil(stream.getBoundingClientRect().bottom - top));
+  let top = box.top;
+  if (body?.classList.contains("m-pending-body")) {
+    const text = body.getBoundingClientRect();
+    top = Math.max(
+      text.top,
+      text.bottom - Number.parseFloat(getComputedStyle(body).lineHeight),
+    );
+  }
+  return {
+    keep: Math.max(0, Math.ceil(stream.getBoundingClientRect().bottom - top)),
+    trim: 0,
+  };
 }
 
 // A pinned failure, one complete draft line and the actions take priority.
@@ -241,7 +272,7 @@ export function useComposerLayout(
     const panel = page?.closest<HTMLElement>(".m-sheet-panel");
     const tail = root.hasAttribute("data-edit")
       ? null
-      : scroll?.querySelector(".m-stream-tail");
+      : scroll?.querySelector<HTMLElement>(".m-stream-tail");
     const tools = card.querySelector<HTMLElement>(".m-compose-tools");
     const actions = card.querySelector<HTMLElement>(".m-compose-actions");
     const uploads = card.querySelector<HTMLElement>(".m-uploads");
@@ -320,14 +351,14 @@ export function useComposerLayout(
         line,
         actions?.offsetHeight ?? 0,
       );
-      const keep = recoverySpace(tail);
-      const lines = editorLines(
-        space,
-        available - rest - upload.reserve,
-        line,
-        !!list,
-        keep,
+      const room = available - rest - upload.reserve;
+      const { keep, trim } = recoverySpace(
+        tail,
+        room - Math.min(editor.scrollHeight, 2 * line),
       );
+      const lines = editorLines(space, room, line, !!list, keep);
+      if (tail && trim) px(tail, "--delivery-trim", trim);
+      else tail?.style.removeProperty("--delivery-trim");
       root.toggleAttribute("data-recovery", keep > 0);
       card.toggleAttribute("data-pin-upload", upload.pin);
       px(root, "--compose-space", space);
@@ -407,11 +438,23 @@ export function useComposerLayout(
     // Do not watch the browser's composing text nodes.
     const contents = new MutationObserver(fit);
     contents.observe(card, { childList: true });
+    if (tail)
+      contents.observe(tail, {
+        attributeFilter: ["hidden", "data-delivery-keyboard"],
+      });
     if (list) contents.observe(list, { childList: true });
     if (actions) contents.observe(actions, { childList: true });
     if (uploads) contents.observe(uploads, { childList: true });
     fields?.addEventListener("scroll", edges);
+    const moveCaret = () => {
+      if (
+        root.hasAttribute("data-recovery") &&
+        document.activeElement === editor
+      )
+        typing();
+    };
     editor.addEventListener("input", typing);
+    if (tail) document.addEventListener("selectionchange", moveCaret);
     card.addEventListener("scroll", edges);
     strip?.addEventListener("scroll", edges);
     window.visualViewport?.addEventListener("resize", fit);
@@ -421,6 +464,8 @@ export function useComposerLayout(
       contents.disconnect();
       fields?.removeEventListener("scroll", edges);
       editor.removeEventListener("input", typing);
+      document.removeEventListener("selectionchange", moveCaret);
+      tail?.style.removeProperty("--delivery-trim");
       card.removeEventListener("scroll", edges);
       strip?.removeEventListener("scroll", edges);
       window.visualViewport?.removeEventListener("resize", fit);
