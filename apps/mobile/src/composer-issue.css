@@ -1,36 +1,41 @@
+.m-compose-issue-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
 .m-issue-fields {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 12px 4px;
+  padding: 4px 8px 0;
+  font: var(--t-label);
 }
 .m-issue-field {
   position: relative;
+  isolation: isolate;
   display: inline-flex;
-  flex: none;
+  justify-content: center;
   align-items: center;
   gap: 6px;
-  white-space: nowrap;
-  min-height: max(calc(var(--m-hit) - 8px), min(1.875rem, 45px));
-  padding: 2px 10px;
+  min-width: var(--m-hit);
+  min-height: var(--m-hit);
+  padding: 4px 14px;
   border-radius: 999px;
-  background: var(--m-canvas);
-  font: var(--t-label);
-  font-size: min(0.875rem, 21px);
-  line-height: min(1.25rem, 30px);
+  font: inherit;
   color: var(--m-ink);
+  text-align: center;
 }
-button.m-issue-field::before {
+.m-issue-field::before {
   content: "";
   position: absolute;
-  inset: -4px;
-}
-.m-issue-field svg,
-:where(.m-compose[data-issue]) .m-type svg {
-  width: min(1rem, 24px);
-  height: min(1rem, 24px);
+  z-index: -1;
+  inset: 4px;
+  border-radius: inherit;
+  background: var(--m-canvas);
 }
 .m-issue-field svg {
+  width: min(1rem, 24px);
+  height: min(1rem, 24px);
   color: var(--m-ink-nav);
 }
 .m-issue-field[data-unset] {
@@ -38,15 +43,111 @@ button.m-issue-field::before {
 }
 .m-issue-field input[type="date"] {
   position: absolute;
-  inset: -4px;
-  width: calc(100% + 8px);
-  height: calc(100% + 8px);
+  inset: 0;
+  width: 100%;
+  height: 100%;
   min-width: 0;
   opacity: 0;
 }
-html[data-input="keyboard"] .m-issue-field:has(input:focus) {
-  outline: 2px solid var(--m-focus-halo);
-  outline-offset: -2px;
+.m-short-priority,
+.m-issue-fields[data-fit="icons"] button .m-issue-value,
+.m-issue-fields[data-fit="tight"] .m-issue-value:has(+ .m-short-priority),
+.m-issue-fields[data-fit="priority-icon"]
+  .m-issue-field:first-child
+  .m-issue-value {
+  display: none;
+}
+.m-issue-fields[data-fit="tight"] .m-short-priority {
+  display: inline;
+}
+.m-issue-fields:not([data-fit="full"]) .m-issue-field {
+  padding-inline: 11px;
+  gap: 4px;
+}
+.m-mirror-held {
+  flex: 0 0 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 2px 8px 4px;
+  font: var(--t-secondary);
+  color: color-mix(in srgb, var(--m-ink-2) 84%, var(--m-ink));
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.m-mirror-held svg {
+  width: 18px;
+  height: 16px;
+  margin-top: calc((1lh - 16px) / 2);
+}
+.m-mirror-held :where(span[aria-hidden]) {
+  display: none;
+}
+.m-issue-fields[data-fit="paired"] {
+  display: grid;
+  grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+  padding: 0 4px;
+}
+.m-issue-fields[data-fit="paired"] .m-issue-field {
+  padding-inline: 9px;
+  line-height: min(1.25rem, 36px);
+  overflow-wrap: anywhere;
+}
+:where(.m-issue-fields[data-fit="paired"]) .m-issue-field svg {
+  width: 20px;
+  height: 20px;
+}
+.m-issue-fields:is([data-fit="priority-icon"], [data-fit="icons"])
+  .m-issue-field:first-child,
+.m-issue-fields[data-fit="icons"] button.m-issue-field {
+  width: var(--m-hit);
+  padding-inline: 4px;
+}
+.m-issue-fields[data-fit="paired"] .m-issue-field:first-child {
+  padding-inline: 8px;
+}
+:where(.m-issue-fields[data-fit="paired"]) .m-issue-field:first-child svg {
+  display: none;
+}
+.m-issue-fields[data-fit="paired"] .m-issue-field:first-child[data-unset] {
+  color: var(--m-ink-nav);
+}
+.m-issue-fields[data-fit="paired"] label.m-issue-field {
+  justify-self: start;
+  max-width: 100%;
+  padding-inline: 12px;
+}
+.m-issue-fields[data-fit="paired"] label.m-issue-field[data-unset] {
+  padding-inline: 7px;
+}
+.m-issue-fields[data-fit="paired"] .m-mirror-held {
+  grid-column: 1 / -1;
+}
+.m-compose[data-compact-tools] .m-mirror-held {
+  position: relative;
+  font: var(--t-caption);
+  font-weight: 400;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+}
+.m-compose[data-compact-tools]
+  .m-issue-fields[data-fit="paired"]
+  .m-mirror-held {
+  grid-column: 2;
+}
+:where(.m-compose)[data-compact-tools] .m-mirror-held svg {
+  display: none;
+}
+.m-compose[data-compact-tools] .m-mirror-held :where(span:not([aria-hidden])) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.m-compose[data-compact-tools] .m-mirror-held :where(span[aria-hidden]) {
+  display: inline;
 }
 .m-issue-choice,
 .m-issue-choices > button {
@@ -188,4 +289,8 @@ html[data-input="keyboard"] .m-issue-field:has(input:focus) {
 }
 :root[data-platform="ios"] .m-issue-notice .dlg-actions .m-issue-view {
   font-weight: 600;
+}
+html[data-input="keyboard"] .m-issue-field:has(input:focus) {
+  outline: 2px solid var(--m-focus-halo);
+  outline-offset: -2px;
 }

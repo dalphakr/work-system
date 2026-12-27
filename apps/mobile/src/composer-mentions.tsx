@@ -1,13 +1,15 @@
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { githubCommands } from "@work-system/protocol/projects";
-import { BotIcon, UsersIcon } from "lucide-react";
+import { ArrowDownIcon, BotIcon, UsersIcon } from "lucide-react";
 import {
   type MouseEvent,
   type PointerEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
 } from "react";
 import type { Channel } from "./api";
+import { revealSuggestion } from "./composer-layout";
 import { escapeText } from "./composer-text";
 import { Avatar, Problem, Row, useDebounced } from "./ui";
 import { useRead } from "./workspace";
@@ -37,8 +39,13 @@ export function Mentions({
     { query },
     !direct && query.length <= 100,
   );
-  const matches = (name: string) =>
-    name.toLocaleLowerCase().includes(term.toLocaleLowerCase());
+  const needle = term.toLocaleLowerCase();
+  const matches = (name: string) => name.toLocaleLowerCase().includes(needle);
+  const avatars = useMemo(
+    () =>
+      new Map(channel.participants.map((person) => [person.id, person.avatar])),
+    [channel.participants],
+  );
   const members = people.data?.filter((p) => matches(`${p.name} ${p.email}`));
   const bots = agents.data?.filter(
     (a) => a.status !== "disconnected" && matches(a.alias),
@@ -53,6 +60,17 @@ export function Mentions({
   const groups = teams.data?.teams.filter((t) =>
     matches(`${t.organization}/${t.slug} ${t.name}`),
   );
+  const upcoming = [
+    (direct || bots?.length) && "Agents",
+    !direct && groups?.length && "Teams",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const single =
+    !direct &&
+    !people.error &&
+    !agents.error &&
+    (members?.length ?? 0) + (bots?.length ?? 0) + (groups?.length ?? 0) === 1;
   const list = useRef<HTMLElement>(null);
   const previousTerm = useRef(term);
   // Some WebViews move the selection or omit the compatibility click when
@@ -147,13 +165,10 @@ export function Mentions({
         "",
       );
     } else {
-      const bounds = el.getBoundingClientRect();
-      const row = chosen.getBoundingClientRect();
-      if (row.top < bounds.top) el.scrollTop += row.top - bounds.top;
-      if (row.bottom > bounds.bottom)
-        el.scrollTop += row.bottom - bounds.bottom;
+      revealSuggestion(el, chosen);
     }
     const measure = () => {
+      el.toggleAttribute("data-scrolled", el.scrollTop > 1);
       el.toggleAttribute(
         "data-more",
         el.scrollTop + el.clientHeight + 1 < el.scrollHeight,
@@ -172,24 +187,33 @@ export function Mentions({
     if (list.current) list.current.scrollTop = 0;
   }, [term]);
   return (
-    <section ref={list} className="m-suggestions" aria-label="Mentions">
-      {!!members?.length && <h3>People</h3>}
+    <section
+      ref={list}
+      className="m-suggestions m-mentions"
+      aria-label="Mentions"
+      data-single={single || undefined}
+    >
+      {!single && !!members?.length && (
+        <h3>
+          People
+          {upcoming && (
+            <span aria-hidden>
+              {upcoming}
+              <ArrowDownIcon size={18} />
+            </span>
+          )}
+        </h3>
+      )}
       {members?.map((p) => (
         <Row
           key={p.id}
           label={p.name}
           aria-label={`${p.name}, ${p.email}`}
-          prefix={
-            <Avatar
-              name={p.name}
-              size={32}
-              url={channel.participants.find((v) => v.id === p.id)?.avatar}
-            />
-          }
+          prefix={<Avatar name={p.name} size={40} url={avatars.get(p.id)} />}
           {...choice(`[@${escapeText(p.name)}](member://${p.id}) `)}
         />
       ))}
-      {(direct || !!bots?.length) && <h3>Agents</h3>}
+      {!single && (direct || !!bots?.length) && <h3>Agents</h3>}
       {direct ? (
         <p>Cloud agents can't be called in direct messages.</p>
       ) : (
@@ -197,7 +221,7 @@ export function Mentions({
           <Row
             key={a.id}
             prefix={
-              <span className="m-avatar">
+              <span className="m-avatar" aria-hidden>
                 <BotIcon size={16} />
               </span>
             }
@@ -209,7 +233,7 @@ export function Mentions({
           />
         ))
       )}
-      {!direct && !!groups?.length && <h3>Teams</h3>}
+      {!single && !direct && !!groups?.length && <h3>Teams</h3>}
       {!direct &&
         groups?.map((team) => {
           const name = `@${team.organization}/${team.slug}`;
@@ -217,11 +241,17 @@ export function Mentions({
             <Row
               key={name}
               prefix={
-                <span className="m-avatar">
+                <span className="m-avatar" aria-hidden>
                   <UsersIcon size={16} />
                 </span>
               }
-              label={name}
+              aria-label={name}
+              label={
+                <>
+                  @{team.organization}
+                  <wbr />/{team.slug}
+                </>
+              }
               {...choice(`${name} `)}
             />
           );

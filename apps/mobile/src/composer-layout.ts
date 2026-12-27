@@ -110,6 +110,25 @@ export function suggestionRoom(
   return { tight, reserve: Math.max(0, Math.min(minimum, available)) };
 }
 
+// The single filtered match occupies the entire surface. In a group,
+// prefer a heading and one whole result over a cropped second result.
+export function mentionRoom(
+  available: number,
+  heading: number,
+  first: number,
+  second: number,
+) {
+  if (!heading) return suggestionRoom(available, 0, first + 2);
+  const rows = first + second + 8;
+  if (available < first + heading)
+    return suggestionRoom(available, heading, rows);
+  return suggestionRoom(
+    available,
+    heading,
+    Math.min(rows, available - heading),
+  );
+}
+
 export function formatSlots(room: number, hit: number, total: number) {
   const slots = Math.floor(room / hit);
   return slots >= total ? total : Math.max(1, slots - 1);
@@ -128,12 +147,80 @@ export function issueLabelFits(
   return insets + 4 * hit + pill <= width;
 }
 
-function stripEdges(strip: HTMLElement) {
-  strip.toggleAttribute("data-left", strip.scrollLeft > 2);
-  strip.toggleAttribute(
-    "data-right",
-    strip.scrollWidth - strip.scrollLeft - strip.clientWidth > 2,
-  );
+export function compactReply(space: number, font: number, hasFields: boolean) {
+  return hasFields && space < 330 && font >= 24;
+}
+
+// Widths include the clear space around each pill. The date stays readable
+// even when priority and status need their own line.
+export function issueFieldFit(
+  width: number,
+  hit: number,
+  font: number,
+  priority: number,
+  shortPriority: number,
+  status: number,
+  date: number,
+) {
+  const icon = Math.min(font, 24);
+  const room = width - 16;
+  const full = (text: number) => Math.max(hit, 28 + icon + 6 + text);
+  const tight = (text: number) => Math.max(hit, 22 + icon + 4 + text);
+  if (full(priority) + full(status) + full(date) <= room) return "full";
+  if (tight(shortPriority) + tight(status) + tight(date) <= room)
+    return "tight";
+  if (font >= 24 && width <= 288) return "paired";
+  if (hit + tight(status) + tight(date) <= room) return "priority-icon";
+  if (2 * hit + tight(date) <= room) return "icons";
+  return "paired";
+}
+
+function measureFields(fields: HTMLElement) {
+  const context = document.createElement("canvas").getContext("2d");
+  let last = "";
+  return (font: number) => {
+    const [priority, status, date] = fields.querySelectorAll(".m-issue-value");
+    if (!context || !priority || !status || !date) return;
+    const style = getComputedStyle(fields);
+    const hit = Number.parseFloat(style.getPropertyValue("--m-hit"));
+    const key = [
+      fields.clientWidth,
+      hit,
+      font,
+      priority.textContent,
+      status.textContent,
+      date.textContent,
+    ].join("/");
+    if (key === last) return;
+    last = key;
+    context.font = `500 ${font * 0.875}px ${style.fontFamily}`;
+    const size = (text: string | null) => context.measureText(text ?? "").width;
+    fields.dataset.fit = issueFieldFit(
+      fields.clientWidth,
+      hit,
+      font,
+      size(priority.textContent),
+      size(
+        fields.querySelector(".m-short-priority")?.textContent ??
+          priority.textContent,
+      ),
+      size(status.textContent),
+      size(date.textContent),
+    );
+  };
+}
+
+export function revealSuggestion(list: HTMLElement, row: HTMLElement) {
+  const bounds = list.getBoundingClientRect();
+  const item = row.getBoundingClientRect();
+  const heading = list.matches(".m-mentions:not([data-tight])")
+    ? (list.querySelector("h3")?.offsetHeight ?? 0)
+    : 0;
+  const top = bounds.top + heading + list.clientTop;
+  if (item.top < top || item.height > list.clientHeight - heading)
+    list.scrollTop += item.top - top;
+  else if (item.bottom > bounds.bottom - list.clientTop)
+    list.scrollTop += item.bottom - bounds.bottom + list.clientTop;
 }
 
 // Only scroll the tool strip. scrollIntoView can also move the card and
@@ -254,6 +341,8 @@ export function useComposerLayout(
       card.removeAttribute("data-more-below");
       card.removeAttribute("data-wrap-fields");
       card.removeAttribute("data-pin-upload");
+      root.removeAttribute("data-compact-tools");
+      root.removeAttribute("data-compact-upload");
       root.removeAttribute("data-recovery");
       root.style.removeProperty("--compose-list");
       root.style.removeProperty("--compose-lines");
@@ -274,6 +363,7 @@ export function useComposerLayout(
     const fields = hasIssue
       ? card.querySelector<HTMLElement>(".m-issue-fields")
       : null;
+    const sizeFields = fields && measureFields(fields);
     const list = trigger
       ? root.querySelector<HTMLElement>(".m-suggestions")
       : null;
@@ -284,7 +374,6 @@ export function useComposerLayout(
         "data-more-below",
         card.scrollHeight - card.clientHeight - card.scrollTop > 2,
       );
-      if (fields) stripEdges(fields);
     };
     let line = 0;
     const fit = () => {
@@ -303,11 +392,28 @@ export function useComposerLayout(
         const padding = Number.parseFloat(getComputedStyle(page).paddingBottom);
         space = Math.min(space, limit || space) - chrome - padding;
       }
+      const font = Number.parseFloat(getComputedStyle(editor).fontSize);
+      const compact = compactReply(
+        space,
+        font,
+        !!fields || !!actions?.querySelector(".m-mirror"),
+      );
+      const pin = root.hasAttribute("data-edit")
+        ? null
+        : uploads?.querySelector<HTMLElement>(".m-upload-pin");
+      const clampUpload =
+        !!pin &&
+        space < 330 &&
+        root.clientWidth <= 320 &&
+        font <= 16 &&
+        document.documentElement.dataset.platform === "android";
+      root.toggleAttribute("data-compact-tools", compact);
+      root.toggleAttribute("data-compact-upload", clampUpload);
+      sizeFields?.(font);
       line = Number.parseFloat(getComputedStyle(editor).lineHeight);
       if (!line || space <= 0) return;
-      // A wrapped fallback must not cover the entire editing viewport.
       const firstField = fields?.firstElementChild;
-      const lastField = fields?.lastElementChild;
+      const lastField = fields?.querySelector("label");
       card.toggleAttribute(
         "data-wrap-fields",
         !!firstField &&
@@ -323,23 +429,29 @@ export function useComposerLayout(
       const heading = title
         ? Number.parseFloat(getComputedStyle(title).lineHeight) + 12
         : 0;
-      const { reserve, tight } = suggestionRoom(
-        space - extra - rest - line,
-        heading,
-        rows?.[0]
-          ? 14 + rows[0].offsetHeight * Math.min(1.5, rows.length)
-          : list
-            ? list.scrollHeight + 2
-            : 0,
-      );
+      const aboveLine = space - extra - rest - line;
+      const { reserve, tight } =
+        rows?.[0] && list?.classList.contains("m-mentions")
+          ? mentionRoom(
+              aboveLine,
+              heading,
+              rows[0].offsetHeight,
+              rows[1]?.offsetHeight ?? 0,
+            )
+          : suggestionRoom(
+              aboveLine,
+              heading,
+              rows?.[0]
+                ? 14 + rows[0].offsetHeight * Math.min(1.5, rows.length)
+                : list
+                  ? list.scrollHeight + 2
+                  : 0,
+            );
       list?.toggleAttribute("data-tight", tight);
       const available = space - extra - reserve;
-      const pin = root.hasAttribute("data-edit")
-        ? null
-        : uploads?.querySelector<HTMLElement>(".m-upload-pin");
       const upload = uploadRoom(
         available,
-        pin
+        pin && !clampUpload
           ? pin.offsetHeight + (card.hasAttribute("data-pin-upload") ? 0 : 8)
           : 0,
         line,
@@ -350,7 +462,7 @@ export function useComposerLayout(
         tail,
         room - Math.min(editor.scrollHeight, 2 * line),
       );
-      const lines = editorLines(space, room, line, !!list, keep);
+      const lines = compact ? 1 : editorLines(space, room, line, !!list, keep);
       if (tail && trim) px(tail, "--delivery-trim", trim);
       else tail?.style.removeProperty("--delivery-trim");
       root.toggleAttribute("data-recovery", keep > 0);
@@ -391,7 +503,11 @@ export function useComposerLayout(
         }
       }
       edges();
-      revealCaret(editor, card, line);
+      if (
+        !clampUpload ||
+        !uploads?.querySelector('.m-upload-count[aria-expanded="true"]')
+      )
+        revealCaret(editor, card, line);
     };
     const resize = new ResizeObserver(fit);
     for (const el of [
@@ -418,7 +534,8 @@ export function useComposerLayout(
       if (
         line &&
         (card.scrollHeight > card.clientHeight ||
-          (root.hasAttribute("data-recovery") &&
+          ((root.hasAttribute("data-recovery") ||
+            root.hasAttribute("data-compact-tools")) &&
             editor.scrollHeight > editor.clientHeight))
       )
         revealCaret(editor, card, line);
@@ -435,11 +552,22 @@ export function useComposerLayout(
     if (actions) contents.observe(actions, { childList: true });
     // Pinned uploads use display: contents. Their own box does not resize
     // when a blocked send adds a line inside the attachment tile.
-    if (uploads) contents.observe(uploads, { childList: true, subtree: true });
-    fields?.addEventListener("scroll", edges);
+    if (uploads)
+      contents.observe(uploads, {
+        childList: true,
+        subtree: true,
+        attributeFilter: ["aria-expanded"],
+      });
+    if (fields)
+      contents.observe(fields, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
     const moveCaret = () => {
       if (
-        root.hasAttribute("data-recovery") &&
+        (root.hasAttribute("data-recovery") ||
+          root.hasAttribute("data-compact-tools")) &&
         document.activeElement === editor
       )
         typing();
@@ -452,7 +580,6 @@ export function useComposerLayout(
     return () => {
       resize.disconnect();
       contents.disconnect();
-      fields?.removeEventListener("scroll", edges);
       editor.removeEventListener("input", typing);
       document.removeEventListener("selectionchange", moveCaret);
       tail?.style.removeProperty("--delivery-trim");

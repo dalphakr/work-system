@@ -8,6 +8,7 @@ import {
   CircleIcon,
   CircleXIcon,
   GitPullRequestIcon,
+  InfoIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Draft } from "./drafts";
@@ -150,7 +151,16 @@ export function PriorityPicker({
       }}
     >
       <Signal value={value} size={16} />
-      {name}
+      {composer ? (
+        <>
+          <span className="m-issue-value">{name}</span>
+          {value === "none" && (
+            <span className="m-short-priority">Priority</span>
+          )}
+        </>
+      ) : (
+        name
+      )}
     </button>
   );
 }
@@ -159,11 +169,13 @@ export function ComposerIssueFields({
   value,
   update,
   details,
+  held,
   showPriority,
 }: {
   value: NewIssue;
   update: (patch: Partial<NewIssue>) => void;
   details: () => void;
+  held?: { id: string; destination: string };
   showPriority: (choices: ReactNode) => void;
 }) {
   const Status = statusIcons[value.status];
@@ -175,20 +187,7 @@ export function ComposerIssueFields({
     });
   return (
     <fieldset className="m-compose-issue-group" aria-label="Issue fields">
-      <div
-        className="m-issue-fields"
-        onFocusCapture={(event) => {
-          const row = event.currentTarget;
-          const field = event.target.closest(".m-issue-field");
-          if (!field || row.scrollWidth <= row.clientWidth) return;
-          const box = row.getBoundingClientRect();
-          const chip = field.getBoundingClientRect();
-          if (chip.left < box.left + 24)
-            row.scrollLeft += chip.left - box.left - 24;
-          else if (chip.right > box.right - 24)
-            row.scrollLeft += chip.right - box.right + 24;
-        }}
-      >
+      <div className="m-issue-fields">
         <PriorityPicker
           composer
           showPriority={showPriority}
@@ -203,11 +202,11 @@ export function ComposerIssueFields({
           onClick={details}
         >
           <Status size={16} aria-hidden />
-          {statusNames[value.status]}
+          <span className="m-issue-value">{statusNames[value.status]}</span>
         </button>
         <label className="m-issue-field" data-unset={!day || undefined}>
           <CalendarIcon size={16} aria-hidden />
-          {day || "Due date"}
+          <span className="m-issue-value">{day || "Due date"}</span>
           <input
             type="date"
             aria-label={day ? `Due ${day}` : "Set due date"}
@@ -217,6 +216,13 @@ export function ComposerIssueFields({
             }
           />
         </label>
+        {held && (
+          <div className="m-mirror-held" role="status" id={held.id}>
+            <InfoIcon size={16} aria-hidden />
+            <span>Not sent to {held.destination} while Issue is on</span>
+            <span aria-hidden>Thread only</span>
+          </div>
+        )}
       </div>
     </fieldset>
   );

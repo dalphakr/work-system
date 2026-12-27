@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   caretOffset,
+  compactReply,
   deliveryClearance,
   editorLines,
   formatSlots,
+  issueFieldFit,
+  mentionRoom,
   suggestionRoom,
   uploadRoom,
 } from "../src/composer-layout.ts";
@@ -45,6 +48,48 @@ test("formatting reserves a whole paging target, and none when every command fit
   }
   assert.equal(formatSlots(11 * 48, 48, 11), 11);
   assert.equal(formatSlots(11 * 48 - 1, 48, 11), 9);
+});
+
+test("short enlarged replies keep two tools between Formatting and Send at 320", () => {
+  assert.equal(compactReply(329, 24, true), true);
+  assert.equal(compactReply(330, 24, true), false);
+  assert.equal(compactReply(278, 16, true), false);
+  assert.equal(compactReply(278, 32, false), false);
+  for (const hit of [44, 48]) {
+    const room = 320 - 32 - 3 * hit;
+    const shown = formatSlots(room, hit, 11);
+    assert.equal(shown, 2);
+    assert.ok((shown + 1) * hit <= room);
+  }
+  assert.equal(caretOffset(46, 40, 44, 44), 44);
+});
+
+test("reply fields keep the date and expose both values at 320 with double text", () => {
+  for (const hit of [44, 48]) {
+    assert.equal(issueFieldFit(370, hit, 16, 68, 47, 35, 58), "full");
+    assert.equal(issueFieldFit(288, hit, 16, 68, 47, 35, 58), "tight");
+    assert.equal(issueFieldFit(288, hit, 16, 68, 47, 35, 46), "tight");
+    assert.equal(issueFieldFit(288, hit, 32, 136, 94, 70, 92), "paired");
+    assert.equal(issueFieldFit(288, hit, 32, 136, 94, 175, 116), "paired");
+    assert.equal(
+      issueFieldFit(370, hit, 32, 136, 94, 70, 116),
+      "priority-icon",
+    );
+    assert.equal(issueFieldFit(370, hit, 32, 136, 94, 175, 116), "icons");
+  }
+});
+
+test("mention groups keep a sticky heading and the filtered result yields space to the draft", () => {
+  assert.deepEqual(mentionRoom(160, 36, 56, 56), {
+    tight: false,
+    reserve: 156,
+  });
+  assert.deepEqual(mentionRoom(120, 36, 56, 56), {
+    tight: false,
+    reserve: 120,
+  });
+  assert.deepEqual(mentionRoom(110, 0, 56, 0), { tight: false, reserve: 58 });
+  assert.deepEqual(mentionRoom(72, 36, 56, 56), { tight: true, reserve: 72 });
 });
 
 test("a following draft gives the newest failure room without losing its last two lines", () => {

@@ -230,13 +230,6 @@
     margin-top: max(0px, (1rem - 24px) / 2);
   }
 }
-.m-compose .m-writing:focus,
-.m-compose .m-writing:focus-visible,
-html[data-input="keyboard"] .m-compose .m-compose-main .m-writing:focus,
-.m-compose-form :is(input, select, textarea):focus {
-  outline: none;
-  box-shadow: none;
-}
 html[data-input="keyboard"] .m-compose-card:has(.m-writing:focus[data-arrived]),
 html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
   box-shadow:
@@ -489,6 +482,48 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
     position: relative;
     display: inline;
   }
+}
+.m-upload-count,
+.m-compose[data-compact-upload]
+  .m-upload-count[aria-expanded="false"]
+  + .m-upload-list,
+.m-compose[data-compact-upload] .m-upload-errors .m-upload-preview {
+  display: none;
+}
+.m-compose[data-compact-upload] {
+  padding-block: 4px calc(4px + var(--safe-bottom));
+}
+.m-compose[data-compact-upload] .m-upload-errors {
+  padding: 6px 8px 0;
+}
+.m-compose[data-compact-upload] .m-upload-errors .m-upload-tile {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 0 0 6px 8px;
+  gap: 0 8px;
+}
+.m-compose[data-compact-upload] .m-upload-actions {
+  grid-area: 1 / 2;
+}
+.m-compose[data-compact-upload] .m-upload-count {
+  display: flex;
+  position: relative;
+  margin-left: auto;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 12px;
+  min-height: 24px;
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+  border-radius: var(--m-radius);
+}
+.m-compose[data-compact-upload] .m-upload-count::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 -6px;
+  height: var(--m-hit);
+}
+.m-compose[data-compact-upload] .m-compose-main {
+  padding-block: 6px 0;
 }
 .m-thread-panel:has(> .m-stream-tail:not([hidden]) [data-discarded-id])
   > .m-chat-state {
@@ -802,7 +837,7 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   opacity: 0.85;
 }
 .m-mirror {
-  --check-size: min(1.125rem, 22px);
+  --check-size: min(1.125rem, 27px);
   display: grid;
   grid-template-columns: var(--check-size) minmax(0, 1fr);
   width: 100%;
@@ -812,8 +847,6 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   gap: 10px;
   text-align: left;
   font: var(--t-secondary);
-  font-size: min(0.875rem, 18px);
-  line-height: min(1.25rem, 24px);
   color: var(--m-ink-nav);
 }
 .m-mirror span:first-child {
@@ -850,7 +883,7 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   display: inline-block;
   max-width: 100%;
   vertical-align: bottom;
-  line-height: calc(1.5rem - 2px);
+  line-height: calc(var(--compose-leading, 1.5rem) - 2px);
   white-space: normal;
 }
 .m-compose-token {
@@ -898,10 +931,10 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   inset: auto;
   margin-bottom: 4px;
 }
-.m-sheet-body > .m-compose .m-suggestions[data-more] {
+.m-sheet-body > .m-compose .m-suggestions[data-more]:not(.m-mentions) {
   mask-image: linear-gradient(to bottom, black calc(100% - 40px), transparent);
 }
-.m-page > .m-compose:has(.m-suggestions[data-more])::before {
+.m-page > .m-compose:has(.m-suggestions[data-more]:not(.m-mentions))::before {
   content: "";
   pointer-events: none;
   position: absolute;
@@ -915,14 +948,6 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   padding: 8px 16px 4px;
   color: var(--m-ink-2);
   font: var(--t-caption);
-}
-.m-suggestions[data-tight] h3 {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 .m-suggestions p {
   padding: 8px 16px 12px;
@@ -940,32 +965,108 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   border-radius: 0;
   touch-action: pan-y;
 }
-.m-suggestions .m-row:is([data-current], :active) {
-  background: var(--m-press-raised);
-}
 .m-suggestions .m-avatar {
   background: var(--m-fill);
   border: 0;
 }
-:root[data-platform="android"] .m-suggestions .f-avatar {
-  min-width: min(2rem, 48px);
-  min-height: min(2rem, 48px);
+.m-mentions {
+  padding: 0 4px 6px;
+  scroll-padding-top: calc(min(1rem, 24px) + 12px);
 }
-.m-suggestions .m-row:is([data-current], :active) :is(.m-avatar, .f-avatar) {
+.m-mentions h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 12px;
   background: var(--m-raised);
+  font-size: min(0.75rem, 20px);
+  line-height: min(1rem, 24px);
 }
-.m-suggestions :where(.m-row-label) small {
+.m-suggestions[data-tight] h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.m-mentions h3 :where(span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: min(0.75rem, 17px);
+  font-weight: 400;
+}
+.m-mentions:is(:not([data-more]), [data-scrolled]) h3 :where(span) {
+  visibility: hidden;
+}
+.m-mentions .m-row {
+  --avatar: min(2rem, 40px);
+  --name-line: min(1.375rem, 40px);
+  position: relative;
+  align-items: flex-start;
+  padding: 8px 12px;
+  line-height: var(--name-line);
+  border-radius: var(--m-radius);
+}
+.m-mentions .m-row-label {
+  gap: 0;
+  padding-block: max(0px, (var(--avatar) - var(--name-line)) / 2);
+  justify-content: flex-start;
+  min-height: 0;
+}
+.m-mentions .m-row-label > :is(span, small) {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.m-mentions .m-row-label small {
   font: var(--t-caption);
+  font-size: min(0.75rem, 20px);
+  line-height: min(1rem, 22px);
   font-weight: 400;
   color: var(--m-ink-2);
 }
-.m-suggestions .m-avatar {
-  width: min(2rem, 48px);
-  height: min(2rem, 48px);
-  color: var(--m-ink);
+.m-mentions :is(.f-avatar, .m-avatar) {
+  width: var(--avatar);
+  height: var(--avatar);
+  max-width: var(--avatar);
+  max-height: var(--avatar);
+  color: var(--m-ink-nav);
 }
-.m-suggestions .m-avatar svg {
+.m-mentions .m-avatar svg {
+  width: min(1rem, 22px);
+  height: min(1rem, 22px);
   stroke-width: 1.75;
+}
+.m-suggestions .m-row:is([data-current], :active) {
+  background: var(--m-press-raised);
+}
+.m-mentions .m-row:is([data-current], :active) {
+  background: color-mix(in srgb, var(--m-ink) 7%, var(--m-raised));
+}
+.m-mentions .m-row:is([data-current], :active) :is(.f-avatar, .m-avatar) {
+  background: color-mix(in srgb, var(--m-ink) 14%, var(--m-fill));
+}
+.m-mentions
+  .m-row:not([data-current], :active)
+  + .m-row:not([data-current], :active)::after {
+  content: "";
+  position: absolute;
+  inset: 0 12px auto calc(var(--avatar) + 24px);
+  height: 1px;
+  background: var(--m-line);
+}
+.m-mentions[data-single] {
+  padding: 0;
+  scroll-padding-top: 0;
+}
+.m-mentions[data-single] .m-row {
+  padding-inline: 16px;
+  border-radius: 0;
 }
 .m-mirror span:first-child svg {
   width: min(0.875rem, 21px);
@@ -1027,43 +1128,94 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   height: 20px;
   background: var(--m-line-strong);
 }
-.m-issue-fields[data-left] {
-  -webkit-mask-image: linear-gradient(to right, transparent, black 24px);
-  mask-image: linear-gradient(to right, transparent, black 24px);
+/* In the short, enlarged reply the same scroll strip occupies the middle
+   of the tool line. The three stationary buttons keep their hit boxes. */
+.m-compose[data-compact-tools] .m-compose-tools:has(.m-format-row) {
+  display: grid;
+  grid-template-columns: var(--m-hit) var(--m-hit) minmax(0, 1fr) var(--m-hit);
 }
-.m-issue-fields[data-right] {
-  -webkit-mask-image: linear-gradient(to left, transparent, black 24px);
-  mask-image: linear-gradient(to left, transparent, black 24px);
-}
-.m-issue-fields[data-left][data-right] {
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent,
-    black 24px,
-    black calc(100% - 24px),
-    transparent
-  );
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    black 24px,
-    black calc(100% - 24px),
-    transparent
-  );
-}
-/* Keep the existing wrapped Android fallback when the fields cannot fit. */
-.m-compose-issue-group {
+.m-compose[data-compact-tools] .m-format-row {
+  grid-area: 1 / 3;
+  padding: 0;
   min-width: 0;
+}
+.m-compose[data-compact-tools] .m-tool-line {
+  padding: 0;
+  min-height: var(--m-hit);
+}
+.m-compose[data-compact-tools] .m-format-row + .m-tool-line {
+  display: contents;
+}
+.m-compose[data-compact-tools]
+  .m-format-row
+  + .m-tool-line
+  :is(.m-compose-mention, .m-type) {
+  display: none;
+}
+.m-compose[data-compact-tools] .m-compose-tools .m-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.m-compose[data-compact-tools] .m-compose-tools .m-type {
   margin: 0;
   padding: 0;
-  border: none;
+  width: var(--m-hit);
+  min-height: var(--m-hit);
+  justify-content: center;
 }
-:root[data-platform="ios"] .m-compose-actions .m-issue-fields {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  scroll-padding-inline: 24px;
+.m-compose[data-compact-tools] .m-compose-tools .m-type svg {
+  width: 20px;
+  height: 20px;
+}
+.m-compose[data-compact-tools] .m-compose-tools .m-type span {
+  display: none;
+}
+.m-compose[data-compact-tools] .m-mirror {
+  padding-block: 8px;
+  line-height: min(1.25rem, 36px);
+}
+.m-compose[data-compact-tools] .m-compose-main {
+  padding-block: 10px 0;
+}
+.m-compose[data-compact-tools] .m-writing,
+.m-compose:has(.m-mentions) .m-writing {
+  --compose-leading: min(1.5rem, 44px);
+  line-height: var(--compose-leading);
+  min-height: 1lh;
+}
+.m-compose:is([data-compact-tools], :has(.m-mentions)) .m-writing[data-scroll] {
+  mask-image: none;
+}
+.m-compose:is([data-compact-tools], :has(.m-mentions))
+  .m-compose-main:has(.m-writing[data-scroll]) {
+  position: relative;
+}
+.m-compose:is([data-compact-tools], :has(.m-mentions))
+  .m-compose-main:has(.m-writing[data-scroll])::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: calc(50% - 12px);
+  width: 24px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--m-line-strong);
+}
+:root[data-platform="android"] .m-compose[data-compact-tools] {
+  padding-block: 4px calc(4px + var(--safe-bottom));
+}
+:root[data-platform="android"] .m-compose[data-compact-tools] .m-compose-main {
+  padding-block: 8px 0;
+}
+:root[data-platform="android"] .m-compose[data-compact-tools] .m-writing,
+:root[data-platform="android"] .m-compose[data-compact-tools] .m-mirror {
+  --compose-leading: min(1.25rem, 40px);
+  line-height: var(--compose-leading);
+}
+@media (max-width: 360px) {
+  .m-compose[data-issue]:not([data-compact-tools]) .m-compose-main {
+    padding-block: 4px 0;
+  }
 }
 html[data-input="keyboard"] .m-compose-tools .m-icon:focus-visible {
   outline: none;
@@ -1109,4 +1261,11 @@ html[data-input="keyboard"]
     inset 0 0 0 2px var(--m-focus-halo),
     0 0 0 3px var(--m-focus-glow);
   pointer-events: none;
+}
+.m-compose .m-writing:focus,
+.m-compose .m-writing:focus-visible,
+html[data-input="keyboard"] .m-compose .m-compose-main .m-writing:focus,
+.m-compose-form :is(input, select, textarea):focus {
+  outline: none;
+  box-shadow: none;
 }

@@ -1,6 +1,6 @@
 import { maxAttachmentBytes } from "@work-system/protocol/conversations";
-import { FileTextIcon, RotateCwIcon, XIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FileTextIcon, PaperclipIcon, RotateCwIcon, XIcon } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { messageOf, type Workspace } from "./api";
 import { uploadInset } from "./composer-layout";
 import {
@@ -108,6 +108,12 @@ export function UploadStrip({
   );
   const last = strip.at(-1)?.id;
   const firstError = pinned?.id;
+  const listId = useId();
+  const [openFor, setOpenFor] = useState<string>();
+  const expanded = !!firstError && openFor === firstError;
+  useLayoutEffect(() => {
+    if (!firstError || !last) setOpenFor(undefined);
+  }, [firstError, last]);
   const previousError = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const showError = firstError && previousError.current !== firstError;
@@ -115,10 +121,11 @@ export function UploadStrip({
     const tile = root.current?.querySelector<HTMLElement>(
       showError ? ".m-upload-pin > li" : ".m-upload-list > li:last-child",
     );
-    if (tile) revealUpload(tile);
-  }, [last, firstError]);
+    if (tile && (expanded || tile.offsetHeight)) revealUpload(tile);
+  }, [last, firstError, expanded]);
   useLayoutEffect(() => {
     if (!attention || !root.current) return;
+    setOpenFor(undefined);
     const tile = Array.from(
       root.current.querySelectorAll<HTMLElement>(".m-upload-tile"),
     ).find((item) => attention.ids.includes(item.id));
@@ -214,8 +221,20 @@ export function UploadStrip({
           {failed.map(tile)}
         </ul>
       )}
+      {firstError && !!strip.length && (
+        <button
+          type="button"
+          className="m-upload-count"
+          aria-controls={listId}
+          aria-expanded={expanded}
+          onClick={() => setOpenFor(expanded ? undefined : firstError)}
+        >
+          <PaperclipIcon size={12} aria-hidden />+{strip.length}{" "}
+          {strip.length === 1 ? "attachment" : "attachments"}
+        </button>
+      )}
       {!!strip.length && (
-        <ul aria-label="Attachments" className="m-upload-list">
+        <ul id={listId} aria-label="Attachments" className="m-upload-list">
           {strip.map(tile)}
         </ul>
       )}

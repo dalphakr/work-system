@@ -48,7 +48,12 @@ import {
   selectEditor,
 } from "./composer-editor";
 import { ComposerIssueFields } from "./composer-issue";
-import { formatSlots, revealTool, useComposerLayout } from "./composer-layout";
+import {
+  formatSlots,
+  revealSuggestion,
+  revealTool,
+  useComposerLayout,
+} from "./composer-layout";
 import { Mentions } from "./composer-mentions";
 import { FilePicker, IssueSettings, LinkPrompt } from "./composer-options";
 import {
@@ -401,6 +406,8 @@ function WritingArea({
   } = session;
   const [writing, setWriting] = useState(!!focus || !!edit);
   const formatId = useId();
+  const heldId = useId();
+  const blockedId = useId();
   const [toolbar, toggleToolbar] = useState(false);
   const [inline, setInline] = useState("");
   const [block, setBlock] = useState("");
@@ -945,6 +952,7 @@ function WritingArea({
   const disabled =
     busy || (!current.body.trim() && (!current.files.length || hasIssue));
   const mirror = canMirror && !hasIssue && current.mirror;
+  const heldMirror = canMirror && hasIssue && current.mirror;
   const labelledSave = !!edit && appleUI;
   const SubmitIcon = edit ? CheckIcon : SendHorizontalIcon;
   function confirm() {
@@ -1030,11 +1038,7 @@ function WritingArea({
     if (!next) return false;
     rows[index]?.removeAttribute("data-current");
     next.setAttribute("data-current", "chosen");
-    const bounds = list.getBoundingClientRect();
-    const row = next.getBoundingClientRect();
-    if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
-    if (row.bottom > bounds.bottom)
-      list.scrollTop += row.bottom - bounds.bottom;
+    revealSuggestion(list, next);
     return true;
   }
   function release() {
@@ -1317,6 +1321,7 @@ function WritingArea({
                 const { issue } = shadow.current;
                 if (issue) update({ issue: { ...issue, ...patch } });
               }}
+              held={heldMirror ? { id: heldId, destination } : undefined}
               details={issue}
               showPriority={(body) => show("Priority", body)}
             />
@@ -1461,6 +1466,13 @@ function WritingArea({
                     }
                     disabled={disabled && !uploads.jobs.length}
                     aria-disabled={disabled || !!uploads.jobs.length}
+                    aria-describedby={
+                      heldMirror
+                        ? uploads.blockedWhy
+                          ? `${heldId} ${blockedId}`
+                          : heldId
+                        : undefined
+                    }
                     aria-description={uploads.blockedWhy}
                     title={uploads.blockedWhy}
                     onClick={confirm}
@@ -1471,6 +1483,11 @@ function WritingArea({
                       <SubmitIcon aria-hidden size={20} strokeWidth={1.75} />
                     )}
                   </button>
+                  {heldMirror && uploads.blockedWhy && (
+                    <span hidden id={blockedId}>
+                      {uploads.blockedWhy}
+                    </span>
+                  )}
                 </>
               )}
             </div>
