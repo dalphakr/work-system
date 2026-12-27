@@ -127,4 +127,69 @@ test("a discussion never edits the linked GitHub file or the original row", asyn
     current.rows.find((row) => row.values.id === "1001")?.thread_count,
   ).toBe(1);
   expect((await readFile()).revision).toBe(original.revision);
+
+  // A deleted comment stays navigable while another member can read a reply.
+  // It must never bring the deleted quote back into the document.
+  await owner(chat.deleteThread.name, { threadId: a.id });
+  const remaining = await countFile(true);
+  expect(remaining.channelId).toBe(a.channelId);
+  expect(remaining.threadCount).toBe(0);
+  expect(remaining.anchors).toEqual([]);
+  const peerFile = () =>
+    scenario.guest(fileCommentCommands.get.name, { ...file, ...scope });
+  expect(await peerFile()).toMatchObject({
+    channelId: a.channelId,
+    threadCount: 0,
+    anchors: [],
+  });
+  const sharedFeed = chat.listThreads.output.parse(
+    await scenario.guest(chat.listThreads.name, {
+      channelId: remaining.channelId,
+      ...scope,
+    }),
+  );
+  expect(sharedFeed.threads.map((v) => v.id)).toEqual([a.id]);
+  expect(sharedFeed.threads[0]?.deletedAt).toBeTruthy();
+  const replies = chat.listReplies.output.parse(
+    await scenario.guest(chat.listReplies.name, { threadId: a.id, ...scope }),
+  );
+  expect(replies.threads.map((v) => v.body)).toEqual(["Confirmed."]);
+  await owner(chat.deleteThread.name, { threadId: replies.threads[0]?.id });
+  expect((await countFile(true)).channelId).toBeNull();
+  expect(await peerFile()).toMatchObject({ channelId: null, threadCount: 0 });
+  expect((await countFile(false)).threadCount).toBe(1);
+});
+
+test("the connector can jump to an unread Cloud Agent answer", async ({
+  scenario,
+}) => {
+  const { owner, channelId } = scenario;
+  const agent = await scenario.connectAgent();
+  const question = chat.createThread.output.parse(
+    await owner(chat.createThread.name, {
+      id: randomUUID(),
+      channelId,
+      body: `[@Dot](agent://${agent}) Where is the report?`,
+    }),
+  );
+  const filter = { excludePrivateThreads: true, excludeRunEvents: true };
+  const request = { threadId: question.id, ...filter };
+  const first = async () =>
+    chat.getThread.output.parse(await owner(chat.getThread.name, request))
+      .firstUnreadReplyId;
+  await owner(chat.readThread.name, { ...request, lastVisibleReplyId: null });
+  await owner(chat.createThread.name, {
+    id: randomUUID(),
+    channelId,
+    parentThreadId: question.id,
+    body: "Notes for myself.",
+  });
+  expect(await first()).toBeNull();
+  const answerId = await scenario.answerMention();
+  expect(await first()).toBe(answerId);
+  await owner(chat.readThread.name, {
+    ...request,
+    lastVisibleReplyId: answerId,
+  });
+  expect(await first()).toBeNull();
 });

@@ -43,7 +43,9 @@ function unreadDirect(memberId: string, opening = false) {
   // unread-reply marker elsewhere unless the member authored the parent (R-06/07).
   return and(
     eq(threads.isPrivate, false),
-    sql`${threads.authorId} is distinct from ${memberId}`,
+    // P-249: a Cloud Agent authors its own reply even though authorId
+    // records the member who connected it. Personal notes remain read.
+    sql`(${threads.authorId} is distinct from ${memberId} or ${threads.authorCloudAgentId} is not null)`,
     sql`case
       when ${threadReads.readAt} is null then ${opening} or (${parent.authorId}=${memberId} and ${postedAt} >= coalesce(${parent.publishedAt}, ${parent.createdAt}))
       when ${threadReads.replyCreatedAt} is null then ${postedAt} > ${threadReads.readAt}
