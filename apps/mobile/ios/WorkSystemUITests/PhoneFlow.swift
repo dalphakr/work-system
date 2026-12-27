@@ -70,6 +70,13 @@ private final class Phone {
         wait(web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch, label)
     }
 
+    // On a new runtime QuickPath sometimes appears after the first tap.
+    // Only dismiss the keyboard's own onboarding, never a page action.
+    private func finishKeyboardIntro() {
+        let intro = app.keyboards.firstMatch.buttons["Continue"].firstMatch
+        if intro.exists && intro.isHittable { intro.tap() }
+    }
+
     func launch(alternate: Bool = false) throws {
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -106,6 +113,7 @@ private final class Phone {
                     if !keyboard.waitForExistence(timeout: 2) { focus() }
                 }
                 wait(keyboard, "Address keyboard")
+                finishKeyboardIntro()
                 address.typeText(origin)
                 let consent = wait(web.switches.matching(
                     NSPredicate(format: "label BEGINSWITH %@", "I trust this network")
@@ -142,14 +150,24 @@ private final class Phone {
             }
             wait(keyboard, "Email keyboard")
             let account = alternate ? "owner@example.test" : "jinsu@example.test"
-            if (email.value as? String ?? "") != account {
-                email.typeText(account)
-            }
-            // WebKit publishes the updated value asynchronously on a cold launch.
-            // Do not retype or continue to the password until it actually matches.
+            finishKeyboardIntro()
             let populated = web.textFields.matching(NSPredicate(
                 format: "label == %@ AND value == %@", "Email", account
             )).firstMatch
+            if (email.value as? String ?? "").isEmpty {
+                email.typeText(account)
+            }
+            // The keyboard can disappear during cold WebKit input. Reacquire
+            // the empty field only if no characters arrived and focus was lost.
+            // Never append to a partial address or repeat a sign-in request.
+            if !populated.waitForExistence(timeout: 6), !keyboard.exists,
+               email.exists, email.isHittable, (email.value as? String ?? "").isEmpty {
+                capture("Keyboard dismissed before email delivery")
+                email.tap()
+                wait(keyboard, "Return to email keyboard")
+                finishKeyboardIntro()
+                if (email.value as? String ?? "").isEmpty { email.typeText(account) }
+            }
             wait(populated, "Email should reach the sign-in form")
             if !alternate { capture("02-sign-in") }
             let field = wait(web.secureTextFields.firstMatch, "Password")
