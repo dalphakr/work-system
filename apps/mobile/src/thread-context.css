@@ -59,6 +59,21 @@
 .ctx-row > .f-btn {
   margin-inline: auto -12px;
 }
+.ctx-problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--destructive);
+  font: var(--t-secondary);
+  overflow-wrap: anywhere;
+}
+.ctx-problem svg {
+  flex: none;
+  margin-top: calc((1lh - 16px) / 2);
+}
+.ctx-editing .ctx-problem {
+  padding: 12px var(--ctx-gutter) 0;
+}
 .ctx-body {
   padding: 8px var(--ctx-gutter) 24px;
 }

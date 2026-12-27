@@ -205,6 +205,28 @@ function failureReason(error: unknown) {
     : "Can't reach the server.";
 }
 
+function ContextProblem({
+  message,
+  error,
+  retry,
+}: {
+  message: string;
+  error: unknown;
+  retry?: string;
+}) {
+  const reason = failureReason(error);
+  return (
+    <div className="ctx-problem" role="status">
+      <CircleAlertIcon size={16} aria-hidden />
+      <span>
+        {[message, reason !== message && reason, retry]
+          .filter(Boolean)
+          .join(" ")}
+      </span>
+    </div>
+  );
+}
+
 export function ThreadContext({ id }: { id: string }) {
   const { api, popRoute, show, close } = useApp();
   const [initial, setInitial] = useState<SummaryDraft>();
@@ -275,7 +297,7 @@ export function ThreadContext({ id }: { id: string }) {
   if (revoked) return null;
 
   function begin() {
-    if (!editable || !saved || actions.pending?.kind === "reset") return;
+    if (!editable || !saved || actions.pending) return;
     const value = summaryDraft(saved.summary, api.origin);
     actions.clearFailure();
     scroll.current?.scrollTo(0, 0);
@@ -319,6 +341,9 @@ export function ThreadContext({ id }: { id: string }) {
     (!read.data && read.error);
   const updating =
     actions.pending?.kind === "refresh" || actions.pending?.part === part;
+  const failed = actions.failure;
+  const saveFailure = failed?.kind === "save" ? failed : undefined;
+  const refreshFailure = failed?.kind === "refresh" ? failed : undefined;
   function retry() {
     if (!detail.data) void detail.refetch();
     if (thread && !channel.data) void channel.refetch();
@@ -344,7 +369,7 @@ export function ThreadContext({ id }: { id: string }) {
                 <button
                   type="button"
                   className="ab-text"
-                  disabled={actions.pending?.kind === "reset"}
+                  disabled={!!actions.pending}
                   onClick={begin}
                 >
                   Edit
@@ -372,32 +397,35 @@ export function ThreadContext({ id }: { id: string }) {
           setPart(next);
         }}
       />
-      <div className="sr-only" role="status">
-        {actions.failure?.kind === "save" && editing
-          ? "Couldn't save changes."
-          : !editing && actions.failure && actions.failure.kind !== "save"
-            ? "Couldn't update the summary."
-            : null}
-      </div>
       <div
         role="tabpanel"
         id="m-thread-panel"
         aria-labelledby={`m-thread-tab-${part}`}
       >
         {editing ? (
-          <ContextEditor
-            key={part}
-            id={id}
-            part={part}
-            label={
-              sections.find((section) => section.value === part)?.label ?? ""
-            }
-            origin={api.origin}
-            initial={editing}
-            draft={draft}
-            valid={valid}
-            setValid={setValid}
-          />
+          <>
+            {saveFailure && (
+              <ContextProblem
+                message="Couldn't save changes."
+                error={saveFailure.error}
+                retry="Tap Save to try again."
+              />
+            )}
+            <ContextEditor
+              key={part}
+              failed={saveFailure}
+              id={id}
+              part={part}
+              label={
+                sections.find((section) => section.value === part)?.label ?? ""
+              }
+              origin={api.origin}
+              initial={editing}
+              draft={draft}
+              valid={valid}
+              setValid={setValid}
+            />
+          </>
         ) : error || content?.unavailable ? (
           <EmptyList
             icon={CircleAlertIcon}
@@ -449,7 +477,11 @@ export function ThreadContext({ id }: { id: string }) {
                       <RotateCwIcon size={16} aria-hidden />
                     )}
                     <span role={updating ? "status" : undefined}>
-                      {updating ? "Updating..." : "Refresh"}
+                      {updating
+                        ? "Updating..."
+                        : refreshFailure
+                          ? "Try again"
+                          : "Refresh"}
                     </span>
                   </button>
                 </div>
@@ -469,6 +501,18 @@ export function ThreadContext({ id }: { id: string }) {
                     </button>
                   )}
                 </div>
+              )}
+              {refreshFailure && (
+                <ContextProblem
+                  message="Couldn't update the summary."
+                  error={refreshFailure.error}
+                />
+              )}
+              {failed?.kind === "reset" && (
+                <ContextProblem
+                  message="Couldn't reset the summary."
+                  error={failed.error}
+                />
               )}
             </div>
             <ContextText

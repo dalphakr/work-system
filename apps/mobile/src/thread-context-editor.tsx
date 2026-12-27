@@ -36,6 +36,7 @@ export function ContextEditorBar({
 export function ContextEditor({
   id,
   part,
+  failed,
   label,
   origin,
   initial,
@@ -45,6 +46,7 @@ export function ContextEditor({
 }: {
   id: string;
   part: SummaryPart;
+  failed?: object;
   label: string;
   origin: string;
   initial: SummaryDraft;
@@ -103,6 +105,20 @@ export function ContextEditor({
       cancelAnimationFrame(frame);
     };
   }, [initial, field]);
+
+  useLayoutEffect(() => {
+    const field = root.current;
+    if (!failed || !field || composing.current) return;
+    // The toolbar may receive focus on touch. Preserve an in-progress edit
+    // and its selection if the keyboard never left the field.
+    if (field.ownerDocument.activeElement !== field) {
+      field.focus({ preventScroll: true });
+      field.ownerDocument
+        .getSelection()
+        ?.collapse(field, field.childNodes.length);
+    }
+    revealSummaryCaret(field);
+  }, [failed]);
 
   function capture(el: HTMLElement) {
     const value = field.read(el);

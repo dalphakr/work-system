@@ -1740,12 +1740,12 @@ test("editing a summary keeps the links and the reply draft across a missed save
     save.reject = true;
     save.release();
   }
-  await expect(
-    page
-      .locator('[role="status"]')
-      .filter({ hasText: "Couldn't save changes." })
-      .first(),
-  ).toBeAttached();
+  const error = page
+    .getByRole("status")
+    .filter({ hasText: "Couldn't save changes." });
+  await expect(error).toBeInViewport({ ratio: 1 });
+  await expect(error).toContainText("Tap Save to try again.");
+  await expect(editor).toBeFocused();
   await expect(editor).toContainText(sentence.trim());
   await button(page, "Save").click();
   await expect
@@ -1766,4 +1766,58 @@ test("editing a summary keeps the links and the reply draft across a missed save
   await expect(
     text(page, "One more line arrived during the save."),
   ).toBeVisible();
+});
+
+test("a committed summary reset retries only the failed reconstruction", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  const { guest, threadId } = scenario;
+  const part = "preceding";
+  const edit = contextCommands.editThread;
+  const get = contextCommands.getThread;
+  const summary = "Please review the customer list.";
+  await guest(edit.name, { threadId, part, summary });
+  const read = async () =>
+    get.output.parse(
+      await guest(get.name, {
+        threadId,
+        parts: [part],
+        summariesOnly: true,
+        excludePrivateThreads: true,
+      }),
+    ).summaries.preceding;
+  await thread(page, scenario);
+  await button(page, "Thread menu").click();
+  await button(page, "View context").click();
+  await expect(text(page, summary)).toBeVisible();
+  await button(page, "Reset").click();
+  const prompt = dialog(page);
+  await expect(
+    prompt.getByRole("button", { name: "Reset", exact: true }),
+  ).toBeVisible();
+  const nextRead = phone.delayNext(get.name, "request");
+  try {
+    await prompt.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect.poll(async () => (await read())?.editedBy).toBeNull();
+    await expect.poll(() => nextRead.received).toBe(true);
+  } finally {
+    nextRead.reject = true;
+    nextRead.release();
+  }
+  const panel = page.locator("#m-thread-panel");
+  await expect(
+    panel.getByRole("button", { name: "Try again", exact: true }),
+  ).toBeVisible();
+  await expect(panel).not.toContainText(summary);
+  const count = () =>
+    phone.commands.filter((name) => name === edit.name).length;
+  expect(count()).toBe(1);
+  await button(page, "Try again").click();
+  await expect(panel).toContainText("Sent as written. No summary yet.");
+  await expect(button(page, "Reset")).toHaveCount(0);
+  expect(count()).toBe(1);
+  await button(page, "Back").click();
+  await expect(text(page, "I’ll check the numbers.")).toBeVisible();
 });
