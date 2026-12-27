@@ -133,23 +133,82 @@ export function summaryPush(cache: QueryClient, queryKey: Key, event: unknown) {
   });
 }
 
-export function summaryRows(summary: Summary) {
-  const targets: { db: Database; target: Target }[] = [];
-  const states: Database[] = [];
+export type DatabaseNotice =
+  | "applied"
+  | "applying"
+  | "failed"
+  | "conflicts"
+  | "not-applied"
+  | "approval"
+  | "uncounted";
+export type ChangeGroup = { db: Database; notices: DatabaseNotice[] };
+
+export function summaryRows(
+  summary: Summary,
+  fileState?: "draft" | "open" | "files_merged" | "merged" | "closed",
+) {
+  const review = summary.reviewState;
+  const state = fileState ?? review?.state;
+  const groups: ChangeGroup[] = [];
+  const pending = new Set(review?.awaitingApproval?.rdbIds);
+  const uncounted = new Set(review?.uncountedApproval?.rdbIds);
   let restricted = false;
   let conflicts = 0;
+  let total = 0;
+
   for (const db of summary.databases) {
     if (db.access === "restricted") {
       restricted = true;
       continue;
     }
-    if (db.state !== "pending" && db.state !== "conflicts") states.push(db);
-    for (const target of db.targets) {
-      targets.push({ db, target });
-      conflicts += target.conflictCount;
-    }
+    const notices: DatabaseNotice[] = [];
+    if (db.state !== "pending") notices.push(db.state);
+    else if (pending.has(db.rdbId)) notices.push("approval");
+    else if (state === "closed" || state === "files_merged")
+      notices.push("not-applied");
+    if (uncounted.has(db.rdbId)) notices.push("uncounted");
+    groups.push({ db, notices });
+    total += db.targets.length;
+    for (const target of db.targets) conflicts += target.conflictCount;
   }
-  return { targets, states, restricted, conflicts };
+  const hidden: DatabaseNotice[] = [];
+  if (restricted) {
+    // The protocol deliberately folds all inaccessible databases into one
+    // anonymous row. Never infer names or a database count from this marker.
+    if (review?.awaitingApproval?.restricted) hidden.push("approval");
+    else if (
+      state === "closed" ||
+      (state === "files_merged" &&
+        groups.every(({ db }) => db.state === "applied"))
+    )
+      hidden.push("not-applied");
+    if (review?.uncountedApproval?.restricted) hidden.push("uncounted");
+  }
+  const stale = review?.approval === "stale";
+  const reviewable =
+    state === "open" &&
+    review?.state === "open" &&
+    !conflicts &&
+    groups.some(({ db }) => db.state === "pending") &&
+    groups.every(({ db }) => db.state === "pending" || db.state === "applied");
+  const hint = !reviewable
+    ? null
+    : review.mergeAllowed
+      ? "You can merge this on desktop."
+      : review.canReview.includes("approve") &&
+          (review.mergeBlockReason === "review_required" ||
+            review.mergeBlockReason === "stale_approval")
+        ? "You can approve this on desktop."
+        : null;
+  return {
+    groups,
+    total,
+    hidden,
+    restricted,
+    conflicts,
+    stale,
+    hint,
+  };
 }
 
 const number = new Intl.NumberFormat("en-US");
@@ -161,17 +220,14 @@ export function moreLabel(remaining: number) {
     : `Show ${formatCount(remaining)} more`;
 }
 
-export function rowDetails(db: Database, target: Target) {
+export function rowDetails(target: Target) {
   const { targetKind, rowCounts, conflictCount } = target;
-  const schema =
-    targetKind === "table" || targetKind === "entity"
-      ? target.schemaName
-      : undefined;
+  const schema = targetKind === "schema" ? undefined : target.schemaName;
   const kind = {
-    table: "",
-    schema: "schema",
-    entity: "entity",
-    metric_view: "metric view",
+    table: "Table",
+    schema: "Schema",
+    entity: "Entity",
+    metric_view: "Metric View",
   }[targetKind];
   const counts = [
     { sign: "+", value: rowCounts.added, label: "added" },
@@ -180,15 +236,17 @@ export function rowDetails(db: Database, target: Target) {
   ].filter((count) => count.value > 0);
   const spoken = [
     target.name,
-    kind,
-    db.displayName,
+    kind.toLowerCase(),
     schema,
-    ...counts.map((c) => `${formatCount(c.value)} ${c.label}`),
-    target.structureChanged && "structure changed",
+    ...counts.map(
+      (c) =>
+        `${formatCount(c.value)} ${c.value === 1 ? "row" : "rows"} ${c.label}`,
+    ),
+    targetKind === "table" && target.structureChanged && "structure changed",
     conflictCount > 0 &&
       `${formatCount(conflictCount)} ${conflictCount === 1 ? "conflict" : "conflicts"}`,
   ]
     .filter(Boolean)
     .join(", ");
-  return { schema, counts, spoken };
+  return { schema, kind, counts, spoken };
 }

@@ -5,10 +5,16 @@ import {
   ChartLineIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronUpIcon,
   CircleAlertIcon,
+  CircleDashedIcon,
+  ClockIcon,
+  DatabaseIcon,
+  InfoIcon,
   LayersIcon,
   LoaderCircleIcon,
   LockIcon,
+  MonitorIcon,
   RotateCwIcon,
   Table2Icon,
   TriangleAlertIcon,
@@ -19,7 +25,6 @@ import {
   Fragment,
   memo,
   type ReactNode,
-  type RefObject,
   useId,
   useLayoutEffect,
   useMemo,
@@ -30,7 +35,8 @@ import {
 import { RequestError, unavailable } from "./api";
 import { isForeground, observe } from "./native";
 import {
-  type Database,
+  type ChangeGroup,
+  type DatabaseNotice,
   formatCount,
   moreLabel,
   rowDetails,
@@ -52,14 +58,9 @@ const icons = {
   metric_view: ChartLineIcon,
 };
 
-const TargetRow = memo(function TargetRow({
-  db,
-  target,
-}: {
-  db: Database;
-  target: Target;
-}) {
-  const { schema, counts, spoken } = rowDetails(db, target);
+const TargetRow = memo(function TargetRow({ target }: { target: Target }) {
+  const { schema, kind, counts, spoken } = rowDetails(target);
+  const structure = target.targetKind === "table" && target.structureChanged;
   const Icon = icons[target.targetKind];
   return (
     <li className="pd-row" aria-label={spoken} tabIndex={-1}>
@@ -73,7 +74,7 @@ const TargetRow = memo(function TargetRow({
             </Fragment>
           ))}
         </span>
-        {counts.length > 0 && (
+        {(counts.length > 0 || structure || target.conflictCount > 0) && (
           <span className="pd-counts">
             {counts.map(({ label, sign, value }) => (
               <span key={label} data-change={label}>
@@ -81,47 +82,25 @@ const TargetRow = memo(function TargetRow({
                 {formatCount(value)}
               </span>
             ))}
-          </span>
-        )}
-        <span className="pd-meta">
-          <span className="pd-path">
-            <span>{db.displayName}</span>
-            {schema && (
-              <>
-                {" · "}
-                <span>{schema}</span>
-              </>
+            {structure && <span className="f-badge">Schema</span>}
+            {target.conflictCount > 0 && (
+              <span className="f-badge amber">Conflict</span>
             )}
           </span>
-          {target.structureChanged && <span className="f-badge">Schema</span>}
-          {target.conflictCount > 0 && (
-            <span className="f-badge amber">Conflict</span>
+        )}
+        <span className="pd-path">
+          {kind}
+          {schema && (
+            <>
+              {" "}
+              · <bdi>{schema}</bdi>
+            </>
           )}
         </span>
       </div>
     </li>
   );
 });
-
-function Receipt({ db }: { db: Database }) {
-  if (db.state === "applying")
-    return <strong>{db.displayName} · Applying</strong>;
-  if (db.state === "failed")
-    return (
-      <div className="pd-state pd-failed">
-        <CircleAlertIcon size={16} aria-hidden />
-        <span>
-          {db.displayName} <span className="f-badge">Not applied</span>
-        </span>
-      </div>
-    );
-  return (
-    <div className="pd-state">
-      <CheckIcon size={16} aria-hidden />
-      <span>Applied to {db.displayName}</span>
-    </div>
-  );
-}
 
 function SummaryFailure({
   error,
@@ -169,13 +148,18 @@ function SummaryFailure({
 
 // Read scrollTop before React removes rows. Once the scroll range shrinks,
 // WebKit may already have clamped it. A deliberate disclosure stays put.
-type BlockProps = { children: ReactNode; limit: number; loading: boolean };
+type BlockProps = {
+  children: ReactNode;
+  limits: ReadonlyMap<string, number>;
+  loading: boolean;
+  total?: number;
+};
 class SummaryBlock extends Component<BlockProps> {
   private root = createRef<HTMLElement>();
   override getSnapshotBeforeUpdate(previous: BlockProps) {
     const node = this.root.current;
     const port = node?.closest<HTMLElement>(".m-scroll");
-    if (!node || !port || previous.limit !== this.props.limit) return null;
+    if (!node || !port || previous.limits !== this.props.limits) return null;
     const bounds = node.getBoundingClientRect();
     if (bounds.top >= port.getBoundingClientRect().top) return null;
     return { port, offset: port.scrollTop - bounds.height };
@@ -201,7 +185,11 @@ class SummaryBlock extends Component<BlockProps> {
       >
         <h3>
           <Table2Icon size={16} aria-hidden />
-          Data changes
+          <span>
+            Data changes
+            {this.props.total !== undefined &&
+              ` · ${formatCount(this.props.total)}`}
+          </span>
         </h3>
         {this.props.children}
       </section>
@@ -209,55 +197,143 @@ class SummaryBlock extends Component<BlockProps> {
   }
 }
 
-// Fit counts before SummaryBlock restores the scroll position.
-const TargetList = memo(function TargetList({
-  rows,
+const messages = {
+  applied: [CheckIcon, "Applied"],
+  applying: [LoaderCircleIcon, "Applying"],
+  failed: [CircleAlertIcon, "Couldn’t apply data"],
+  conflicts: [TriangleAlertIcon, "Conflicts with original data"],
+  "not-applied": [CircleDashedIcon, "Not applied"],
+  approval: [ClockIcon, "Needs approval from another member"],
+  uncounted: [
+    InfoIcon,
+    "Your approval doesn't count because you aren't a member of this database.",
+  ],
+} as const;
+
+function Notices({ items }: { items: DatabaseNotice[] }) {
+  return items.map((item) => {
+    const [Icon, text] = messages[item];
+    return (
+      <span key={item} className="pd-result" data-state={item}>
+        <Icon
+          className={item === "applying" ? "spin" : undefined}
+          size={16}
+          aria-hidden
+        />
+        {text}
+      </span>
+    );
+  });
+}
+
+function TargetList({
+  group,
   limit,
-  list,
+  resize,
 }: {
-  rows: ReturnType<typeof summaryRows>;
+  group: ChangeGroup;
   limit: number;
-  list: RefObject<HTMLUListElement | null>;
+  resize: (value: number) => void;
 }) {
-  const visible = useMemo(() => rows.targets.slice(0, limit), [rows, limit]);
+  const { db, notices } = group;
+  const list = useRef<HTMLUListElement>(null);
+  const firstControl = useRef<HTMLButtonElement>(null);
+  const move = useRef<number | "less" | "collapse" | null>(null);
+  const heading = useId();
+  const remaining = db.targets.length - limit;
+  const visible = useMemo(
+    () => db.targets.slice(0, limit),
+    [db.targets, limit],
+  );
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (!node) return;
+    const action = move.current;
+    move.current = null;
+    if (typeof action === "number") {
+      const row = node.children.item(action);
+      if (row instanceof HTMLElement) row.focus();
+    } else if (action) {
+      if (action === "less")
+        firstControl.current?.focus({ preventScroll: true });
+      const head = node.previousElementSibling;
+      const port = node.closest(".m-scroll");
+      if (
+        head &&
+        port &&
+        head.getBoundingClientRect().top < port.getBoundingClientRect().top
+      )
+        head.scrollIntoView({ block: "start" });
+    }
+  }, [limit]);
+  // Align the change counts of a whole database. Text scaling can trigger
+  // the second line even when only one row has a long set of badges.
   useLayoutEffect(() => {
     const node = list.current;
     if (!node || !visible.length) return;
-    // One observer for the list. Measure every count before changing layout.
-    function fit() {
-      if (!node) return;
+    const fit = () => {
       const first = node.querySelector<HTMLElement>(".pd-details");
       if (!first) return;
-      const large = parseFloat(getComputedStyle(first).fontSize) >= 21;
-      const available = first.getBoundingClientRect().width * 0.4;
-      const changes = Array.from(
-        node.querySelectorAll(".pd-counts"),
-        (counts) => ({
-          row: counts.parentElement,
-          wide: counts.getBoundingClientRect().width > available,
-        }),
-      );
-      node.toggleAttribute("data-large", large);
-      for (const { row, wide } of changes)
-        row?.toggleAttribute("data-wide", wide);
-    }
+      const width = first.getBoundingClientRect().width * 0.4;
+      const below =
+        parseFloat(getComputedStyle(first).fontSize) >= 21 ||
+        Array.from(node.querySelectorAll(".pd-counts")).some(
+          (el) => el.getBoundingClientRect().width > width,
+        );
+      node.toggleAttribute("data-below", below);
+    };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [list, visible]);
+  }, [visible]);
   return (
-    <ul ref={list}>
-      {visible.map(({ db, target }) => (
-        <TargetRow
-          key={`${db.rdbId}:${target.targetId}`}
-          db={db}
-          target={target}
-        />
-      ))}
-    </ul>
+    <div className="pd-group">
+      <div className="pd-db">
+        <DatabaseIcon size={16} aria-hidden />
+        <div>
+          <h4 id={heading}>
+            <bdi>{db.displayName}</bdi>
+            <small>{formatCount(db.targets.length)}</small>
+          </h4>
+          <Notices items={notices} />
+        </div>
+      </div>
+      <ul ref={list} aria-labelledby={heading}>
+        {visible.map((target) => (
+          <TargetRow key={target.targetId} target={target} />
+        ))}
+      </ul>
+      {remaining > 0 && (
+        <button
+          ref={firstControl}
+          type="button"
+          className="pd-more"
+          onClick={(event) => {
+            if (!event.detail) move.current = limit;
+            resize(limit + step);
+          }}
+        >
+          <ChevronDownIcon size={16} aria-hidden />
+          {moreLabel(remaining)}
+        </button>
+      )}
+      {limit > 5 && db.targets.length > 5 && (
+        <button
+          type="button"
+          className="pd-more"
+          onClick={(event) => {
+            move.current = event.detail ? "collapse" : "less";
+            resize(5);
+          }}
+        >
+          <ChevronUpIcon size={16} aria-hidden />
+          Show less
+        </button>
+      )}
+    </div>
   );
-});
+}
 
 function subscribeForeground(changed: () => void) {
   const stop = observe(({ event }) => {
@@ -273,9 +349,11 @@ function subscribeForeground(changed: () => void) {
 function DataChanges({
   threadId,
   version,
+  fileState,
 }: {
   threadId: string;
   version: number;
+  fileState?: Parameters<typeof summaryRows>[1];
 }) {
   const { api } = useApp();
   const cache = useQueryClient();
@@ -285,16 +363,19 @@ function DataChanges({
     [api, threadId, version],
   );
   const query = useQuery({ ...options, enabled: active });
-  const [limit, setLimit] = useState(5);
-  const keyboardRow = useRef<number | null>(null);
+  const [limits, setLimits] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
   const [retrying, setRetrying] = useState<Error>();
   const summary =
     query.data && "databases" in query.data ? query.data : undefined;
   const error =
     query.error ??
     (query.data && "denied" in query.data ? query.data.denied : retrying);
-  const rows = useMemo(() => summary && summaryRows(summary), [summary]);
-  const list = useRef<HTMLUListElement>(null);
+  const rows = useMemo(
+    () => summary && summaryRows(summary, fileState),
+    [summary, fileState],
+  );
   const notice = useRef<HTMLSpanElement>(null);
   const last = useRef<Summary | undefined>(undefined);
 
@@ -314,15 +395,6 @@ function DataChanges({
   }, [active, cache, options]);
 
   useLayoutEffect(() => {
-    const index = keyboardRow.current;
-    keyboardRow.current = null;
-    if (index !== null) {
-      const row = list.current?.children.item(index);
-      if (row instanceof HTMLElement) row.focus();
-    }
-  }, [limit]);
-
-  useLayoutEffect(() => {
     const region = notice.current;
     const previous = last.current;
     last.current = summary;
@@ -337,12 +409,21 @@ function DataChanges({
   }, [summary]);
 
   if (query.data === null && !error) return null;
-  const remaining = (rows?.targets.length ?? 0) - limit;
   const loading = !error && !rows;
-  const empty = rows && !rows.targets.length && !rows.restricted;
+  const empty = rows && !rows.groups.length && !rows.restricted;
   return (
-    <SummaryBlock limit={limit} loading={loading}>
+    <SummaryBlock
+      limits={limits}
+      loading={loading}
+      total={rows && rows.groups.length > 1 ? rows.total : undefined}
+    >
       <span className="sr-only" role="status" ref={notice} />
+      {rows?.stale && (
+        <div className="pd-state pd-stale">
+          <TriangleAlertIcon size={16} aria-hidden />
+          Data changed after the last approval
+        </div>
+      )}
       {empty && <div className="pd-empty">No data changes</div>}
       {(!empty || error) && (
         <div className="pd-card">
@@ -353,26 +434,23 @@ function DataChanges({
               <span />
             </div>
           )}
-          {rows && rows.targets.length > 0 && (
-            <TargetList rows={rows} limit={limit} list={list} />
-          )}
-          {remaining > 0 && (
-            <button
-              type="button"
-              className="pd-more"
-              onClick={(event) => {
-                if (event.detail === 0) keyboardRow.current = limit;
-                setLimit(limit + Math.min(remaining, step));
-              }}
-            >
-              <ChevronDownIcon size={16} aria-hidden />
-              {moreLabel(remaining)}
-            </button>
-          )}
+          {rows?.groups.map((group) => (
+            <TargetList
+              key={group.db.rdbId}
+              group={group}
+              limit={limits.get(group.db.rdbId) ?? 5}
+              resize={(next) =>
+                setLimits((prev) => new Map(prev).set(group.db.rdbId, next))
+              }
+            />
+          ))}
           {rows?.restricted && (
             <div className="pd-restricted">
               <LockIcon size={16} aria-hidden />
-              Changes in a database you can't access
+              <div>
+                Changes in a database you can't access
+                <Notices items={rows.hidden} />
+              </div>
             </div>
           )}
           {error && (
@@ -390,14 +468,17 @@ function DataChanges({
           )}
         </div>
       )}
-      {rows?.states.map((db) => (
-        <Receipt key={db.rdbId} db={db} />
-      ))}
       {rows && rows.conflicts > 0 && (
         <div className="pd-state pd-conflicts">
           <TriangleAlertIcon size={16} aria-hidden />
           {formatCount(rows.conflicts)}{" "}
           {rows.conflicts === 1 ? "conflict" : "conflicts"} with original data
+        </div>
+      )}
+      {rows?.hint && !error && !query.isFetching && (
+        <div className="pd-state">
+          <MonitorIcon size={16} aria-hidden />
+          {rows.hint}
         </div>
       )}
     </SummaryBlock>
@@ -423,5 +504,12 @@ export function PullSummary({
   const version = standalone ? 0 : (file.data?.dataVersion ?? 0);
   if (!standalone && (!version || file.data?.threadId !== threadId))
     return null;
-  return <DataChanges key={threadId} threadId={threadId} version={version} />;
+  return (
+    <DataChanges
+      key={threadId}
+      threadId={threadId}
+      version={version}
+      fileState={standalone ? undefined : file.data?.state}
+    />
+  );
 }

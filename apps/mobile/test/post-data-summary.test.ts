@@ -66,26 +66,28 @@ const mixed: Summary = {
 test("only visible targets contribute to the disclosure, spoken paths and apply receipts", () => {
   const rows = summaryRows(mixed);
   assert.equal(rows.restricted, true);
-  assert.equal(rows.targets.length, 2);
+  assert.equal(rows.total, 2);
   assert.deepEqual(
-    rows.states.map((db) => db.state),
-    ["applied", "failed"],
+    rows.groups.map(({ db }) => db.displayName),
+    ["Warehouse", "Billing"],
   );
-  const [first, second] = rows.targets;
+  assert.deepEqual(
+    rows.groups.map(({ notices }) => notices),
+    [["applied"], ["failed"]],
+  );
+  const first = rows.groups[0]?.db.targets[0];
+  const second = rows.groups[1]?.db.targets[0];
   assert.ok(first && second);
-  const details = rowDetails(first.db, first.target);
+  const details = rowDetails(first);
   assert.equal(
     details.spoken,
-    "orders, Warehouse, sales, 12,480 added, 3 changed, structure changed",
+    "orders, table, sales, 12,480 rows added, 3 rows changed, structure changed",
   );
   assert.deepEqual(
     details.counts.map((count) => count.sign),
     ["+", "~"],
   );
-  assert.equal(
-    rowDetails(second.db, second.target).spoken,
-    "archive, schema, Billing, structure changed",
-  );
+  assert.equal(rowDetails(second).spoken, "archive, schema");
   assert.deepEqual([1, 50, 1235, 1185].map(moreLabel), [
     "Show 1 more",
     "Show 50 more",
@@ -247,4 +249,51 @@ test("the optional review read only falls back on the matching unknown key", asy
   } finally {
     cache.clear();
   }
+});
+
+test("database notices use only the visible review result and current permissions", () => {
+  const review: NonNullable<Summary["reviewState"]> = {
+    state: "open",
+    canReview: ["approve"],
+    approval: "stale",
+    mergeAllowed: false,
+    changesRequested: false,
+    mergeBlockReason: "stale_approval",
+    latestReviews: [],
+    awaitingApproval: { rdbIds: ["billing"], restricted: true },
+  };
+  const current: Summary = {
+    ...mixed,
+    databases: [
+      warehouse,
+      { ...billing, state: "pending" },
+      { access: "restricted" },
+    ],
+    reviewState: review,
+  };
+  const rows = summaryRows(current);
+  assert.equal(rows.total, 2);
+  assert.deepEqual(rows.groups[1]?.notices, ["approval"]);
+  assert.deepEqual(rows.hidden, ["approval"]);
+  assert.equal(rows.hint, "You can approve this on desktop.");
+  assert.equal(rows.stale, true);
+  assert.equal(summaryRows(current, "closed").hint, null);
+  assert.equal(
+    summaryRows({ ...current, reviewState: { ...review, canReview: [] } }).hint,
+    null,
+  );
+  const merged = summaryRows(
+    { ...current, reviewState: undefined },
+    "files_merged",
+  );
+  assert.deepEqual(merged.groups[1]?.notices, ["not-applied"]);
+  assert.deepEqual(merged.hidden, []);
+  const privateOnly = summaryRows({
+    dataVersion: 1,
+    databases: [{ access: "restricted" }],
+  });
+  assert.equal(privateOnly.total, 0);
+  assert.deepEqual(privateOnly.groups, []);
+  assert.equal(privateOnly.hint, null);
+  assert.deepEqual(privateOnly.hidden, []);
 });
