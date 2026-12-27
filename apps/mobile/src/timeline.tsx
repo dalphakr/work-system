@@ -999,7 +999,7 @@ function ThreadEmpty({
 }
 
 // Measure the original after layout, including a saved label or a wrapped
-// byline. Scrolling only compares offsets and updates UIKit on a crossing.
+// byline. Scrolling only compares offsets and updates the header on a crossing.
 function useOriginalInView(
   scroll: RefObject<HTMLDivElement | null>,
   enabled: boolean,
@@ -1046,18 +1046,20 @@ function Replies({
   route,
   detail,
   channel,
-  regular,
+  size,
 }: {
   route: DetailRoute;
   detail: DetailInfo;
   channel: Channel;
-  regular: boolean;
+  size: ReturnType<typeof threadSize>;
 }) {
   const post = detail.thread,
     threadId = post.id,
     summary = useSummary();
   const ui = useApp();
   const ios = ui.api.platform === "ios";
+  const fullSections = ios || size !== "compact";
+  const wideOriginal = size === "regular" || (!ios && size === "large");
   const Ancestor = ios ? ParentQuote : ParentPost;
   const showIssues = !!channel.projectId && post.type !== "pr";
   const [selected, tab] = useScreenState<Section>(
@@ -1143,7 +1145,7 @@ function Replies({
   const tail = useRef<string | undefined>(undefined);
   const anchor = useRef<{ row: Element; top: number } | undefined>(undefined);
   const liveTail =
-    ios && ready && reading && !replies.hasPreviousPage ? last : undefined;
+    ready && reading && !replies.hasPreviousPage ? last : undefined;
   useLayoutEffect(() => {
     const previous = tail.current;
     tail.current = liveTail;
@@ -1291,8 +1293,7 @@ function Replies({
   const underPullRequest =
     post.type === "pr" || detail.ancestors.some((a) => a.type === "pr");
   const plainOriginal =
-    ios &&
-    regular &&
+    wideOriginal &&
     !deleted &&
     !post.isIssue &&
     post.type === "thread" &&
@@ -1316,7 +1317,7 @@ function Replies({
     if (deleted) return "Deleted thread";
     if (post.type === "pr") return pullSummary?.pull?.name ?? "Pull request";
     if (identifier) return identifier;
-    if (originalVisible || (ios && post.isIssue)) return "Thread";
+    if (originalVisible || post.isIssue) return "Thread";
     if (plainOriginal) return threadFirstLine(post.body, ui.api.origin);
     const visible = visibleText(post.body, ui.api.origin).trim();
     const description = visible ? firstLine(visible) : "";
@@ -1326,7 +1327,6 @@ function Replies({
     deleted,
     pullSummary?.pull?.name,
     identifier,
-    ios,
     originalVisible,
     plainOriginal,
     post.isIssue,
@@ -1406,7 +1406,7 @@ function Replies({
   );
   const noShares = !shared.length && !post.shareCount;
   const noIssues = !linked.length && !issues.hasNextPage;
-  const showIssueState = ios && regular;
+  const showIssueState = wideOriginal;
   return (
     <Page
       header={head}
@@ -1458,7 +1458,7 @@ function Replies({
         />
         <LineTabs
           label="Thread sections"
-          showZero={ios}
+          showZero={fullSections}
           options={[
             { value: "Replies", label: "Replies", count: directCount },
             { value: "Shares", label: "Shares", count: post.shareCount },
@@ -1477,7 +1477,7 @@ function Replies({
             {
               value: "Files",
               label: "Files",
-              count: files.isSuccess || !ios ? mentions.length : undefined,
+              count: files.isSuccess ? mentions.length : undefined,
             },
           ]}
           current={section}
@@ -1488,6 +1488,7 @@ function Replies({
           role="tabpanel"
           aria-labelledby={`m-thread-tab-${section}`}
           className="m-thread-panel"
+          data-full={fullSections || undefined}
         >
           {section === "Replies" && (
             <>
@@ -1525,7 +1526,7 @@ function Replies({
               {!unavailable(replies.error) &&
                 list.map((row, index) => (
                   <Fragment key={row.id}>
-                    {ios && row.id === divider ? (
+                    {row.id === divider ? (
                       <NewDivider
                         day={replyDay(
                           postedAt(list[index - 1] ?? post),
@@ -1533,13 +1534,10 @@ function Replies({
                         )}
                       />
                     ) : (
-                      <>
-                        <ReplyDay
-                          previous={postedAt(list[index - 1] ?? post)}
-                          current={postedAt(row)}
-                        />
-                        {!ios && row.id === entry && <NewDivider />}
-                      </>
+                      <ReplyDay
+                        previous={postedAt(list[index - 1] ?? post)}
+                        current={postedAt(row)}
+                      />
                     )}
                     <div
                       data-target={
@@ -1569,8 +1567,11 @@ function Replies({
             </>
           )}
           {section === "Shares" && (
-            <State query={shares} empty={!ios && noShares && "No shares yet."}>
-              {ios && noShares && (
+            <State
+              query={shares}
+              empty={!fullSections && noShares && "No shares yet."}
+            >
+              {fullSections && noShares && (
                 <ThreadEmpty icon={SendIcon} title="Not shared yet" />
               )}
               <ShareRows rows={shared} />
@@ -1584,9 +1585,11 @@ function Replies({
           {section === "Files" && (
             <State
               query={files}
-              empty={!ios && !mentions.length && "No linked project files."}
+              empty={
+                !fullSections && !mentions.length && "No linked project files."
+              }
             >
-              {ios && !mentions.length && (
+              {fullSections && !mentions.length && (
                 <ThreadEmpty icon={FileIcon} title="No related files" />
               )}
               {mentions.map((file) => (
@@ -1782,7 +1785,7 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
       <Replies
         key={route.id}
         route={route}
-        regular={size === "regular"}
+        size={size}
         detail={detail.data}
         channel={channel.data}
       />
@@ -1792,7 +1795,7 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
     !detail.isError &&
     !channel.isError &&
     (detail.isPending || (!!allowed && channel.isPending));
-  const expanded = waiting && ui.api.platform === "ios" && size !== "compact";
+  const expanded = waiting && size !== "compact";
   const source = expanded
     ? loadingThread(cache, route.id, detail.data?.thread)
     : undefined;
