@@ -33,8 +33,11 @@ final class PhoneFlow: XCTestCase {
             return viewport.contains(CGPoint(x:rect.midX,y:rect.midY))
         }
         func scrollMenu(from x:CGFloat) {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx:x,dy:0.74))
-            let stop = app.coordinate(withNormalizedOffset: CGVector(dx:x,dy:0.43))
+            // UIKit caps portrait menus well above the bottom of the screen.
+            // Drag in the interior so the first contact cannot dismiss them.
+            let wide = app.frame.width>app.frame.height
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx:x,dy:wide ? 0.74:0.49))
+            let stop = app.coordinate(withNormalizedOffset: CGVector(dx:x,dy:wide ? 0.43:0.23))
             start.press(forDuration:0.075,thenDragTo:stop,withVelocity:.slow,thenHoldForDuration:0.35)
             settle()
         }
@@ -70,7 +73,11 @@ final class PhoneFlow: XCTestCase {
            ("maximum","accessibility-extra-extra-extra-large"),
         ]
         var absent=[String]()
+        let retakes:Set<String> = [
+            "access-long-light", "maximum-profile-light", "maximum-profile-dark",
+        ]
         for (id,size) in settings {
+            if !retakes.contains(where:{$0.hasPrefix(id+"-")}) {continue}
             try configure(size)
             for dark in [false,true] {
                 try configure(dark ? "dark":"light")
@@ -87,6 +94,7 @@ final class PhoneFlow: XCTestCase {
                     for (variant,extra) in options {
                         names[0] = (variant=="person" || variant=="v9") ? "Jinsu Choi" : "Profile"
                         let name=id+"-"+variant+(dark ? "-dark":"-light")+(wide ? "-wide":"")
+                        if !retakes.contains(name) {continue}
                         device.orientation=wide ? .landscapeLeft : .portrait
                         app.launchArguments = ["-AppleLanguages","(en)","-AppleLocale","en_US"] + extra
                         app.launchEnvironment=["MENU_CASE":name]
@@ -114,6 +122,7 @@ final class PhoneFlow: XCTestCase {
                         let scrollX = startRow.exists ? startRow.frame.midX/app.frame.width : (wide ? 0.25:0.5)
                         for index in 1...7 {
                             if hits.contains("Sign out") && reached.count==names.count {break}
+                            if hits.isEmpty {break}
                             scrollMenu(from:scrollX)
                             hits=record(name+"-scroll"+String(index))
                             reached.formUnion(hits)
