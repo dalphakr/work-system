@@ -210,6 +210,53 @@ test("a mention, an uploaded note and a GitHub link survive a reply and can be r
   await expect.poll(() => phone.mediaResponses.includes(200)).toBe(true);
 });
 
+test("the keyboard may mark a settled name again while a colleague edits the thread", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  await thread(page, scenario);
+  const editor = field(page);
+  const name = page
+    .getByRole("region", { name: "Mentions" })
+    .getByRole("button", { name: /Anna Park/ });
+  await editor.fill("Checking this with @Anna");
+  await expect(name).toBeVisible();
+  // Simulate an IME reopening the composing region without editing it.
+  // A changed region must remain private until the actual commit.
+  await editor.dispatchEvent("compositionstart", { data: "Anna" });
+  await scenario.guest(c.addReaction.name, {
+    threadId: scenario.threadId,
+    emoji: "👍",
+  });
+  await expect(name).toBeVisible();
+  await editor.dispatchEvent("compositionend", { data: "Anna" });
+  await editor.dispatchEvent("compositionstart", { data: "" });
+  await editor.evaluate((el) => {
+    el.textContent = "Checking this with @아";
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    el.dispatchEvent(
+      new InputEvent("input", {
+        bubbles: true,
+        isComposing: true,
+        inputType: "insertCompositionText",
+        data: "아",
+      }),
+    );
+  });
+  await expect(page.getByRole("region", { name: "Mentions" })).toHaveCount(0);
+  await editor.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await editor.dispatchEvent("compositionend", { data: "아" });
+  await expect(editor).toHaveText("Checking this with @아");
+  await expect(page.getByRole("region", { name: "Mentions" })).toBeVisible();
+  expect(phone.commands).not.toContain(c.createThread.name);
+});
+
 test("a connected Cloud Agent is mentioned once and answers live in the same conversation", async ({
   page,
   scenario,
@@ -409,13 +456,24 @@ test("sharing, editing, nested replies and deliberate deletion update the other 
     first.map((row) => row.id),
   );
   const actions = () => button(page, "Message actions for Jinsu Choi").click();
+  const separate = "I will check the totals after lunch.";
+  await field(page).fill(separate);
   await actions();
   await button(page, "Edit").click();
-  await dialog(page)
-    .getByRole("textbox", { name: "Edit message" })
-    .fill("Checked the numbers.");
-  await dialog(page).getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  const editMessage = page.getByRole("textbox", {
+    name: "Edit message",
+    exact: true,
+  });
+  await editMessage.fill("Keep the existing message.");
+  await button(page, "Cancel").click();
+  await expect(field(page)).toHaveText(separate);
+  await actions();
+  await button(page, "Edit").click();
+  await editMessage.fill("Checked the numbers.");
+  await button(page, "Save").click();
   await expect(posted(page, "Checked the numbers.")).toBeVisible();
+  await expect(field(page)).toHaveText(separate);
   await text(
     page,
     "The table can stay above the fold if the labels wrap.",

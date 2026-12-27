@@ -329,7 +329,11 @@ function WritingArea({
   const live = useRef(true);
   const queryEnd = useRef(0);
   const [query, suggest] = useState<string>();
-  const trigger = writing && !composing ? query : undefined;
+  // Some Android keyboards mark an already committed word for suggestions
+  // without changing it. Keep that existing mention available until either
+  // the text changes or the composition finishes. Never search marked text.
+  const trigger =
+    writing && (!composing || query?.startsWith("@")) ? query : undefined;
   const held = useRef(false);
   const direct = channel && isDirect(channel);
   const project = projects.data?.projects.find(
@@ -421,6 +425,7 @@ function WritingArea({
       return;
     }
     if (body !== old.body) {
+      if (marked.current) suggest(undefined);
       const mentions = reconcileFiles(
         old.body,
         body,
@@ -523,6 +528,41 @@ function WritingArea({
     // A document selection event can precede the corresponding input.
     // Its offsets must never be applied to a different draft revision.
     if (selection && body === shadow.current.body) remember(selection);
+  }
+  function pickMention(token: string, value: string) {
+    const editor = input.current;
+    if (!editor || busy || !active()) return;
+    const end = queryEnd.current;
+    const start = end - token.length;
+    const before = shadow.current.body;
+    function stillSelected() {
+      return (
+        active() &&
+        start >= 0 &&
+        end === caret.current.start &&
+        end === caret.current.end &&
+        shadow.current.body === before &&
+        before.slice(start, end) === token
+      );
+    }
+    if (!stillSelected()) return;
+    const accept = () => {
+      if (
+        !stillSelected() ||
+        marked.current ||
+        !editor.isConnected ||
+        readEditor(editor).body !== before
+      )
+        return;
+      held.current = false;
+      replace(value, start, end);
+    };
+    if (marked.current) {
+      // A deliberate tap may finalize the keyboard's marked range. Give the
+      // WebView its final input event first and recheck the entire draft.
+      editor.blur();
+      requestAnimationFrame(accept);
+    } else accept();
   }
   useLayoutEffect(() => {
     const el = input.current;
@@ -930,438 +970,424 @@ function WritingArea({
       resume();
   }
   return (
-    <>
-      <section
-        ref={dock}
-        aria-label={edit ? undefined : label}
-        className="m-compose"
-        data-edit={edit?.id}
-        data-expanded={expanded || undefined}
-        data-issue={hasIssue || undefined}
-        onPointerDownCapture={(e) => {
-          if (!(e.target instanceof Element) || !e.isPrimary || e.button !== 0)
-            return;
+    <section
+      ref={dock}
+      aria-label={edit ? undefined : label}
+      className="m-compose"
+      data-edit={edit?.id}
+      data-expanded={expanded || undefined}
+      data-issue={hasIssue || undefined}
+      onPointerDownCapture={(e) => {
+        if (!(e.target instanceof Element) || !e.isPrimary || e.button !== 0)
+          return;
+        if (
+          e.target.matches(
+            ".m-compose, .m-compose-card, .m-compose-main, .m-compose-tools, .m-compose-actions",
+          ) &&
+          !marked.current
+        ) {
+          e.preventDefault();
+          const end = shadow.current.body.length;
+          caret.current = { start: end, end };
+          resume();
+          return;
+        }
+        if (e.target.closest("button")) {
+          if (!e.target.closest(".m-suggestions")) snapshot();
+          held.current = true;
+          e.preventDefault();
+        }
+      }}
+      onMouseDownCapture={(e) => {
+        if (e.target instanceof Element && e.target.closest("button"))
+          e.preventDefault();
+      }}
+      onPointerCancel={() => {
+        if (held.current) release();
+      }}
+      onPointerUp={() => {
+        if (held.current) release();
+      }}
+      onBlur={(e) => {
+        const root = e.currentTarget;
+        if (held.current || marked.current || root.contains(e.relatedTarget))
+          return;
+        // A WebView can dispatch focusout with no next target while
+        // retaining the editing host. Never steal focus to reopen a list.
+        queueMicrotask(() => {
           if (
-            e.target.matches(
-              ".m-compose, .m-compose-card, .m-compose-main, .m-compose-tools, .m-compose-actions",
-            ) &&
-            !marked.current
-          ) {
-            e.preventDefault();
-            const end = shadow.current.body.length;
-            caret.current = { start: end, end };
-            resume();
-            return;
-          }
-          if (e.target.closest("button")) {
-            if (!e.target.closest(".m-suggestions")) snapshot();
-            held.current = true;
-            e.preventDefault();
-          }
+            root.isConnected &&
+            !held.current &&
+            !marked.current &&
+            !root.contains(root.ownerDocument.activeElement) &&
+            !root.ownerDocument.querySelector("dialog[open]")
+          )
+            setWriting(false);
+        });
+      }}
+    >
+      <input
+        type="file"
+        ref={chooser}
+        hidden
+        multiple
+        onChange={(e) => {
+          add(Array.from(e.currentTarget.files ?? []));
+          e.currentTarget.value = "";
         }}
-        onMouseDownCapture={(e) => {
-          if (e.target instanceof Element && e.target.closest("button"))
-            e.preventDefault();
-        }}
-        onPointerCancel={() => {
-          if (held.current) release();
-        }}
-        onPointerUp={() => {
-          if (held.current) release();
-        }}
-        onBlur={(e) => {
-          const root = e.currentTarget;
-          if (held.current || marked.current || root.contains(e.relatedTarget))
-            return;
-          // A WebView can dispatch focusout with no next target while
-          // retaining the editing host. Never steal focus to reopen a list.
-          queueMicrotask(() => {
-            if (
-              root.isConnected &&
-              !held.current &&
-              !marked.current &&
-              !root.contains(root.ownerDocument.activeElement) &&
-              !root.ownerDocument.querySelector("dialog[open]")
-            )
-              setWriting(false);
-          });
-        }}
-      >
-        <input
-          type="file"
-          ref={chooser}
-          hidden
-          multiple
-          onChange={(e) => {
-            add(Array.from(e.currentTarget.files ?? []));
-            e.currentTarget.value = "";
-          }}
+      />
+      {(saveProblem || writeFailed) && (
+        <small>Draft kept for this session only.</small>
+      )}
+      {task?.error && (
+        <div className="m-edit-notice">
+          <CircleAlertIcon size={16} aria-hidden />
+          <span role="alert">Couldn't save changes. {task.error}</span>
+          <button type="button" disabled={disabled} onClick={confirm}>
+            Try again
+          </button>
+        </div>
+      )}
+      {trigger?.startsWith("@") && channel && (
+        <Mentions
+          channel={channel}
+          parent={parent?.id ?? edit?.parentThreadId ?? undefined}
+          term={trigger.slice(1)}
+          insert={(value) => pickMention(trigger, value)}
         />
-        {(saveProblem || writeFailed) && (
-          <small>Draft kept for this session only.</small>
-        )}
-        {task?.error && (
-          <div className="m-edit-notice">
-            <CircleAlertIcon size={16} aria-hidden />
-            <span role="alert">Couldn't save changes. {task.error}</span>
-            <button type="button" disabled={disabled} onClick={confirm}>
-              Try again
+      )}
+      {trigger?.startsWith("/") && (
+        <div className="m-suggestions">
+          {options
+            .filter((v) =>
+              v.name.toLowerCase().includes(trigger.slice(1).toLowerCase()),
+            )
+            .map((v) => (
+              <Row
+                key={v.name}
+                icon={v.icon}
+                label={v.name}
+                onClick={() => format(v, trigger)}
+              />
+            ))}
+        </div>
+      )}
+      {trigger?.startsWith("[[") && (
+        <div className="m-suggestions">
+          <Row
+            label="Link a project file"
+            icon={FolderClosedIcon}
+            onClick={() => showFiles(trigger)}
+          />
+        </div>
+      )}
+      <div className="m-compose-card">
+        {edit && (
+          <div className="m-compose-info">
+            <PencilIcon size={14} aria-hidden />
+            <span>Editing message</span>
+            <button type="button" disabled={busy} onClick={cancel}>
+              Cancel
             </button>
           </div>
         )}
-        {trigger?.startsWith("@") && channel && (
-          <Mentions
-            channel={channel}
-            parent={parent?.id ?? edit?.parentThreadId ?? undefined}
-            term={trigger.slice(1)}
-            insert={(v) => {
-              const selected = queryEnd.current;
-              const start = selected - trigger.length;
+        <UploadStrip
+          files={current.files}
+          jobs={uploads.jobs}
+          attention={uploads.attention}
+          retry={uploads.start}
+          disabled={busy}
+          remove={(id) => {
+            uploads.cancel(id);
+            update({
+              files: shadow.current.files.filter((v) => v.id !== id),
+            });
+            resume();
+          }}
+        />
+        <div className="m-compose-main">
+          {/* biome-ignore lint/a11y/useSemanticElements: Rich text includes atomic non-editable mentions and file chips. */}
+          <div
+            ref={input}
+            className="m-writing"
+            role="textbox"
+            aria-label={label}
+            aria-multiline="true"
+            aria-readonly={busy}
+            aria-placeholder={label}
+            tabIndex={0}
+            contentEditable={!busy}
+            suppressContentEditableWarning
+            data-placeholder={!current.body && !composing ? label : undefined}
+            data-short-placeholder={
+              !edit && !parent && !discussion && project
+                ? `Message ${destination}`
+                : undefined
+            }
+            onFocus={(e) => {
+              if (document.documentElement.dataset.input === "keyboard") {
+                e.currentTarget.dataset.arrived = "";
+                selectEditor(e.currentTarget, caret.current);
+              }
+              setWriting(true);
+            }}
+            onScroll={(e) =>
+              e.currentTarget.toggleAttribute(
+                "data-scroll",
+                e.currentTarget.scrollTop > 2,
+              )
+            }
+            onCompositionStart={(e) => {
+              delete e.currentTarget.dataset.arrived;
+              marked.current = true;
+              ime(true);
+            }}
+            onCompositionEnd={() => {
+              marked.current = false;
+              ime(false);
+              sync();
+            }}
+            onInput={(e) => {
+              delete e.currentTarget.dataset.arrived;
+              sync();
+            }}
+            onKeyDown={(e) => {
               if (
                 marked.current ||
-                caret.current.start !== selected ||
-                caret.current.end !== selected ||
-                shadow.current.body.slice(start, selected) !== trigger
-              )
+                e.nativeEvent.isComposing ||
+                e.keyCode === 229
+              ) {
+                if (e.key === "Enter") e.preventDefault();
                 return;
-              held.current = false;
-              replace(v, start, selected);
-            }}
-          />
-        )}
-        {trigger?.startsWith("/") && (
-          <div className="m-suggestions">
-            {options
-              .filter((v) =>
-                v.name.toLowerCase().includes(trigger.slice(1).toLowerCase()),
-              )
-              .map((v) => (
-                <Row
-                  key={v.name}
-                  icon={v.icon}
-                  label={v.name}
-                  onClick={() => format(v, trigger)}
-                />
-              ))}
-          </div>
-        )}
-        {trigger?.startsWith("[[") && (
-          <div className="m-suggestions">
-            <Row
-              label="Link a project file"
-              icon={FolderClosedIcon}
-              onClick={() => showFiles(trigger)}
-            />
-          </div>
-        )}
-        <div className="m-compose-card">
-          {edit && (
-            <div className="m-compose-info">
-              <PencilIcon size={14} aria-hidden />
-              <span>Editing message</span>
-              <button type="button" disabled={busy} onClick={cancel}>
-                Cancel
-              </button>
-            </div>
-          )}
-          <UploadStrip
-            files={current.files}
-            jobs={uploads.jobs}
-            attention={uploads.attention}
-            retry={uploads.start}
-            disabled={busy}
-            remove={(id) => {
-              uploads.cancel(id);
-              update({
-                files: shadow.current.files.filter((v) => v.id !== id),
-              });
-              resume();
-            }}
-          />
-          <div className="m-compose-main">
-            {/* biome-ignore lint/a11y/useSemanticElements: Rich text includes atomic non-editable mentions and file chips. */}
-            <div
-              ref={input}
-              className="m-writing"
-              role="textbox"
-              aria-label={label}
-              aria-multiline="true"
-              aria-readonly={busy}
-              aria-placeholder={label}
-              tabIndex={0}
-              contentEditable={!busy}
-              suppressContentEditableWarning
-              data-placeholder={!current.body && !composing ? label : undefined}
-              data-short-placeholder={
-                !edit && !parent && !discussion && project
-                  ? `Message ${destination}`
-                  : undefined
               }
-              onFocus={(e) => {
-                if (document.documentElement.dataset.input === "keyboard") {
-                  e.currentTarget.dataset.arrived = "";
-                  selectEditor(e.currentTarget, caret.current);
-                }
-                setWriting(true);
-              }}
-              onScroll={(e) =>
-                e.currentTarget.toggleAttribute(
-                  "data-scroll",
-                  e.currentTarget.scrollTop > 2,
-                )
-              }
-              onCompositionStart={(e) => {
-                delete e.currentTarget.dataset.arrived;
-                marked.current = true;
-                ime(true);
-              }}
-              onCompositionEnd={() => {
-                marked.current = false;
-                ime(false);
-                sync();
-              }}
-              onInput={(e) => {
-                delete e.currentTarget.dataset.arrived;
-                sync();
-              }}
-              onKeyDown={(e) => {
+              if (
+                trigger &&
+                !e.altKey &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.shiftKey
+              ) {
                 if (
-                  marked.current ||
-                  e.nativeEvent.isComposing ||
-                  e.keyCode === 229
+                  (e.key === "ArrowDown" && navigateSuggestions(1)) ||
+                  (e.key === "ArrowUp" && navigateSuggestions(-1)) ||
+                  (e.key === "Tab" &&
+                    trigger.startsWith("@") &&
+                    acceptSuggestion())
                 ) {
-                  if (e.key === "Enter") e.preventDefault();
+                  e.preventDefault();
                   return;
                 }
-                if (
-                  trigger &&
-                  !e.altKey &&
-                  !e.metaKey &&
-                  !e.ctrlKey &&
-                  !e.shiftKey
-                ) {
-                  if (
-                    (e.key === "ArrowDown" && navigateSuggestions(1)) ||
-                    (e.key === "ArrowUp" && navigateSuggestions(-1)) ||
-                    (e.key === "Tab" &&
-                      trigger.startsWith("@") &&
-                      acceptSuggestion())
-                  ) {
-                    e.preventDefault();
-                    return;
-                  }
-                }
-                if ((e.metaKey || e.ctrlKey) && !e.altKey) {
-                  const shortcut: Record<string, string> = {
-                    b: "Bold",
-                    i: "Italic",
-                    k: "Link",
-                  };
-                  const option = options.find(
-                    (v) => v.name === shortcut[e.key.toLowerCase()],
-                  );
-                  if (option) {
-                    e.preventDefault();
-                    snapshot();
-                    format(option);
-                    return;
-                  }
-                }
-                if (e.key === "Escape") {
-                  if (edit) {
-                    e.preventDefault();
-                    if (!trigger && !busy) cancel?.();
-                  }
-                  suggest(undefined);
-                  return;
-                }
-                if (e.key === "Enter") {
+              }
+              if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+                const shortcut: Record<string, string> = {
+                  b: "Bold",
+                  i: "Italic",
+                  k: "Link",
+                };
+                const option = options.find(
+                  (v) => v.name === shortcut[e.key.toLowerCase()],
+                );
+                if (option) {
                   e.preventDefault();
                   snapshot();
-                  if (e.metaKey || e.ctrlKey) send();
-                  else if (e.shiftKey || !acceptSuggestion()) insert("\n");
+                  format(option);
+                  return;
                 }
-              }}
-              onPaste={(e) => {
+              }
+              if (e.key === "Escape") {
+                if (edit) {
+                  e.preventDefault();
+                  if (!trigger && !busy) cancel?.();
+                }
+                suggest(undefined);
+                return;
+              }
+              if (e.key === "Enter") {
                 e.preventDefault();
                 snapshot();
-                if (e.clipboardData.files.length)
-                  add(Array.from(e.clipboardData.files));
+                if (e.metaKey || e.ctrlKey) send();
+                else if (e.shiftKey || !acceptSuggestion()) insert("\n");
+              }
+            }}
+            onPaste={(e) => {
+              e.preventDefault();
+              snapshot();
+              if (e.clipboardData.files.length)
+                add(Array.from(e.clipboardData.files));
+              else
+                insert(
+                  e.clipboardData
+                    .getData("text/plain")
+                    .replaceAll("\r\n", "\n"),
+                );
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (e.dataTransfer.files.length)
+                add(Array.from(e.dataTransfer.files));
+              else insert(e.dataTransfer.getData("text/plain"));
+            }}
+          />
+        </div>
+        <div className="m-compose-actions">
+          {current.issue && (
+            <ComposerIssueFields
+              value={current.issue}
+              update={(patch) => {
+                const { issue } = shadow.current;
+                if (issue) update({ issue: { ...issue, ...patch } });
+              }}
+              details={issue}
+              showPriority={(body) => show("Priority", body)}
+            />
+          )}
+          {showMirror && (
+            /* biome-ignore lint/a11y/useSemanticElements: Preserve the editing host and software keyboard when toggling this row. */
+            <button
+              className="m-mirror"
+              role="checkbox"
+              type="button"
+              aria-checked={mirror}
+              onClick={() => {
+                update({ mirror: !shadow.current.mirror });
+                resume();
+              }}
+            >
+              <span aria-hidden>
+                {mirror && <CheckIcon size={14} strokeWidth={3} />}
+              </span>
+              <span>Also send to {destination}</span>
+            </button>
+          )}
+          <div className="m-compose-tools">
+            <IconButton
+              className="m-compose-attach"
+              data-apple-trigger={menu.token}
+              label="Attach"
+              icon={PlusIcon}
+              disabled={busy}
+              onClick={(e) => {
+                if (menu.token) menu.present(e.currentTarget);
                 else
-                  insert(
-                    e.clipboardData
-                      .getData("text/plain")
-                      .replaceAll("\r\n", "\n"),
+                  show(
+                    "Attach",
+                    <Group>
+                      {choices.map((v) => (
+                        <Row
+                          key={v.title}
+                          icon={v.icon}
+                          label={v.title}
+                          onClick={v.run}
+                        />
+                      ))}
+                    </Group>,
                   );
               }}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (e.dataTransfer.files.length)
-                  add(Array.from(e.dataTransfer.files));
-                else insert(e.dataTransfer.getData("text/plain"));
-              }}
             />
-          </div>
-          <div className="m-compose-actions">
-            {current.issue && (
-              <ComposerIssueFields
-                value={current.issue}
-                update={(patch) => {
-                  const { issue } = shadow.current;
-                  if (issue) update({ issue: { ...issue, ...patch } });
-                }}
-                details={issue}
-                showPriority={(body) => show("Priority", body)}
-              />
-            )}
-            {showMirror && (
-              /* biome-ignore lint/a11y/useSemanticElements: Preserve the editing host and software keyboard when toggling this row. */
-              <button
-                className="m-mirror"
-                role="checkbox"
-                type="button"
-                aria-checked={mirror}
-                onClick={() => {
-                  update({ mirror: !shadow.current.mirror });
-                  resume();
-                }}
-              >
-                <span aria-hidden>
-                  {mirror && <CheckIcon size={14} strokeWidth={3} />}
-                </span>
-                <span>Also send to {destination}</span>
-              </button>
-            )}
-            <div className="m-compose-tools">
-              <IconButton
-                className="m-compose-attach"
-                data-apple-trigger={menu.token}
-                label="Attach"
-                icon={PlusIcon}
-                disabled={busy}
-                onClick={(e) => {
-                  if (menu.token) menu.present(e.currentTarget);
-                  else
-                    show(
-                      "Attach",
-                      <Group>
-                        {choices.map((v) => (
-                          <Row
-                            key={v.title}
-                            icon={v.icon}
-                            label={v.title}
-                            onClick={v.run}
-                          />
-                        ))}
-                      </Group>,
-                    );
-                }}
-              />
-              {expanded && (
-                <>
-                  <IconButton
-                    icon={TypeIcon}
-                    label="Formatting"
-                    disabled={busy}
-                    aria-pressed={toolbar}
-                    aria-expanded={toolbar}
-                    onClick={() => {
-                      toggleToolbar(!toolbar);
-                      resume();
-                    }}
-                  />
-                  {toolbar ? (
-                    <>
-                      <span aria-hidden className="m-format-divider" />
-                      <div
-                        className="m-format"
-                        role="toolbar"
-                        aria-label="Formatting tools"
-                      >
-                        {options.map((v) => (
-                          <IconButton
-                            key={v.name}
-                            label={v.name}
-                            icon={v.icon}
-                            disabled={busy}
-                            aria-pressed={
-                              v.name === "Code block" || v.name === "Link"
-                                ? undefined
-                                : (v.end ? inline : block) === v.text
-                            }
-                            onFocus={(event) => revealTool(event.currentTarget)}
-                            onClick={(event) => {
-                              revealTool(event.currentTarget);
-                              format(v);
-                            }}
-                          />
-                        ))}
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <IconButton
-                        icon={AtSignIcon}
-                        className="m-compose-mention"
-                        label="Mention someone"
-                        disabled={busy || !channel}
-                        onClick={() => {
-                          const start = caret.current.start;
-                          insert(
-                            `${
-                              start &&
-                              !/\s/.test(shadow.current.body[start - 1] ?? "")
-                                ? " "
-                                : ""
-                            }@`,
-                          );
-                        }}
-                      />
-                      {canIssue && (
-                        <button
-                          type="button"
-                          className="m-type"
-                          aria-pressed={hasIssue}
-                          aria-description={
-                            parent
-                              ? "Creates a sub-issue of this thread"
-                              : project
-                                ? `Creates an issue in ${project.name}`
-                                : undefined
+            {expanded && (
+              <>
+                <IconButton
+                  icon={TypeIcon}
+                  label="Formatting"
+                  disabled={busy}
+                  aria-pressed={toolbar}
+                  aria-expanded={toolbar}
+                  onClick={() => {
+                    toggleToolbar(!toolbar);
+                    resume();
+                  }}
+                />
+                {toolbar ? (
+                  <>
+                    <span aria-hidden className="m-format-divider" />
+                    <div
+                      className="m-format"
+                      role="toolbar"
+                      aria-label="Formatting tools"
+                    >
+                      {options.map((v) => (
+                        <IconButton
+                          key={v.name}
+                          label={v.name}
+                          icon={v.icon}
+                          disabled={busy}
+                          aria-pressed={
+                            v.name === "Code block" || v.name === "Link"
+                              ? undefined
+                              : (v.end ? inline : block) === v.text
                           }
-                          aria-label="Issue"
-                          onClick={toggleIssue}
-                        >
-                          <ListTodoIcon aria-hidden size={16} strokeWidth={2} />
-                          <span>Issue</span>
-                        </button>
-                      )}
-                    </>
-                  )}
-                  <IconButton
-                    className="m-send"
-                    icon={edit ? CheckIcon : SendHorizontalIcon}
-                    label={
-                      edit
-                        ? "Save"
-                        : hasIssue
-                          ? "Send as issue"
-                          : mirror
-                            ? `Send to thread and ${destination}`
-                            : "Send"
-                    }
-                    disabled={disabled && !uploads.jobs.length}
-                    aria-disabled={disabled || !!uploads.jobs.length}
-                    aria-description={uploads.blockedWhy}
-                    title={uploads.blockedWhy}
-                    onClick={confirm}
-                  />
-                </>
-              )}
-            </div>
+                          onFocus={(event) => revealTool(event.currentTarget)}
+                          onClick={(event) => {
+                            revealTool(event.currentTarget);
+                            format(v);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <IconButton
+                      icon={AtSignIcon}
+                      className="m-compose-mention"
+                      label="Mention someone"
+                      disabled={busy || !channel}
+                      onClick={() => {
+                        const start = caret.current.start;
+                        insert(
+                          `${
+                            start &&
+                            !/\s/.test(shadow.current.body[start - 1] ?? "")
+                              ? " "
+                              : ""
+                          }@`,
+                        );
+                      }}
+                    />
+                    {canIssue && (
+                      <button
+                        type="button"
+                        className="m-type"
+                        aria-pressed={hasIssue}
+                        aria-description={
+                          parent
+                            ? "Creates a sub-issue of this thread"
+                            : project
+                              ? `Creates an issue in ${project.name}`
+                              : undefined
+                        }
+                        aria-label="Issue"
+                        onClick={toggleIssue}
+                      >
+                        <ListTodoIcon aria-hidden size={16} strokeWidth={2} />
+                        <span>Issue</span>
+                      </button>
+                    )}
+                  </>
+                )}
+                <IconButton
+                  className="m-send"
+                  icon={edit ? CheckIcon : SendHorizontalIcon}
+                  label={
+                    edit
+                      ? "Save"
+                      : hasIssue
+                        ? "Send as issue"
+                        : mirror
+                          ? `Send to thread and ${destination}`
+                          : "Send"
+                  }
+                  disabled={disabled && !uploads.jobs.length}
+                  aria-disabled={disabled || !!uploads.jobs.length}
+                  aria-description={uploads.blockedWhy}
+                  title={uploads.blockedWhy}
+                  onClick={confirm}
+                />
+              </>
+            )}
           </div>
         </div>
-      </section>
-    </>
+      </div>
+    </section>
   );
 }

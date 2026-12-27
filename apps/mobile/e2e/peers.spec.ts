@@ -31,6 +31,29 @@ async function committed(stored: Promise<string>) {
 const text = (p: Page, body: string) =>
   p.getByText(body, { exact: true }).first();
 const value = (p: Page) => input(p).evaluate((n) => n.textContent ?? "");
+// Retain only IME events and selection lengths on the isolated composer.
+// No typed content is copied into the diagnostic log.
+async function trackMention(p: Page) {
+  await input(p).evaluate((el) => {
+    const sequence: string[] = [];
+    for (const type of [
+      "focus",
+      "blur",
+      "compositionstart",
+      "compositionupdate",
+      "compositionend",
+      "input",
+      "keydown",
+    ]) {
+      el.addEventListener(type, (event) => {
+        const name = event instanceof InputEvent ? event.inputType : event.type;
+        sequence.push(`${name}(${el.textContent?.length ?? 0})`);
+        if (sequence.length > 12) sequence.shift();
+        el.setAttribute("data-keyboard-test", sequence.join(" "));
+      });
+    }
+  });
+}
 // A query can disappear when the IME resizes, or be visible to touch but
 // missing from the accessibility tree. Distinguish those states on failure.
 async function mentionCandidate(p: Page, name: RegExp) {
@@ -47,6 +70,7 @@ async function mentionCandidate(p: Page, name: RegExp) {
         return {
           active: el === document.activeElement,
           visible: document.visibilityState,
+          events: el.getAttribute("data-keyboard-test"),
           selectionInside: el.contains(selection?.anchorNode ?? null),
           collapsed: selection?.isCollapsed,
           offset: selection?.anchorOffset,
@@ -87,7 +111,7 @@ async function resume(phone: Phone) {
     "-c",
     "android.intent.category.LAUNCHER",
     "-n",
-    app + "/app.worksystem.mobile.MainActivity",
+    `${app}/app.worksystem.mobile.MainActivity`,
   );
   await expect.poll(() => foreground(phone)).toContain(app);
 }
@@ -149,8 +173,9 @@ test("an attachment reaches a suspended second phone once even if the first phon
     console.log(
       "Both members reached the same thread. The member has a draft in the background.",
     );
+    await trackMention(a);
     await input(a).click();
-    await input(a).fill(prefix + " @Anna");
+    await input(a).fill(`${prefix} @Anna`);
     await expect.poll(() => value(a)).toContain("@Anna");
     await mentionCandidate(a, /Anna Park/);
     await writeFile(info.outputPath("45-mentions.png"), phone.grab());
@@ -159,7 +184,7 @@ test("an attachment reaches a suspended second phone once even if the first phon
       body: "I just updated the mobile table.",
     });
     await expect(text(a, "I just updated the mobile table.")).toBeVisible();
-    await expect.poll(() => value(a)).toBe(prefix + " @Anna");
+    await expect.poll(() => value(a)).toBe(`${prefix} @Anna`);
     await press(phone, await mentionCandidate(a, /Anna Park/));
     await expect.poll(() => value(a)).toContain("Anna Park");
     await a
@@ -193,7 +218,7 @@ test("an attachment reaches a suspended second phone once even if the first phon
     expect(record.authorId).toBe(s.memberId);
     expect(record.body).not.toContain("Superseded");
     expect(record.body.match(/attachment:\/\//g)).toHaveLength(1);
-    expect.soft(record.body).toContain("member://" + s.peerId);
+    expect.soft(record.body).toContain(`member://${s.peerId}`);
     console.log(
       "The workspace committed the attachment while the sender still had no receipt.",
     );
@@ -222,7 +247,7 @@ test("an attachment reaches a suspended second phone once even if the first phon
     // Update the originating message in place before opening its attachment.
     await s.owner(c.editThread.name, {
       threadId: record.id,
-      body: "Correction from the station.\n\n" + record.body,
+      body: `Correction from the station.\n\n${record.body}`,
     });
     await expect(
       b.getByText("Correction from the station.", { exact: true }).first(),
@@ -323,7 +348,7 @@ test("a member loses the send response in the background while the owner replies
       .setInputFiles({
         name,
         mimeType: "text/markdown",
-        buffer: Buffer.from("# Forecast\n\n" + content),
+        buffer: Buffer.from(`# Forecast\n\n${content}`),
       });
     await expect(
       a.getByRole("button", { name: /Remove.*New forecast/ }),
@@ -459,10 +484,12 @@ test("a mention opened from Activity keeps the destination and both devices' dra
     const title = "Weekly checklist.md";
     await b.getByRole("tab", { name: "Activity" }).click();
     await expect(b.getByRole("region", { name: "Activity" })).toBeVisible();
-    leave(owner);
-    await expect.poll(() => foreground(owner!)).not.toContain(app);
+    const sleepingOwner = owner;
+    leave(sleepingOwner);
+    await expect.poll(() => foreground(sleepingOwner)).not.toContain(app);
 
     await expect(a.getByRole("textbox", { name: /^Reply/ })).toBeVisible();
+    await trackMention(a);
     await press(member, input(a));
     await expect(input(a)).toBeFocused();
     await a.keyboard.insertText(incoming);
@@ -501,6 +528,7 @@ test("a mention opened from Activity keeps the destination and both devices' dra
     await press(owner, open);
     await expect(text(b, topicTitle)).toBeVisible();
     const reply = "최신 파일에서 확인했습니다.";
+    await trackMention(b);
     await press(owner, input(b));
     await expect(input(b)).toBeFocused();
     await b.keyboard.insertText(reply);
