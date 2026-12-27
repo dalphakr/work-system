@@ -20,8 +20,8 @@ import {
 } from "../../registry.ts";
 import {
   channelDisplayName,
-  channelView,
   direct,
+  memberChannelReads,
   missing,
   requireJoinedChannel,
   requireThread,
@@ -33,7 +33,6 @@ import { setFollow } from "./activity.ts";
 import { feedViews } from "./feed-views.ts";
 import { channelLocationLabel } from "./location.ts";
 import { notificationViews } from "./notification-views.ts";
-import { usesSeparateChannelReads } from "./read-cursor.ts";
 import { markThreadRead } from "./reply-reads.ts";
 import { accessibleChannels, type InboxFilter, scope } from "./scope.ts";
 import { postedAt } from "./threads.ts";
@@ -485,29 +484,35 @@ export function registerHome(registry: Registry) {
   });
   registry.register(c.summary, async (view, ctx) => {
     const { unseen, unreadThreadIds } = await unreadThreads(ctx, view);
-    const unreadChannelIds = new Set<string>();
+    const channels = await accessibleChannels(ctx);
+    const reads = await memberChannelReads(ctx, channels);
+    const notesByChannel = new Map<string, number>();
+    for (const { channelId, counted } of unseen) {
+      if (counted)
+        notesByChannel.set(channelId, (notesByChannel.get(channelId) ?? 0) + 1);
+    }
+    const unreadChannelIds: string[] = [];
     const counts = [];
     let home = 0,
       dm = 0;
-    for (const channel of await accessibleChannels(ctx)) {
-      const row = await channelView(ctx, channel);
-      const notes = unseen.filter((n) => n.channelId === row.id && n.counted);
+    for (const channel of channels) {
+      const notes = notesByChannel.get(channel.id) ?? 0;
       const isDirect = direct(channel);
-      const muted = row.notificationLevel === "muted";
-      if (isDirect) dm += notes.length;
-      else home += notes.length;
-      // 05 UR-11, UR-12: file and data comment panes have no sidebar item or channel badge.
-      if (usesSeparateChannelReads(channel.type)) continue;
+      if (isDirect) dm += notes;
+      else home += notes;
+      // Count notices even for unjoined channels and file/data panes (UR-11, UR-12).
+      const read = reads.get(channel.id);
+      if (!read) continue;
+      const muted = read.member.notificationLevel === "muted";
       const unread =
         muted && !isDirect
-          ? notes.length > 0
-          : row.unread || (isDirect && notes.length > 0);
-      if (row.joined && unread) unreadChannelIds.add(row.id);
-      if (row.joined)
-        counts.push({
-          channelId: row.id,
-          count: muted ? notes.length : row.unreadCount,
-        });
+          ? notes > 0
+          : read.unreadCount > 0 || (isDirect && notes > 0);
+      if (unread) unreadChannelIds.push(channel.id);
+      counts.push({
+        channelId: channel.id,
+        count: muted ? notes : read.unreadCount,
+      });
     }
     const [followed] = await ctx.db
       .select({ count: count() })
@@ -517,7 +522,7 @@ export function registerHome(registry: Registry) {
     return {
       channels: counts,
       unreadThreadIds: [...unreadThreadIds],
-      unreadChannelIds: [...unreadChannelIds],
+      unreadChannelIds,
       notifications: unseen.length,
       threads: followed?.count ?? 0,
       home,
