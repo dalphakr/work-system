@@ -755,6 +755,20 @@ test("a suspended recipient returns to an added default channel while a delayed 
     await text(a, "Browse channels").click();
     await button(a, "Archived").click();
     await a.getByRole("button", { name: /^# general, archived/ }).click();
+    // Only the manager has the recovery action. Cancelling it must leave
+    // the second phone read-only with the same interrupted draft.
+    const restore = a.getByRole("button", { name: "Unarchive", exact: true });
+    await expect(restore).toBeVisible();
+    await expect(
+      b.getByRole("button", { name: "Unarchive", exact: true }),
+    ).toHaveCount(0);
+    await press(owner, restore);
+    await a
+      .getByRole("dialog")
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click();
+    expect((await read()).archived).toBe(true);
+    await expect(input(b)).toHaveCount(0);
     await button(a, "Conversation menu").click();
     await text(a, "Unarchive channel").click();
     await a

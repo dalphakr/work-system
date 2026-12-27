@@ -46,7 +46,6 @@ import {
 import {
   Fragment,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -109,6 +108,7 @@ import {
   useRead,
   useScreenState,
   useSummary,
+  useSystemDecision,
   useTask,
 } from "./workspace";
 import "./channels.css";
@@ -782,7 +782,7 @@ function ChannelFailure({
   retry,
 }: {
   channel: Channel;
-  action: "join" | "archive" | "unarchive";
+  action: "join" | RoomMode;
   error: unknown;
   retry: () => void;
 }) {
@@ -1879,24 +1879,66 @@ const subModes = {
   threads: "Show threads",
   hidden: "Hide",
 };
+type RoomMode = Exclude<Mode, "hide">;
+
+function useChannelDecision(channel: Channel) {
+  const ask = useSystemDecision(
+    JSON.stringify([
+      channel.id,
+      channel.name,
+      channel.joined,
+      channel.archived,
+      "canManage" in channel && channel.canManage,
+    ]),
+  );
+  return (mode: RoomMode, accept: () => void) =>
+    ask(
+      {
+        key: "channelAction",
+        name: channel.name,
+        archived: channel.archived,
+        mode,
+      },
+      accept,
+    );
+}
+
+function runChannelDecision(
+  ui: ReturnType<typeof useApp>,
+  task: ReturnType<typeof useCommand>,
+  channel: Channel,
+  mode: Mode,
+) {
+  const input = { channelId: channel.id };
+  const room = ordinary(channel);
+  const done = () => {
+    ui.root(isDirect(channel) ? "dm" : "home");
+    if (room)
+      ui.toast(
+        `${mode === "leave" ? "You left" : "Archived"} # ${channel.name}`,
+      );
+  };
+  if (mode === "archive") task.send(c.archiveChannel, input, done);
+  if (mode === "unarchive")
+    task.send(c.unarchiveChannel, input, () => {
+      ui.close();
+      ui.toast(`Unarchived # ${channel.name}`);
+    });
+  if (mode === "leave") task.send(c.leaveChannel, input, done);
+  if (mode === "hide") task.send(c.closeDirect, input, done);
+}
+
 function ChannelConfirmation({
   channel,
   mode,
   onAccept,
-  onArchiveFailure,
-  priorError,
 }: {
   channel: Channel;
   mode: Mode;
   onAccept?: () => void;
-  onArchiveFailure?: (error: Error) => void;
-  priorError?: Error;
 }) {
   const ui = useApp(),
     task = useCommand();
-  useLayoutEffect(() => {
-    if (task.error && onArchiveFailure) onArchiveFailure(task.error);
-  }, [task.error, onArchiveFailure]);
   const message = {
     leave: !ordinary(channel)
       ? "You’ll stop receiving messages from this channel."
@@ -1920,20 +1962,11 @@ function ChannelConfirmation({
         }[mode]
       }
       danger={mode !== "unarchive"}
-      error={task.error ?? priorError}
+      error={task.error}
       pending={task.pending}
       onAccept={() => {
         if (onAccept) return onAccept();
-        const input = { channelId: channel.id };
-        const done = () => ui.root(isDirect(channel) ? "dm" : "home");
-        if (mode === "archive") task.send(c.archiveChannel, input, done);
-        if (mode === "unarchive")
-          task.send(c.unarchiveChannel, input, () => {
-            ui.close();
-            ui.toast("Channel unarchived");
-          });
-        if (mode === "leave") task.send(c.leaveChannel, input, done);
-        if (mode === "hide") task.send(c.closeDirect, input, done);
+        runChannelDecision(ui, task, channel, mode);
       }}
     />
   );
@@ -1959,7 +1992,13 @@ function useChannelChoices(
     regular = ordinary(ch);
   const canManage = "canManage" in ch && ch.canManage;
   const room = roomName(ch, ui.me.member.id);
-  const confirm = (mode: Mode) =>
+  const ask = useChannelDecision(ch);
+  const confirm = (mode: Mode) => {
+    if (regular && appleUI && mode !== "hide") {
+      if (!task.pending)
+        ask(mode, () => runChannelDecision(ui, task, ch, mode));
+      return;
+    }
     ui.show(
       {
         leave: "Leave",
@@ -1973,6 +2012,7 @@ function useChannelChoices(
       <ChannelConfirmation channel={ch} mode={mode} />,
       { dialog: true },
     );
+  };
   const go = (kind: "members" | "editChannel" | "channelDetails") => () =>
     ui.go({ kind, id });
   const nav: Choice[] = [],
@@ -2258,65 +2298,51 @@ function ActiveChannelAction({
   item: Choice;
   busy: boolean;
 }) {
-  const { show, close, root } = useApp();
-  const leave = useCommand();
-  const [archiveError, setArchiveError] = useState<Error>();
-  const archive = item.mode === "archive";
-  function confirm(priorError?: Error) {
-    setArchiveError(undefined);
-    show(
-      `${archive ? "Archive" : "Leave"} # ${channel.name}?`,
-      archive ? (
-        <ChannelConfirmation
-          channel={channel}
-          mode="archive"
-          onArchiveFailure={(error) => {
-            close();
-            setArchiveError(error);
-          }}
-        />
-      ) : (
-        <ChannelConfirmation
-          channel={channel}
-          mode="leave"
-          priorError={priorError}
-          onAccept={() => {
-            close();
-            leave.send(c.leaveChannel, { channelId: channel.id }, () =>
-              root("home"),
-            );
-          }}
-        />
-      ),
+  const ui = useApp();
+  const task = useCommand();
+  const ask = useChannelDecision(channel);
+  const mode = item.mode === "archive" ? "archive" : "leave";
+  function confirm() {
+    if (busy || task.pending) return;
+    task.reset();
+    const accept = () => runChannelDecision(ui, task, channel, mode);
+    if (appleUI) return ask(mode, accept);
+    ui.show(
+      `${mode === "archive" ? "Archive" : "Leave"} # ${channel.name}?`,
+      <ChannelConfirmation
+        channel={channel}
+        mode={mode}
+        onAccept={() => {
+          ui.close();
+          accept();
+        }}
+      />,
       { dialog: true },
     );
   }
-  const restoreConfirmation = useEffectEvent((error: Error) => {
-    confirm(error);
-    leave.reset();
-  });
-  useEffect(() => {
-    if (leave.error) restoreConfirmation(leave.error);
-  }, [leave.error]);
   return (
     <>
       <ChoiceRow
         channel={channel}
         item={{
           ...item,
-          run: () => confirm(),
-          title: leave.pending ? "Leaving…" : item.title,
-          busy: leave.pending,
+          run: confirm,
+          title: task.pending
+            ? mode === "leave"
+              ? "Leaving…"
+              : "Archiving…"
+            : item.title,
+          busy: task.pending,
         }}
         detail
         busy={busy}
       />
-      {archiveError && (
+      {task.error && (
         <ChannelFailure
           channel={channel}
-          action="archive"
-          error={archiveError}
-          retry={() => confirm()}
+          action={mode}
+          error={task.error}
+          retry={confirm}
         />
       )}
     </>
@@ -2431,9 +2457,12 @@ function ArchivedChannelBar({
   const ui = useApp();
   const task = useCommand();
   const manager = canUnarchive(channel);
+  const ask = useChannelDecision(channel);
   function confirm() {
     if (!manager || task.pending) return;
     task.reset();
+    const accept = () => runChannelDecision(ui, task, channel, "unarchive");
+    if (appleUI) return ask("unarchive", accept);
     ui.show(
       `Unarchive # ${channel.name}?`,
       <ChannelConfirmation
@@ -2441,9 +2470,7 @@ function ArchivedChannelBar({
         mode="unarchive"
         onAccept={() => {
           ui.close();
-          task.send(c.unarchiveChannel, { channelId: channel.id }, () =>
-            ui.toast("Channel unarchived"),
-          );
+          accept();
         }}
       />,
       { dialog: true },

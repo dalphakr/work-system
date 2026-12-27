@@ -115,73 +115,85 @@ export function usePeople() {
 }
 
 /** A second tap before React renders the pending state must not repeat a write. */
-/** Acknowledge presentation separately so the user can decide at their own pace. */
-export function useWorkspaceConfirmation(
-  action: "signOut" | "readAll",
-  accept: () => Promise<void>,
-  fallback: () => void,
-) {
-  const { me, api, entryId, toast } = useApp();
-  const workspace = me.workspace.name;
+type Decision =
+  | { key: "readAll" }
+  | { key: "signOut"; workspace: string }
+  | {
+      key: "channelAction";
+      mode: "archive" | "unarchive" | "leave";
+      name: string;
+      archived: boolean;
+    };
+
+// Acknowledge presentation separately so the user can decide at their own pace.
+// Scope a channel alert to its current membership and archive state.
+export function useSystemDecision(scope: string) {
+  const { api, entryId, toast } = useApp();
   const cancel = useRef<(() => void) | null>(null);
   const applying = useRef(false);
 
   // Retire an alert on navigation or session expiry, even if the header is
   // reused between tabs. Changes to unread counts must not dismiss it.
-  useLayoutEffect(() => {
-    if (!appleUI) return;
-    const retire = () => cancel.current?.();
-    const signal = api.lifetime.signal;
-    signal.addEventListener("abort", retire);
-    return () => {
-      signal.removeEventListener("abort", retire);
-      retire();
-    };
-  }, [api, entryId, workspace]);
+  useLayoutEffect(() => () => cancel.current?.(), [api, entryId, scope]);
 
-  return () => {
-    if (api.lifetime.signal.aborted || cancel.current || applying.current)
+  return (decision: Decision, accept: () => void | Promise<void>) => {
+    const signal = api.lifetime.signal;
+    if (!appleUI || signal.aborted || cancel.current || applying.current)
       return;
-    if (!appleUI) return fallback();
     const token = randomId();
-    const signingOut = action === "signOut";
-    const release = () => {
+    const { key, ...payload } = decision;
+    const suffix = {
+      signOut: "SignOut",
+      readAll: "ReadAll",
+      channelAction: "ChannelAction",
+    }[key];
+    function release() {
       stop();
+      signal.removeEventListener("abort", dismiss);
       cancel.current = null;
-    };
+    }
+    function dismiss() {
+      release();
+      void native(`dismiss${suffix}`, { token }).catch(() => {});
+    }
     const stop = observe((event) => {
       if (event.event !== "control" || event.token !== token) return;
       release();
-      if (
-        event.key !== action ||
-        !isForeground() ||
-        api.lifetime.signal.aborted
-      )
-        return;
+      if (event.key !== key || !isForeground() || signal.aborted) return;
       applying.current = true;
-      void accept()
+      void Promise.resolve(accept())
         .catch((error) => {
-          if (!api.lifetime.signal.aborted) toast(messageOf(error));
+          if (!signal.aborted) toast(messageOf(error));
         })
         .finally(() => {
           applying.current = false;
         });
     });
-    const dismiss = () => {
-      release();
-      void native(signingOut ? "dismissSignOut" : "dismissReadAll", {
-        token,
-      }).catch(() => {});
-    };
     cancel.current = dismiss;
-    void native(
-      signingOut ? "confirmSignOut" : "confirmReadAll",
-      signingOut ? { token, workspace } : { token },
-    ).catch((error) => {
+    signal.addEventListener("abort", dismiss, { once: true });
+    void native(`confirm${suffix}`, { token, ...payload }).catch((error) => {
       if (cancel.current !== dismiss) return;
       dismiss();
       toast(messageOf(error));
     });
+  };
+}
+
+export function useWorkspaceConfirmation(
+  action: "signOut" | "readAll",
+  accept: () => Promise<void>,
+  fallback: () => void,
+) {
+  const { me, api } = useApp();
+  const workspace = me.workspace.name;
+  const ask = useSystemDecision(workspace);
+  return () => {
+    if (api.lifetime.signal.aborted) return;
+    if (!appleUI) return fallback();
+    ask(
+      action === "signOut" ? { key: "signOut", workspace } : { key: "readAll" },
+      accept,
+    );
   };
 }
 

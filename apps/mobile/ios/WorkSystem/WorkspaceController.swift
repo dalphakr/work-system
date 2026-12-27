@@ -21,13 +21,14 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     private var imports = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     private var foreground = true
     private enum Decision: String {
-        case signOut, resetContext, readAll
+        case signOut, resetContext, readAll, channelAction
 
         var cancellation: String {
             switch self {
             case .signOut: return "cancelSignOut"
             case .resetContext: return "cancelContextReset"
             case .readAll: return "cancelReadAll"
+            case .channelAction: return "cancelChannelAction"
             }
         }
     }
@@ -144,7 +145,9 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
 
     func pause() {
         foreground = false
-        if confirmation?.decision == .resetContext { cancelConfirmation() }
+        if confirmation?.decision == .resetContext || confirmation?.decision == .channelAction {
+            cancelConfirmation()
+        }
         session.stop()
         send(["event":"pause"])
     }
@@ -189,16 +192,17 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
 
     // The alert is owned by UIKit, leaving the selected tab, navigation
     // controls and the browser's layout constraints in place underneath.
-    private func confirm(token: String, decision: Decision, title: String, message: String, action: String) {
+    private func confirm(token: String, decision: Decision, title: String, message: String,
+                         action: String, destructive: Bool = true) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         let cancel = UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
             self?.answerConfirmation(token: token, accepted: false)
         }
         alert.addAction(cancel)
-        alert.addAction(UIAlertAction(title: action, style: decision == .readAll ? .default : .destructive) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: action, style: destructive ? .destructive : .default) { [weak self] _ in
             self?.answerConfirmation(token: token, accepted: true)
         })
-        if decision != .readAll { alert.preferredAction = cancel }
+        if destructive { alert.preferredAction = cancel }
         confirmation = (token, decision, alert)
 
         // The workspace menu can still be finishing its dismissal animation.
@@ -265,7 +269,44 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
             send(["id": id, "value": true])
             confirm(token: token, decision: .readAll, title: "Mark everything as read?",
                     message: "This clears unread activity and unread conversations on all your devices.",
-                    action: "Mark all as read")
+                    action: "Mark all as read", destructive: false)
+            return
+        }
+        if op == "confirmChannelAction" {
+            guard let token = args["token"] as? String, UUID(uuidString: token) != nil,
+                  let mode = args["mode"] as? String,
+                  let name = args["name"] as? String, !name.isEmpty,
+                  let archived = args["archived"] as? Bool,
+                  foreground, confirmation == nil, picker == nil,
+                  LocalAssets.allows(browser.url), browser.url?.path == LocalAssets.page.path else {
+                send(["id": id, "error": "Couldn’t show the channel confirmation."])
+                return
+            }
+            let title: String
+            let action: String
+            let message: String
+            switch mode {
+            case "archive" where !archived:
+                title = "Archive # \(name)?"
+                action = "Archive"
+                message = "Members can still read it. Nobody can post or reply until it’s unarchived."
+            case "unarchive" where archived:
+                title = "Unarchive # \(name)?"
+                action = "Unarchive"
+                message = "Members can post in it again."
+            case "leave":
+                title = "Leave # \(name)?"
+                action = "Leave channel"
+                message = archived
+                    ? "You won’t be in it when it’s unarchived. You can join again then."
+                    : "You’ll stop getting its messages. You can join again from Browse channels."
+            default:
+                send(["id": id, "error": "The channel changed. Open it again."])
+                return
+            }
+            send(["id": id, "value": true])
+            confirm(token: token, decision: .channelAction, title: title, message: message,
+                    action: action, destructive: mode != "unarchive")
             return
         }
         if op == "confirmContextReset" {
@@ -287,7 +328,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
             return
         }
         let dismissal: [String: Decision] = ["dismissSignOut": .signOut, "dismissContextReset": .resetContext,
-                                             "dismissReadAll": .readAll]
+                                             "dismissReadAll": .readAll, "dismissChannelAction": .channelAction]
         if let decision = dismissal[op] {
             if let token = args["token"] as? String, let prompt = confirmation,
                prompt.decision == decision, prompt.token == token { cancelConfirmation() }
