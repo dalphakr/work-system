@@ -4,9 +4,8 @@ final class PhoneFlow: XCTestCase {
         guard #available(iOS 17.0, *) else { throw XCTSkip("The audit needs iOS 17.") }
         let p = Phone(self)
         try p.launch()
-        let types: XCUIAccessibilityAuditType = [
-            .action, .contrast, .hitRegion, .textClipped, .sufficientElementDescription, .trait
-        ]
+        // Include every audit available on this runner's iOS SDK.
+        let types: XCUIAccessibilityAuditType = .all
         @MainActor func audit(_ key:String) throws {
             p.waitUntilLoaded()
             p.capture(key)
