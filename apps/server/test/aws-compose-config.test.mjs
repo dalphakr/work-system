@@ -1313,6 +1313,12 @@ assert "resolve:secretsmanager" not in stack_env_tpl
 assert "AWS::StackId" not in json.dumps(stack_env_sub)
 bootstrap_sh = cfn_files["/opt/work-system/bootstrap.sh"]["content"]
 compose_services = yaml.safe_load(cfn_files["/opt/work-system/docker-compose.yml"]["content"])["services"]
+assert not any("/mnt/work-system-data/" in line and "downloads" in line for line in bootstrap_sh.splitlines())
+assert "/downloads" not in json.dumps(compose_services["server"]["volumes"])
+download_url = "WORK_SYSTEM_DESKTOP_DOWNLOAD_URL"
+assert params["DesktopDownloadUrl"]["Default"] == ""
+assert compose_services["server"]["environment"][download_url] == "$" + "{" + download_url + ":-}"
+assert download_url + "=$" + download_url in bootstrap_sh
 sql_password = "WORK_SYSTEM_SQL_SANDBOX_PASSWORD"
 assert compose_services["server"]["environment"][sql_password] == "$" + "{" + sql_password + ":-}"
 assert all(sql_password not in (service.get("environment") or {}) for name, service in compose_services.items() if name != "server")

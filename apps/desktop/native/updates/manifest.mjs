@@ -3,20 +3,26 @@ import { createReadStream } from "node:fs";
 
 export const product = "app.work-system.desktop";
 export const integratedProduct = "app.work-system.integrated";
+export const installer = "Work-System-macOS-arm64.dmg";
 export const integratedInstaller = "Work-System-Integrated-macOS-arm64.dmg";
 export const releaseRepository = "dalphakr/work-system";
+export const desktopUpdateFile = "desktop-update.json";
 export const integratedUpdateFile = "integrated-update.json";
 const releases = `https://github.com/${releaseRepository}/releases`;
+export const githubDesktopUpdateFeed = `${releases}/latest/download/${desktopUpdateFile}`;
 export const githubUpdateFeed = `${releases}/latest/download/${integratedUpdateFile}`;
 
+// Latest can move between reading the signed manifest and downloading the DMG.
+export function desktopInstallerUrl(version) {
+  return `${releases}/download/v${version}/${installer}`;
+}
+
 export function integratedInstallerUrl(feed, version) {
-  // Latest can move between reading the signed manifest and downloading the DMG.
   return feed === githubUpdateFeed
     ? `${releases}/download/v${version}/${integratedInstaller}`
     : new URL(integratedInstaller, feed).href;
 }
 
-export const installer = "Work-System-macOS-arm64.dmg";
 export const maxSize = 512 * 1024 * 1024;
 
 export function validRelease(value) {
@@ -37,14 +43,6 @@ export function compareVersions(left, right) {
   return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 }
 
-export function paths(build) {
-  const root = "/downloads/releases/" + build;
-  return {
-    installerPath: root + "/" + installer,
-    updatePath: root + "/update.json",
-  };
-}
-
 export function signedRelease(envelope, key, expectedProduct = product) {
   if (
     typeof envelope?.payload !== "string" ||
@@ -58,8 +56,10 @@ export function signedRelease(envelope, key, expectedProduct = product) {
   if (
     !validRelease(release) ||
     release.product !== expectedProduct ||
-    (expectedProduct === integratedProduct &&
-      release.installer !== integratedInstaller) ||
+    release.installer !==
+      (expectedProduct === integratedProduct
+        ? integratedInstaller
+        : installer) ||
     release.target !== "darwin-arm64" ||
     !Number.isSafeInteger(release.size) ||
     release.size <= 0 ||

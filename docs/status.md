@@ -75,7 +75,7 @@
 
 운영 주소를 브라우저에서 열면 앱으로 이동하는 안내 페이지가 나온다. 설치본은 갱신 파일의 서명과 해시를 확인하고 Restart now 또는 정상 종료 때 적용한다. 앱과 서버의 버전·빌드는 Settings의 About에서 볼 수 있다. [갱신 화면](https://github.com/jin-su-choi/work-system-app/issues/408)
 
-운영 빌드 `749a4cd30fe0`에서 이전 세 빌드의 폴더 연결 모듈을 HTTPS로 받아 모두 JavaScript MIME과 원본 바이트를 확인했다. 등록되지 않은 파일 경로는 404, 홈은 HTML로 응답한다. 여러 릴리스를 건넌 오래된 탭과 만료 경계는 네 빌드 전환 검사로 확인했다. 서버가 배포하는 자동 갱신 설치본은 `server.getInfo.desktop`에서 확인한다. [화면 파일 보존](https://github.com/jin-su-choi/work-system-app/pull/417) · [서버 릴리스 정보](https://github.com/jin-su-choi/work-system-app/pull/420) · [서명된 설치본 게시 계약](https://github.com/jin-su-choi/work-system-app/issues/411)
+운영 빌드 `749a4cd30fe0`에서 이전 세 빌드의 폴더 연결 모듈을 HTTPS로 받아 모두 JavaScript MIME과 원본 바이트를 확인했다. 등록되지 않은 파일 경로는 404, 홈은 HTML로 응답한다. 여러 릴리스를 건넌 오래된 탭과 만료 경계는 네 빌드 전환 검사로 확인했다. That deployment used `server.getInfo.desktop`. The current [Mac release process](../ops/release-mac.md) uses GitHub Releases for both apps. [화면 파일 보존](https://github.com/jin-su-choi/work-system-app/pull/417) · [서버 릴리스 정보](https://github.com/jin-su-choi/work-system-app/pull/420) · [서명된 설치본 게시 계약](https://github.com/jin-su-choi/work-system-app/issues/411)
 
 사용자 결정 P-117에 따라 11월 28일 05:03에 운영 주소를 고정 도메인으로 전환했다. 로컬·LAN·공개 HTTPS의 상태 응답, 같은 Origin의 Member 로그인과 Secure·HttpOnly 세션 쿠키, me.get, WSS 101을 확인했다. 0.1.401은 등록한 워크스페이스 주소에서 갱신 정보를 조회하고 같은 주소에서 DMG를 받는다. 0.1.510으로 갱신할 때 Restart now와 일반 종료 뒤 재실행 모두에서 로그인, 탭 2개, 프레임 2개, 방문 이력 4개와 활성 채널이 복원됐다.
 

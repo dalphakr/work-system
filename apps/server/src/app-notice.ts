@@ -1,28 +1,13 @@
-import { serveStatic } from "@hono/node-server/serve-static";
 import { type Context, type Env, Hono } from "hono";
 
-// The fixed installer address that ops/service.py publish-desktop maintains.
-export const installerPath = "/downloads/Work-System-macOS-arm64.dmg";
-
-// The download address the operator sets for servers that don't publish an installer.
-export const configuredDownloadUrl = process.env
-  .WORK_SYSTEM_DESKTOP_DOWNLOAD_URL
-  ? new URL(process.env.WORK_SYSTEM_DESKTOP_DOWNLOAD_URL)
-  : undefined;
-if (
-  configuredDownloadUrl &&
-  !["https:", "http:"].includes(configuredDownloadUrl.protocol)
-)
-  throw new Error(
-    "WORK_SYSTEM_DESKTOP_DOWNLOAD_URL must be an HTTP or HTTPS address.",
-  );
+const officialDownload =
+  "https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg";
 
 type NoticeSource<E extends Env> = {
   // The public address of the request, which the app opens through worksystem://.
   address(c: Context<E>): URL | null;
   workspaceName(): Promise<string | null>;
-  installerPublished(): Promise<boolean>;
-  downloadUrl?: URL;
+  downloadUrl?: string;
 };
 
 function escapeHtml(value: string) {
@@ -49,21 +34,15 @@ a { display: flex; align-items: center; justify-content: center; height: 2.25rem
 .outline { border: 1px solid var(--input); color: var(--card-foreground); }
 `;
 
-export function noticePage(input: {
+function noticePage(input: {
   address: URL | null;
   workspaceName: string | null;
-  download: string | null;
+  download: string;
 }) {
   const title = escapeHtml(input.workspaceName ?? "Work System");
   const open = input.address
     ? `worksystem://open?url=${encodeURIComponent(input.address.href)}`
     : null;
-  const download = input.download
-    ? `<a class="outline" href="${escapeHtml(input.download)}">Download for macOS</a>`
-    : "";
-  const admin = input.download
-    ? ""
-    : "<p>Ask your workspace admin for the Work System app.</p>";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -78,10 +57,9 @@ export function noticePage(input: {
 <h1>${title}</h1>
 <p class="address">${input.address ? escapeHtml(input.address.origin) : "Ask your workspace admin for a shareable address."}</p>
 <p>Work System is a desktop app. Open this link in the app, or download it first.</p>
-${admin}
 <div class="actions">
 ${open ? `<a class="primary" href="${escapeHtml(open)}">Open Work System</a>` : ""}
-${download}
+<a class="outline" href="${escapeHtml(input.download)}">Download for macOS</a>
 </div>
 </main>
 </body>
@@ -89,37 +67,29 @@ ${download}
 `;
 }
 
-// Browsers get this page instead of the product screens (02 A-57, A-59). The
-// desktop app renders its bundled screens and only calls the API, so every
-// other path that a browser can open lands here. Installer downloads and
-// update metadata under /downloads stay available (R-01, R-04).
-export function appNotice<E extends Env>(
-  root: string,
-  source: NoticeSource<E>,
-) {
+// Browsers get this page instead of the product screens (02 A-57, A-59).
+export function appNotice<E extends Env>(source: NoticeSource<E>) {
   const app = new Hono<E>();
-  app.use("/downloads/*", serveStatic({ root }));
+  const configured = URL.parse(source.downloadUrl ?? "");
   app.all("/downloads/*", (c) => c.notFound());
   app.get("*", async (c) => {
-    const [workspaceName, published] = await Promise.all([
-      source.workspaceName(),
-      source.installerPublished(),
-    ]);
-    const download = published
-      ? installerPath
-      : (source.downloadUrl?.href ?? null);
-    return c.html(
-      noticePage({ address: source.address(c), workspaceName, download }),
-      200,
-      {
-        "cache-control": "no-store",
-        // Invite and reset addresses carry tokens.
-        "referrer-policy": "no-referrer",
-        "x-content-type-options": "nosniff",
-        "content-security-policy":
-          "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-      },
-    );
+    const address = source.address(c);
+    const download =
+      configured?.protocol === "https:" &&
+      !configured.username &&
+      !configured.password &&
+      configured.host !== (address ?? new URL(c.req.url)).host
+        ? configured.href
+        : officialDownload;
+    const workspaceName = await source.workspaceName();
+    return c.html(noticePage({ address, workspaceName, download }), 200, {
+      "cache-control": "no-store",
+      // Invite and reset addresses carry tokens.
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "content-security-policy":
+        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    });
   });
   return app;
 }

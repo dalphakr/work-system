@@ -82,9 +82,8 @@ docker logs work-system-server 2>&1 | grep WORK_SYSTEM_SETUP_CODE
 | `PORT` | 선택 | `3000` | HTTP/WebSocket 단일 리스닝 포트(`0`~`65535`). |
 | `SMTP_URL` | 선택 | 없음 | 초대·비밀번호 재설정 메일 발송용 SMTP 접속 URL(예: `smtps://user:pass@email-smtp.ap-northeast-2.amazonaws.com:465`). |
 | `SMTP_FROM` | 선택 | 없음 | 메일 발신자 주소. `SMTP_URL`, `SMTP_FROM`, `WORK_SYSTEM_PUBLIC_URL` 셋 모두 설정해야 메일 발송이 활성화된다. |
-| `WORK_SYSTEM_DESKTOP_DOWNLOAD_URL` | 선택 | 없음 | 서버가 `/downloads`에 macOS 설치본 DMG를 직접 배포하지 않을 때 브라우저 안내 페이지의 `Download for macOS` 버튼이 가리킬 HTTP/HTTPS 주소(02 A-57). 미설정이고 설치본도 배포하지 않으면 버튼을 숨긴다. |
+| `WORK_SYSTEM_DESKTOP_DOWNLOAD_URL` | Optional | [Official GitHub download](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg) | External HTTPS URL without embedded credentials for the **Download for macOS** button on the workspace welcome page. It only affects this link. |
 | `WORK_SYSTEM_RELEASE_FILE` | 선택 | `/app/apps/server/dist/release.json` | 서버 버전·빌드·`minClientVersion` 메타데이터 JSON 경로. |
-| `WORK_SYSTEM_DESKTOP_RELEASE_FILE` | 선택 | `/app/apps/web/dist/downloads/desktop-release.json` | 서버가 직접 배포하는 macOS 설치본 메타데이터 JSON 경로. |
 | `WORK_SYSTEM_SERVER_CODEX_PATH` | 선택 | `PATH`의 `codex` | 공용 ChatGPT 구독용 서버 `codex` 실행 파일 절대 경로. Docker 이미지에는 `@openai/codex`가 기본 설치되어 있다. |
 | `TMPDIR` | 선택 | OS 기본값 | 서버 Codex 등 하위 프로세스에 전달하는 임시 디렉터리. |
 | `NODE_ENV` | 선택 | `production` (이미지 기본) | Node 실행 환경. |
@@ -103,7 +102,7 @@ docker logs work-system-server 2>&1 | grep WORK_SYSTEM_SETUP_CODE
   - 실시간 이벤트 WebSocket: `GET /ws`, `GET /api/events`
   - MCP 엔드포인트: `POST /mcp`
   - 상태 확인: `GET /healthz`
-  - 브라우저 안내 페이지 및 설치본 내려받기: `GET /`, `GET /downloads/*`
+  - `GET /` serves the workspace welcome page.
   - GitHub·OAuth 콜백 및 웹훅: `/github/webhook`, `/github/callback`, `/plugins/oauth/callback`
 - 내장 PostgreSQL을 쓸 때는 컨테이너 내부 `127.0.0.1`의 임시 포트 1개만 추가로 사용하며 외부에 노출하지 않는다.
 
@@ -126,9 +125,13 @@ docker logs work-system-server 2>&1 | grep WORK_SYSTEM_SETUP_CODE
 - **외부 PostgreSQL·RDS를 쓸 때**: 글, 스레드, 첨부 파일, 프로필 사진, 플러그인 패키지 본문은 모두 PostgreSQL 테이블에 저장되지만, 위 비밀 키 파일과 `server-codex/`가 `/data`에 저장되므로 EFS·EBS·영구 Docker 볼륨 등을 `/data`에 반드시 마운트해야 한다.
 - **내장 PostgreSQL을 쓸 때**: `postgres/`가 파일 잠금과 로컬 디스크 특성을 타므로 네트워크 파일시스템(NFS/EFS) 대신 로컬 영구 볼륨(Docker 볼륨, EBS)을 사용한다.
 
-### `/app/apps/web/dist/downloads` (선택)
+---
 
-macOS 설치본(`.dmg`)과 `desktop-release.json`을 서버가 직접 배포하려면(02 R-01) 해당 경로에 읽기 전용 볼륨을 마운트한다. 외부 주소(GitHub Releases, S3/CloudFront 등)로 설치본을 배포한다면 별도 마운트 없이 `WORK_SYSTEM_DESKTOP_DOWNLOAD_URL`만 설정하면 된다.
+## Mac client updates
+
+The regular Mac client checks the signed [desktop-update.json](https://github.com/dalphakr/work-system/releases/latest/download/desktop-update.json) and downloads its installer directly from GitHub Releases. The workspace server still reports `minClientVersion` through `server.getInfo`. The container needs no installer volume. When upgrading, remove any old installer mount from the container configuration and leave its files intact.
+
+If a client still looks for updates on the workspace server, [install the latest Mac client](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg) manually once. Future updates use GitHub even when the welcome page has a custom link.
 
 ---
 

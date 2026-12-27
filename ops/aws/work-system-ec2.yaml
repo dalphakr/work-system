@@ -53,7 +53,7 @@ Parameters:
   DesktopDownloadUrl:
     Type: String
     Default: ""
-    Description: Optional macOS installer HTTPS URL.
+    Description: External HTTPS link for macOS. Blank uses GitHub Releases.
   ServerSecretsArn:
     Type: String
     Default: ""
@@ -680,8 +680,8 @@ Resources:
                   echo "UUID=$UUID /mnt/work-system-data ext4 defaults,nofail 0 2" >> /etc/fstab
                 fi
 
-                mkdir -p /mnt/work-system-data/{server/plugin-runtime,caddy/data,caddy/config,config,downloads}
-                chown -R 1000:1000 /mnt/work-system-data/server /mnt/work-system-data/downloads
+                mkdir -p /mnt/work-system-data/{server/plugin-runtime,caddy/data,caddy/config,config}
+                chown -R 1000:1000 /mnt/work-system-data/server
 
                 PG_ENV=/mnt/work-system-data/config/postgres.env
                 if [ ! -f "$PG_ENV" ]; then

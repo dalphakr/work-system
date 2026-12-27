@@ -16,6 +16,7 @@ test("account and registration states", async (t) => {
     "location",
     "Element",
     "HTMLElement",
+    "CustomEvent",
     "HTMLButtonElement",
     "HTMLInputElement",
     "HTMLFormElement",
@@ -2048,4 +2049,232 @@ test("account and registration states", async (t) => {
       );
     },
   );
+
+  await t.test("R-08/09/11: About updates", async (t) => {
+    const { WorkspaceAbout } = await vite.ssrLoadModule(
+      "/src/features/account/about.tsx",
+    );
+    const { serverInfoQuery } = await vite.ssrLoadModule("/src/web-release.ts");
+    const app = { version: "0.1.1681", build: "7e4aa0fdcc81" };
+    const snapshot = (status, extra) => ({
+      app,
+      status,
+      target: null,
+      ...extra,
+    });
+    const key = serverInfoQuery().queryKey;
+    client.setQueryData(key, app);
+    t.after(() => {
+      delete window.workSystemUpdates;
+    });
+    const emit = (status, extra) =>
+      act(async () => {
+        window.dispatchEvent(
+          new CustomEvent("work-system:update-state", {
+            detail: snapshot(status, extra),
+          }),
+        );
+      });
+    const action = (label, busy = false) => {
+      const row = host.querySelector('[data-slot="item"]');
+      const control = row.querySelector('[data-slot="item-actions"] button');
+      assert.equal(row.querySelectorAll("button").length, 1);
+      assert.equal(control.textContent, label);
+      assert.equal(control.disabled, busy);
+      assert.equal(control.getAttribute("aria-busy"), busy ? "true" : null);
+      const spinner = '[data-slot="spinner"]';
+      assert.equal(row.querySelectorAll(spinner).length, Number(busy));
+      if (busy) assert.ok(control.querySelector(spinner));
+      return control;
+    };
+    const statusLine = () => host.querySelector('p[role="status"]');
+    const clickTwice = (label) =>
+      act(async () => {
+        const control = action(label);
+        control.click();
+        control.click();
+      });
+
+    await t.test(
+      "native progress wins over late checks and stays in one action",
+      async () => {
+        const checks = [];
+        window.workSystemUpdates = {
+          getState: async () => snapshot("up-to-date"),
+          check() {
+            const task = Promise.withResolvers();
+            checks.push(task);
+            return task.promise;
+          },
+        };
+        await render(WorkspaceAbout, { key: "progress" });
+        await clickTwice("Check for updates");
+        assert.equal(checks.length, 1);
+        action("Checking…", true);
+        const line = statusLine();
+        assert.ok(line.classList.contains("sr-only"));
+        assert.equal(line.textContent, "Checking for updates…");
+        await emit("downloading");
+        action("Downloading…", true);
+        assert.equal(line, statusLine());
+        assert.ok(line.classList.contains("sr-only"));
+        assert.equal(line.textContent, "Downloading update…");
+        await emit("download-error");
+        assert.equal(line.textContent, "Couldn't download the update.");
+        assert.ok(!line.classList.contains("sr-only"));
+        await clickTwice("Try again");
+        assert.equal(checks.length, 2);
+        await act(async () => checks[0].resolve(snapshot("up-to-date")));
+        action("Checking…", true);
+        await emit("downloading");
+        action("Downloading…", true);
+        await emit("ready");
+        await act(async () => checks[1].reject(Error("late")));
+        action("Restart now");
+        assert.equal(line.textContent, "Update ready");
+        assert.equal(all("button").length, 1);
+      },
+    );
+
+    await t.test(
+      "each bridge failure retries the original request in the App row",
+      async () => {
+        const cases = [
+          [
+            "getState",
+            "up-to-date",
+            null,
+            "Couldn't read the installed app's update status.",
+          ],
+          [
+            "check",
+            "up-to-date",
+            "Check for updates",
+            "Couldn't check for updates.",
+          ],
+          ["restart", "ready", "Restart now", "Couldn't restart the app."],
+          [
+            "downloadInstaller",
+            "install-error",
+            "Download installer",
+            "Couldn't download the installer.",
+          ],
+        ];
+        for (const [method, initial, label, reason] of cases) {
+          const retry = Promise.withResolvers();
+          let calls = 0;
+          window.workSystemUpdates = {
+            getState: async () => snapshot(initial),
+            [method]() {
+              if (++calls === 1) throw Error("refused");
+              return retry.promise;
+            },
+          };
+          await render(WorkspaceAbout, { key: method });
+          if (label) await act(async () => action(label).click());
+          assert.equal(statusLine().textContent, reason);
+          assert.equal(all("button").length, 1);
+          assert.equal(all('[role="alert"]').length, 0);
+          await clickTwice("Try again");
+          assert.equal(calls, 2);
+          action("Try again", true);
+          assert.equal(statusLine().textContent, reason);
+          await act(async () =>
+            retry.resolve(
+              method === "getState" || method === "check"
+                ? snapshot("up-to-date")
+                : undefined,
+            ),
+          );
+          action(label ?? "Check for updates");
+          assert.notEqual(statusLine().textContent, reason);
+        }
+      },
+    );
+
+    await t.test(
+      "backup retry preserves native reasons and never rechecks the download",
+      async () => {
+        const reason =
+          "The updated server couldn’t start with a copy of your workspace.";
+        const first = Promise.withResolvers();
+        const second = Promise.withResolvers();
+        let restarts = 0;
+        window.workSystemUpdates = {
+          getState: async () => snapshot("ready"),
+          restart: () => (++restarts === 1 ? first : second).promise,
+        };
+        await render(WorkspaceAbout, { key: "backup" });
+        await clickTwice("Restart now");
+        assert.equal(restarts, 1);
+        await emit("backing-up");
+        action("Backing up…", true);
+        await emit("checking-update");
+        action("Checking update…", true);
+        await emit("backup-error", {
+          failureStage: "preflight",
+          failureReason: reason,
+        });
+        await clickTwice("Try again");
+        assert.equal(restarts, 2);
+        await act(async () => first.reject(Error("late")));
+        action("Try again", true);
+        assert.equal(
+          statusLine().textContent,
+          "Couldn't start the new version.",
+        );
+        assert.ok(host.textContent.includes(reason));
+        await emit("backing-up");
+        await act(async () => second.reject(Error("late")));
+        action("Backing up…", true);
+        assert.ok(!host.textContent.includes(reason));
+        await emit("backup-error", {
+          failureStage: "backup",
+          failureReason: "Disk full",
+        });
+        await act(async () => action("Try again").click());
+        action("Try again");
+        assert.equal(
+          statusLine().textContent,
+          "Couldn't back up the workspace.",
+        );
+        assert.ok(host.textContent.includes("Disk full"));
+      },
+    );
+
+    await t.test(
+      "browser versions and server read errors stay independent",
+      async () => {
+        delete window.workSystemUpdates;
+        await render(WorkspaceAbout, { key: "browser" });
+        assert.equal(all("button").length, 0);
+        assert.ok(host.textContent.includes(app.build));
+        window.workSystemUpdates = {
+          getState: async () => snapshot("download-error"),
+        };
+        await render(WorkspaceAbout, { key: "server" });
+        await act(async () => {
+          await assert.rejects(
+            client.fetchQuery({
+              queryKey: key,
+              staleTime: 0,
+              retry: false,
+              queryFn: async () => {
+                throw Error("Server unavailable");
+              },
+            }),
+          );
+        });
+        await waitFor(() => host.querySelector('[role="alert"]'));
+        action("Try again");
+        assert.equal(statusLine().textContent, "Couldn't download the update.");
+        const alert = host.querySelector('[role="alert"]');
+        assert.match(alert.textContent, /Server unavailable/);
+        assert.equal(alert.querySelector("button").textContent, "Try again");
+        await emit("ready");
+        action("Restart now");
+        assert.equal(host.querySelector('[role="alert"]'), alert);
+      },
+    );
+  });
 });

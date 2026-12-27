@@ -5,7 +5,9 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkApplication } from "../native/updates/macos-signature.mjs";
 import {
+  desktopUpdateFile,
   digest,
+  installer,
   integratedInstaller,
   integratedProduct,
   integratedUpdateFile,
@@ -40,6 +42,7 @@ await withInstaller(
       ).trim();
     if (
       !validRelease(metadata) ||
+      metadata.product !== expectedProduct ||
       field("CFBundleIdentifier") !== expectedProduct ||
       field("CFBundleShortVersionString") !== metadata.version ||
       field("CFBundleURLTypes.0.CFBundleURLSchemes.0") !== "worksystem"
@@ -69,7 +72,7 @@ await withInstaller(
     const data = Buffer.from(
       JSON.stringify({
         product: expectedProduct,
-        ...(integrated && { installer: integratedInstaller }),
+        installer: integrated ? integratedInstaller : installer,
         target: "darwin-arm64",
         version,
         build,
@@ -84,15 +87,8 @@ await withInstaller(
     signedRelease(envelope, published, expectedProduct);
     await mkdir(output, { recursive: true });
     await writeFile(
-      join(output, integrated ? integratedUpdateFile : "update.json"),
+      join(output, integrated ? integratedUpdateFile : desktopUpdateFile),
       JSON.stringify(envelope) + "\n",
-    );
-    await writeFile(
-      join(
-        output,
-        integrated ? "integrated-release.json" : "desktop-release.json",
-      ),
-      JSON.stringify({ version, build }) + "\n",
     );
     console.log(`Signed Work System ${version} (${build})`);
   },

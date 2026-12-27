@@ -340,6 +340,9 @@ for item in container["Environment"]:
         entry = item
     env_entries[entry["Name"]] = entry["Value"]
 
+assert params["DesktopDownloadUrl"]["Default"] == ""
+assert env_entries["WORK_SYSTEM_DESKTOP_DOWNLOAD_URL"] == {"!Ref": "DesktopDownloadUrl"}
+
 secret_entries = {}
 for item in container["Secrets"]:
     if "!If" in item:

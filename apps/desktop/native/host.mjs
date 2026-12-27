@@ -123,6 +123,34 @@ function rememberRow(record) {
     ),
   });
 }
+function orderMenu(ordered) {
+  for (const key of ordered) {
+    const row = menu.get(key);
+    if (!row) continue;
+    menu.delete(key);
+    menu.set(key, row);
+  }
+}
+// The native list is authoritative for membership, including rows without
+// a readable session. Only a verified watcher can supply a badge.
+function restoreMenu(rows) {
+  const ordered = rows.map(keyOf);
+  const keep = new Set(ordered);
+  for (const key of menu.keys()) {
+    if (keep.has(key)) continue;
+    menu.delete(key);
+    reportedNames.delete(key);
+    registrations.drop(key, false);
+  }
+  for (const row of rows) {
+    const key = keyOf(row);
+    // Key-only orders from older hosts carry no display attributes.
+    if (typeof row.signedIn !== "boolean" || key === activeKey) continue;
+    if (!row.signedIn) registrations.drop(key, false);
+    if (!registrations.rows.has(key)) rememberRow(row);
+  }
+  orderMenu(ordered);
+}
 function forgetRow(identity) {
   const key = keyOf(identity);
   registrationDevice.remove(identity);
@@ -587,6 +615,9 @@ async function prepareAddressMigration({
 async function finalizeAddressMigration({
   oldKey,
   newOrigin,
+  sessionValid,
+  order,
+  destinationMatches,
   slot: targetSlot,
   legacyUnique,
   migrationId,
@@ -610,7 +641,36 @@ async function finalizeAddressMigration({
     await worker.close();
   }
   await removeShell(key.origin, targetSlot);
+  // Keep the menu position across the gap before the new watcher arrives.
+  // Only the display row moves. Discard the old session and unread count.
+  const from = keyOf(key);
+  const row = menu.get(from);
+  const ordered = [...menu.keys()];
   forgetRow(key);
+  if (order) {
+    // A retry in a running host may follow a failed cleanup. Never inherit
+    // the source subscription or use a watcher for a different destination slot.
+    const to = keyOf({ ...key, origin: newOrigin });
+    const watcher = registrations.rows.get(to);
+    if (
+      watcher &&
+      to !== activeKey &&
+      (!destinationMatches || watcher.record.slot !== targetSlot)
+    ) {
+      registrations.drop(to, false);
+    }
+    restoreMenu(order);
+    write({ event: "unread-changed" });
+  } else if (row && typeof sessionValid === "boolean") {
+    const moved = {
+      ...row,
+      origin: newOrigin,
+      signedIn: sessionValid,
+      verifiedOrigins: row.verifiedOrigins.filter((o) => o !== newOrigin),
+    };
+    rememberRow(moved);
+    orderMenu(ordered.map((id) => (id === from ? keyOf(moved) : id)));
+  }
   return {
     ok: true,
     oldPrefix: cookiePrefix(new URL(key.origin), targetSlot),
@@ -728,28 +788,26 @@ async function handle(message) {
     return {};
   }
   if (message.type === "restore") {
+    if (message.active) {
+      if (
+        keyOf(message.active) !== activeKey ||
+        !message.order?.some((row) => keyOf(row) === activeKey)
+      )
+        throw Error("Session changed.");
+      // A full authenticated bind can lose access to a peer between reads.
+      // Retain its display attributes, not the previous subscription.
+      const readable = new Set(message.records.map(keyOf));
+      for (const key of registrations.rows.keys()) {
+        if (key !== activeKey && !readable.has(key))
+          registrations.drop(key, false);
+      }
+    }
     for (const record of message.records) {
       rememberRow(record);
       if (record.cookie) registrations.watch(record);
       else registrations.drop(keyOf(record), false);
     }
-    // Only a full restore specifies order. Address moves send a single row.
-    if (message.order) {
-      const ordered = message.order.map(keyOf);
-      const keep = new Set(ordered);
-      for (const key of menu.keys()) {
-        if (keep.has(key)) continue;
-        menu.delete(key);
-        reportedNames.delete(key);
-        registrations.drop(key, false);
-      }
-      for (const key of ordered) {
-        const row = menu.get(key);
-        if (!row) continue;
-        menu.delete(key);
-        menu.set(key, row);
-      }
-    }
+    if (message.order) restoreMenu(message.order);
     write({ event: "unread-changed" });
     return {};
   }
