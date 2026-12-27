@@ -675,3 +675,115 @@ test("a rejected project link keeps its ID when another phone replies during the
     await owner.close();
   }
 });
+
+test("a suspended recipient returns to an added default channel while a delayed post is archived", async ({
+  scenario: s,
+}) => {
+  test.setTimeout(142000);
+  if (!sender || !receiver || sender === receiver)
+    throw Error("Use different disposable devices.");
+  const owner = await androidDriver(sender, s.origin);
+  let peer: Phone | undefined;
+  let held: Awaited<ReturnType<typeof s.holdDelivery>> | undefined;
+  const button = (p: Page, name: string) =>
+    p.getByRole("button", { name, exact: true }).first();
+  try {
+    peer = await androidDriver(receiver, s.origin);
+    const a = owner.page,
+      b = peer.page;
+    a.setDefaultTimeout(7000);
+    b.setDefaultTimeout(7000);
+    await login(a, s.origin, s.password, s.email);
+    await login(b, s.origin, s.peerPassword, s.peerEmail);
+    const rooms = c.listChannels.output.parse(
+      await s.owner(c.listChannels.name, {}),
+    );
+    const room = rooms.find((v) => v.type === "workspace" && v.isDefault);
+    if (!room) throw Error("No default workspace channel");
+    const channelId = room.id;
+    const read = async () =>
+      c.getChannel.output.parse(
+        await s.guest(c.getChannel.name, { channelId }),
+      );
+    const feed = async () =>
+      c.listThreads.output.parse(
+        await s.owner(c.listThreads.name, { channelId }),
+      ).threads;
+    const home = (p: Page) =>
+      p
+        .getByRole("region", { name: "Workspace channels" })
+        .getByText(room.name, { exact: true });
+    expect((await read()).joined).toBe(false);
+    await expect(button(b, "Browse channels")).toBeVisible();
+    leave(peer);
+    const member = peer;
+    await expect.poll(() => foreground(member)).toMatch(/launcher/i);
+    await home(a).click();
+    await button(a, "Conversation menu").click();
+    await text(a, "Members").click();
+    await button(a, "Add people").click();
+    await a
+      .getByRole("textbox", { name: "Add people", exact: true })
+      .fill("Anna");
+    await text(a, "Anna Park").click();
+    await button(a, "Add people").click();
+    await expect.poll(async () => (await read()).joined).toBe(true);
+    await button(a, "Back").click();
+    await resume(peer);
+    await home(b).click();
+    const post = "서버에 보관된 합의 내용을 확인했어요.";
+    const draft = "이번 회의 일정은 아직 미정입니다.";
+    await input(b).fill(post);
+    held = await s.holdDelivery();
+    await press(peer, button(b, "Send"));
+    await committed(held.stored);
+    await input(b).fill(draft);
+    await expect(text(a, post)).toBeVisible();
+    await button(a, "Conversation menu").click();
+    await text(a, "Archive channel").click();
+    await button(a, "Archive").click();
+    await expect.poll(async () => (await read()).archived).toBe(true);
+    held.release(true);
+    held = undefined;
+    await expect(text(b, "Archived channel")).toBeVisible();
+    await expect(input(b)).toHaveCount(0);
+
+    expect((await feed()).map((v) => v.body)).toEqual([post]);
+    await button(a, "Add a workspace channel").click();
+    await text(a, "Browse channels").click();
+    await button(a, "Archived").click();
+    await a.getByRole("button", { name: /^# general, archived/ }).click();
+    await button(a, "Conversation menu").click();
+    await text(a, "Unarchive channel").click();
+    await button(a, "Unarchive").click();
+    await expect.poll(async () => (await read()).archived).toBe(false);
+    await expect(input(b)).toHaveJSProperty("innerText", draft);
+    await expect(b.getByRole("article").filter({ hasText: post })).toHaveCount(
+      1,
+    );
+    await expect(b.locator(".m-delivery-error")).toHaveCount(0);
+
+    await press(peer, button(b, "Send"));
+    await expect(text(a, draft)).toBeVisible();
+    await expect
+      .poll(async () => (await feed()).filter((v) => v.body === draft).length)
+      .toBe(1);
+    const messages = await feed();
+    expect(messages.filter((v) => v.body === post)).toHaveLength(1);
+    expect(messages.every((v) => v.authorId === s.peerId)).toBe(true);
+    await button(b, "Conversation menu").click();
+    await expect(text(b, "Archive channel")).toHaveCount(0);
+    await text(b, "Leave channel").click();
+    await button(b, "Leave").click();
+    await expect.poll(async () => (await read()).joined).toBe(false);
+    await expect(button(b, "Browse channels")).toBeVisible();
+    expect(await feed()).toHaveLength(2);
+    console.log(
+      "Two phones: added while suspended, committed through lost receipt and archive, restored second unsent draft and left both posts in the default channel.",
+    );
+  } finally {
+    held?.release();
+    await peer?.close();
+    await owner.close();
+  }
+});
