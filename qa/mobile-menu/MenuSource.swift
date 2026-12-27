@@ -711,8 +711,9 @@ private final class StudyList: UITableViewController {
 
 import UIKit
 
-/// Foundation design · the iPhone workspace button and its menu (contract 1.12, section 4). Version 2, after the real
-/// UIKit captures m1 of version 9b512b34 (intake/workspace-menu/m1): one-line title, the member's name under Profile.
+/// Foundation design · the iPhone workspace button and its menu (contract 1.12, section 4). Version 3, after the real
+/// UIKit captures complete2 of version 2 fbc142d8 (intake/workspace-menu/complete2): the menu has no title. Version 2
+/// gave it the workspace name, the member's name under Profile.
 ///
 /// Standalone. It needs nothing from TabStudy.swift. In StudyList.viewDidLoad replace the one line that sets
 /// navigationItem.leftBarButtonItem with
@@ -727,7 +728,8 @@ import UIKit
 ///     -WorkspaceMenu profile   version 1 target. "Profile" with the email under it.
 ///     -WorkspaceMenu person    alternative. The account row is the member's name with the email under it.
 ///     -WorkspaceMenu v9        the menu and button exactly as native-design/v9 has them, for comparison.
-///     -WorkspaceTitle both     two-line menu title, name then address (version 1). Default is the name alone.
+///     -WorkspaceTitle name     one-line menu title, the workspace name (version 2). Default is no title.
+///     -WorkspaceTitle both     two-line menu title, name then address (version 1).
 ///     -WorkspaceTitle address  one-line menu title, address only.
 ///     -WorkspaceAvatar 24      avatar diameter in points at the default text size. Default 28.
 ///     -WorkspaceLong           a long workspace name, address, member name and email.
@@ -774,7 +776,7 @@ enum FoundationWorkspace {
     }
 
     private static var titleMode: String {
-        argument(after: "-WorkspaceTitle") ?? "name"
+        argument(after: "-WorkspaceTitle") ?? "none"
     }
 
     private static var avatarDiameter: CGFloat {
@@ -818,15 +820,17 @@ enum FoundationWorkspace {
             attributes: .destructive
         ) { _ in open("sign-out") }
 
-        // The title names the object the menu acts on. On iOS 26 the menu grows out of the button and covers it, so the
-        // workspace name is repeated here. m1 showed the address hyphenated inside its words at XXXL ("northwind.exam-ple")
-        // and the two-line title plus the account row filling the SE's first screen at AX5, so the address is left to
-        // Settings › Workspace.
+        // No title. The member has just tapped the button that shows the workspace name, and every row is about this one
+        // workspace. complete2 showed what a title costs at the accessibility sizes: with a long workspace name
+        // at AX5 it takes three lines, so Settings leaves the first view in portrait on both phones and the title and
+        // Profile take two whole scrolls in landscape. Version 1 also showed the address hyphenated inside its words
+        // ("northwind.exam-ple"). The address is in Settings and on the sign-in screens.
         let title: String
         switch (variant, titleMode) {
         case (.v9, _), (_, "address"): title = sample.address
         case (_, "both"): title = sample.workspace + "\n" + sample.address
-        default: title = sample.workspace
+        case (_, "name"): title = sample.workspace
+        default: title = ""
         }
         return UIMenu(title: title, children: [account, general, signOut])
     }
