@@ -50,7 +50,13 @@ export type Route =
       ref?: string;
       page?: number;
     }
-  | { kind: "attachment"; id: string; name: string; page?: number }
+  | {
+      kind: "attachment";
+      id: string;
+      name: string;
+      page?: number;
+      channelId?: string;
+    }
   | { kind: "database"; rdbId: string; branch?: string; schema?: string }
   | {
       kind: "table";

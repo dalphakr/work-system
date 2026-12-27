@@ -1,6 +1,11 @@
+import {
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { contextCommands } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
-import { issueCommands } from "@work-system/protocol/projects";
+import { issueCommands, projectCommands } from "@work-system/protocol/projects";
 import { gemoji } from "gemoji";
 import {
   BellIcon,
@@ -23,16 +28,16 @@ import {
   SmilePlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import type { Channel, Thread } from "./api";
-import { messageOf } from "./api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Channel, CommandOutput, Thread } from "./api";
+import { messageOf, RequestError, refreshChat } from "./api";
 import { DocumentBody } from "./body";
 import { Composer, IssueSettings } from "./composer";
 import { visibleText } from "./composer-text";
 import type { MenuEntry } from "./ios";
 import { threadUrl } from "./links";
 import { appleUI, native } from "./native";
-import { displayTime } from "./navigation";
+import { displayTime, firstLine } from "./navigation";
 import { EditIssue } from "./post-issue";
 import { Share } from "./post-share";
 import { pauseChannelReads } from "./reading";
@@ -68,26 +73,40 @@ function recent() {
   return common;
 }
 
-export function useReaction(post: Thread) {
+export function useReaction(post: Thread, dismissPicker = false) {
   const action = useCommand();
+  const ui = useApp();
+  const picker = useRef<HTMLDivElement>(null);
   function toggle(emoji: string) {
     const mine = post.reactions.some((r) => r.emoji === emoji && r.mine);
-    if (!mine) {
-      try {
-        localStorage.setItem(
-          emojiStore,
-          JSON.stringify(
-            [emoji, ...recent().filter((e) => e !== emoji)].slice(0, 8),
-          ),
-        );
-      } catch {}
-    }
-    action.send(mine ? c.removeReaction : c.addReaction, {
-      threadId: post.id,
-      emoji,
-    });
+    action.send(
+      mine ? c.removeReaction : c.addReaction,
+      {
+        threadId: post.id,
+        emoji,
+      },
+      () => {
+        if (!mine) {
+          try {
+            localStorage.setItem(
+              emojiStore,
+              JSON.stringify(
+                [emoji, ...recent().filter((e) => e !== emoji)].slice(0, 8),
+              ),
+            );
+          } catch {}
+        }
+        // A delayed inline toggle must not dismiss a newer menu or editor.
+        if (
+          dismissPicker &&
+          picker.current?.isConnected &&
+          !picker.current.closest("[hidden]")
+        )
+          ui.close();
+      },
+    );
   }
-  return { toggle, ...action };
+  return { toggle, picker, ...action };
 }
 
 export function PickReaction({
@@ -98,24 +117,29 @@ export function PickReaction({
   short?: boolean;
 }) {
   const ui = useApp(),
-    action = useReaction(post);
+    action = useReaction(post, true);
   const [term, set] = useState("");
   const [limit, more] = useState(0);
-  const parts = term.trim().toLowerCase().split(/\s+/);
-  const favorites = recent();
-  const featured = new Set([...favorites, ...smileys, ...objects]);
-  const options = short
-    ? []
-    : Array.from(emojiLookup)
-        .filter(([emoji, words]) =>
-          term.trim()
-            ? parts.every((part) => words.includes(part))
-            : !featured.has(emoji),
-        )
-        .map(([emoji]) => emoji);
+  const favorites = useMemo(recent, []);
+  const options = useMemo(() => {
+    if (short || (!limit && !term.trim())) return [];
+    const parts = term.trim().toLowerCase().split(/\s+/);
+    const featured = new Set([...favorites, ...smileys, ...objects]);
+    return Array.from(emojiLookup)
+      .filter(([emoji, words]) =>
+        term.trim()
+          ? parts.every((part) => words.includes(part))
+          : !featured.has(emoji),
+      )
+      .map(([emoji]) => emoji);
+  }, [term, short, favorites, limit]);
   function grid(emojis: string[]) {
     return (
-      <div className="m-emoji-grid" data-short={short || undefined}>
+      <div
+        className="m-emoji-grid"
+        data-short={short || undefined}
+        ref={short ? action.picker : undefined}
+      >
         {emojis.map((emoji) => (
           <button
             key={emoji}
@@ -135,7 +159,6 @@ export function PickReaction({
             label="More emoji"
             onClick={() =>
               ui.show("Add reaction", <PickReaction post={post} />, {
-                nested: true,
                 large: true,
               })
             }
@@ -152,7 +175,7 @@ export function PickReaction({
       </>
     );
   return (
-    <div className="m-emoji-picker">
+    <div className="m-emoji-picker" ref={action.picker}>
       <Filter
         placeholder="Search emoji"
         value={term}
@@ -174,7 +197,7 @@ export function PickReaction({
         <p role="status">No emoji found</p>
       ) : null}
       {limit > 0 && grid(options.slice(0, limit))}
-      {options.length > limit && (
+      {(!limit || options.length > limit) && (
         <button
           type="button"
           className="m-more"
@@ -188,25 +211,138 @@ export function PickReaction({
   );
 }
 
-function Delete({ post }: { post: Thread }) {
-  const task = useCommand(),
-    ui = useApp();
+function useDeleteThread() {
+  const ui = useApp();
+  const cache = useQueryClient();
+  const key = [c.deleteThread.name, ui.entryId];
+  return useMutation({
+    mutationKey: key,
+    mutationFn: (threadId: string) => ui.api.call(c.deleteThread, { threadId }),
+    onError: (error) => {
+      if (ui.route.kind === "feed") ui.toast(messageOf(error));
+    },
+    onSuccess: (_, threadId) => {
+      if (
+        ui.route.kind === "thread" &&
+        ui.route.id === threadId &&
+        !document.querySelector("dialog[open]")
+      )
+        ui.popRoute();
+      void refreshChat(cache);
+    },
+  });
+}
+
+function postElement(id: string) {
+  return document.querySelector<HTMLElement>(
+    `article[data-post="${CSS.escape(id)}"]`,
+  );
+}
+
+// The confirmation goes away on acceptance. The active timeline owns the
+// working indicator and retry, even after the confirmation unmounts.
+export function DeleteFeedback() {
+  const ui = useApp();
+  const retry = useDeleteThread();
+  const changes = useMutationState({
+    filters: { mutationKey: [c.deleteThread.name, ui.entryId] },
+    select: ({ state }) => ({
+      id: typeof state.variables === "string" ? state.variables : "",
+      at: state.submittedAt,
+      pending: state.status === "pending",
+      error: state.error,
+    }),
+  });
+  const latest = changes.at(-1);
+  const [dismissed, dismiss] = useState(() => (latest?.error ? latest.at : 0));
+  useEffect(() => {
+    const rows = changes
+      .filter((change) => change.pending)
+      .map((change) => postElement(change.id));
+    for (const row of rows) row?.setAttribute("data-removing", "");
+    return () => {
+      for (const row of rows) row?.removeAttribute("data-removing");
+    };
+  }, [changes]);
+  useEffect(() => {
+    if (!latest?.error) return;
+    const timer = setTimeout(() => dismiss(latest.at), 6000);
+    return () => clearTimeout(timer);
+  }, [latest]);
+  if (!latest?.error || latest.at <= dismissed) return null;
   return (
-    <Confirm
-      action="Delete"
-      danger
-      pending={task.pending}
-      error={task.error}
-      description="Delete this message? This action can’t be undone."
-      onAccept={() =>
-        task.send(c.deleteThread, { threadId: post.id }, () => {
-          if (ui.route.kind === "thread" && ui.route.id === post.id)
-            ui.popRoute();
-          else ui.close();
-          ui.toast("Message deleted");
-        })
-      }
-    />
+    <div className="m-delete-feedback">
+      <div className="f-toast in" role="alert">
+        <div>
+          Couldn't delete this thread.
+          <small>
+            {latest.error instanceof RequestError && latest.error.status > 0
+              ? messageOf(latest.error)
+              : "Can't reach the server."}
+          </small>
+        </div>
+        <button
+          type="button"
+          disabled={retry.isPending}
+          onClick={() => retry.mutate(latest.id)}
+        >
+          Try again
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Delete({ post }: { post: Thread }) {
+  const task = useDeleteThread(),
+    ui = useApp();
+  const accepted = useRef(false);
+  useEffect(() => {
+    if (appleUI) return;
+    const row = postElement(post.id);
+    if (!row) return;
+    row.setAttribute("data-deleting", "");
+    const box = document.querySelector("dialog[open]")?.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    const port = row.closest(".m-scroll");
+    if (port && box && rect.bottom > box.top && rect.top < box.bottom) {
+      const above = rect.bottom - box.top + 12;
+      const below = box.bottom - rect.top + 12;
+      port.scrollTop +=
+        above <= below || below > port.scrollTop ? above : -below;
+    }
+    return () => row.removeAttribute("data-deleting");
+  }, [post.id]);
+  const label = post.body.trim()
+    ? firstLine(visibleText(post.body, ui.api.origin))
+    : "";
+  const characters = Array.from(label);
+  const snippet =
+    characters.length > 80
+      ? `${characters.slice(0, 79).join("").trimEnd()}…`
+      : label;
+  return (
+    <div className="m-delete-confirm">
+      <Confirm
+        action="Delete"
+        danger
+        pending={task.isPending}
+        description={
+          appleUI
+            ? "Delete this message? This action can’t be undone."
+            : (snippet ? `“${snippet}”\n` : "") +
+              (post.replyCount
+                ? "This can't be undone. Replies will stay, and this thread will show as deleted."
+                : "This can't be undone.")
+        }
+        onAccept={() => {
+          if (accepted.current) return;
+          accepted.current = true;
+          task.mutate(post.id);
+          ui.close();
+        }}
+      />
+    </div>
   );
 }
 
@@ -317,12 +453,28 @@ function MakeIssue({ post, projectId }: { post: Thread; projectId?: string }) {
   );
 }
 
+export function canChangeIssue(
+  projects: CommandOutput<typeof projectCommands.list> | undefined,
+  projectId: string | null | undefined,
+) {
+  return (
+    projects?.projects.some(
+      (project) =>
+        project.id === projectId &&
+        !!project.role &&
+        project.access === "granted" &&
+        !project.archived,
+    ) === true
+  );
+}
+
 type PostCommand = MenuEntry & { icon: LucideIcon };
 export function useMessageMenu(
   post: Thread,
   channel?: Channel,
   onReply?: () => void,
   onMarkUnread?: () => void,
+  issueIdentifier?: string,
 ) {
   const ui = useApp(),
     copy = useCopy(),
@@ -331,11 +483,25 @@ export function useMessageMenu(
   const threadId = post.id,
     input = { threadId };
   const link = threadUrl(ui.api.origin, post.id);
-  const own =
-    canEdit(post, ui.me.member.id) &&
+  const active = !post.isPrivate && !post.deletedAt && post.type !== "activity";
+  const writable =
+    active &&
     !channel?.archived &&
-    (post.subChannel?.canPost ?? channel?.canPost) !== false;
-  const active = !post.deletedAt && post.type !== "activity";
+    (post.subChannel?.canPost ?? channel?.canPost) === true;
+  const own = writable && canEdit(post, ui.me.member.id);
+  // A project member can edit an issue without joining its channel.
+  const projects = useRead(
+    projectCommands.list,
+    {},
+    active && !!post.isIssue && !writable,
+    "files",
+  );
+  const issueAccess =
+    writable ||
+    canChangeIssue(
+      projects.isSuccess ? projects.data : undefined,
+      channel?.projectId,
+    );
   const open = (title: string, body: React.ReactNode, large = false) =>
     ui.show(title, body, { nested: true, large });
   const error = task.error ?? reaction.error;
@@ -344,16 +510,15 @@ export function useMessageMenu(
     if (error && appleUI) toast(messageOf(error));
   }, [error, toast]);
   const main: PostCommand[] = [],
+    links: PostCommand[] = [],
+    context: PostCommand[] = [],
+    edit: PostCommand[] = [],
     status: PostCommand[] = [],
     remove: PostCommand[] = [];
-  if (
-    (post.subChannel?.canPost ?? channel?.canPost) !== false &&
-    !channel?.archived &&
-    active
-  )
+  if (writable)
     main.push({
       icon: MessageCircleIcon,
-      image: "arrowshape.turn.up.left",
+      image: "message",
       title: "Reply",
       run: () => {
         ui.close();
@@ -369,7 +534,7 @@ export function useMessageMenu(
       run: () =>
         ui.show("Share thread", <Share post={post} />, { large: true }),
     });
-  main.push({
+  const copyLink: PostCommand = {
     title: "Copy link",
     icon: LinkIcon,
     image: "link",
@@ -377,7 +542,9 @@ export function useMessageMenu(
       copy(link);
       ui.close();
     },
-  });
+  };
+  if (!appleUI || !post.body || !active) main.push(copyLink);
+  else links.push(copyLink);
   if (post.body && active)
     main.push({
       title: "Copy text",
@@ -388,8 +555,9 @@ export function useMessageMenu(
         ui.close();
       },
     });
-  main.push({
-    title: "Share link…",
+  links.push({
+    title: appleUI ? "Send link…" : "Share link…",
+    subtitle: appleUI ? "To another app" : undefined,
     icon: ShareIcon,
     image: "square.and.arrow.up",
     run: () =>
@@ -398,7 +566,7 @@ export function useMessageMenu(
         ui.close();
       }),
   });
-  main.push({
+  context.push({
     title: "View context",
     icon: BookOpenTextIcon,
     image: "book",
@@ -406,8 +574,8 @@ export function useMessageMenu(
   });
   const parent = post.parentThreadId;
   if (parent)
-    main.push({
-      title: "View parent",
+    context.push({
+      title: appleUI ? "Open parent thread" : "View parent",
       icon: MessagesSquareIcon,
       image: "bubble.left.and.bubble.right",
       run: () => ui.go({ kind: "thread", id: parent, target: threadId }),
@@ -421,7 +589,7 @@ export function useMessageMenu(
     status.push({
       title: "Mark as unread",
       icon: MailOpenIcon,
-      image: "envelope.badge",
+      image: "envelope",
       run: () =>
         task.send(
           c.markRead,
@@ -440,7 +608,8 @@ export function useMessageMenu(
     });
   if (active) {
     status.push({
-      title: post.isFollowing ? "Unfollow" : "Follow",
+      title:
+        (post.isFollowing ? "Unfollow" : "Follow") + (appleUI ? " thread" : ""),
       icon: post.isFollowing ? BellOffIcon : BellIcon,
       image: post.isFollowing ? "bell.slash" : "bell",
       run: () => task.send(post.isFollowing ? c.unfollow : c.follow, input),
@@ -468,22 +637,22 @@ export function useMessageMenu(
       });
   }
   if (own)
-    status.push({
+    edit.push({
       title: "Edit",
       icon: PencilIcon,
       image: "pencil",
       run: () => open("Edit message", <Edit post={post} />),
     });
-  if (active && post.isIssue)
-    status.push({
+  if (active && post.isIssue && issueAccess)
+    edit.push({
       title: "Edit issue",
       icon: ListTodoIcon,
       image: "checklist",
       run: () => open("Edit issue", <EditIssue threadId={post.id} />, true),
     });
   if (active && post.canCreateIssue && !post.isIssue)
-    status.push({
-      title: "Create issue",
+    edit.push({
+      title: appleUI ? "Create new issue" : "Create issue",
       icon: ListTodoIcon,
       image: "checklist",
       run: () =>
@@ -498,34 +667,63 @@ export function useMessageMenu(
       icon: Trash2Icon,
       image: "trash",
       destructive: true,
-      run: () => open("Delete message?", <Delete post={post} />),
+      run: () =>
+        appleUI
+          ? open("Delete message?", <Delete post={post} />)
+          : ui.show("Delete this thread?", <Delete post={post} />, {
+              dialog: true,
+            }),
     });
-  const groups = [main, status, remove].filter((g) => g.length);
-  const nativeGroups: MenuEntry[][] =
-    appleUI && active
-      ? [
-          recent()
-            .slice(0, 5)
-            .map((emoji) => ({
-              title: emoji,
-              selected: post.reactions.some((r) => r.emoji === emoji && r.mine),
-              disabled: reaction.pending,
-              run: () => reaction.toggle(emoji),
-            })),
-          [
-            {
-              title: "Add reaction",
-              image: "face.smiling",
-              run: () =>
-                ui.show("Add reaction", <PickReaction post={post} />, {
-                  large: true,
-                }),
-            },
-          ],
-          ...groups,
-        ]
-      : groups;
-  return { active, groups, nativeGroups, error, pending: task.pending };
+  const groups = [
+    [...main, ...links, ...context],
+    [...status, ...edit],
+    remove,
+  ].filter((group) => group.length);
+  let nativeGroups: MenuEntry[][] = groups;
+  if (appleUI && active) {
+    const palette: MenuEntry[] = (writable ? recent() : [])
+      .slice(0, 3)
+      .map((emoji) => ({
+        title: emoji,
+        selected: post.reactions.some((r) => r.emoji === emoji && r.mine),
+        disabled: reaction.pending,
+        run: () => reaction.toggle(emoji),
+      }));
+    palette.push({
+      title: "Add reaction",
+      image: "face.smiling",
+      run: () =>
+        ui.show("Add reaction", <PickReaction post={post} />, { large: true }),
+    });
+    const edits = edit.map((item) =>
+      item.icon === ListTodoIcon && post.isIssue && issueIdentifier
+        ? { title: `Issue ${issueIdentifier}`, children: [[item]] }
+        : item,
+    );
+    const small = writable
+      ? palette.map((entry): MenuEntry => ({ ...entry, rowSize: "small" }))
+      : [];
+    const medium = main.map(
+      (entry): MenuEntry => ({ ...entry, rowSize: "medium" }),
+    );
+    nativeGroups = [
+      small,
+      medium,
+      status,
+      links,
+      context,
+      edits,
+      remove,
+    ].filter((group) => group.length);
+  }
+  return {
+    active,
+    writable,
+    groups,
+    nativeGroups,
+    error,
+    pending: task.pending,
+  };
 }
 export function PostActions({
   post,
@@ -547,7 +745,7 @@ export function PostActions({
         <strong>{author}</strong>
         <small>{displayTime(post.createdAt)}</small>
       </div>
-      {menu.active && <PickReaction post={post} short />}
+      {menu.writable && <PickReaction post={post} short />}
       <Problem error={menu.error} />
       {menu.groups.map((group) => (
         <Group key={group[0]?.title}>

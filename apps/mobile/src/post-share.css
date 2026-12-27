@@ -167,3 +167,30 @@
   max-width: calc(100% - 32px);
   bottom: calc(12px + var(--safe-bottom));
 }
+
+:root[data-platform="android"] .m-share-review .m-focus-field {
+  display: block;
+  margin-top: 12px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--m-fill);
+}
+:root[data-platform="android"] .m-share-review textarea {
+  display: block;
+  min-height: 72px;
+  max-height: 168px;
+  outline: none;
+  color: var(--m-ink);
+  caret-color: var(--m-ink);
+}
+:root[data-platform="android"] .m-share-review textarea::placeholder {
+  color: var(--m-ink-2);
+}
+:root[data-platform="android"] .m-share-icon {
+  color: var(--m-ink-nav);
+}
+:root[data-platform="android"] .m-share-target > .f-avatar {
+  width: 32px;
+  height: 32px;
+}

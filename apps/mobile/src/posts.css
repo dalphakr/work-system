@@ -12,6 +12,7 @@
 }
 .m-reactors > div:first-child {
   display: flex;
+  margin-top: calc((32px - var(--m-hit)) / 2);
   gap: 8px;
   overflow-x: auto;
 }
@@ -36,7 +37,7 @@
   display: flex;
   gap: 12px;
   align-items: center;
-  min-height: 52px;
+  min-height: var(--m-row);
   padding-block: 8px;
   font: var(--t-row);
   overflow-wrap: anywhere;
@@ -45,6 +46,9 @@
   display: block;
   font: var(--t-secondary);
   color: var(--m-ink-2);
+}
+.m-reactor .m-agent-label {
+  margin-inline-start: 6px;
 }
 .m-reactor .f-avatar {
   width: 32px;
@@ -479,14 +483,24 @@
   gap: 8px;
   color: var(--m-ink-nav);
 }
+.m-reactions {
+  --chip-inset: calc((var(--m-hit) - 32px) / 2);
+  margin-block: calc(8px - var(--chip-inset)) calc(-1 * var(--chip-inset));
+}
+:where(.m-reactions) + .m-post-links {
+  margin-block: calc((var(--m-hit) - 32px) / 2) calc((32px - var(--m-hit)) / 2);
+}
 .m-reactions > button > span {
   border: 1px solid var(--m-line-strong);
-  padding: 5px 9px;
+  gap: 6px;
+  padding: 0 10px;
+  height: max(32px, 1.25rem);
 }
-.m-reactions > :where(button):last-child {
+.m-reactions > :where(button:not([data-reaction])) {
   justify-content: flex-start;
 }
-.m-reactions > button:last-child > span {
+.m-reactions > button:not([data-reaction]) > span {
+  padding-inline: 9px;
   color: var(--m-ink-2);
 }
 .m-action-list > button[aria-pressed="true"] > span,
@@ -498,6 +512,9 @@
 }
 .m-action-list > button:active {
   background: transparent;
+}
+.m-reactions > button[aria-pressed="true"] > span {
+  background: var(--m-fill);
 }
 .m-post-links {
   gap: 0 20px;
@@ -555,18 +572,13 @@
 }
 .m-emoji-picker .m-emoji-grid {
   padding: 0 8px;
-  grid-template-columns: repeat(
-      auto-fill,
-      minmax(min(12.5%, var(--target)), 1fr)
-    );
+  grid-template-columns: repeat(auto-fill, minmax(var(--m-hit), 1fr));
 }
 .m-emoji-picker .m-emoji-grid > button {
-  font-size: 1.5rem;
-}
-@media (max-width: 370px) {
-  .m-emoji-picker .m-emoji-grid {
-    grid-template-columns: repeat(auto-fill, minmax(var(--target), 1fr));
-  }
+  font-size: 26px;
+  font-family:
+    "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  border-radius: var(--m-radius);
 }
 .m-sheet-panel[data-large]:has(.m-sheet-body:not([hidden]) .m-emoji-picker) {
   height: min(calc(100dvh - var(--top) - 10px), calc(470px + var(--bottom)));
@@ -574,4 +586,226 @@
 :root[data-platform="android"]
   .m-sheet-panel[data-large]:has(.m-sheet-body:not([hidden]) .m-emoji-picker) {
   height: min(calc(100dvh - var(--top) - 10px), calc(506px + var(--bottom)));
+}
+
+.m-thread-stream .m-post {
+  padding-block: 8px;
+}
+.m-thread-stream .m-post[data-root] {
+  padding-block: 10px 12px;
+}
+.m-thread-panel > div:has(> .m-post) + div:has(> .m-post) {
+  margin-top: 2px;
+}
+.m-stream .m-related {
+  margin-inline-start: 32px;
+}
+.m-thread-stream .m-post-content {
+  margin-top: 2px;
+  word-break: keep-all;
+}
+.m-thread-stream .m-byline {
+  flex-wrap: wrap;
+  row-gap: 0;
+  align-items: baseline;
+}
+.m-thread-stream .m-author {
+  max-width: 100%;
+}
+.m-thread-stream .m-when {
+  align-self: center;
+  min-height: var(--m-hit);
+  margin-block: calc((1.375rem - var(--m-hit)) / 2);
+  font: var(--t-caption);
+  font-weight: 400;
+  overflow: visible;
+  max-width: 100%;
+}
+.m-thread-stream [data-root] .m-when {
+  min-height: auto;
+  margin: 0;
+  flex-wrap: wrap;
+  white-space: normal;
+  text-align: start;
+  row-gap: 0;
+}
+.m-thread-stream .m-post-issue[data-expanded] {
+  margin-top: 12px;
+  gap: 4px;
+}
+.m-thread-stream .m-post-issue[data-expanded] .m-issue-id {
+  font: var(--t-caption);
+  min-height: 20px;
+}
+.m-thread-stream .m-issue-properties {
+  margin-top: 6px;
+}
+.m-thread-stream .m-issue-properties > :where(span) {
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius-sm);
+  background: transparent;
+  font: var(--t-label);
+  padding: 0 10px;
+  min-height: 32px;
+  gap: 6px;
+}
+.m-parent-post {
+  padding: 8px var(--page-padding) 4px;
+  position: relative;
+  overflow-wrap: anywhere;
+}
+.m-parent-post::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--page-padding) + 15px);
+  top: 48px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--m-line-strong);
+  border-radius: 1px;
+}
+.m-parent-link {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  text-align: start;
+  font: var(--t-body);
+}
+.m-parent-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  font: var(--t-row);
+}
+.m-parent-name :where(strong) {
+  font-weight: 600;
+}
+.m-parent-name time {
+  font: var(--t-caption);
+  font-weight: 400;
+  color: var(--m-ink-2);
+}
+.m-parent-excerpt {
+  display: -webkit-box;
+  margin-top: 2px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  color: var(--m-ink-nav);
+}
+.m-parent-post .m-post-issue {
+  width: calc(100% - 44px);
+  margin-inline-start: 44px;
+}
+.m-deleted-thread {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  color: var(--m-ink-2);
+  font: var(--t-secondary);
+}
+.m-deleted-thread > :where(span) {
+  border: 1px dashed var(--m-line-strong);
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--m-ink-nav);
+}
+.m-thread-stream .m-agent-label,
+.m-reactor .m-agent-label {
+  align-self: center;
+  padding: 0 6px;
+  font: var(--t-caption);
+  color: var(--m-ink-nav);
+  background: var(--m-fill);
+}
+.m-stream .m-post .work-markdown-mention {
+  color: var(--m-ink);
+  padding-inline: 2px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--m-ink) 6%, transparent);
+}
+.m-stream .m-post .work-markdown-mention[data-member-mention-self] {
+  background: color-mix(in srgb, var(--badge-amber) 18%, transparent);
+}
+
+.m-delete-confirm .f-confirm :where(p) {
+  white-space: pre-line;
+}
+.m-post[data-deleting] {
+  background: color-mix(in srgb, var(--destructive) 9%, transparent);
+}
+.m-post[data-removing] :is(.m-byline, .m-body) {
+  opacity: 0.45;
+}
+.m-delete-feedback {
+  height: 0;
+  position: relative;
+  z-index: 6;
+}
+.m-delete-feedback .f-toast {
+  bottom: 12px;
+}
+.m-delete-feedback button::after {
+  content: "";
+  position: absolute;
+  inset: -12px 0;
+}
+.m-delete-feedback :where(button) {
+  position: relative;
+}
+
+.m-post .m-markdown button.m-attachment[data-post-file] {
+  display: flex;
+  margin-top: 8px;
+  width: 100%;
+  max-width: 360px;
+  min-height: 56px;
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius);
+  padding: 6px 12px 6px 8px;
+  gap: 12px;
+  color: var(--m-ink-2);
+}
+.m-post .m-attachment .m-file-symbol {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  color: var(--m-ink-nav);
+  background: var(--m-fill);
+  border-radius: var(--m-radius-sm);
+}
+.m-post .m-file-description {
+  display: flex;
+  flex-direction: column;
+  text-align: start;
+  min-width: 0;
+  flex: 1;
+}
+.m-post .m-file-description b {
+  font: var(--t-label);
+  color: var(--m-ink);
+}
+.m-post .m-file-description small {
+  font: var(--t-caption);
+  font-weight: 400;
+}
+.m-post .m-markdown button.m-attachment:has(img) {
+  margin-top: 8px;
+  max-width: min(100%, 320px);
+  max-height: 280px;
+  border-radius: var(--m-radius);
+  background: var(--m-fill);
+}
+.m-post .m-markdown .m-attachment img {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  object-fit: cover;
 }

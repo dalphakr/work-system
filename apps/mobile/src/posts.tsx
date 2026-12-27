@@ -2,7 +2,11 @@ import {
   conversationCommands as c,
   type ThreadReaction,
 } from "@work-system/protocol/conversations";
-import { type Issue, issueCommands } from "@work-system/protocol/projects";
+import {
+  type Issue,
+  issueCommands,
+  projectCommands,
+} from "@work-system/protocol/projects";
 import {
   BookmarkCheckIcon,
   BookmarkIcon,
@@ -14,6 +18,7 @@ import {
   CircleIcon,
   CircleXIcon,
   CornerDownRightIcon,
+  CornerUpRightIcon,
   GitPullRequestIcon,
   LayersIcon,
   ListTodoIcon,
@@ -23,11 +28,13 @@ import {
   SignalLowIcon,
   SignalMediumIcon,
   SmilePlusIcon,
+  Trash2Icon,
   UserMinusIcon,
   UserPlusIcon,
 } from "lucide-react";
 import { memo, type ReactNode, useState } from "react";
 import {
+  canChangeIssue,
   canEdit,
   PickReaction,
   PostActions,
@@ -39,11 +46,23 @@ import { DocumentBody } from "./body";
 import { MessagePerson } from "./channels";
 import { useAppleContext } from "./ios";
 import { appleUI } from "./native";
-import { displayTime, firstLine, postDate } from "./navigation";
+import {
+  displayTime,
+  firstLine,
+  isDirect,
+  nameOf,
+  postDate,
+} from "./navigation";
 import { EditIssue, propertyName } from "./post-issue";
 import { useHold } from "./press";
 import { Avatar, IconButton, Problem, State } from "./ui";
-import { useApp, usePeople, useRead } from "./workspace";
+import {
+  useApp,
+  useChannels,
+  useDirects,
+  usePeople,
+  useRead,
+} from "./workspace";
 import "./posts.css";
 
 const Body = memo(DocumentBody);
@@ -96,7 +115,7 @@ function Face({
       className="f-avatar"
       style={{ width: size, height: size }}
     >
-      <BotIcon size={Math.floor(size * 0.55)} strokeWidth={1.75} />
+      <BotIcon size={Math.floor(size * 0.5)} strokeWidth={1.75} />
     </span>
   ) : (
     <Avatar {...author} size={size} />
@@ -148,9 +167,7 @@ function ReactionPeople({ id, emoji }: { id: string; emoji: string }) {
         </div>
         {list?.people?.map((v) => {
           const member = people.get(v.memberId);
-          const name = v.agent
-            ? `${v.agent} (Agent)`
-            : (member?.name ?? "Former member");
+          const name = v.agent ?? member?.name ?? "Former member";
           return (
             <div
               className="m-reactor"
@@ -161,10 +178,13 @@ function ReactionPeople({ id, emoji }: { id: string; emoji: string }) {
                   <BotIcon size={16} />
                 </span>
               ) : (
-                <Avatar name={name} url={member?.avatar} />
+                <Avatar name={name} url={member?.avatar} size={32} />
               )}
               <div>
                 {name}
+                {v.agent && (
+                  <span className="f-badge m-agent-label">Agent</span>
+                )}
                 {!v.agent && v.memberId === me.member.id && <small>You</small>}
               </div>
             </div>
@@ -179,7 +199,9 @@ function Reaction({
   id,
   pending,
   toggle,
+  writable,
 }: {
+  writable: boolean;
   reaction: ThreadReaction;
   id: string;
   pending: boolean;
@@ -195,17 +217,18 @@ function Reaction({
       {...hold}
       type="button"
       className="m-reaction-button"
+      data-reaction=""
       aria-label={`${emoji} ${count}`}
       disabled={pending}
-      aria-pressed={mine}
-      aria-description="Hold to see reactions"
+      aria-pressed={writable ? mine : undefined}
+      aria-description={writable ? "Hold to see reactions" : "See reactions"}
       onKeyDown={(event) => {
         if (event.key === "F10" && event.shiftKey) {
           event.preventDefault();
           people();
         }
       }}
-      onClick={() => toggle(emoji)}
+      onClick={() => (writable ? toggle(emoji) : people())}
     >
       <span>
         <span className="m-emoji">{emoji}</span>
@@ -214,29 +237,37 @@ function Reaction({
     </button>
   );
 }
-function ReactionBar({ post }: { post: Thread }) {
+function ReactionBar({ post, writable }: { post: Thread; writable: boolean }) {
   const ui = useApp(),
     reaction = useReaction(post);
   return (
     <>
       <div className="m-action-list m-reactions">
         {post.reactions.map((r) => (
-          <Reaction key={r.emoji} reaction={r} id={post.id} {...reaction} />
+          <Reaction
+            key={r.emoji}
+            reaction={r}
+            id={post.id}
+            {...reaction}
+            writable={writable}
+          />
         ))}
-        <button
-          type="button"
-          className="m-reaction-button"
-          aria-label="Add reaction"
-          onClick={() =>
-            ui.show("Add reaction", <PickReaction post={post} />, {
-              large: true,
-            })
-          }
-        >
-          <span>
-            <SmilePlusIcon size={16} />
-          </span>
-        </button>
+        {writable && (
+          <button
+            type="button"
+            className="m-reaction-button"
+            aria-label="Add reaction"
+            onClick={() =>
+              ui.show("Add reaction", <PickReaction post={post} />, {
+                large: true,
+              })
+            }
+          >
+            <span>
+              <SmilePlusIcon size={16} />
+            </span>
+          </button>
+        )}
       </div>
       <Problem error={reaction.error} />
     </>
@@ -246,12 +277,14 @@ function Actions({
   post,
   root,
   unread,
+  writable,
   people,
   open,
 }: {
   post: Thread;
   root: boolean;
   unread: boolean;
+  writable: boolean;
   people: People;
   open: () => void;
 }) {
@@ -278,7 +311,7 @@ function Actions({
   return (
     <>
       {(post.reactions.length > 0 || root) && !post.deletedAt && (
-        <ReactionBar post={post} />
+        <ReactionBar post={post} writable={writable} />
       )}
       {(replies || (!root && (!!post.shareCount || !!linked))) && (
         <div className="m-action-list m-post-links">
@@ -410,9 +443,16 @@ function PostIssue({
   root: boolean;
 }) {
   const state = useRead(issueCommands.get, { threadId: post.id });
+  const projects = useRead(projectCommands.list, {}, root, "files");
   const { people } = usePeople();
   const issue = state.data;
   if (!state.isSuccess || !issue || issue.isPrivate) return null;
+  const canEditIssue =
+    !root ||
+    canChangeIssue(
+      projects.isSuccess ? projects.data : undefined,
+      issue.projectId,
+    );
   const owner = issue.assigneeId ? people.get(issue.assigneeId) : undefined;
   const Status = statusIcon[issue.status],
     Priority = priorityIcon[issue.priority];
@@ -449,10 +489,11 @@ function PostIssue({
     <button
       type="button"
       className="m-post-issue"
+      disabled={!canEditIssue}
       data-expanded={root || undefined}
       onClick={open}
       aria-label={[
-        root ? "Edit issue" : "Open issue",
+        root ? (canEditIssue ? "Edit issue" : "Issue") : "Open issue",
         issue.identifier,
         issue.title,
         propertyName(issue.status),
@@ -504,9 +545,76 @@ function PostIssue({
   );
 }
 
+export function SharePost({
+  post,
+  channel,
+}: {
+  post: Thread;
+  channel?: Channel;
+}) {
+  const ui = useApp();
+  const { people } = usePeople();
+  const when = post.publishedAt ?? post.createdAt;
+  const label =
+    channel &&
+    (isDirect(channel) ? "" : "# ") + nameOf(channel, ui.me.member.id);
+  return (
+    <button
+      type="button"
+      className="m-share-post"
+      onClick={() => ui.go({ kind: "thread", id: post.id })}
+    >
+      <Face who={post} people={people} />
+      <span>
+        <span>
+          <b>{byline(post, people).name}</b>{" "}
+          {label ? (
+            <>
+              shared in <b>{label}</b>
+            </>
+          ) : (
+            "shared this thread"
+          )}
+          <time dateTime={when}>{timeFormat.format(new Date(when))}</time>
+        </span>
+        {post.body && (
+          <span className="m-ellipsis">{firstLine(post.body)}</span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+export function ParentPost({ post, target }: { post: Thread; target: string }) {
+  const ui = useApp();
+  const { people } = usePeople();
+  const when = post.publishedAt ?? post.createdAt;
+  const open = () => ui.go({ kind: "thread", id: post.id, target }, true);
+  return (
+    <div className="m-parent-post" data-skip-read="">
+      <button type="button" className="m-parent-link" onClick={open}>
+        <Face who={post} people={people} size={32} />
+        <span>
+          <span className="m-parent-name">
+            <strong>{byline(post, people).name}</strong>
+            <time dateTime={when}>{timeFormat.format(new Date(when))}</time>
+          </span>
+          <span className="m-parent-excerpt">
+            {post.deletedAt ? "Message deleted" : firstLine(post.body)}
+          </span>
+        </span>
+      </button>
+      {post.isIssue && !post.deletedAt && (
+        <PostIssue post={post} open={open} root={false} />
+      )}
+    </div>
+  );
+}
+
 type PostProps = {
   post: Thread;
   channel?: Channel;
+  issueIdentifier?: string;
   root?: boolean;
   unread?: boolean;
   location?: ReactNode;
@@ -516,6 +624,33 @@ type PostProps = {
 
 export function Post(props: PostProps) {
   if (props.post.isPrivate) return null;
+  if (!props.channel && !props.post.subChannel) return <FeedPost {...props} />;
+  return <VisiblePost {...props} />;
+}
+
+// Feed items do not carry the channel's write grant. Use the same server
+// projection as the conversation, shared by every item from that channel.
+function FeedPost(props: PostProps) {
+  const channelId = props.post.channelId;
+  const channels = useChannels();
+  const dms = useDirects();
+  const known =
+    (channels.isSuccess && channels.data.find((row) => row.id === channelId)) ||
+    (dms.isSuccess && dms.data.find((row) => row.id === channelId));
+  const channel = useRead(
+    c.getChannel,
+    { channelId },
+    !known && !channels.isPending && !dms.isPending,
+  );
+  return (
+    <VisiblePost
+      {...props}
+      channel={known || (channel.isSuccess ? channel.data : undefined)}
+    />
+  );
+}
+
+function VisiblePost(props: PostProps) {
   return appleUI && props.post.type !== "activity" ? (
     <ApplePost {...props} />
   ) : (
@@ -526,9 +661,17 @@ export function Post(props: PostProps) {
 // The other hosts only build a menu for the message that was pressed.
 function ApplePost(props: PostProps) {
   const { post, channel, onReply, onMarkUnread } = props;
-  const { people } = usePeople();
-  const { nativeGroups } = useMessageMenu(post, channel, onReply, onMarkUnread);
-  const system = useAppleContext(byline(post, people).name, nativeGroups);
+  const { nativeGroups } = useMessageMenu(
+    post,
+    channel,
+    onReply,
+    onMarkUnread,
+    props.issueIdentifier,
+  );
+  const system = useAppleContext(
+    "",
+    post.deletedAt && props.root ? undefined : nativeGroups,
+  );
   return <Message {...props} system={system} />;
 }
 
@@ -568,7 +711,25 @@ function Message({
   };
   const author = post.authorId;
   const active = !post.deletedAt;
-  const own = canEdit(post, ui.me.member.id);
+  if (!active && root) {
+    return (
+      <article
+        className="m-post m-deleted-thread"
+        data-post={post.id}
+        data-skip-read=""
+        data-root=""
+      >
+        <span>
+          <Trash2Icon size={18} />
+        </span>
+        This thread was deleted.
+      </article>
+    );
+  }
+  const writable =
+    !channel?.archived &&
+    (post.subChannel?.canPost ?? channel?.canPost) === true;
+  const own = writable && canEdit(post, ui.me.member.id);
   if (post.type === "activity" && post.activity) {
     const names =
       post.activity.type === "added"
@@ -626,7 +787,7 @@ function Message({
           {post.subChannel.name}
         </button>
       )}
-      {post.savedState && !root && (
+      {post.savedState && (
         <div className="m-related">
           {post.savedState === "saved" ? (
             <BookmarkIcon size={14} />
@@ -663,8 +824,24 @@ function Message({
             </span>
           </button>
         )}
+      {post.sendToChannel &&
+        post.parentThreadId &&
+        channel &&
+        !root &&
+        ui.route.kind === "thread" && (
+          <div className="m-related">
+            <CornerUpRightIcon size={14} />
+            <span className="m-ellipsis">
+              Also sent to {isDirect(channel) ? "" : "# "}
+              {nameOf(channel, ui.me.member.id)}
+            </span>
+          </div>
+        )}
       <div className="m-byline">
         {button}
+        {post.authorAgent && ui.route.kind === "thread" && (
+          <span className="f-badge m-agent-label">Agent</span>
+        )}
         <button
           className="m-when"
           type="button"
@@ -690,13 +867,6 @@ function Message({
           </time>
           {post.editedAt && active && <small>(edited)</small>}
         </button>
-        {root &&
-          post.savedState &&
-          (post.savedState === "saved" ? (
-            <BookmarkIcon aria-label="Saved for later" size={14} />
-          ) : (
-            <BookmarkCheckIcon aria-label="Completed" size={14} />
-          ))}
         {!root && (
           <IconButton
             label={`Open thread by ${name} at ${displayTime(when)}`}
@@ -707,9 +877,10 @@ function Message({
       </div>
       <div className="m-post-content">
         {post.viaPlugin && <small>via {post.viaPlugin}</small>}
-        {post.authorAgent && author && people.has(author) && (
-          <small>via {people.get(author)?.name}</small>
-        )}
+        {post.authorAgent &&
+          ui.route.kind !== "thread" &&
+          author &&
+          people.has(author) && <small>via {people.get(author)?.name}</small>}
         {post.type === "pr" && (
           <small className="m-flag">
             <GitPullRequestIcon size={14} /> Pull request
@@ -800,6 +971,7 @@ function Message({
         <Actions
           post={post}
           root={root}
+          writable={writable}
           people={people}
           unread={unread}
           open={open}

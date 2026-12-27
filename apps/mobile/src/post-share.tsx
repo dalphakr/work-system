@@ -1,6 +1,6 @@
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { DatabaseIcon, HashIcon, UsersIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   type CommandInput,
   messageOf,
@@ -72,6 +72,9 @@ export function Share({ post }: { post: Thread }) {
   const targets = useRead(c.shareTargets, { threadId: post.id });
   const room = useRead(c.getChannel, { channelId: post.channelId });
   const [message, write] = useState("");
+  const android = ui.api.platform === "android";
+  const messageField = useRef<HTMLTextAreaElement>(null);
+  const page = useRef<HTMLDivElement>(null);
   const [filter, search] = useState("");
   const [choice, pick] = useState<string>();
   const [shareId, identify] = useState(randomId);
@@ -139,6 +142,10 @@ export function Share({ post }: { post: Thread }) {
     ),
   ];
   const selected = options.find((item) => item.id === choice);
+  const picked = selected?.id;
+  useLayoutEffect(() => {
+    if (android && picked) messageField.current?.focus({ preventScroll: true });
+  }, [android, picked]);
   const source = room.isSuccess ? room.data : undefined;
   const author =
     post.authorAgent ||
@@ -165,6 +172,7 @@ export function Share({ post }: { post: Thread }) {
       c.shareThread,
       { ...selected.input, threadId: post.id, shareId, body: message, issue },
       () => {
+        if (!page.current?.isConnected) return;
         ui.close();
         ui.toast(`Shared with ${selected.name}`);
       },
@@ -173,7 +181,7 @@ export function Share({ post }: { post: Thread }) {
   if (unavailable(targets.error) || unavailable(room.error))
     return <State query={targets.isError ? targets : room} />;
   return (
-    <div className="m-share-page">
+    <div className="m-share-page" ref={page}>
       <header>
         <IconButton label="Close" icon={XIcon} onClick={ui.close} />
         <h2>Share thread</h2>
@@ -188,7 +196,8 @@ export function Share({ post }: { post: Thread }) {
       {!selected ? (
         <>
           <Filter
-            placeholder="Search channels and people"
+            placeholder={android ? "Search" : "Search channels and people"}
+            label={android ? "Share to" : undefined}
             value={filter}
             onChange={search}
           />
@@ -252,11 +261,17 @@ export function Share({ post }: { post: Thread }) {
             Message
             <span className="m-focus-field">
               <textarea
-                rows={4}
+                rows={android ? 3 : 4}
+                ref={messageField}
+                placeholder={android ? "Add a message (optional)" : undefined}
                 maxLength={100000}
                 value={message}
                 disabled={action.pending}
                 onChange={(e) => {
+                  if (android) {
+                    e.target.style.height = "auto";
+                    e.target.style.height = `${e.target.scrollHeight}px`;
+                  }
                   write(e.target.value);
                   resetAttempt();
                 }}
