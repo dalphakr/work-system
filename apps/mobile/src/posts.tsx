@@ -2,11 +2,7 @@ import {
   conversationCommands as c,
   type ThreadReaction,
 } from "@work-system/protocol/conversations";
-import {
-  type Issue,
-  issueCommands,
-  projectCommands,
-} from "@work-system/protocol/projects";
+import { type Issue, issueCommands } from "@work-system/protocol/projects";
 import {
   BookmarkCheckIcon,
   BookmarkIcon,
@@ -34,7 +30,6 @@ import {
 } from "lucide-react";
 import { memo, type ReactNode, useState } from "react";
 import {
-  canChangeIssue,
   canEdit,
   PickReaction,
   PostActions,
@@ -53,7 +48,13 @@ import {
   nameOf,
   postDate,
 } from "./navigation";
-import { EditIssue, propertyName } from "./post-issue";
+import { propertyName } from "./post-issue";
+import {
+  IssuePanel,
+  ParentIssue,
+  PullDiscussion,
+  ThreadIssueRow,
+} from "./post-issue-panel";
 import { useHold } from "./press";
 import { Avatar, IconButton, Problem, State } from "./ui";
 import {
@@ -394,7 +395,11 @@ export function IssueRow({
   open: () => void;
   list?: boolean;
 }) {
+  const ui = useApp();
   const { people } = usePeople();
+  if (issue.isPrivate) return null;
+  if (list && ui.route.kind === "thread")
+    return <ThreadIssueRow issue={issue} open={open} />;
   const owner = issue.assigneeId ? people.get(issue.assigneeId) : undefined;
   const date = issue.dueDate && new Date(`${issue.dueDate}T12:00:00`);
   return (
@@ -437,22 +442,25 @@ function PostIssue({
   post,
   open,
   root,
+  parent,
 }: {
   post: Thread;
   open: () => void;
   root: boolean;
+  parent?: boolean;
 }) {
   const state = useRead(issueCommands.get, { threadId: post.id });
-  const projects = useRead(projectCommands.list, {}, root, "files");
   const { people } = usePeople();
   const issue = state.data;
-  if (!state.isSuccess || !issue || issue.isPrivate) return null;
-  const canEditIssue =
-    !root ||
-    canChangeIssue(
-      projects.isSuccess ? projects.data : undefined,
-      issue.projectId,
-    );
+  if (
+    !state.isSuccess ||
+    !issue ||
+    issue.isPrivate ||
+    issue.threadId !== post.id
+  )
+    return null;
+  if (root) return <IssuePanel issue={issue} />;
+  if (parent) return <ParentIssue issue={issue} open={open} />;
   const owner = issue.assigneeId ? people.get(issue.assigneeId) : undefined;
   const Status = statusIcon[issue.status],
     Priority = priorityIcon[issue.priority];
@@ -465,7 +473,7 @@ function PostIssue({
     <span
       className={`f-badge${date < today ? " red" : date <= soon ? " amber" : ""}`}
     >
-      <CalendarIcon size={root ? 16 : 12} />
+      <CalendarIcon size={12} />
       {date.toLocaleDateString("en-US", {
         month: "short",
         day: "numeric",
@@ -489,11 +497,9 @@ function PostIssue({
     <button
       type="button"
       className="m-post-issue"
-      disabled={!canEditIssue}
-      data-expanded={root || undefined}
       onClick={open}
       aria-label={[
-        root ? (canEditIssue ? "Edit issue" : "Issue") : "Open issue",
+        "Open issue",
         issue.identifier,
         issue.title,
         propertyName(issue.status),
@@ -505,42 +511,15 @@ function PostIssue({
         .join(", ")}
     >
       <span className="m-issue-id">
-        {root ? (
-          <ListTodoIcon size={16} />
-        ) : (
-          <>
-            {status}
-            {priority}
-          </>
-        )}
+        {status}
+        {priority}
         <span className="m-issue-number">{issue.identifier}</span>
-        {!root && (
-          <>
-            {avatar}
-            {due}
-          </>
-        )}
+        {avatar}
+        {due}
       </span>
       <strong className={issue.titlePending ? "dim" : undefined}>
         {issue.titlePending ? "Generating title…" : issue.title}
       </strong>
-      {root && (
-        <span className="m-issue-properties">
-          <span>
-            {status}
-            {propertyName(issue.status)}
-          </span>
-          <span>
-            {priority}
-            {propertyName(issue.priority)}
-          </span>
-          <span>
-            {avatar}
-            {owner?.name ?? (issue.assigneeId ? "Former member" : "Unassigned")}
-          </span>
-          {due}
-        </span>
-      )}
     </button>
   );
 }
@@ -589,6 +568,7 @@ export function ParentPost({ post, target }: { post: Thread; target: string }) {
   const ui = useApp();
   const { people } = usePeople();
   const when = post.publishedAt ?? post.createdAt;
+  if (post.isPrivate) return null;
   const open = () => ui.go({ kind: "thread", id: post.id, target }, true);
   return (
     <div className="m-parent-post" data-skip-read="">
@@ -605,7 +585,7 @@ export function ParentPost({ post, target }: { post: Thread; target: string }) {
         </span>
       </button>
       {post.isIssue && !post.deletedAt && (
-        <PostIssue post={post} open={open} root={false} />
+        <PostIssue post={post} open={open} root={false} parent />
       )}
     </div>
   );
@@ -618,6 +598,7 @@ type PostProps = {
   root?: boolean;
   unread?: boolean;
   location?: ReactNode;
+  pullSummary?: ReactNode;
   onMarkUnread?: () => void;
   onReply?: () => void;
 };
@@ -681,6 +662,7 @@ function Message({
   root = false,
   unread = false,
   location,
+  pullSummary,
   onReply,
   onMarkUnread,
   system,
@@ -767,6 +749,66 @@ function Message({
     </button>
   );
   const source = post.source;
+  const content = active ? (
+    <div
+      className="m-body"
+      data-folded={(!root && !expanded && post.body.length > 900) || undefined}
+    >
+      <div
+        onClickCapture={(e) => {
+          const target = e.target;
+          if (
+            !root &&
+            target instanceof Element &&
+            !target.closest(
+              "a,button,input,video,audio,summary,pre,code,table,details,select,[role=button]",
+            ) &&
+            !window.getSelection()?.toString()
+          )
+            open();
+        }}
+      >
+        {post.body && (
+          <Body
+            source={post.body}
+            thread={post}
+            projectId={channel?.projectId ?? undefined}
+            editable={own}
+          />
+        )}
+      </div>
+      {!root && !expanded && post.body.length > 900 && (
+        <button type="button" className="m-more" onClick={() => expand(true)}>
+          Show more
+        </button>
+      )}
+      {source && (
+        <button
+          type="button"
+          className="m-shared"
+          onClick={() => ui.go({ kind: "thread", id: source.id })}
+        >
+          <small>
+            <Face who={source} size={20} people={people} />
+            <strong>{byline(source, people).name}</strong>
+            <span className="m-ellipsis">
+              {source.location} · {postDate(source.postedAt)}
+            </span>
+          </small>
+          <span className="m-share-snippet">{firstLine(source.body)}</span>
+        </button>
+      )}
+      {post.shared && !source && (
+        <small>
+          {post.sourceDeleted
+            ? "The original message was deleted."
+            : "Private conversation"}
+        </small>
+      )}
+    </div>
+  ) : (
+    <span className="dim">Message deleted</span>
+  );
   return (
     <article
       data-post={post.id}
@@ -881,92 +923,24 @@ function Message({
           ui.route.kind !== "thread" &&
           author &&
           people.has(author) && <small>via {people.get(author)?.name}</small>}
-        {post.type === "pr" && (
+        {!root && post.type === "pr" && (
           <small className="m-flag">
             <GitPullRequestIcon size={14} /> Pull request
           </small>
         )}
-        {active ? (
-          <div
-            className="m-body"
-            data-folded={
-              (!root && !expanded && post.body.length > 900) || undefined
-            }
+        {root && post.type === "pr" ? (
+          <PullDiscussion
+            post={post}
+            projectId={channel?.projectId}
+            summary={pullSummary}
           >
-            <div
-              onClickCapture={(e) => {
-                const target = e.target;
-                if (
-                  !root &&
-                  target instanceof Element &&
-                  !target.closest(
-                    "a,button,input,video,audio,summary,pre,code,table,details,select,[role=button]",
-                  ) &&
-                  !window.getSelection()?.toString()
-                )
-                  open();
-              }}
-            >
-              {post.body && (
-                <Body
-                  source={post.body}
-                  thread={post}
-                  projectId={channel?.projectId ?? undefined}
-                  editable={own}
-                />
-              )}
-            </div>
-            {!root && !expanded && post.body.length > 900 && (
-              <button
-                type="button"
-                className="m-more"
-                onClick={() => expand(true)}
-              >
-                Show more
-              </button>
-            )}
-            {source && (
-              <button
-                type="button"
-                className="m-shared"
-                onClick={() => ui.go({ kind: "thread", id: source.id })}
-              >
-                <small>
-                  <Face who={source} size={20} people={people} />
-                  <strong>{byline(source, people).name}</strong>
-                  <span className="m-ellipsis">
-                    {source.location} · {postDate(source.postedAt)}
-                  </span>
-                </small>
-                <span className="m-share-snippet">
-                  {firstLine(source.body)}
-                </span>
-              </button>
-            )}
-            {post.shared && !source && (
-              <small>
-                {post.sourceDeleted
-                  ? "The original message was deleted."
-                  : "Private conversation"}
-              </small>
-            )}
-          </div>
+            {content}
+          </PullDiscussion>
         ) : (
-          <span className="dim">Message deleted</span>
+          content
         )}
         {post.isIssue && active && (
-          <PostIssue
-            root={root}
-            post={post}
-            open={
-              root
-                ? () =>
-                    ui.show("Edit issue", <EditIssue threadId={post.id} />, {
-                      large: true,
-                    })
-                : open
-            }
-          />
+          <PostIssue post={post} root={root} open={open} />
         )}
         <Actions
           post={post}

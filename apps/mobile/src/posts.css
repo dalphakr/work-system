@@ -398,15 +398,11 @@
 .m-post-issue strong {
   font-weight: 500;
 }
-.m-issue-id,
-.m-issue-properties,
-.m-issue-properties > :where(span) {
+.m-issue-id {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-}
-.m-issue-id {
   font: var(--t-caption);
   color: var(--m-ink-2);
 }
@@ -415,30 +411,6 @@
 }
 .m-review {
   color: var(--badge-green-foreground);
-}
-.m-post-issue[data-expanded] {
-  padding: 12px;
-  gap: 8px;
-}
-.m-post-issue[data-expanded] strong {
-  font: var(--t-row);
-  font-weight: 600;
-}
-.m-post-issue[data-expanded] .m-issue-id {
-  font-family: var(--m-mono);
-}
-.m-issue-properties {
-  gap: 8px;
-  margin-top: 4px;
-}
-.m-issue-properties > :where(span) {
-  border: 1px solid var(--m-line-strong);
-  border-radius: var(--m-radius-sm);
-  padding: 5px 10px;
-  font: var(--t-label);
-  min-height: var(--m-control-sm);
-  background: transparent;
-  max-width: 100%;
 }
 .m-emoji-grid {
   display: grid;
@@ -628,26 +600,6 @@
   white-space: normal;
   text-align: start;
   row-gap: 0;
-}
-.m-thread-stream .m-post-issue[data-expanded] {
-  margin-top: 12px;
-  gap: 4px;
-}
-.m-thread-stream .m-post-issue[data-expanded] .m-issue-id {
-  font: var(--t-caption);
-  min-height: 20px;
-}
-.m-thread-stream .m-issue-properties {
-  margin-top: 6px;
-}
-.m-thread-stream .m-issue-properties > :where(span) {
-  border: 1px solid var(--m-line-strong);
-  border-radius: var(--m-radius-sm);
-  background: transparent;
-  font: var(--t-label);
-  padding: 0 10px;
-  min-height: 32px;
-  gap: 6px;
 }
 .m-parent-post {
   padding: 8px var(--page-padding) 4px;

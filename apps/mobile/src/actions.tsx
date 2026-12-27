@@ -3,6 +3,7 @@ import {
   useMutationState,
   useQueryClient,
 } from "@tanstack/react-query";
+import { accountCommands } from "@work-system/protocol/account";
 import { contextCommands } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { issueCommands, projectCommands } from "@work-system/protocol/projects";
@@ -13,10 +14,13 @@ import {
   BookmarkIcon,
   BookmarkMinusIcon,
   BookOpenTextIcon,
+  CalendarIcon,
   CheckIcon,
+  ChevronRightIcon,
   CopyIcon,
   LinkIcon,
   ListTodoIcon,
+  ListXIcon,
   type LucideIcon,
   MailOpenIcon,
   MessageCircleIcon,
@@ -26,19 +30,29 @@ import {
   SendIcon,
   ShareIcon,
   SmilePlusIcon,
+  SparklesIcon,
+  TextCursorInputIcon,
   Trash2Icon,
+  UserRoundIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Channel, CommandOutput, Thread } from "./api";
+import type { Channel, Thread } from "./api";
 import { messageOf, RequestError, refreshChat } from "./api";
 import { DocumentBody } from "./body";
 import { Composer, IssueSettings } from "./composer";
+import { statusIcons, statusNames } from "./composer-issue";
 import { visibleText } from "./composer-text";
 import type { MenuEntry } from "./ios";
 import { threadUrl } from "./links";
 import { appleUI, native } from "./native";
 import { displayTime, firstLine } from "./navigation";
-import { EditIssue } from "./post-issue";
+import { openIssueEditor } from "./post-issue-entry";
+import { issueAccess, issueDue } from "./post-issue-links";
+import {
+  type IssueDetail,
+  PriorityMark,
+  priorityNames,
+} from "./post-issue-panel";
 import { Share } from "./post-share";
 import { pauseChannelReads } from "./reading";
 import { Confirm, Filter, Group, IconButton, Problem, Row, State } from "./ui";
@@ -453,18 +467,173 @@ function MakeIssue({ post, projectId }: { post: Thread; projectId?: string }) {
   );
 }
 
-export function canChangeIssue(
-  projects: CommandOutput<typeof projectCommands.list> | undefined,
-  projectId: string | null | undefined,
+type IssueAction = MenuEntry & {
+  icon?: LucideIcon;
+  drill?: boolean;
+  priority?: IssueDetail["priority"];
+};
+
+function useIssueActions(
+  threadId: string,
+  enabled: boolean,
+  task: ReturnType<typeof useCommand>,
+  copy: ReturnType<typeof useCopy>,
 ) {
+  const ui = useApp();
+  const detail = useRead(issueCommands.get, { threadId }, enabled);
+  const issue =
+    enabled &&
+    detail.isSuccess &&
+    !detail.data.isPrivate &&
+    detail.data.threadId === threadId
+      ? detail.data
+      : undefined;
+  const projects = useRead(projectCommands.list, {}, !!issue, "files");
+  const members = useRead(
+    accountCommands.listMembers,
+    { includeDeactivated: true },
+    !!issue?.assigneeId,
+    "members",
+  );
+  const groups: IssueAction[][] = [];
+  if (issue) {
+    const access = issueAccess(
+      issue,
+      projects.isSuccess ? projects.data.projects : undefined,
+    );
+    const busy = !!issue.titlePending || task.pending;
+    const edit = (field: Parameters<typeof openIssueEditor>[2]) => () =>
+      openIssueEditor(ui, threadId, field);
+    const owner = members.isSuccess
+      ? members.data.members.find((person) => person.id === issue.assigneeId)
+      : undefined;
+    const fields: IssueAction[] = [];
+    if (access.status)
+      fields.push({
+        title: "Change status",
+        subtitle: statusNames[issue.status],
+        icon: statusIcons[issue.status],
+        drill: true,
+        disabled: busy,
+        run: edit("Status"),
+      });
+    if (access.edit)
+      fields.push(
+        {
+          title: "Set priority",
+          subtitle: priorityNames[issue.priority],
+          priority: issue.priority,
+          drill: true,
+          disabled: busy,
+          run: edit("Priority"),
+        },
+        {
+          title: "Set due date",
+          subtitle: issueDue(issue)?.label,
+          icon: CalendarIcon,
+          image: "calendar",
+          disabled: busy,
+          run: edit("Due date"),
+        },
+        {
+          title: "Assign to…",
+          subtitle:
+            owner?.name ??
+            (issue.assigneeId ? "Current assignee" : "No assignee"),
+          icon: UserRoundIcon,
+          drill: true,
+          disabled: busy,
+          run: edit("Assignee"),
+        },
+      );
+    if (fields.length) groups.push(fields);
+    const titles: IssueAction[] = [];
+    if (access.edit)
+      titles.push(
+        {
+          title: "Rename issue",
+          icon: TextCursorInputIcon,
+          image: "character.cursor.ibeam",
+          disabled: busy,
+          run: edit("Title"),
+        },
+        {
+          title: "Regenerate title",
+          icon: SparklesIcon,
+          image: "sparkles",
+          disabled: busy,
+          run: () => task.send(issueCommands.regenerateTitle, { threadId }),
+        },
+      );
+    titles.push({
+      title: "Copy issue ID",
+      icon: CopyIcon,
+      image: "doc.on.doc",
+      disabled: task.pending,
+      run: () => {
+        copy(issue.identifier);
+        ui.close();
+      },
+    });
+    groups.push(titles);
+    if (access.remove)
+      groups.push([
+        {
+          title: "Remove issue",
+          icon: ListXIcon,
+          image: "checklist",
+          destructive: true,
+          disabled: busy,
+          run: edit("Remove issue"),
+        },
+      ]);
+  }
+  return { issue, groups, error: task.error };
+}
+
+function IssueActions({ threadId }: { threadId: string }) {
+  const task = useCommand();
+  const copy = useCopy();
+  const { groups, error } = useIssueActions(threadId, true, task, copy);
   return (
-    projects?.projects.some(
-      (project) =>
-        project.id === projectId &&
-        !!project.role &&
-        project.access === "granted" &&
-        !project.archived,
-    ) === true
+    <div className="m-issue-actions">
+      {groups.map((group) => (
+        <div key={group[0]?.title}>
+          {group.map(
+            ({
+              title,
+              subtitle,
+              disabled,
+              destructive,
+              drill,
+              icon: Icon,
+              priority,
+              run,
+            }) => (
+              <button
+                type="button"
+                key={title}
+                disabled={disabled}
+                data-danger={destructive || undefined}
+                onClick={run}
+              >
+                {priority ? (
+                  <PriorityMark value={priority} size={24} />
+                ) : (
+                  Icon && <Icon size={24} strokeWidth={1.75} aria-hidden />
+                )}
+                <span>
+                  {title}
+                  {subtitle && <small>{subtitle}</small>}
+                </span>
+                {drill && <ChevronRightIcon size={18} aria-hidden />}
+              </button>
+            ),
+          )}
+        </div>
+      ))}
+      <Problem error={error} />
+    </div>
   );
 }
 
@@ -489,19 +658,14 @@ export function useMessageMenu(
     !channel?.archived &&
     (post.subChannel?.canPost ?? channel?.canPost) === true;
   const own = writable && canEdit(post, ui.me.member.id);
-  // A project member can edit an issue without joining its channel.
-  const projects = useRead(
-    projectCommands.list,
-    {},
-    active && !!post.isIssue && !writable,
-    "files",
+  // Project access is independent of the channel's posting grant.
+  const actions = useIssueActions(
+    threadId,
+    active && !!post.isIssue,
+    task,
+    copy,
   );
-  const issueAccess =
-    writable ||
-    canChangeIssue(
-      projects.isSuccess ? projects.data : undefined,
-      channel?.projectId,
-    );
+  const issue = actions.issue;
   const open = (title: string, body: React.ReactNode, large = false) =>
     ui.show(title, body, { nested: true, large });
   const error = task.error ?? reaction.error;
@@ -643,13 +807,15 @@ export function useMessageMenu(
       image: "pencil",
       run: () => open("Edit message", <Edit post={post} />),
     });
-  if (active && post.isIssue && issueAccess)
+  if (issue && (!issueIdentifier || issueIdentifier === issue.identifier)) {
+    const title = `Issue ${issue.identifier}`;
     edit.push({
-      title: "Edit issue",
+      title,
       icon: ListTodoIcon,
-      image: "checklist",
-      run: () => open("Edit issue", <EditIssue threadId={post.id} />, true),
+      children: actions.groups,
+      run: () => open(title, <IssueActions threadId={threadId} />),
     });
+  }
   if (active && post.canCreateIssue && !post.isIssue)
     edit.push({
       title: appleUI ? "Create new issue" : "Create issue",
@@ -695,26 +861,15 @@ export function useMessageMenu(
       run: () =>
         ui.show("Add reaction", <PickReaction post={post} />, { large: true }),
     });
-    const edits = edit.map((item) =>
-      item.icon === ListTodoIcon && post.isIssue && issueIdentifier
-        ? { title: `Issue ${issueIdentifier}`, children: [[item]] }
-        : item,
-    );
     const small = writable
       ? palette.map((entry): MenuEntry => ({ ...entry, rowSize: "small" }))
       : [];
     const medium = main.map(
       (entry): MenuEntry => ({ ...entry, rowSize: "medium" }),
     );
-    nativeGroups = [
-      small,
-      medium,
-      status,
-      links,
-      context,
-      edits,
-      remove,
-    ].filter((group) => group.length);
+    nativeGroups = [small, medium, status, links, context, edit, remove].filter(
+      (group) => group.length,
+    );
   }
   return {
     active,
@@ -754,6 +909,8 @@ export function PostActions({
               key={item.title}
               icon={item.icon}
               label={item.title}
+              arrow={!!item.children}
+              aria-haspopup={item.children ? "dialog" : undefined}
               danger={item.destructive}
               disabled={menu.pending}
               onClick={item.run}
