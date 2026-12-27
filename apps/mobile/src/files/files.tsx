@@ -12,7 +12,7 @@ import {
   exportCopy,
   fromBase64,
 } from "../transfer";
-import { Loading, Page, Problem } from "../ui";
+import { Page, Problem } from "../ui";
 import {
   useApp,
   useProjects,
@@ -355,7 +355,7 @@ function Viewer({
           origin={origin}
         />
       ) : (
-        <Loading />
+        <Opening name={name} progress={progress} />
       )}
     </Page>
   );

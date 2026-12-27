@@ -97,7 +97,7 @@ export function Opening({
   return (
     <div className="fr-state fr-centered" role="status">
       <Icon size={24} strokeWidth={1.75} aria-hidden />
-      <b>Opening {name}</b>
+      <b>{`Opening ${name}`}</b>
       {progress && progress.total > 0 && (
         <>
           <progress
