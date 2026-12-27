@@ -1177,6 +1177,12 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 .m-compose[data-compact-tools] .m-compose-main {
   padding-block: 10px 0;
 }
+.m-compose .m-writing:focus,
+.m-compose .m-writing:focus-visible,
+.m-compose-form :is(input, select, textarea):focus {
+  outline: none;
+  box-shadow: none;
+}
 .m-compose[data-compact-tools] .m-writing,
 .m-compose:has(.m-mentions) .m-writing {
   --compose-leading: min(1.5rem, 44px);
@@ -1262,10 +1268,8 @@ html[data-input="keyboard"]
     0 0 0 3px var(--m-focus-glow);
   pointer-events: none;
 }
-.m-compose .m-writing:focus,
-.m-compose .m-writing:focus-visible,
-html[data-input="keyboard"] .m-compose .m-compose-main .m-writing:focus,
-.m-compose-form :is(input, select, textarea):focus {
+
+html[data-input="keyboard"] .m-compose .m-compose-main .m-writing:focus {
   outline: none;
   box-shadow: none;
 }

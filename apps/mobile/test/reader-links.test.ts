@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pageMatches, pdfSearchTerm } from "../src/files/find.ts";
+import {
+  glyphPositions,
+  pageMatches,
+  pdfSearchTerm,
+} from "../src/files/find.ts";
 import { readerAddress } from "../src/links.ts";
 
 const origin = "https://workspace.example.test";
@@ -98,4 +102,26 @@ test("a continuing IME word, correction and committed space keep source offsets 
   assert.deepEqual(pageMatches(page, pdfSearchTerm("Budget "), 2), hits);
   assert.equal(pageMatches(page, "[b]+", 2).length, 1);
   assert.equal(pageMatches(page, "", 2).length, 0);
+});
+
+test("PDF highlights use the document advances through Hangul, spaces and kerning", () => {
+  const text = glyphPositions([
+    ...Array.from("승인한", (unicode) => ({ unicode, width: 1000 })),
+    { unicode: " ", width: 320 },
+    -20,
+    { unicode: "A", width: 620 },
+    { unicode: "😀", width: 1000 },
+  ]);
+  assert.equal(text?.text, "승인한 A😀");
+  assert.deepEqual(
+    text?.offsets,
+    [0, 1000, 2000, 3000, 3340, 3960, 4460, 4960],
+  );
+  assert.equal(text?.width, 4960);
+  assert.equal(glyphPositions([null]), undefined);
+  assert.equal(glyphPositions([{ unicode: "a", width: 620 }, 800]), undefined);
+  assert.equal(
+    glyphPositions([{ unicode: "語", width: 980, isRotated: true }]),
+    undefined,
+  );
 });

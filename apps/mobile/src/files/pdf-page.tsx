@@ -1,5 +1,6 @@
 import { LoaderCircleIcon } from "lucide-react";
 import {
+  OPS,
   type PDFDocumentProxy,
   type PDFPageProxy,
   type RenderTask,
@@ -8,7 +9,7 @@ import {
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Problem } from "../ui";
-import type { Match } from "./find";
+import { glyphPositions, type Match } from "./find";
 
 const svgNS = "http://www.w3.org/2000/svg";
 const link = z.object({
@@ -60,6 +61,7 @@ async function textOverlay(
     );
     text.setAttribute("font-size", String(Math.hypot(c, d)));
     if (run.width > 0) {
+      if (run.dir === "ltr") text.dataset.font = run.fontName;
       text.setAttribute("textLength", String(run.width * viewport.userUnit));
       text.setAttribute("lengthAdjust", "spacingAndGlyphs");
     }
@@ -111,9 +113,71 @@ async function textOverlay(
   }
   return layer;
 }
+type Advances = Map<SVGTextElement, number[]>;
+
+// Match complete, unambiguous horizontal runs only. A ligature split across
+// runs, bidi reordering or unmodelled text spacing falls back to the SVG.
+async function readAdvances(
+  page: PDFPageProxy,
+  layer: SVGSVGElement,
+): Promise<Advances> {
+  const matches = new Map<string, SVGTextElement[]>();
+  for (const node of layer.querySelectorAll<SVGTextElement>(
+    "text[data-font]",
+  )) {
+    const key = `${node.dataset.font}\n${node.textContent}`;
+    const entries = matches.get(key);
+    if (entries) entries.push(node);
+    else matches.set(key, [node]);
+  }
+  const metrics: Advances = new Map();
+  if (!matches.size) return metrics;
+  const ops = await page.getOperatorList();
+  let font = "";
+  const fonts: string[] = [];
+  const widths = new Map<string, number[] | null>();
+  for (let i = 0; i < ops.fnArray.length; i++) {
+    const command = ops.fnArray[i];
+    if (command === OPS.save) fonts.push(font);
+    else if (command === OPS.restore) font = fonts.pop() ?? "";
+    else if (command === OPS.setFont) font = ops.argsArray[i][0];
+    else if (command === OPS.showText && font) {
+      const run = glyphPositions(ops.argsArray[i]?.[0]);
+      if (!run) continue;
+      const key = `${font}\n${run.text}`;
+      if (!matches.has(key)) continue;
+      const seen = widths.get(key);
+      if (seen === undefined) widths.set(key, run.offsets);
+      else if (seen?.some((value, index) => value !== run.offsets[index]))
+        widths.set(key, null);
+    }
+  }
+  for (const [key, offsets] of widths) {
+    if (!offsets) continue;
+    const units = offsets.at(-1);
+    if (!units) continue;
+    for (const node of matches.get(key) ?? []) {
+      const width = Number(node.getAttribute("textLength"));
+      const natural = (Number(node.getAttribute("font-size")) * units) / 1000;
+      // PDF character and word spacing can change individual advances.
+      if (width > 0 && Math.abs(width - natural) < 0.05)
+        metrics.set(
+          node,
+          offsets.map((offset) => (width * offset) / units),
+        );
+    }
+  }
+  return metrics;
+}
+
 // Match offsets include spaces for line breaks. Keep individual glyph advances
 // when possible, especially for mixed Latin and CJK runs.
-function mark(layer: SVGSVGElement, hits: Match[], current?: Match) {
+function mark(
+  layer: SVGSVGElement,
+  hits: Match[],
+  current?: Match,
+  metrics?: Advances,
+) {
   for (const el of layer.querySelectorAll("[data-find]")) el.remove();
   if (!hits.length) return;
   const group = document.createDocumentFragment();
@@ -138,7 +202,11 @@ function mark(layer: SVGSVGElement, hits: Match[], current?: Match) {
       const to = Math.min(end - start, hit.offset + hit.length - start);
       let left = box.x + (box.width * from) / (end - start);
       let right = box.x + (box.width * to) / (end - start);
-      if (glyphs === end - start) {
+      const advances = metrics?.get(text);
+      if (advances && advances.length === end - start + 1) {
+        left = advances[from] ?? left;
+        right = advances[to] ?? right;
+      } else if (glyphs === end - start) {
         const x = text.getStartPositionOfChar(from).x;
         const x2 = text.getEndPositionOfChar(to - 1).x;
         if (x !== x2) {
@@ -198,7 +266,10 @@ export const PdfPage = memo(function PdfPage({
   current?: Match;
 }) {
   const target = useRef<HTMLDivElement>(null);
-  const [ready, show] = useState<{ layer: SVGSVGElement | null }>();
+  const [ready, show] = useState<{
+    layer: SVGSVGElement | null;
+    geometry: () => Promise<Advances | undefined>;
+  }>();
   const [problem, fail] = useState<unknown>();
   useEffect(() => {
     const root = target.current;
@@ -234,7 +305,17 @@ export const PdfPage = memo(function PdfPage({
       if (disposed) return;
       root.replaceChildren(canvas);
       if (layer) root.append(layer);
-      show({ layer });
+      const rendered = page;
+      let advances: Promise<Advances | undefined> | undefined;
+      show({
+        layer,
+        geometry() {
+          advances ??= layer
+            ? readAdvances(rendered, layer).catch(() => undefined)
+            : Promise.resolve(undefined);
+          return advances;
+        },
+      });
     })().catch((error) => {
       if (!disposed) fail(error);
     });
@@ -250,14 +331,25 @@ export const PdfPage = memo(function PdfPage({
   useLayoutEffect(() => {
     const layer = ready?.layer;
     const frame = target.current?.closest<HTMLElement>(".m-pdf-port");
-    if (!layer?.isConnected || !frame) return;
-    mark(layer, hits, current);
-    const active = layer.querySelector("[data-current]");
-    if (!active) return;
-    const observer = new ResizeObserver(() => reveal(frame, active));
-    observer.observe(frame);
-    reveal(frame, active);
-    return () => observer.disconnect();
+    if (!ready || !layer?.isConnected || !frame) return;
+    if (!hits.length) return mark(layer, hits);
+    let retired = false;
+    let observer: ResizeObserver | undefined;
+    // Only pages with results need the display list. Keep a single lookup for
+    // this rendered page and ignore it after a rotation, close or new query.
+    void ready.geometry().then((metrics) => {
+      if (retired || !layer.isConnected) return;
+      mark(layer, hits, current, metrics);
+      const active = layer.querySelector("[data-current]");
+      if (!active) return;
+      observer = new ResizeObserver(() => reveal(frame, active));
+      observer.observe(frame);
+      reveal(frame, active);
+    });
+    return () => {
+      retired = true;
+      observer?.disconnect();
+    };
   }, [ready, hits, current]);
   return (
     <section

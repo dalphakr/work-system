@@ -97,6 +97,10 @@
   width: 20px;
   height: 20px;
 }
+html[data-input="keyboard"] .m-issue-field:has(input:focus) {
+  outline: 2px solid var(--m-focus-halo);
+  outline-offset: -2px;
+}
 .m-issue-fields:is([data-fit="priority-icon"], [data-fit="icons"])
   .m-issue-field:first-child,
 .m-issue-fields[data-fit="icons"] button.m-issue-field {
@@ -289,8 +293,4 @@
 }
 :root[data-platform="ios"] .m-issue-notice .dlg-actions .m-issue-view {
   font-weight: 600;
-}
-html[data-input="keyboard"] .m-issue-field:has(input:focus) {
-  outline: 2px solid var(--m-focus-halo);
-  outline-offset: -2px;
 }
