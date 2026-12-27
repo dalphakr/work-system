@@ -8,6 +8,11 @@ import { listFileActivity } from "@work-system/protocol/file-activity";
 import { fileCommentCommands } from "@work-system/protocol/file-comments";
 import { fileCommands } from "@work-system/protocol/projects";
 import { tableCommands } from "@work-system/protocol/rdb-structure";
+import {
+  changeSummary,
+  summaryDraft,
+  summaryMarkdown,
+} from "../src/context-summary";
 import { publicReader } from "./public-database";
 import { test } from "./samples";
 
@@ -278,4 +283,64 @@ test("reading a public row and its discussion does not enroll a member or allow 
       await guest(chat.listReplies.name, { threadId: post.id }),
     ).threads,
   ).toHaveLength(0);
+});
+
+test("editing earlier context preserves the other contributor's links and the source thread", async ({
+  scenario,
+}) => {
+  const { owner, guest, memberId, peerId, threadId, projectId, origin } =
+    scenario;
+  const { editThread, getThread } = contextCommands;
+  const part = "preceding";
+  const read = async (as: typeof owner) =>
+    getThread.output.parse(
+      await as(getThread.name, {
+        threadId,
+        parts: [part],
+        summariesOnly: true,
+        excludePrivateThreads: true,
+      }),
+    );
+  const messages = async () =>
+    chat.listReplies.output
+      .parse(
+        await guest(chat.listReplies.name, {
+          threadId,
+          excludePrivateThreads: true,
+        }),
+      )
+      .threads.map(({ id, body }) => ({ id, body }));
+  const posts = await messages();
+  const link = `[README.md](/projects/${projectId}/files/README.md)`;
+  const duplicate = `[@Alex](member://${memberId})`;
+  const actual = `[@Alex](member://${peerId})`;
+  const initial = `${duplicate} ${actual} checked ${link}.`;
+  await guest(editThread.name, { threadId, part, summary: initial });
+  const summary = await read(owner);
+  expect(summary.summaries.preceding).toMatchObject({
+    summary: initial,
+    editedBy: peerId,
+  });
+  expect(summary).not.toHaveProperty("preceding");
+  const draft = summaryDraft(
+    summary.summaries.preceding?.summary ?? "",
+    origin,
+  );
+  expect(draft.text).toBe("@Alex @Alex checked README.md.");
+  const edited = changeSummary(draft, draft.text.slice(6), {
+    start: 0,
+    end: 6,
+  });
+  await owner(editThread.name, {
+    threadId,
+    part,
+    summary: summaryMarkdown(edited),
+  });
+  expect((await read(guest)).summaries.preceding).toMatchObject({
+    summary: `${actual} checked ${link}.`,
+    editedBy: memberId,
+  });
+  await guest(editThread.name, { threadId, part, reset: true });
+  expect((await read(owner)).summaries.preceding?.editedBy).toBeNull();
+  expect(await messages()).toEqual(posts);
 });

@@ -766,7 +766,8 @@ final class PhoneFlow: XCTestCase {
         p.tap("Warehouse")
         p.tap("sales")
         p.tap("orders")
-        p.wait(p.button("id, 1001"), "Orders")
+        // Match the one key cell, not any button in a second snapshot of the grid.
+        p.wait(p.web.buttons["Row 1. id, 1001. Open details"].firstMatch, "First order in dark mode")
         p.capture("67-table-dark")
         p.back()
         p.back()
@@ -854,25 +855,30 @@ final class PhoneFlow: XCTestCase {
             }.resume()
             wait(for: [done], timeout: 20)
         }
-        p.tap("Edit issue, DSH-001")
-        p.tap("Priority: High")
+        // WebKit can report an aria-haspopup control as a pop-up button.
+        // Match the actual issue title and both visible field values across roles.
+        let heading = p.web.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS[c] %@", "Redesign the client dashboard"
+        )).firstMatch
+        p.wait(heading, "Editable dashboard issue").tap()
+        p.control("Priority: High").tap()
         p.menuAction("Low").tap()
-        p.wait(p.button("Priority: Low"), "Priority selection")
-        p.tap("Status: To-do")
+        p.control("Priority: Low")
+        p.control("Status: To-do").tap()
         p.menuAction("Completed").tap()
-        p.wait(p.button("Status: Completed"), "Pending status change")
+        p.control("Status: Completed")
         try checkpoint("mixed")
         p.exact("Save")
         p.text("pull requests changed")
         p.capture("171-mixed-refusal")
         try checkpoint("rejected")
         p.exact("OK")
-        p.wait(p.button("Status: To-do"), "Keep the stored status")
-        p.wait(p.button("Priority: Low"), "Keep the authorized edit")
+        p.control("Status: To-do")
+        p.control("Priority: Low")
         p.text("Finish this change on a computer.")
         p.capture("172-kept-fields")
         p.exact("Save")
-        p.wait(p.button("Edit issue, DSH-001"), "Return to the issue")
+        p.wait(heading, "Return to the issue")
         p.waitForDraft("The first column should stay visible.")
     }
 
