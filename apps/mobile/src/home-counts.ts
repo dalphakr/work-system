@@ -50,9 +50,79 @@ function removeOtherCounts(keep?: string) {
   }
 }
 
+// Android may terminate its WebView before a localStorage change reaches
+// disk. Keep one counts-only record, committed independently of chat drafts.
+const storeName = "rows";
+let opening: Promise<IDBDatabase | undefined> | undefined;
+
+function storage() {
+  if (typeof indexedDB === "undefined") return;
+  opening ??= new Promise<IDBDatabase | undefined>((resolve) => {
+    const request = indexedDB.open("work-system-mobile-home", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(storeName);
+    request.onerror = request.onblocked = () => resolve(undefined);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = db.onclose = () => {
+        db.close();
+        opening = undefined;
+      };
+      resolve(db);
+    };
+  }).catch(() => undefined);
+  return opening;
+}
+
+async function restoreCounts(current: Owner, key: string) {
+  const db = await storage();
+  if (current !== owner) return;
+  if (!db) {
+    removeOtherCounts(key);
+    return readCounts(localStorage.getItem(key));
+  }
+  removeOtherCounts();
+  return new Promise<HomeCounts | undefined>((resolve, reject) => {
+    const store = db.transaction(storeName, "readwrite").objectStore(storeName);
+    const read = store.get(key);
+    read.onsuccess = () => {
+      // There is at most one record. Never reuse a prior account's shape.
+      let counts: HomeCounts | undefined;
+      try {
+        if (typeof read.result === "string") counts = readCounts(read.result);
+      } catch {
+        // Treat damaged shape data like a first visit.
+      }
+      if (!counts) store.clear();
+      resolve(counts);
+    };
+    read.onerror = () => reject(read.error);
+  });
+}
+
+async function persistCounts(current?: Owner) {
+  const key = current?.key;
+  try {
+    const wait = storage();
+    const db = wait && (await wait);
+    if (current && owner !== current) return;
+    if (!db) {
+      if (key && current?.counts)
+        localStorage.setItem(key, JSON.stringify(current.counts));
+      return;
+    }
+    const tx = db.transaction(storeName, "readwrite", { durability: "strict" });
+    const rows = tx.objectStore(storeName);
+    if (key && current?.counts) rows.put(JSON.stringify(current.counts), key);
+    else rows.clear();
+  } catch {
+    // Unavailable device storage must not affect a signed-in workspace.
+  }
+}
+
 export function clearHomeCounts() {
   owner = undefined;
   removeOtherCounts();
+  void persistCounts();
 }
 
 // Only a verified registration may restore a shape. The storage key scopes
@@ -87,8 +157,8 @@ export async function activateHomeCounts(
       Array.from(new Uint8Array(hash), (byte) =>
         byte.toString(16).padStart(2, "0"),
       ).join("");
-    removeOtherCounts(current.key);
-    current.counts = readCounts(localStorage.getItem(current.key));
+    const counts = await restoreCounts(current, current.key);
+    if (owner === current) current.counts = counts;
   } catch {
     if (owner === current) removeOtherCounts();
   }
@@ -100,15 +170,16 @@ export function homeCounts(api: Registration) {
 
 export function rememberHomeCounts(api: Registration, counts: HomeCounts) {
   if (!owner || owner.signal !== api.lifetime.signal) return;
+  const previous = owner.counts;
+  if (
+    previous &&
+    previous.workspace === counts.workspace &&
+    previous.projects.length === counts.projects.length &&
+    counts.projects.every((v, i) => v === previous.projects[i])
+  )
+    return;
   owner.counts = counts;
-  if (!owner.key) return;
-  try {
-    const value = JSON.stringify(counts);
-    if (localStorage.getItem(owner.key) !== value)
-      localStorage.setItem(owner.key, value);
-  } catch {
-    // Keep the in-session shape even when persistence is disabled.
-  }
+  if (owner.key) void persistCounts(owner);
 }
 
 const workspaceWidths = [64, 118, 56, 92, 76, 104];

@@ -1419,10 +1419,26 @@ test("returning Home restores only row counts and a sent file opens from overflo
 }) => {
   await page.setViewportSize({ width: 412, height: 915 });
   const saved = () =>
-    page.evaluate(() =>
-      Object.keys(localStorage)
-        .filter((key) => key.startsWith("ws-mobile:home-rows:"))
-        .map((key) => JSON.parse(localStorage.getItem(key) || "null")),
+    page.evaluate(
+      () =>
+        new Promise<unknown[]>((resolve, reject) => {
+          const connection = indexedDB.open("work-system-mobile-home", 1);
+          connection.onsuccess = () => {
+            const db = connection.result;
+            if (!db.objectStoreNames.contains("rows")) {
+              db.close();
+              return reject(
+                new Error("The row store has not been initialized."),
+              );
+            }
+            const rows = db.transaction("rows").objectStore("rows").getAll();
+            rows.onsuccess = () =>
+              resolve(rows.result.map((row) => JSON.parse(row)));
+            rows.onerror = () => reject(rows.error);
+            db.close();
+          };
+          connection.onerror = () => reject(connection.error);
+        }),
     );
   await signIn(page, scenario);
   await expect.poll(saved).toEqual([{ workspace: 4, projects: [3] }]);
