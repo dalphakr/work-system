@@ -130,7 +130,7 @@ body {
   font-size: var(--ui-size);
   line-height: 1.45;
   word-break: normal;
-  background: var(--background);
+  background: var(--m-canvas);
   color: var(--foreground);
 }
 #root {
@@ -221,18 +221,12 @@ a:active {
 .m-shell {
   padding-top: var(--top);
   height: 100%;
-  background: var(--background);
+  background: var(--m-canvas);
   max-width: 900px;
   margin: 0 auto;
 }
-.m-shell[data-root] {
-  background: var(--surface);
-}
 .m-page {
-  background: var(--background);
-}
-.m-page.menu {
-  background: var(--surface);
+  background: var(--m-canvas);
 }
 .m-scroll {
   position: relative;
@@ -788,9 +782,6 @@ html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
 }
 .m-shell {
   padding-inline: var(--safe-left) var(--safe-right);
-}
-:root[data-apple-tab="notes"] .m-shell[data-root] {
-  background: var(--background);
 }
 .f-appbar .m-icon {
   width: var(--m-hit);
