@@ -45,8 +45,10 @@ import { actingAgentName } from "../agent-runs/acting-agent.ts";
 import {
   findThread,
   missing,
+  readThread,
   requireChannel,
   requireThread,
+  sharedBranch,
   visiblePost,
 } from "../conversations/access.ts";
 import { notify, setFollow } from "../conversations/activity.ts";
@@ -144,12 +146,15 @@ export async function issueContext(
   ctx: CommandContext,
   threadId: string,
   write: ProjectWrite = false,
-  rejectNonProjectAsIneligible = false,
+  options: {
+    rejectNonProjectAsIneligible?: boolean;
+    excludePrivateThreads?: boolean;
+  } = {},
 ) {
-  const thread = await requireThread(ctx, threadId);
+  const thread = await readThread(ctx, threadId, options.excludePrivateThreads);
   const channel = await requireChannel(ctx, thread.channelId);
   if (!channel.projectId) {
-    if (rejectNonProjectAsIneligible)
+    if (options.rejectNonProjectAsIneligible)
       throw new CommandError(
         "thread_not_eligible",
         "This thread cannot be converted to an issue.",
@@ -435,7 +440,7 @@ async function designate(
     ctx,
     threadId,
     true,
-    existingThread,
+    { rejectNonProjectAsIneligible: existingThread },
   );
   if (row) {
     if (existingThread)
@@ -729,7 +734,9 @@ export function registerIssues(
   );
   registry.register(c.get, async (input, ctx) => {
     const threadId = await issueThreadId(ctx, input);
-    const { row, project, thread } = await issueContext(ctx, threadId);
+    const { row, project, thread } = await issueContext(ctx, threadId, false, {
+      excludePrivateThreads: input.excludePrivateThreads,
+    });
     if (thread.deletedAt) return missing();
     const hasPullRequests = await hasPullThread(ctx, threadId);
     const dataPulls = hasPullRequests
@@ -971,11 +978,12 @@ export function registerIssues(
         assigneeId,
         cursor,
         includeCounts,
+        excludePrivateThreads,
       },
       ctx,
     ) => {
       if (projectId) await requireProject(ctx, projectId);
-      if (ancestorId) await requireThread(ctx, ancestorId);
+      if (ancestorId) await readThread(ctx, ancestorId, excludePrivateThreads);
       const membership = and(
         eq(projectMembers.projectId, projects.id),
         eq(projectMembers.userId, ctx.actor.memberId),
@@ -987,6 +995,7 @@ export function registerIssues(
           isNotNull(projectMembers.userId),
         ),
         visiblePost(ctx.actor.memberId),
+        sharedBranch(excludePrivateThreads),
         isNull(threads.deletedAt),
         ctx.pluginPosts,
         mine

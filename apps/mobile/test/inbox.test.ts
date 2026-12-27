@@ -81,6 +81,9 @@ test("the mobile bridge requests matching list and badge filters without changin
     assert.equal(messages.at(-1)?.body.excludePrivateThreads, true);
     assert.equal(messages.at(-1)?.body.excludeRunEvents, true);
   }
+  const start = messages.length;
+  await rejected(api.call(issues.get, { threadId }));
+  await rejected(api.call(issues.list, { mine: true, includeCounts: true }));
   await rejected(api.call(c.sentChannels, {}));
   await rejected(api.call(c.savedCount, {}));
   await rejected(api.call(c.listThreads, { channelId }));
@@ -107,7 +110,7 @@ test("the mobile bridge requests matching list and badge filters without changin
     api.call(context.getThread, { threadId, summariesOnly: true }),
   );
   assert.equal(messages.at(-1)?.body.summariesOnly, true);
-  for (const request of messages.slice(-15)) {
+  for (const request of messages.slice(start)) {
     assert.equal(request.body.excludePrivateThreads, true);
     assert.equal(request.body.excludeRunEvents, undefined);
   }

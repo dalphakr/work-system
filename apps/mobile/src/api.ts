@@ -82,6 +82,8 @@ function mobileInput(name: string, input: unknown, scopedDiscussions: boolean) {
         ? { ...input, excludePrivateThreads: true }
         : input;
     case "thread.listInChannel":
+    case "projects.issue.list":
+    case "projects.issue.get":
     case "thread.listReplies":
     case "thread.get":
     case "thread.listShares":

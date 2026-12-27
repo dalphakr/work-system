@@ -45,6 +45,7 @@ export const projectRef = z.object({ projectId: id });
 export const issueRef = z.object({ threadId: id });
 const issueLookup = z
   .object({
+    excludePrivateThreads: z.boolean().optional(),
     threadId: id.optional(),
     identifier: id
       .optional()
@@ -452,6 +453,7 @@ const issueListCursor = z.object({
 });
 const issueListInput = z
   .object({
+    excludePrivateThreads: z.boolean().optional(),
     projectId: id.optional(),
     ancestorId: id.optional(),
     mine: z.boolean().default(false),

@@ -382,6 +382,38 @@ test("DB-05 Issue and PR directory rows agree with the current reader and lifecy
   await assert.rejects(cmd(b, "projects.issue.get", { threadId: hidden }), {
     code: "not_found",
   });
+  // A private issue posted last still ranks first on its author's desktop.
+  // The phone needs the first shared issue, not an empty page and a count of two.
+  const recent = { projectId, order: "recent", limit: 1, includeCounts: true };
+  const original = await cmd(a, "projects.issue.list", recent);
+  assert.equal(original.issues[0].threadId, hidden);
+  assert.equal(original.hasMore, true);
+  assert.deepEqual(original.counts, { open: 2, done: 0 });
+  const shared = { excludePrivateThreads: true };
+  const first = await cmd(a, "projects.issue.list", { ...recent, ...shared });
+  assert.deepEqual(
+    first.issues.map((i) => i.threadId),
+    [issueId],
+  );
+  assert.equal(first.hasMore, false);
+  assert.deepEqual(first.counts, { open: 1, done: 0 });
+  for (const lookup of [{ threadId: hidden }, { identifier: "TEAM-007" }]) {
+    await assert.rejects(
+      cmd(a, "projects.issue.get", { ...lookup, ...shared }),
+      {
+        code: "not_found",
+      },
+    );
+  }
+  await assert.rejects(
+    cmd(a, "projects.issue.list", { ancestorId: hidden, ...shared }),
+    { code: "not_found" },
+  );
+  assert.equal(
+    (await cmd(a, "projects.issue.get", { ...shared, threadId: issueId }))
+      .threadId,
+    issueId,
+  );
   for (const who of [a, b]) {
     const { issues } = await cmd(who, "projects.issue.list", { projectId });
     assert.deepEqual(
