@@ -746,20 +746,38 @@
   clip-path: inset(50%);
 }
 .m-delete-feedback {
-  height: 0;
+  margin-block: 6px 4px;
+  overflow-wrap: anywhere;
+}
+.m-delete-feedback [role="alert"] {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  font: var(--t-caption);
+  color: var(--destructive);
+}
+.m-delete-feedback [role="alert"] svg {
+  flex: none;
+  margin-top: 1px;
+}
+.m-delete-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.m-delete-feedback .m-delete-choices button {
   position: relative;
-  z-index: 6;
+  min-height: 38px;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  font: var(--t-label);
 }
-.m-delete-feedback .f-toast {
-  bottom: 12px;
-}
-.m-delete-feedback button::after {
+.m-delete-feedback .m-delete-choices button::after {
   content: "";
   position: absolute;
-  inset: -12px 0;
-}
-.m-delete-feedback :where(button) {
-  position: relative;
+  inset: min(0px, (100% - var(--m-hit)) / 2) 0;
 }
 
 .m-post .m-markdown button.m-attachment[data-post-file] {

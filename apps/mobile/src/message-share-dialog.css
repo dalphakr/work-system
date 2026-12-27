@@ -78,15 +78,21 @@
 html:not([data-input="keyboard"]) .m-message-share > header button:focus {
   outline: none;
 }
-:root[data-platform="android"] .m-message-share .f-toast button {
-  position: relative;
-  font-weight: 600;
-  text-decoration: none;
+.m-message-share > .m-share-error {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 4px var(--m-gutter) 8px;
+  max-height: 30%;
+  overflow: auto;
+  color: var(--destructive);
+  font: var(--t-secondary);
+  overflow-wrap: anywhere;
 }
-:root[data-platform="android"] .m-message-share .f-toast button::before {
-  content: "";
-  position: absolute;
-  inset: -14px 0;
+.m-message-share .m-share-error svg {
+  margin-top: 3px;
+  flex: none;
 }
 :root[data-platform="ios"] .m-message-share > header button:disabled {
   opacity: 1;

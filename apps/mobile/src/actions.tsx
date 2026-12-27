@@ -1,8 +1,3 @@
-import {
-  useMutation,
-  useMutationState,
-  useQueryClient,
-} from "@tanstack/react-query";
 import { accountCommands } from "@work-system/protocol/account";
 import { contextCommands } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
@@ -37,13 +32,14 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Channel, Thread } from "./api";
-import { messageOf, RequestError, refreshChat } from "./api";
+import { messageOf } from "./api";
 import { DocumentBody } from "./body";
 import { Composer, IssueSettings } from "./composer";
 import { statusIcons, statusNames } from "./composer-issue";
 import { visibleText } from "./composer-text";
 import type { MenuEntry } from "./ios";
 import { threadUrl } from "./links";
+import { useDeleteThread } from "./message-delete";
 import {
   canEdit,
   canMarkUnread,
@@ -246,100 +242,9 @@ export function PickReaction({
   );
 }
 
-function useDeleteThread() {
-  const ui = useApp();
-  const cache = useQueryClient();
-  const key = [c.deleteThread.name, ui.entryId];
-  return useMutation({
-    mutationKey: key,
-    mutationFn: (threadId: string) => ui.api.call(c.deleteThread, { threadId }),
-    onError: (error) => {
-      if (ui.route.kind === "feed") ui.toast(messageOf(error));
-    },
-    onSuccess: (_, threadId) => {
-      if (
-        ui.route.kind === "thread" &&
-        ui.route.id === threadId &&
-        !document.querySelector("dialog[open]")
-      )
-        ui.popRoute();
-      void refreshChat(cache);
-    },
-  });
-}
-
 function postElement(id: string) {
   return document.querySelector<HTMLElement>(
     `article[data-post="${CSS.escape(id)}"]`,
-  );
-}
-
-// The confirmation goes away on acceptance. The active timeline owns the
-// working indicator and retry, even after the confirmation unmounts.
-export function DeleteFeedback() {
-  const ui = useApp();
-  const retry = useDeleteThread();
-  const changes = useMutationState({
-    filters: { mutationKey: [c.deleteThread.name, ui.entryId] },
-    select: ({ state }) => ({
-      id: typeof state.variables === "string" ? state.variables : "",
-      at: state.submittedAt,
-      pending: state.status === "pending",
-      error: state.error,
-    }),
-  });
-  const latest = changes.at(-1);
-  const [dismissed, dismiss] = useState(() => (latest?.error ? latest.at : 0));
-  useEffect(() => {
-    const rows = changes
-      .filter((change) => change.pending)
-      .map((change) => postElement(change.id));
-    for (const row of rows) {
-      row?.setAttribute("data-removing", "");
-      row?.setAttribute("aria-busy", "true");
-    }
-    return () => {
-      for (const row of rows) {
-        row?.removeAttribute("data-removing");
-        row?.removeAttribute("aria-busy");
-      }
-    };
-  }, [changes]);
-  useEffect(() => {
-    if (!latest?.error) return;
-    const timer = setTimeout(() => dismiss(latest.at), 6000);
-    return () => clearTimeout(timer);
-  }, [latest]);
-  if (!latest?.error || latest.at <= dismissed)
-    return (
-      <span className="m-delete-announcement" role="status">
-        {latest?.pending
-          ? "Deleting…"
-          : latest && !latest.error
-            ? "Thread deleted"
-            : ""}
-      </span>
-    );
-  return (
-    <div className="m-delete-feedback">
-      <div className="f-toast in" role="alert">
-        <div>
-          Couldn't delete this thread.
-          <small>
-            {latest.error instanceof RequestError && latest.error.status > 0
-              ? messageOf(latest.error)
-              : "Can't reach the server."}
-          </small>
-        </div>
-        <button
-          type="button"
-          disabled={retry.isPending}
-          onClick={() => retry.mutate(latest.id)}
-        >
-          Try again
-        </button>
-      </div>
-    </div>
   );
 }
 

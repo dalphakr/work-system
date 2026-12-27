@@ -35,6 +35,7 @@ import { DocumentBody } from "./body";
 import { MessagePerson } from "./channels";
 import { statusIcons, statusNames } from "./composer-issue";
 import { useAppleContext } from "./ios";
+import { DeleteFailure, useDeletion } from "./message-delete";
 import { canEdit } from "./message-menu";
 import { appleUI } from "./native";
 import {
@@ -649,6 +650,7 @@ function Message({
     { people } = usePeople();
   const [expanded, expand] = useState(false);
   const { name } = byline(post, people);
+  const deletion = useDeletion(post.id);
   const menu = () =>
     ui.show(
       `Message from ${name}`,
@@ -813,6 +815,8 @@ function Message({
       data-post={post.id}
       className="m-post"
       data-root={root || undefined}
+      data-removing={deletion?.pending || undefined}
+      aria-busy={deletion?.pending || undefined}
       data-apple-menu={system?.token}
       {...(appleUI ? {} : hold)}
     >
@@ -955,6 +959,7 @@ function Message({
           unread={unread}
           open={open}
         />
+        {deletion?.error && <DeleteFailure id={post.id} outcome={deletion} />}
       </div>
     </article>
   );

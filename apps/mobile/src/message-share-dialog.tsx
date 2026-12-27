@@ -1,5 +1,6 @@
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import {
+  CircleAlertIcon,
   DatabaseIcon,
   HashIcon,
   LockIcon,
@@ -237,6 +238,17 @@ export function MessageShareDialog({ post }: { post: Thread }) {
           {action.pending ? "Sharing…" : "Share"}
         </button>
       </header>
+      {action.error && selected && (
+        <p className="m-share-error" role="alert">
+          <CircleAlertIcon aria-hidden size={14} strokeWidth={2} />
+          <span>
+            Couldn't share this thread.{" "}
+            {action.error instanceof RequestError && action.error.status > 0
+              ? messageOf(action.error)
+              : "Can't reach the server."}
+          </span>
+        </p>
+      )}
       {!selected ? (
         <>
           <Filter
@@ -374,22 +386,6 @@ export function MessageShareDialog({ post }: { post: Thread }) {
             >
               {issue ? "Edit issue" : "Create issue"}
             </button>
-          )}
-          {action.error && (
-            <div className="f-toast in" role="alert">
-              <div>
-                Couldn't share this thread.
-                <small>
-                  {action.error instanceof RequestError &&
-                  action.error.status > 0
-                    ? messageOf(action.error)
-                    : "Can't reach the server."}
-                </small>
-              </div>
-              <button type="button" onClick={submit}>
-                Try again
-              </button>
-            </div>
           )}
         </div>
       )}

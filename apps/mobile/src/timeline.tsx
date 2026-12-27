@@ -32,7 +32,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { DeleteFeedback, useMessageMenu } from "./actions";
+import { useMessageMenu } from "./actions";
 import {
   type Channel,
   type CommandOutput,
@@ -774,7 +774,6 @@ function Conversation({
               </button>
             </div>
           )}
-          <DeleteFeedback />
           <DeliveryHost value={deliveryHost}>{composer}</DeliveryHost>
         </>
       }
@@ -1260,7 +1259,6 @@ function Replies({
               </button>
             </div>
           )}
-          <DeleteFeedback />
           <DeliveryHost value={deliveryHost}>{composer}</DeliveryHost>
         </>
       }

@@ -160,13 +160,6 @@
 .m-share-review .m-shared {
   margin-top: 6px;
 }
-.m-share-review > .f-toast {
-  display: flex;
-  margin: 0;
-  width: max-content;
-  max-width: calc(100% - 32px);
-  bottom: calc(12px + var(--safe-bottom));
-}
 
 :root[data-platform="android"] .m-share-review .m-focus-field {
   display: block;

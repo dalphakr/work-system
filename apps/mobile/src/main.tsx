@@ -58,6 +58,7 @@ import {
 } from "./inbox";
 import { useAppleBar } from "./ios";
 import { useLive } from "./live";
+import { MessageDeletions } from "./message-delete";
 import {
   appleUI,
   native,
@@ -572,7 +573,9 @@ function Phone({
           key={entry.id}
           onReset={isRoot && nav.tab === "home" ? undefined : back}
         >
-          <Screen route={entry.route} />
+          <MessageDeletions>
+            <Screen route={entry.route} />
+          </MessageDeletions>
         </Boundary>
         {hasTabs && !appleUI && <TabBar />}
         {notice && (
