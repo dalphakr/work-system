@@ -124,15 +124,26 @@ test("a file and its posted copy show the applied market and keep independent fi
     await expect(bar).toHaveCSS("fill", "rgb(245, 73, 0)");
     // Read the live axis label and mark together. Recharts puts its text
     // in a separate SVG layer and repeats the category in the tooltip.
-    await expect.poll(() => chart.evaluate((root, name) => {
-      const shape = root.querySelector(".recharts-bar-rectangle path")?.getBoundingClientRect();
-      const tick = Array.from(root.querySelectorAll("svg text")).find((node)=>node.textContent===name)?.getBoundingClientRect();
-      if (!shape || !tick) return;
-      return {
-        width: Math.round(shape.width),
-        centered: Math.abs(shape.left + shape.width/2 - tick.left - tick.width/2)<2,
-      };
-    }, city)).toEqual({ width: 40, centered:true });
+    await expect
+      .poll(() =>
+        chart.evaluate((root, name) => {
+          const shape = root
+            .querySelector(".recharts-bar-rectangle path")
+            ?.getBoundingClientRect();
+          const tick = Array.from(root.querySelectorAll("svg text"))
+            .find((node) => node.textContent === name)
+            ?.getBoundingClientRect();
+          if (!shape || !tick) return;
+          return {
+            width: Math.round(shape.width),
+            centered:
+              Math.abs(
+                shape.left + shape.width / 2 - tick.left - tick.width / 2,
+              ) < 2,
+          };
+        }, city),
+      )
+      .toEqual({ width: 40, centered: true });
   };
   try {
     await login(page, scenario.origin, scenario.password, scenario.email);
