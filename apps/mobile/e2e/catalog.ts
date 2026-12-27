@@ -150,24 +150,12 @@ export async function catalog(
     page.locator("[contenteditable=true][role=textbox]").last();
   const focusReply = async () => {
     if (!phone) return reply().tap();
-    await reply().click();
-
-    const target = await reply().boundingBox();
-    const values = await page.evaluate(() => ({
-      height: innerHeight,
-      ratio: devicePixelRatio,
-      screen: window.screen.height,
-    }));
-    if (!phone.keyboard(values.height) && target) {
-      const x = Math.round((target.x + target.width / 2) * values.ratio);
-      const y = Math.round(
-        (target.y +
-          target.height / 2 +
-          Math.max(0, (values.screen - values.height) / 2)) *
-          values.ratio,
-      );
-      phone.tap(x, y);
-    }
+    // One real tap at the WebView's actual origin. A browser click followed
+    // by a second tap can dismiss the IME while the app is shrinking.
+    await press(phone, reply());
+    await expect
+      .poll(async () => phone.keyboard(await page.evaluate(() => innerHeight)))
+      .toBe(true);
     await expect(reply()).toBeFocused();
   };
   const show = async (name: string, loading = false) => {
