@@ -1,0 +1,154 @@
+.ctx-page {
+  --ctx-gutter: max(var(--m-gutter), var(--safe-left), var(--safe-right));
+}
+.ctx-page .m-line-tabs {
+  position: relative;
+  border-bottom-color: var(--m-line);
+}
+.ctx-page .m-line-tabs button::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: max(100%, var(--m-hit));
+  transform: translateX(-50%);
+}
+.ctx-status {
+  display: flex;
+  flex-direction: column;
+  padding: 12px var(--ctx-gutter) 0;
+  color: var(--m-ink-2);
+  font: var(--t-secondary);
+  overflow-wrap: anywhere;
+}
+.ctx-status::after {
+  content: "";
+  height: 1px;
+  margin-top: 8px;
+  background: var(--m-line);
+}
+.ctx-line {
+  margin: 0;
+  min-height: 20px;
+}
+.ctx-src {
+  position: relative;
+  font: inherit;
+  font-weight: 600;
+  color: var(--m-ink);
+  max-width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.ctx-src::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, calc((100% - var(--m-hit)) / 2)) -6px;
+}
+.ctx-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 12px;
+  min-height: var(--m-hit);
+}
+.ctx-row > span {
+  min-width: 0;
+}
+.ctx-row > .f-btn {
+  margin-inline: auto -12px;
+}
+.ctx-body {
+  padding: 8px var(--ctx-gutter) 24px;
+}
+.ctx-body .work-markdown-body {
+  font: var(--t-body);
+  color: var(--m-ink);
+}
+.ctx-body .work-markdown-body p {
+  margin: 0 0 8px;
+}
+.ctx-body .work-markdown-body :is(ul, ol) {
+  margin: 4px 0 8px;
+  padding-inline-start: 22px;
+}
+.ctx-body .work-markdown-body .contains-task-list {
+  padding-inline-start: 0;
+}
+.ctx-body .work-markdown-body > :last-child {
+  margin-bottom: 0;
+}
+.ctx-body .work-markdown-body li + li {
+  margin-top: 2px;
+}
+.ctx-body .work-markdown-body blockquote {
+  margin: 4px 0 8px;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--m-line-strong);
+  color: var(--m-ink-nav);
+}
+.ctx-body .work-markdown-body code {
+  font-family: var(--m-mono);
+  font-size: 0.875em;
+  background: var(--m-fill);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+.ctx-body .work-markdown-body pre {
+  background: var(--m-fill);
+  border-radius: var(--m-radius);
+  padding: 10px 12px;
+  margin: 4px 0 8px;
+  overflow-x: auto;
+}
+.ctx-body .work-markdown-body pre code {
+  background: none;
+  padding: 0;
+}
+.ctx-body .work-markdown-body strong {
+  font-weight: 600;
+}
+.ctx-body .work-markdown-mention {
+  font-weight: 500;
+  border-radius: 4px;
+  padding: 0 2px;
+  color: var(--m-ink);
+  background: color-mix(in srgb, var(--m-ink) 6%, transparent);
+}
+.ctx-body .work-markdown-mention[data-member-mention-self] {
+  background: color-mix(in srgb, var(--badge-amber) 20%, transparent);
+  color: var(--m-ink);
+}
+.ctx-link,
+.ctx-file {
+  display: inline;
+  font: inherit;
+  font-weight: 500;
+  color: inherit;
+  border-radius: 4px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ctx-file svg {
+  display: inline;
+  margin-inline-end: 3px;
+  vertical-align: -2px;
+  color: var(--m-ink-2);
+}
+.ctx-skel .ctx-line {
+  display: flex;
+  align-items: center;
+}
+.ctx-status .f-skel {
+  height: 12px;
+}
+.ctx-body.ctx-skel {
+  display: grid;
+  gap: 10px;
+  padding-top: 13px;
+}
+.ctx-body .f-skel {
+  height: 14px;
+}

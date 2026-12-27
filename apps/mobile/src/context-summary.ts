@@ -2,13 +2,16 @@ import type { contextCommands } from "@work-system/protocol/context";
 import type { Channel, CommandOutput } from "./api";
 import { type Caret, tokens } from "./composer-text";
 
-type Context = CommandOutput<typeof contextCommands.getThread>;
-export type SummaryPart = keyof Context["summaries"];
+export type ThreadSummary = CommandOutput<typeof contextCommands.getThread>;
+export type SummaryPart = keyof ThreadSummary["summaries"];
 
 // Older servers answer the summary request with the Agent's envelope too.
 // Their generated preceding summary can contain the same private routing
 // metadata. Only show a member's own Markdown or the summary-only format.
-export function contextPart(data: Context | undefined, part: SummaryPart) {
+export function contextPart(
+  data: ThreadSummary | undefined,
+  part: SummaryPart,
+) {
   const saved = data?.summaries[part];
   const unavailable =
     part === "preceding" && data?.preceding !== undefined && !saved?.editedBy;
@@ -17,7 +20,7 @@ export function contextPart(data: Context | undefined, part: SummaryPart) {
 
 export function canEditSummary(
   channel: Pick<Channel, "joined" | "canPost" | "archived"> | undefined,
-  data: Context | undefined,
+  data: ThreadSummary | undefined,
   part: SummaryPart,
 ) {
   const { saved } = contextPart(data, part);
@@ -33,11 +36,31 @@ export function canEditSummary(
 type Reference = Caret & { source: string };
 export type SummaryDraft = { text: string; references: Reference[] };
 
+// A project link may arrive with literal spaces. CommonMark needs those
+// escaped in its input. Remember the original by position, never by label.
+export function summaryLinks(source: string) {
+  const originals = new Map<number, string>();
+  let extra = 0;
+  const markdown = source.replace(
+    /\[((?:\\.|[^\\[\]\r\n])*)\]\((\/projects\/[^/\s]+\/files\/[^()"\r\n]+)\)/gu,
+    (raw: string, label: string, url: string, offset: number) => {
+      if (!url.includes(" ")) return raw;
+      const link = `[${label}](${url.replaceAll(" ", "%20")})`;
+      originals.set(offset + extra, raw);
+      extra += link.length - raw.length;
+      return link;
+    },
+  );
+  return { markdown, originals };
+}
+
 // The editor uses displayed UTF-16 offsets. Two people with the same name
 // (or filenames on different branches) must keep separate destinations.
 export function summaryDraft(markdown: string, origin: string): SummaryDraft {
   const references: Reference[] = [];
-  const source = markdown.replace(/\r\n?/gu, "\n");
+  const { markdown: source, originals } = summaryLinks(
+    markdown.replace(/\r\n?/gu, "\n"),
+  );
   let text = "";
   let at = 0;
   for (const token of tokens(source, origin)) {
@@ -48,7 +71,8 @@ export function summaryDraft(markdown: string, origin: string): SummaryDraft {
     references.push({
       start,
       end: text.length,
-      source: source.slice(token.start, token.end),
+      source:
+        originals.get(token.start) ?? source.slice(token.start, token.end),
     });
     at = token.end;
   }
@@ -93,4 +117,64 @@ export function summaryMarkdown({ text, references }: SummaryDraft) {
     at = ref.end;
   }
   return source + text.slice(at);
+}
+
+export function summaryRequest(threadId: string, part: SummaryPart) {
+  return { threadId, parts: [part], summariesOnly: true as const };
+}
+
+// The body the author posted is available through thread.get. The other
+// top-level parts are Agent payloads, including on older workspaces.
+export function summaryContent(
+  data: ThreadSummary,
+  part: SummaryPart,
+  body: string,
+) {
+  const { saved, unavailable } = contextPart(data, part);
+  return {
+    saved,
+    unavailable,
+    original: part === "body" && !saved?.summary ? body : undefined,
+  };
+}
+
+type Access = Pick<Channel, "joined" | "canPost" | "archived">;
+export type ContextAction =
+  | { kind: "refresh" }
+  | { kind: "save"; summary: string }
+  | { kind: "reset"; updatedAt: string; editedBy: string };
+
+export function permitsContextAction(
+  channel: Access | undefined,
+  data: ThreadSummary | undefined,
+  part: SummaryPart,
+  action: ContextAction,
+) {
+  if (!channel || !data) return false;
+  const { saved, unavailable } = contextPart(data, part);
+  if (unavailable) return false;
+  if (action.kind === "refresh") return true;
+  if (!canEditSummary(channel, data, part)) return false;
+  if (action.kind === "save") return !!action.summary.trim();
+  // The confirmation can stay open across a peer's edit.
+  return (
+    !!saved?.editedBy &&
+    saved.editedBy === action.editedBy &&
+    saved.updatedAt === action.updatedAt
+  );
+}
+
+// An event or a refresh can replace the read model while a save is in
+// flight. Only retire the exact revision submitted by this editor.
+export async function saveSummaryDraft(
+  draft: SummaryDraft,
+  submit: (
+    action: Extract<ContextAction, { kind: "save" }>,
+  ) => Promise<boolean>,
+  current: () => SummaryDraft | undefined,
+) {
+  const summary = summaryMarkdown(draft);
+  if (!summary.trim() || current() !== draft) return false;
+  const accepted = await submit({ kind: "save", summary });
+  return accepted && current() === draft;
 }

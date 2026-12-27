@@ -25,6 +25,7 @@ export type Route =
   | { kind: "data" }
   | { kind: "feed"; feed: "Threads" | "Sent" | "Later" }
   | { kind: "channel"; id: string; at?: string; subtitle?: string }
+  | { kind: "context"; id: string }
   | {
       kind: "thread";
       id: string;

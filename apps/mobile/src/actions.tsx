@@ -1,5 +1,4 @@
 import { accountCommands } from "@work-system/protocol/account";
-import { contextCommands } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { issueCommands, projectCommands } from "@work-system/protocol/projects";
 import { gemoji } from "gemoji";
@@ -31,11 +30,9 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Channel, Thread } from "./api";
 import { messageOf, unavailable } from "./api";
-import { DocumentBody } from "./body";
 import { Composer, IssueSettings } from "./composer";
 import { statusIcons, statusNames } from "./composer-issue";
 import { visibleText } from "./composer-text";
-import { contextPart } from "./context-summary";
 import type { MenuEntry } from "./ios";
 import { threadUrl } from "./links";
 import { useDeleteThread } from "./message-delete";
@@ -315,58 +312,6 @@ function EditFallback({ post }: { post: Thread }) {
       onSent={ui.close}
       cancel={ui.close}
     />
-  );
-}
-
-const parts = {
-  preceding: "Earlier context",
-  body: "This message",
-  following: "Replies",
-} as const;
-export function Context({ id }: { id: string }) {
-  const [selected, select] = useState<keyof typeof parts>("preceding");
-  const state = useRead(contextCommands.getThread, {
-    threadId: id,
-    parts: [selected],
-    summariesOnly: true,
-  });
-  const { saved: summary, unavailable: oldEnvelope } = contextPart(
-    state.data,
-    selected,
-  );
-  return (
-    <section className="m-form">
-      <label>
-        Thread context
-        <select
-          value={selected}
-          onChange={(e) => {
-            const value = e.target.value;
-            if (
-              value === "preceding" ||
-              value === "body" ||
-              value === "following"
-            )
-              select(value);
-          }}
-        >
-          {Object.entries(parts).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <State query={state}>
-        {oldEnvelope ? (
-          <p>This summary isn’t available on this workspace version.</p>
-        ) : summary?.summary ? (
-          <DocumentBody source={summary.summary} />
-        ) : (
-          <p>Sent as written. No summary yet.</p>
-        )}
-      </State>
-    </section>
   );
 }
 
@@ -667,12 +612,13 @@ export function useMessageMenu(
         ui.close();
       }),
   });
-  context.push({
-    title: "View context",
-    icon: BookOpenTextIcon,
-    image: "book",
-    run: () => open("Thread context", <Context id={threadId} />, true),
-  });
+  if (active)
+    context.push({
+      title: "View context",
+      icon: BookOpenTextIcon,
+      image: "book",
+      run: () => ui.go({ kind: "context", id: threadId }),
+    });
   const parent = post.parentThreadId;
   if (parent && !(ui.route.kind === "thread" && ui.route.id === parent))
     context.push({

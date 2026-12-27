@@ -74,6 +74,7 @@ import {
   rootNavigation,
   type Tab,
 } from "./navigation";
+import { ThreadContext } from "./thread-context";
 import { ChannelScreen, ThreadDetail } from "./timeline";
 import {
   avatarInitials,
@@ -247,6 +248,8 @@ function Screen({ route }: { route: Route }) {
           <ChannelScreen route={route} />
         </>
       );
+    case "context":
+      return <ThreadContext id={route.id} />;
     case "thread":
       return (
         <>
