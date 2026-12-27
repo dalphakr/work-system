@@ -56,6 +56,16 @@ final class PhoneFlow: XCTestCase {
                     return
                 }
                 mark(state+"-"+String(idx),name,state)
+                if state=="busy" && name=="Activity" {
+                    let table=app.tables.firstMatch
+                    if table.waitForExistence(timeout:4) {
+                        table.swipeUp()
+                        settle(1.2)
+                        mark("busy-activity-scroll","Activity",state)
+                        table.swipeDown()
+                        settle()
+                    } else {missed.append("busy-activity-scroll")}
+                }
             }
             if state=="busy" {
                 let table=app.tables.firstMatch
@@ -120,6 +130,18 @@ final class PhoneFlow: XCTestCase {
         checkDirect("system-reselect")
         device.orientation = .landscapeLeft
         checkDirect("system-landscape")
+        for (i,label) in ["Activity","Files","Data","Home","DMs"].enumerated() {
+            let key="cycle-"+String(i)+"-landscape"
+            let tab=app.tabBars.buttons[label].firstMatch
+            guard tab.exists && tab.isHittable else {
+                missed.append(key+"-"+label)
+                continue
+            }
+            tab.tap()
+            if !tab.wait(for:\.isSelected,toEqual:true,timeout:6) {missed.append(key+"-selection")}
+            settle(0.8)
+            mark(key,label,"system")
+        }
         try appearance("dark")
         checkDirect("system-dark-landscape")
         device.orientation = .portrait
@@ -134,6 +156,35 @@ final class PhoneFlow: XCTestCase {
         let selected = labels.first(where: { app.tabBars.buttons[$0].firstMatch.isSelected }) ?? "Missing"
         print("TAB_DRAG_SELECTION",selected)
         mark("system-drag",selected,"system")
+        device.orientation = .landscapeLeft
+        settle(1.8)
+        // Measure the effective hit area, including points outside the AX
+        // rectangle. Only points within the reported bounds are required.
+        let probes:[(String, String, CGFloat)] = [
+            ("top","DMs",1), ("bottom","Files",1),
+            ("above","DMs",-3), ("below","Activity",-3),
+        ]
+        for (whereHit,label,inset) in probes {
+            let tab=app.tabBars.buttons[label].firstMatch
+            guard tab.exists, tab.isHittable else {
+                missed.append(whereHit+"/"+label)
+                continue
+            }
+            if tab.isSelected {app.tabBars.buttons["Home"].firstMatch.tap();settle()}
+            let rect=tab.frame
+            let y=(whereHit=="top" || whereHit=="above") ? inset : rect.height-inset
+            let spot=tab.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0))
+                .withOffset(CGVector(dx:0,dy:y))
+            let before=Date().timeIntervalSince1970
+            spot.tap()
+            settle(1.2)
+            let actual=labels.first(where:{app.tabBars.buttons[$0].firstMatch.isSelected}) ?? "Missing"
+            print("TAB_EDGE",whereHit,label,actual,rect.minY+y,rect,before)
+            mark("edge-"+whereHit+"-landscape",actual,"system")
+            if inset>0 && actual != label {missed.append(whereHit+"/"+label)}
+        }
+        device.orientation = .portrait
+        settle(1)
         app.terminate()
         let prefs=XCUIApplication(bundleIdentifier:"com.apple.Preferences")
         prefs.launchArguments = ["-AppleLanguages","(en)","-AppleLocale","en_US"]

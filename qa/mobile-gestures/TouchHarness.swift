@@ -74,9 +74,9 @@ final class TouchScene: UIResponder, UIWindowSceneDelegate {
         let run = ProcessInfo.processInfo.environment["TOUCH_CASE"] ?? "base"
         let primary = run == "counts"
         let settings = run.hasPrefix("F")
-        let halo = run == "F4" || run == "F5"
+        let glass = run == "F4" || run == "F5"
         let comparison = run == "hide" || run == "hideDark"
-        let variant = primary ? "count-9" : (halo ? "dots-halo" : (comparison ? "dots-hide-open" : "dots"))
+        let variant = primary ? "count-9" : (glass ? "dots-glass" : (comparison ? "dots-hide-open" : "dots"))
         let screen = TabStudy(variant: variant, section: run == "F1" ? 3 : 0, unread: true)
         if run == "F3" || run == "F5" {
             screen.traitOverrides.preferredContentSizeCategory = .extraExtraLarge

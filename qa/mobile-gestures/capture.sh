@@ -32,17 +32,14 @@ print(max(available,key=lambda r: tuple(int(v) for v in r["version"].split("."))
 xcodebuild -version |tee "$out/version.txt"
 echo "$runtime" >> "$out/version.txt"
 failed=0
-compiled=0
-for model in iPhone-16-Pro iPhone-SE-3rd-generation iPhone-13-mini iPhone-16-Pro-Max; do
+test_model() {
+    local model="$1"
     device=$(xcrun simctl create "Native Gestures" "com.apple.CoreSimulator.SimDeviceType.$model" "$runtime")
     dest="$out/$model"
     mkdir "$dest"
     xcrun simctl boot "$device"
     options=(-project WorkSystem.xcodeproj -scheme WorkSystem -configuration Debug -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$base/Derived" -parallel-testing-enabled NO)
-    if [[ "$compiled" = 0 ]]; then
-        xcodebuild "${options[@]}" build-for-testing
-        compiled=1
-    fi
+    xcodebuild "${options[@]}" build-for-testing
     xcrun simctl bootstatus "$device"
     xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3 || true
     if [[ "$model" == "iPhone-13-mini" || "$model" == "iPhone-SE-3rd-generation" || "$model" == "iPhone-16-Pro" ]]; then
@@ -99,5 +96,6 @@ PY
         failed=1
         echo "Check the failed ${model} telemetry with its original screenshots."
     fi
-done
+}
+test_model "${STUDY_DEVICE:?}"
 exit "$failed"

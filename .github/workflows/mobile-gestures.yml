@@ -6,9 +6,13 @@ on:
 permissions:
   contents: read
 jobs:
-  controls:
+  study:
     runs-on: macos-26
-    timeout-minutes: 72
+    strategy:
+      fail-fast: false
+      matrix:
+        phone: [iPhone-16-Pro, iPhone-SE-3rd-generation, iPhone-13-mini, iPhone-16-Pro-Max]
+    timeout-minutes: 48
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -20,11 +24,28 @@ jobs:
           ref: 74827663096dbd05540a79691bc92714bc8160fe
           sparse-checkout: apps/mobile/ios
           persist-credentials: false
-      - name: Test UIKit tabs with touch, Dynamic Type and Reduce Transparency
+      - name: Test the real tab bar, edge taps and live appearance changes
+        env:
+          STUDY_DEVICE: ${{ matrix.phone }}
         run: bash study/qa/mobile-gestures/capture.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - id: export
         if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: iPhone-tab-touch
+          name: ${{ matrix.phone }}-gestures
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ runner.temp }}/gestures
+      - name: Wait for artifact storage to recover
+        if: ${{ always() && steps.export.outcome == 'failure' }}
+        run: sleep 25
+      - name: Retry the failed phone upload once
+        if: ${{ always() && steps.export.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.phone }}-gestures
+          overwrite: true
+          if-no-files-found: error
           retention-days: 7
           path: ${{ runner.temp }}/gestures
