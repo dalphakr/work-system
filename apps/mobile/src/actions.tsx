@@ -11,24 +11,24 @@ import { gemoji } from "gemoji";
 import {
   BellIcon,
   BellOffIcon,
+  BookmarkCheckIcon,
   BookmarkIcon,
   BookmarkMinusIcon,
   BookOpenTextIcon,
   CalendarIcon,
-  CheckIcon,
   ChevronRightIcon,
   CopyIcon,
+  CornerLeftUpIcon,
   LinkIcon,
   ListTodoIcon,
   ListXIcon,
   type LucideIcon,
-  MailOpenIcon,
+  MailIcon,
   MessageCircleIcon,
-  MessagesSquareIcon,
   PencilIcon,
   RotateCcwIcon,
   SendIcon,
-  ShareIcon,
+  Share2Icon,
   SmilePlusIcon,
   SparklesIcon,
   TextCursorInputIcon,
@@ -44,8 +44,15 @@ import { statusIcons, statusNames } from "./composer-issue";
 import { visibleText } from "./composer-text";
 import type { MenuEntry } from "./ios";
 import { threadUrl } from "./links";
+import {
+  canEdit,
+  canMarkUnread,
+  deleteDescription,
+  deleteScrollOffset,
+  messageExcerpt,
+} from "./message-menu";
 import { appleUI, native } from "./native";
-import { displayTime, firstLine } from "./navigation";
+import { displayTime } from "./navigation";
 import { openIssueEditor } from "./post-issue-entry";
 import { issueAccess, issueDue } from "./post-issue-links";
 import {
@@ -57,8 +64,9 @@ import { Share } from "./post-share";
 import { pauseChannelReads } from "./reading";
 import { Confirm, Filter, Group, IconButton, Problem, Row, State } from "./ui";
 import { useApp, useCommand, useCopy, useRead } from "./workspace";
+import "./message-menu.css";
 
-const common = ["👍", "❤️", "🎉", "👀", "👏", "✅", "🙌", "😂"];
+const common = ["👍", "❤️", "🎉", "👀", "✅", "🙌", "👏", "😂"];
 const smileys =
   "😀 😁 😄 😅 🤣 🙂 😉 😊 😍 🤔 😐 😴 😮 😢 😭 😡 🥳 🤯 😎 🤝 🙏 💪 👋 🤞".split(
     " ",
@@ -67,22 +75,29 @@ const objects = "🔥 ✨ 💡 📌 📎 📈 📉 🧪 🛠️ 🚀 🐛 ⏰ �
 const emojiLookup = new Map(
   gemoji.map((v) => [
     v.emoji,
-    [v.emoji, v.category, v.description, ...v.tags, ...v.names]
-      .join(" ")
-      .toLowerCase(),
+    {
+      label: v.description,
+      words: [v.emoji, v.category, v.description, ...v.tags, ...v.names]
+        .join(" ")
+        .toLowerCase(),
+    },
   ]),
 );
 const emojiStore = "work-system.mobile.reactions";
+let recentEmoji: string[] | undefined;
 function recent() {
+  if (recentEmoji) return recentEmoji;
   try {
     const list: unknown = JSON.parse(localStorage.getItem(emojiStore) ?? "[]");
-    if (Array.isArray(list))
-      return Array.from(
+    if (Array.isArray(list)) {
+      recentEmoji = Array.from(
         new Set<string>([
           ...list.filter((v) => typeof v === "string" && v.length <= 32),
           ...common,
         ]),
       ).slice(0, 8);
+      return recentEmoji;
+    }
   } catch {}
   return common;
 }
@@ -101,13 +116,12 @@ export function useReaction(post: Thread, dismissPicker = false) {
       },
       () => {
         if (!mine) {
+          recentEmoji = [emoji, ...recent().filter((e) => e !== emoji)].slice(
+            0,
+            8,
+          );
           try {
-            localStorage.setItem(
-              emojiStore,
-              JSON.stringify(
-                [emoji, ...recent().filter((e) => e !== emoji)].slice(0, 8),
-              ),
-            );
+            localStorage.setItem(emojiStore, JSON.stringify(recentEmoji));
           } catch {}
         }
         // A delayed inline toggle must not dismiss a newer menu or editor.
@@ -126,9 +140,11 @@ export function useReaction(post: Thread, dismissPicker = false) {
 export function PickReaction({
   post,
   short = false,
+  palette = false,
 }: {
   post: Thread;
   short?: boolean;
+  palette?: boolean;
 }) {
   const ui = useApp(),
     action = useReaction(post, true);
@@ -140,7 +156,7 @@ export function PickReaction({
     const parts = term.trim().toLowerCase().split(/\s+/);
     const featured = new Set([...favorites, ...smileys, ...objects]);
     return Array.from(emojiLookup)
-      .filter(([emoji, words]) =>
+      .filter(([emoji, { words }]) =>
         term.trim()
           ? parts.every((part) => words.includes(part))
           : !featured.has(emoji),
@@ -158,6 +174,11 @@ export function PickReaction({
           <button
             key={emoji}
             type="button"
+            aria-label={
+              palette
+                ? `React with ${emojiLookup.get(emoji)?.label ?? emoji}`
+                : undefined
+            }
             aria-pressed={post.reactions.some(
               (r) => r.emoji === emoji && r.mine,
             )}
@@ -170,7 +191,7 @@ export function PickReaction({
         {short && (
           <IconButton
             icon={SmilePlusIcon}
-            label="More emoji"
+            label={palette ? "Add reaction" : "More emoji"}
             onClick={() =>
               ui.show("Add reaction", <PickReaction post={post} />, {
                 large: true,
@@ -311,30 +332,29 @@ function Delete({ post }: { post: Thread }) {
   const task = useDeleteThread(),
     ui = useApp();
   const accepted = useRef(false);
+  const detail = useRead(c.getThread, { threadId: post.id }, false);
+  const isRoot = ui.route.kind === "thread" && ui.route.id === post.id;
+  const privateReplies =
+    isRoot && detail.data?.thread.id === post.id
+      ? (detail.data.visiblePrivateDirectReplies ?? 0)
+      : 0;
   useEffect(() => {
     if (appleUI) return;
     const row = postElement(post.id);
     if (!row) return;
     row.setAttribute("data-deleting", "");
     const box = document.querySelector("dialog[open]")?.getBoundingClientRect();
-    const rect = row.getBoundingClientRect();
     const port = row.closest(".m-scroll");
-    if (port && box && rect.bottom > box.top && rect.top < box.bottom) {
-      const above = rect.bottom - box.top + 12;
-      const below = box.bottom - rect.top + 12;
-      port.scrollTop +=
-        above <= below || below > port.scrollTop ? above : -below;
+    if (port && box) {
+      port.scrollTop += deleteScrollOffset(
+        row.getBoundingClientRect(),
+        box,
+        port.getBoundingClientRect(),
+        port.scrollHeight - port.clientHeight - port.scrollTop,
+      );
     }
     return () => row.removeAttribute("data-deleting");
   }, [post.id]);
-  const label = post.body.trim()
-    ? firstLine(visibleText(post.body, ui.api.origin))
-    : "";
-  const characters = Array.from(label);
-  const snippet =
-    characters.length > 80
-      ? `${characters.slice(0, 79).join("").trimEnd()}…`
-      : label;
   return (
     <div className="m-delete-confirm">
       <Confirm
@@ -344,10 +364,13 @@ function Delete({ post }: { post: Thread }) {
         description={
           appleUI
             ? "Delete this message? This action can’t be undone."
-            : (snippet ? `“${snippet}”\n` : "") +
-              (post.replyCount
-                ? "This can't be undone. Replies will stay, and this thread will show as deleted."
-                : "This can't be undone.")
+            : deleteDescription(
+                {
+                  body: post.body,
+                  replyCount: Math.max(0, post.replyCount - privateReplies),
+                },
+                ui.api.origin,
+              )
         }
         onAccept={() => {
           if (accepted.current) return;
@@ -374,17 +397,6 @@ function Edit({ post }: { post: Thread }) {
         />
       )}
     </State>
-  );
-}
-
-export function canEdit(post: Thread, memberId: string) {
-  return (
-    post.authorId === memberId &&
-    !post.githubAuthor &&
-    !post.authorAgent &&
-    !post.authorCloudAgent &&
-    !post.deletedAt &&
-    post.type === "thread"
   );
 }
 
@@ -644,6 +656,7 @@ export function useMessageMenu(
   onReply?: () => void,
   onMarkUnread?: () => void,
   issueIdentifier?: string,
+  expanded = false,
 ) {
   const ui = useApp(),
     copy = useCopy(),
@@ -652,6 +665,7 @@ export function useMessageMenu(
   const threadId = post.id,
     input = { threadId };
   const link = threadUrl(ui.api.origin, post.id);
+  const grouped = appleUI || expanded;
   const active = !post.isPrivate && !post.deletedAt && post.type !== "activity";
   const writable =
     active &&
@@ -661,7 +675,7 @@ export function useMessageMenu(
   // Project access is independent of the channel's posting grant.
   const actions = useIssueActions(
     threadId,
-    active && !!post.isIssue,
+    active && (post.isIssue ?? !!issueIdentifier),
     task,
     copy,
   );
@@ -707,7 +721,7 @@ export function useMessageMenu(
       ui.close();
     },
   };
-  if (!appleUI || !post.body || !active) main.push(copyLink);
+  if (!grouped || !post.body || !active) main.push(copyLink);
   else links.push(copyLink);
   if (post.body && active)
     main.push({
@@ -720,9 +734,9 @@ export function useMessageMenu(
       },
     });
   links.push({
-    title: appleUI ? "Send link…" : "Share link…",
-    subtitle: appleUI ? "To another app" : undefined,
-    icon: ShareIcon,
+    title: grouped ? "Send link…" : "Share link…",
+    subtitle: grouped ? "To another app" : undefined,
+    icon: Share2Icon,
     image: "square.and.arrow.up",
     run: () =>
       task.run(async () => {
@@ -737,22 +751,17 @@ export function useMessageMenu(
     run: () => open("Thread context", <Context id={threadId} />, true),
   });
   const parent = post.parentThreadId;
-  if (parent)
+  if (parent && !(ui.route.kind === "thread" && ui.route.id === parent))
     context.push({
-      title: appleUI ? "Open parent thread" : "View parent",
-      icon: MessagesSquareIcon,
+      title: grouped ? "Open parent thread" : "View parent",
+      icon: CornerLeftUpIcon,
       image: "bubble.left.and.bubble.right",
       run: () => ui.go({ kind: "thread", id: parent, target: threadId }),
     });
-  if (
-    active &&
-    post.publishedAt &&
-    !post.subChannel &&
-    (!parent || post.sendToChannel)
-  )
+  if (canMarkUnread(post, channel))
     status.push({
       title: "Mark as unread",
-      icon: MailOpenIcon,
+      icon: MailIcon,
       image: "envelope",
       run: () =>
         task.send(
@@ -773,7 +782,7 @@ export function useMessageMenu(
   if (active) {
     status.push({
       title:
-        (post.isFollowing ? "Unfollow" : "Follow") + (appleUI ? " thread" : ""),
+        (post.isFollowing ? "Unfollow" : "Follow") + (grouped ? " thread" : ""),
       icon: post.isFollowing ? BellOffIcon : BellIcon,
       image: post.isFollowing ? "bell.slash" : "bell",
       run: () => task.send(post.isFollowing ? c.unfollow : c.follow, input),
@@ -788,7 +797,7 @@ export function useMessageMenu(
       status.push({
         title:
           post.savedState === "saved" ? "Mark completed" : "Move back to Later",
-        icon: post.savedState === "saved" ? CheckIcon : RotateCcwIcon,
+        icon: post.savedState === "saved" ? BookmarkCheckIcon : RotateCcwIcon,
         image:
           post.savedState === "saved"
             ? "checkmark.circle"
@@ -816,9 +825,9 @@ export function useMessageMenu(
       run: () => open(title, <IssueActions threadId={threadId} />),
     });
   }
-  if (active && post.canCreateIssue && !post.isIssue)
+  if (active && post.canCreateIssue && !post.isIssue && !issueIdentifier)
     edit.push({
-      title: appleUI ? "Create new issue" : "Create issue",
+      title: grouped ? "Create new issue" : "Create issue",
       icon: ListTodoIcon,
       image: "checklist",
       run: () =>
@@ -840,6 +849,9 @@ export function useMessageMenu(
               dialog: true,
             }),
     });
+  const sections = [status, links, context, edit, remove].filter(
+    (group) => group.length,
+  );
   const groups = [
     [...main, ...links, ...context],
     [...status, ...edit],
@@ -867,13 +879,14 @@ export function useMessageMenu(
     const medium = main.map(
       (entry): MenuEntry => ({ ...entry, rowSize: "medium" }),
     );
-    nativeGroups = [small, medium, status, links, context, edit, remove].filter(
-      (group) => group.length,
-    );
+    nativeGroups = [small, medium, ...sections].filter((group) => group.length);
   }
   return {
     active,
     writable,
+    own,
+    main,
+    sections,
     groups,
     nativeGroups,
     error,
@@ -884,19 +897,119 @@ export function PostActions({
   post,
   channel,
   author,
+  avatar,
+  issueIdentifier,
   onReply,
   onMarkUnread,
 }: {
   post: Thread;
   channel?: Channel;
   author: string;
+  avatar: React.ReactNode;
+  issueIdentifier?: string;
   onReply?: () => void;
   onMarkUnread?: () => void;
 }) {
-  const menu = useMessageMenu(post, channel, onReply, onMarkUnread);
+  const ui = useApp();
+  const [expanded, expand] = useState(false);
+  const heading = useRef<HTMLDivElement>(null);
+  const menu = useMessageMenu(
+    post,
+    channel,
+    onReply,
+    onMarkUnread,
+    issueIdentifier,
+    expanded,
+  );
+  useEffect(() => {
+    if (expanded || ui.api.platform !== "android" || !menu.own) return;
+    const port = heading.current?.closest(".m-sheet-body");
+    if (!port) return;
+    const onScroll = () => {
+      if (port.scrollTop > 0 && !port.contains(document.activeElement))
+        expand(true);
+    };
+    port.addEventListener("scroll", onScroll, { passive: true });
+    return () => port.removeEventListener("scroll", onScroll);
+  }, [expanded, ui.api.platform, menu.own]);
+  if (expanded) {
+    const when = post.publishedAt ?? post.createdAt;
+    return (
+      <section className="m-message-menu" aria-label={`Message from ${author}`}>
+        <div className="m-message-excerpt" aria-hidden>
+          {avatar}
+          <div>
+            <b>
+              {author}
+              <time dateTime={when}>
+                {new Date(when).toLocaleTimeString("en-US", {
+                  hour: "numeric",
+                  minute: "2-digit",
+                })}
+              </time>
+            </b>
+            <span>{messageExcerpt(post.body, ui.api.origin)}</span>
+          </div>
+        </div>
+        {menu.writable && (
+          <fieldset aria-label="Reactions">
+            <PickReaction post={post} short palette />
+          </fieldset>
+        )}
+        <div className="m-message-tiles">
+          {menu.main.map(({ title, icon: Icon, run }) => (
+            <button
+              type="button"
+              key={title}
+              onClick={run}
+              disabled={menu.pending}
+              aria-label={
+                title === "Share" ? "Share to a channel or DM" : undefined
+              }
+            >
+              <Icon size={22} strokeWidth={1.75} aria-hidden />
+              <span>{title}</span>
+            </button>
+          ))}
+        </div>
+        <Problem error={menu.error} />
+        {menu.sections.map((group, index) => (
+          <div key={group[0]?.title}>
+            {index > 0 && <div className="f-menu-sep" />}
+            {group.map(
+              ({ title, subtitle, icon: Icon, children, destructive, run }) => (
+                <button
+                  type="button"
+                  className="f-menu-row"
+                  key={title}
+                  data-danger={destructive || undefined}
+                  aria-haspopup={children ? "dialog" : undefined}
+                  disabled={menu.pending}
+                  onClick={run}
+                >
+                  <Icon size={20} strokeWidth={1.75} aria-hidden />
+                  <span>
+                    {title}
+                    {subtitle && <small>{subtitle}</small>}
+                  </span>
+                  {children && (
+                    <ChevronRightIcon
+                      size={18}
+                      strokeWidth={1.75}
+                      aria-hidden
+                    />
+                  )}
+                </button>
+              ),
+            )}
+          </div>
+        ))}
+      </section>
+    );
+  }
   return (
     <>
-      <div className="m-menu-byline">
+      <div className="m-menu-byline" ref={heading}>
         <strong>{author}</strong>
         <small>{displayTime(post.createdAt)}</small>
       </div>

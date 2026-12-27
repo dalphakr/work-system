@@ -8,21 +8,16 @@ import {
   BookmarkIcon,
   BotIcon,
   CalendarIcon,
-  CircleCheckIcon,
-  CircleDashedIcon,
-  CircleDotIcon,
-  CircleIcon,
-  CircleXIcon,
+  CalendarXIcon,
   CornerDownRightIcon,
   CornerUpRightIcon,
+  GitMergeIcon,
+  GitPullRequestDraftIcon,
   GitPullRequestIcon,
   LayersIcon,
   ListTodoIcon,
   MessageCircleIcon,
   SendIcon,
-  SignalHighIcon,
-  SignalLowIcon,
-  SignalMediumIcon,
   SmilePlusIcon,
   Trash2Icon,
   UserMinusIcon,
@@ -30,7 +25,6 @@ import {
 } from "lucide-react";
 import { memo, type ReactNode, useState } from "react";
 import {
-  canEdit,
   PickReaction,
   PostActions,
   useMessageMenu,
@@ -39,7 +33,9 @@ import {
 import type { Channel, Thread } from "./api";
 import { DocumentBody } from "./body";
 import { MessagePerson } from "./channels";
+import { statusIcons, statusNames } from "./composer-issue";
 import { useAppleContext } from "./ios";
+import { canEdit } from "./message-menu";
 import { appleUI } from "./native";
 import {
   displayTime,
@@ -48,11 +44,13 @@ import {
   nameOf,
   postDate,
 } from "./navigation";
-import { propertyName } from "./post-issue";
+import { issueDue } from "./post-issue-links";
 import {
   IssuePanel,
   ParentIssue,
+  PriorityMark,
   PullDiscussion,
+  priorityNames,
   ThreadIssueRow,
 } from "./post-issue-panel";
 import { useHold } from "./press";
@@ -71,21 +69,6 @@ const timeFormat = new Intl.DateTimeFormat("en-US", {
   hour: "numeric",
   minute: "2-digit",
 });
-const statusIcon = {
-  in_progress: CircleDotIcon,
-  need_review: GitPullRequestIcon,
-  todo: CircleIcon,
-  backlog: CircleDashedIcon,
-  completed: CircleCheckIcon,
-  closed: CircleXIcon,
-};
-const priorityIcon = {
-  low: SignalLowIcon,
-  medium: SignalMediumIcon,
-  high: SignalHighIcon,
-  none: null,
-};
-
 type Author = Pick<
   Thread,
   "authorId" | "authorAgent" | "authorCloudAgent" | "githubAuthor"
@@ -137,6 +120,7 @@ export function usePostMenu(
       <PostActions
         post={post}
         author={author}
+        avatar={<Face who={post} people={people} size={32} />}
         channel={channel}
         onReply={onReply}
         onMarkUnread={onMarkUnread}
@@ -426,7 +410,7 @@ export function IssueRow({
       {list && (
         <small>
           {[
-            issue.status.replaceAll("_", " "),
+            statusNames[issue.status],
             issue.priority !== "none" && issue.priority,
             owner?.name,
             issue.pullRequest && `PR ${issue.pullRequest}`,
@@ -462,34 +446,16 @@ function PostIssue({
   if (root) return <IssuePanel issue={issue} />;
   if (parent) return <ParentIssue issue={issue} open={open} />;
   const owner = issue.assigneeId ? people.get(issue.assigneeId) : undefined;
-  const Status = statusIcon[issue.status],
-    Priority = priorityIcon[issue.priority];
-  const date = issue.dueDate && new Date(`${issue.dueDate}T00:00:00`);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const soon = new Date(today);
-  soon.setDate(soon.getDate() + 2);
-  const due = date && (
-    <span
-      className={`f-badge${date < today ? " red" : date <= soon ? " amber" : ""}`}
-    >
-      <CalendarIcon size={12} />
-      {date.toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        ...(today.getFullYear() !== date.getFullYear()
-          ? { year: "numeric" }
-          : {}),
-      })}
-    </span>
-  );
-  const status = (
-    <Status
-      className={issue.status === "need_review" ? "m-review" : undefined}
-      size={16}
-    />
-  );
-  const priority = Priority && <Priority size={16} />;
+  const Status =
+    issue.status === "in_progress" && issue.pullRequest === "draft"
+      ? GitPullRequestDraftIcon
+      : issue.status === "completed" && issue.pullRequest === "merged"
+        ? GitMergeIcon
+        : statusIcons[issue.status];
+  const ready = issue.status === "need_review" && issue.pullRequest === "open";
+  const due = issueDue(issue);
+  const Calendar = due?.tone === "overdue" ? CalendarXIcon : CalendarIcon;
+  const title = issue.titlePending ? "Generating title…" : issue.title;
   const avatar = owner && (
     <Avatar size={20} name={owner.name} url={owner.avatar} />
   );
@@ -501,24 +467,35 @@ function PostIssue({
       aria-label={[
         "Open issue",
         issue.identifier,
-        issue.title,
-        propertyName(issue.status),
-        `${propertyName(issue.priority)} priority`,
+        title,
+        priorityNames[issue.priority],
+        statusNames[issue.status],
         owner?.name,
-        issue.dueDate,
+        due?.spoken,
       ]
         .filter(Boolean)
         .join(", ")}
     >
       <span className="m-issue-id">
-        {status}
-        {priority}
+        <PriorityMark value={issue.priority} />
+        <Status
+          aria-hidden
+          className={ready ? "m-issue-ready" : undefined}
+          size={16}
+        />
         <span className="m-issue-number">{issue.identifier}</span>
         {avatar}
-        {due}
+        {due && (
+          <span
+            className={`f-badge${due.tone === "overdue" ? " red" : due.tone === "soon" ? " amber" : ""}`}
+          >
+            <Calendar size={12} aria-hidden />
+            {due.label}
+          </span>
+        )}
       </span>
       <strong className={issue.titlePending ? "dim" : undefined}>
-        {issue.titlePending ? "Generating title…" : issue.title}
+        {title}
       </strong>
     </button>
   );
@@ -663,6 +640,7 @@ function Message({
   unread = false,
   location,
   pullSummary,
+  issueIdentifier,
   onReply,
   onMarkUnread,
   system,
@@ -677,6 +655,8 @@ function Message({
       <PostActions
         post={post}
         author={name}
+        avatar={<Face who={post} people={people} size={32} />}
+        issueIdentifier={issueIdentifier}
         channel={channel}
         onReply={onReply}
         onMarkUnread={onMarkUnread}
@@ -891,7 +871,7 @@ function Message({
           onClick={(e) =>
             root ? open() : system ? system.present(e.currentTarget) : menu()
           }
-          aria-haspopup={root ? undefined : "menu"}
+          aria-haspopup={root ? undefined : system ? "menu" : "dialog"}
           aria-label={
             root
               ? `Reply to ${name} at ${displayTime(when)}`

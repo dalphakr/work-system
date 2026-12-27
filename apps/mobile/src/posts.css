@@ -411,8 +411,15 @@
 .m-issue-id > .m-issue-number {
   margin-inline-end: auto;
 }
-.m-review {
-  color: var(--badge-green-foreground);
+.m-post-issue .m-issue-id {
+  min-height: 20px;
+}
+.m-post-issue .m-issue-id > svg {
+  color: var(--m-ink-nav);
+  stroke-width: 2;
+}
+.m-post-issue .m-issue-id > .m-issue-ready {
+  color: var(--success);
 }
 .m-emoji-grid {
   display: grid;
@@ -687,8 +694,21 @@
   background: color-mix(in srgb, var(--badge-amber) 18%, transparent);
 }
 
+/* The sheet's bottom fade is for scrolling menu rows. It must never
+   wash out a confirmation action when the dialog replaces the menu. */
+.m-sheet.f-dialog .m-sheet-body:has(> .m-delete-confirm) {
+  mask-image: none;
+  margin-inline-end: -8px;
+  padding-inline-end: 8px;
+}
+.m-sheet.f-dialog:has(.m-delete-confirm) header h2 {
+  margin-bottom: 8px;
+}
 .m-delete-confirm .f-confirm :where(p) {
   white-space: pre-line;
+}
+.m-sheet.f-dialog .m-delete-confirm .dlg-actions {
+  margin-inline-end: -8px;
 }
 .m-post[data-deleting] {
   background: color-mix(in srgb, var(--destructive) 9%, transparent);
