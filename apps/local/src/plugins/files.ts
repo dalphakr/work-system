@@ -7,6 +7,7 @@ import { saveDocumentImage } from "../document-image.ts";
 import { LocalError } from "../http.ts";
 import { hash, store } from "../projects.ts";
 import { retirePrepared, savedAssetRevision } from "./asset-journal.ts";
+import { companions } from "./companions.ts";
 import { LocalCustomFiles } from "./custom-file-list.ts";
 import {
   customFileSqliteStamp,
@@ -670,6 +671,28 @@ export class PluginFiles {
   }
 
   async command(name: string, input: unknown) {
+    if (
+      name === "local.plugin.companions" ||
+      name === "local.plugin.writeCompanion"
+    ) {
+      const { viewId } = view.parse(input);
+      const state = this.views.get(viewId);
+      const result = await companions(
+        this.scope,
+        input,
+        name === "local.plugin.writeCompanion",
+        state,
+      );
+      if (state && "etag" in result && result.etag)
+        this.savedDocument(
+          state,
+          result.uri,
+          (state.versions.get(result.uri) ?? 0) + 1,
+          result.etag,
+          state.readEtags.get(result.uri),
+        );
+      return result;
+    }
     if (
       name === "local.plugin.resolveDocumentReference" ||
       name === "local.plugin.resolveDocumentLink"

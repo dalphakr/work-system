@@ -24,7 +24,7 @@ export interface LocalChange {
 export interface CustomFileType {
   /** Extension without the dot, such as `company`. */
   extension: string;
-  /** Name in `New {name}…`, such as `Company`. */
+  /** Name in New from template, such as `Company`. */
   name: string;
   /** The type's 16px icon, or the plugin icon (07 CF-03). */
   icon: ReactNode;

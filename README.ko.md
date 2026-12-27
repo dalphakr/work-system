@@ -45,7 +45,7 @@ Work System은 이 두 대화를 하나로 연결합니다. **팀의 스레드�
 
 봄 세일 종료를 닷새 앞두고 Anna가 마케팅팀과 남은 예산을 어디에 쓸지 논의합니다. James는 **유튜브 광고비 1,000달러를 메타로 옮기자**고 제안합니다. Mina는 언제부터 새 예산을 적용할지 묻습니다.
 
-[프로젝트 채널](https://work-system.dalpha.so/ko/docs/threads/channels/)에서는 어떤 답글이든 별도 스레드로 이어갈 수 있습니다. 동료들이 Mina의 질문 아래에서 적용 시점을 정하는 동안, Anna는 James의 제안 아래에서 계산을 확인합니다.
+[프로젝트 채널](https://work-system.dalpha.so/ko/docs/threads/channels/)에서는 **답글마다 새 스레드를 열 수 있습니다.** 동료들이 Mina의 질문 아래에서 적용 시점을 정하는 동안 Anna는 James의 제안 아래에서 계산을 확인합니다.
 
 ### AI 모델과 Agent
 
@@ -63,7 +63,7 @@ Anna는 제안이 올라온 자리에서 [비공개 AI 대화](https://work-syst
 
 팀이 예산을 옮기기로 결정하면 Anna가 합의한 답글을 [이슈 MKT-001](https://work-system.dalpha.so/ko/docs/projects/issues/)로 만듭니다. 처음 던진 질문과 Anna가 공유한 계산 결과, 팀의 결정이 한곳에 남습니다.
 
-프로젝트 하나에 GitHub 저장소 하나를 연결합니다. [기존 작업 폴더를 연결](https://work-system.dalpha.so/ko/docs/projects/setup/)하거나 Work System에서 저장소를 복제하세요. 현재 이슈를 선택하면 그 이슈의 브랜치에서 Agent와 함께 작업할 수 있습니다.
+프로젝트마다 GitHub 저장소 하나를 연결합니다. [기존 작업 폴더를 연결](https://work-system.dalpha.so/ko/docs/projects/setup/)하거나 저장소를 복제하세요. MKT-001에서 **Set as current issue**를 선택하면 Work System이 해당 브랜치를 만들거나 그 브랜치로 전환합니다.
 
 ### 프로젝트 파일
 
@@ -81,9 +81,13 @@ Anna가 Mac에서 `brief.md`의 예산표를 고칩니다. 동료는 [새 예산
 
 #### 댓글에서 변경 제안까지
 
-Anna가 MKT-001의 답글로 [변경 제안(PR)](https://work-system.dalpha.so/ko/docs/projects/changes/)을 올립니다. 수정한 기획서만 선택하고 작업 중인 초안은 Mac에 남겨 둡니다. 동료들은 바로 위에서 합의한 내용과 [실제 변경 사항](https://work-system.dalpha.so/ko/docs/projects/reviews/)을 대조합니다.
+Anna는 수정한 기획서만 골라 [변경 제안(PR)](https://work-system.dalpha.so/ko/docs/projects/changes/)을 **MKT-001**의 답글로 올립니다. 동료들은 팀이 합의한 내용 바로 아래에서 [기획서의 변경 내역](https://work-system.dalpha.so/ko/docs/projects/reviews/)을 열어 조정 전후 예산 합계가 모두 30,000달러인지 확인합니다.
 
-[기획서 변경 화면 보기](docs/assets/readme/spring-sale-review-ko.webp) · [봄 세일 예제로 첫 변경 제안하기 →](https://work-system.dalpha.so/ko/docs/start/first-change/)
+<p align="center">
+  <a href="docs/assets/readme/spring-sale-review-ko.webp"><img width="480" src="docs/assets/readme/spring-sale-review-ko.webp" alt="MKT-001 이슈 아래에 달린 PR에서 brief.md의 변경 내용을 확인합니다. 유튜브 예산 1,000달러가 메타로 옮겨가고 총액은 30,000달러로 유지됩니다."></a>
+</p>
+
+[봄 세일 예제로 첫 변경 제안하기 →](https://work-system.dalpha.so/ko/docs/start/first-change/)
 
 ### Structured Data
 
@@ -91,7 +95,7 @@ Anna가 MKT-001의 답글로 [변경 제안(PR)](https://work-system.dalpha.so/k
 
 #### 데이터베이스 변경 PR
 
-[수정한 행](https://work-system.dalpha.so/ko/docs/data/changes/)과 기획서를 하나의 PR에 담아 검토하세요. 특정 셀에 댓글을 달고, 테이블 구조가 어떻게 바뀌는지 비교하고, 충돌을 해결한 뒤 병합할 수 있습니다. 데이터만 변경하는 PR에는 GitHub 계정이나 저장소가 필요 없습니다.
+기획서와 데이터 변경 사항을 [하나의 PR에서 검토](https://work-system.dalpha.so/ko/docs/data/changes/)하세요. [특정 행](docs/assets/readme/row-review.png)이나 셀에 댓글을 달고, 테이블 구조를 비교하고, 충돌을 해결한 뒤 병합할 수 있습니다. 데이터만 변경하는 PR에는 GitHub 계정이나 저장소가 필요 없습니다.
 
 #### Markdown에서 실행하는 SQL
 
@@ -120,15 +124,17 @@ Anna가 MKT-001의 답글로 [변경 제안(PR)](https://work-system.dalpha.so/k
 
 마케팅팀은 `spring-sale.campaign`을 편집하는 **Campaigns** 앱을 직접 만들 수도 있습니다. [커스텀 파일 확장자](https://work-system.dalpha.so/ko/docs/plugins/custom-files/)를 등록하면 Work System이 폴더 하나를 파일처럼 보여줍니다. 사람은 화면에서 예산을 조정하고, Agent는 폴더 안의 `campaign.json`과 `brief.md`를 편집합니다. 두 파일의 변경 이력은 Git에 남습니다.
 
+![마케팅팀이 만든 Campaigns 앱에서 spring-sale.campaign을 연 모습입니다. 조정한 메타와 유튜브 예산이 강조되고 채널별 지출과 광고비 대비 매출이 표시됩니다.](docs/assets/readme/spring-sale-campaign-ko.webp)
+
 [Campaigns 예시 열기](https://work-system.dalpha.so/ko/#/s/campaign) · [Agent와 함께 만들기](https://work-system.dalpha.so/ko/docs/plugins/build/) · [플러그인 기여 가이드](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
 
 ### DM
 
-동료와 따로 확인할 내용이 있으면 게시물을 [DM](https://work-system.dalpha.so/ko/docs/threads/messages/)으로 공유하세요. 원문 링크로 돌아가 대화를 이어갈 수 있습니다. 원래 채널의 접근 권한은 그대로 유지됩니다.
+게시물을 [DM](https://work-system.dalpha.so/ko/docs/threads/messages/)으로 보내 동료와 상의하거나, 나에게 보내 로컬 Agent와 다른 방법을 검토하세요. 원문 링크를 열려면 해당 채널을 볼 권한이 있어야 합니다.
 
 ### 검색과 탭
 
-[팀의 결정 사항을 검색](https://work-system.dalpha.so/ko/docs/navigation/search/)해서 관련 파일 옆에 열어 두세요. 이슈를 [플로팅 탭](https://work-system.dalpha.so/ko/docs/navigation/tabs/)에 두면 기획서와 예산표, 리뷰를 오갈 때도 바로 확인할 수 있습니다.
+[`MKT-001`을 검색](https://work-system.dalpha.so/ko/docs/navigation/search/)하면 이슈와 그 번호를 언급한 답글이 함께 나옵니다. 화면을 분할해 `brief.md` 옆에 이슈를 열거나, 여러 파일을 오갈 때는 [플로팅 탭](https://work-system.dalpha.so/ko/docs/navigation/tabs/)에 두세요.
 
 ## 업무 기록이 저장되는 곳
 

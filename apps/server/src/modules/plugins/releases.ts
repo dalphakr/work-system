@@ -379,16 +379,28 @@ export async function listActiveFileTypes(ctx: CommandContext) {
     installedAt.get(row.pluginId) ??
     0;
   rows.sort((a, b) => rank(a) - rank(b));
-  const selected = new Map<string, string>();
+  // The stable registration order breaks ties. A release preference never
+  // writes to the workspace's explicit choices, including while disabled.
+  const selected = new Map<string, (typeof rows)[number]>();
   for (const row of rows) {
     const group = key(row.kind, row.extension);
-    if (!selected.has(group) || configured.get(group) === row.pluginId)
-      selected.set(group, row.pluginId);
+    const current = selected.get(group);
+    const explicit = configured.get(group);
+    if (
+      !current ||
+      explicit === row.pluginId ||
+      (current.pluginId !== explicit && row.preferred && !current.preferred)
+    )
+      selected.set(group, row);
   }
-  return rows.map((row) => ({
-    ...row,
-    isDefault: selected.get(key(row.kind, row.extension)) === row.pluginId,
-  }));
+  return rows.map((row) => {
+    const group = key(row.kind, row.extension);
+    return {
+      ...row,
+      isDefault: selected.get(group) === row,
+      ...(configured.get(group) === row.pluginId && { explicitDefault: true }),
+    };
+  });
 }
 export async function notifyPluginManagers(
   ctx: CommandContext,

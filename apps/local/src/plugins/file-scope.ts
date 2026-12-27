@@ -145,7 +145,11 @@ export class PluginFileScope {
   async authorize(
     input: ResourceRequest,
     operation: "read" | "media" | "write" | "delete",
-    proof?: "saveImage" | ReceivedSave | { documentDevice: DocumentDevice },
+    proof?:
+      | "saveImage"
+      | "companions"
+      | ReceivedSave
+      | { documentDevice: DocumentDevice },
     asset?: AssetCheck,
   ) {
     const workspace = await this.workspaceFor(input.viewId);
@@ -154,7 +158,7 @@ export class PluginFileScope {
         viewId: input.viewId,
         uri: input.uri,
         operation,
-        ...(proof === "saveImage"
+        ...(typeof proof === "string"
           ? { purpose: proof }
           : proof && ("documentDevice" in proof ? proof : { save: proof })),
         ...(asset && { asset }),

@@ -64,6 +64,7 @@ import {
 } from "../local/project-events";
 import { createAppPicker } from "./app-picker";
 import { blockWrite, fileBlockInput } from "./block-input";
+import { requestCompanion } from "./companion-request";
 import { customFileRequest, type ShowCustomFile } from "./custom-file-request";
 import { diskConflict, resolveConflict } from "./disk-conflict";
 import { displayOptions } from "./display-options";
@@ -1372,6 +1373,7 @@ export function mountBridge(
           if (
             method === "openai/resources/write" ||
             method === "work-system/resources/writeBatch" ||
+            method === "work-system/files/writeCompanion" ||
             method === "work-system/sqlite.exec"
           ) {
             await access.confirmWriteReply(method, request.params);
@@ -1548,6 +1550,24 @@ export function mountBridge(
     if (!workspaceFiles)
       throw new CommandError("forbidden", "Open a project file first.", 403);
     return workspaceFiles;
+  }
+  for (const action of ["companions", "writeCompanion"] as const) {
+    handle(`work-system/files/${action}`, async (params, signal) => {
+      fileOperations();
+      const active = AbortSignal.any([signal, controller.signal]);
+      if (observer?.get()?.state === "sourceChanged")
+        throw new CommandError("conflict", "The project changed.", 409);
+      const reply = await requestCompanion(
+        view,
+        target,
+        action === "writeCompanion",
+        params,
+        (name, input) => localCommand(name, input, active),
+      );
+      active.throwIfAborted();
+      if ("etag" in reply && observing(reply.uri)) observer?.record(reply.etag);
+      return reply;
+    });
   }
   handle("work-system/storage/read", (params) => fileOperations().read(params));
   handle("work-system/storage/write", (params) =>

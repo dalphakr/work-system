@@ -295,3 +295,5 @@ export async function exportProjectFile(
     throw fileSystemFailure(error);
   }
 }
+
+export { checkPaths, directory, projectPath, verifyParents };

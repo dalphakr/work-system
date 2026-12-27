@@ -77,3 +77,87 @@ test("the creating frame cannot override its plugin, source or project-relative 
     );
   }
 });
+
+test("creation chooses one template for a suffix and respects explicitly selected viewers", async () => {
+  const { mergeFileTypes } = await import(
+    "../src/features/local/dev-file-types.ts"
+  );
+  const { templateForPath, templateChoices, templateViewer } = await import(
+    "../src/features/local/file-templates.ts"
+  );
+  const type = {
+    pluginId: "writer",
+    pluginName: "writer",
+    releaseId: "release",
+    kind: "file",
+    extension: "pdf",
+    name: "Document",
+    template: "blank.pdf",
+    isDefault: true,
+    preferred: true,
+    required: [],
+  };
+  const viewer = {
+    ...type,
+    pluginId: "reader",
+    pluginName: "reader",
+    preferred: false,
+    explicitDefault: true,
+    template: null,
+  };
+  const imported = { ...viewer, extension: "jpg" };
+  const alternate = {
+    ...type,
+    pluginId: "other",
+    pluginName: "other",
+    preferred: false,
+    isDefault: false,
+  };
+  const folder = {
+    ...type,
+    extension: "company",
+    kind: "folder",
+    template: "templates/company",
+    required: ["index.json"],
+  };
+  const types = [
+    viewer,
+    imported,
+    alternate,
+    { ...type, isDefault: false },
+    folder,
+  ];
+  assert.equal(templateForPath(types, "folder.pdf/no-extension"), undefined);
+  assert.equal(templateForPath(types, "folder/.pdf"), undefined);
+  assert.equal(templateForPath(types, "test.jpg"), undefined);
+  assert.deepEqual(
+    templateChoices(types).map((t) => t.extension),
+    ["pdf", "company"],
+  );
+  assert.equal(
+    templateForPath(types, "nested/Draft.PDF").pluginId,
+    type.pluginId,
+  );
+  assert.equal(templateForPath(types, "Company.company"), folder);
+  assert.equal(
+    templateViewer(types, templateForPath(types, "Draft.pdf")),
+    viewer,
+  );
+  const dev = {
+    name: type.pluginName,
+    id: "local",
+    activeReleaseId: "local-one",
+    fileTypes: [type],
+    entrypoints: [{ type: "file", extensions: ["pdf"] }],
+  };
+  const implicit = mergeFileTypes([type], [dev], new Set());
+  assert.equal(templateForPath(implicit, "doc.pdf").dev, dev);
+  const explicit = mergeFileTypes(
+    [{ ...type, explicitDefault: true }],
+    [dev],
+    new Set(),
+  );
+  assert.equal(templateForPath(explicit, "doc.pdf").pluginId, type.pluginId);
+  assert.equal(explicit.filter((t) => t.isDefault).length, 1);
+  assert.equal(templateChoices(mergeFileTypes([], [], new Set())).length, 0);
+});

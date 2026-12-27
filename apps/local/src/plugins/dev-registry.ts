@@ -485,6 +485,7 @@ export class DevRegistry {
     id: string,
     releaseId: string,
     extension: string,
+    kind: "file" | "folder",
   ) {
     const { project } = await this.access(projectId, true);
     const { m } = await this.scope.projects.resolve(projectId);
@@ -493,9 +494,16 @@ export class DevRegistry {
     const release = await this.ready(id);
     if (release.releaseId !== releaseId) throw stale();
     const t = release.catalog.metadata.fileTypes.find(
-      (t) => t.kind === "folder" && t.extension === extension,
+      (t) => t.kind === kind && t.extension === extension,
     );
     if (!t?.template) throw missing();
+    if (kind === "file") {
+      const bytes = release.bundle.content.get(t.template);
+      if (!bytes?.length) throw missing();
+      return [
+        { path: t.template, data: Buffer.from(bytes).toString("base64") },
+      ];
+    }
     const prefix = `${t.template}/`;
     return [...release.bundle.content]
       .filter(([p]) => p.startsWith(prefix))

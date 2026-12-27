@@ -1228,7 +1228,7 @@ export function NewCustomFileDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent data-slot="new-custom-file-dialog" className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>New {fileType.name.toLowerCase()}</DialogTitle>
+          <DialogTitle>New {fileType.name}</DialogTitle>
         </DialogHeader>
         <form
           onSubmit={(event) => {
