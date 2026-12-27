@@ -42,7 +42,7 @@ for f in d.glob('*-menu.json'):
     assert row['dark']==('-dark' in name)
     seen[name.split('-')[0]]=row['body']
 print(seen)
-assert len(list(d.glob('*-menu.json')))==3
-assert seen["access"]==33 and seen["maximum"]==53
+assert len(list(d.glob('*-menu.json')))==20
+assert seen['standard']<seen['larger']<seen['access']<seen['maximum']
 PY
 exit "$failed"

@@ -711,7 +711,8 @@ private final class StudyList: UITableViewController {
 
 import UIKit
 
-/// Foundation design · the iPhone workspace button and its menu (contract 1.12, section 4).
+/// Foundation design · the iPhone workspace button and its menu (contract 1.12, section 4). Version 2, after the real
+/// UIKit captures m1 of version 9b512b34 (intake/workspace-menu/m1): one-line title, the member's name under Profile.
 ///
 /// Standalone. It needs nothing from TabStudy.swift. In StudyList.viewDidLoad replace the one line that sets
 /// navigationItem.leftBarButtonItem with
@@ -722,16 +723,19 @@ import UIKit
 ///
 /// Launch arguments choose what is shown, so one build captures every variant:
 ///
-///     -WorkspaceMenu profile   target. The account row is the command "Profile" with the email under it.
+///     -WorkspaceMenu name      target. The account row is the command "Profile" with the member's name under it.
+///     -WorkspaceMenu profile   version 1 target. "Profile" with the email under it.
 ///     -WorkspaceMenu person    alternative. The account row is the member's name with the email under it.
 ///     -WorkspaceMenu v9        the menu and button exactly as native-design/v9 has them, for comparison.
-///     -WorkspaceTitle address  one-line menu title (address only). Default is two lines, name then address.
+///     -WorkspaceTitle both     two-line menu title, name then address (version 1). Default is the name alone.
+///     -WorkspaceTitle address  one-line menu title, address only.
 ///     -WorkspaceAvatar 24      avatar diameter in points at the default text size. Default 28.
 ///     -WorkspaceLong           a long workspace name, address, member name and email.
 ///
 /// Written by the foundation designer without an iOS SDK on the design machine. It has not been compiled.
 enum FoundationWorkspace {
     enum MenuVariant: String {
+        case name
         case profile
         case person
         case v9
@@ -762,15 +766,15 @@ enum FoundationWorkspace {
     }
 
     static var variant: MenuVariant {
-        MenuVariant(rawValue: argument(after: "-WorkspaceMenu") ?? "") ?? .profile
+        MenuVariant(rawValue: argument(after: "-WorkspaceMenu") ?? "") ?? .name
     }
 
     static var sample: Sample {
         ProcessInfo.processInfo.arguments.contains("-WorkspaceLong") ? .long : Sample()
     }
 
-    private static var addressOnlyTitle: Bool {
-        argument(after: "-WorkspaceTitle") == "address"
+    private static var titleMode: String {
+        argument(after: "-WorkspaceTitle") ?? "name"
     }
 
     private static var avatarDiameter: CGFloat {
@@ -787,6 +791,11 @@ enum FoundationWorkspace {
     ) -> UIMenu {
         let account: UIAction
         switch variant {
+        case .name:
+            // m1 showed UIKit hyphenating inside an email at XXXL and AX5 ("jinsu@exam-ple.test"), a hyphen that is not part
+            // of the address. A name breaks at its spaces and its own hyphens. The row stays the command Profile, the name
+            // and the avatar say whose profile it is, and Settings shows the email.
+            account = UIAction(title: "Profile", subtitle: sample.name, image: avatar(initials: sample.initials)) { _ in open("profile") }
         case .profile:
             // A row in a UIMenu is a command. A row that is only a person's name reads as "switch to this account",
             // and UIKit has no disclosure chevron for an action (a chevron means a submenu). So the row is named for
@@ -810,8 +819,15 @@ enum FoundationWorkspace {
         ) { _ in open("sign-out") }
 
         // The title names the object the menu acts on. On iOS 26 the menu grows out of the button and covers it, so the
-        // workspace name is repeated here above its address. One string, two lines.
-        let title = variant == .v9 || addressOnlyTitle ? sample.address : sample.workspace + "\n" + sample.address
+        // workspace name is repeated here. m1 showed the address hyphenated inside its words at XXXL ("northwind.exam-ple")
+        // and the two-line title plus the account row filling the SE's first screen at AX5, so the address is left to
+        // Settings › Workspace.
+        let title: String
+        switch (variant, titleMode) {
+        case (.v9, _), (_, "address"): title = sample.address
+        case (_, "both"): title = sample.workspace + "\n" + sample.address
+        default: title = sample.workspace
+        }
         return UIMenu(title: title, children: [account, general, signOut])
     }
 

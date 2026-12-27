@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phone: [iPhone-16-Pro]
+        phone: [iPhone-16-Pro, iPhone-SE-3rd-generation]
     timeout-minutes: 48
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -30,7 +30,7 @@ jobs:
           ref: 74827663096dbd05540a79691bc92714bc8160fe
           sparse-checkout: apps/mobile/ios
           persist-credentials: false
-      - name: Retest large Dynamic Type menu scrolling in portrait
+      - name: Open the menu at four actual Dynamic Type settings
         env:
           STUDY_DEVICE: ${{ matrix.phone }}
         run: bash study/qa/mobile-menu/capture.sh
