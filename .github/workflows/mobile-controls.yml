@@ -2,24 +2,61 @@ name: iPhone controls study
 on:
   push:
     branches: [test/mobile-system-controls]
-    paths: ["qa/native-controls/**"]
+    paths: ["qa/native-controls/**", ".github/workflows/mobile-controls.yml"]
 permissions:
   contents: read
 jobs:
   study:
     runs-on: macos-26
-    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        phone: [iPhone-16-Pro, iPhone-SE-3rd-generation, iPhone-13-mini, iPhone-16-Pro-Max]
+    timeout-minutes: 48
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Capture the tab bar variants in UIKit
+      - name: Capture one phone from the common matrix
         env:
           STUDY_OUTPUT: ${{ runner.temp }}/screens
-        run: bash qa/native-controls/capture.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          STUDY_DEVICE: ${{ matrix.phone }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd qa/native-controls
+          mkdir -p "$STUDY_OUTPUT"
+          # Restrict the outer device loop only. Record the executed driver
+          # alongside the hashes of the original study and its input matrix.
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          script = Path("capture.sh").read_text()
+          loop, = [line for line in script.splitlines() if line.startswith("for model in iPhone-")]
+          assert os.environ["STUDY_DEVICE"] in loop
+          Path("capture-one.sh").write_text(script.replace(loop,'for model in "$STUDY_DEVICE";do'))
+          PY
+          shasum -a 256 capture-one.sh > "$STUDY_OUTPUT/driver.txt"
+          bash capture-one.sh
+          test -s "$STUDY_OUTPUT/$STUDY_DEVICE/A1-light-0.png"
+      - id: export
         if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: iPhone-navigation-study
+          name: ${{ matrix.phone }}-tabs
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ runner.temp }}/screens
+      - name: Wait for artifact storage to recover
+        if: ${{ always() && steps.export.outcome == 'failure' }}
+        run: sleep 25
+      - name: Retry the failed phone upload once
+        if: ${{ always() && steps.export.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.phone }}-tabs
+          overwrite: true
+          if-no-files-found: error
           retention-days: 7
           path: ${{ runner.temp }}/screens
