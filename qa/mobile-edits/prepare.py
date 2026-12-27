@@ -8,6 +8,38 @@ original=flow.read_text()
 version=os.environ.get("EDIT_CHECK","original")
 assert version in ("original","revised")
 suite=(here/(version+"-iphone.swift")).read_text()
+if version=="revised":
+    original=original.replace('            email.tap()\n            wait(app.keyboards.firstMatch, "Email keyboard")',r'''            // The current keyboard can disappear one frame after the next
+            // form has appeared. A tap then dismisses the old keyboard only.
+            let keyboard = app.keyboards.firstMatch
+            let fieldAnchor = CGVector(dx: 0.35, dy: 0.5)
+            email.coordinate(withNormalizedOffset: fieldAnchor).tap()
+            if !keyboard.waitForExistence(timeout: 6) {
+                email.coordinate(withNormalizedOffset: fieldAnchor).tap()
+            }''')
+    original=original.replace('            field.tap()\n            field.typeText(password)\n            exact("Sign in")',r'''            RunLoop.current.run(until:Date(timeIntervalSinceNow:0.6))
+            field.coordinate(withNormalizedOffset:fieldAnchor).tap()
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:0.7))
+            field.typeText(password)
+            let formReady = Date(timeIntervalSinceNow: 10)
+            while (field.value as? String ?? "").isEmpty && Date()<formReady {
+                RunLoop.current.run(until:Date(timeIntervalSinceNow:0.25))
+            }
+            XCTAssertFalse((field.value as? String ?? "").isEmpty,"Test password present before submitting")
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:1.0))
+            // On short screens, WebKit's accessory may obscure most of the
+            // submit button while the password keyboard is appearing.
+            let done = app.buttons["Done"].firstMatch
+            if done.exists && done.isHittable {
+                done.tap()
+                _ = keyboard.waitForNonExistence(timeout:6)
+            } else {
+                web.staticTexts["Email"].firstMatch.tap()
+            }
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:1.2))
+            exact("Sign in")''')
+    original=original.replace('            print(app.debugDescription)','            print("Missing",name)')
+    original=original.replace('                if !alternate { capture("01-connect") }','').replace('            if !alternate { capture("02-sign-in") }','').replace('                if !button("discussion").exists { capture("80-home-loading") }','')
 flow.write_text(original[:original.index("final class PhoneFlow: XCTestCase")]+suite)
 test=base/"scripts/run-xctest.py"
 s=test.read_text()

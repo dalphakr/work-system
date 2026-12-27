@@ -1,0 +1,57 @@
+final class PhoneFlow: XCTestCase {
+    @MainActor
+    func testReopenAfterParallelEdits() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.wait(p.app.tabBars.firstMatch, "Liquid Glass navigation")
+        p.capture("03-home")
+        p.tab("mobile.tab.dm")
+        p.wait(p.button("Anna Park"), "Direct messages")
+        p.tab("mobile.tab.home")
+        p.thread()
+        p.text("The latest review date is in progress.")
+        let fields = p.web.descendants(matching: .any).matching(NSPredicate(
+            format:"label BEGINSWITH %@", "Reply"
+        ))
+        var composer = p.web.textViews.firstMatch
+        if !composer.waitForExistence(timeout: 5) { composer = fields.firstMatch }
+        p.wait(composer, "Reply field").tap()
+        p.wait(p.app.keyboards.firstMatch, "Reply keyboard")
+        let draft = "Keep this draft."
+        composer.typeText(draft)
+        RunLoop.current.run(until:Date(timeIntervalSinceNow:1.4))
+        let endpoint=try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_EDIT_URL"])
+        guard endpoint.hasPrefix("http://127.0.0.1:") else { throw URLError(.badURL) }
+        var request=URLRequest(url:try XCTUnwrap(URL(string:endpoint)))
+        request.httpMethod="POST"
+        let sent=expectation(description:"Second member edited twice")
+        URLSession.shared.dataTask(with:request) { _,response,error in
+            XCTAssertNil(error)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode,204)
+            sent.fulfill()
+        }.resume()
+        wait(for:[sent],timeout:34)
+        let finalText="Confirmed for 17 June."
+        p.text(finalText)
+        RunLoop.current.run(until:Date(timeIntervalSinceNow:3.1))
+        let last=p.web.staticTexts.matching(NSPredicate(format:"label CONTAINS %@",finalText)).firstMatch
+        XCTAssertTrue(last.exists)
+        XCTAssertFalse(p.web.staticTexts.matching(NSPredicate(format:"label CONTAINS %@","Updated to 15 June.")).firstMatch.exists)
+        XCTAssertTrue(p.app.keyboards.firstMatch.exists)
+        p.capture("140-live-edits")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(p.app.wait(for:.runningBackground,timeout:6) || p.app.state == .runningBackgroundSuspended)
+        p.app.activate()
+        p.text(finalText)
+        let value = composer.value as? String ?? ""
+        print("Resume after edits", value.contains(draft),p.app.keyboards.firstMatch.exists)
+        if !p.button("Send").exists { composer.tap() }
+        p.exact("Send")
+        p.text(draft)
+        p.back()
+        p.text("Kicking off the mobile pass").tap()
+        p.text(draft)
+        p.text(finalText)
+        print("A single draft sent after home was still present on re-entry.")
+    }
+}

@@ -44,5 +44,11 @@ test("the iPhone keeps the draft when a second edit overtakes the first read",as
    if(failure)throw failure;
    expect(code).toBe(0);
    expect(triggered).toBe(true);
+   if(process.env.EDIT_CHECK==="revised"){
+     const stored=(await s.guest("thread.listReplies",{threadId:s.threadId})).threads;
+     expect(stored.filter(t=>t.authorId===s.memberId&&t.body==="Keep this draft.")).toHaveLength(1);
+     expect(stored.filter(t=>t.id===created.id).map(t=>t.body)).toEqual([last]);
+     console.log("The other account sees one reply and the final edit together after resume.");
+   }
  }finally{local.closeAllConnections();local.close()}
 });
