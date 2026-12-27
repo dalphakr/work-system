@@ -526,6 +526,7 @@ test("real-path E2E: server identity pinning, A-63 1 additional origin, fake ser
   await hostB.send({
     type: "restore",
     records: [migratedAliceRecord, bobRecord],
+    order: [bobRecord, migratedAliceRecord],
   });
 
   // 1) Valid login session works immediately against Origin B via gateway
@@ -585,6 +586,23 @@ test("real-path E2E: server identity pinning, A-63 1 additional origin, fake ser
   assert.equal(bobMove.sessionValid, false);
   assert.equal(bobMove.cookie, "");
 
+  // The active account must stay second while the first account changes origin.
+  await hostB.send({ type: "register", cookie: prefixedCookie });
+  const menu = async () => {
+    const snapshot = await hostB.send({
+      type: "snapshot",
+      cookie: prefixedCookie,
+    });
+    return snapshot.registrations.map((r) => [
+      r.memberId,
+      r.origin,
+      r.signedIn,
+    ]);
+  };
+  assert.deepEqual(await menu(), [
+    [bob.id, serverA.origin, false],
+    [alice.id, serverB.origin, true],
+  ]);
   const bobPrepared = await hostB.send({
     type: "prepareAddressMigration",
     oldKey: {
@@ -600,6 +618,7 @@ test("real-path E2E: server identity pinning, A-63 1 additional origin, fake ser
   assert.equal(bobPrepared.ok, true);
   await hostB.send({
     type: "finalizeAddressMigration",
+    sessionValid: bobMove.sessionValid,
     oldKey: {
       origin: serverA.origin,
       workspaceId: workspace.id,
@@ -610,6 +629,16 @@ test("real-path E2E: server identity pinning, A-63 1 additional origin, fake ser
     legacyUnique: false,
     migrationId: "mig-bob-1",
   });
+  const movedMenu = [
+    [bob.id, serverB.origin, false],
+    [alice.id, serverB.origin, true],
+  ];
+  assert.deepEqual(await menu(), movedMenu);
+  await hostB.send({
+    type: "restore",
+    records: [{ ...bobRecord, origin: serverB.origin }],
+  });
+  assert.deepEqual(await menu(), movedMenu);
   await hostB.close();
 
   // 5) Re-open real local Runtime on Origin B for BOTH Alice and Bob to prove

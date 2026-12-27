@@ -124,5 +124,5 @@ export function registrationsInOrder(
 ) {
   return rows.some((row) => sameRegistration(row, current))
     ? rows.map((row) => (sameRegistration(row, current) ? current : row))
-    : [current, ...rows];
+    : [...rows, current];
 }

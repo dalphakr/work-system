@@ -79,9 +79,10 @@ test("registration snapshots and unread cache keys are isolated by origin, works
     current,
     event.registrations[2],
   ]);
+  // A newly signed-in account can precede its first native snapshot.
   assert.deepEqual(registrationsInOrder(current, [event.registrations[0]]), [
-    current,
     event.registrations[0],
+    current,
   ]);
   assert.notDeepEqual(
     summaryKey(a.origin, "w", "one"),
