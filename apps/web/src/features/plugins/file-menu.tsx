@@ -150,9 +150,10 @@ const command = z.strictObject({
   disabled: z.boolean().optional(),
   checked: z.boolean().optional(),
   separator: z.boolean().optional(),
+  // Display metadata only. A bare tool hint is one uppercase ASCII letter.
   shortcut: z
     .string()
-    .regex(/^[⌘⌥⇧⌃]+[A-Z0-9↩+−=[\]]$/)
+    .regex(/^(?:[A-Z]|[⌘⌥⇧⌃]+[A-Z0-9↩+−=[\]])$/)
     .max(8)
     .optional(),
   menuValue: name.max(32).optional(),

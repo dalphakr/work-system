@@ -83,6 +83,72 @@ test("plugin file output", async (t) => {
   const { fileMenuSchema, useFileCommands } = await vite.ssrLoadModule(
     "/src/features/plugins/file-menu.tsx",
   );
+  await t.test(
+    "shape menus accept display hints without binding guest keys",
+    () => {
+      const rows = [
+        ["Rectangle", "rectangleHorizontal", "R"],
+        ["Line", "slash", "L"],
+        ["Arrow", "moveUpRight", "⇧L"],
+        ["Ellipse", "circle", "O"],
+        ["Polygon", "triangle"],
+        ["Star", "star"],
+      ].map(([label, icon, shortcut], index) => ({
+        id: label.toLowerCase(),
+        label,
+        icon,
+        shortcut,
+        placement: "center",
+        menu: "Rectangle",
+        menuIcon: index === 0 ? "rectangleHorizontal" : undefined,
+        presentation: "icon",
+        checked: index === 0,
+      }));
+      const menu = { revision: 1, copy: false, print: false, printing: false };
+      assert.ok(fileMenuSchema.safeParse({ ...menu, items: rows }).success);
+      const accepts = (shortcut) =>
+        fileMenuSchema.safeParse({ ...menu, items: [{ ...rows[0], shortcut }] })
+          .success;
+      for (const hint of [
+        ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "⇧L",
+        "⌘9",
+        "⌥⇧R",
+        "⌘↩",
+        "⌘+",
+      ])
+        assert.equal(accepts(hint), true, hint);
+      for (const hint of [
+        "",
+        "a",
+        "Z ",
+        " A",
+        "A\n",
+        "AB",
+        "9",
+        "+",
+        "−",
+        "=",
+        "[",
+        "]",
+        "↩",
+        "⌘",
+        "⇧a",
+        "Alt+L",
+        "Ａ",
+        "Å",
+        "가",
+      ])
+        assert.equal(accepts(hint), false, hint);
+      assert.equal(
+        fileMenuSchema.safeParse({
+          ...menu,
+          items: [{ ...rows[0], keyBinding: "R" }],
+        }).success,
+        false,
+      );
+    },
+  );
   const sizes = Array.from({ length: 80 }, (_, index) => {
     const column = (index % 10) + 1;
     const row = Math.floor(index / 10) + 1;
