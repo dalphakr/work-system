@@ -21,7 +21,10 @@ export type NativeEvent = {
     | "select"
     | "control"
     | "appearance"
+    | "mediaProgress"
     | "insets";
+  transferred?: number;
+  total?: number;
   key?: string;
   token?: string;
   dark?: boolean;

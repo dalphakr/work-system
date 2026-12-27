@@ -214,6 +214,8 @@ export function FileError({
       error.message === "Update your workspace server to read this file.";
     if (file && (error.code === "too_large" || old)) {
       const Icon = old ? MonitorIcon : FileIcon;
+      const name = file.path.split("/").at(-1) ?? file.path;
+      const size = error.byteSize;
       return (
         <div className="fr-state fr-centered" role="alert">
           <Icon size={24} strokeWidth={1.75} aria-hidden />
@@ -225,7 +227,9 @@ export function FileError({
           <p>
             {old
               ? "Until then, project PDF, audio and video files open on desktop. Attached to a message, they open here."
-              : "Open it on desktop."}
+              : size !== undefined
+                ? `${name} is ${fileSize(size)}. Open it on desktop.`
+                : `Open ${name} on desktop.`}
           </p>
           <button
             className="fr-button"

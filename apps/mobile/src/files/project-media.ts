@@ -5,7 +5,7 @@ import {
   projectMediaInput,
 } from "@work-system/protocol/project-media";
 import { RequestError, type Workspace } from "../api";
-import { native, randomId } from "../native";
+import { native, observe, randomId } from "../native";
 import { fromBase64 } from "../transfer";
 
 type Metadata = {
@@ -98,6 +98,31 @@ export async function readProjectMedia(
   signal.throwIfAborted();
   lifetime.addEventListener("abort", stop, { once: true });
   signal.addEventListener("abort", stop, { once: true });
+  // On iPhone the network download completes before WebKit can read the
+  // temporary file. Keep its byte count monotonic through both stages.
+  let received = 0;
+  const update = (offset: number, total: number) => {
+    if (
+      controller.signal.aborted ||
+      !Number.isSafeInteger(offset) ||
+      !Number.isSafeInteger(total) ||
+      offset <= received ||
+      offset > total ||
+      total > format.limit
+    )
+      return;
+    received = offset;
+    progress?.(offset, total);
+  };
+  const unsubscribe = observe((event) => {
+    if (
+      event.event === "mediaProgress" &&
+      event.token === transfer &&
+      event.transferred !== undefined &&
+      event.total !== undefined
+    )
+      update(event.transferred, event.total);
+  });
   try {
     const result = await native<Metadata>(
       "mediaOpen",
@@ -120,6 +145,7 @@ export async function readProjectMedia(
             ? "Update your workspace server to read this file."
             : "Couldn't open this project file. Try again."),
         result.status,
+        problem?.code === "too_large" ? problem.details?.byteSize : undefined,
       );
     }
     const { size, revision, mime } = result;
@@ -135,7 +161,7 @@ export async function readProjectMedia(
       throw invalid();
     const bytes = new Uint8Array(size);
     if (result.localStream) {
-      await readLocalStream(transfer, bytes, controller.signal, progress);
+      await readLocalStream(transfer, bytes, controller.signal, update);
       controller.signal.throwIfAborted();
       return { bytes, revision };
     }
@@ -156,11 +182,12 @@ export async function readProjectMedia(
       if (!chunk.length || chunk.length > size - offset) throw invalid();
       bytes.set(chunk, offset);
       offset += chunk.length;
-      progress?.(offset, size);
+      update(offset, size);
     }
     controller.signal.throwIfAborted();
     return { bytes, revision };
   } finally {
+    unsubscribe();
     lifetime.removeEventListener("abort", stop);
     signal.removeEventListener("abort", stop);
     await native("mediaClose", handle).catch(() => {});

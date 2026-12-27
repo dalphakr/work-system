@@ -62,6 +62,44 @@ function setup() {
 }
 const signal = () => new AbortController().signal;
 
+test("iPhone download counts stay scoped and never rewind while the file is decoded", async () => {
+  const workspace = setup();
+  const progress: [number, number][] = [];
+  const transport = handler;
+  let id: string | undefined;
+  const send = (token: string | undefined, transferred: number, total = 6) =>
+    device.workSystemReceive(
+      JSON.stringify({ event: "mediaProgress", token, transferred, total }),
+    );
+  handler = (message) => {
+    if (message.op === "mediaOpen") {
+      id = message.transfer;
+      send(randomUUID(), 3);
+      send(id, -1);
+      send(id, 1.5);
+      send(id, 7);
+      send(id, 2, 100 * 1024 ** 2);
+      send(id, 2);
+      send(id, 1);
+      send(id, 5);
+    }
+    return transport(message);
+  };
+  const result = await readProjectMedia(
+    workspace,
+    doc,
+    signal(),
+    (offset, total) => progress.push([offset, total]),
+  );
+  send(id, 8, 8);
+  assert.deepEqual(progress, [
+    [2, 6],
+    [5, 6],
+    [6, 6],
+  ]);
+  assert.deepEqual([...result.bytes], [1, 2, 3, 4, 5, 6]);
+});
+
 test("a completed file is reauthorized, never replayed across a changed access decision", async () => {
   const api = setup();
   const steps: number[] = [];

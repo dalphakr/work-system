@@ -74,7 +74,10 @@ test("a cancelled GitHub read releases the handle and a full-size recording stay
       }
     }
     await tap("Too large.pdf");
-    await expect(view.getByRole("alert")).toContainText(/too large/i);
+    await expect(view.getByRole("alert")).toContainText(
+      "Too large.pdf is 50.0 MB. Open it on desktop.",
+    );
+    await expect(view.getByRole("button", { name: /^Comments/ })).toBeEnabled();
     await button("Back");
     if (phone) {
       // The closed documents did not occupy any of the four handles.

@@ -25,6 +25,7 @@ export class RequestError extends Error {
     readonly code: string,
     message: string,
     readonly status: number,
+    readonly byteSize?: number,
   ) {
     super(message);
   }

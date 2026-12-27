@@ -96,6 +96,7 @@ export function FileHeader({
   title,
   context,
   bytes,
+  discussWhileOpening,
   revision,
   wrap,
   toggle,
@@ -108,6 +109,7 @@ export function FileHeader({
   title: string;
   context: string;
   bytes?: Uint8Array;
+  discussWhileOpening?: boolean;
   revision?: string;
   wrap: boolean;
   toggle?: () => void;
@@ -119,7 +121,7 @@ export function FileHeader({
   const ui = useApp();
   const copy = useCopy();
   const file =
-    origin.kind === "file" && !origin.ref && bytes
+    origin.kind === "file" && !origin.ref && (bytes || discussWhileOpening)
       ? { projectId: origin.projectId, path: origin.path }
       : undefined;
   const comments = useReaderDiscussion(
@@ -128,10 +130,10 @@ export function FileHeader({
   const mentions = useRead(
     c.fileMentions,
     file ?? { projectId: "", path: "" },
-    !!file,
+    !!(file && bytes),
   );
   const count =
-    file && ui.api.scopedDiscussions && mentions.isSuccess
+    file && bytes && ui.api.scopedDiscussions && mentions.isSuccess
       ? publicThreads(mentions.data.threads).length
       : undefined;
   const groups: FileAction[][] = [];
@@ -177,7 +179,7 @@ export function FileHeader({
       });
     groups.push(addresses);
   }
-  if (file) {
+  if (file && bytes) {
     const talk: FileAction[] = [];
     if (comments)
       talk.push({

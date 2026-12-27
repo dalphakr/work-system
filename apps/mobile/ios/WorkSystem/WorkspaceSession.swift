@@ -81,6 +81,13 @@ private struct Registration: Codable {
 }
 
 private final class TransportDelegate: NSObject, URLSessionDownloadDelegate {
+    private let progress: (@Sendable (Int64, Int64) -> Void)?
+
+    init(progress: (@Sendable (Int64, Int64) -> Void)? = nil) {
+        self.progress = progress
+        super.init()
+    }
+
     // URLSession owns the download URL until its async download returns. Do not
     // expose that URL or the workspace credentials to the document.
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
@@ -92,6 +99,16 @@ private final class TransportDelegate: NSObject, URLSessionDownloadDelegate {
         let limit = MediaTransfer.limit(downloadTask.response)
         if totalBytesWritten > limit || totalBytesExpectedToWrite > limit {
             downloadTask.cancel()
+            return
+        }
+        guard let progress, (downloadTask.response as? HTTPURLResponse)?.statusCode == 200,
+              totalBytesExpectedToWrite > 0, bytesWritten > 0,
+              totalBytesWritten >= bytesWritten, totalBytesWritten <= totalBytesExpectedToWrite else { return }
+        // Send the first and last count, and at most one event per percent in between.
+        let step = max(262_144, totalBytesExpectedToWrite / 100)
+        if totalBytesWritten == bytesWritten || totalBytesWritten == totalBytesExpectedToWrite ||
+           totalBytesWritten / step > (totalBytesWritten - bytesWritten) / step {
+            progress(totalBytesWritten, totalBytesExpectedToWrite)
         }
     }
 
@@ -262,7 +279,14 @@ final class WorkspaceSession {
         post.setValue("application/json", forHTTPHeaderField: "Content-Type")
         post.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         post.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (url, answer) = try await transport.download(for: post, delegate: TransportDelegate())
+        let delegate = TransportDelegate { [weak self] received, total in
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == start else { return }
+                self.emit?(["event": "mediaProgress", "token": token,
+                            "transferred": received, "total": total])
+            }
+        }
+        let (url, answer) = try await transport.download(for: post, delegate: delegate)
         // Closing the last file handle also releases the file on cancellation.
         defer { try? FileManager.default.removeItem(at: url) }
         try Task.checkCancellation()

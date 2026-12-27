@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { RequestError } from "../api";
 import { DocumentBody, useBlobUrl } from "../body";
 import { isDirect, nameOf, type Route } from "../navigation";
 import {
@@ -289,6 +290,11 @@ function Viewer({
       title={name}
       context={context}
       bytes={query.isSuccess ? bytes : undefined}
+      discussWhileOpening={
+        query.isPending ||
+        (query.error instanceof RequestError &&
+          query.error.code === "too_large")
+      }
       revision={revision}
       wrap={wrap}
       tools={bytes && file.kind === "pdf" ? tools : undefined}

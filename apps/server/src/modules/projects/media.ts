@@ -156,6 +156,7 @@ async function openMedia(
       "too_large",
       "This file is too large to preview.",
       413,
+      { byteSize: file.size },
     );
   const etag = `"${file.sha}"`;
   const match = state.headers.get("if-match");
