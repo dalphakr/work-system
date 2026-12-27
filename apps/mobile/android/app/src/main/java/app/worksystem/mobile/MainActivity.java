@@ -79,11 +79,11 @@ public final class MainActivity extends Activity {
         // scrim through the system insets without tinting the sheet itself.
         container = new FrameLayout(this) {
             @Override protected void onDraw(Canvas canvas) {
-                canvas.drawColor(statusBackground());
-                if (getPaddingBottom() == 0) return;
-                int save = canvas.save();
-                canvas.clipRect(0, getHeight() - getPaddingBottom(), getWidth(), getHeight());
                 canvas.drawColor(navigationBackground());
+                if (getPaddingTop() == 0) return;
+                int save = canvas.save();
+                canvas.clipRect(0, 0, getWidth(), getPaddingTop());
+                canvas.drawColor(statusBackground());
                 canvas.restoreToCount(save);
             }
         };
@@ -95,6 +95,9 @@ public final class MainActivity extends Activity {
         // Android 15 and later always draw behind system bars.
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
+            // The app already supplies an opaque surface and matching system
+            // icon tint. A second scrim washes out the three-button bar.
+            getWindow().setNavigationBarContrastEnforced(false);
             new WorkspaceInsets(container, height -> {
                 keyboard = height;
                 reportInsets();
