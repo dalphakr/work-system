@@ -179,6 +179,24 @@ export class Workspace {
         throw new DOMException("Cancelled", "AbortError");
       if (response.status < 200 || response.status >= 300) {
         const error = commandErrorResponse.safeParse(response.body).data?.error;
+        // Older servers reject the guard itself. Translate only that field
+        // error for the issue editor. Never retry without the guard.
+        if (
+          command.name === "projects.issue.update" &&
+          response.status === 400 &&
+          error?.code === "invalid_input" &&
+          (parsed.data as { issueOnly?: boolean }).issueOnly === true &&
+          error.details?.inputIssues?.some(
+            (issue) =>
+              issue.path === "" &&
+              issue.message === 'Unrecognized key: "issueOnly"',
+          )
+        )
+          throw new RequestError(
+            "issue_guard_unsupported",
+            error.message,
+            response.status,
+          );
         if (error?.code === "unauthenticated" && command.name !== "auth.signIn")
           this.expired?.();
         throw new RequestError(

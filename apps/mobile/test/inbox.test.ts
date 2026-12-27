@@ -15,6 +15,7 @@ import { commentDestination, readDiscussion } from "../src/discussion.ts";
 test("the mobile bridge requests matching list and badge filters without changing writes", async () => {
   const messages: { name: string; body: Record<string, unknown> }[] = [];
   const responses = new Map<string, unknown>();
+  const failures = new Map<string, { status: number; body: unknown }>();
   let current = false;
   const phone = {
     workSystemReceive(_data: string) {},
@@ -39,9 +40,10 @@ test("the mobile bridge requests matching list and badge filters without changin
                   ...(current && { supportsDiscussionScope: true }),
                 },
               }
-            : responses.has(message.name)
-              ? { status: 200, body: responses.get(message.name) }
-              : { status: 403 };
+            : (failures.get(message.name) ??
+              (responses.has(message.name)
+                ? { status: 200, body: responses.get(message.name) }
+                : { status: 403 }));
         queueMicrotask(() =>
           phone.workSystemReceive(JSON.stringify({ id: message.id, value })),
         );
@@ -162,6 +164,40 @@ test("the mobile bridge requests matching list and badge filters without changin
   }
   await rejected(api.call(issues.update, { threadId, priority: "low" }));
   assert.deepEqual(messages.at(-1)?.body, { threadId, priority: "low" });
+  // A server from before the guard rejects this key at the schema boundary.
+  // Distinguish it from both a linked pull and an invalid user edit.
+  for (const [status, code, issue, expected] of [
+    [
+      400,
+      "invalid_input",
+      'Unrecognized key: "issueOnly"',
+      "issue_guard_unsupported",
+    ],
+    [400, "invalid_input", 'Unrecognized key: "title"', "invalid_input"],
+    [409, "linked_pull_change", "", "linked_pull_change"],
+  ] as const) {
+    failures.set(issues.update.name, {
+      status,
+      body: {
+        error: {
+          code,
+          message: "The update could not be saved.",
+          details: { inputIssues: [{ path: "", message: issue }] },
+        },
+      },
+    });
+    const here = messages.length;
+    await assert.rejects(
+      api.call(issues.update, { threadId, status: "closed" }),
+      {
+        status,
+        code: expected,
+      },
+    );
+    assert.equal(messages.length, here + 1);
+    assert.equal(messages.at(-1)?.body.issueOnly, true);
+  }
+  failures.delete(issues.update.name);
   const before = messages.length;
   await assert.rejects(
     api.call(issues.update, {
