@@ -109,6 +109,8 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     private var deleteAlert = false
     private var atRoot = false
     private var keyboardLimit: NSLayoutConstraint?
+    private var keyboardGuide: NSLayoutConstraint?
+    private var keyboardPresented = false
     private var listLimit: NSLayoutConstraint?
     private weak var workspaceLimit: NSLayoutConstraint?
     private var keyboardFrame: CGRect?
@@ -158,7 +160,8 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         browser.addInteraction(hold)
         self.hold = hold
         let center = NotificationCenter.default
-        for event in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardDidChangeFrameNotification,
+        for event in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidShowNotification,
+                      UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardDidChangeFrameNotification,
                       UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification] {
             center.addObserver(self, selector: #selector(keyboardChanged(_:)), name: event, object: nil)
         }
@@ -241,6 +244,8 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         // end frame can include a taller WebKit accessory before the guide has moved.
         let guide = page.view.keyboardLayoutGuide
         if #available(iOS 17.0, *) { guide.usesBottomSafeArea = false }
+        let follow = browser.bottomAnchor.constraint(lessThanOrEqualTo: guide.topAnchor)
+        keyboardGuide = follow
         let limit = browser.bottomAnchor.constraint(lessThanOrEqualTo: page.view.bottomAnchor,
                                                    constant: -keyboardOverlap(in: page.view))
         keyboardLimit = limit
@@ -259,15 +264,16 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             browser.topAnchor.constraint(equalTo: page.view.topAnchor),
             browser.leadingAnchor.constraint(equalTo: page.view.leadingAnchor),
             browser.trailingAnchor.constraint(equalTo: page.view.trailingAnchor),
-            browser.bottomAnchor.constraint(lessThanOrEqualTo: guide.topAnchor),
             limit, edge, bottom
         ]
         NSLayoutConstraint.activate(constraints)
+        constraints.append(follow)
+        follow.isActive = keyboardPresented
         page.view.setNeedsLayout()
     }
 
     private func keyboardOverlap(in surface: UIView) -> CGFloat {
-        guard let frame = keyboardFrame, let window = surface.window else { return 0 }
+        guard keyboardPresented, let frame = keyboardFrame, let window = surface.window else { return 0 }
         let local = surface.convert(frame, from: window.screen.coordinateSpace)
         guard local.maxY >= surface.bounds.maxY else { return 0 }
         return max(0, surface.bounds.intersection(local).height)
@@ -276,15 +282,27 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     @objc private func keyboardChanged(_ notification: Notification) {
         guard let surface = page?.view, let window = surface.window else { return }
         if let screen = notification.object as? UIScreen, screen !== window.screen { return }
-        let hidden = notification.name == UIResponder.keyboardWillHideNotification ||
-            notification.name == UIResponder.keyboardDidHideNotification
-        keyboardFrame = hidden ? nil :
+        // WebKit can report a final accessory-sized frame after the keyboard
+        // has gone. Only a keyboard presentation starts a new layout session.
+        // Keep following the guide during an interactive dismissal.
+        switch notification.name {
+        case UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidShowNotification:
+            keyboardPresented = true
+            keyboardGuide?.isActive = true
+        case UIResponder.keyboardDidHideNotification:
+            keyboardPresented = false
+            keyboardGuide?.isActive = false
+        default:
+            guard keyboardPresented else { return }
+        }
+        let hiding = !keyboardPresented || notification.name == UIResponder.keyboardWillHideNotification
+        keyboardFrame = hiding ? nil :
             (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
         let overlap = keyboardOverlap(in: surface)
         keyboardLimit?.constant = -overlap
         // Commit the smaller WebKit viewport before the keyboard starts covering it.
         // The guide alone continues to constrain the view on the way back down.
-        if overlap > previousKeyboard {
+        if !keyboardPresented || overlap > previousKeyboard {
             UIView.performWithoutAnimation { surface.layoutIfNeeded() }
         }
         reportInsets()
@@ -330,7 +348,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                                   bottom: max(0, frame.maxY - bottom),
                                   right: max(0, frame.maxX - safe.maxX))
         var keyboard = keyboardOverlap(in: surface)
-        if #available(iOS 17.0, *) {
+        if #available(iOS 17.0, *), keyboardPresented {
             let guide = surface.keyboardLayoutGuide.layoutFrame
             if !guide.isEmpty { keyboard = max(keyboard, surface.bounds.maxY - guide.minY) }
         }

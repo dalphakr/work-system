@@ -551,6 +551,7 @@ export function useMessageMenu(
   const main: PostCommand[] = [],
     links: PostCommand[] = [],
     context: PostCommand[] = [],
+    replyEdit: PostCommand[] = [],
     edit: PostCommand[] = [],
     status: PostCommand[] = [],
     remove: PostCommand[] = [];
@@ -663,7 +664,7 @@ export function useMessageMenu(
     });
   }
   if (own)
-    edit.push({
+    (appleUI && parent ? replyEdit : edit).push({
       title: "Edit",
       icon: PencilIcon,
       image: "pencil",
@@ -705,7 +706,7 @@ export function useMessageMenu(
           dialog: true,
         }),
     });
-  const sections = [status, links, context, edit, remove].filter(
+  const sections = [replyEdit, status, links, context, edit, remove].filter(
     (group) => group.length,
   );
   let nativeGroups: MenuEntry[][] = [main, ...sections].filter(

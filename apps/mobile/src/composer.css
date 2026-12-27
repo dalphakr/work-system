@@ -10,7 +10,7 @@
 }
 /* The native accessory already leaves space above its glass. Keep the
    reported safe inset, without adding a second gap in the resized view. */
-:root[data-apple] .m-page > .m-compose[data-accessory] {
+:root[data-apple][data-accessory] .m-page > .m-compose {
   padding-bottom: var(--safe-bottom);
 }
 .m-sheet-body > .m-compose {
@@ -537,9 +537,9 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
 .m-stream-tail[data-delivery-keyboard] {
   --delivery-end: calc(12px - var(--delivery-trim, 0px));
 }
-:root[data-apple]
+:root[data-apple]:not([data-accessory])
   .m-timeline:has(.m-stream-tail:not([hidden]) > .m-compose-outbox)
-  > .m-compose[data-expanded]:not([data-accessory], [data-edit]) {
+  > .m-compose[data-expanded]:not([data-edit]) {
   padding-bottom: max(16px, 8px + var(--safe-bottom));
 }
 .m-pending-body {

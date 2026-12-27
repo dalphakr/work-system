@@ -434,6 +434,8 @@ final class PhoneFlow: XCTestCase {
         try p.launch()
         p.thread()
         p.capture("30-thread")
+        let attach = p.web.buttons["Attach"].firstMatch
+        let composerEdge = p.wait(attach, "Reply actions").frame.maxY
         p.more()
         p.wait(p.app.buttons["Share"].firstMatch, "Share")
         p.capture("31-thread-menu")
@@ -441,7 +443,13 @@ final class PhoneFlow: XCTestCase {
         p.wait(p.button("Mina Kim"), "Recipients loaded")
         p.capture("32-share")
         p.tap("Mina Kim")
-        p.capture("33-share-note")
+        let keyboard = p.app.keyboards.firstMatch
+        if keyboard.waitForExistence(timeout: 3) {
+            p.capture("share-note-keyboard")
+            let done = p.app.buttons["Done"].firstMatch
+            if done.exists && done.isHittable { done.tap() }
+        }
+        if keyboard.waitForNonExistence(timeout: 4) { p.capture("33-share-note") }
         p.close()
         p.more()
         p.native("View context")
@@ -459,11 +467,13 @@ final class PhoneFlow: XCTestCase {
         for (name, label) in [("36-shares", "Shares"), ("37-linked-issues", "Issues"), ("38-thread-files", "Files")] {
             p.control(label).tap()
             p.capture(name)
+            XCTAssertEqual(p.wait(attach, "Reply actions on " + label).frame.maxY, composerEdge, accuracy: 1)
         }
         p.control("Replies").tap()
         p.text("I’ll check the numbers.").tap()
         p.text("No replies yet")
         p.capture("39-subthread")
+        XCTAssertEqual(p.wait(attach, "Reply actions on the nested thread").frame.maxY, composerEdge, accuracy: 1)
     }
 
     @MainActor

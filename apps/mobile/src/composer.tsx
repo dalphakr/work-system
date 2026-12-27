@@ -74,7 +74,7 @@ import { withFailureTitle } from "./failure-text";
 import { useAppleContext } from "./ios";
 import { type MessageEdits, useEditSave } from "./message-edit";
 import { canEdit } from "./message-menu";
-import { appleUI, observe, pickFiles, randomId } from "./native";
+import { pickFiles, randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
 import { Group, IconButton, Row, State } from "./ui";
 import { useApp, useProjects, useRead } from "./workspace";
@@ -877,14 +877,6 @@ function WritingArea({
     send();
   }
   const dock = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const root = dock.current;
-    if (!appleUI || !root) return;
-    return observe((event) => {
-      if (event.event === "insets" && typeof event.keyboard === "number")
-        root.toggleAttribute("data-accessory", event.keyboard > 0);
-    });
-  }, []);
   useComposerLayout(
     dock,
     input,

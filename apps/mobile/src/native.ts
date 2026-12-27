@@ -138,6 +138,8 @@ function receive(text: string) {
     if (packet.event === "insets" && appleUI) {
       const root = document.documentElement;
       root.dataset.apple = "true";
+      if (typeof packet.keyboard === "number")
+        root.toggleAttribute("data-accessory", packet.keyboard > 0);
       for (const edge of ["top", "bottom", "left", "right"] as const) {
         const size = Math.max(0, packet[edge] ?? 0);
         root.style.setProperty(`--ios-${edge}`, `${size}px`);
