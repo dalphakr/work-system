@@ -34,28 +34,6 @@
   overscroll-behavior-y: contain;
   scrollbar-width: none;
 }
-.m-compose-card[data-more-above]::before,
-.m-compose-card[data-more-below] .m-compose-tools::before {
-  content: "";
-  display: block;
-  height: 16px;
-  pointer-events: none;
-}
-.m-compose-card[data-more-above]::before {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  margin-bottom: -16px;
-  background: linear-gradient(var(--m-fill), transparent);
-}
-:where(.m-compose-card[data-more-below]) .m-compose-tools {
-  box-shadow: 0 -1px 0 var(--m-line);
-}
-.m-compose-card[data-more-below] .m-compose-tools::before {
-  position: absolute;
-  inset: auto 0 100%;
-  background: linear-gradient(transparent, var(--m-fill));
-}
 .m-compose-main {
   display: flex;
   align-items: flex-end;
@@ -129,14 +107,216 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
 html:not([data-input="keyboard"]) .m-compose button:focus {
   outline: none;
 }
+.m-upload-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.m-upload-list,
+.m-upload-errors {
+  margin: 0;
+  list-style: none;
+  display: flex;
+  gap: 8px;
+  padding: 10px 10px 0;
+}
+.m-upload-errors {
+  flex-direction: column;
+}
+.m-upload-list {
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  padding-bottom: 8px;
+  margin-bottom: -8px;
+}
+.m-upload-tile {
+  --upload-flash: var(--m-ink);
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: 228px;
+  min-height: 56px;
+  padding: 0 4px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  gap: 10px;
+  background: var(--m-canvas);
+}
+.m-upload-errors .m-upload-tile {
+  --upload-flash: var(--destructive);
+  width: auto;
+  padding: 6px 0 6px 8px;
+  border-color: color-mix(in srgb, var(--destructive) 55%, transparent);
+}
+.m-upload-list > .m-upload-tile:only-child {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+.m-upload-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  color: var(--m-ink-nav);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--m-fill);
+}
+.m-upload-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.m-upload-preview:has(.m-upload-ring) img {
+  opacity: 0.35;
+}
+.m-upload-ring {
+  position: absolute;
+  inset: 6px;
+  width: 28px;
+  height: 28px;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke-width: 2.5;
+  stroke: color-mix(in srgb, var(--m-ink) 18%, transparent);
+}
+.m-upload-ring circle:last-child {
+  stroke: var(--m-ink);
+  stroke-linecap: round;
+  transition: stroke-dasharray 160ms linear;
+}
+.m-upload-text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  font: var(--t-label);
+}
+.m-upload-text > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.m-upload-text small {
+  color: var(--m-ink-2);
+  font: var(--t-caption);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.m-upload-tile .m-icon {
+  width: var(--m-hit);
+  height: var(--m-hit);
+  border-radius: 50%;
+}
+.m-upload-tile .m-upload-retry {
+  position: relative;
+  margin-right: -6px;
+  color: var(--m-ink);
+}
+.m-upload-retry::before {
+  content: "";
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--m-line-strong);
+}
+.m-upload-retry:active::before {
+  background: var(--m-press);
+}
+.m-upload-retry svg {
+  position: relative;
+  width: min(1.125rem, 27px);
+  height: min(1.125rem, 27px);
+  stroke-width: 2;
+}
+.m-upload-tile .m-upload-remove {
+  padding: calc((var(--m-hit) - 28px) / 2);
+  background-clip: content-box;
+  background-color: var(--m-fill);
+  color: var(--m-ink-nav);
+}
+.m-upload-remove svg {
+  width: min(0.875rem, 21px);
+  height: min(0.875rem, 21px);
+  stroke-width: 2.4;
+}
+.m-compose-outbox {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  padding: 8px 16px;
+}
+.m-compose-outbox > [data-pending-id] {
+  display: flex;
+  gap: 12px;
+  font: var(--t-body);
+  overflow-wrap: anywhere;
+}
+.m-compose-outbox > [data-pending-id] > div {
+  min-width: 0;
+  flex: 1;
+}
+.m-compose-outbox small {
+  font: var(--t-caption);
+  font-weight: 400;
+}
+.m-pending-body {
+  white-space: pre-wrap;
+}
+.m-pending-body [data-kind] {
+  font-weight: 500;
+}
+.m-pending-body [data-kind="person"] {
+  background: var(--m-fill);
+  border-radius: 4px;
+  padding: 0 2px;
+}
+.m-compose-outbox [data-pending-id]:not(:has([role="alert"])) .m-pending-body {
+  opacity: 0.55;
+}
+
+/* Keep long failure descriptions and both actions within the delivery
+   column at larger text sizes, including the in-stream portal. */
+.m-compose-outbox .m-problem > span,
+.m-compose-outbox :is(.m-outline, .m-ghost) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.m-compose-outbox :is(.m-outline, .m-ghost) {
+  min-height: var(--m-hit);
+  white-space: normal;
+}
+.m-compose-outbox .m-outline svg {
+  flex: none;
+  margin-top: 0;
+}
 .m-compose-tools {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
   display: flex;
   align-items: center;
   padding: 0 0 2px 4px;
   min-height: calc(var(--m-hit) + 2px);
+}
+.m-compose[data-expanded] .m-compose-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--m-fill);
+}
+.m-compose-card[data-wrap-fields] .m-compose-actions {
+  display: contents;
+}
+.m-compose-card[data-wrap-fields] .m-compose-tools {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   background: var(--m-fill);
 }
 .m-compose:not([data-expanded]) .m-compose-tools {
@@ -147,7 +327,35 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   min-height: var(--m-hit);
   padding: 0;
 }
+.m-compose-card[data-more-above]::before,
+.m-compose-card[data-more-below][data-wrap-fields] .m-compose-tools::before,
+.m-compose-card[data-more-below]:not([data-wrap-fields])
+  .m-compose-actions::before {
+  content: "";
+  display: block;
+  height: 16px;
+  pointer-events: none;
+}
+.m-compose-card[data-more-above]::before {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-bottom: -16px;
+  background: linear-gradient(var(--m-fill), transparent);
+}
+.m-compose-card[data-more-below][data-wrap-fields] .m-compose-tools,
+.m-compose-card[data-more-below]:not([data-wrap-fields]) .m-compose-actions {
+  box-shadow: inset 0 1px 0 var(--m-line);
+}
+.m-compose-card[data-more-below][data-wrap-fields] .m-compose-tools::before,
+.m-compose-card[data-more-below]:not([data-wrap-fields])
+  .m-compose-actions::before {
+  position: absolute;
+  inset: auto 0 100%;
+  background: linear-gradient(transparent, var(--m-fill));
+}
 .m-compose-tools .m-icon {
+  position: relative;
   width: var(--m-hit);
   height: var(--m-hit);
   padding: calc((var(--m-hit) - 40px) / 2);
@@ -166,9 +374,6 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 }
 .m-compose:not([data-expanded]) .m-compose-attach {
   color: var(--m-ink-nav);
-}
-:where(.m-compose[data-narrow-tools]) .m-type > span {
-  display: none;
 }
 .m-compose-tools .m-type svg {
   width: min(1rem, 24px);
@@ -250,8 +455,7 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   width: 18px;
   height: 18px;
 }
-.m-mirror span:last-child,
-.m-upload-list > div > span:nth-child(2) {
+.m-mirror span:last-child {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -265,6 +469,15 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   color: var(--primary-foreground);
   background: var(--primary);
   border-color: var(--primary);
+}
+.m-compose[data-narrow-tools] .m-type {
+  justify-content: center;
+  min-width: var(--m-hit);
+}
+.m-compose[data-narrow-tools] .m-type > span {
+  position: absolute;
+  visibility: hidden;
+  width: max-content;
 }
 .m-compose-token[data-kind="person"] {
   display: inline-block;
@@ -365,9 +578,11 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 }
 .m-suggestions .m-avatar {
   background: var(--m-fill);
-}
-.m-suggestions .m-avatar {
   border: 0;
+}
+:root[data-platform="android"] .m-suggestions .f-avatar {
+  min-width: min(2rem, 48px);
+  min-height: min(2rem, 48px);
 }
 .m-suggestions .m-row:is([data-current], :active) :is(.m-avatar, .f-avatar) {
   background: var(--m-raised);
@@ -397,35 +612,9 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 .m-compose[data-issue] .m-compose-token[data-kind="file"]::before {
   display: none;
 }
-html[data-input="keyboard"] .m-compose-tools button:focus-visible {
-  outline: 2px solid var(--m-focus-halo);
-  outline-offset: -2px;
-}
-html[data-input="keyboard"]
-  .m-compose
-  :is(.m-suggestions .m-row, .m-mirror):focus-visible {
-  position: relative;
-  outline: none;
-}
-html[data-input="keyboard"]
-  .m-compose
-  :is(.m-suggestions .m-row, .m-mirror):focus-visible::before {
-  content: "";
-  position: absolute;
-  inset: 2px 8px;
-  border-radius: 12px;
-  box-shadow:
-    inset 0 0 0 2px var(--m-focus-halo),
-    0 0 0 3px var(--m-focus-glow);
-  pointer-events: none;
-}
-.m-compose-info,
-.m-upload-list,
-.m-upload-list > div {
+.m-compose-info {
   display: flex;
   align-items: center;
-}
-.m-compose-info {
   padding: 0 16px;
   min-height: 42px;
   justify-content: space-between;
@@ -456,15 +645,15 @@ html[data-input="keyboard"]
   padding-inline: calc((var(--pitch, var(--m-hit)) - 40px) / 2);
   scroll-snap-align: start;
 }
-.m-format[data-left] {
+:is(.m-format, .m-issue-fields)[data-left] {
   -webkit-mask-image: linear-gradient(to right, transparent, black 24px);
   mask-image: linear-gradient(to right, transparent, black 24px);
 }
-.m-format[data-right] {
+:is(.m-format, .m-issue-fields)[data-right] {
   -webkit-mask-image: linear-gradient(to left, transparent, black 24px);
   mask-image: linear-gradient(to left, transparent, black 24px);
 }
-.m-format[data-left][data-right] {
+:is(.m-format, .m-issue-fields)[data-left][data-right] {
   -webkit-mask-image: linear-gradient(
     to right,
     transparent,
@@ -480,93 +669,59 @@ html[data-input="keyboard"]
     transparent
   );
 }
-.m-upload-list {
-  position: relative;
-  gap: 8px;
-  overflow: auto;
-  padding: 10px;
-}
-.m-upload-list > div {
-  flex: none;
-  width: 228px;
-  height: 56px;
-  border-radius: 12px;
-  gap: 10px;
-  padding-left: 9px;
-  background: var(--m-canvas);
-  font: var(--t-label);
-}
-.m-upload-preview {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  flex: none;
-  color: var(--m-ink);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--m-fill);
-}
-.m-upload-preview img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 0.5;
-}
-.m-upload-list .m-upload-preview svg {
-  position: relative;
-}
-.m-upload-list small {
-  display: block;
-  font: var(--t-caption);
-  font-weight: 400;
-}
-.m-upload-list .m-icon {
-  width: 44px;
-  height: 44px;
-  margin-left: auto;
-  border-radius: 50%;
-}
-.m-upload-list .m-icon svg {
-  padding: 7px;
-  background: var(--m-fill);
-  border-radius: 50%;
-  width: 28px;
-  height: 28px;
-}
-.m-compose-outbox {
-  flex: none;
-  max-height: 30%;
-  overflow: auto;
-  padding: 8px 16px;
-}
-.m-compose-outbox > [data-pending-id] {
-  display: flex;
-  gap: 12px;
-  font: var(--t-body);
-  overflow-wrap: anywhere;
-}
-.m-compose-outbox > [data-pending-id] > div {
+/* Keep the existing wrapped Android fallback when the fields cannot fit. */
+.m-compose-issue-group {
   min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
 }
-.m-compose-outbox small {
-  font: var(--t-caption);
-  font-weight: 400;
+:root[data-platform="ios"] .m-compose-actions .m-issue-fields {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  scroll-padding-inline: 24px;
 }
-.m-pending-body {
-  white-space: pre-wrap;
+.m-upload-errors small {
+  color: var(--destructive);
 }
-.m-pending-body [data-kind] {
-  font-weight: 500;
+html[data-input="keyboard"] .m-compose-tools .m-icon:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
-.m-pending-body [data-kind="person"] {
-  background: var(--m-fill);
-  border-radius: 4px;
-  padding: 0 2px;
+html[data-input="keyboard"] .m-compose-tools .m-icon:focus-visible::after {
+  content: "";
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--m-ink-2);
+  pointer-events: none;
 }
-.m-compose-outbox [data-pending-id]:not(:has([role="alert"])) .m-pending-body {
-  opacity: 0.55;
+html[data-input="keyboard"] .m-compose-tools .m-send:focus-visible::after {
+  width: 34px;
+  height: 34px;
+}
+html[data-input="keyboard"] .m-compose-tools .m-type:focus-visible {
+  outline: 2px solid var(--m-ink-2);
+  outline-offset: -2px;
+}
+html[data-input="keyboard"]
+  .m-compose
+  :is(.m-suggestions .m-row, .m-mirror):focus-visible {
+  position: relative;
+  outline: none;
+}
+html[data-input="keyboard"]
+  .m-compose
+  :is(.m-suggestions .m-row, .m-mirror):focus-visible::before {
+  content: "";
+  position: absolute;
+  inset: 2px 8px;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 2px var(--m-focus-halo),
+    0 0 0 3px var(--m-focus-glow);
+  pointer-events: none;
 }

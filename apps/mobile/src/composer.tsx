@@ -412,8 +412,10 @@ function WritingArea({
   function snapshot() {
     const el = input.current;
     if (!el || document.activeElement !== el || held.current) return;
-    const { caret: selection } = readEditor(el);
-    if (selection) remember(selection);
+    const { body, caret: selection } = readEditor(el);
+    // A document selection event can precede the corresponding input.
+    // Its offsets must never be applied to a different draft revision.
+    if (selection && body === shadow.current.body) remember(selection);
   }
   useLayoutEffect(() => {
     const el = input.current;
@@ -442,10 +444,7 @@ function WritingArea({
 
   function send() {
     if (!active() || busy || marked.current) return;
-    if (uploads.pending()) {
-      ui.toast("Wait for uploads to finish");
-      return;
-    }
+    if (uploads.warnIfPending()) return;
     const value = shadow.current;
     if (!value.body.trim() && (!value.files.length || value.issue)) return;
     if (value.issue && !canIssue) {
@@ -697,7 +696,7 @@ function WritingArea({
     }
     if (option.name === "Code block") {
       nextStyle.current = undefined;
-      const prefix = from && body[from - 1] !== "\n" ? "\n" + mark : mark;
+      const prefix = from && body[from - 1] !== "\n" ? `\n${mark}` : mark;
       const extra = end < body.length && body[end] !== "\n" ? "\n" : "";
       replace(
         prefix + selected + suffix + extra,
@@ -751,6 +750,7 @@ function WritingArea({
     input,
     expanded,
     toolbar,
+    hasIssue,
     trigger?.[0],
     !current.body && !composing ? label : undefined,
   );
@@ -857,7 +857,7 @@ function WritingArea({
             return;
           if (
             e.target.matches(
-              ".m-compose, .m-compose-card, .m-compose-main, .m-compose-tools",
+              ".m-compose, .m-compose-card, .m-compose-main, .m-compose-tools, .m-compose-actions",
             ) &&
             !marked.current
           ) {
@@ -884,13 +884,21 @@ function WritingArea({
           if (held.current) release();
         }}
         onBlur={(e) => {
-          if (
-            !held.current &&
-            !marked.current &&
-            !e.currentTarget.contains(e.relatedTarget) &&
-            !document.querySelector("dialog[open]")
-          )
-            setWriting(false);
+          const root = e.currentTarget;
+          if (held.current || marked.current || root.contains(e.relatedTarget))
+            return;
+          // A WebView can dispatch focusout with no next target while
+          // retaining the editing host. Never steal focus to reopen a list.
+          queueMicrotask(() => {
+            if (
+              root.isConnected &&
+              !held.current &&
+              !marked.current &&
+              !root.contains(root.ownerDocument.activeElement) &&
+              !root.ownerDocument.querySelector("dialog[open]")
+            )
+              setWriting(false);
+          });
         }}
       >
         <input
@@ -964,6 +972,7 @@ function WritingArea({
           <UploadStrip
             files={current.files}
             jobs={uploads.jobs}
+            attention={uploads.attention}
             retry={uploads.start}
             disabled={busy}
             remove={(id) => {
@@ -1094,159 +1103,163 @@ function WritingArea({
               }}
             />
           </div>
-          {current.issue && (
-            <ComposerIssueFields
-              value={current.issue}
-              update={(patch) => {
-                const { issue } = shadow.current;
-                if (issue) update({ issue: { ...issue, ...patch } });
-              }}
-              details={issue}
-              showPriority={(body) => show("Priority", body)}
-            />
-          )}
-          {showMirror && (
-            /* biome-ignore lint/a11y/useSemanticElements: Preserve the editing host and software keyboard when toggling this row. */
-            <button
-              className="m-mirror"
-              role="checkbox"
-              type="button"
-              aria-checked={mirror}
-              onClick={() => {
-                update({ mirror: !shadow.current.mirror });
-                resume();
-              }}
-            >
-              <span aria-hidden>
-                {mirror && <CheckIcon size={14} strokeWidth={3} />}
-              </span>
-              <span>Also send to {destination}</span>
-            </button>
-          )}
-          <div className="m-compose-tools">
-            <IconButton
-              className="m-compose-attach"
-              data-apple-trigger={menu.token}
-              label="Attach"
-              icon={PlusIcon}
-              disabled={busy}
-              onClick={(e) => {
-                if (menu.token) menu.present(e.currentTarget);
-                else
-                  show(
-                    "Attach",
-                    <Group>
-                      {choices.map((v) => (
-                        <Row
-                          key={v.title}
-                          icon={v.icon}
-                          label={v.title}
-                          onClick={v.run}
-                        />
-                      ))}
-                    </Group>,
-                  );
-              }}
-            />
-            {expanded && (
-              <>
-                <IconButton
-                  icon={TypeIcon}
-                  label="Formatting"
-                  disabled={busy}
-                  aria-pressed={toolbar}
-                  aria-expanded={toolbar}
-                  onClick={() => {
-                    toggleToolbar(!toolbar);
-                    resume();
-                  }}
-                />
-                {toolbar ? (
-                  <>
-                    <span aria-hidden className="m-format-divider" />
-                    <div
-                      className="m-format"
-                      role="toolbar"
-                      aria-label="Formatting tools"
-                    >
-                      {options.map((v) => (
-                        <IconButton
-                          key={v.name}
-                          label={v.name}
-                          icon={v.icon}
-                          disabled={busy}
-                          aria-pressed={
-                            v.name === "Code block" || v.name === "Link"
-                              ? undefined
-                              : (v.end ? inline : block) === v.text
-                          }
-                          onFocus={(event) => revealTool(event.currentTarget)}
-                          onClick={(event) => {
-                            revealTool(event.currentTarget);
-                            format(v);
-                          }}
-                        />
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <IconButton
-                      icon={AtSignIcon}
-                      className="m-compose-mention"
-                      label="Mention someone"
-                      disabled={busy || !channel}
-                      onClick={() => {
-                        const start = caret.current.start;
-                        insert(
-                          `${
-                            start &&
-                            !/\s/.test(shadow.current.body[start - 1] ?? "")
-                              ? " "
-                              : ""
-                          }@`,
-                        );
-                      }}
-                    />
-                    {canIssue && (
-                      <button
-                        type="button"
-                        className="m-type"
-                        aria-pressed={hasIssue}
-                        aria-description={
-                          parent
-                            ? "Creates a sub-issue of this thread"
-                            : project
-                              ? `Creates an issue in ${project.name}`
-                              : undefined
-                        }
-                        aria-label="Issue"
-                        onClick={toggleIssue}
-                      >
-                        <ListTodoIcon aria-hidden size={16} strokeWidth={2} />
-                        <span>Issue</span>
-                      </button>
-                    )}
-                  </>
-                )}
-                <IconButton
-                  className="m-send"
-                  icon={edit ? CheckIcon : SendHorizontalIcon}
-                  label={
-                    edit
-                      ? "Save"
-                      : hasIssue
-                        ? "Send as issue"
-                        : mirror
-                          ? `Send to thread and ${destination}`
-                          : "Send"
-                  }
-                  disabled={disabled && !uploads.jobs.length}
-                  aria-disabled={disabled || !!uploads.jobs.length}
-                  onClick={confirm}
-                />
-              </>
+          <div className="m-compose-actions">
+            {current.issue && (
+              <ComposerIssueFields
+                value={current.issue}
+                update={(patch) => {
+                  const { issue } = shadow.current;
+                  if (issue) update({ issue: { ...issue, ...patch } });
+                }}
+                details={issue}
+                showPriority={(body) => show("Priority", body)}
+              />
             )}
+            {showMirror && (
+              /* biome-ignore lint/a11y/useSemanticElements: Preserve the editing host and software keyboard when toggling this row. */
+              <button
+                className="m-mirror"
+                role="checkbox"
+                type="button"
+                aria-checked={mirror}
+                onClick={() => {
+                  update({ mirror: !shadow.current.mirror });
+                  resume();
+                }}
+              >
+                <span aria-hidden>
+                  {mirror && <CheckIcon size={14} strokeWidth={3} />}
+                </span>
+                <span>Also send to {destination}</span>
+              </button>
+            )}
+            <div className="m-compose-tools">
+              <IconButton
+                className="m-compose-attach"
+                data-apple-trigger={menu.token}
+                label="Attach"
+                icon={PlusIcon}
+                disabled={busy}
+                onClick={(e) => {
+                  if (menu.token) menu.present(e.currentTarget);
+                  else
+                    show(
+                      "Attach",
+                      <Group>
+                        {choices.map((v) => (
+                          <Row
+                            key={v.title}
+                            icon={v.icon}
+                            label={v.title}
+                            onClick={v.run}
+                          />
+                        ))}
+                      </Group>,
+                    );
+                }}
+              />
+              {expanded && (
+                <>
+                  <IconButton
+                    icon={TypeIcon}
+                    label="Formatting"
+                    disabled={busy}
+                    aria-pressed={toolbar}
+                    aria-expanded={toolbar}
+                    onClick={() => {
+                      toggleToolbar(!toolbar);
+                      resume();
+                    }}
+                  />
+                  {toolbar ? (
+                    <>
+                      <span aria-hidden className="m-format-divider" />
+                      <div
+                        className="m-format"
+                        role="toolbar"
+                        aria-label="Formatting tools"
+                      >
+                        {options.map((v) => (
+                          <IconButton
+                            key={v.name}
+                            label={v.name}
+                            icon={v.icon}
+                            disabled={busy}
+                            aria-pressed={
+                              v.name === "Code block" || v.name === "Link"
+                                ? undefined
+                                : (v.end ? inline : block) === v.text
+                            }
+                            onFocus={(event) => revealTool(event.currentTarget)}
+                            onClick={(event) => {
+                              revealTool(event.currentTarget);
+                              format(v);
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <IconButton
+                        icon={AtSignIcon}
+                        className="m-compose-mention"
+                        label="Mention someone"
+                        disabled={busy || !channel}
+                        onClick={() => {
+                          const start = caret.current.start;
+                          insert(
+                            `${
+                              start &&
+                              !/\s/.test(shadow.current.body[start - 1] ?? "")
+                                ? " "
+                                : ""
+                            }@`,
+                          );
+                        }}
+                      />
+                      {canIssue && (
+                        <button
+                          type="button"
+                          className="m-type"
+                          aria-pressed={hasIssue}
+                          aria-description={
+                            parent
+                              ? "Creates a sub-issue of this thread"
+                              : project
+                                ? `Creates an issue in ${project.name}`
+                                : undefined
+                          }
+                          aria-label="Issue"
+                          onClick={toggleIssue}
+                        >
+                          <ListTodoIcon aria-hidden size={16} strokeWidth={2} />
+                          <span>Issue</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                  <IconButton
+                    className="m-send"
+                    icon={edit ? CheckIcon : SendHorizontalIcon}
+                    label={
+                      edit
+                        ? "Save"
+                        : hasIssue
+                          ? "Send as issue"
+                          : mirror
+                            ? `Send to thread and ${destination}`
+                            : "Send"
+                    }
+                    disabled={disabled && !uploads.jobs.length}
+                    aria-disabled={disabled || !!uploads.jobs.length}
+                    aria-description={uploads.blockedWhy}
+                    title={uploads.blockedWhy}
+                    onClick={confirm}
+                  />
+                </>
+              )}
+            </div>
           </div>
         </div>
       </section>

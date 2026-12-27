@@ -165,33 +165,50 @@ export function ComposerIssueFields({
       day: "numeric",
     });
   return (
-    <fieldset className="m-issue-fields" aria-label="Issue fields">
-      <PriorityPicker
-        composer
-        showPriority={showPriority}
-        value={value.priority}
-        change={(priority) => update({ priority })}
-      />
-      <button
-        type="button"
-        className="m-issue-field"
-        aria-label={`Status: ${statusNames[value.status]}`}
-        aria-haspopup="dialog"
-        onClick={details}
+    <fieldset className="m-compose-issue-group" aria-label="Issue fields">
+      <div
+        className="m-issue-fields"
+        onFocusCapture={(event) => {
+          const row = event.currentTarget;
+          const field = event.target.closest(".m-issue-field");
+          if (!field || row.scrollWidth <= row.clientWidth) return;
+          const box = row.getBoundingClientRect();
+          const chip = field.getBoundingClientRect();
+          if (chip.left < box.left + 24)
+            row.scrollLeft += chip.left - box.left - 24;
+          else if (chip.right > box.right - 24)
+            row.scrollLeft += chip.right - box.right + 24;
+        }}
       >
-        <Status size={16} aria-hidden />
-        {statusNames[value.status]}
-      </button>
-      <label className="m-issue-field" data-unset={!day || undefined}>
-        <CalendarIcon size={16} aria-hidden />
-        {day || "Due date"}
-        <input
-          type="date"
-          aria-label={day ? `Due ${day}` : "Set due date"}
-          value={value.dueDate ?? ""}
-          onChange={(event) => update({ dueDate: event.target.value || null })}
+        <PriorityPicker
+          composer
+          showPriority={showPriority}
+          value={value.priority}
+          change={(priority) => update({ priority })}
         />
-      </label>
+        <button
+          type="button"
+          className="m-issue-field"
+          aria-label={`Status: ${statusNames[value.status]}`}
+          aria-haspopup="dialog"
+          onClick={details}
+        >
+          <Status size={16} aria-hidden />
+          {statusNames[value.status]}
+        </button>
+        <label className="m-issue-field" data-unset={!day || undefined}>
+          <CalendarIcon size={16} aria-hidden />
+          {day || "Due date"}
+          <input
+            type="date"
+            aria-label={day ? `Due ${day}` : "Set due date"}
+            value={value.dueDate ?? ""}
+            onChange={(event) =>
+              update({ dueDate: event.target.value || null })
+            }
+          />
+        </label>
+      </div>
     </fieldset>
   );
 }

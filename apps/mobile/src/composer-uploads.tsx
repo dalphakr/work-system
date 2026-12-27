@@ -1,7 +1,12 @@
 import { maxAttachmentBytes } from "@work-system/protocol/conversations";
-import { FileIcon, RotateCwIcon, XIcon } from "lucide-react";
+import { FileTextIcon, RotateCwIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { messageOf, type Workspace } from "./api";
+import {
+  uploadBlocker,
+  uploadFailure,
+  uploadPercent,
+} from "./composer-uploads-state";
 import type { Draft } from "./drafts";
 import { randomId } from "./native";
 import { fileSize, type Upload, upload } from "./transfer";
@@ -10,27 +15,29 @@ import { useApp } from "./workspace";
 
 type Attachment = Draft["files"][number];
 function Thumbnail({ file, percent }: { file?: File; percent?: number }) {
-  const [url, set] = useState<string>();
+  // The completed tile keeps its key and its local thumbnail. The File
+  // never enters draft storage and is released when its tile leaves.
+  const [source] = useState(() =>
+    file && /^image\/(png|jpeg|webp|gif)$/.test(file.type) ? file : undefined,
+  );
+  const preview = useRef<HTMLImageElement>(null);
   useEffect(() => {
-    if (!file || !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) return;
-    const src = URL.createObjectURL(file);
-    set(src);
+    if (!source || !preview.current) return;
+    const src = URL.createObjectURL(source);
+    preview.current.src = src;
     return () => URL.revokeObjectURL(src);
-  }, [file]);
+  }, [source]);
   return (
     <span aria-hidden className="m-upload-preview">
-      {url ? <img alt="" src={url} /> : <FileIcon size={20} />}
+      {source ? <img alt="" ref={preview} /> : <FileTextIcon size={20} />}
       {percent !== undefined && (
-        <svg aria-hidden="true" width="28" height="28" viewBox="0 0 28 28">
+        <svg aria-hidden="true" className="m-upload-ring" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" pathLength="100" />
           <circle
-            cx="14"
-            cy="14"
-            r="11"
+            cx="12"
+            cy="12"
+            r="9"
             pathLength="100"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="3"
-            strokeLinecap="round"
             strokeDasharray={`${percent} 100`}
           />
         </svg>
@@ -39,78 +46,142 @@ function Thumbnail({ file, percent }: { file?: File; percent?: number }) {
   );
 }
 
+type Attention = NonNullable<ReturnType<typeof uploadBlocker>> & {
+  press: number;
+};
+
+// Only move the attachment strip and card, never the timeline or the page.
+function revealUpload(tile: HTMLElement) {
+  const strip = tile.closest<HTMLElement>(".m-upload-list");
+  const card = tile.closest<HTMLElement>(".m-compose-card");
+  if (strip && strip.scrollWidth > strip.clientWidth) {
+    const item = tile.getBoundingClientRect();
+    const box = strip.getBoundingClientRect();
+    if (item.left < box.left) strip.scrollLeft += item.left - box.left - 10;
+    else if (item.right > box.right)
+      strip.scrollLeft += item.right - box.right + 10;
+  }
+  if (!card || card.scrollHeight <= card.clientHeight) return;
+  const top = card.getBoundingClientRect().top;
+  const bottom = card
+    .querySelector(
+      card.hasAttribute("data-wrap-fields")
+        ? ".m-compose-tools"
+        : ".m-compose-actions",
+    )
+    ?.getBoundingClientRect().top;
+  if (bottom === undefined) return;
+  const item = tile.getBoundingClientRect();
+  if (item.top < top || item.height > bottom - top)
+    card.scrollTop += item.top - top - 10;
+  else if (item.bottom > bottom) card.scrollTop += item.bottom - bottom + 8;
+}
+
 export function UploadStrip({
   files,
   jobs,
   remove,
   retry,
   disabled,
+  attention,
 }: {
   files: Attachment[];
   jobs: Upload[];
   remove: (id: string) => void;
   retry: (job: Upload) => void;
   disabled: boolean;
+  attention?: Attention;
 }) {
-  const list = useRef<HTMLDivElement>(null);
-  const last = jobs.at(-1)?.id ?? files.at(-1)?.id;
-  const failed = jobs.find((v) => v.error)?.id;
+  const root = useRef<HTMLDivElement>(null);
+  const failed = jobs.filter((v) => v.error);
+  const strip = [...files, ...jobs.filter((v) => !v.error)];
+  const last = strip.at(-1)?.id;
+  const firstError = failed[0]?.id;
   useLayoutEffect(() => {
-    const el = list.current;
-    const tile =
-      el && Array.from(el.children).find((v) => v.id === (failed ?? last));
-    if (el && tile instanceof HTMLElement)
-      el.scrollLeft = tile.offsetLeft + tile.offsetWidth - el.clientWidth;
-  }, [last, failed]);
-  if (!files.length && !jobs.length) return null;
-  return (
-    <div ref={list} className="m-upload-list">
-      {files.map((f) => (
-        <div id={f.id} key={f.id}>
-          <Thumbnail />
-          <span>
-            {f.name}
-            <small>{f.size !== undefined && fileSize(f.size)}</small>
-          </span>
+    const tile = root.current?.querySelector<HTMLElement>(
+      firstError ? ".m-upload-errors > li" : ".m-upload-list > li:last-child",
+    );
+    if (tile) revealUpload(tile);
+  }, [last, firstError]);
+  useLayoutEffect(() => {
+    if (!attention || !root.current) return;
+    let first = true;
+    for (const tile of root.current.querySelectorAll<HTMLElement>(
+      ".m-upload-tile",
+    )) {
+      if (!attention.ids.includes(tile.id)) continue;
+      if (first) revealUpload(tile);
+      first = false;
+      const ring =
+        "0 0 0 3px color-mix(in srgb, var(--upload-flash) 40%, transparent)";
+      tile.animate(
+        [
+          { boxShadow: "none" },
+          { boxShadow: ring, offset: 0.15 },
+          { boxShadow: ring, offset: 0.6 },
+          { boxShadow: "0 0 0 3px transparent" },
+        ],
+        { duration: 1000, easing: "ease-out" },
+      );
+    }
+  }, [attention]);
+
+  function tile(item: Attachment | Upload) {
+    const job = "file" in item ? item : undefined;
+    const file = "file" in item ? item.file : item;
+    const error = job?.error;
+    const percent =
+      job && !error ? uploadPercent(job.offset, job.file.size) : undefined;
+    return (
+      <li key={item.id} id={item.id} className="m-upload-tile">
+        <Thumbnail file={job?.file} percent={percent} />
+        <span className="m-upload-text">
+          <span>{file.name}</span>
+          <small role={error ? "alert" : undefined}>
+            {error
+              ? uploadFailure(error)
+              : percent !== undefined
+                ? `Uploading… ${percent}%`
+                : file.size !== undefined && fileSize(file.size)}
+          </small>
+        </span>
+        {job && error && (
           <IconButton
-            icon={XIcon}
-            label={`Remove ${f.name}`}
+            className="m-upload-retry"
+            icon={RotateCwIcon}
+            label={`Try again, ${file.name}`}
             disabled={disabled}
-            onClick={() => remove(f.id)}
+            onClick={() => retry(job)}
           />
-        </div>
-      ))}
-      {jobs.map((job) => {
-        const percent = Math.floor(
-          (job.offset / Math.max(1, job.file.size)) * 100,
-        );
-        return (
-          <div id={job.id} key={job.id}>
-            <Thumbnail
-              file={job.file}
-              percent={job.error ? undefined : percent}
-            />
-            <span>
-              {job.file.name}
-              <small role={job.error ? "alert" : undefined}>
-                {job.error || `Uploading… ${percent}%`}
-              </small>
-            </span>
-            {job.error && (
-              <IconButton
-                icon={RotateCwIcon}
-                label="Retry upload"
-                onClick={() => retry(job)}
-              />
-            )}
-            <IconButton
-              icon={XIcon}
-              label={`Cancel ${job.file.name}`}
-              onClick={() => remove(job.id)}
-            />
-          </div>
-        );
-      })}
+        )}
+        <IconButton
+          className="m-upload-remove"
+          icon={XIcon}
+          label={`Remove ${file.name}`}
+          disabled={disabled}
+          onClick={() => remove(item.id)}
+        />
+      </li>
+    );
+  }
+  return (
+    <div className="m-uploads" ref={root}>
+      <div className="m-upload-announcement" role="status" aria-atomic="true">
+        {attention && <span key={attention.press}>{attention.message}</span>}
+      </div>
+      {!!failed.length && (
+        <ul
+          aria-label="Attachments that need attention"
+          className="m-upload-errors"
+        >
+          {failed.map(tile)}
+        </ul>
+      )}
+      {!!strip.length && (
+        <ul aria-label="Attachments" className="m-upload-list">
+          {strip.map(tile)}
+        </ul>
+      )}
     </div>
   );
 }
@@ -127,10 +198,30 @@ export function useUploads(
   const [jobs, setJobs] = useState<Upload[]>(() =>
     place ? (paused.get(ui.api)?.get(place) ?? []) : [],
   );
+  const [attention, notify] = useState<Attention>();
   const controllers = useRef(new Map<string, AbortController>());
   const current = useRef(jobs);
   function replace(next: Upload[]) {
+    const previous = current.current;
     current.current = next;
+    // Save every acknowledged offset for resume. Only repaint the editor
+    // when a visible percentage, error or attachment actually changes.
+    if (
+      previous.length !== next.length ||
+      next.some(
+        (job, i) =>
+          job.id !== previous[i]?.id || job.error !== previous[i]?.error,
+      )
+    ) {
+      notify(undefined);
+    } else if (
+      next.every(
+        (job, i) =>
+          uploadPercent(job.offset, job.file.size) ===
+          uploadPercent(previous[i]?.offset ?? 0, job.file.size),
+      )
+    )
+      return;
     setJobs(next);
   }
   useLayoutEffect(() => {
@@ -205,6 +296,13 @@ export function useUploads(
     cancel,
     start,
     add,
-    pending: () => current.current.length > 0,
+    attention,
+    blockedWhy: uploadBlocker(jobs)?.message,
+    warnIfPending() {
+      const blocker = uploadBlocker(current.current);
+      if (!blocker) return false;
+      notify((last) => ({ ...blocker, press: (last?.press ?? 0) + 1 }));
+      return true;
+    },
   };
 }

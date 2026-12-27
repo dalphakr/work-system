@@ -35,6 +35,27 @@ export function stripPitch(width: number, hit: number, tools: number) {
   return shown >= 2.5 ? width / shown : hit;
 }
 
+// Attach, Formatting, Mention and Send keep their full touch targets.
+// Measure the uncollapsed label even while the button is icon-only.
+export function issueLabelFits(
+  width: number,
+  hit: number,
+  icon: number,
+  label: number,
+) {
+  const insets = 4 + 2;
+  const pill = 10 + icon + 6 + label + 10;
+  return insets + 4 * hit + pill <= width;
+}
+
+function stripEdges(strip: HTMLElement) {
+  strip.toggleAttribute("data-left", strip.scrollLeft > 2);
+  strip.toggleAttribute(
+    "data-right",
+    strip.scrollWidth - strip.scrollLeft - strip.clientWidth > 2,
+  );
+}
+
 // Only scroll the tool strip. scrollIntoView can also move the card and
 // the conversation, especially when the software keyboard is visible.
 export function revealTool(button: HTMLElement) {
@@ -76,7 +97,11 @@ function revealCaret(editor: HTMLElement, card: HTMLElement) {
     editor.scrollTop = editor.scrollHeight;
     caret = text;
   }
-  const tools = card.querySelector(".m-compose-tools");
+  const tools = card.querySelector(
+    card.hasAttribute("data-wrap-fields")
+      ? ".m-compose-tools"
+      : ".m-compose-actions",
+  );
   if (!tools || card.scrollHeight <= card.clientHeight) return;
   const top = card.getBoundingClientRect().top;
   const bottom = tools.getBoundingClientRect().top;
@@ -95,6 +120,7 @@ export function useComposerLayout(
   input: RefObject<HTMLElement | null>,
   expanded: boolean,
   toolbar: boolean,
+  hasIssue: boolean,
   trigger: string | undefined,
   placeholder: string | undefined,
 ) {
@@ -122,6 +148,9 @@ export function useComposerLayout(
       );
     };
     if (!expanded) {
+      card.removeAttribute("data-more-above");
+      card.removeAttribute("data-more-below");
+      card.removeAttribute("data-wrap-fields");
       root.style.removeProperty("--compose-list");
       root.style.removeProperty("--compose-lines");
       const size = new ResizeObserver(measurePlaceholder);
@@ -133,6 +162,11 @@ export function useComposerLayout(
     const scroll = page?.querySelector<HTMLElement>(":scope > .m-scroll");
     const panel = page?.closest<HTMLElement>(".m-sheet-panel");
     const tools = card.querySelector<HTMLElement>(".m-compose-tools");
+    const actions = card.querySelector<HTMLElement>(".m-compose-actions");
+    const uploads = card.querySelector<HTMLElement>(".m-uploads");
+    const fields = hasIssue
+      ? card.querySelector<HTMLElement>(".m-issue-fields")
+      : null;
     const list = trigger
       ? root.querySelector<HTMLElement>(".m-suggestions")
       : null;
@@ -143,13 +177,8 @@ export function useComposerLayout(
         "data-more-below",
         card.scrollHeight - card.clientHeight - card.scrollTop > 2,
       );
-      if (strip) {
-        strip.toggleAttribute("data-left", strip.scrollLeft > 2);
-        strip.toggleAttribute(
-          "data-right",
-          strip.scrollWidth - strip.scrollLeft - strip.clientWidth > 2,
-        );
-      }
+      if (strip) stripEdges(strip);
+      if (fields) stripEdges(fields);
     };
     const fit = () => {
       if (!root.clientWidth) return;
@@ -169,6 +198,16 @@ export function useComposerLayout(
       }
       const line = Number.parseFloat(getComputedStyle(editor).lineHeight);
       if (!line || space <= 0) return;
+      // A wrapped fallback must not cover the entire editing viewport.
+      const firstField = fields?.firstElementChild;
+      const lastField = fields?.lastElementChild;
+      card.toggleAttribute(
+        "data-wrap-fields",
+        !!firstField &&
+          !!lastField &&
+          lastField.getBoundingClientRect().top >
+            firstField.getBoundingClientRect().top + 1,
+      );
       const listHeight = panel && list ? list.offsetHeight : 0;
       const extra = root.offsetHeight - card.offsetHeight - listHeight;
       const rest = card.scrollHeight - editor.offsetHeight;
@@ -206,11 +245,18 @@ export function useComposerLayout(
           getComputedStyle(tools).getPropertyValue("--m-hit"),
         );
         const issue = tools.querySelector<HTMLElement>(".m-type");
-        if (issue && root.hasAttribute("data-narrow-tools"))
-          root.removeAttribute("data-narrow-tools");
+        const icon = issue?.querySelector("svg");
+        const label = issue?.querySelector("span");
         root.toggleAttribute(
           "data-narrow-tools",
-          !!issue && 4 + 4 * hit + 2 + issue.offsetWidth > tools.clientWidth,
+          !!icon &&
+            !!label &&
+            !issueLabelFits(
+              tools.clientWidth,
+              hit,
+              icon.getBoundingClientRect().width,
+              label.getBoundingClientRect().width,
+            ),
         );
         if (strip?.clientWidth) {
           px(
@@ -226,14 +272,35 @@ export function useComposerLayout(
       revealCaret(editor, card);
     };
     const resize = new ResizeObserver(fit);
-    for (const el of [page, scroll, root, card, editor, list, strip, tools]) {
+    for (const el of [
+      page,
+      scroll,
+      root,
+      card,
+      editor,
+      list,
+      strip,
+      tools,
+      actions,
+      fields,
+      uploads,
+    ]) {
       if (el) resize.observe(el);
     }
+    if (fields) {
+      for (const field of fields.children) resize.observe(field);
+    }
+    const typing = () => {
+      if (card.scrollHeight > card.clientHeight) revealCaret(editor, card);
+    };
     // Fields or results can change without resizing a clipped card or list.
     // Do not watch the browser's composing text nodes.
     const contents = new MutationObserver(fit);
     contents.observe(card, { childList: true });
     if (list) contents.observe(list, { childList: true });
+    if (actions) contents.observe(actions, { childList: true });
+    fields?.addEventListener("scroll", edges);
+    editor.addEventListener("input", typing);
     card.addEventListener("scroll", edges);
     strip?.addEventListener("scroll", edges);
     window.visualViewport?.addEventListener("resize", fit);
@@ -241,9 +308,11 @@ export function useComposerLayout(
     return () => {
       resize.disconnect();
       contents.disconnect();
+      fields?.removeEventListener("scroll", edges);
+      editor.removeEventListener("input", typing);
       card.removeEventListener("scroll", edges);
       strip?.removeEventListener("scroll", edges);
       window.visualViewport?.removeEventListener("resize", fit);
     };
-  }, [dock, input, expanded, toolbar, trigger, placeholder]);
+  }, [dock, input, expanded, toolbar, hasIssue, trigger, placeholder]);
 }
