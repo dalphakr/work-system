@@ -100,7 +100,9 @@ test("a file and its posted copy show the applied market and keep independent fi
     await expect(chart).toContainText(city);
     const bar = chart.locator(".recharts-bar-rectangle path").first();
     await expect(bar).toBeVisible();
-    return bar.evaluate((el) => getComputedStyle(el).fill);
+    // The chart can replace the first SVG as its font and container settle.
+    // Sample only the live path, never a detached node's empty style.
+    await expect(bar).toHaveCSS("fill", "rgb(245, 73, 0)");
   };
   try {
     await login(page, scenario.origin, scenario.password, scenario.email);
@@ -108,14 +110,14 @@ test("a file and its posted copy show the applied market and keep independent fi
     await row("Dashboard");
     await row("reports");
     await row("Sales by region.md");
-    const color = await selected("Seoul");
+    await selected("Seoul");
     await button("market, Seoul").click();
     await page.getByText("Busan", { exact: true }).last().click();
-    expect(await selected("Busan")).toBe(color);
+    await selected("Busan");
     for (let i = 0; i < 3; i++) await button("Back").click();
     await tab("Home");
     await row("discussion");
-    expect(await selected("Seoul")).toBe(color);
+    await selected("Seoul");
     expect((await read()).revision).toBe(source.revision);
     const mirror = await guest(conversationCommands.getThread.name, {
       threadId: post.id,
