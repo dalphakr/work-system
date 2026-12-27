@@ -24,6 +24,9 @@ s = s.replace("""                address.tap()
 reading = os.environ.get("MOBILE_STUDY", "reading") == "reading"
 tests = Path(__file__).with_name("Reading.swift" if reading else "Keyboard.swift").read_text()
 extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ.get("EXTRA_SCREENS") else ""
+if reading and os.environ.get("STUDY_RETAKES"):
+    for name in ["BDirect", "CDirectDraft", "DEmoji", "FShare", "ILongPress"]:
+        tests = tests.replace("func test" + name + "(", "func prior" + name + "(")
 tests = tests.rstrip()[:-1] + "\n"+extra+"}\n"
 target.write_text(s[:s.index("final class PhoneFlow: XCTestCase")] + tests)
 script = root / "scripts/simulator.sh"

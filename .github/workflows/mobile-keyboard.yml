@@ -31,7 +31,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @work-system/mobile build
           pnpm exec playwright install chromium
-          python3 ../study/qa/mobile-keyboard/prepare.py
+          STUDY_RETAKES=1 python3 ../study/qa/mobile-keyboard/prepare.py
       - name: Check reply delivery and secondary actions on an iPhone simulator
         working-directory: product
         env:

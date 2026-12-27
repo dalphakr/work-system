@@ -10,7 +10,14 @@ final class PhoneFlow: XCTestCase {
         name.tap()
         p.wait(p.app.keyboards.firstMatch, "Name keyboard")
         p.capture("123-name-edit")
-        p.exact("Upload photo")
+        let picker = p.wait(p.web.buttons["Upload photo"].firstMatch, "Photo control")
+        // The initial interface maps the accessible file input to a 2 pt
+        // rect in the middle of the visible label. Tap that label directly.
+        let center = picker.frame
+        p.app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(
+            CGVector(dx: center.midX, dy: center.midY)
+        ).tap()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.9))
         p.capture("117-profile-photo-picker")
     }
 
@@ -110,7 +117,7 @@ final class PhoneFlow: XCTestCase {
         try p.launch()
         p.tap("Browse channels")
         p.tap("announcements")
-        p.wait(p.button("Join channel"),"Join")
+        p.text("Start the conversation.")
         p.capture("124-membership")
     }
 
@@ -122,8 +129,10 @@ final class PhoneFlow: XCTestCase {
         let field = p.wait(p.web.textViews.firstMatch, "Compose a reply")
         field.tap()
         p.wait(p.app.keyboards.firstMatch, "Keyboard")
-        field.typeText("Notes for @Min")
-        p.tap("Mina Kim")
+        field.typeText("Notes for @")
+        let choice = p.wait(p.button("mina@example.test"), "Mina in the suggestion list")
+        p.capture("116-member-options")
+        choice.tap()
         p.capture("116-member-insert")
     }
 
