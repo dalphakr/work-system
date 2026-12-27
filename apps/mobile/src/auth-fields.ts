@@ -1,0 +1,127 @@
+import { authScrollDelta } from "./auth-layout";
+import { observe } from "./native";
+
+export function watchAuthFields(panel: HTMLDivElement | null) {
+  const form = panel?.querySelector("form");
+  const submit = form?.querySelector('button[type="submit"]');
+  if (!panel || !form || !submit) return;
+  const signIn = panel.hasAttribute("data-sign-in");
+  const ios = document.documentElement.dataset.platform === "ios";
+  const viewport = window.visualViewport;
+  const events = new AbortController();
+  const { signal } = events;
+  let tapped: EventTarget | null = null;
+  let caretFrame = 0;
+  let layoutFrame = 0;
+
+  function fit() {
+    if (!panel || !submit) return;
+    const view = panel.getBoundingClientRect();
+    // Only add scroll room for any visual overlap left by the host.
+    const bottom = viewport
+      ? Math.min(view.bottom, viewport.offsetTop + viewport.height)
+      : view.bottom;
+    panel.style.setProperty("--auth-covered", `${view.bottom - bottom}px`);
+    const field = document.activeElement;
+    if (!(field instanceof HTMLInputElement) || !panel.contains(field)) return;
+    const active = field.closest(".f-field") ?? field;
+    const delta = authScrollDelta(
+      { top: view.top, bottom },
+      active.getBoundingClientRect(),
+      submit.getBoundingClientRect(),
+      signIn,
+    );
+    if (delta) panel.scrollTop += delta;
+  }
+  function schedule() {
+    cancelAnimationFrame(layoutFrame);
+    layoutFrame = requestAnimationFrame(fit);
+  }
+
+  // Pointer placement belongs to the text control. For tabbing and the
+  // system Previous/Next actions WebKit can select everything after focus.
+  function resetCaret() {
+    tapped = null;
+    cancelAnimationFrame(caretFrame);
+  }
+  panel.addEventListener(
+    "pointerdown",
+    (event) => {
+      resetCaret();
+      tapped = event.target;
+    },
+    { signal },
+  );
+  for (const event of [
+    "pointercancel",
+    "click",
+    "keydown",
+    "beforeinput",
+    "compositionstart",
+  ])
+    panel.addEventListener(event, resetCaret, { signal });
+  panel.addEventListener(
+    "focusin",
+    (event) => {
+      const field = event.target;
+      const pointer = field === tapped;
+      resetCaret();
+      if (!(field instanceof HTMLInputElement) || field.type === "checkbox")
+        return;
+      if (!pointer) {
+        const end = () => {
+          if (document.activeElement === field && field.selectionStart !== null)
+            field.setSelectionRange(field.value.length, field.value.length);
+        };
+        end();
+        caretFrame = requestAnimationFrame(end);
+      }
+      schedule();
+    },
+    { signal },
+  );
+
+  // The Android shell handles mousedown globally. On iOS a button tap
+  // must also finish before blur changes the scroll position underneath it.
+  if (ios) {
+    panel.addEventListener(
+      "mousedown",
+      (event) => {
+        if (
+          event.button === 0 &&
+          event.target instanceof Element &&
+          event.target.closest("button:not(:disabled)") &&
+          document.activeElement instanceof HTMLInputElement &&
+          document.activeElement.type !== "checkbox"
+        )
+          event.preventDefault();
+      },
+      { signal },
+    );
+  }
+  if (ios && signIn) {
+    panel.addEventListener(
+      "scroll",
+      () => {
+        const strength = Math.max(0, Math.min(panel.scrollTop / 12, 1));
+        panel.style.setProperty("--auth-fade", String(strength));
+      },
+      { passive: true, signal },
+    );
+  }
+  const detach = observe((event) => {
+    if (event.event === "insets" || event.event === "resume") schedule();
+  });
+  const size = new ResizeObserver(schedule);
+  size.observe(panel);
+  size.observe(form);
+  viewport?.addEventListener("resize", schedule, { signal });
+  viewport?.addEventListener("scroll", schedule, { signal });
+  return () => {
+    events.abort();
+    resetCaret();
+    cancelAnimationFrame(layoutFrame);
+    detach();
+    size.disconnect();
+  };
+}

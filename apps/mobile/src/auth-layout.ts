@@ -1,0 +1,67 @@
+import { getDomain, parse } from "tldts";
+import { localHost } from "./address";
+
+// The caller supplies the bound origin, never an invitation or reset URL.
+// The last part is indivisible when abbreviating, including a non-default port.
+export function addressParts(origin: string) {
+  const { protocol, hostname, host } = new URL(origin);
+  if (protocol !== "https:") return [`${protocol}//${host}`];
+  const domain = getDomain(hostname, { allowPrivateDomains: true });
+  if (
+    !domain ||
+    hostname.endsWith(".") ||
+    !hostname.endsWith(`.${domain}`) ||
+    localHost(hostname) ||
+    hostname.endsWith(".localhost")
+  )
+    return [host];
+
+  // A private network can have an unknown suffix. Don't trust the default
+  // last-label fallback in that case, even if it resembles a public name.
+  const suffix = parse(hostname, {
+    allowPrivateDomains: true,
+    detectSpecialUse: true,
+  });
+  if (!suffix.isIcann && !suffix.isPrivate && !suffix.isSpecialUse)
+    return [host];
+
+  const start = hostname.length - domain.length;
+  const labels = hostname.slice(0, start - 1).split(".");
+  return [...labels.map((label) => `${label}.`), host.slice(start)];
+}
+
+// null requests wrapping the original parts, not clipping the last candidate.
+export function fitAddress(
+  parts: string[],
+  room: number,
+  width: (text: string) => number,
+) {
+  for (let first = 0; first < parts.length; first++) {
+    const candidate = (first ? "…" : "") + parts.slice(first).join("");
+    if (width(candidate) <= room) return candidate;
+  }
+  return null;
+}
+
+type Bounds = Pick<DOMRect, "top" | "bottom">;
+
+// Both shells resize the web view for the keyboard and its accessory.
+// For sign-in keep the submit action in reach even on short viewports.
+export function authScrollDelta(
+  view: Bounds,
+  field: Bounds,
+  submit: Bounds,
+  signIn: boolean,
+) {
+  const top = view.top + 12;
+  const bottom = view.bottom - 12;
+  if (!signIn && field.bottom - field.top > bottom - top) return 0;
+  const end =
+    signIn || submit.bottom - field.top <= bottom - top
+      ? submit.bottom
+      : field.bottom;
+  if (end > bottom) return Math.ceil(end - bottom);
+  if (field.top < top)
+    return Math.max(Math.ceil(end - bottom), Math.floor(field.top - top));
+  return 0;
+}

@@ -21,7 +21,15 @@ import {
   SunIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { parseWorkspaceLink, type WorkspaceLink } from "./address";
 import {
   type CommandOutput,
@@ -30,11 +38,14 @@ import {
   type Session,
   Workspace,
 } from "./api";
+import { watchAuthFields } from "./auth-fields";
+import { addressParts, fitAddress } from "./auth-layout";
 import { MenuRow } from "./foundation-list";
 import { useAppleContext } from "./ios";
 import { appleUI, native, observe, type Platform, pickFiles } from "./native";
 import { Avatar, Confirm, Header, Page } from "./ui";
 import { useApp, useTask } from "./workspace";
+import "./auth-fields.css";
 
 export type OpenWorkspace = {
   api: Workspace;
@@ -60,6 +71,60 @@ export async function restore(
     return { api, info: await api.call(account.getInfo, {}) };
   }
 }
+
+const WorkspaceHost = memo(function WorkspaceHost({
+  origin,
+}: {
+  origin: string;
+}) {
+  const parts = useMemo(() => addressParts(origin), [origin]);
+  const full = parts.join("");
+  const box = useRef<HTMLSpanElement>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) return;
+    const measure = () => {
+      if (!node.isConnected) return;
+      const style = getComputedStyle(node);
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      setShown(
+        fitAddress(
+          parts,
+          node.getBoundingClientRect().width,
+          (text) => context.measureText(text).width,
+        ),
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    void document.fonts.ready.then(measure);
+    return () => observer.disconnect();
+  }, [parts]);
+
+  return (
+    <span
+      className="auth-host"
+      ref={box}
+      data-wrap={shown === null || undefined}
+      dir="ltr"
+    >
+      <span className="sr-only">{full}</span>
+      <span aria-hidden="true" title={full}>
+        {shown ??
+          parts.map((part, index) => (
+            <Fragment key={parts.slice(index).join("")}>
+              {index > 0 && <wbr />}
+              <span className="auth-label">{part}</span>
+            </Fragment>
+          ))}
+      </span>
+    </span>
+  );
+});
 
 export function Connect({
   platform,
@@ -263,43 +328,15 @@ export function Connect({
     };
   });
   const formKey = mode + (pending ? "-account" : "-address");
-  const viewport = useCallback((panel: HTMLDivElement | null) => {
-    if (!panel) return;
-    // The OS can add a password/autofill row after the keyboard opens.
-    // Keep the current field visible first. If the whole task can fit,
-    // reveal the complete submit button in the same scroll movement.
-    const fit = () => {
-      const field = document.activeElement;
-      if (!(field instanceof HTMLInputElement) || !panel.contains(field))
-        return;
-      const submit = field.form?.querySelector('button[type="submit"]');
-      if (!submit) return;
-      const view = panel.getBoundingClientRect();
-      const active = (
-        field.closest(".f-field") ?? field
-      ).getBoundingClientRect();
-      const action = submit.getBoundingClientRect();
-      const room = view.height - 24;
-      if (active.height > room) return;
-      const end =
-        action.bottom - active.top <= room ? action.bottom : active.bottom;
-      if (active.top < view.top + 12) {
-        panel.scrollTop += active.top - view.top - 12;
-      } else if (end > view.bottom - 12) {
-        panel.scrollTop += end - view.bottom + 12;
-      }
-    };
-    const size = new ResizeObserver(fit);
-    size.observe(panel);
-    panel.addEventListener("focusin", fit);
-    return () => {
-      panel.removeEventListener("focusin", fit);
-      size.disconnect();
-    };
-  }, []);
+  const signingIn = !!pending && !recover && !invite && !reset;
   return (
     <main className="auth-viewport">
-      <div ref={viewport} className="auth-scroll" key={formKey}>
+      <div
+        ref={watchAuthFields}
+        className="auth-scroll"
+        data-sign-in={signingIn || undefined}
+        key={formKey}
+      >
         <div className="auth">
           <div className="auth-brand">
             <img src="./icon.png" alt="" width={32} height={32} />
@@ -326,11 +363,12 @@ export function Connect({
               ) : (
                 <>
                   <div className="auth-origin">
-                    <GlobeIcon size={16} aria-hidden />
-                    <span>{pending.api.origin.replace(/^https:\/\//, "")}</span>
+                    <GlobeIcon size={16} strokeWidth={1.75} aria-hidden />
+                    <WorkspaceHost origin={pending.api.origin} />
                     <button
                       type="button"
                       className="f-link"
+                      aria-label="Change workspace address"
                       onClick={change}
                       disabled={waiting}
                     >
@@ -382,6 +420,9 @@ export function Connect({
                       value={address}
                       readOnly={waiting}
                       aria-invalid={!!error && !setup}
+                      aria-describedby={
+                        error && !setup ? "auth-error" : undefined
+                      }
                       required
                       onChange={(e) => {
                         setAddress(e.target.value);
@@ -430,7 +471,7 @@ export function Connect({
                         data-invalid={!!error || undefined}
                       >
                         <input
-                          type="email"
+                          type="text"
                           id="email"
                           aria-invalid={!!error}
                           aria-describedby={error ? "auth-error" : undefined}
@@ -468,7 +509,7 @@ export function Connect({
                   </div>
                 )}
                 {!recover && (
-                  <div className="f-field">
+                  <div className="f-field auth-password">
                     <div className="lbl">
                       <label htmlFor="password">
                         {reset ? "New password" : "Password"}
@@ -523,9 +564,13 @@ export function Connect({
                         onClick={() => show(!reveal)}
                       >
                         {reveal ? (
-                          <EyeOffIcon size={20} aria-hidden />
+                          <EyeOffIcon
+                            size={20}
+                            strokeWidth={1.75}
+                            aria-hidden
+                          />
                         ) : (
-                          <EyeIcon size={20} aria-hidden />
+                          <EyeIcon size={20} strokeWidth={1.75} aria-hidden />
                         )}
                       </button>
                     </div>
@@ -550,11 +595,7 @@ export function Connect({
               ) : setup ? (
                 <RotateCwIcon size={18} aria-hidden />
               ) : null}
-              {waiting
-                ? pending && !recover && !invite && !reset
-                  ? "Signing in…"
-                  : "Please wait…"
-                : action}
+              {waiting ? (signingIn ? "Signing in…" : "Please wait…") : action}
             </button>
             {invite && (
               <p className="auth-foot">
