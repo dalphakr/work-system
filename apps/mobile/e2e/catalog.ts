@@ -524,8 +524,15 @@ export async function catalog(
       await close();
       await click("Thread menu");
       await row("View context");
+      await expect(text("Sent as written. No summary yet.")).toBeVisible();
       await show("34-context");
-      await close();
+      await page.getByRole("tab", { name: "Body", exact: true }).click();
+      await expect(
+        page.getByText("Kicking off the mobile pass", { exact: false }).first(),
+      ).toBeVisible();
+      await page.getByRole("tab", { name: "Replies", exact: true }).click();
+      await expect(text("Sent as written. No summary yet.")).toBeVisible();
+      await back();
       await click("Add reaction");
       await show("35-emoji");
       await close();

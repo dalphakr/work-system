@@ -1470,3 +1470,60 @@ test("returning Home restores only row counts and a sent file opens from overflo
   await expect(page.getByPlaceholder("team.example.com")).toBeVisible();
   expect(await saved()).toEqual([]);
 });
+
+test("a reader can type after returning from context and keep an earlier reply in view", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  await page.setViewportSize({ width: 412, height: 915 });
+  await thread(page, scenario);
+  const input = field(page);
+  const scroll = page.locator(".m-timeline > .m-scroll");
+  const end = () =>
+    scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  const earlier = text(page, "I’ll check the numbers.");
+  await expect(earlier).toBeInViewport();
+  await input.fill("Let me check the chart.");
+  await button(page, "Thread menu").click();
+  await button(page, "View context").click();
+  await expect(
+    page.getByRole("tab", { name: "Earlier", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "Body", exact: true }).click();
+  await expect(
+    page.getByText("Kicking off the mobile pass", { exact: false }).first(),
+  ).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("member://");
+  await page.getByRole("tab", { name: "Replies", exact: true }).click();
+  await expect(text(page, "Sent as written. No summary yet.")).toBeVisible();
+  await button(page, "Back").click();
+  await expect(input).toHaveText("Let me check the chart.");
+  await input.click();
+  await page.setViewportSize({ width: 412, height: 518 });
+  await expect.poll(end).toBeLessThan(3);
+  await input.fill("The next person is @");
+  await expect(page.getByLabel("Mentions").getByText("Mina Kim")).toBeVisible();
+  await input.fill("Please check the caption.\nI’ll add another source.");
+  await expect(page.getByLabel("Mentions")).not.toBeVisible();
+  await expect.poll(end).toBeLessThan(3);
+  await expect(earlier).toBeInViewport({ ratio: 1 });
+  await scroll.evaluate((el) => el.scrollTo(0, 0));
+  await expect.poll(end).toBeGreaterThan(70);
+  const note = "I can share the link now.";
+  await scenario.guest(c.createThread.name, {
+    id: randomUUID(),
+    channelId: scenario.channelId,
+    parentThreadId: scenario.threadId,
+    body: note,
+  });
+  await expect(button(page, "New replies")).toBeVisible();
+  expect(await scroll.evaluate((el) => el.scrollTop)).toBeLessThan(2);
+  await button(page, "New replies").click();
+  await expect(text(page, note)).toBeInViewport({ ratio: 1 });
+  await expect(input).toHaveJSProperty(
+    "innerText",
+    "Please check the caption.\nI’ll add another source.",
+  );
+  expect(phone.commands).not.toContain(c.createThread.name);
+});
