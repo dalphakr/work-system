@@ -875,6 +875,18 @@ final class PhoneFlow: XCTestCase {
         p.wait(p.app.keyboards.firstMatch, "Restored multiline draft")
         p.waitForDraft("The first column should stay visible.")
         p.capture("48-multiline-dark")
+        // A restored selection may have the right text even if WebKit
+        // scrolled the entire viewport above its own visible frame.
+        let restored = p.composer()
+        let visible = p.web.frame.intersection(p.app.frame)
+        let keyboardTop = p.app.keyboards.firstMatch.frame.minY
+        XCTAssertTrue(restored.isHittable, "The reopened draft must be reachable")
+        XCTAssertGreaterThanOrEqual(restored.frame.minY, max(visible.minY, p.app.navigationBars.firstMatch.frame.maxY) - 1)
+        XCTAssertLessThanOrEqual(restored.frame.maxY, min(visible.maxY, keyboardTop) + 1)
+        XCTAssertTrue(p.web.buttons["Send"].firstMatch.isHittable)
+        restored.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.15)).tap()
+        p.waitForDraft("The first column should stay visible.")
+        XCTAssertTrue(p.composer().isHittable, "The first line remains visible on refocus")
     }
 
     @MainActor

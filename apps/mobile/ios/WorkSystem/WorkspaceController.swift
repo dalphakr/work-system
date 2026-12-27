@@ -11,7 +11,7 @@ private final class ScriptReceiver: NSObject, WKScriptMessageHandler {
     }
 }
 
-final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDelegate, UIScrollViewDelegate {
     private let session = WorkspaceSession()
     private let chrome = WorkspaceChrome()
     private var pending: [String: Task<Void, Never>] = [:]
@@ -61,12 +61,26 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
         browser.backgroundColor = .clear
         browser.scrollView.contentInsetAdjustmentBehavior = .never
         browser.scrollView.bounces = false
+        browser.scrollView.delegate = self
         browser.navigationDelegate = self
         browser.uiDelegate = self
         view.backgroundColor = WorkspaceChrome.canvas
         chrome.mount(in: self, browser: browser) { [weak self] message in self?.send(message) }
         session.emit = { [weak self] in self?.send($0) }
         browser.load(URLRequest(url: LocalAssets.page))
+    }
+
+    // The keyboard guide has already moved the bottom of the web view.
+    // When a restored multiline editor takes focus, WebKit can also pan its
+    // outer scroller by the keyboard height, leaving the page offscreen.
+    // The document is viewport-sized. Lists, editors and readers each scroll
+    // inside it. Preserve native zoom and its panning.
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === browser.scrollView,
+              !scrollView.isZooming, !scrollView.isZoomBouncing,
+              abs(scrollView.zoomScale - 1) < 0.001,
+              abs(scrollView.contentOffset.y) > 0.5 else { return }
+        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: 0), animated: false)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
