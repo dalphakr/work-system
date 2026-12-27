@@ -57,6 +57,8 @@ export interface Scenario {
   password: string;
   memberId: string;
   peerId: string;
+  peerEmail: string;
+  peerPassword: string;
   projectId: string;
   channelId: string;
   threadId: string;
@@ -358,19 +360,26 @@ export const test = base.extend<{ scenario: Scenario }>({
         alias: "Fixture",
         apiKey: modelProvider.key,
       });
-      async function invite(client: Sender, email: string, name: string) {
+      async function invite(
+        client: Sender,
+        email: string,
+        name: string,
+        secret = randomUUID(),
+      ) {
         const invite = await owner(account.createInvite.name, { email });
         const token = new URL(invite.link).pathname.split("/").pop();
         const user = account.acceptInvite.output.parse(
           await client(account.acceptInvite.name, {
             token,
             name,
-            password: randomUUID(),
+            password: secret,
           }),
         );
         return user.member.id;
       }
-      const peerId = await invite(guest, "anna@example.test", "Anna Park");
+      const peerEmail = "anna@example.test";
+      const peerPassword = randomUUID();
+      const peerId = await invite(guest, peerEmail, "Anna Park", peerPassword);
       const minaId = await invite(
         sender(second, workspaceURL),
         "mina@example.test",
@@ -541,6 +550,8 @@ export const test = base.extend<{ scenario: Scenario }>({
         password,
         memberId,
         peerId,
+        peerEmail,
+        peerPassword,
         projectId,
         channelId,
         threadId,

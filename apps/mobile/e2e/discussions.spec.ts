@@ -6,6 +6,7 @@ import { getEntity } from "@work-system/protocol/entities";
 import { fileCommentCommands } from "@work-system/protocol/file-comments";
 import { fileCommands } from "@work-system/protocol/projects";
 import { tableCommands } from "@work-system/protocol/rdb-structure";
+import { publicReader } from "./public-database";
 import { test } from "./samples";
 
 test("a discussion never edits the linked GitHub file or the original row", async ({
@@ -192,4 +193,36 @@ test("the connector can jump to an unread Cloud Agent answer", async ({
     lastVisibleReplyId: answerId,
   });
   expect(await first()).toBeNull();
+});
+
+test("reading a public row and its discussion does not enroll a member or allow writing", async ({
+  scenario,
+}) => {
+  const { guest } = scenario;
+  const { membership, post, discussion } = await publicReader(scenario);
+  const channelId = post.channelId;
+  const feed = chat.listThreads.output.parse(
+    await guest(chat.listThreads.name, {
+      channelId,
+      excludePrivateThreads: true,
+    }),
+  );
+  expect(feed.threads.map((v) => v.id)).toEqual([post.id]);
+  await guest(chat.markRead.name, { threadId: post.id, channelId });
+  expect((await membership())?.my_role).toBeNull();
+  expect((await discussion()).canPost).toBe(false);
+  await expect(
+    guest(chat.createThread.name, {
+      id: randomUUID(),
+      channelId,
+      parentThreadId: post.id,
+      body: "This must not be posted.",
+    }),
+  ).rejects.toThrow(/403/);
+  expect((await membership())?.my_role).toBeNull();
+  expect(
+    chat.listReplies.output.parse(
+      await guest(chat.listReplies.name, { threadId: post.id }),
+    ).threads,
+  ).toHaveLength(0);
 });

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { accountCommands } from "@work-system/protocol/account";
 import { contextCommands as context } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { getEntity } from "@work-system/protocol/entities";
+import { fileCommentCommands } from "@work-system/protocol/file-comments";
 import { issueCommands as issues } from "@work-system/protocol/projects";
 import { tableCommands } from "@work-system/protocol/rdb-structure";
 import { searchCommands as search } from "@work-system/protocol/search";
@@ -11,6 +13,7 @@ import { commentDestination, readDiscussion } from "../src/discussion.ts";
 
 test("the mobile bridge requests matching list and badge filters without changing writes", async () => {
   const messages: { name: string; body: Record<string, unknown> }[] = [];
+  const responses = new Map<string, unknown>();
   let current = false;
   const phone = {
     workSystemReceive(_data: string) {},
@@ -35,7 +38,9 @@ test("the mobile bridge requests matching list and badge filters without changin
                   ...(current && { supportsDiscussionScope: true }),
                 },
               }
-            : { status: 403 };
+            : responses.has(message.name)
+              ? { status: 200, body: responses.get(message.name) }
+              : { status: 403 };
         queueMicrotask(() =>
           phone.workSystemReceive(JSON.stringify({ id: message.id, value })),
         );
@@ -163,4 +168,61 @@ test("the mobile bridge requests matching list and badge filters without changin
     { code: "unsupported" },
   );
   assert.equal(messages.length, before);
+
+  // Older servers return marked file anchors, but entity previews carry
+  // no per-thread visibility. Do not guess which of them are shared.
+  const anchor = (isPrivate: boolean) => ({
+    threadId: isPrivate ? "draft" : "visible",
+    authorId: "reader",
+    isPrivate,
+    postedAt: "2026-12-27T00:00:00Z",
+    anchor: { quote: "Review", prefix: "", suffix: "", line: 4 },
+  });
+  const entity = {
+    id: randomUUID(),
+    rdb_id: randomUUID(),
+    name: "customers",
+    display_name: "Customers",
+    description: "",
+    synonyms: [],
+    key_schema: "sales",
+    key_table: "orders",
+    key_columns: ["id"],
+    label_column: null,
+    broken: false,
+    links: [],
+  };
+  const preview = { id: "visible", firstLine: "Approved for the team" };
+  for (current of [false, true]) {
+    const client = new Workspace(api.origin, "ios");
+    await client.call(accountCommands.getSession, {});
+    assert.equal(client.scopedDiscussions, current);
+    responses.set(fileCommentCommands.get.name, {
+      canPost: false,
+      channelId: "file-comments",
+      threadCount: current ? 1 : 2,
+      parents: [],
+      anchors: current ? [anchor(false)] : [anchor(true), anchor(false)],
+    });
+    responses.set(getEntity.name, {
+      entity,
+      state: "ready",
+      row: { values: { id: "1001" } },
+      linked: [],
+      threads: current
+        ? [preview]
+        : [preview, { id: "draft", firstLine: "An unshared draft" }],
+    });
+    const info = await client.call(fileCommentCommands.get, file);
+    assert.deepEqual(info.anchors, [anchor(false)]);
+    assert.equal(info.canPost, false);
+    const detail = await client.call(getEntity, {
+      rdb: "workspace",
+      entity: "customers",
+      key: ["1001"],
+    });
+    assert.deepEqual(detail.threads, current ? [preview] : []);
+    assert.equal(detail.row?.values.id, "1001");
+    client.dispose();
+  }
 });
