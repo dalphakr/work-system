@@ -84,6 +84,7 @@ export function viewAccess(
       const write =
         method === "openai/resources/write" ||
         method === "work-system/resources/writeBatch" ||
+        method === "work-system/files/writeCompanion" ||
         method === "work-system/resources/delete" ||
         method === "work-system/resources/saveImage" ||
         method === "work-system/resources/readDraft" ||

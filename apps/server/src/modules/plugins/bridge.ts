@@ -60,6 +60,7 @@ import { projectQueryFiles } from "../structured-data/document-query-files.ts";
 import { readableBuiltin } from "../structured-data/rdb.ts";
 import { verifyAssets } from "./assets.ts";
 import { attachmentTarget, readableAttachment } from "./attachment-scope.ts";
+import { companionPolicy } from "./companions.ts";
 import { assertRuntimeCaller, observedCatalog } from "./device-runtime.ts";
 import type { FileIndex } from "./file-index.ts";
 import { readableFile, readableReference } from "./file-scope.ts";
@@ -489,6 +490,10 @@ export async function verifyFileView(
     throw error;
   }
   if (write && !file.writable) throw forbidden();
+  const companions =
+    request.purpose === "companions"
+      ? companionPolicy(ctx, scope, request, file.project)
+      : undefined;
   if (write && !image && input.instanceId && input.filePath)
     await checkSave(
       ctx,
@@ -526,6 +531,7 @@ export async function verifyFileView(
     await verifyAssets(ctx, input.instanceId, file.resourceUri, request.asset);
   }
   return {
+    ...(companions && { companions }),
     ...(scope.referenceChecks.length && {
       referenceChecks: scope.referenceChecks,
     }),

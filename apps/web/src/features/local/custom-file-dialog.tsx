@@ -1,6 +1,6 @@
 import {
-  pathsWithFolders,
   projectCommands,
+  selectFileTemplate,
 } from "@work-system/protocol/projects";
 import {
   createToastManager,
@@ -12,7 +12,6 @@ import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import { callCommand } from "../../api";
 import type { Navigate, Session } from "../../feature";
-import { pluginLocation } from "../plugins/location";
 import {
   connectProjectFolder,
   hasLocalRuntime,
@@ -25,12 +24,20 @@ import {
 } from "./client";
 import { customFileFolders } from "./custom-file-folders";
 import { type FileTypeChoice, readFileTypes } from "./dev-file-types";
+import {
+  createdLocation,
+  createFromTemplate,
+  pathTaken,
+  templateViewer,
+} from "./file-templates";
 
 type Request = {
   session: Session;
   navigate: Navigate;
   extension: string;
   pluginId?: string;
+  template?: FileTypeChoice;
+  expectedBranch?: string;
   source?: "installed" | "dev";
   projectId?: string;
   folder?: string;
@@ -38,16 +45,9 @@ type Request = {
 };
 type Connected = Project & { branch: string };
 type Result = { uri: string } | null;
-export function folderTypeChoices(types: readonly FileTypeChoice[]) {
-  const choices = new Map<string, FileTypeChoice>();
-  for (const t of types)
-    if (t.kind === "folder" && (!choices.has(t.extension) || t.isDefault))
-      choices.set(t.extension, t);
-  return [...choices.values()];
-}
 async function connected(
   projects: Project[],
-  memberId: string,
+  session: Session,
 ): Promise<Connected[]> {
   const { projects: mapped } = z
     .object({
@@ -58,7 +58,8 @@ async function connected(
     .parse(
       await localCommand("local.customFile.locations", {
         projectIds: projects.map((p) => p.id),
-        expectedMemberId: memberId,
+        expectedMemberId: session.member.id,
+        expectedWorkspaceId: session.workspace.id,
       }),
     );
   return projects.flatMap((p) => {
@@ -86,6 +87,8 @@ function Form({
     type: FileTypeChoice;
     paths: string[];
     branch: string;
+    head?: string | null;
+    viewer: FileTypeChoice;
   }>();
   const [collision, setCollision] = useState<string>(),
     [saving, setSaving] = useState(false),
@@ -129,32 +132,60 @@ function Form({
     const ctrl = new AbortController();
     async function load() {
       const [{ types }, files] = await Promise.all([
-        readFileTypes(projectId, ctrl.signal, member),
-        localCommand("local.files.listTree", {
-          projectId,
-          expectedMemberId: member,
-        }).then((v) => tree.parse(v)),
+        readFileTypes(projectId, ctrl.signal, member, true),
+        localCommand(
+          "local.files.listTree",
+          {
+            projectId,
+            expectedMemberId: member,
+            expectedWorkspaceId: workspace,
+          },
+          ctrl.signal,
+        ).then((v) => tree.parse(v)),
       ]);
       const candidates = types.filter(
         (t) =>
-          t.extension === request.extension &&
-          t.kind === "folder" &&
           (!request.source ||
             (t.dev ? "dev" : "installed") === request.source) &&
           (!request.pluginId || t.pluginId === request.pluginId),
       );
-      const type = candidates.find((t) => t.isDefault) ?? candidates[0];
+      const type = selectFileTemplate(
+        candidates,
+        request.extension,
+        request.template?.kind,
+      );
+      if (
+        request.template &&
+        (request.template.pluginId !== type?.pluginId ||
+          request.template.releaseId !== type.releaseId)
+      )
+        throw Error("The active template has changed.");
       const branch =
         files.branch ||
         (
           await connected(
             projects.filter((p) => p.id === projectId),
-            member,
+            request.session,
           )
         )[0]?.branch;
       if (!type || !branch) throw Error("This file template is unavailable.");
+      if (
+        projectId === request.projectId &&
+        request.expectedBranch &&
+        request.expectedBranch !== branch
+      )
+        throw Error("The file or its source changed.");
+      const viewer = templateViewer(types, type);
       if (!ctrl.signal.aborted)
-        setView({ type, paths: files.paths, branch, projectId, generation });
+        setView({
+          type,
+          viewer,
+          paths: files.paths,
+          branch,
+          head: files.headSha,
+          projectId,
+          generation,
+        });
     }
     void load().catch((e) => {
       if (ctrl.signal.aborted) return;
@@ -162,13 +193,21 @@ function Form({
       notifications.add({ type: "error", title: msg(e) });
     });
     return () => ctrl.abort();
-  }, [projectId, member, request, notifications, projects, generation]);
+  }, [
+    projectId,
+    member,
+    workspace,
+    request,
+    notifications,
+    projects,
+    generation,
+  ]);
   const folders = customFileFolders(active?.paths, folder);
   const leaf = `${name.trim()}.${request.extension}`,
     path = folder ? `${folder}/${leaf}` : leaf;
   const taken =
     collision === JSON.stringify([projectId, path]) ||
-    pathsWithFolders(active?.paths ?? []).has(path);
+    pathTaken(active?.paths ?? [], path);
   function cancel() {
     if (!busy.current) finish(null);
   }
@@ -184,34 +223,23 @@ function Form({
     busy.current = true;
     setSaving(true);
     try {
-      const { path: created } = z.object({ path: z.string() }).parse(
-        await localCommand("local.customFile.create", {
-          projectId,
-          folder,
-          name: name.trim(),
-          extension: request.extension,
-          pluginId: active.type.pluginId,
-          releaseId: active.type.releaseId,
-          source: active.type.dev ? "dev" : "installed",
-          expectedBranch: active.branch,
-          expectedMemberId: member,
-        }),
-      );
+      if (name.includes("/") || name.includes("\\"))
+        throw new LocalCommandError(
+          "invalid_input",
+          "Enter a file name without a path.",
+        );
+      const created = await createFromTemplate(request.session, active.type, {
+        projectId,
+        path,
+        branch: active.branch,
+        head: active.head,
+        signal: request.signal,
+        fromPlugin: !!request.pluginId,
+      });
       if (request.signal?.aborted) return;
-      request.navigate(
-        pluginLocation(
-          {
-            source: active.type.dev ? "dev" : "installed",
-            pluginId: active.type.pluginId,
-            entrypoint: "file",
-            projectId,
-            fileSource: "local",
-            filePath: created,
-          },
-          created.split("/").at(-1),
-        ),
-        { element: "file" },
-      );
+      request.navigate(createdLocation(active.viewer, projectId, created), {
+        element: "file",
+      });
       finish({
         uri: `ws-file://${project.identifier}/${created.split("/").map(encodeURIComponent).join("/")}`,
       });
@@ -239,7 +267,8 @@ function Form({
         open
         fileType={{
           extension: request.extension,
-          name: active?.type.name ?? request.extension,
+          name:
+            active?.type.name ?? request.template?.name ?? request.extension,
         }}
         projects={projects.map((p) =>
           p.id === projectId && active ? { ...p, branch: active.branch } : p,
@@ -281,7 +310,7 @@ export async function showNewCustomFile(request: Request): Promise<Result> {
   const authorized = (
     await callCommand(projectCommands.list, {}, request.signal)
   ).projects.filter((p) => p.role && !p.archived && p.access === "granted");
-  let projects = await connected(authorized, request.session.member.id);
+  let projects = await connected(authorized, request.session);
   const selected = authorized.find((p) => p.id === request.projectId);
   if (request.projectId && !selected)
     throw Error("You cannot create files in this project.");
@@ -294,10 +323,11 @@ export async function showNewCustomFile(request: Request): Promise<Result> {
   if (request.signal?.aborted) return null;
   if (missing) {
     if (!(await connectProjectFolder(missing))) return null;
-    projects = await connected(authorized, request.session.member.id);
+    projects = await connected(authorized, request.session);
   }
-  const initial =
-    projects.find((p) => p.id === request.projectId) ?? projects[0];
+  const initial = request.projectId
+    ? projects.find((p) => p.id === request.projectId)
+    : projects[0];
   if (!initial) throw Error("Connect a writable project folder.");
   if (request.signal?.aborted) return null;
   const element = document.createElement("div");

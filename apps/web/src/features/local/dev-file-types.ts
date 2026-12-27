@@ -10,7 +10,7 @@ import { hasLocalRuntime, localCommand } from "./client.ts";
 type Item = z.output<typeof pluginItem>;
 export type FileTypeChoice = ProjectFileType & { dev?: Item };
 
-export async function devicePlugins(member?: string) {
+export async function devicePlugins(member?: string, refresh?: AbortSignal) {
   if (!hasLocalRuntime()) return [];
   const session = editorSession(member);
   const read = async (signal?: AbortSignal) => {
@@ -29,21 +29,23 @@ export async function devicePlugins(member?: string) {
   };
   // Prefer the live 500 ms catalog poll. If no observer is mounted, share
   // the fallback read for at most one poll interval.
-  const plugins = session
-    ? (recentCatalog(session, "dev") ??
-      (await session.client.fetchQuery<Item[]>({
-        queryKey: [
-          "plugins",
-          session.workspace,
-          session.member,
-          "dev",
-          "file-handlers",
-          session.origin,
-        ],
-        queryFn: ({ signal }) => read(signal),
-        staleTime: 500,
-      })))
-    : await read();
+  const plugins = refresh
+    ? await read(refresh)
+    : session
+      ? (recentCatalog(session, "dev") ??
+        (await session.client.fetchQuery<Item[]>({
+          queryKey: [
+            "plugins",
+            session.workspace,
+            session.member,
+            "dev",
+            "file-handlers",
+            session.origin,
+          ],
+          queryFn: ({ signal }) => read(signal),
+          staleTime: 500,
+        })))
+      : await read();
   session?.signal.throwIfAborted();
   return plugins.filter(
     (p) => p.status === "enabled" && (!session || p.addedBy === session.member),
@@ -68,6 +70,7 @@ export function mergeFileTypes(
       const same = matches.find(
         (row) =>
           !row.dev &&
+          !row.explicitDefault &&
           row.pluginName === item.name &&
           !official.has(row.pluginId),
       );
@@ -82,6 +85,8 @@ export function mergeFileTypes(
         kind: type.kind,
         name: type.name,
         required: type.required,
+        template: type.template,
+        preferred: type.preferred,
         isDefault,
         dev: item,
       });
@@ -94,11 +99,12 @@ export async function readFileTypes(
   projectId: string,
   signal?: AbortSignal,
   member?: string,
+  refresh = false,
 ) {
   const current = editorSession(member);
   const [{ types }, dev] = await Promise.all([
-    projectTypes(projectId, signal, member),
-    devicePlugins(member),
+    projectTypes(projectId, signal, member, refresh),
+    devicePlugins(member, refresh ? signal : undefined),
   ]);
   signal?.throwIfAborted();
   current?.signal.throwIfAborted();

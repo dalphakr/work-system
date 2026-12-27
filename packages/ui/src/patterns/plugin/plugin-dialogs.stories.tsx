@@ -854,7 +854,7 @@ const localProjects = [
   { id: "project-a", name: "Project A", branch: "feat/PRA-001-company-files" },
 ];
 
-/** New company from the 거래처 folder (CF-13). */
+/** New Company from the 거래처 folder (CF-13). */
 export const NewCustomFile: Story = {
   render: () => (
     <NewCustomFileDialog
@@ -865,6 +865,20 @@ export const NewCustomFile: Story = {
       folders={["", "docs", "거래처"]}
       folder="거래처"
       name="다온"
+    />
+  ),
+};
+
+export const NewDocumentLongName: Story = {
+  render: () => (
+    <NewCustomFileDialog
+      open
+      fileType={{ extension: "pptx", name: "Slides presentation" }}
+      projects={[{ id: "project-a", name: "Project A", branch: "main" }]}
+      projectId="project-a"
+      folders={["", "docs"]}
+      folder=""
+      name={"Campaign ".repeat(8).trim()}
     />
   ),
 };

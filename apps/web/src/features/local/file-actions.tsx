@@ -39,9 +39,17 @@ import {
   msg,
   type Project,
 } from "./client";
+import { readFileTypes } from "./dev-file-types";
 import { fileLoc, listKey } from "./file-data";
 import { type FilePosition, handleFileAction } from "./file-navigation";
 import { newFileLocation, projectResource } from "./file-opening";
+import {
+  createdLocation,
+  createFromTemplate,
+  pathTaken,
+  templateForPath,
+  templateViewer,
+} from "./file-templates";
 
 type Request = {
   action: FileTreeAction | "move";
@@ -312,35 +320,61 @@ export function useFileActions(
       if (createRequested) {
         const visit = opening.current;
         if (!destination) throw Error("Enter a project path.");
-        const result = z.object({ path: z.string() }).parse(
-          await localCommand(
-            request.action === "new-file"
-              ? "local.files.create"
-              : "local.files.mkdir",
-            {
-              projectId: project.id,
-              path: destination,
-              content: "",
-              expectedMemberId: session.member.id,
-              expectedWorkspaceId: session.workspace.id,
-            },
-          ),
-        );
-        if (
-          request.action === "new-file" &&
-          visit?.scope === scope &&
-          !visit.controller.signal.aborted
-        ) {
-          // Creation confirms this regular file before the next tree listing includes it.
-          const location = await newFileLocation(
-            projectResource(project.id, result.path, true),
-            fileLoc(project.id, result.path),
-            visit.controller.signal,
-            [result.path],
-            session.member.id,
-          ).catch((error: unknown) => {
-            if (!visit.controller.signal.aborted) throw error;
-          });
+        if (!visit || visit.scope !== scope || visit.controller.signal.aborted)
+          return;
+        const signal = visit.controller.signal;
+        // A newly installed or activated handler may have appeared while
+        // the dialog was open. Never retry a failed template as empty text.
+        const types =
+          request.action === "new-file" && /[^/]\.[a-z0-9]+$/i.test(destination)
+            ? (await readFileTypes(project.id, signal, session.member.id, true))
+                .types
+            : [];
+        const template = templateForPath(types, destination);
+        signal.throwIfAborted();
+        const result = template
+          ? {
+              path: await createFromTemplate(session, template, {
+                projectId: project.id,
+                path: destination,
+                branch,
+                head: data?.headSha,
+                typed: true,
+                signal,
+              }),
+            }
+          : z.object({ path: z.string() }).parse(
+              await localCommand(
+                request.action === "new-file"
+                  ? "local.files.create"
+                  : "local.files.mkdir",
+                {
+                  projectId: project.id,
+                  path: destination,
+                  content: "",
+                  expectedMemberId: session.member.id,
+                  expectedWorkspaceId: session.workspace.id,
+                },
+                signal,
+              ),
+            );
+        if (request.action === "new-file" && !signal.aborted) {
+          // A created template is available before its entry appears in the tree.
+          const location = template
+            ? createdLocation(
+                templateViewer(types, template),
+                project.id,
+                result.path,
+              )
+            : await newFileLocation(
+                projectResource(project.id, result.path, true),
+                fileLoc(project.id, result.path),
+                visit.controller.signal,
+                [result.path],
+                session.member.id,
+              ).catch((error: unknown) => {
+                if (!visit.controller.signal.aborted) throw error;
+              });
           if (location && !visit.controller.signal.aborted)
             navigate(location, { element: "file" });
         }
@@ -444,7 +478,7 @@ export function useFileActions(
         ?.match(/.+\..+/)
         ? `${v}.md`
         : v;
-    return paths.some((p) => p === candidate || p.startsWith(`${candidate}/`));
+    return pathTaken(paths, candidate);
   };
   let prompt: import("react").ReactNode;
   if (createRequested)

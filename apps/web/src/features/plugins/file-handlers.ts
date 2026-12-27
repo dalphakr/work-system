@@ -33,13 +33,15 @@ export async function projectTypes(
   projectId: string,
   signal?: AbortSignal,
   member?: string,
+  refresh = false,
 ) {
   signal?.throwIfAborted();
   const session = editorSession(member);
   if (!session)
     return callCommand(projectFileTypesCommand, { projectId }, signal);
+  const query = projectTypesQuery(session.workspace, session.member, projectId);
   const result = await session.client.fetchQuery(
-    projectTypesQuery(session.workspace, session.member, projectId),
+    refresh ? { ...query, staleTime: 0 } : query,
   );
   session.signal.throwIfAborted();
   signal?.throwIfAborted();
