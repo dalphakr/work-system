@@ -1,7 +1,6 @@
 import type {
   DocumentDropdown,
   DocumentDropdownOption,
-  DocumentQueryVariables,
 } from "@work-system/markdown";
 import { ChevronDownIcon, LockIcon, RefreshCwIcon } from "lucide-react";
 import {
@@ -99,13 +98,13 @@ export function ReportInputs({
   children,
   inputs,
   options,
-  variables,
+  displayed,
   choose,
 }: {
   children: ReactNode;
   inputs: DocumentDropdown[];
   options: ReadonlyMap<string, readonly DocumentDropdownOption[]>;
-  variables: DocumentQueryVariables;
+  displayed: ReadonlyMap<string, DocumentDropdownOption["value"]>;
   choose: (id: string, option: DocumentDropdownOption) => void;
 }) {
   const wrapper = useRef<HTMLDivElement>(null);
@@ -159,7 +158,7 @@ export function ReportInputs({
               <Choice
                 label={title ?? id}
                 options={options.get(id)}
-                value={variables[id]}
+                value={displayed.get(id)}
                 choose={(opt) => choose(id, opt)}
               />,
               slot,

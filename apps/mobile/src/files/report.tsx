@@ -7,6 +7,7 @@ import {
   MarkdownView,
   parseDocumentQueries,
 } from "@work-system/markdown";
+import { documentDropdownDefaults } from "@work-system/markdown/document-queries";
 import { rdbCommands } from "@work-system/protocol/rdb";
 import type { QueryBlockResult } from "@work-system/ui/patterns/structured-data/query-block";
 import { CodeXmlIcon, RotateCwIcon } from "lucide-react";
@@ -233,6 +234,7 @@ function BoundMarkdown({
   // A multi-database report can lose access to a single block without
   // losing the rest. Reserve the report-wide notice for a single source.
   const first = doc.blocks[0];
+  const defaults = useMemo(() => documentDropdownDefaults(doc), [doc]);
   const reportBlock =
     context.source.kind === "file" &&
     first &&
@@ -270,6 +272,7 @@ function BoundMarkdown({
   const slots = new Map<string, readonly DocumentDropdownOption[]>();
   const variables: Record<string, DocumentDropdownOption["value"]> = {};
   const labels = new Map<string, string>();
+  const displayed = new Map<string, DocumentDropdownOption["value"]>();
   doc.dropdowns.forEach(({ id, title }, i) => {
     const response = dropdowns[i];
     const choices =
@@ -286,9 +289,13 @@ function BoundMarkdown({
       if (value != null) variables[id] = value;
     }
     const selected = choices?.find((option) => option.value === picks[id]);
-    if (selected) {
-      variables[id] = selected.value;
-      labels.set(id, `${title ?? id}: ${selected.label}`);
+    if (selected) variables[id] = selected.value;
+    // Respect the current permission-scoped option list, even for a default.
+    const visible =
+      selected ?? choices?.find((option) => option.value === defaults.get(id));
+    if (visible && active) {
+      displayed.set(id, visible.value);
+      labels.set(id, `${title ?? id}: ${visible.label}`);
     }
   });
   const choose = (id: string, option: DocumentDropdownOption) =>
@@ -333,7 +340,7 @@ function BoundMarkdown({
     <ReportInputs
       inputs={doc.dropdowns}
       options={options}
-      variables={variables}
+      displayed={displayed}
       choose={choose}
     >
       <MarkdownView
