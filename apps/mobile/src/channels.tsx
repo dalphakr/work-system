@@ -1278,6 +1278,11 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
           ))}
         </section>
       )}
+      <span className="sr-only" role="status">
+        {term && ready && people.isSuccess
+          ? `${visible.length} ${visible.length === 1 ? "match" : "matches"}`
+          : ""}
+      </span>
       <State query={people}>
         {ready &&
           (visible.length ? (
@@ -1610,14 +1615,11 @@ export function ChannelForm({
 }
 
 function canAdd(ch: Channel) {
-  return ch.canPost && canLeave(ch);
+  return !ch.archived && ch.canPost && canLeave(ch);
 }
 function canLeave(ch: Channel) {
   return (
-    ch.joined &&
-    !ch.archived &&
-    !ch.isDefault &&
-    (ordinary(ch) || ch.type === "group_dm")
+    ch.joined && (ordinary(ch) || (!ch.archived && ch.type === "group_dm"))
   );
 }
 function Members({ channel }: { channel: Channel }) {
@@ -1953,7 +1955,7 @@ function useChannelChoices(
         run: go("editChannel"),
         page: true,
       });
-    if (regular && !ch.isDefault)
+    if (regular)
       manage.push({
         title: ch.archived ? "Unarchive channel" : "Archive channel",
         icon: ArchiveIcon,
@@ -2193,12 +2195,6 @@ function Details({ channel: ch }: { channel: Room }) {
         )}
       </div>
       <ChannelActions channel={ch} detail />
-      {ch.isDefault && !isDirect(ch) && (
-        <p className="f-note">
-          Everyone in {project?.name ?? me.workspace.name} is in # {ch.name}. It
-          can’t be left or archived.
-        </p>
-      )}
     </>
   );
 }

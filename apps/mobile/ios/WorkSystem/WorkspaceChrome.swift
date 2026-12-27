@@ -723,6 +723,9 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                     button = UIBarButtonItem(image: icon, primaryAction: action)
                 } else {
                     button = UIBarButtonItem(title: spec.title, primaryAction: action)
+                    // Keep text legible on the system glass while UIKit handles disabled taps.
+                    button.setTitleTextAttributes([.foregroundColor: UIColor.label.withAlphaComponent(0.4)],
+                                                  for: .disabled)
                 }
             }
             button.accessibilityIdentifier = index == controls.count - 1 ? "mobile.action" : "mobile.action.\(index)"

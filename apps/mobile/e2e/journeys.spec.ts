@@ -1938,3 +1938,118 @@ test("a delayed reset cannot erase a newer edit from another member", async ({
   await button(page, "Back").click();
   await expect(field(page)).toHaveJSProperty("innerText", draft);
 });
+
+test("the owner adds a colleague to general and archives it without losing the colleague’s post", async ({
+  page,
+  scenario,
+}) => {
+  const channels = c.listChannels.output.parse(
+    await scenario.owner(c.listChannels.name, {}),
+  );
+  const general = channels.find(
+    (ch) => ch.isDefault && ch.type === "workspace",
+  );
+  if (!general) throw Error("Missing the default workspace channel.");
+  const channelId = general.id;
+  const read = async () =>
+    c.getChannel.output.parse(
+      await scenario.guest(c.getChannel.name, { channelId }),
+    );
+  expect(await read()).toMatchObject({ joined: false, canManage: false });
+  await signIn(page, scenario);
+  const workspace = page.getByRole("region", { name: "Workspace channels" });
+  await workspace.getByText(general.name, { exact: true }).click();
+  await button(page, "Conversation menu").click();
+  await text(page, "Members").click();
+  await button(page, "Add people").click();
+  await page
+    .getByRole("textbox", { name: "Add people", exact: true })
+    .fill("Anna");
+  await expect(text(page, "1 match")).toBeAttached();
+  await text(page, "Anna Park").click();
+  await button(page, "Add people").click();
+  await expect.poll(async () => (await read()).joined).toBe(true);
+  const note = "The receipt is in the shared folder.";
+  await scenario.guest(c.createThread.name, {
+    id: randomUUID(),
+    channelId,
+    body: note,
+  });
+  await button(page, "Back").click();
+  await expect(text(page, note)).toBeVisible();
+  await button(page, "Conversation menu").click();
+  await text(page, "Channel details").click();
+  await expect(page.getByText(/can’t be left or archived/)).toHaveCount(0);
+  await text(page, "Archive channel").click();
+  await dialog(page)
+    .getByRole("button", { name: "Archive", exact: true })
+    .click();
+  await expect.poll(async () => (await read()).archived).toBe(true);
+  await expect(workspace.getByText(general.name, { exact: true })).toHaveCount(
+    0,
+  );
+  await button(page, "Add a workspace channel").click();
+  await text(page, "Browse channels").click();
+  await button(page, "Archived").click();
+  await page.getByRole("button", { name: /^# general, archived/ }).click();
+  await expect(text(page, note)).toBeVisible();
+  await expect(text(page, "Archived channel")).toBeVisible();
+  await expect(field(page)).toHaveCount(0);
+  await button(page, "Conversation menu").click();
+  await expect(text(page, "Edit details")).toHaveCount(0);
+  await text(page, "Unarchive channel").click();
+  await dialog(page)
+    .getByRole("button", { name: "Unarchive", exact: true })
+    .click();
+  await expect(field(page)).toBeVisible();
+  expect(await read()).toMatchObject({ joined: true, archived: false });
+  const list = c.listThreads.output.parse(
+    await scenario.guest(c.listThreads.name, { channelId }),
+  );
+  expect(list.threads.filter((v) => v.body === note)).toHaveLength(1);
+});
+
+test("a member leaves and rejoins the project default channel without joining the workspace default", async ({
+  page,
+  scenario,
+}) => {
+  const channels = c.listChannels.output.parse(
+    await scenario.guest(c.listChannels.name, {}),
+  );
+  const general = channels.find(
+    (ch) => ch.isDefault && ch.projectId === scenario.projectId,
+  );
+  if (!general) throw Error("Missing the default project channel.");
+  const channelId = general.id;
+  const read = async () =>
+    c.getChannel.output.parse(
+      await scenario.guest(c.getChannel.name, { channelId }),
+    );
+  await scenario.guest(c.joinChannel.name, { channelId });
+  await address(page, scenario.origin);
+  await page.getByLabel("Email", { exact: true }).fill(scenario.peerEmail);
+  await page
+    .getByLabel("Password", { exact: true })
+    .fill(scenario.peerPassword);
+  await button(page, "Sign in").click();
+  await text(page, general.name).click();
+  await button(page, "Conversation menu").click();
+  await text(page, "Channel details").click();
+  await expect(text(page, "Archive channel")).toHaveCount(0);
+  await expect(text(page, "Edit details")).toHaveCount(0);
+  await text(page, "Leave channel").click();
+  await dialog(page)
+    .getByRole("button", { name: "Leave", exact: true })
+    .click();
+  await expect.poll(async () => (await read()).joined).toBe(false);
+  await button(page, "Browse channels").click();
+  const project = page.getByRole("region", { name: "Dashboard", exact: true });
+  await project
+    .getByRole("button", { name: `Join # ${general.name}`, exact: true })
+    .click();
+  await expect.poll(async () => (await read()).joined).toBe(true);
+  const joined = c.listChannels.output.parse(
+    await scenario.guest(c.listChannels.name, { joinedOnly: true }),
+  );
+  expect(joined.some((v) => v.isDefault && v.type === "workspace")).toBe(false);
+});

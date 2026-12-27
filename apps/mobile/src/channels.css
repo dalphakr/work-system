@@ -196,7 +196,10 @@
 
 .f-row2[aria-pressed="false"] > .f-pick {
   background: transparent;
-  border: 1px solid var(--m-ink-2);
+  border: 1px solid var(--m-control-line, #8a8a8a);
+}
+.dark .f-row2[aria-pressed="false"] > .f-pick {
+  --m-control-line: #6b6b6b;
 }
 .f-recipient-field .f-tokens {
   max-height: 40dvh;
