@@ -4,6 +4,7 @@ import {
   useEffect,
   useRef,
 } from "react";
+import { isForeground } from "./native";
 
 export function useHold(
   open: () => void,
@@ -12,6 +13,8 @@ export function useHold(
   const point = useRef<{ x: number; y: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const fired = useRef(false);
+  const handler = useRef(open);
+  handler.current = open;
   const clear = () => {
     clearTimeout(timer.current);
     point.current = null;
@@ -24,10 +27,19 @@ export function useHold(
       clear();
       fired.current = false;
       if (e.button !== 0 || skip(e.target) || !e.isPrimary) return;
+      const source = e.currentTarget;
       point.current = { x: e.clientX, y: e.clientY };
       timer.current = setTimeout(() => {
+        if (
+          !source.isConnected ||
+          source.closest("[inert],[hidden]") ||
+          !isForeground()
+        )
+          return;
+        const sheet = document.querySelector("dialog[open]");
+        if (sheet && !sheet.contains(source)) return;
         fired.current = true;
-        open();
+        handler.current();
         clear();
       }, 490);
     },
@@ -49,7 +61,7 @@ export function useHold(
       fired.current = true;
     },
     onClickCapture(e: ReactMouseEvent) {
-      if (fired.current) {
+      if (fired.current && e.detail !== 0) {
         fired.current = false;
         e.preventDefault();
         e.stopPropagation();

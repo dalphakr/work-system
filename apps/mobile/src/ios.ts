@@ -222,7 +222,6 @@ export function useAppleTabs(
     return () => {
       remove();
       covered = false;
-      delete document.documentElement.dataset.appleTab;
       void native("hideBars").catch(() => {});
     };
   }, []);
@@ -233,10 +232,9 @@ export function useAppleTabs(
       presented = undefined;
     }
     covered = overlay;
-    document.documentElement.dataset.appleTab = tab;
     syncRects();
     void native("tabs", JSON.parse(state)).catch(() => {});
-  }, [state, tab, overlay]);
+  }, [state, overlay]);
 }
 
 /** Only visible, clipped source rectangles enter the native interaction. */

@@ -1,0 +1,169 @@
+.m-sheet:not(.f-dialog):has(.m-sheet-body:not([hidden]) .m-share-page) {
+  height: 100%;
+  max-height: 100%;
+  border-radius: 0;
+  padding-top: var(--safe-top);
+  background: var(--m-canvas);
+}
+.m-sheet-panel:has(.m-sheet-body:not([hidden]) .m-share-page) {
+  height: 100%;
+}
+.m-sheet-panel:has(.m-sheet-body:not([hidden]) .m-share-page)
+  > :is(.m-sheet-grab, header) {
+  display: none;
+}
+.m-sheet-body:has(> .m-share-page) {
+  padding: 0;
+  overflow: hidden;
+}
+.m-share-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+.m-share-page > header {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 4px 4px 4px;
+  min-height: var(--m-appbar);
+}
+.m-share-page h2 {
+  flex: 1;
+  min-width: 0;
+  font: var(--t-heading);
+  padding-inline: 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.m-share-page header button {
+  min-height: var(--m-hit);
+  font: var(--t-row);
+  font-weight: 500;
+  padding-inline: 16px;
+}
+.m-share-page header .m-icon {
+  padding: 0;
+}
+.m-share-page header button:disabled {
+  opacity: 0.38;
+}
+:root[data-platform="ios"] .m-share-page > header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  min-height: 44px;
+  padding: 0 var(--m-gutter);
+}
+:root[data-platform="ios"] .m-share-page h2 {
+  font-size: 1.0625rem;
+  letter-spacing: var(--t-title-tracking);
+}
+:root[data-platform="ios"] .m-share-page header button {
+  min-height: 44px;
+  min-width: 44px;
+  border-radius: 999px;
+  background: var(--m-raised);
+  box-shadow: var(--m-shadow-float);
+  font-size: 1.0625rem;
+  justify-self: end;
+}
+:root[data-platform="ios"] .m-share-page header .m-icon {
+  justify-self: start;
+}
+.m-share-page > .f-searchrow {
+  margin: 8px var(--m-gutter) 0;
+  flex: none;
+}
+.m-share-list,
+.m-share-review {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 12px;
+}
+.m-share-list h3 {
+  margin: 24px var(--m-gutter) 8px;
+  color: var(--m-ink-2);
+  font: var(--t-caption);
+}
+.m-share-list section + section h3 {
+  margin-top: 16px;
+}
+.m-share-target {
+  display: flex;
+  align-items: center;
+  gap: var(--m-gap);
+  padding: 8px var(--m-gutter);
+  text-align: start;
+  width: 100%;
+  min-height: var(--m-row-2);
+  color: var(--m-ink-nav);
+}
+.m-share-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--m-fill);
+  color: var(--m-ink-2);
+  border-radius: var(--m-radius-sm);
+}
+.m-share-icon[data-group] {
+  border-radius: 50%;
+}
+.m-share-caption {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: var(--t-row);
+  font-weight: 500;
+}
+.m-share-caption small {
+  display: block;
+  font: var(--t-caption);
+  font-weight: 400;
+  color: var(--m-ink-2);
+}
+.m-share-review {
+  padding: 8px var(--m-gutter) 20px;
+  font: var(--t-label);
+}
+.m-share-review > * {
+  display: block;
+  margin-bottom: 20px;
+}
+.m-share-review .m-share-target,
+.m-share-review .m-focus-field {
+  border: 1px solid var(--m-line-strong);
+  margin-top: 6px;
+  min-height: 56px;
+  border-radius: var(--m-radius);
+  padding: 6px 12px;
+  color: var(--m-ink);
+}
+.m-share-review .m-focus-field {
+  display: flex;
+  padding: 10px 12px;
+}
+.m-share-review textarea {
+  width: 100%;
+  min-width: 0;
+  resize: none;
+  font: var(--t-body);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+}
+.m-share-review .m-shared {
+  margin-top: 6px;
+}
+.m-share-review > .f-toast {
+  display: flex;
+  margin: 0;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  bottom: calc(12px + var(--safe-bottom));
+}

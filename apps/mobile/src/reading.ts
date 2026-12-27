@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { observe } from "./native";
+import { isForeground, observe } from "./native";
 import { useApp, type WorkspaceUI } from "./workspace";
 
 const channelKey = "reading.channel";
@@ -79,15 +79,13 @@ export function useVisibleRead(
     const port = el.current;
     if (!port || !enabled) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let paused = false;
     async function mark() {
       if (
         !port ||
-        paused ||
+        !isForeground() ||
         stopped.current ||
         (kind === "channel" &&
           screens.get(entryId)?.get(manualUnread) === id) ||
-        document.hidden ||
         document.querySelector("dialog[open]") ||
         !port.isConnected
       )
@@ -133,11 +131,8 @@ export function useVisibleRead(
     resize.observe(port);
     if (port.firstElementChild) resize.observe(port.firstElementChild);
     const remove = observe((event) => {
-      if (event.event === "pause") paused = true;
-      if (event.event === "resume") {
-        paused = false;
-        schedule();
-      }
+      if (event.event === "pause") clearTimeout(timer);
+      if (event.event === "resume") schedule();
     });
     const sheets = new MutationObserver(schedule);
     const root = port.closest("main")?.parentElement;

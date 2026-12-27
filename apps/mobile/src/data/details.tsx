@@ -10,6 +10,7 @@ import { randomId } from "../native";
 import type { Route } from "../navigation";
 import { Empty, Group, Header, IconButton, Page, Row, State } from "../ui";
 import { useApp, useRead, useScreenState } from "../workspace";
+import { useCloseOnAccessLoss } from "./access";
 import { useDiscussion } from "./data";
 import { describeCount, displayCell } from "./read";
 import { Properties } from "./table";
@@ -62,6 +63,7 @@ export function MetricPage({
         signal,
       ),
   });
+  useCloseOnAccessLoss(data.isError || query.isError);
   const discussion = useDiscussion({ rdb, metric_view: route.name });
   return (
     <Page
@@ -211,6 +213,7 @@ export function EntityPage({
     true,
     "data",
   );
+  useCloseOnAccessLoss(state.isError);
   const detail = state.isSuccess ? state.data : undefined,
     entity = detail?.entity;
   const label =

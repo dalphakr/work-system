@@ -74,16 +74,7 @@ import {
   type Tab,
 } from "./navigation";
 import { ChannelScreen, ThreadDetail } from "./timeline";
-import {
-  Avatar,
-  Header,
-  IconButton,
-  Loading,
-  Page,
-  Problem,
-  Sheet,
-  type SheetContent,
-} from "./ui";
+import { Header, IconButton, Page, Sheet, type SheetContent } from "./ui";
 import {
   useApp,
   useCopy,
@@ -275,8 +266,7 @@ function About() {
   const { go } = useApp(),
     copy = useCopy();
   const server = useRead(accountCommands.getInfo, {}, true, "identity");
-  const version =
-    "Version 0.1.0" + (server.data ? " · Server " + server.data.version : "");
+  const version = `Version 0.1.0${server.data ? ` · Server ${server.data.version}` : ""}`;
   return (
     <Page header={<Header title="About" />}>
       <div className="about-head">
@@ -301,7 +291,7 @@ function About() {
       <button
         className="f-row ink"
         type="button"
-        onClick={() => copy("Work System " + version)}
+        onClick={() => copy(`Work System ${version}`)}
       >
         <span className="slot">
           <CopyIcon size={20} strokeWidth={1.75} aria-hidden />
@@ -413,14 +403,18 @@ function Phone({
   const touch = useRef<{ x: number; y: number } | undefined>(undefined);
   const entry = active(nav);
   const isRoot = !nav.stacks[nav.tab].length;
+  const [imeVisible, setImeVisible] = useState(false);
   const hasTabs =
-    isRoot ||
-    ["channels", "feed", "issues", "folder"].includes(entry.route.kind);
+    !imeVisible &&
+    (isRoot ||
+      ["channels", "feed", "issues", "folder"].includes(entry.route.kind));
   const back = useCallback(() => {
     if (sheets.length) {
       setSheets((v) => v.slice(0, -1));
       return;
     }
+    if (!window.dispatchEvent(new Event("reader-back", { cancelable: true })))
+      return;
     if (isRoot && nav.tab === "home") {
       if (api.platform === "android") void native("minimize").catch(() => {});
       return;
@@ -431,6 +425,8 @@ function Phone({
     () =>
       observe((e) => {
         if (e.event === "back") back();
+        if (e.event === "insets" && typeof e.keyboard === "number")
+          setImeVisible(e.keyboard > 0);
       }),
     [back],
   );
@@ -718,6 +714,30 @@ class Boundary extends Component<
     return this.props.children;
   }
 }
+// During a tap Android WebView moves focus on mousedown, before click.
+// Blurring an editor can resize the viewport or scroll its sheet, moving
+// the button out from under the pointer. Let the action finish first.
+document.addEventListener(
+  "mousedown",
+  (event) => {
+    if (
+      appleUI ||
+      event.button !== 0 ||
+      event.defaultPrevented ||
+      !(event.target instanceof Element)
+    )
+      return;
+    if (!event.target.closest("button:not(:disabled),a[href]")) return;
+    if (
+      document.activeElement?.matches(
+        "input:not([type=checkbox]):not([type=radio]),textarea,[contenteditable=true]",
+      )
+    )
+      event.preventDefault();
+  },
+  true,
+);
+
 document.documentElement.dataset.input = "touch";
 window.addEventListener(
   "pointerdown",

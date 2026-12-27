@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+  type FileReference,
   type MarkdownAttachmentReference,
   MarkdownAttachmentsProvider,
   type MarkdownFileContext,
@@ -7,7 +8,11 @@ import {
   toggleTaskCheckbox,
 } from "@work-system/markdown";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
-import { fileCommands, issueCommands } from "@work-system/protocol/projects";
+import {
+  fileCommands,
+  issueCommands,
+  projectCommands,
+} from "@work-system/protocol/projects";
 import { FileIcon, LockKeyholeIcon, PaperclipIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { messageOf, type Thread } from "./api";
@@ -32,7 +37,10 @@ export function useBlobUrl(
 ) {
   const [item, set] = useState<{ bytes: Uint8Array; url: string }>();
   useEffect(() => {
-    if (!bytes || !type) return;
+    if (!bytes || !type) {
+      set(undefined);
+      return;
+    }
     const url = URL.createObjectURL(new Blob([bytes], { type }));
     set({ bytes, url });
     return () => URL.revokeObjectURL(url);
@@ -271,6 +279,21 @@ export function DocumentBody({
     { people } = usePeople();
   const origin = ui.api.origin;
   const openLink = useOpenLink();
+  const directory = useRead(
+    projectCommands.list,
+    {},
+    !!thread && source.includes("/projects/"),
+    "files",
+  );
+  type Origin = Extract<Route, { kind: "file" }>["refOrigin"];
+  const provenance = (
+    file: FileReference & { refOrigin?: Origin },
+    id: string,
+  ) =>
+    file.refOrigin ??
+    (id === projectId && (!file.ref || file.ref === version)
+      ? refOrigin
+      : undefined);
   const context: MarkdownFileContext = {
     origin,
     currentProjectId: projectId,
@@ -279,6 +302,14 @@ export function DocumentBody({
     readProjectText,
     resolveImage,
     allowDrawer: false,
+    resolveFileLink(href) {
+      const address = readerAddress(href, origin);
+      if (address?.kind !== "file" || !directory.isSuccess) return;
+      const project = directory.data.projects.find(
+        (p) => p.identifier === address.identifier,
+      );
+      if (project) return { ...address.file, projectId: project.id };
+    },
     resolveCustomFile(file) {
       const id = file.projectId ?? projectId;
       if (!id || inspect(file.path).kind !== "image") return;
@@ -287,11 +318,7 @@ export function DocumentBody({
           <InlineImage
             projectId={id}
             path={file.path}
-            refOrigin={
-              id === projectId && (!file.ref || file.ref === version)
-                ? refOrigin
-                : undefined
-            }
+            refOrigin={provenance(file, id)}
             version={file.ref ?? (id === projectId ? version : undefined)}
           />
         ),
@@ -318,10 +345,7 @@ export function DocumentBody({
         path: file.path,
         line: file.line,
         endLine: file.endLine,
-        refOrigin:
-          id === projectId && (!file.ref || file.ref === version)
-            ? refOrigin
-            : undefined,
+        refOrigin: provenance(file, id),
         ref: file.ref ?? (id === projectId ? version : undefined),
         page: file.page,
       });

@@ -1,21 +1,12 @@
-.m-selected,
-.m-picker-action {
-  display: flex;
-  align-items: center;
-}
-.m-selected {
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 var(--page-padding);
-}
-.m-selected button {
-  padding: 6px 10px;
-  border-radius: 99px;
-  background: var(--secondary);
-}
-.m-picker-action {
-  justify-content: flex-end;
-  padding: 4px var(--page-padding) 10px;
+.f-pick {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 .f-tokens {
   display: flex;
@@ -45,6 +36,7 @@
   color: var(--m-ink-2);
 }
 .f-token {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -77,7 +69,7 @@
 }
 
 .dock-bar {
-  padding: 8px var(--m-gutter) 8px;
+  padding: 8px var(--m-gutter) calc(8px + var(--bottom));
   border-top: 1px solid var(--m-line);
   background: var(--m-canvas);
 }

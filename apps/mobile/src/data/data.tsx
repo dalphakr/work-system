@@ -73,7 +73,7 @@ function Databases() {
         .includes(term.trim().toLowerCase()),
   );
   return (
-    <Page className="menu">
+    <Page>
       <Filter value={term} onChange={set} placeholder="Find a database" />
       <Group title="Structured Data">
         <State

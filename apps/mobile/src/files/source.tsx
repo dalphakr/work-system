@@ -1,4 +1,11 @@
-import { Fragment, memo, useLayoutEffect, useMemo, useRef } from "react";
+import {
+  Fragment,
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 function softWrap(text: string) {
   return text
@@ -24,43 +31,58 @@ function tokens(line: string) {
   );
 }
 
-// Avoid materializing a tree of spans for a multi-megabyte text file. Blocks
-// outside the viewport use native skipped rendering, with the real line count.
-export const TextFile = memo(function TextFile({
-  text,
+// Keep offscreen source selectable and searchable without creating a React
+// element per token for every line in a large file. Promote chunks close to
+// the viewport, preserving their measured wrapping height when they leave.
+const chunkSize = 128;
+const SourceChunk = memo(function SourceChunk({
+  lines,
+  from,
+  wrap,
+  digits,
   line,
   endLine,
-  wrap,
+  active,
 }: {
-  text: string;
+  lines: string[];
+  from: number;
+  wrap: boolean;
+  digits: number;
   line?: number;
   endLine?: number;
-  wrap: boolean;
+  active: boolean;
 }) {
-  const lines = useMemo(() => text.split(/\r\n?|\n/), [text]);
-  const root = useRef<HTMLDivElement>(null);
+  const chunk = lines.slice(from, from + chunkSize);
+  const frame = useRef<HTMLDivElement>(null);
+  const height = useRef(0);
   useLayoutEffect(() => {
-    const el = root.current;
-    const port = el?.closest(".m-scroll");
-    if (!line || !el || !port) return;
-    const id = requestAnimationFrame(() => {
-      const target = el.querySelector<HTMLElement>("[data-target]");
-      if (target && port.scrollTop === 0)
-        port.scrollTop = Math.max(0, target.offsetTop - port.clientHeight / 3);
+    const el = frame.current;
+    if (!el || !active || !wrap) return;
+    const observer = new ResizeObserver(() => {
+      height.current = el.clientHeight;
     });
-    return () => cancelAnimationFrame(id);
-  }, [line]);
-  const digits = Math.max(2, String(lines.length).length);
-  const blocks = [];
-  for (let from = 0; from < lines.length; from += 100) {
-    const chunk = lines.slice(from, from + 100);
-    blocks.push(
-      <div
-        className="fr-chunk"
-        key={from}
-        style={{ containIntrinsicHeight: `auto ${chunk.length * 1.25}rem` }}
-      >
-        {chunk.map((value, i) => {
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [active, wrap]);
+  const estimate = `${chunk.length * 1.25}rem`;
+  return (
+    <div
+      ref={frame}
+      data-start={from}
+      className="fr-chunk"
+      style={{
+        containIntrinsicHeight: `auto ${estimate}`,
+        height: active
+          ? undefined
+          : wrap && height.current
+            ? height.current
+            : estimate,
+      }}
+    >
+      {!active ? (
+        <div className="fr-offscreen">{chunk.join("\n")}</div>
+      ) : (
+        chunk.map((value, i) => {
           const n = from + i + 1;
           const indent = wrap
             ? (value.match(/^\s*/)?.[0].replaceAll("\t", "  ").length ?? 0)
@@ -96,8 +118,78 @@ export const TextFile = memo(function TextFile({
               </span>
             </div>
           );
-        })}
-      </div>,
+        })
+      )}
+    </div>
+  );
+});
+
+export const TextFile = memo(function TextFile({
+  text,
+  line,
+  endLine,
+  wrap,
+}: {
+  text: string;
+  line?: number;
+  endLine?: number;
+  wrap: boolean;
+}) {
+  const lines = useMemo(() => text.split(/\r\n?|\n/), [text]);
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = root.current;
+    const port = el?.closest(".m-scroll");
+    if (!line || !el || !port) return;
+    const id = requestAnimationFrame(() => {
+      const target = el.querySelector<HTMLElement>("[data-target]");
+      if (target && port.scrollTop === 0)
+        port.scrollTop = Math.max(
+          0,
+          target.getBoundingClientRect().top -
+            port.getBoundingClientRect().top -
+            port.clientHeight / 3,
+        );
+    });
+    return () => cancelAnimationFrame(id);
+  }, [line]);
+  const digits = Math.max(2, String(lines.length).length);
+  const [shown, update] = useState<ReadonlySet<number>>(() => new Set([0]));
+  const large = lines.length > chunkSize * 8;
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el || !large) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        update((prev) => {
+          const next = new Set(prev);
+          for (const entry of entries) {
+            const start = Number(entry.target.getAttribute("data-start"));
+            if (entry.isIntersecting) next.add(start);
+            else next.delete(start);
+          }
+          return next;
+        });
+      },
+      { root: el.closest(".m-scroll"), rootMargin: "140% 0px" },
+    );
+    for (const child of el.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [large, lines]);
+  const blocks = [];
+  for (let from = 0; from < lines.length; from += chunkSize) {
+    const selected = !!line && line > from && line <= from + chunkSize;
+    blocks.push(
+      <SourceChunk
+        key={from}
+        from={from}
+        wrap={wrap}
+        line={line}
+        endLine={endLine}
+        digits={digits}
+        lines={lines}
+        active={!large || shown.has(from) || selected}
+      />,
     );
   }
   return (

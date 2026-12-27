@@ -13,7 +13,13 @@ import {
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { fileSize } from "../transfer";
 import { Empty, Row } from "../ui";
 import { useApp } from "../workspace";
@@ -114,10 +120,10 @@ function clock(value: number) {
 function useMetadata(name: string, size: number) {
   const [duration, set] = useState(0);
   const [problem, fail] = useState<number>();
-  function measure(media: HTMLMediaElement | null) {
+  const measure = useCallback((media: HTMLMediaElement | null) => {
     if (media && Number.isFinite(media.duration) && media.duration > 0)
       set(media.duration);
-  }
+  }, []);
   const props = {
     onDurationChange: (event: { currentTarget: HTMLMediaElement }) =>
       measure(event.currentTarget),
@@ -166,6 +172,7 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
     size,
   );
   const video = useRef<HTMLVideoElement>(null);
+  const captionsTrack = useRef<HTMLTrackElement>(null);
   const frame = useRef<HTMLFieldSetElement>(null);
   const [status, change] = useState<"rest" | "playing" | "paused" | "ended">(
     "rest",
@@ -206,8 +213,11 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
     return () => window.removeEventListener("reader-back", exit);
   }, [full]);
   useEffect(() => {
-    const trackEl = video.current?.querySelector("track");
-    if (ios || !trackEl || !cc) return;
+    const trackEl = captionsTrack.current;
+    if (ios || !track || !trackEl || !cc) {
+      caption("");
+      return;
+    }
     const subtitles = trackEl.track;
     function sync() {
       const cues = Array.from(subtitles.activeCues ?? []);
@@ -224,7 +234,7 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
       subtitles.removeEventListener("cuechange", sync);
       subtitles.mode = "disabled";
     };
-  }, [cc, ios]);
+  }, [cc, ios, track]);
   function toggle() {
     const media = video.current;
     if (!media) return;
@@ -305,7 +315,14 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
           onTimeUpdate={(e) => update(e.currentTarget.currentTime)}
           onRateChange={(e) => speed(e.currentTarget.playbackRate)}
         >
-          {track && <track kind="captions" label="Captions" src={track} />}
+          {track && (
+            <track
+              ref={captionsTrack}
+              kind="captions"
+              label="Captions"
+              src={track}
+            />
+          )}
         </video>
         {!ios && (
           <>
@@ -387,7 +404,12 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
                       : clock(time)
                   }
                   className="fr-vrange"
-                  style={{...{ "--p": duration ? `${(time / duration) * 100}%` : "0%" },minWidth:0}}
+                  style={{
+                    ...{
+                      "--p": duration ? `${(time / duration) * 100}%` : "0%",
+                    },
+                    minWidth: 0,
+                  }}
                   onChange={(e) => seek(e.currentTarget.valueAsNumber)}
                 />
                 <small>

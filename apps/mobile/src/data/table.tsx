@@ -27,6 +27,7 @@ import { useReaderDiscussion } from "../reader-discussion";
 import { LineTabs, More } from "../timeline";
 import { Group, Header, IconButton, Page, Row, State } from "../ui";
 import { useApp, useCopy, useRead, useScreenState } from "../workspace";
+import { useCloseOnAccessLoss } from "./access";
 import { useDiscussion } from "./data";
 import {
   cycleSort,
@@ -477,7 +478,9 @@ export function TableScreen({ route }: { route: TableRoute }) {
     enabled: tab === "rows" && info.isSuccess && !missingKey,
   });
   const discussion = useDiscussion(source);
-  const columns = info.data?.columns ?? [];
+  const blocked = info.isError || (tab === "rows" && rows.isError);
+  useCloseOnAccessLoss(blocked);
+  const columns = info.isSuccess ? info.data.columns : [];
   const shown = columns.filter((column) => !hidden.includes(column.name));
   const key = shown.find((v) => v.primary_key);
   const visible = key ? [key, ...shown.filter((v) => v !== key)] : shown;
@@ -582,7 +585,10 @@ export function TableScreen({ route }: { route: TableRoute }) {
     );
   const first =
     info.isSuccess && rows.isSuccess ? rows.data.pages[0] : undefined;
-  const list = rows.data?.pages.flatMap((page) => page.rows) ?? [];
+  const list =
+    rows.isSuccess && info.isSuccess
+      ? rows.data.pages.flatMap((page) => page.rows)
+      : [];
   const header = (
     <>
       <Header

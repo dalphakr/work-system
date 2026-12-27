@@ -8,16 +8,25 @@ import {
   BookmarkIcon,
   BotIcon,
   CalendarIcon,
-  EllipsisIcon,
-  ForwardIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleDotIcon,
+  CircleIcon,
+  CircleXIcon,
+  CornerDownRightIcon,
   GitPullRequestIcon,
   LayersIcon,
   ListTodoIcon,
   MessageCircleIcon,
   SendIcon,
+  SignalHighIcon,
+  SignalLowIcon,
+  SignalMediumIcon,
   SmilePlusIcon,
+  UserMinusIcon,
+  UserPlusIcon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { memo, type ReactNode, useState } from "react";
 import {
   canEdit,
   PickReaction,
@@ -31,11 +40,31 @@ import { MessagePerson } from "./channels";
 import { useAppleContext } from "./ios";
 import { appleUI } from "./native";
 import { displayTime, firstLine, postDate } from "./navigation";
-import { EditIssue } from "./post-issue";
+import { EditIssue, propertyName } from "./post-issue";
 import { useHold } from "./press";
-import { Avatar, Group, IconButton, Problem, Row, State } from "./ui";
+import { Avatar, IconButton, Problem, State } from "./ui";
 import { useApp, usePeople, useRead } from "./workspace";
 import "./posts.css";
+
+const Body = memo(DocumentBody);
+const timeFormat = new Intl.DateTimeFormat("en-US", {
+  hour: "numeric",
+  minute: "2-digit",
+});
+const statusIcon = {
+  in_progress: CircleDotIcon,
+  need_review: GitPullRequestIcon,
+  todo: CircleIcon,
+  backlog: CircleDashedIcon,
+  completed: CircleCheckIcon,
+  closed: CircleXIcon,
+};
+const priorityIcon = {
+  low: SignalLowIcon,
+  medium: SignalMediumIcon,
+  high: SignalHighIcon,
+  none: null,
+};
 
 type Author = Pick<
   Thread,
@@ -54,7 +83,7 @@ function byline(post: Author, people: People) {
 function Face({
   who,
   people,
-  size = 32,
+  size = 40,
 }: {
   who: Author;
   people: People;
@@ -62,8 +91,12 @@ function Face({
 }) {
   const author = byline(who, people);
   return who.authorAgent ? (
-    <span className="m-avatar" style={{ width: size, height: size }}>
-      <BotIcon size={Math.floor(size * 0.58)} />
+    <span
+      aria-hidden="true"
+      className="f-avatar"
+      style={{ width: size, height: size }}
+    >
+      <BotIcon size={Math.floor(size * 0.55)} strokeWidth={1.75} />
     </span>
   ) : (
     <Avatar {...author} size={size} />
@@ -93,26 +126,51 @@ export function usePostMenu(
 function ReactionPeople({ id, emoji }: { id: string; emoji: string }) {
   const query = useRead(c.listReactions, { threadId: id }),
     { people } = usePeople();
-  const list = query.data?.find((v) => v.emoji === emoji);
+  const { me } = useApp();
+  const [selected, set] = useState(emoji);
+  const list = query.data?.find((v) => v.emoji === selected) ?? query.data?.[0];
   return (
     <State query={query} empty={!list?.people?.length && "No reactions yet."}>
-      <Group>
+      <div className="m-reactors">
+        <div>
+          {query.data?.map((r) => (
+            <button
+              key={r.emoji}
+              type="button"
+              aria-pressed={r.emoji === list?.emoji}
+              onClick={() => set(r.emoji)}
+            >
+              <span className="m-reaction-label">
+                {r.emoji} {r.count}
+              </span>
+            </button>
+          ))}
+        </div>
         {list?.people?.map((v) => {
           const member = people.get(v.memberId);
-          const name = v.agent ?? member?.name ?? "Former member";
+          const name = v.agent
+            ? `${v.agent} (Agent)`
+            : (member?.name ?? "Former member");
           return (
-            <Row
-              key={v.memberId + v.agent + v.reactedAt}
-              label={name}
-              prefix={
-                <Avatar name={name} url={!v.agent ? member?.avatar : null} />
-              }
-              trail={<small>{postDate(v.reactedAt)}</small>}
-              disabled={!!v.agent}
-            />
+            <div
+              className="m-reactor"
+              key={v.cloudAgent?.id ?? v.memberId + v.agent}
+            >
+              {v.agent ? (
+                <span className="f-avatar">
+                  <BotIcon size={16} />
+                </span>
+              ) : (
+                <Avatar name={name} url={member?.avatar} />
+              )}
+              <div>
+                {name}
+                {!v.agent && v.memberId === me.member.id && <small>You</small>}
+              </div>
+            </div>
           );
         })}
-      </Group>
+      </div>
     </State>
   );
 }
@@ -129,16 +187,24 @@ function Reaction({
 }) {
   const { show } = useApp();
   const { emoji, mine, count } = reaction;
-  const hold = useHold(() =>
-    show(`${emoji} · ${count}`, <ReactionPeople emoji={emoji} id={id} />),
-  );
+  const people = () =>
+    show("Reactions", <ReactionPeople emoji={emoji} id={id} />);
+  const hold = useHold(people);
   return (
     <button
       {...hold}
       type="button"
+      className="m-reaction-button"
       aria-label={`${emoji} ${count}`}
       disabled={pending}
       aria-pressed={mine}
+      aria-description="Hold to see reactions"
+      onKeyDown={(event) => {
+        if (event.key === "F10" && event.shiftKey) {
+          event.preventDefault();
+          people();
+        }
+      }}
       onClick={() => toggle(emoji)}
     >
       <span>
@@ -147,6 +213,31 @@ function Reaction({
       </span>
     </button>
   );
+}
+function ReactionBar({post}:{post:Thread}) {
+  const ui=useApp(),reaction=useReaction(post);
+  return <>
+        <div className="m-action-list m-reactions">
+          {post.reactions.map((r) => (
+            <Reaction key={r.emoji} reaction={r} id={post.id} {...reaction} />
+          ))}
+          <button
+            type="button"
+            className="m-reaction-button"
+            aria-label="Add reaction"
+            onClick={() =>
+              ui.show("Add reaction", <PickReaction post={post} />, {
+                large: true,
+              })
+            }
+          >
+            <span>
+              <SmilePlusIcon size={16} />
+            </span>
+          </button>
+        </div>
+    <Problem error={reaction.error}/>
+  </>;
 }
 function Actions({
   post,
@@ -161,8 +252,7 @@ function Actions({
   people: People;
   open: () => void;
 }) {
-  const ui = useApp(),
-    reaction = useReaction(post);
+  const ui = useApp();
   const authors: Author[] =
     post.replyAuthors ??
     (post.replyAuthorIds ?? []).map((authorId) => ({
@@ -184,89 +274,78 @@ function Actions({
     return null;
   return (
     <>
-      <div className="m-action-list">
-        {post.reactions.map((r) => (
-          <Reaction key={r.emoji} reaction={r} id={post.id} {...reaction} />
-        ))}
-        {(root || post.reactions.length > 0) && !post.deletedAt && (
-          <button
-            type="button"
-            aria-label="Add reaction"
-            onClick={() =>
-              ui.show("Add reaction", <PickReaction post={post} />, {
-                large: true,
-              })
-            }
-          >
-            <span>
-              <SmilePlusIcon size={16} />
-            </span>
-          </button>
-        )}
-        {replies && (
-          <button
-            type="button"
-            aria-label={
-              post.replyCount +
-              (post.replyCount === 1 ? " reply" : " replies") +
-              (unread ? ", unread" : "")
-            }
-            onClick={open}
-          >
-            <span>
-              <span className="m-reply-faces">
-                {authors.length ? (
-                  authors
-                    .slice(0, 3)
-                    .map((who) => (
-                      <Face
-                        key={
-                          who.authorId ??
-                          who.githubAuthor?.id ??
-                          who.authorAgent
-                        }
-                        size={20}
-                        who={who}
-                        people={people}
-                      />
-                    ))
-                ) : (
-                  <MessageCircleIcon size={16} />
-                )}
-                {unread && <span className="m-reply-dot" />}
+      {(post.reactions.length > 0 || root) && !post.deletedAt && (
+        <ReactionBar post={post}/>
+      )}
+      {(replies || (!root && (!!post.shareCount || !!linked))) && (
+        <div className="m-action-list m-post-links">
+          {replies && (
+            <button
+              type="button"
+              data-unread={unread || undefined}
+              aria-label={
+                post.replyCount +
+                (post.replyCount === 1 ? " reply" : " replies") +
+                (unread ? ", unread" : "")
+              }
+              onClick={open}
+            >
+              <span>
+                <span className="m-reply-faces">
+                  {authors.length ? (
+                    authors
+                      .slice(0, 3)
+                      .map((who) => (
+                        <Face
+                          key={
+                            who.authorCloudAgent?.id ??
+                            who.authorAgent ??
+                            who.authorId ??
+                            who.githubAuthor?.id
+                          }
+                          size={20}
+                          who={who}
+                          people={people}
+                        />
+                      ))
+                  ) : (
+                    <MessageCircleIcon size={16} />
+                  )}
+                  {unread && <span className="m-reply-dot" />}
+                </span>
+                {post.replyCount} {post.replyCount === 1 ? "reply" : "replies"}
               </span>
-              {post.replyCount}
-            </span>
-          </button>
-        )}
-        {!root && post.shareCount > 0 && (
-          <button
-            type="button"
-            aria-label={`Shares ${post.shareCount}`}
-            onClick={() =>
-              ui.go({ kind: "thread", id: post.id, section: "Shares" })
-            }
-          >
-            <span>
-              <SendIcon size={15} />
-              {post.shareCount}
-            </span>
-          </button>
-        )}
-        {!root && linked > 0 && (
-          <button
-            type="button"
-            aria-label={`Pull requests ${linked}`}
-            onClick={open}
-          >
-            <span>
-              <GitPullRequestIcon size={15} />
-              {linked}
-            </span>
-          </button>
-        )}
-      </div>
-      <Problem error={reaction.error} />
+            </button>
+          )}
+          {!root && post.shareCount > 0 && (
+            <button
+              type="button"
+              aria-label={`Shares ${post.shareCount}`}
+              onClick={() =>
+                ui.go({ kind: "thread", id: post.id, section: "Shares" })
+              }
+            >
+              <span>
+                <SendIcon size={15} />
+                {post.shareCount}
+              </span>
+            </button>
+          )}
+          {!root && linked > 0 && (
+            <button
+              type="button"
+              aria-label={`Pull requests ${linked}`}
+              onClick={open}
+            >
+              <span>
+                <GitPullRequestIcon size={15} />
+                {linked}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+
     </>
   );
 }
@@ -319,21 +398,111 @@ export function IssueRow({
     </button>
   );
 }
-function PostIssue({ post, open }: { post: Thread; open: () => void }) {
-  const issue = useRead(issueCommands.get, { threadId: post.id });
-  if (issue.isError || !issue.data || issue.data.isPrivate) return null;
-  return <IssueRow issue={issue.data} open={open} />;
+function PostIssue({
+  post,
+  open,
+  root,
+}: {
+  post: Thread;
+  open: () => void;
+  root: boolean;
+}) {
+  const state = useRead(issueCommands.get, { threadId: post.id });
+  const { people } = usePeople();
+  const issue = state.data;
+  if (!state.isSuccess || !issue || issue.isPrivate) return null;
+  const owner = issue.assigneeId ? people.get(issue.assigneeId) : undefined;
+  const Status = statusIcon[issue.status],
+    Priority = priorityIcon[issue.priority];
+  const date = issue.dueDate && new Date(`${issue.dueDate}T00:00:00`);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const soon = new Date(today);
+  soon.setDate(soon.getDate() + 2);
+  const due = date && (
+    <span
+      className={`f-badge${date < today ? " red" : date <= soon ? " amber" : ""}`}
+    >
+      <CalendarIcon size={root ? 16 : 12} />
+      {date.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        ...(today.getFullYear() !== date.getFullYear()
+          ? { year: "numeric" }
+          : {}),
+      })}
+    </span>
+  );
+  const status = (
+    <Status
+      className={issue.status === "need_review" ? "m-review" : undefined}
+      size={16}
+    />
+  );
+  const priority = Priority && <Priority size={16} />;
+  const avatar = owner && (
+    <Avatar size={20} name={owner.name} url={owner.avatar} />
+  );
+  return (
+    <button
+      type="button"
+      className="m-post-issue"
+      data-expanded={root || undefined}
+      onClick={open}
+      aria-label={[
+        root ? "Edit issue" : "Open issue",
+        issue.identifier,
+        issue.title,
+        propertyName(issue.status),
+        `${propertyName(issue.priority)} priority`,
+        owner?.name,
+        issue.dueDate,
+      ]
+        .filter(Boolean)
+        .join(", ")}
+    >
+      <span className="m-issue-id">
+        {root ? (
+          <ListTodoIcon size={16} />
+        ) : (
+          <>
+            {status}
+            {priority}
+          </>
+        )}
+        <span className="m-issue-number">{issue.identifier}</span>
+        {!root && (
+          <>
+            {avatar}
+            {due}
+          </>
+        )}
+      </span>
+      <strong className={issue.titlePending ? "dim" : undefined}>
+        {issue.titlePending ? "Generating title…" : issue.title}
+      </strong>
+      {root && (
+        <span className="m-issue-properties">
+          <span>
+            {status}
+            {propertyName(issue.status)}
+          </span>
+          <span>
+            {priority}
+            {propertyName(issue.priority)}
+          </span>
+          <span>
+            {avatar}
+            {owner?.name ?? (issue.assigneeId ? "Former member" : "Unassigned")}
+          </span>
+          {due}
+        </span>
+      )}
+    </button>
+  );
 }
 
-export function Post({
-  post,
-  channel,
-  root = false,
-  unread = false,
-  location,
-  onMarkUnread,
-  onReply,
-}: {
+type PostProps = {
   post: Thread;
   channel?: Channel;
   root?: boolean;
@@ -341,19 +510,55 @@ export function Post({
   location?: ReactNode;
   onMarkUnread?: () => void;
   onReply?: () => void;
-}) {
+};
+
+export function Post(props: PostProps) {
+  if (props.post.isPrivate) return null;
+  return appleUI && props.post.type !== "activity" ? (
+    <ApplePost {...props} />
+  ) : (
+    <Message {...props} />
+  );
+}
+
+// The other hosts only build a menu for the message that was pressed.
+function ApplePost(props: PostProps) {
+  const { post, channel, onReply, onMarkUnread } = props;
+  const { people } = usePeople();
+  const { nativeGroups } = useMessageMenu(post, channel, onReply, onMarkUnread);
+  const system = useAppleContext(byline(post, people).name, nativeGroups);
+  return <Message {...props} system={system} />;
+}
+
+function Message({
+  post,
+  channel,
+  root = false,
+  unread = false,
+  location,
+  onReply,
+  onMarkUnread,
+  system,
+}: PostProps & { system?: ReturnType<typeof useAppleContext> }) {
   const ui = useApp(),
     { people } = usePeople();
   const [expanded, expand] = useState(false);
-  const menu = usePostMenu(post, channel, onReply, onMarkUnread);
-  const { nativeGroups } = useMessageMenu(post, channel, onReply, onMarkUnread);
-  const system = useAppleContext(byline(post, people).name, nativeGroups);
+  const { name } = byline(post, people);
+  const menu = () =>
+    ui.show(
+      "Message",
+      <PostActions
+        post={post}
+        author={name}
+        channel={channel}
+        onReply={onReply}
+        onMarkUnread={onMarkUnread}
+      />,
+    );
   const hold = useHold(
     menu,
     "a,input,video,audio,textarea,select,button,pre,summary",
   );
-  if (post.isPrivate) return null;
-  const { name } = byline(post, people);
   const when = post.publishedAt ?? post.createdAt;
   const open = () => {
     if (root) onReply?.();
@@ -371,9 +576,16 @@ export function Post({
         : [];
     return (
       <div className="m-activity" data-skip-read="" data-post={post.id}>
-        {name}{" "}
-        {names.length ? `added ${names.join(", ")}` : "left the conversation"} ·{" "}
-        {postDate(when)}
+        {names.length ? (
+          <UserPlusIcon size={16} />
+        ) : (
+          <UserMinusIcon size={16} />
+        )}
+        <span>
+          {name}{" "}
+          {names.length ? `added ${names.join(", ")}` : "left the conversation"}
+        </span>
+        <time dateTime={when}>{timeFormat.format(new Date(when))}</time>
       </div>
     );
   }
@@ -398,7 +610,7 @@ export function Post({
       className="m-post"
       data-root={root || undefined}
       data-skip-read={post.deletedAt ? "" : undefined}
-      data-apple-menu={system.token}
+      data-apple-menu={system?.token}
       {...(appleUI ? {} : hold)}
     >
       {location && <div className="m-location">{location}</div>}
@@ -412,49 +624,82 @@ export function Post({
           {post.subChannel.name}
         </button>
       )}
-      {post.sendToChannel && post.parentThreadId && !root && (
-        <button
-          type="button"
-          className="m-related"
-          onClick={() =>
-            post.parentThreadId &&
-            ui.go({ kind: "thread", id: post.parentThreadId, target: post.id })
-          }
-        >
-          <ForwardIcon size={14} />
-          {post.parentFirstLine || "Original message"}
-        </button>
+      {post.savedState && !root && (
+        <div className="m-related">
+          {post.savedState === "saved" ? (
+            <BookmarkIcon size={14} />
+          ) : (
+            <BookmarkCheckIcon size={14} />
+          )}
+          {post.savedState === "saved" ? "Saved for later" : "Completed"}
+        </div>
       )}
+      {post.sendToChannel &&
+        post.parentThreadId &&
+        !root &&
+        ui.route.kind !== "thread" && (
+          <button
+            type="button"
+            className="m-related"
+            onClick={() =>
+              post.parentThreadId &&
+              ui.go({
+                kind: "thread",
+                id: post.parentThreadId,
+                target: post.id,
+              })
+            }
+          >
+            <CornerDownRightIcon size={14} />
+            <span className="m-ellipsis">
+              Replied to a thread:{" "}
+              <strong>
+                {post.parentFirstLine
+                  ? firstLine(post.parentFirstLine)
+                  : "Original message"}
+              </strong>
+            </span>
+          </button>
+        )}
       <div className="m-byline">
         {button}
         <button
           className="m-when"
           type="button"
-          onClick={open}
-          aria-label={
-            (root ? "Reply to " : "Open thread by ") +
-            name +
-            " at " +
-            displayTime(when)
+          data-apple-trigger={root ? undefined : system?.token}
+          onClick={(e) =>
+            root ? open() : system ? system.present(e.currentTarget) : menu()
           }
+          aria-haspopup={root ? undefined : "menu"}
+          aria-label={
+            root
+              ? `Reply to ${name} at ${displayTime(when)}`
+              : `Message actions for ${name}`
+          }
+          aria-description={displayTime(when)}
         >
-          <time dateTime={when}>{postDate(when)}</time>
+          <time dateTime={when}>
+            {root &&
+              `${new Date(when).toLocaleDateString("en-US", {
+                month: "long",
+                day: "numeric",
+              })} at `}
+            {timeFormat.format(new Date(when))}
+          </time>
           {post.editedAt && active && <small>(edited)</small>}
         </button>
-        {post.savedState &&
+        {root &&
+          post.savedState &&
           (post.savedState === "saved" ? (
-            <BookmarkIcon size={14} />
+            <BookmarkIcon aria-label="Saved for later" size={14} />
           ) : (
-            <BookmarkCheckIcon size={14} />
+            <BookmarkCheckIcon aria-label="Completed" size={14} />
           ))}
         {!root && (
           <IconButton
-            data-apple-trigger={system.token}
-            label={`Message actions for ${name}`}
-            icon={EllipsisIcon}
-            onClick={(e) =>
-              appleUI ? system.present(e.currentTarget) : menu()
-            }
+            label={`Open thread by ${name} at ${displayTime(when)}`}
+            icon={MessageCircleIcon}
+            onClick={open}
           />
         )}
       </div>
@@ -490,7 +735,7 @@ export function Post({
               }}
             >
               {post.body && (
-                <DocumentBody
+                <Body
                   source={post.body}
                   thread={post}
                   projectId={channel?.projectId ?? undefined}
@@ -514,9 +759,15 @@ export function Post({
                 onClick={() => ui.go({ kind: "thread", id: source.id })}
               >
                 <small>
-                  {byline(source, people).name} · {source.location}
+                  <Face who={source} size={20} people={people} />
+                  <strong>{byline(source, people).name}</strong>
+                  <span className="m-ellipsis">
+                    {source.location} · {postDate(source.postedAt)}
+                  </span>
                 </small>
-                <span>{firstLine(source.body)}</span>
+                <span className="m-share-snippet">
+                  {firstLine(source.body)}
+                </span>
               </button>
             )}
             {post.shared && !source && (
@@ -532,6 +783,7 @@ export function Post({
         )}
         {post.isIssue && active && (
           <PostIssue
+            root={root}
             post={post}
             open={
               root

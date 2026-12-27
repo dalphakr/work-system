@@ -85,7 +85,10 @@
   padding-top: 0;
 }
 .fr-vframe {
-  min-width:0;padding:0;border:0;margin:0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
   position: relative;
   flex: none;
   width: min(100cqw, calc((100cqh - 44px) * 16 / 9));
@@ -250,6 +253,10 @@
   border-radius: 1px;
   background: #fff;
 }
+.fr-video .fr-vctl button:active {
+  background-color: transparent;
+}
+
 html[data-input="keyboard"] .fr-vctl button:focus-visible,
 html[data-input="keyboard"] .fr-vrange:focus-visible {
   outline: 2px solid #fff;
@@ -308,10 +315,6 @@ html[data-input="keyboard"] .fr-vrange:focus-visible {
   bottom: 72px;
 }
 
-.fr-video .fr-vctl button:active {
-  background-color: transparent;
-}
-
 .fr-video:not([data-show]) .fr-vtop,
 .fr-video:not([data-show]) .fr-vcenter,
 .fr-video:not([data-show]) .fr-vbar {
@@ -326,7 +329,7 @@ html[data-input="keyboard"] .fr-vrange:focus-visible {
   visibility: hidden;
 }
 
-.fr-video[data-show] .fr-vcap {
+.fr-video[data-show]:not([data-full]) .fr-vcap {
   bottom: 58px;
 }
 

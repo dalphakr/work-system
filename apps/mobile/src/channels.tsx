@@ -12,12 +12,11 @@ import {
   ChevronRightIcon,
   ChevronsUpDownIcon,
   CircleAlertIcon,
-  CirclePlusIcon,
+  CopyIcon,
   EllipsisVerticalIcon,
   FileTextIcon,
   FolderClosedIcon,
   HashIcon,
-  InboxIcon,
   InfoIcon,
   LinkIcon,
   ListIcon,
@@ -27,7 +26,6 @@ import {
   LockKeyholeIcon,
   LogOutIcon,
   type LucideIcon,
-  MailIcon,
   MailOpenIcon,
   MessageSquareShareIcon,
   MessageSquareTextIcon,
@@ -41,6 +39,7 @@ import {
   SquarePenIcon,
   Table2Icon,
   UserPlusIcon,
+  UserRoundXIcon,
   UsersRoundIcon,
   XIcon,
 } from "lucide-react";
@@ -68,7 +67,6 @@ import { useHold } from "./press";
 import {
   Avatar,
   Confirm,
-  Count,
   Filter,
   Group,
   Header,
@@ -163,9 +161,9 @@ function ChannelRow({
     return (
       <button
         type="button"
-        className={"f-row2" + status}
+        className={`f-row2${status}`}
         {...props}
-        aria-label={`${label}${channel.type === "self" ? ", you" : ""}${spoken}, ${saved ? "Draft: " + saved : message} ${time}`}
+        aria-label={`${label}${channel.type === "self" ? ", you" : ""}${spoken}, ${saved ? `Draft: ${saved}` : message} ${time}`}
       >
         {channel.type === "group_dm" ? (
           <span className="f-avatar group">
@@ -205,9 +203,9 @@ function ChannelRow({
   return (
     <button
       type="button"
-      className={"f-row" + (child ? " child" : "") + status}
+      className={`f-row${child ? " child" : ""}${status}`}
       {...props}
-      aria-label={`# ${channel.folderPath ? channel.folderPath + " / " : ""}${label}${spoken}`}
+      aria-label={`# ${channel.folderPath ? `${channel.folderPath} / ` : ""}${label}${spoken}`}
     >
       <span className="slot">
         <HashIcon size={20} strokeWidth={1.75} aria-hidden />
@@ -229,36 +227,80 @@ function ChannelRow({
   );
 }
 
-function ChannelOptions({ projectId }: { projectId?: string }) {
-  const { go } = useApp();
+function ChannelOptions({ project }: { project?: Project }) {
+  const { go, show } = useApp();
+  const projectId = project?.id;
+  const title = project?.name ?? "Workspace channels";
+  const groups = [
+    [
+      {
+        title: "Create a channel",
+        icon: PlusIcon,
+        image: "plus",
+        run: () => go({ kind: "newChannel", projectId }),
+      },
+      {
+        title: "Browse channels",
+        icon: ListIcon,
+        image: "list.bullet",
+        run: () => go({ kind: "channels", projectId }),
+      },
+    ],
+    ...(projectId
+      ? [
+          [
+            {
+              title: "Issues",
+              icon: ListTodoIcon,
+              image: "checklist",
+              run: () => go({ kind: "issues", projectId }),
+            },
+            {
+              title: "Project files",
+              icon: FolderClosedIcon,
+              image: "folder",
+              run: () => go({ kind: "folder", projectId, folder: "" }),
+            },
+          ],
+        ]
+      : []),
+  ];
+  const menu = useAppleContext(title, groups);
+  const Icon = !project
+    ? PlusIcon
+    : appleUI
+      ? MoreHorizontalIcon
+      : EllipsisVerticalIcon;
   return (
-    <>
-      <MenuRow
-        icon={PlusIcon}
-        label="Create a channel"
-        action={() => go({ kind: "newChannel", projectId })}
-      />
-      <MenuRow
-        icon={ListIcon}
-        label="Browse channels"
-        action={() => go({ kind: "channels", projectId })}
-      />
-      {projectId && (
-        <>
-          <div className="f-menu-sep" />
-          <MenuRow
-            icon={ListTodoIcon}
-            label="Issues"
-            action={() => go({ kind: "issues", projectId })}
-          />
-          <MenuRow
-            icon={FolderClosedIcon}
-            label="Project files"
-            action={() => go({ kind: "folder", projectId, folder: "" })}
-          />
-        </>
-      )}
-    </>
+    <button
+      type="button"
+      className="f-iconbtn"
+      aria-label={
+        project ? `More for ${project.name}` : "Add a workspace channel"
+      }
+      data-apple-trigger={menu.token}
+      onClick={(event) => {
+        if (menu.token) return menu.present(event.currentTarget);
+        show(
+          title,
+          groups.map((items, index) => (
+            <Fragment key={items[0]?.title}>
+              {index > 0 && <div className="f-menu-sep" />}
+              {items.map((item) => (
+                <MenuRow
+                  key={item.title}
+                  icon={item.icon}
+                  label={item.title}
+                  action={item.run}
+                />
+              ))}
+            </Fragment>
+          )),
+        );
+      }}
+    >
+      <Icon size={20} strokeWidth={1.75} aria-hidden />
+    </button>
   );
 }
 function ProjectGroup({
@@ -268,16 +310,12 @@ function ProjectGroup({
   project: Project;
   rows: Channel[];
 }) {
-  const { go, show } = useApp();
-  const [collapsed, toggle] = useScreenState("collapsed:" + project.id, false);
+  const { go } = useApp();
+  const [collapsed, toggle] = useScreenState(`collapsed:${project.id}`, false);
   const active = rows.filter((ch) => ch.notificationLevel !== "muted");
   const mentions = active.reduce((sum, ch) => sum + ch.unreadNotifications, 0);
   const count = mentions || active.reduce((sum, ch) => sum + ch.unreadCount, 0);
   const Expand = collapsed ? ChevronRightIcon : ChevronDownIcon;
-  const More =
-    document.documentElement.dataset.platform === "android"
-      ? EllipsisVerticalIcon
-      : MoreHorizontalIcon;
   const ordered = [
     ...rows.filter((c) => !c.folderPath),
     ...rows
@@ -306,16 +344,7 @@ function ProjectGroup({
           </span>
           {collapsed && <Unread value={count} badge={mentions > 0} />}
         </button>
-        <button
-          type="button"
-          className="f-iconbtn"
-          aria-label={`More for ${project.name}`}
-          onClick={() =>
-            show(project.name, <ChannelOptions projectId={project.id} />)
-          }
-        >
-          <More size={20} aria-hidden strokeWidth={1.75} />
-        </button>
+        <ChannelOptions project={project} />
       </div>
       {!collapsed && (
         <>
@@ -367,7 +396,7 @@ export function Home() {
           return (
             <button
               type="button"
-              className={"f-row" + (n ? " unread" : "")}
+              className={`f-row${n ? " unread" : ""}`}
               aria-label={n ? `${name}, ${n} unread` : name}
               key={name}
               onClick={() =>
@@ -391,14 +420,7 @@ export function Home() {
       <section aria-label="Workspace channels" aria-busy={channels.isPending}>
         <div className="f-section">
           <h2>Workspace</h2>
-          <button
-            className="f-iconbtn"
-            type="button"
-            aria-label="Add a workspace channel"
-            onClick={() => ui.show("Workspace channels", <ChannelOptions />)}
-          >
-            <PlusIcon size={20} strokeWidth={1.75} aria-hidden />
-          </button>
+          <ChannelOptions />
         </div>
         {channels.isPending ? (
           <Skeleton single widths={[64, 118, 56]} label="Loading channels" />
@@ -792,15 +814,11 @@ export function Directs() {
 }
 
 export function NewDM() {
-  return (
-    <Page header={<Header title="New message" />}>
-      <PeoplePicker />
-    </Page>
-  );
+  return <PeoplePicker />;
 }
 
-export function PeoplePicker({ channel }: { channel?: Channel }) {
-  const { me, api, root, popRoute, go } = useApp();
+function PeoplePicker({ channel }: { channel?: Channel }) {
+  const { me, api, root, popRoute, go, toast } = useApp();
   const task = useTask(),
     cache = useQueryClient(),
     people = usePeople();
@@ -809,31 +827,63 @@ export function PeoplePicker({ channel }: { channel?: Channel }) {
     { channelId: channel?.id ?? "" },
     !!channel,
   );
-  const [ids, setIds] = useState<string[]>([]);
-  const [filter, set] = useState("");
-  const [name, setName] = useState("");
+  const [ids, setIds] = useScreenState<string[]>("recipients", []);
+  const [filter, set] = useScreenState("recipient-query", "");
+  const [name, setName] = useScreenState("group-name", "");
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    input.current?.focus({ preventScroll: true });
+  }, []);
   const groups = useRead(
     c.listDirect,
     { memberIds: ids },
     !channel && ids.length > 1,
   );
-  const visible = useMemo(
-    () =>
-      Array.from(people.people.values()).filter(
+  const group = !channel && ids.length > 1;
+  const term = filter.trim();
+  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(term);
+  const self = me.member.id;
+  const available = useMemo(() => {
+    const members = new Set(existing.data?.map((person) => person.id));
+    return Array.from(people.people.values())
+      .filter(
         (member) =>
           member.active &&
-          (!channel || !existing.data?.some((m) => m.id === member.id)) &&
-          `${member.name} ${member.email}`
-            .toLowerCase()
-            .includes(filter.toLowerCase()),
-      ),
-    [people.people, channel, existing.data, filter],
+          (!channel || (member.id !== self && !members.has(member.id))),
+      )
+      .sort(
+        (a, b) =>
+          Number(a.id === self) - Number(b.id === self) ||
+          a.name.localeCompare(b.name),
+      );
+  }, [people.people, channel, existing.data, self]);
+  const visible = available.filter(
+    (person) =>
+      !term ||
+      `${person.name} ${person.email}`
+        .toLowerCase()
+        .includes(term.toLowerCase()),
   );
+  const unavailable = ids.some((id) => !available.some((p) => p.id === id));
+  const context = channel && roomName(channel, self);
+  const toggle = (id: string) => {
+    if (task.pending) return;
+    setIds((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id],
+    );
+    set("");
+    input.current?.focus({ preventScroll: true });
+  };
   async function start() {
     if (channel) {
       await api.call(c.addMembers, { channelId: channel.id, memberIds: ids });
       void refreshChat(cache);
       popRoute();
+      toast(
+        `Added ${ids.length > 1 ? `${ids.length} people` : people.people.get(ids[0] ?? "")?.name} to ${context}`,
+      );
       return;
     }
     const direct =
@@ -844,51 +894,99 @@ export function PeoplePicker({ channel }: { channel?: Channel }) {
     root("dm", { kind: "channel", id: direct.id });
   }
   return (
-    <div>
-      <Filter value={filter} placeholder="Name or email" onChange={set} />
-      {ids.length > 0 && (
-        <div className="m-selected">
-          {ids.map((id) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setIds(ids.filter((i) => i !== id))}
-            >
-              {people.people.get(id)?.name} ×
-            </button>
-          ))}
+    <Page
+      header={
+        <Header
+          title={channel ? "Add people" : "New message"}
+          context={context}
+        />
+      }
+      footer={
+        <div className="dock-bar">
+          <button
+            type="button"
+            className="f-btn filled wide"
+            disabled={
+              task.pending ||
+              !ids.length ||
+              unavailable ||
+              !people.isSuccess ||
+              (!!channel && !existing.isSuccess)
+            }
+            onClick={() => task.run(start)}
+          >
+            {channel
+              ? ids.length > 1
+                ? `Add ${ids.length} people`
+                : "Add people"
+              : group
+                ? "Create group"
+                : "Message"}
+          </button>
         </div>
+      }
+    >
+      <div className="f-sticky">
+        <div className="f-tokens m-focus-field flush">
+          <span className="to">{channel ? "Add:" : "To:"}</span>
+          {ids.map((id) => {
+            const person = people.people.get(id);
+            if (!person) return null;
+            return (
+              <button
+                key={id}
+                type="button"
+                className="f-token"
+                aria-label={`Remove ${person.name}`}
+                disabled={task.pending}
+                onClick={() => toggle(id)}
+              >
+                <Avatar name={person.name} url={person.avatar} size={24} />
+                <span className="m-ellipsis">{person.name.split(" ")[0]}</span>
+                <span className="x">
+                  <XIcon size={14} strokeWidth={2.2} aria-hidden />
+                </span>
+              </button>
+            );
+          })}
+          <input
+            ref={input}
+            aria-label={channel ? "Add people" : "To"}
+            value={filter}
+            placeholder={ids.length ? "Add more" : "Name or email"}
+            autoComplete="off"
+            autoCapitalize="none"
+            enterKeyHint="done"
+            autoCorrect="off"
+            disabled={task.pending}
+            onChange={(event) => set(event.target.value)}
+          />
+        </div>
+      </div>
+      <Problem error={task.error} />
+      {channel && (
+        <Problem error={existing.error} retry={() => void existing.refetch()} />
       )}
-      {ids.length > 1 && !channel && (
+      {group && (
         <div className="m-form">
           <label>
             Group name (optional)
             <input
               value={name}
+              disabled={task.pending}
               maxLength={80}
               onChange={(e) => setName(e.target.value)}
             />
           </label>
         </div>
       )}
-      <div className="m-picker-action">
-        <button
-          type="button"
-          className="m-primary"
-          disabled={task.pending || !ids.length}
-          onClick={() => task.run(start)}
-        >
-          {channel ? "Add people" : ids.length > 1 ? "Create group" : "Message"}
-        </button>
-      </div>
-      <Problem error={task.error ?? existing.error} />
-      {!!groups.data?.length && ids.length > 1 && (
+      {group && !!groups.data?.length && (
         <Group title="Existing conversations">
           {groups.data.map((d) => (
             <Row
               key={d.id}
               icon={UsersRoundIcon}
-              label={nameOf(d, me.member.id)}
+              label={nameOf(d, self)}
               onClick={() =>
                 task.run(async () => {
                   const opened = await api.call(c.openDirect, {
@@ -902,35 +1000,75 @@ export function PeoplePicker({ channel }: { channel?: Channel }) {
           ))}
         </Group>
       )}
-      <Group title="People">
-        <State query={people} empty={!visible.length && "No matches."}>
-          {visible.map((p) => (
-            <Row
-              key={p.id}
-              label={p.name + (p.id === me.member.id ? " (you)" : "")}
-              detail={p.email}
-              prefix={<Avatar name={p.name} url={p.avatar} />}
-              selected={ids.includes(p.id)}
-              disabled={
-                (channel && (!existing.data || p.id === me.member.id)) ||
-                (p.id === me.member.id &&
-                  ids.length > 0 &&
-                  !ids.includes(p.id)) ||
-                (ids.includes(me.member.id) && p.id !== me.member.id)
-              }
-              onClick={() => {
-                setIds(
-                  ids.includes(p.id)
-                    ? ids.filter((k) => k !== p.id)
-                    : [...ids, p.id],
+      <State query={people}>
+        {(!channel || existing.isSuccess) &&
+          (visible.length ? (
+            <>
+              <div className="f-section">
+                <h2>
+                  {term
+                    ? "Matches"
+                    : channel
+                      ? "People not in this channel"
+                      : "People"}
+                </h2>
+              </div>
+              {visible.map((person) => {
+                const selected = ids.includes(person.id);
+                return (
+                  <button
+                    key={person.id}
+                    className="f-row2 a32"
+                    type="button"
+                    aria-pressed={selected}
+                    disabled={
+                      task.pending ||
+                      (person.id === self && ids.length > 0 && !selected) ||
+                      (ids.includes(self) && person.id !== self)
+                    }
+                    onClick={() => toggle(person.id)}
+                  >
+                    <Avatar name={person.name} url={person.avatar} />
+                    <span className="text">
+                      <span className="l1">
+                        <b>
+                          {person.name}
+                          {person.id === self && (
+                            <span className="you"> (you)</span>
+                          )}
+                        </b>
+                      </span>
+                      <span className="l2">
+                        <span>{person.email}</span>
+                      </span>
+                    </span>
+                    {selected && (
+                      <span className="f-pick">
+                        <CheckIcon size={14} strokeWidth={3} aria-hidden />
+                      </span>
+                    )}
+                  </button>
                 );
-                set("");
-              }}
-            />
+              })}
+            </>
+          ) : term && !channel ? (
+            isEmail ? (
+              <EmptyList
+                icon={UserRoundXIcon}
+                title={`No one in ${me.workspace.name} uses ${term}`}
+              >
+                Direct messages are for people in {me.workspace.name}.
+              </EmptyList>
+            ) : (
+              <EmptyList icon={SearchIcon} title={`No one matches “${term}”`}>
+                Check the spelling or try an email address.
+              </EmptyList>
+            )
+          ) : (
+            <Group title="People">No matches.</Group>
           ))}
-        </State>
-      </Group>
-    </div>
+      </State>
+    </Page>
   );
 }
 
@@ -939,7 +1077,7 @@ function ordinary(ch: Channel) {
   return ch.type === "workspace" || ch.type === "project";
 }
 function roomName(ch: Channel, me: string) {
-  return isDirect(ch) ? nameOf(ch, me) : "# " + ch.name;
+  return isDirect(ch) ? nameOf(ch, me) : `# ${ch.name}`;
 }
 
 export function ChannelPage({
@@ -960,7 +1098,7 @@ export function ChannelPage({
         : view === "editChannel"
           ? "Edit details"
           : ch && isDirect(ch)
-            ? "Conversation details"
+            ? "Details"
             : "Channel details";
   if (!ch || query.isError)
     return (
@@ -979,7 +1117,7 @@ export function ChannelPage({
             view === "members"
               ? title
               : isDirect(ch)
-                ? "Conversation details"
+                ? "Details"
                 : "Channel details"
           }
           context={view === "members" ? roomName(ch, me.member.id) : undefined}
@@ -1001,16 +1139,24 @@ export function ChannelForm({
   const ui = useApp(),
     cache = useQueryClient(),
     task = useTask();
-  const project = useProjects().data?.projects.find((p) => p.id === projectId);
+  const project = useProjects().data?.projects.find(
+    (p) => p.id === (channel?.projectId ?? projectId),
+  );
   const group = channel?.type === "group_dm";
   const existing = group ? (channel.groupName ?? "") : (channel?.name ?? "");
-  const [name, setName] = useScreenState("name", existing);
-  const [description, setDescription] = useScreenState(
-    "description",
-    channel?.description ?? "",
+  // An untouched field follows live updates and is never sent back as an edit.
+  const [editedName, setName] = useScreenState<string | undefined>(
+    "name",
+    undefined,
   );
+  const [editedDescription, setDescription] = useScreenState<
+    string | undefined
+  >("description", undefined);
+  const name = editedName ?? existing;
+  const description = editedDescription ?? channel?.description ?? "";
   const [folder, setFolder] = useScreenState("folder", "");
-  const where = projectId ? project?.name : ui.me.workspace.name;
+  const where =
+    channel?.projectId || projectId ? project?.name : ui.me.workspace.name;
   const invalid = (!group && !name.trim()) || name.includes("#");
   const disabled =
     task.pending ||
@@ -1031,8 +1177,12 @@ export function ChannelForm({
     if (channel) {
       await ui.api.call(c.updateChannel, {
         channelId: channel.id,
-        ...(name.trim() !== existing ? { name } : {}),
-        ...(!group && description.trim() !== channel.description
+        ...(editedName !== undefined && name.trim() !== existing
+          ? { name }
+          : {}),
+        ...(!group &&
+        editedDescription !== undefined &&
+        description.trim() !== channel.description
           ? { description }
           : {}),
       });
@@ -1110,7 +1260,9 @@ export function ChannelForm({
               aria-describedby={fieldError ? "name-error" : undefined}
               disabled={task.pending}
               onChange={(e) => {
-                setName(e.target.value);
+                setName(
+                  e.target.value === existing ? undefined : e.target.value,
+                );
                 if (task.error) task.reset();
               }}
               placeholder={
@@ -1125,14 +1277,14 @@ export function ChannelForm({
             <p className="f-error" id="name-error" role="alert">
               <CircleAlertIcon size={16} aria-hidden />
               Couldn’t {channel ? "rename" : "create"} the channel. # {name}{" "}
-              already exists{where ? " in " + where : ""}.
+              already exists{where ? ` in ${where}` : ""}.
             </p>
           )}
         </div>
         {!group && (
           <div className="f-field">
             <label htmlFor="room-description">
-              Description<span>{description.length}/250</span>
+              Description<span aria-hidden>{description.length}/250</span>
             </label>
             <div className="f-input area m-focus-field">
               <textarea
@@ -1141,7 +1293,13 @@ export function ChannelForm({
                 disabled={task.pending}
                 maxLength={250}
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) =>
+                  setDescription(
+                    e.target.value === channel?.description
+                      ? undefined
+                      : e.target.value,
+                  )
+                }
                 placeholder="What is this channel for?"
               />
             </div>
@@ -1167,12 +1325,7 @@ export function ChannelForm({
             </p>
           </div>
         )}
-        <button
-          type="submit"
-          className="f-sr"
-          tabIndex={-1}
-          disabled={disabled}
-        >
+        <button type="submit" hidden tabIndex={-1} disabled={disabled}>
           {channel ? "Save" : "Create"}
         </button>
       </form>
@@ -1202,7 +1355,7 @@ function Members({ channel }: { channel: Channel }) {
     ...(query.data ?? []).map((person) => ({ ...person, agent: false })),
     ...(agents.data ?? []).map((agent) => ({
       id: agent.id,
-      name: "@" + agent.alias,
+      name: `@${agent.alias}`,
       active: true,
       avatar: null,
       email: "Cloud agent",
@@ -1213,7 +1366,7 @@ function Members({ channel }: { channel: Channel }) {
       Number(b.active) - Number(a.active) || a.name.localeCompare(b.name),
   );
   const matches = rows.filter((p) =>
-    (p.name + " " + p.email).toLowerCase().includes(q),
+    `${p.name} ${p.email}`.toLowerCase().includes(q),
   );
   return (
     <>
@@ -1279,7 +1432,13 @@ function Members({ channel }: { channel: Channel }) {
               type="button"
               className="f-row2 a32"
               key={p.id}
-              onClick={() => show(p.name, <MessagePerson id={p.id} />)}
+              onClick={() =>
+                p.id === me.member.id
+                  ? go({ kind: "profile" })
+                  : show(p.name, <MessagePerson id={p.id} />, {
+                      subtitle: p.email,
+                    })
+              }
             >
               {body}
             </button>
@@ -1297,21 +1456,43 @@ function Members({ channel }: { channel: Channel }) {
 }
 export function MessagePerson({ id }: { id: string }) {
   const action = useCommand(),
-    { root } = useApp();
-  return (
-    <Group>
-      <Row
-        label="Send a message"
-        icon={SendIcon}
-        disabled={action.pending}
-        onClick={() =>
-          action.send(c.openDirect, { memberId: id }, (direct) =>
-            root("dm", { kind: "channel", id: direct.id }),
-          )
-        }
+    copy = useCopy(),
+    { root, close, me, go } = useApp();
+  const member = usePeople().people.get(id);
+  if (id === me.member.id)
+    return (
+      <MenuRow
+        label="Edit profile"
+        icon={PencilIcon}
+        action={() => go({ kind: "profile" })}
       />
+    );
+  return (
+    <>
+      {member?.active !== false && (
+        <MenuRow
+          label="Send a message"
+          icon={SendIcon}
+          disabled={action.pending}
+          action={() =>
+            action.send(c.openDirect, { memberId: id }, (direct) =>
+              root("dm", { kind: "channel", id: direct.id }),
+            )
+          }
+        />
+      )}
+      {member?.active && member.email && (
+        <MenuRow
+          label="Copy email"
+          icon={CopyIcon}
+          action={() => {
+            copy(member.email);
+            close();
+          }}
+        />
+      )}
       <Problem error={action.error} />
-    </Group>
+    </>
   );
 }
 type Mode = "leave" | "archive" | "unarchive" | "hide";

@@ -1,3 +1,16 @@
+import { listEntities } from "@work-system/protocol/entities";
+import {
+  fileCommands,
+  issueCommands,
+  projectCommands,
+  projectIdentifier,
+  relativeFilePath,
+} from "@work-system/protocol/projects";
+import { rdbCommands } from "@work-system/protocol/rdb";
+import { entityLink } from "@work-system/protocol/rdb-structure";
+import { z } from "zod";
+import type { Workspace } from "./api";
+
 import type { Route } from "./navigation";
 
 export function internalLink(
@@ -26,19 +39,6 @@ export function internalLink(
 }
 export const threadUrl = (origin: string, id: string) =>
   `${origin}/#/thread/${encodeURIComponent(id)}`;
-
-import { listEntities } from "@work-system/protocol/entities";
-import {
-  fileCommands,
-  issueCommands,
-  projectCommands,
-  projectIdentifier,
-  relativeFilePath,
-} from "@work-system/protocol/projects";
-import { rdbCommands } from "@work-system/protocol/rdb";
-import { entityLink } from "@work-system/protocol/rdb-structure";
-import { z } from "zod";
-import type { Workspace } from "./api";
 
 type Table = Extract<Route, { kind: "table" }>;
 type File = Extract<Route, { kind: "file" }>;

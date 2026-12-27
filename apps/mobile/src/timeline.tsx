@@ -37,6 +37,7 @@ import {
   publicThreads,
   type Route,
 } from "./navigation";
+import { PullSummary } from "./post-issue";
 import { IssueRow, Post, usePostMenu } from "./posts";
 import { channelReadCursorOf, isPostAfterReadCursor } from "./read-cursor";
 import { useReadingPosition, useVisibleRead } from "./reading";
@@ -187,18 +188,62 @@ function DateDivider({
           ui.show("Jump to date", <Jump initial={initial} move={move} />)
         }
       >
-        <span>
-          {date.toLocaleDateString("en-US", {
-            weekday: "long",
-            month: "long",
-            day: "numeric",
-            ...(date.getFullYear() === new Date().getFullYear()
-              ? {}
-              : { year: "numeric" }),
-          })}
+        <span className="m-date-label">
+          {date.toDateString() === new Date().toDateString()
+            ? "Today"
+            : date.toLocaleDateString("en-US", {
+                weekday: "long",
+                month: "long",
+                day: "numeric",
+                ...(date.getFullYear() === new Date().getFullYear()
+                  ? {}
+                  : { year: "numeric" }),
+              })}
           <ChevronDownIcon size={14} strokeWidth={1.75} />
         </span>
       </button>
+    </div>
+  );
+}
+
+// Keep the temporary date control out of the scrolling layout. Only the
+// control updates as the reader moves across a day boundary.
+function ScrollingDay({
+  view,
+  move,
+}: {
+  view: ReturnType<typeof useReadingPosition>["el"];
+  move: (at?: string) => void;
+}) {
+  const [at, show] = useState<number>();
+  useEffect(() => {
+    const port = view.current;
+    if (!port) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const rect = port.getBoundingClientRect();
+      const row = document
+        .elementFromPoint(rect.left + 4, rect.top + 16)
+        ?.closest<HTMLElement>("[data-day]");
+      show(row?.dataset.day ? Number(row.dataset.day) : undefined);
+    };
+    const scroll = () => {
+      clearTimeout(timer);
+      if (!frame) frame = requestAnimationFrame(update);
+      timer = setTimeout(() => show(undefined), 650);
+    };
+    port.addEventListener("scroll", scroll, { passive: true });
+    return () => {
+      port.removeEventListener("scroll", scroll);
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [view]);
+  return (
+    <div className="m-floating-day">
+      {at !== undefined && <DateDivider date={new Date(at)} move={move} />}
     </div>
   );
 }
@@ -239,8 +284,8 @@ function FileEvent({ activity }: { activity: FileActivity }) {
 
 function itemId(row: ReturnType<typeof channelItems>[number]) {
   if (row.kind === "post") return row.post.id;
-  if (row.kind === "activity") return "file:" + row.activity.threadId;
-  return "event:" + row.event.id;
+  if (row.kind === "activity") return `file:${row.activity.threadId}`;
+  return `event:${row.event.id}`;
 }
 
 function ChatError({
@@ -324,6 +369,7 @@ function Conversation({
     ui.route.kind === "discussion" ? ui.route.discussion : undefined;
   const rowAnchor = discussion?.kind === "data" ? discussion.anchor : undefined;
   const ordinary = channel.type === "workspace" || channel.type === "project";
+  useScreenState("timeline-channel", id);
   const [cursor] = useScreenState(
     "channel-cursor",
     channelReadCursorOf(channel),
@@ -435,17 +481,17 @@ function Conversation({
     } else {
       // A send at the end stays on this query. Jumping across a gap keeps
       // the current rows until the fresh window is available.
-      if (later) setStart(null);
+      if (start) setStart(null);
       freeze(null);
       view.bottom();
     }
   };
   const actions = () => ui.show(name, <ChannelActions channel={channel} />);
-  const canPost = channel.canPost && !channel.archived;
+  const canPost = channel.canPost && !channel.archived && !denied;
   const channelMenu = useChannelMenu(channel);
   const head = (
     <Header
-      title={ordinary ? "# " + name : name}
+      title={ordinary ? `# ${name}` : name}
       context={
         channel.type === "group_dm"
           ? `${channel.memberCount} people`
@@ -473,7 +519,7 @@ function Conversation({
       onPending={view.bottom}
       onSent={() => move()}
     />
-  ) : (
+  ) : denied ? null : (
     <Join channel={channel} />
   );
   return (
@@ -502,12 +548,21 @@ function Conversation({
       }
     >
       <div className="m-stream m-channel-stream">
+        <ScrollingDay view={view.el} move={move} />
         {waiting && !posts.isError && <ChannelLoading />}
         {posts.isError && (
-          <ChatError error={posts.error} retry={() => void posts.refetch()} />
+          <ChatError error={posts.error} retry={() => {
+            if(posts.isFetchNextPageError) loadEarlier();
+            else if(posts.isFetchPreviousPageError) loadLater();
+            else void posts.refetch();
+          }} />
         )}
         {fileFeed && files.isError && !denied && (
-          <Problem error={files.error} retry={() => void files.refetch()} />
+          <Problem error={files.error} retry={() => {
+            if(files.isFetchNextPageError) loadEarlier();
+            else if(files.isFetchPreviousPageError) loadLater();
+            else void files.refetch();
+          }} />
         )}
         {!denied && earlier && (
           <More pending={busy} label="Earlier messages" load={loadEarlier} />
@@ -544,6 +599,7 @@ function Conversation({
                 (route.at ? <div data-anchor="" /> : <NewDivider />)}
               {row.kind === "post" ? (
                 <div
+                  data-day={row.at}
                   data-child-channel={row.post.subChannel ? "" : undefined}
                   data-skip-read={
                     !isChannelReadPost(row.post, id) ? "" : undefined
@@ -564,7 +620,7 @@ function Conversation({
                   />
                 </div>
               ) : (
-                <div data-post={key} data-skip-read="">
+                <div data-day={row.at} data-post={key} data-skip-read="">
                   {row.kind === "activity" ? (
                     <FileEvent activity={row.activity} />
                   ) : (
@@ -615,7 +671,8 @@ function Replies({
     threadId = post.id,
     summary = useSummary();
   const ui = useApp();
-  const [section, tab] = useState<NonNullable<DetailRoute["section"]>>(
+  const [section, tab] = useScreenState<NonNullable<DetailRoute["section"]>>(
+    "thread-section",
     route.section ?? "Replies",
   );
   const projects = useProjects();
@@ -639,7 +696,9 @@ function Replies({
   const files = useRead(c.listFiles, { threadId });
   const issue = useRead(issueCommands.get, { threadId }, !!post.isIssue);
   const linked = distinctIssues(issues.data?.pages);
-  const list = visibleReplies(replies.data?.pages);
+  const list = visibleReplies(replies.data?.pages).filter(
+    (row) => row.parentThreadId === threadId,
+  );
   const last = list.at(-1)?.id;
   const seeking =
     !latest &&
@@ -675,29 +734,19 @@ function Replies({
     last,
   );
   function earlierReplies() {
-    if (
-      !ready ||
-      !replies.hasNextPage ||
-      replies.isFetching ||
-      section !== "Replies"
-    )
+    if (!replies.hasNextPage || replies.isFetching || section !== "Replies")
       return;
     view.preserve();
     void replies.fetchNextPage({ cancelRefetch: false });
   }
   function laterReplies() {
-    if (
-      !ready ||
-      !replies.hasPreviousPage ||
-      replies.isFetching ||
-      section !== "Replies"
-    )
+    if (!replies.hasPreviousPage || replies.isFetching || section !== "Replies")
       return;
     void replies.fetchPreviousPage({ cancelRefetch: false });
   }
   const onScroll = useHistoryScroll(view, earlierReplies, laterReplies);
   function showLatest() {
-    if (replies.hasPreviousPage) setLatest(true);
+    if (target) setLatest(true);
     view.bottom();
   }
   function reply() {
@@ -799,6 +848,12 @@ function Replies({
           </button>
         )}
         <Post post={post} root channel={channel} onReply={reply} />
+        {post.type === "pr" && !post.deletedAt && (
+          <PullSummary
+            threadId={threadId}
+            standalone={!!detail.standaloneDataPull}
+          />
+        )}
         <LineTabs
           label="Thread details"
           options={[
@@ -826,7 +881,13 @@ function Replies({
             {replies.isError && (
               <Problem
                 error={replies.error}
-                retry={() => void replies.refetch()}
+                retry={() => {
+                  if (replies.isFetchNextPageError)
+                    void replies.fetchNextPage();
+                  else if (replies.isFetchPreviousPageError)
+                    void replies.fetchPreviousPage();
+                  else void replies.refetch();
+                }}
               />
             )}
             {(seeking || replies.isPending) && (
@@ -834,7 +895,7 @@ function Replies({
             )}
             {!seeking && replies.hasNextPage && (
               <More
-                pending={replies.isFetchingNextPage}
+                pending={replies.isFetching}
                 label="Earlier replies"
                 load={earlierReplies}
               />

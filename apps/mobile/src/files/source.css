@@ -36,8 +36,18 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.fr-code[data-wrap] .fr-chunk {
+.fr-code[data-wrap] .fr-chunk:not(:has([data-target])) {
   content-visibility: auto;
+}
+.fr-offscreen {
+  white-space: pre;
+  overflow: hidden;
+  height: 100%;
+  padding-left: 44px;
+}
+.fr-code[data-wrap] .fr-offscreen {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .fr-quoted {
   display: inline-block;

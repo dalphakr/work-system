@@ -358,6 +358,11 @@ export function Folder({
             {items.slice(0, limit).map((row) => (
               <Row
                 key={row.path}
+                aria-label={
+                  term && row.path.includes("/")
+                    ? `${row.name}, ${row.path.slice(0, row.path.lastIndexOf("/"))}`
+                    : row.name
+                }
                 className="fr-row"
                 icon={row.folder ? FolderIcon : fileIcon(row.name)}
                 label={<FileName name={row.name} term={term} />}
@@ -368,9 +373,9 @@ export function Folder({
                       <FolderIcon size={16} strokeWidth={1.75} aria-hidden />
                       <span>
                         {matches(
-                          row.path
-                            .slice(0, row.path.lastIndexOf("/") + 1)
-                            .slice(0, -1) || name,
+                          row.path.includes("/")
+                            ? row.path.slice(0, row.path.lastIndexOf("/"))
+                            : name,
                           term,
                         )}
                       </span>

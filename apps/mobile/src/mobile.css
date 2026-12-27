@@ -105,12 +105,9 @@
   --m-shadow-float:
     0 0 0 1px rgb(255 255 255 / 8%), 0 12px 32px rgb(0 0 0 / 60%);
 }
-:root[data-platform="ios"] {
-  --bottom: 0px;
-}
 :root[data-apple] {
   --top: var(--ios-top, env(safe-area-inset-top, 0px));
-  --bottom: var(--ios-bottom, 0px);
+  --bottom: var(--ios-bottom, env(safe-area-inset-bottom, 0px));
 }
 :root[data-apple] .m-shell[data-root] {
   padding-bottom: var(--bottom);
@@ -133,7 +130,7 @@ body {
   font-size: var(--ui-size);
   line-height: 1.45;
   word-break: normal;
-  background: var(--background);
+  background: var(--m-canvas);
   color: var(--foreground);
 }
 #root {
@@ -224,18 +221,12 @@ a:active {
 .m-shell {
   padding-top: var(--top);
   height: 100%;
-  background: var(--background);
+  background: var(--m-canvas);
   max-width: 900px;
   margin: 0 auto;
 }
-.m-shell[data-root] {
-  background: var(--surface);
-}
 .m-page {
-  background: var(--background);
-}
-.m-page.menu {
-  background: var(--surface);
+  background: var(--m-canvas);
 }
 .m-scroll {
   position: relative;
@@ -251,70 +242,12 @@ a:active {
 .m-shell[data-root] .m-scroll {
   padding-bottom: 0;
 }
-.m-header {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  min-height: 52px;
-  padding-inline: var(--edge);
-  border-bottom: var(--line);
-  background: var(--background);
-}
-.m-header svg {
-  stroke-width: 1.8;
-}
-.m-header-title,
-.m-header-title > span {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  font-weight: 500;
-  text-align: left;
-}
-.m-header-title > span {
-  width: 100%;
-  align-items: center;
-  flex-direction: row;
-  gap: 6px;
-}
-.m-header-title small,
-.m-header-title > span > span,
 .m-ellipsis {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 100%;
-}
-.m-header-title small {
-  font-weight: 400;
-}
-.m-header-title > span > span {
-  min-width: 0;
-}
-.m-root-header {
-  background: var(--surface);
-  justify-content: space-between;
-}
-.m-workspace {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 8px;
-  min-height: var(--target);
-  margin-left: 4px;
-  padding-inline: 8px;
-  font-weight: 550;
-  font-size: 1rem;
-  border-radius: 8px;
-}
-.m-workspace > span:nth-child(2) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .m-avatar {
   flex: none;
@@ -334,10 +267,6 @@ a:active {
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-.m-workspace .m-avatar {
-  background: var(--muted-foreground);
-  color: var(--background);
 }
 .m-icon {
   display: inline-flex;
@@ -736,50 +665,19 @@ html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
   flex: none;
   accent-color: var(--primary);
 }
-.m-filter {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin: 10px var(--page-padding);
-  border-radius: 10px;
-  min-height: 42px;
-  background: var(--secondary);
-  padding: 0 0 0 12px;
-  color: var(--soft-ink);
-}
-.m-filter input {
-  font-size: 1rem;
-  flex: 1;
-  min-width: 0;
-  color: var(--foreground);
-  height: 42px;
-  outline: none;
-}
-.m-filter input::-webkit-search-cancel-button {
-  display: none;
-}
-.m-filter .m-icon {
-  height: 42px;
-}
-
 .m-sheet {
   position: fixed;
   inset: auto 0 0;
   margin: auto auto 0;
   width: min(100%, 640px);
   max-width: 100vw;
-  max-height: calc(100dvh - var(--top) - 10px);
-  padding: 0;
-  background: var(--popover);
-  color: var(--popover-foreground);
-  border-radius: 16px 16px 0 0;
+  padding: 0 var(--safe-right) 0 var(--safe-left);
+  color: var(--m-ink);
+  --m-focus-gap: var(--m-raised);
   overflow: hidden;
 }
-.dark .m-sheet {
-  background: var(--card);
-}
 .m-sheet::backdrop {
-  background: color-mix(in srgb, #000 34%, transparent);
+  background: var(--m-scrim);
 }
 .m-sheet-panel {
   display: flex;
@@ -800,25 +698,23 @@ html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
 }
 .m-sheet-grab > span {
   width: 36px;
-  height: 5px;
-  background: var(--ring);
-  border-radius: 999px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--m-line-strong);
 }
 .m-sheet-panel > header {
-  min-height: 48px;
+  min-height: 44px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 4px 0 var(--page-padding);
-  border-bottom: var(--line);
+  gap: 4px;
+  padding: 0 var(--m-gutter) 4px;
   flex: none;
 }
 .m-sheet-panel > header:has(button + h2) {
   padding-left: var(--edge);
 }
 .m-sheet-panel > header h2 {
-  font-size: 1rem;
-  font-weight: 550;
+  font: var(--t-heading);
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -887,9 +783,6 @@ html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
 .m-shell {
   padding-inline: var(--safe-left) var(--safe-right);
 }
-:root[data-apple-tab="notes"] .m-shell[data-root] {
-  background: var(--background);
-}
 .f-appbar .m-icon {
   width: var(--m-hit);
   height: var(--m-hit);
@@ -902,28 +795,6 @@ html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
   background: var(--m-raised);
   border-radius: var(--m-radius-lg) var(--m-radius-lg) 0 0;
   box-shadow: var(--m-shadow);
-}
-.m-sheet {
-  color: var(--m-ink);
-  --m-focus-gap: var(--m-raised);
-  padding-inline: var(--safe-left) var(--safe-right);
-}
-.m-sheet::backdrop {
-  background: var(--m-scrim);
-}
-.m-sheet .m-sheet-grab > span {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--m-line-strong);
-}
-.m-sheet:not(.f-dialog) .m-sheet-panel > header {
-  min-height: 44px;
-  padding: 0 var(--m-gutter) 4px;
-  gap: 4px;
-  border: 0;
-}
-.m-sheet .m-sheet-panel > header h2 {
-  font: var(--t-heading);
 }
 .m-sheet-panel header small {
   display: block;

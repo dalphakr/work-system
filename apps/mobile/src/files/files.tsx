@@ -83,12 +83,12 @@ function OpenFile({ route }: { route: ProjectFile }) {
   );
   const query = media ? remote : ref ? snapshot : latest;
   const bytes = useMemo(() => {
-    if (!query.data) return;
+    if (!query.isSuccess || !query.data) return;
     if ("bytes" in query.data) return query.data.bytes;
     return query.data.encoding === "base64"
       ? fromBase64(query.data.content)
       : new TextEncoder().encode(query.data.content);
-  }, [query.data]);
+  }, [query.data, query.isSuccess]);
   const name = path.split("/").at(-1) ?? path;
   const context = [project?.name, ...path.split("/").slice(0, -1)]
     .filter(Boolean)
@@ -126,7 +126,7 @@ function OpenAttachment({ route }: { route: Attachment }) {
       name={query.data?.name ?? route.name}
       context="Attachment"
       query={query}
-      bytes={query.data?.bytes}
+      bytes={query.isSuccess ? query.data.bytes : undefined}
       progress={progress}
     />
   );

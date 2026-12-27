@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { dataPullCommands } from "@work-system/protocol/data-pulls";
 import {
   type IssueStatus,
   issueCommands,
@@ -42,16 +43,78 @@ function consequences(
     const effect = issuePullEffect(status, pull.state);
     if (!effect) return [];
     const file = "number" in pull;
-    const name = file ? "PR #" + pull.number : "the linked data pull request";
-    if (effect === "close") return ["close " + name];
-    if (effect === "ready") return ["mark " + name + " ready for review"];
-    if (!file || effect === "apply") return ["apply data changes from " + name];
+    const name = file ? `PR #${pull.number}` : "the linked data pull request";
+    if (effect === "close") return [`close ${name}`];
+    if (effect === "ready") return [`mark ${name} ready for review`];
+    if (!file || effect === "apply") return [`apply data changes from ${name}`];
     return [
       "merge " +
         name +
         ((pull.dataVersion ?? 0) > 0 ? " and apply its data changes" : ""),
     ];
   });
+}
+
+export function PullSummary({
+  threadId,
+  standalone,
+}: {
+  threadId: string;
+  standalone: boolean;
+}) {
+  const file = useRead(pullCommands.get, { pullId: threadId }, !standalone);
+  const hasData =
+    standalone || (file.isSuccess && (file.data.dataVersion ?? 0) > 0);
+  const changes = useRead(
+    dataPullCommands.get,
+    { pullRequestId: threadId },
+    hasData,
+    "data",
+  );
+  if (!standalone && !file.isSuccess) return <State query={file} />;
+  return (
+    <section className="m-form">
+      {file.isSuccess && !standalone && (
+        <h3>
+          #{file.data.number} {file.data.title} ·{" "}
+          {propertyName(file.data.state)}
+        </h3>
+      )}
+      {hasData && (
+        <State query={changes}>
+          {changes.isSuccess &&
+            changes.data.databases.map((db) =>
+              db.access === "restricted" ? (
+                <p key="restricted">Restricted data changes</p>
+              ) : (
+                <div key={db.rdbId}>
+                  <strong>
+                    {db.displayName} · {propertyName(db.state)}
+                  </strong>
+                  {db.targets.map((target) => {
+                    const { added, modified, deleted } = target.rowCounts;
+                    const counts = [
+                      added && `${added} added`,
+                      modified && `${modified} modified`,
+                      deleted && `${deleted} deleted`,
+                      target.structureChanged && "Structure changed",
+                    ].filter(Boolean);
+                    return (
+                      <p key={target.targetId}>
+                        {[target.schemaName, target.name]
+                          .filter(Boolean)
+                          .join(".")}
+                        {counts.length ? ` · ${counts.join(", ")}` : ""}
+                      </p>
+                    );
+                  })}
+                </div>
+              ),
+            )}
+        </State>
+      )}
+    </section>
+  );
 }
 
 function RemoveIssue({ threadId }: { threadId: string }) {
@@ -113,7 +176,7 @@ function IssueForm({
   const unsupported = errorCode === "issue_guard_unsupported";
   const refused = errorCode === "linked_pull_change";
   const impact = effects.length
-    ? "This change would " + effects.join(" and ") + "."
+    ? `This change would ${effects.join(" and ")}.`
     : refused
       ? "This status change affects a linked pull request."
       : "";

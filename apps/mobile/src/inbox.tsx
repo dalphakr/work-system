@@ -27,7 +27,6 @@ import {
   CircleXIcon,
   CopyIcon,
   CornerDownRightIcon,
-  EllipsisIcon,
   FolderClosedIcon,
   GitPullRequestIcon,
   GlobeIcon,
@@ -38,7 +37,6 @@ import {
   ListTodoIcon,
   LoaderCircleIcon,
   type LucideIcon,
-  MailCheckIcon,
   MailIcon,
   MailOpenIcon,
   MessageCircleIcon,
@@ -47,7 +45,6 @@ import {
   PencilLineIcon,
   SearchIcon,
   SendIcon,
-  SlidersHorizontalIcon,
   Undo2Icon,
   UserIcon,
   UsersRoundIcon,
@@ -81,16 +78,13 @@ import {
 } from "./navigation";
 import { IssueRow, Post } from "./posts";
 import { useHold } from "./press";
-import { LineTabs, More } from "./timeline";
 import {
   Avatar,
   Confirm,
-  Count,
   Empty,
   Filter,
   Group,
   Header,
-  IconButton,
   Loading,
   Page,
   Problem,
@@ -109,6 +103,7 @@ import {
   useRead,
   useScreenState,
   useSummary,
+  WorkspaceContext,
 } from "./workspace";
 import "./inbox.css";
 
@@ -157,7 +152,7 @@ function NotificationRow({ note }: { note: Notice }) {
     read = useCommand();
   const owner = note.actor;
   const name = owner.agent
-    ? "@" + owner.agent
+    ? `@${owner.agent}`
     : owner.github?.login || owner.name;
   const description = note.event
     ? notificationSentence(note.event)
@@ -217,16 +212,14 @@ function NotificationRow({ note }: { note: Notice }) {
   const hold = useHold(() =>
     ui.show(
       name,
-      <>
-        {menu.map((item) => (
-          <MenuRow
-            key={item.title}
-            icon={item.icon}
-            label={item.title}
-            action={item.run}
-          />
-        ))}
-      </>,
+      menu.map((item) => (
+        <MenuRow
+          key={item.title}
+          icon={item.icon}
+          label={item.title}
+          action={item.run}
+        />
+      )),
     ),
   );
   const status = issueStatus.safeParse(note.issue?.status).data;
@@ -376,7 +369,7 @@ export function Activity() {
             >
               Unread
               {summary.data?.notifications
-                ? " " + summary.data.notifications
+                ? ` ${summary.data.notifications > 99 ? "99+" : summary.data.notifications}`
                 : ""}
             </button>
           </fieldset>
@@ -435,12 +428,13 @@ export function Activity() {
 function FeedRow({
   post,
   feed,
+  people,
 }: {
   post: FeedPost;
   feed: "Threads" | "Sent" | "Later";
+  people: ReturnType<typeof usePeople>["people"];
 }) {
   const ui = useApp(),
-    people = usePeople().people,
     task = useCommand(),
     copy = useCopy(),
     cache = useQueryClient();
@@ -452,7 +446,7 @@ function FeedRow({
   );
   const member = post.authorId ? people.get(post.authorId) : null;
   const name = post.authorAgent
-    ? "@" + post.authorAgent
+    ? `@${post.authorAgent}`
     : post.githubAuthor?.login || member?.name || "Former member";
   const time = postDate(post.publishedAt ?? post.createdAt);
   const threadId = post.id;
@@ -568,29 +562,27 @@ function FeedRow({
     () =>
       ui.show(
         name,
-        <>
-          {menu.map(
-            (group) =>
-              group.length > 0 && (
-                <Fragment key={group[0]?.title}>
-                  {group !== menu[0] && <div className="f-menu-sep" />}
-                  {group.map((item) => (
-                    <MenuRow
-                      key={item.title}
-                      icon={item.icon}
-                      label={item.title}
-                      action={() => {
-                        ui.close();
-                        item.run();
-                      }}
-                    />
-                  ))}
-                </Fragment>
-              ),
-          )}
-        </>,
+        menu.map(
+          (group) =>
+            group.length > 0 && (
+              <Fragment key={group[0]?.title}>
+                {group !== menu[0] && <div className="f-menu-sep" />}
+                {group.map((item) => (
+                  <MenuRow
+                    key={item.title}
+                    icon={item.icon}
+                    label={item.title}
+                    action={() => {
+                      ui.close();
+                      item.run();
+                    }}
+                  />
+                ))}
+              </Fragment>
+            ),
+        ),
       ),
-    "button",
+    ".reply-btn,.reply-draft,.done-btn",
   );
   const item = (
     <>
@@ -690,7 +682,7 @@ function FeedRow({
   return (
     <>
       <article
-        className={"f-post" + (sent ? " sent" : "")}
+        className={`f-post${sent ? " sent" : ""}`}
         data-apple-menu={apple.token}
         {...(appleUI ? {} : hold)}
       >
@@ -748,22 +740,41 @@ function FeedIssue({ id }: { id: string }) {
 }
 function SavedRow({ post }: { post: FeedPost }) {
   const ui = useApp();
+  // A saved reply opens at its parent. Explicit subthread actions keep their route.
+  const destination = threadEntry(post.id, post.parentThreadId);
   return (
-    <Post
-      post={post}
-      unread={post.unread}
-      location={
-        <button
-          type="button"
-          onClick={() => ui.go(threadEntry(post.id, post.parentThreadId))}
-        >
-          {post.location}
-          {post.parentThreadId && post.parentFirstLine
-            ? ` › ${post.parentFirstLine}`
-            : ""}
-        </button>
-      }
-    />
+    <WorkspaceContext.Provider
+      value={{
+        ...ui,
+        go: (route, replace) =>
+          ui.go(
+            route.kind === "thread" &&
+              route.id === post.id &&
+              !route.section &&
+              !route.target &&
+              !route.reply
+              ? destination
+              : route,
+            replace,
+          ),
+      }}
+    >
+      <Post
+        post={post}
+        unread={post.unread}
+        location={
+          <button
+            type="button"
+            onClick={() => ui.go(threadEntry(post.id, post.parentThreadId))}
+          >
+            {post.location}
+            {post.parentThreadId && post.parentFirstLine
+              ? ` › ${post.parentFirstLine}`
+              : ""}
+          </button>
+        }
+      />
+    </WorkspaceContext.Provider>
   );
 }
 type Continuation = {
@@ -809,6 +820,7 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
     },
   });
   const items = unique(publicThreads(list.data?.pages.flat()));
+  const { people } = usePeople();
   const summary = useSummary();
   const count = useRead(c.savedCount, {}, feed === "Later");
   const place = channels.data?.find((v) => v.id === channel);
@@ -823,9 +835,7 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
               <button
                 type="button"
                 className="f-chip"
-                aria-label={
-                  "Conversation: " + (place?.name || "All conversations")
-                }
+                aria-label={`Conversation: ${place?.name || "All conversations"}`}
                 aria-pressed={!!channel}
                 onClick={() =>
                   ui.go({
@@ -857,7 +867,7 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
                       aria-pressed={filter === "unread"}
                       onClick={() => set("unread")}
                     >
-                      Unread{unread ? " " + unread : ""}
+                      Unread{unread ? ` ${unread}` : ""}
                     </button>
                   </>
                 ) : (
@@ -867,7 +877,7 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
                       aria-pressed={!completed}
                       onClick={() => change(false)}
                     >
-                      Saved{count.data?.count ? " " + count.data.count : ""}
+                      Saved{count.data?.count ? ` ${count.data.count}` : ""}
                     </button>
                     <button
                       type="button"
@@ -886,7 +896,11 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
     >
       {list.isPending ? (
         feed === "Sent" ? (
-          <div aria-label="Loading sent messages" aria-busy="true">
+          <div
+            role="status"
+            aria-label="Loading sent messages"
+            aria-busy="true"
+          >
             {[1, 2, 3].map((id) => (
               <div key={id} className="f-post sent" aria-hidden>
                 <i
@@ -928,7 +942,7 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
             feed === "Later" && !completed ? (
               <SavedRow post={post} key={post.id} />
             ) : (
-              <FeedRow key={post.id} post={post} feed={feed} />
+              <FeedRow key={post.id} post={post} feed={feed} people={people} />
             ),
           )}
           {!items.length &&
@@ -970,7 +984,7 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
 }
 type Issue = ReturnType<typeof distinctIssues>[number];
 function Due({ date }: { date: string }) {
-  const value = new Date(date + "T00:00:00"),
+  const value = new Date(`${date}T00:00:00`),
     today = new Date();
   today.setHours(0, 0, 0, 0);
   const soon = new Date(today);
@@ -982,9 +996,7 @@ function Due({ date }: { date: string }) {
   });
   return (
     <span
-      className={
-        "f-badge" + (value < today ? " red" : value <= soon ? " amber" : "")
-      }
+      className={`f-badge${value < today ? " red" : value <= soon ? " amber" : ""}`}
     >
       <CalendarIcon aria-hidden size={12} />
       {label}
@@ -1019,26 +1031,24 @@ function MyIssue({ issue, project }: { issue: Issue; project?: string }) {
   const hold = useHold(() =>
     ui.show(
       issue.identifier,
-      <>
-        {actions.map((item) => (
-          <MenuRow
-            key={item.title}
-            label={item.title}
-            icon={item.icon}
-            action={() => {
-              ui.close();
-              item.run();
-            }}
-          />
-        ))}
-      </>,
+      actions.map((item) => (
+        <MenuRow
+          key={item.title}
+          label={item.title}
+          icon={item.icon}
+          action={() => {
+            ui.close();
+            item.run();
+          }}
+        />
+      )),
     ),
   );
   const priority = { none: 0, low: 1, medium: 2, high: 3 }[issue.priority];
   return (
     <button
       type="button"
-      className={"f-issue" + (closed ? " closed" : "")}
+      className={`f-issue${closed ? " closed" : ""}`}
       data-apple-menu={apple.token}
       {...(appleUI ? {} : hold)}
       onClick={open}
@@ -1046,8 +1056,8 @@ function MyIssue({ issue, project }: { issue: Issue; project?: string }) {
         issue.identifier,
         issue.title,
         status,
-        priority ? issue.priority + " priority" : "",
-        issue.dueDate && !closed ? "due " + issue.dueDate : "",
+        priority ? `${issue.priority} priority` : "",
+        issue.dueDate && !closed ? `due ${issue.dueDate}` : "",
       ]
         .filter(Boolean)
         .join(", ")}
@@ -1080,7 +1090,7 @@ function MyIssue({ issue, project }: { issue: Issue; project?: string }) {
                 <path
                   key={x}
                   className={index >= priority ? "off" : undefined}
-                  d={`M${x} 20${index >= priority ? "h.01" : "V" + (16 - index * 4)}`}
+                  d={`M${x} 20${index >= priority ? "h.01" : `V${16 - index * 4}`}`}
                 />
               ))}
             </svg>
@@ -1174,7 +1184,7 @@ export function Issues({ projectId }: { projectId?: string }) {
                 <div className="f-section">
                   <h2>
                     {statuses[value][0]}
-                    {!list.hasNextPage && " · " + rows.length}
+                    {!list.hasNextPage && ` · ${rows.length}`}
                   </h2>
                 </div>
               )}
@@ -1264,7 +1274,7 @@ function ChoiceChip({
     <button
       type="button"
       className="f-chip"
-      aria-label={name + ": " + (value || "any")}
+      aria-label={`${name}: ${value || "any"}`}
       aria-pressed={!!value && (name !== "Status" || value !== "Open")}
       data-apple-trigger={menu.token}
       onClick={(e) => {
@@ -1272,29 +1282,27 @@ function ChoiceChip({
         if (appleUI) return menu.present(e.currentTarget);
         ui.show(
           name,
-          <>
-            {options?.map((group, index) => (
-              <Fragment key={group[0]?.title}>
-                {index > 0 && <div className="f-menu-sep" />}
-                {group.map(({ title, selected, run, icon: Icon }) => (
-                  <button
-                    type="button"
-                    key={title}
-                    className="f-menu-row"
-                    aria-pressed={!!selected}
-                    onClick={() => {
-                      run();
-                      ui.close();
-                    }}
-                  >
-                    {Icon && <Icon aria-hidden size={20} strokeWidth={1.75} />}
-                    <span>{title}</span>
-                    {selected && <CheckIcon size={20} aria-hidden />}
-                  </button>
-                ))}
-              </Fragment>
-            ))}
-          </>,
+          options?.map((group, index) => (
+            <Fragment key={group[0]?.title}>
+              {index > 0 && <div className="f-menu-sep" />}
+              {group.map(({ title, selected, run, icon: Icon }) => (
+                <button
+                  type="button"
+                  key={title}
+                  className="f-menu-row"
+                  aria-pressed={!!selected}
+                  onClick={() => {
+                    run();
+                    ui.close();
+                  }}
+                >
+                  {Icon && <Icon aria-hidden size={20} strokeWidth={1.75} />}
+                  <span>{title}</span>
+                  {selected && <CheckIcon size={20} aria-hidden />}
+                </button>
+              ))}
+            </Fragment>
+          )),
         );
       }}
     >
@@ -1405,7 +1413,7 @@ export function DirectoryPicker({
             {section(
               "People",
               Array.from(people.people.values())
-                .filter((m) => match(m.name + " " + m.email))
+                .filter((m) => match(`${m.name} ${m.email}`))
                 .map((m) =>
                   row(
                     m.id,
@@ -1670,12 +1678,13 @@ export function Search({
   const directory = usePeople();
   const [recent, setRecent] = useState(() => ui.recent);
   const remember = () => {
-    if (!valid) return;
+    const value = term.trim();
+    if (!value || value.length > 500) return;
     ui.recent.splice(
       0,
       ui.recent.length,
-      query,
-      ...ui.recent.filter((v) => v !== query),
+      value,
+      ...ui.recent.filter((v) => v !== value),
     );
     setRecent([...ui.recent]);
   };
@@ -1708,7 +1717,7 @@ export function Search({
               placeholder={
                 route.channel
                   ? "Search workspace"
-                  : "Search " + ui.me.workspace.name
+                  : `Search ${ui.me.workspace.name}`
               }
               onSubmit={remember}
             />
@@ -1809,7 +1818,7 @@ export function Search({
             <>
               {rows.map((v) => {
                 const author = v.authorAgent
-                  ? "@" + v.authorAgent
+                  ? `@${v.authorAgent}`
                   : v.githubAuthor?.login || v.authorName;
                 const person = v.authorId
                   ? directory.people.get(v.authorId)
@@ -1907,7 +1916,7 @@ export function Search({
                           ? "Joined"
                           : v.memberCount === 1
                             ? "1 member"
-                            : v.memberCount + " members"}
+                            : `${v.memberCount} members`}
                       </span>
                     </span>
                   </span>

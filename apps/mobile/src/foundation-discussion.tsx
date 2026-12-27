@@ -73,7 +73,8 @@ export function DirectVisit({
   const list = useRead(c.listDirect, {}, direct);
   const { api, toast } = ui;
   useEffect(() => {
-    if (!id || !direct || opened.current || !list.isSuccess) return;
+    if (!id || !direct || opened.current || list.isFetching || !list.isSuccess)
+      return;
     opened.current = true;
     if (list.data.some((row) => row.id === id)) return;
     void api
@@ -82,6 +83,15 @@ export function DirectVisit({
         cache.invalidateQueries({ queryKey: ["chat", c.listDirect.name] }),
       )
       .catch((error) => toast(messageOf(error)));
-  }, [id, direct, api, cache, list.isSuccess, list.data, toast]);
+  }, [
+    id,
+    direct,
+    api,
+    cache,
+    list.isFetching,
+    list.isSuccess,
+    list.data,
+    toast,
+  ]);
   return null;
 }

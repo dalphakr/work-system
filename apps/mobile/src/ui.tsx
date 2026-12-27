@@ -46,6 +46,21 @@ export function IconButton({
   );
 }
 
+function AvatarImage({ url, initials }: { url: string; initials: string }) {
+  const { api } = useApp();
+  const image = useQuery({
+    queryKey: ["avatar", url],
+    queryFn: ({ signal }) =>
+      native<string>("avatar", { origin: api.origin, path: url }, signal),
+    staleTime: Infinity,
+  });
+  return image.data && image.isSuccess ? (
+    <img src={image.data} alt="" />
+  ) : (
+    initials
+  );
+}
+
 export function Avatar({
   name,
   url,
@@ -55,14 +70,6 @@ export function Avatar({
   url?: string | null;
   size?: number;
 }) {
-  const { api } = useApp();
-  const image = useQuery({
-    queryKey: ["avatar", url],
-    queryFn: ({ signal }) =>
-      native<string>("avatar", { origin: api.origin, path: url }, signal),
-    enabled: !!url && /^\/api\/avatars\/[\w-]+(?:\?v=[\da-f]+)?$/.test(url),
-    staleTime: Infinity,
-  });
   const initials = name
     .trim()
     .split(/\s+/)
@@ -76,8 +83,8 @@ export function Avatar({
       className="f-avatar"
       style={{ width: size, height: size, fontSize: Math.max(9, size * 0.36) }}
     >
-      {image.data && image.isSuccess ? (
-        <img src={image.data} alt="" />
+      {url && /^\/api\/avatars\/[\w-]+(?:\?v=[\da-f]+)?$/.test(url) ? (
+        <AvatarImage url={url} initials={initials || "?"} />
       ) : (
         initials || "?"
       )}

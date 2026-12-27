@@ -4,7 +4,6 @@ import { settingsCommands } from "@work-system/protocol/account-settings";
 import {
   CameraIcon,
   CheckIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -17,12 +16,10 @@ import {
   LogOutIcon,
   MoonIcon,
   RotateCwIcon,
-  Settings2Icon,
   SettingsIcon,
   SmartphoneIcon,
   SunIcon,
   Trash2Icon,
-  UserRoundIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { parseWorkspaceLink, type WorkspaceLink } from "./address";
@@ -36,7 +33,7 @@ import {
 import { MenuRow } from "./foundation-list";
 import { useAppleContext } from "./ios";
 import { appleUI, native, observe, type Platform, pickFiles } from "./native";
-import { Avatar, Confirm, Group, Header, Page, Problem, Row } from "./ui";
+import { Avatar, Confirm, Header, Page } from "./ui";
 import { useApp, useTask } from "./workspace";
 
 export type OpenWorkspace = {
@@ -205,7 +202,7 @@ export function Connect({
       : recover
         ? "Send reset link"
         : invite
-          ? "Join " + workspace
+          ? `Join ${workspace}`
           : "Sign in";
   function clear() {
     setPassword("");

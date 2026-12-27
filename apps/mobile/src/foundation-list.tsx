@@ -72,8 +72,8 @@ export function Skeleton({
           aria-hidden
           className={
             single
-              ? "f-row" + (child && i > 0 ? " child" : "")
-              : "f-row2" + (lead === "avatar" ? " line" : "")
+              ? `f-row${child && i > 0 ? " child" : ""}`
+              : `f-row2${lead === "avatar" ? " line" : ""}`
           }
         >
           {lead === "icon" ? (

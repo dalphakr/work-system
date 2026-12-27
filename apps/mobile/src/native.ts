@@ -45,6 +45,12 @@ const pending = new Map<string, Call>();
 const listeners = new Set<(event: NativeEvent) => void>();
 let counter = 0;
 const session = randomId();
+// Android can report a visible document while a different activity owns the
+// display. Retain this independently from any one query or route effect.
+let foreground = true;
+export function isForeground() {
+  return foreground && !document.hidden;
+}
 
 export function randomId() {
   if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
@@ -118,6 +124,8 @@ function receive(text: string) {
   }
   if (!packet || typeof packet !== "object") return;
   if ("event" in packet) {
+    if (packet.event === "pause") foreground = false;
+    if (packet.event === "resume") foreground = true;
     if (
       packet.event === "appearance" &&
       typeof packet.dark === "boolean" &&

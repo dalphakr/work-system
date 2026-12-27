@@ -202,12 +202,10 @@ export function FileHeader({
       run: refresh,
     },
   ]);
-  const menuOpen = useRef(false);
   const previous = useRef(bytes);
   useLayoutEffect(() => {
-    if (menuOpen.current && previous.current !== bytes) {
+    if (previous.current && previous.current !== bytes) {
       ui.close();
-      menuOpen.current = false;
     }
     previous.current = bytes;
   }, [ui, bytes]);
@@ -239,7 +237,6 @@ export function FileHeader({
             label="File menu"
             icon={EllipsisVerticalIcon}
             onClick={() => {
-              menuOpen.current = true;
               ui.show(
                 title,
                 <div className="fr-actions">
@@ -256,7 +253,6 @@ export function FileHeader({
                           aria-pressed={item.selected}
                           selected={item.selected}
                           onClick={() => {
-                            menuOpen.current = false;
                             ui.close();
                             item.run();
                           }}
