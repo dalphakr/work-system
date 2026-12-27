@@ -1942,6 +1942,7 @@ test("a delayed reset cannot erase a newer edit from another member", async ({
 test("the owner adds a colleague to general and archives it without losing the colleague’s post", async ({
   page,
   scenario,
+  phone,
 }) => {
   const channels = c.listChannels.output.parse(
     await scenario.owner(c.listChannels.name, {}),
@@ -2007,11 +2008,15 @@ test("the owner adds a colleague to general and archives it without losing the c
     await scenario.guest(c.listThreads.name, { channelId }),
   );
   expect(list.threads.filter((v) => v.body === note)).toHaveLength(1);
+  expect(
+    phone.commands.filter((name) => name === c.addMembers.name),
+  ).toHaveLength(1);
 });
 
 test("a member leaves and rejoins the project default channel without joining the workspace default", async ({
   page,
   scenario,
+  phone,
 }) => {
   const channels = c.listChannels.output.parse(
     await scenario.guest(c.listChannels.name, {}),
@@ -2052,4 +2057,10 @@ test("a member leaves and rejoins the project default channel without joining th
     await scenario.guest(c.listChannels.name, { joinedOnly: true }),
   );
   expect(joined.some((v) => v.isDefault && v.type === "workspace")).toBe(false);
+  expect(
+    phone.commands.filter((name) => name === c.leaveChannel.name),
+  ).toHaveLength(1);
+  expect(
+    phone.commands.filter((name) => name === c.joinChannel.name),
+  ).toHaveLength(1);
 });
