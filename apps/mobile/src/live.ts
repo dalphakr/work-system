@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { Workspace } from "./api";
 import { liveRefresh } from "./live-refresh";
-import { native, observe, randomId } from "./native";
+import { isForeground, native, observe, randomId } from "./native";
 
 type Connection = "connecting" | "online" | "offline";
 
@@ -12,7 +12,7 @@ export function useLive(workspace: Workspace) {
   const [status, setStatus] = useState<Connection>("connecting");
   useEffect(() => {
     let disposed = false,
-      paused = document.hidden,
+      paused = !isForeground(),
       cursor = 0,
       attempt = 0,
       stream = "";
@@ -99,7 +99,7 @@ export function useLive(workspace: Workspace) {
       stop();
     }
     function resume() {
-      if (disposed || (!paused && stream)) return;
+      if (disposed || !isForeground() || (!paused && stream)) return;
       paused = false;
       connect();
       clearInterval(heartbeat);
@@ -122,7 +122,7 @@ export function useLive(workspace: Workspace) {
       } else if (msg.event === "offline") lost(msg.stream);
       else if (msg.event === "push") changed(msg.data);
     });
-    const visible = () => (document.hidden ? suspend() : resume());
+    const visible = () => (isForeground() ? resume() : suspend());
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("online", resume);
     if (!paused) resume();
