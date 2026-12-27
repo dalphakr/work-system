@@ -27,7 +27,21 @@ final class PhoneFlow: XCTestCase {
             guard link.hasPrefix("http://127.0.0.1:") else { throw URLError(.badURL) }
             p.wait(p.web.buttons["Continue"],"Address form")
             let address=p.web.textFields.firstMatch
-            type(address,link)
+            let original=address.value as? String ?? ""
+            if original.hasPrefix("http://127.0.0.1:") {
+                // Sign-out retains the server address. Continue at the end
+                // of that URL, as a person opening another invite would.
+                guard link.hasPrefix(original) else { throw URLError(.badURL) }
+                address.coordinate(withNormalizedOffset:CGVector(dx:0.94,dy:0.5)).tap()
+                p.wait(keyboard,"Local address keyboard")
+                pause()
+                address.typeText(String(link.dropFirst(original.count)))
+                pause()
+            } else { type(address,link) }
+            if address.value as? String != link {
+                p.capture("unexpected-link")
+                throw URLError(.badURL)
+            }
             let trust=p.web.switches.matching(
                 NSPredicate(format:"label BEGINSWITH %@", "I trust this network")
             ).firstMatch
