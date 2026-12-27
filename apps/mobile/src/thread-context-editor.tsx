@@ -5,7 +5,11 @@ import {
   summaryMarkdown,
   validSummary,
 } from "./context-summary";
-import { revealSummaryCaret, summaryField } from "./thread-context-field";
+import {
+  fitSummaryField,
+  revealSummaryCaret,
+  summaryField,
+} from "./thread-context-field";
 import { Header } from "./ui";
 
 export function ContextEditorBar({
@@ -66,9 +70,6 @@ export function ContextEditor({
     el.focus({ preventScroll: true });
     const selection = el.ownerDocument.getSelection();
     selection?.collapse(el, el.childNodes.length);
-    el.scrollTop = el.scrollHeight;
-    el.toggleAttribute("data-more-above", el.scrollTop > 2);
-
     // The first layout can precede the native keyboard transition. Avoid
     // stealing the scroll position when the reader scrolls away by hand.
     let frame = 0;
@@ -93,8 +94,11 @@ export function ContextEditor({
       el.dispatchEvent(new InputEvent("input", { bubbles: true }));
     }
     el.addEventListener("beforeinput", beforeInput);
-    const resize = new ResizeObserver(reveal);
-    resize.observe(el);
+    const resize = new ResizeObserver(() => {
+      if (composing.current) reveal();
+      else fitSummaryField(el);
+    });
+    resize.observe(el, { box: "border-box" });
     document.addEventListener("selectionchange", reveal);
     el.addEventListener("input", reveal);
     return () => {
@@ -117,7 +121,7 @@ export function ContextEditor({
         .getSelection()
         ?.collapse(field, field.childNodes.length);
     }
-    revealSummaryCaret(field);
+    fitSummaryField(field);
   }, [failed]);
 
   function capture(el: HTMLElement) {

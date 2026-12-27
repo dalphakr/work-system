@@ -155,6 +155,22 @@ export function validSummary(
   );
 }
 
+export const summarySections = [
+  { value: "preceding", label: "Earlier", source: "its sources" },
+  { value: "body", label: "Body", source: "the original post" },
+  { value: "following", label: "Replies", source: "the replies" },
+] as const;
+
+export function summaryResetCopy(part: SummaryPart, own: boolean) {
+  const section = summarySections.find((item) => item.value === part);
+  if (!section) throw new Error("Unknown summary section.");
+  const edits = own ? "Your edits" : "The edits";
+  return {
+    title: `Reset the ${section.label} summary?`,
+    description: `${edits} will be discarded. The summary will be rebuilt from ${section.source}.`,
+  };
+}
+
 type Access = Pick<Channel, "joined" | "canPost" | "archived">;
 export type ContextAction =
   | { kind: "refresh" }

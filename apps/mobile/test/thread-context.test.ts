@@ -9,6 +9,7 @@ import {
   summaryLinks,
   summaryMarkdown,
   summaryRequest,
+  summaryResetCopy,
 } from "../src/context-summary.ts";
 import { active, pop, push, rootNavigation } from "../src/navigation.ts";
 
@@ -266,4 +267,54 @@ test("composition, cancellation and a new editor isolate an outstanding save", a
     false,
   );
   assert.equal(calls, 0);
+});
+
+test("reset identifies the part without exposing a source or claiming a peer's edits", () => {
+  for (const [part, label, source] of [
+    ["preceding", "Earlier", "its sources"],
+    ["body", "Body", "the original post"],
+    ["following", "Replies", "the replies"],
+  ] as const) {
+    for (const own of [false, true]) {
+      const prompt = summaryResetCopy(part, own);
+      assert.equal(prompt.title, `Reset the ${label} summary?`);
+      assert.equal(
+        prompt.description,
+        `${own ? "Your" : "The"} edits will be discarded. The summary will be rebuilt from ${source}.`,
+      );
+    }
+  }
+});
+
+test("each reset is bound to the displayed edit and cannot be repeated after reconstruction", () => {
+  const preceding = { ...summary, sources: ["private"], changesSinceEdit: 1 };
+  const data = {
+    threadId: "root",
+    summaries: { preceding, body: summary, following: summary },
+  };
+  const action = {
+    kind: "reset",
+    editedBy: summary.editedBy,
+    updatedAt: summary.updatedAt,
+  } as const;
+  for (const part of ["preceding", "body", "following"] as const) {
+    const canReset = (result: Parameters<typeof permitsContextAction>[1]) =>
+      permitsContextAction(author, result, part, action);
+    assert.ok(canReset(data));
+    assert.equal(canReset(undefined), false);
+    for (const updated of [
+      null,
+      { ...data.summaries[part], editedBy: null },
+      { ...data.summaries[part], editedBy: "another-reader" },
+      { ...data.summaries[part], updatedAt: "2026-12-28T10:00:00Z" },
+    ]) {
+      assert.equal(
+        canReset({
+          ...data,
+          summaries: { ...data.summaries, [part]: updated },
+        }),
+        false,
+      );
+    }
+  }
 });

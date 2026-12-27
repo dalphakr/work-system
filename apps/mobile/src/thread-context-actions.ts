@@ -2,7 +2,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { contextCommands } from "@work-system/protocol/context";
 import { conversationCommands } from "@work-system/protocol/conversations";
 import { useLayoutEffect, useRef, useState } from "react";
-import { type Channel, RequestError, unavailable } from "./api";
+import {
+  type Channel,
+  type CommandOutput,
+  RequestError,
+  unavailable,
+} from "./api";
 import {
   type ContextAction,
   permitsContextAction,
@@ -42,21 +47,38 @@ export function useContextActions(
     const key = [...scope, summaryRequest(id, part)];
     // A cache notification can precede the next React commit, especially
     // with a confirmation dialog still holding its original callback.
-    const record = cache.getQueryData<ThreadSummary>(key);
-    const access =
+    const context = cache.getQueryState<ThreadSummary>(key);
+    const channelState =
       latest.channel &&
-      cache.getQueryData<Channel>([
+      cache.getQueryState<Channel>([
         "chat",
         conversationCommands.getChannel.name,
         { channelId: latest.channel.id },
       ]);
+    const detail = cache.getQueryState<
+      CommandOutput<typeof conversationCommands.getThread>
+    >(["chat", conversationCommands.getThread.name, { threadId: id }]);
+    const record = context?.data;
+    const access = channelState?.data;
+    const thread = detail?.data?.thread;
     if (
       busy.current ||
+      api.lifetime.signal.aborted ||
       latest.part !== part ||
       latest.data?.threadId !== id ||
       record?.threadId !== id ||
-      access?.id !== latest.channel?.id ||
-      !permitsContextAction(access, record, part, action)
+      thread?.id !== id ||
+      thread.deletedAt ||
+      thread.isPrivate ||
+      thread.type === "activity" ||
+      detail?.data?.ancestors.some((parent) => parent.isPrivate) ||
+      [context?.error, channelState?.error, detail?.error].some(unavailable) ||
+      access?.id !== thread.channelId ||
+      access.id !== latest.channel?.id ||
+      !permitsContextAction(access, record, part, action) ||
+      (action.kind === "reset" &&
+        (record.summaries[part]?.summary !== data?.summaries[part]?.summary ||
+          !permitsContextAction(latest.channel, latest.data, part, action)))
     )
       return false;
     busy.current = true;

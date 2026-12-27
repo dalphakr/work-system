@@ -10,20 +10,14 @@ import {
   Undo2Icon,
 } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
-import {
-  type Channel,
-  messageOf,
-  RequestError,
-  type Thread,
-  unavailable,
-} from "./api";
+import { messageOf, RequestError, type Thread, unavailable } from "./api";
 import { DocumentBody } from "./body";
 import { MessagePerson } from "./channels";
-import { visibleText } from "./composer-text";
 import {
   canEditSummary,
   type SummaryDraft,
   type SummaryPart,
+  summarySections as sections,
   summaryContent,
   summaryDraft,
   summaryLinks,
@@ -32,20 +26,14 @@ import {
 } from "./context-summary";
 import { EmptyList } from "./foundation-list";
 import { internalLink, readerAddress } from "./links";
-import { firstLine, isDirect, nameOf } from "./navigation";
 import { useOpenLink } from "./reader-navigation";
 import { useContextActions } from "./thread-context-actions";
 import { ContextEditor, ContextEditorBar } from "./thread-context-editor";
+import { useContextReset } from "./thread-context-reset";
 import { LineTabs } from "./timeline";
-import { Confirm, Header, Page } from "./ui";
+import { Header, Page } from "./ui";
 import { useApp, usePeople, useRead, useScreenState } from "./workspace";
 import "./thread-context.css";
-
-const sections = [
-  { value: "preceding", label: "Earlier" },
-  { value: "body", label: "Body" },
-  { value: "following", label: "Replies" },
-] as const;
 
 function Skeleton() {
   return (
@@ -65,45 +53,6 @@ function Skeleton() {
         ))}
       </div>
     </div>
-  );
-}
-
-function Sources({
-  channel,
-  ancestors,
-}: {
-  channel: Channel;
-  ancestors: Thread[];
-}) {
-  const { go, me, api } = useApp();
-  const parents = ancestors.filter((thread) => !thread.deletedAt);
-  const name = nameOf(channel, me.member.id);
-  return (
-    <p className="ctx-line">
-      Built from{" "}
-      {parents.length ? (
-        parents.map((thread, i) => (
-          <span key={thread.id}>
-            {i > 0 && ", "}
-            <button
-              className="ctx-src"
-              type="button"
-              onClick={() => go({ kind: "thread", id: thread.id })}
-            >
-              {firstLine(visibleText(thread.body, api.origin))}
-            </button>
-          </span>
-        ))
-      ) : (
-        <button
-          className="ctx-src"
-          type="button"
-          onClick={() => go({ kind: "channel", id: channel.id })}
-        >
-          {isDirect(channel) ? name : `# ${name}`}
-        </button>
-      )}
-    </p>
   );
 }
 
@@ -214,21 +163,26 @@ function ContextProblem({
   error: unknown;
   retry?: string;
 }) {
+  const { api } = useApp();
   const reason = failureReason(error);
+  const offlineSave =
+    retry && api.platform === "ios" && reason === "Can't reach the server.";
   return (
-    <div className="ctx-problem" role="status">
-      <CircleAlertIcon size={16} aria-hidden />
+    <div className="ctx-problem" role="alert">
+      <CircleAlertIcon size={16} strokeWidth={2} aria-hidden />
       <span>
-        {[message, reason !== message && reason, retry]
-          .filter(Boolean)
-          .join(" ")}
+        {offlineSave
+          ? "Can't connect. Tap Save to retry."
+          : [message, reason !== message && reason, retry]
+              .filter(Boolean)
+              .join(" ")}
       </span>
     </div>
   );
 }
 
 export function ThreadContext({ id }: { id: string }) {
-  const { api, popRoute, show, close } = useApp();
+  const { api, popRoute } = useApp();
   const [initial, setInitial] = useState<SummaryDraft>();
   const draft = useRef<SummaryDraft | undefined>(undefined);
   const [valid, setValid] = useState<boolean>();
@@ -277,6 +231,11 @@ export function ThreadContext({ id }: { id: string }) {
   const editable =
     !revoked && !!thread && canEditSummary(channel.data, read.data, part);
   const editing = editable && initial;
+  const confirmReset = useContextReset(
+    part,
+    editable && !editing && !actions.pending ? saved : undefined,
+    actions.run,
+  );
   useLayoutEffect(() => {
     if (!editing) {
       draft.current = undefined;
@@ -312,29 +271,6 @@ export function ThreadContext({ id }: { id: string }) {
       setInitial((value) => (value === editing ? undefined : value));
   }
 
-  function confirmReset() {
-    if (!editable || !saved?.editedBy || actions.pending) return;
-    const { updatedAt, editedBy } = saved;
-    show(
-      "Discard edits to this context?",
-      <div className="m-delete-confirm">
-        <Confirm
-          action="Reset"
-          danger
-          description={
-            part === "preceding"
-              ? "Your edit is removed and Earlier is put together again from its sources."
-              : "Your edit is removed and the summary is made again."
-          }
-          onAccept={() => {
-            close();
-            void actions.run({ kind: "reset", updatedAt, editedBy });
-          }}
-        />
-      </div>,
-      { dialog: true },
-    );
-  }
   const error =
     (!detail.data && detail.error) ||
     (!channel.data && channel.error) ||
@@ -432,7 +368,7 @@ export function ThreadContext({ id }: { id: string }) {
             title="Couldn't load the context."
             action={
               <button type="button" className="f-btn outlined" onClick={retry}>
-                <RotateCwIcon size={16} aria-hidden />
+                <RotateCwIcon size={16} strokeWidth={2} aria-hidden />
                 Try again
               </button>
             }
@@ -447,10 +383,7 @@ export function ThreadContext({ id }: { id: string }) {
           <>
             <div className="ctx-status">
               {part === "preceding" && (
-                <Sources
-                  channel={channel.data}
-                  ancestors={detail.data.ancestors}
-                />
+                <p className="ctx-line">Built from its sources</p>
               )}
               {!saved?.summary ? (
                 <p className="ctx-line">Sent as written. No summary yet.</p>
@@ -463,9 +396,13 @@ export function ThreadContext({ id }: { id: string }) {
                     type="button"
                     className="f-btn ghost sm ctx-refresh"
                     aria-busy={updating || undefined}
-                    aria-disabled={updating || undefined}
+                    aria-disabled={!!actions.pending || undefined}
                     aria-label={updating ? "Updating the summary" : undefined}
-                    onClick={() => void actions.run({ kind: "refresh" })}
+                    onClick={
+                      actions.pending
+                        ? undefined
+                        : () => void actions.run({ kind: "refresh" })
+                    }
                   >
                     {updating ? (
                       <LoaderCircleIcon
@@ -474,7 +411,7 @@ export function ThreadContext({ id }: { id: string }) {
                         aria-hidden
                       />
                     ) : (
-                      <RotateCwIcon size={16} aria-hidden />
+                      <RotateCwIcon size={16} strokeWidth={2} aria-hidden />
                     )}
                     <span role={updating ? "status" : undefined}>
                       {updating
@@ -486,6 +423,12 @@ export function ThreadContext({ id }: { id: string }) {
                   </button>
                 </div>
               )}
+              {refreshFailure && (
+                <ContextProblem
+                  message="Couldn't update the summary."
+                  error={refreshFailure.error}
+                />
+              )}
               {saved?.editedBy && (author || editable) && (
                 <div className="ctx-row">
                   {author && <span>Edited by {author.name}</span>}
@@ -496,17 +439,11 @@ export function ThreadContext({ id }: { id: string }) {
                       disabled={!!actions.pending}
                       onClick={confirmReset}
                     >
-                      <Undo2Icon size={16} aria-hidden />
+                      <Undo2Icon size={16} strokeWidth={2} aria-hidden />
                       Reset
                     </button>
                   )}
                 </div>
-              )}
-              {refreshFailure && (
-                <ContextProblem
-                  message="Couldn't update the summary."
-                  error={refreshFailure.error}
-                />
               )}
               {failed?.kind === "reset" && (
                 <ContextProblem

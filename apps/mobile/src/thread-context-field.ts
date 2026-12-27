@@ -117,6 +117,38 @@ export function summaryField(origin: string) {
   return { render, read, insert, removeChip };
 }
 
+// Leave the first visible line intact below the tabs as the keyboard or
+// error strip resizes the field. Never reposition a selection or IME range.
+export function fitSummaryField(field: HTMLElement) {
+  field.style.removeProperty("--ctx-line-rest");
+  const selection = field.ownerDocument.getSelection();
+  if (
+    field.ownerDocument.activeElement !== field ||
+    !selection?.isCollapsed ||
+    !field.contains(selection.focusNode)
+  )
+    return;
+  const node = selection.focusNode;
+  const atEnd =
+    (node === field && selection.focusOffset === field.childNodes.length) ||
+    (node === field.lastChild &&
+      node?.nodeType === Node.TEXT_NODE &&
+      selection.focusOffset === node.textContent?.length);
+  if (!atEnd) {
+    revealSummaryCaret(field);
+    return;
+  }
+  const overflow = field.scrollHeight - field.clientHeight;
+  if (overflow > 0) {
+    const line = Number.parseFloat(getComputedStyle(field).lineHeight);
+    const remainder = overflow % line;
+    if (remainder > 0.5 && field.clientHeight >= line + 28)
+      field.style.setProperty("--ctx-line-rest", `${line - remainder}px`);
+    field.scrollTop = field.scrollHeight;
+  }
+  field.toggleAttribute("data-more-above", field.scrollTop > 2);
+}
+
 // The native shells resize the actual viewport. Only scroll the field,
 // never add a second keyboard offset or move the browser's marked range.
 export function revealSummaryCaret(field: HTMLElement) {
