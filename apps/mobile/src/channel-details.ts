@@ -39,3 +39,14 @@ export function onlyArchived(
   }
   return found;
 }
+
+// Keep the channel marker with the start of the name when a sentence wraps.
+export function channelReference(name: string) {
+  return `#\u00a0${name}`;
+}
+
+export function channelNameError(name: string, taken: boolean) {
+  if (taken) return "A channel with this name already exists.";
+  if (name.includes("#")) return "Channel names can’t include #.";
+  return undefined;
+}
