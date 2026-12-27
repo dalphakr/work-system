@@ -50,6 +50,7 @@ function githubFixture(t, origin) {
   const repo = "/repos/example/project";
   const upstream = {
     head: tip,
+    folder: "e".repeat(40),
     sha: revision,
     size: sample.length,
     repositoryId: 42,
@@ -95,7 +96,8 @@ function githubFixture(t, origin) {
       });
     if (
       path === `${repo}/git/trees/main` ||
-      path === `${repo}/git/trees/${tree}`
+      path === `${repo}/git/trees/${tree}` ||
+      path === `${repo}/git/trees/${upstream.folder}`
     ) {
       const file = (path) => ({
         path,
@@ -106,13 +108,18 @@ function githubFixture(t, origin) {
       });
       return Response.json({
         truncated: false,
-        sha: tree,
+        sha: path.endsWith(upstream.folder) ? upstream.folder : tree,
         tree: [
           ...Object.keys(formats).map((suffix) => file(`sample.${suffix}`)),
           file("sample.PDF"),
           { ...file("linked.pdf"), mode: "120000" },
           { ...file("module.pdf"), type: "commit", mode: "160000" },
-          { ...file("folder"), type: "tree", mode: "040000", sha: tree },
+          {
+            ...file("folder"),
+            type: "tree",
+            mode: "040000",
+            sha: upstream.folder,
+          },
         ],
       });
     }
@@ -392,6 +399,45 @@ test("host project media over authenticated HTTP", {
       assert.equal(upstream.blobs.length, before);
       await bytes(post({ ...input, knownRevision: tip }), 200, sample);
       assert.equal(upstream.blobs.length, before + 1);
+    },
+  );
+
+  await t.test(
+    "a nested preview reuses only immutable directory entries and rechecks the branch and membership",
+    async () => {
+      const nested = { projectId, path: "folder/sample.PDF" };
+      const start = upstream.requests.length;
+      const before = upstream.blobs.length;
+      // First encounter in this project, followed by a foreground refresh.
+      upstream.folder = "f".repeat(40);
+      await bytes(post(nested), 200, sample);
+      const cached = { ...nested, knownRevision: revision };
+      const refreshed = await post(cached);
+      assert.equal(refreshed.status, 204);
+      const calls = upstream.requests.slice(start);
+      assert.equal(calls.filter((p) => p.endsWith("/trees/main")).length, 4);
+      assert.equal(calls.filter((p) => p.endsWith(upstream.folder)).length, 1);
+      assert.equal(upstream.blobs.length, before + 1);
+      const checked = upstream.requests.length;
+      await refusal(post(cached, {}, other), 404, "not_found");
+      assert.equal(upstream.requests.length, checked);
+      await refusal(
+        post({ projectId, path: "folder/linked.pdf" }),
+        404,
+        "not_found",
+      );
+      upstream.open = () => {
+        upstream.folder = "2".repeat(40);
+        upstream.sha = "3".repeat(40);
+        return ordinary();
+      };
+      try {
+        await refusal(post(nested), 412, "revision_changed");
+      } finally {
+        upstream.open = ordinary;
+        upstream.folder = "e".repeat(40);
+        upstream.sha = revision;
+      }
     },
   );
 

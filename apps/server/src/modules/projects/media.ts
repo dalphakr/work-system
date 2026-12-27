@@ -27,6 +27,7 @@ import { currentRequest, requests } from "../account/request.ts";
 import { rangeOf, sliceStream } from "../plugins/media.ts";
 import { bindProjectRef } from "../plugins/ref-origin.ts";
 import { requireGithubRepository, requireProject } from "./access.ts";
+import type { Entry } from "./file-tree.ts";
 import { resolveProjectMedia } from "./files.ts";
 import {
   GithubError,
@@ -120,6 +121,7 @@ async function openMedia(
   ctx: CommandContext,
   input: ProjectMediaInput,
   signal: AbortSignal,
+  entries: Map<string, Entry>,
 ) {
   const state = currentRequest();
   const format = projectMediaFormat(input.path);
@@ -147,7 +149,7 @@ async function openMedia(
   );
   if (linked.default_branch !== project.defaultBranch) throw changed();
   signal.throwIfAborted();
-  const file = await resolveProjectMedia(ctx, input);
+  const file = await resolveProjectMedia(ctx, input, entries);
   if (file.size > format.limit)
     throw new CommandError(
       "too_large",
@@ -180,7 +182,7 @@ async function openMedia(
     if (origin && (opening || origin.kind === "pull"))
       await bindOrigin(current, { ...input, refOrigin: origin });
     if (opening && !origin) {
-      const confirmed = await resolveProjectMedia(current, input);
+      const confirmed = await resolveProjectMedia(current, input, entries);
       if (confirmed.sha !== file.sha || confirmed.size !== file.size)
         throw changed();
     }
@@ -256,6 +258,7 @@ export function registerProjectMediaHttp(
   db: Database,
   requestState: (request: Request, peer: string) => RequestState,
 ) {
+  const entries = new Map<string, Entry>();
   app.post(
     projectMediaPath,
     bodyLimit({
@@ -298,7 +301,7 @@ export function registerProjectMediaHttp(
       try {
         return await requests.run({ ...state, sessionId }, () =>
           db.transaction((tx) =>
-            openMedia(db, context(tx, actor), input, signal),
+            openMedia(db, context(tx, actor), input, signal, entries),
           ),
         );
       } catch (error) {
