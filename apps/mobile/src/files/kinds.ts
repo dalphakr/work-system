@@ -53,7 +53,8 @@ export function inspect(
           : "image",
       mime,
     };
-  const md = /^(?:md|markdown|mdx|mdown|mkdn|mdwn)$/.test(ext);
+  // The bundled text reader owns MDX. Keep JSX and imports as literal source.
+  const md = /^(?:md|markdown|mdown|mkdn|mdwn)$/.test(ext);
   try {
     if (bytes && (bytes.includes(0) || bytes.length > 8388608))
       return { kind: "binary" };

@@ -215,6 +215,36 @@ test("folder names respect path boundaries and search returns project-relative f
     ["qa-1/c.mp4"],
   );
 });
+test("every bundled file extension uses its matching read-only handler on mobile", () => {
+  // The manifests are test inputs only. No plugin executable is shipped here.
+  for (const reader of ["markdown", "pdf", "media", "text-editor"]) {
+    const url = new URL(
+      `../../../plugins/${reader}/plugin.json`,
+      import.meta.url,
+    );
+    const types: Array<{ name: string; extension: string }> = JSON.parse(
+      readFileSync(url, "utf8"),
+    ).extensions["work-system"].fileTypes;
+    assert.ok(types.length);
+    for (const { name, extension } of types) {
+      const expected =
+        reader === "text-editor"
+          ? "text"
+          : reader === "media"
+            ? name.toLowerCase()
+            : reader;
+      const path = `docs/spring.v2.${extension.toUpperCase()}`;
+      assert.equal(inspect(path).kind, expected, path);
+      if (expected === "text") {
+        const source =
+          "import Widget from './report.js'\n\n<Widget data={rows} />\n";
+        const result = inspect(path, new TextEncoder().encode(source));
+        assert.equal(result.kind, "text");
+        assert.equal(result.text, source);
+      }
+    }
+  }
+});
 test("the file reader does not render active uploaded HTML or try to edit unknown files", () => {
   const text = new TextEncoder().encode("<html>example</html>");
   assert.equal(inspect("page.html", text).kind, "text");
