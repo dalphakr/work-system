@@ -110,7 +110,8 @@ export function memberPreferences(
   };
 }
 export function registerMembers(r: Registry) {
-  r.register(a.getSession, async ({ includeReadStamp }, ctx) => {
+  r.register(a.getSession, async (input, ctx) => {
+    const { includeReadStamp, includeDiscussionScope } = input;
     const [row] = await ctx.db
       .select({
         member: fields,
@@ -141,6 +142,9 @@ export function registerMembers(r: Registry) {
       member: row.member,
       workspace: row.workspace,
       preferences: memberPreferences(row),
+      ...(includeDiscussionScope && {
+        supportsDiscussionScope: true as const,
+      }),
       ...(includeReadStamp &&
         !ctx.actor.agentId &&
         !ctx.actor.runId &&

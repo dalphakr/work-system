@@ -5,6 +5,7 @@ import {
   commandErrorResponse,
 } from "@work-system/protocol/command";
 import type { conversationCommands as c } from "@work-system/protocol/conversations";
+import type { fileCommentCommands } from "@work-system/protocol/file-comments";
 import type { z } from "zod";
 import allowlist from "../public/commands.json";
 import { native, type Platform } from "./native";
@@ -37,9 +38,11 @@ export function messageOf(error: unknown) {
 
 const permitted = new Set(allowlist);
 
-function mobileInput(name: string, input: unknown) {
+function mobileInput(name: string, input: unknown, scopedDiscussions: boolean) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   switch (name) {
+    case "me.get":
+      return { ...input, includeDiscussionScope: true };
     case "projects.issue.update":
       // A pull request can be linked after the last refresh. Let the server
       // check the current issue before any transition with side effects.
@@ -67,17 +70,23 @@ function mobileInput(name: string, input: unknown) {
     case "thread.listSent":
     case "later.list":
       return { ...input, excludePrivateThreads: true, excludeRunEvents: true };
+    // Older servers reject unknown keys on these strict read commands.
+    // Discover support when signing in, before opening any table. Never
+    // strip a flag after a failed command or downgrade an issue update.
+    case "fileChannel.get":
+    case "dataChannel.get":
+    case "table.list":
+    case "table.rows":
+    case "entity.get":
+      return scopedDiscussions
+        ? { ...input, excludePrivateThreads: true }
+        : input;
     case "thread.listInChannel":
     case "thread.listReplies":
     case "thread.get":
     case "thread.listShares":
     case "thread.listFiles":
     case "file.listMentions":
-    case "fileChannel.get":
-    case "dataChannel.get":
-    case "table.list":
-    case "table.rows":
-    case "entity.get":
     case "context.getThread":
     case "thread.listSentChannels":
     case "later.savedCount":
@@ -91,6 +100,10 @@ function mobileInput(name: string, input: unknown) {
 /** Only the native client knows the session cookie. This class is scoped to a single registration. */
 export class Workspace {
   readonly lifetime = new AbortController();
+  private scoped = false;
+  get scopedDiscussions() {
+    return this.scoped;
+  }
   expired?: () => void;
   constructor(
     readonly origin: string,
@@ -118,7 +131,9 @@ export class Workspace {
         "This action isn't available on mobile.",
         0,
       );
-    const parsed = command.input.safeParse(mobileInput(command.name, input));
+    const parsed = command.input.safeParse(
+      mobileInput(command.name, input, this.scoped),
+    );
     if (!parsed.success)
       throw new RequestError(
         "invalid_input",
@@ -168,6 +183,22 @@ export class Workspace {
           "This server returned an incompatible response.",
           0,
         );
+      if (command.name === "me.get")
+        this.scoped = (output.data as Session).supportsDiscussionScope === true;
+      // Old entity previews contain only an ID and a first line. Without
+      // visibility metadata a private post cannot be identified in that list.
+      if (!this.scoped && command.name === "entity.get") {
+        return { ...(output.data as object), threads: [] } as CommandOutput<D>;
+      }
+      if (!this.scoped && command.name === "fileChannel.get") {
+        const file = output.data as CommandOutput<
+          typeof fileCommentCommands.get
+        >;
+        return {
+          ...file,
+          anchors: file.anchors.filter((a) => !a.isPrivate),
+        } as CommandOutput<D>;
+      }
       return output.data as CommandOutput<D>;
     } finally {
       parent.removeEventListener("abort", stop);

@@ -36,6 +36,12 @@ test("conversation exclusions apply before cursors and counters without changing
   const peer = await signup(host, "Peer", workspaceId, secret);
   const { invoke } = await listenToCommands(t, db, makeRegistry(), secret);
   const call = (name, body = {}) => invoke(me, name, body);
+  assert.equal("supportsDiscussionScope" in (await call("me.get")), false);
+  assert.equal(
+    (await call("me.get", { includeDiscussionScope: true }))
+      .supportsDiscussionScope,
+    true,
+  );
   const shared = { excludePrivateThreads: true },
     filter = { ...shared, excludeRunEvents: true };
   const { id: channelId } = await call("channel.create", { name: "shared" });

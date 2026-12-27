@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { accountCommands } from "@work-system/protocol/account";
 import { contextCommands as context } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { getEntity } from "@work-system/protocol/entities";
@@ -10,16 +11,33 @@ import { commentDestination, readDiscussion } from "../src/discussion.ts";
 
 test("the mobile bridge requests matching list and badge filters without changing writes", async () => {
   const messages: { name: string; body: Record<string, unknown> }[] = [];
+  let current = false;
   const phone = {
     workSystemReceive(_data: string) {},
     WorkSystemMobile: {
-      postMessage(value: string) {
-        const message = JSON.parse(value);
+      postMessage(payload: string) {
+        const message = JSON.parse(payload);
         messages.push(message);
+        const value =
+          message.name === "me.get"
+            ? {
+                status: 200,
+                body: {
+                  member: {
+                    id: "member",
+                    email: "reader@example.test",
+                    name: "Reader",
+                    role: "member",
+                    active: true,
+                  },
+                  workspace: { id: "workspace", name: "Sample" },
+                  preferences: { navigation: {} },
+                  ...(current && { supportsDiscussionScope: true }),
+                },
+              }
+            : { status: 403 };
         queueMicrotask(() =>
-          phone.workSystemReceive(
-            JSON.stringify({ id: message.id, value: { status: 403 } }),
-          ),
+          phone.workSystemReceive(JSON.stringify({ id: message.id, value })),
         );
       },
     },
@@ -35,6 +53,22 @@ test("the mobile bridge requests matching list and badge filters without changin
   // A refusal at the native boundary is enough to inspect the serialized request.
   const rejected = (promise: Promise<unknown>) =>
     assert.rejects(promise, { status: 403 });
+  await api.call(accountCommands.getSession, {});
+  assert.deepEqual(messages.at(-1)?.body, { includeDiscussionScope: true });
+  assert.equal(api.scopedDiscussions, false);
+  await rejected(
+    api.call(tableCommands.rows, {
+      rdb: "workspace",
+      schema: "sales",
+      table: "orders",
+    }),
+  );
+  assert.equal("excludePrivateThreads" in (messages.at(-1)?.body ?? {}), false);
+  await rejected(api.call(issues.update, { threadId, status: "closed" }));
+  assert.equal(messages.at(-1)?.body.issueOnly, true);
+  current = true;
+  await api.call(accountCommands.getSession, {});
+  assert.equal(api.scopedDiscussions, true);
   for (const kind of [
     c.summary,
     c.notifications,
