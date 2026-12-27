@@ -60,6 +60,7 @@ import {
   visibleText,
 } from "./composer-text";
 import { UploadStrip, useUploads } from "./composer-uploads";
+import { inPickerOrder } from "./composer-uploads-state";
 import type { Discussion } from "./discussion";
 import { hasStorageError, watchStorage } from "./draft-storage";
 import {
@@ -196,8 +197,8 @@ function useDraftSession(place: string | undefined, edit?: Thread) {
     end: current.body.length,
   });
   const [saveProblem, setSaveProblem] = useState(false);
-  const uploads = useUploads(place, (file) =>
-    update({ files: [...shadow.current.files, file] }),
+  const uploads = useUploads(place, (file, preceding) =>
+    update({ files: inPickerOrder(shadow.current.files, file, preceding) }),
   );
   function update(patch: Partial<Draft>) {
     if (api.lifetime.signal.aborted) return;
@@ -720,9 +721,8 @@ function WritingArea({
     const value = shadow.current;
     uploads.add(
       files,
-      value.files.length +
-        tokens(value.body, origin).filter((v) => v.kind === "attachment")
-          .length,
+      value.files,
+      tokens(value.body, origin).filter((v) => v.kind === "attachment").length,
     );
     resume();
   }

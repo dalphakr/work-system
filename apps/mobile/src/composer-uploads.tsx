@@ -4,17 +4,19 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { messageOf, type Workspace } from "./api";
 import { uploadInset } from "./composer-layout";
 import {
+  inPickerOrder,
   uploadBlocker,
   uploadFailure,
   uploadPercent,
 } from "./composer-uploads-state";
 import type { Draft } from "./drafts";
 import { randomId } from "./native";
-import { fileSize, type Upload, upload } from "./transfer";
+import { fileSize, type Upload as Transfer, upload } from "./transfer";
 import { IconButton } from "./ui";
 import { useApp } from "./workspace";
 
 type Attachment = Draft["files"][number];
+type Upload = Transfer & { preceding: ReadonlySet<string> };
 // A transfer can finish while another editor is mounted. Hold the local
 // preview only for the lifetime of its in-memory draft attachment.
 const previews = new WeakMap<Attachment, File>();
@@ -100,7 +102,10 @@ export function UploadStrip({
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [pinned, ...failed] = jobs.filter((v) => v.error);
-  const strip = [...files, ...jobs.filter((v) => !v.error)];
+  const strip = jobs.reduce<(Attachment | Upload)[]>(
+    (list, job) => (job.error ? list : inPickerOrder(list, job, job.preceding)),
+    files,
+  );
   const last = strip.at(-1)?.id;
   const firstError = pinned?.id;
   const previousError = useRef<string | undefined>(undefined);
@@ -224,7 +229,7 @@ export function UploadStrip({
 const paused = new WeakMap<Workspace, Map<string, Upload[]>>();
 export function useUploads(
   place: string | undefined,
-  complete: (file: Attachment) => void,
+  complete: (file: Attachment, preceding: ReadonlySet<string>) => void,
 ) {
   const ui = useApp();
   const [jobs, setJobs] = useState<Upload[]>(() =>
@@ -308,7 +313,7 @@ export function useUploads(
         image: /^image\/(png|jpeg|webp|gif)$/.test(job.file.type),
       };
       if (attachment.image) previews.set(attachment, job.file);
-      complete(attachment);
+      complete(attachment, job.preceding);
       replace(current.current.filter((v) => v.id !== job.id));
     } catch (error) {
       change({ error: messageOf(error) });
@@ -316,7 +321,8 @@ export function useUploads(
       if (active.get(job.id) === abort) active.delete(job.id);
     }
   }
-  function add(files: File[], count: number) {
+  function add(files: File[], existing: Attachment[], inlineCount: number) {
+    const count = existing.length + inlineCount;
     for (const file of files) {
       if (file.size > maxAttachmentBytes) {
         ui.toast(`${file.name} is over 100 MB.`);
@@ -326,7 +332,10 @@ export function useUploads(
         ui.toast("You can attach up to 10 files.");
         break;
       }
-      const job = { id: randomId(), file, offset: 0, ready: false };
+      const preceding = new Set(
+        [...existing, ...current.current].map((item) => item.id),
+      );
+      const job = { id: randomId(), file, offset: 0, ready: false, preceding };
       replace([...current.current, job]);
       void start(job);
     }

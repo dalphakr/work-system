@@ -3,6 +3,19 @@ import type { Upload } from "./transfer";
 
 type Transfer = Pick<Upload, "id" | "error"> & { file: Pick<File, "name"> };
 
+/** Keep the picker's order even when concurrent uploads finish out of order.
+ * The preceding IDs belong to the in-flight job and never enter the message. */
+export function inPickerOrder<T extends { id: string }>(
+  list: readonly T[],
+  file: T,
+  preceding: ReadonlySet<string>,
+): T[] {
+  const at = list.findIndex((item) => !preceding.has(item.id));
+  return at < 0
+    ? [...list, file]
+    : [...list.slice(0, at), file, ...list.slice(at)];
+}
+
 export function uploadPercent(offset: number, size: number) {
   return Math.round((offset / Math.max(1, size)) * 100);
 }

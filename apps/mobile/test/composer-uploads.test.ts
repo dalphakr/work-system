@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { issueLabelFits } from "../src/composer-layout.ts";
 import {
+  inPickerOrder,
   uploadBlocker,
   uploadFailure,
   uploadPercent,
@@ -54,4 +55,17 @@ test("the Issue label yields to the four full button targets at 320", () => {
   assert.ok(!issueLabelFits(width, 48, 24, 52));
   assert.ok(issueLabelFits(width, 48, 16, 36));
   assert.ok(issueLabelFits(412 - 32, 48, 24, 52));
+});
+
+test("attachment order survives an earlier retry, removing a sibling and a later pick", () => {
+  const a = { id: "a" },
+    b = { id: "b" },
+    c = { id: "c" },
+    d = { id: "d" };
+  let done = inPickerOrder([], c, new Set(["a", "b"]));
+  done = inPickerOrder(done, d, new Set(["a", "b", "c"]));
+  done = inPickerOrder(done, b, new Set(["a"]));
+  assert.deepEqual(done, [b, c, d]);
+  done = done.filter((file) => file.id !== "b");
+  assert.deepEqual(inPickerOrder(done, a, new Set()), [a, c, d]);
 });

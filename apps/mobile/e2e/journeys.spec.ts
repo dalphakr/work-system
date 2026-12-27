@@ -1121,6 +1121,64 @@ test("also sending one reply to the channel does not opt in the next reply", asy
   );
 });
 
+test("a reply switched to Issue stays in the thread even if the author previously opted into the channel", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  await thread(page, scenario);
+  const body = "Check the final budget with the launch team.";
+  await field(page).fill(body);
+  const mirror = page.getByRole("checkbox", { name: /Also send/ });
+  await mirror.click();
+  await expect(mirror).toBeChecked();
+  await button(page, "Issue").click();
+  await expect(button(page, "Send as issue")).toBeEnabled();
+  await button(page, "Issue").click();
+  await expect(mirror).toBeChecked();
+  await button(page, "Issue").click();
+  await page.screenshot({ path: info.outputPath("issue-before-send.png") });
+  await button(page, "Send as issue").click();
+  const read = async () =>
+    c.listReplies.output
+      .parse(
+        await scenario.guest(c.listReplies.name, {
+          threadId: scenario.threadId,
+        }),
+      )
+      .threads.filter((t) => t.body === body);
+  await expect.poll(async () => (await read()).length).toBe(1);
+  const [reply] = await read();
+  if (!reply) throw Error("The other member cannot read the issue reply.");
+  expect(reply.sendToChannel).toBe(false);
+  const issue = issueCommands.get.output.parse(
+    await scenario.guest(issueCommands.get.name, {
+      threadId: reply.id,
+      excludePrivateThreads: true,
+    }),
+  );
+  expect(issue).toMatchObject({
+    threadId: reply.id,
+    projectId: scenario.projectId,
+    status: "todo",
+  });
+  const list = c.listThreads.output.parse(
+    await scenario.guest(c.listThreads.name, { channelId: scenario.channelId }),
+  );
+  expect(list.threads.some((t) => t.id === reply.id)).toBe(false);
+  await expect(posted(page, body)).toBeVisible();
+  await page.screenshot({ path: info.outputPath("issue-in-thread.png") });
+  await button(page, "Back").click();
+  await expect(
+    page.getByText("Kicking off the mobile pass", { exact: false }).first(),
+  ).toBeVisible();
+  await expect(posted(page, body)).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("channel-after-issue.png") });
+  expect(phone.commands.filter((n) => n === c.createThread.name)).toHaveLength(
+    1,
+  );
+});
+
 test("a public database is readable on a phone without joining or acquiring write access", async ({
   page,
   scenario,
@@ -2207,5 +2265,7 @@ test("a blocked Send never queues a reply and an unrelated upload cannot hide a 
       .threads.filter((post) => post.body.includes(note));
   await expect.poll(async () => (await get()).length).toBe(1);
   expect(posts()).toBe(1);
-  expect((await get())[0]?.body.match(/attachment:\/\//g)).toHaveLength(2);
+  const message = (await get())[0]?.body ?? "";
+  expect(message.match(/attachment:\/\//g)).toHaveLength(2);
+  expect(message).toMatch(/Campaign brief\.pdf[\s\S]*Notes\.md/);
 });

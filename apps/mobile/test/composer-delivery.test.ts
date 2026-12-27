@@ -123,7 +123,13 @@ test("the failed tile precedes completed and active files with separate remove t
     name: "Photo.jpg",
     size: 1024,
   };
-  const running = { id: randomUUID(), file, offset: 7, ready: false };
+  const running = {
+    id: randomUUID(),
+    file,
+    offset: 7,
+    ready: false,
+    preceding: new Set([complete.id]),
+  };
   const failed = {
     ...running,
     id: randomUUID(),
