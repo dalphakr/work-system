@@ -3,7 +3,11 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import {
   escapeText,
+  linePrefix,
   messageBody,
+  messageRouting,
+  toggleInline,
+  togglePrefix,
   tokens,
   triggerAt,
   visibleText,
@@ -122,4 +126,64 @@ test("file metadata follows each selected occurrence across surrounding edits", 
   assert.deepEqual(reconcileFiles(body, file, [first, second], origin), [
     first,
   ]);
+});
+
+test("switching to Issue suspends broadcasting without losing the reply choice", () => {
+  const reply = draft.parse({
+    body: file,
+    mirror: true,
+    mentions: [
+      { projectId: randomUUID(), path: "meeting/Agenda.md", ordinal: 0 },
+    ],
+  });
+  const issue = { status: "todo", priority: "high", dueDate: null } as const;
+  const editing = { ...reply, issue };
+  assert.deepEqual(messageRouting(editing, true), {
+    issue,
+    sendToChannel: false,
+  });
+  const restored = { ...editing, issue: undefined };
+  const submitted = messageRouting(restored, true);
+  assert.deepEqual(submitted, {
+    file_mentions: reply.mentions,
+    sendToChannel: true,
+  });
+  assert.equal(messageRouting(restored, false).sendToChannel, false);
+  assert.equal(messageRouting(draft.parse({}), true).sendToChannel, false);
+  assert.equal(submitted.sendToChannel, true);
+});
+
+test("a formatted mention uses the caret inside the mark and respects a selection", () => {
+  const text = "Read **@미** today";
+  const at = text.indexOf("미") + 1;
+  assert.equal(triggerAt(text, { start: at, end: at }, "**"), "@미");
+  assert.equal(triggerAt(text, { start: at - 1, end: at }, "**"), undefined);
+  assert.equal(triggerAt(text, { start: at + 2, end: at + 2 }), undefined);
+});
+
+test("list and quote tools follow the selected lines without splitting a member reference", () => {
+  const text = `8. Review\nAsk ${person}\nSend the report`;
+  const start = text.indexOf("Ask") + 1;
+  const end = text.indexOf("report");
+  const numbered = togglePrefix(text, { start, end }, "1. ");
+  assert.equal(
+    numbered.body,
+    `8. Review\n9. Ask ${person}\n10. Send the report`,
+  );
+  assert.deepEqual(numbered.caret, { start: start + 3, end: end + 7 });
+  assert.equal(linePrefix(numbered.body, numbered.caret.end), "1. ");
+  const quoted = togglePrefix(numbered.body, numbered.caret, "> ");
+  assert.equal(quoted.body, `8. Review\n> Ask ${person}\n> Send the report`);
+  assert.deepEqual(togglePrefix(quoted.body, quoted.caret, "> "), {
+    body: text,
+    caret: { start, end },
+  });
+});
+
+test("repeating an inline tool restores both the selection and its line breaks", () => {
+  const body = `Check ${person}\nthen reply.`;
+  const caret = { start: 6, end: body.length - 1 };
+  const bold = toggleInline(body, caret, "**");
+  assert.equal(bold.body, `Check **${person}**\n**then reply**.`);
+  assert.deepEqual(toggleInline(bold.body, bold.caret, "**"), { body, caret });
 });

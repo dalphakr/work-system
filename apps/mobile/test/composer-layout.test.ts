@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { editorLines } from "../src/composer-layout.ts";
+import {
+  editorLines,
+  stripPitch,
+  suggestionRoom,
+} from "../src/composer-layout.ts";
 
 test("a reply cedes whole lines to the mention list above an open keyboard", () => {
   assert.equal(editorLines(740, 650, 24, false), 6);
@@ -15,4 +19,24 @@ test("larger text keeps a full caret line when the issue fields wrap", () => {
   assert.equal(editorLines(260, 70, 48, false), 1);
   assert.equal(editorLines(260, 34, 48, false), 2);
   assert.equal(editorLines(260, 34, 48, true), 1);
+});
+
+test("tight mention results yield their heading before losing the first row", () => {
+  assert.deepEqual(suggestionRoom(115, 28, 86), { tight: false, reserve: 114 });
+  assert.deepEqual(suggestionRoom(91, 28, 86), { tight: true, reserve: 86 });
+  assert.deepEqual(suggestionRoom(70, 44, 62), { tight: true, reserve: 62 });
+  assert.deepEqual(suggestionRoom(32, 44, 62), { tight: true, reserve: 32 });
+});
+
+test("the formatting strip reserves Send and never shrinks the first two targets", () => {
+  for (const hit of [44, 48]) {
+    for (const width of [320, 402, 412, 430]) {
+      const strip = width - 32 - 4 - 3 * hit - 9;
+      const pitch = stripPitch(strip, hit, 11);
+      assert.ok(pitch >= hit);
+      assert.ok(2 * pitch <= strip);
+      const partial = (strip / pitch) % 1;
+      assert.ok(partial >= 0.3 && partial <= 0.8);
+    }
+  }
 });

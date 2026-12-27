@@ -8,6 +8,18 @@
   padding: 8px var(--m-gutter) calc(8px + var(--safe-bottom));
   background: var(--m-canvas);
 }
+/* The native accessory already leaves space above its glass. Keep the
+   reported safe inset, without adding a second gap in the resized view. */
+:root[data-apple] .m-page > .m-compose[data-accessory] {
+  padding-bottom: var(--safe-bottom);
+}
+.m-sheet-body > .m-compose {
+  padding-bottom: 0;
+}
+.m-compose-file-search {
+  padding: 0 var(--m-gutter) 8px;
+  min-width: 0;
+}
 .m-compose-card {
   position: relative;
   background: var(--m-fill);
@@ -143,9 +155,13 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   border-radius: 50%;
   color: var(--m-ink-2);
 }
+.m-compose-tools .m-icon svg {
+  width: min(1.25rem, 30px);
+  height: min(1.25rem, 30px);
+}
 .m-compose-tools .m-compose-attach svg {
-  width: 22px;
-  height: 22px;
+  width: min(1.375rem, 33px);
+  height: min(1.375rem, 33px);
   stroke-width: 1.9;
 }
 .m-compose:not([data-expanded]) .m-compose-attach {
@@ -153,6 +169,10 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 }
 :where(.m-compose[data-narrow-tools]) .m-type > span {
   display: none;
+}
+.m-compose-tools .m-type svg {
+  width: min(1rem, 24px);
+  height: min(1rem, 24px);
 }
 .m-compose-tools .m-type {
   flex: none;
@@ -293,7 +313,15 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   touch-action: pan-y;
   scrollbar-width: none;
 }
-.m-compose:has(.m-suggestions[data-more])::before {
+.m-sheet-body > .m-compose .m-suggestions {
+  position: relative;
+  inset: auto;
+  margin-bottom: 4px;
+}
+.m-sheet-body > .m-compose .m-suggestions[data-more] {
+  mask-image: linear-gradient(to bottom, black calc(100% - 40px), transparent);
+}
+.m-page > .m-compose:has(.m-suggestions[data-more])::before {
   content: "";
   pointer-events: none;
   position: absolute;
@@ -307,6 +335,14 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   padding: 8px 16px 4px;
   color: var(--m-ink-2);
   font: var(--t-caption);
+}
+.m-suggestions[data-tight] h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .m-suggestions p {
   padding: 8px 16px 12px;
@@ -407,21 +443,35 @@ html[data-input="keyboard"]
   min-width: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
+  overflow-y: hidden;
   scroll-snap-type: x proximity;
   scrollbar-width: none;
+  touch-action: pan-x;
+  isolation: isolate;
 }
 .m-format .m-icon {
+  flex: none;
+  touch-action: pan-x;
   width: var(--pitch, var(--m-hit));
   padding-inline: calc((var(--pitch, var(--m-hit)) - 40px) / 2);
   scroll-snap-align: start;
 }
 .m-format[data-left] {
+  -webkit-mask-image: linear-gradient(to right, transparent, black 24px);
   mask-image: linear-gradient(to right, transparent, black 24px);
 }
 .m-format[data-right] {
+  -webkit-mask-image: linear-gradient(to left, transparent, black 24px);
   mask-image: linear-gradient(to left, transparent, black 24px);
 }
 .m-format[data-left][data-right] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 24px,
+    black calc(100% - 24px),
+    transparent
+  );
   mask-image: linear-gradient(
     to right,
     transparent,

@@ -54,6 +54,7 @@ export function Mentions({
     matches(`${t.organization}/${t.slug} ${t.name}`),
   );
   const list = useRef<HTMLElement>(null);
+  const previousTerm = useRef(term);
   // Some WebViews move the selection or omit the compatibility click when
   // the IME resizes. Commit a stationary release once. A drag, scroll or
   // cancelled contact never chooses a row. Keyboard/AT activation uses click.
@@ -130,10 +131,28 @@ export function Mentions({
   useLayoutEffect(() => {
     const el = list.current;
     if (!el) return;
-    const first = el.querySelector(".m-row:not(:disabled)");
-    for (const row of el.querySelectorAll("[data-current]"))
-      row.removeAttribute("data-current");
-    first?.setAttribute("data-current", "");
+    // A slower team or agent response must not replace a person already
+    // chosen with the arrow keys. New input starts a new selection.
+    const chosen =
+      previousTerm.current === term &&
+      el.querySelector<HTMLElement>(
+        '.m-row[data-current="chosen"]:not(:disabled)',
+      );
+    previousTerm.current = term;
+    if (!chosen) {
+      for (const row of el.querySelectorAll("[data-current]"))
+        row.removeAttribute("data-current");
+      el.querySelector(".m-row:not(:disabled)")?.setAttribute(
+        "data-current",
+        "",
+      );
+    } else {
+      const bounds = el.getBoundingClientRect();
+      const row = chosen.getBoundingClientRect();
+      if (row.top < bounds.top) el.scrollTop += row.top - bounds.top;
+      if (row.bottom > bounds.bottom)
+        el.scrollTop += row.bottom - bounds.bottom;
+    }
     const measure = () => {
       el.toggleAttribute(
         "data-more",
@@ -145,7 +164,6 @@ export function Mentions({
     el.addEventListener("scroll", measure);
     measure();
     return () => {
-      first?.removeAttribute("data-current");
       resize.disconnect();
       el.removeEventListener("scroll", measure);
     };

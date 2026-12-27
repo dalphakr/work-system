@@ -13,6 +13,44 @@ export function editorLines(
   return Math.max(floor, Math.min(normal, Math.floor(available / line)));
 }
 
+// Reserve the first group and a scroll cue, yielding the heading only
+// when even one line of the draft would otherwise be pushed out.
+export function suggestionRoom(
+  available: number,
+  heading: number,
+  rows: number,
+) {
+  const tight = heading > 0 && available < rows + heading;
+  const minimum = rows + (tight ? 0 : heading);
+  return { tight, reserve: Math.max(0, Math.min(minimum, available)) };
+}
+
+export function stripPitch(width: number, hit: number, tools: number) {
+  const fit = width / hit;
+  if (fit >= tools) return hit;
+  const whole = Math.floor(fit);
+  const part = fit - whole;
+  if (part >= 0.3 && part <= 0.8) return hit;
+  const shown = part < 0.3 ? whole - 0.5 : whole + 0.5;
+  return shown >= 2.5 ? width / shown : hit;
+}
+
+// Only scroll the tool strip. scrollIntoView can also move the card and
+// the conversation, especially when the software keyboard is visible.
+export function revealTool(button: HTMLElement) {
+  const strip = button.parentElement;
+  if (!strip?.classList.contains("m-format")) return;
+  const tool = button.getBoundingClientRect();
+  const box = strip.getBoundingClientRect();
+  if (!tool.width || !box.width) return;
+  const left = tool.left - box.left;
+  const right = box.right - tool.right;
+  if (left < 24 || right < 24) {
+    const leadingTools = Math.floor((box.width / tool.width - 1) / 2);
+    strip.scrollLeft += left - Math.max(0, leadingTools) * tool.width;
+  }
+}
+
 function revealCaret(editor: HTMLElement, card: HTMLElement) {
   const selection = editor.ownerDocument.getSelection();
   if (
@@ -93,6 +131,7 @@ export function useComposerLayout(
     }
     const page = root.parentElement;
     const scroll = page?.querySelector<HTMLElement>(":scope > .m-scroll");
+    const panel = page?.closest<HTMLElement>(".m-sheet-panel");
     const tools = card.querySelector<HTMLElement>(".m-compose-tools");
     const list = trigger
       ? root.querySelector<HTMLElement>(".m-suggestions")
@@ -115,29 +154,39 @@ export function useComposerLayout(
     const fit = () => {
       if (!root.clientWidth) return;
       measurePlaceholder();
-      const space =
+      let space =
         page && scroll
           ? page.getBoundingClientRect().bottom -
             scroll.getBoundingClientRect().top
           : (window.visualViewport?.height ?? window.innerHeight);
+      // In the edit sheet the results need real space in its scrollport.
+      // Use its maximum height, not its current content-driven height.
+      if (panel && page && !scroll) {
+        const limit = Number.parseFloat(getComputedStyle(panel).maxHeight);
+        const chrome = panel.offsetHeight - page.clientHeight;
+        const padding = Number.parseFloat(getComputedStyle(page).paddingBottom);
+        space = Math.min(space, limit || space) - chrome - padding;
+      }
       const line = Number.parseFloat(getComputedStyle(editor).lineHeight);
       if (!line || space <= 0) return;
-      const extra = root.offsetHeight - card.offsetHeight;
+      const listHeight = panel && list ? list.offsetHeight : 0;
+      const extra = root.offsetHeight - card.offsetHeight - listHeight;
       const rest = card.scrollHeight - editor.offsetHeight;
-      const first = list?.querySelector<HTMLElement>(".m-row");
+      const rows = list?.querySelectorAll<HTMLElement>(".m-row");
       const title = list?.querySelector("h3");
-      const minimum = list
-        ? first
-          ? 14 +
-            (title?.offsetHeight ?? 0) +
-            first.offsetHeight *
-              (list.querySelector(".m-row ~ .m-row") ? 1.5 : 1)
-          : list.scrollHeight + 2
+      const heading = title
+        ? Number.parseFloat(getComputedStyle(title).lineHeight) + 12
         : 0;
-      const reserve = Math.max(
-        0,
-        Math.min(minimum, space - extra - rest - line),
+      const { reserve, tight } = suggestionRoom(
+        space - extra - rest - line,
+        heading,
+        rows?.[0]
+          ? 14 + rows[0].offsetHeight * Math.min(1.5, rows.length)
+          : list
+            ? list.scrollHeight + 2
+            : 0,
       );
+      list?.toggleAttribute("data-tight", tight);
       const room = space - extra - rest - reserve;
       const lines = editorLines(space, room, line, !!list);
       px(root, "--compose-space", space);
@@ -145,11 +194,11 @@ export function useComposerLayout(
       px(root, "--compose-list", reserve);
       px(root, "--compose-lines", line * lines);
       if (list) {
-        const above = space - root.offsetHeight;
+        const above = Math.max(0, space - extra - card.offsetHeight);
         px(
           root,
           "--compose-suggestions",
-          Math.min(278, Math.max(above * 0.72, Math.min(above, minimum))),
+          Math.min(278, above, Math.max(above * 0.72 + 2, reserve)),
         );
       }
       if (tools) {
@@ -164,18 +213,13 @@ export function useComposerLayout(
           !!issue && 4 + 4 * hit + 2 + issue.offsetWidth > tools.clientWidth,
         );
         if (strip?.clientWidth) {
-          const count = strip.clientWidth / hit;
-          const whole = Math.floor(count);
-          const fraction = count - whole;
-          const shown =
-            fraction < 0.3 ? whole - 0.5 : fraction > 0.8 ? whole + 0.5 : count;
           px(
             strip,
             "--pitch",
-            shown >= 2.5 && count < strip.childElementCount
-              ? strip.clientWidth / shown
-              : hit,
+            stripPitch(strip.clientWidth, hit, strip.childElementCount),
           );
+          const focused = strip.querySelector<HTMLElement>("button:focus");
+          if (focused) revealTool(focused);
         }
       }
       edges();
@@ -185,16 +229,18 @@ export function useComposerLayout(
     for (const el of [page, scroll, root, card, editor, list, strip, tools]) {
       if (el) resize.observe(el);
     }
-    // The result count can change without a height change on a clipped list.
-    const results = list && new MutationObserver(fit);
-    if (list) results?.observe(list, { childList: true });
+    // Fields or results can change without resizing a clipped card or list.
+    // Do not watch the browser's composing text nodes.
+    const contents = new MutationObserver(fit);
+    contents.observe(card, { childList: true });
+    if (list) contents.observe(list, { childList: true });
     card.addEventListener("scroll", edges);
     strip?.addEventListener("scroll", edges);
     window.visualViewport?.addEventListener("resize", fit);
     fit();
     return () => {
       resize.disconnect();
-      results?.disconnect();
+      contents.disconnect();
       card.removeEventListener("scroll", edges);
       strip?.removeEventListener("scroll", edges);
       window.visualViewport?.removeEventListener("resize", fit);

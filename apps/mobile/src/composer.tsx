@@ -22,6 +22,7 @@ import {
   PlusIcon,
   QuoteIcon,
   SendHorizontalIcon,
+  SquareCodeIcon,
   StrikethroughIcon,
   TypeIcon,
 } from "lucide-react";
@@ -35,15 +36,24 @@ import {
 } from "react";
 import { type Channel, refreshChat, type Thread } from "./api";
 import { Deliveries, useDelivery } from "./composer-delivery";
-import { paintEditor, readEditor, selectEditor } from "./composer-editor";
+import {
+  editorMark,
+  paintEditor,
+  readEditor,
+  selectEditor,
+} from "./composer-editor";
 import { ComposerIssueFields } from "./composer-issue";
-import { useComposerLayout } from "./composer-layout";
+import { revealTool, useComposerLayout } from "./composer-layout";
 import { Mentions } from "./composer-mentions";
 import { FilePicker, IssueSettings, LinkPrompt } from "./composer-options";
 import {
   type Caret,
   escapeText,
+  linePrefix,
   messageBody,
+  messageRouting,
+  toggleInline,
+  togglePrefix,
   tokens,
   triggerAt,
   visibleText,
@@ -60,7 +70,7 @@ import {
   saveDraft,
 } from "./drafts";
 import { useAppleContext } from "./ios";
-import { pickFiles, randomId } from "./native";
+import { appleUI, observe, pickFiles, randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
 import { Group, IconButton, Problem, Row } from "./ui";
 import { useApp, useProjects, useTask } from "./workspace";
@@ -96,7 +106,7 @@ const options = [
     name: "Code block",
     text: "\x60\x60\x60\n",
     end: "\n\x60\x60\x60",
-    icon: CodeIcon,
+    icon: SquareCodeIcon,
   },
   { name: "Checklist", text: "- [ ] ", icon: ListChecksIcon },
   { name: "Heading", text: "## ", icon: TypeIcon },
@@ -173,6 +183,8 @@ function WritingArea({
   const shadow = useRef(current);
   const [writing, setWriting] = useState(!!focus || !!edit);
   const [toolbar, toggleToolbar] = useState(false);
+  const [inline, setInline] = useState("");
+  const [block, setBlock] = useState("");
   const [saveProblem, setSaveProblem] = useState(false);
   const writeFailed = useSyncExternalStore(
     watchStorage,
@@ -236,11 +248,11 @@ function WritingArea({
     !parent.dataReviewDiscussion &&
     !discussion &&
     !!channel &&
-    ["workspace", "project", "dm", "group_dm", "self"].includes(channel.type) &&
-    !hasIssue;
+    ["workspace", "project", "dm", "group_dm", "self"].includes(channel.type);
   const busy = !!edit && task.pending;
   const showMirror =
     canMirror &&
+    !hasIssue &&
     (current.mirror ||
       !!current.body.trim() ||
       !!current.files.length ||
@@ -267,7 +279,13 @@ function WritingArea({
   function remember(range: Caret, body = shadow.current.body) {
     caret.current = range;
     if (!marked.current && !held.current) {
-      const text = triggerAt(body, range);
+      const pending = nextStyle.current;
+      if (pending && (range.start !== pending.at || range.end !== pending.at))
+        nextStyle.current = undefined;
+      const style = editorMark(input.current);
+      setInline(nextStyle.current?.prefix ?? style);
+      setBlock(linePrefix(body, range.start));
+      const text = triggerAt(body, range, style);
       if (text) queryEnd.current = range.end;
       suggest(text);
     }
@@ -315,9 +333,9 @@ function WritingArea({
       update({ body, mentions });
       if (task.error) task.reset();
     }
-    remember(range, body);
     if (redraw && input.current && !marked.current)
       paintEditor(input.current, body, origin, range);
+    remember(range, body);
   }
   function sync() {
     const el = input.current;
@@ -381,7 +399,11 @@ function WritingArea({
     const { start, end } = caret.current;
     let from = start;
     if (token) {
-      const latest = triggerAt(shadow.current.body, caret.current);
+      const latest = triggerAt(
+        shadow.current.body,
+        caret.current,
+        editorMark(input.current),
+      );
       if (!latest || latest[0] !== token[0]) return;
       from -= latest.length;
     }
@@ -489,15 +511,12 @@ function WritingArea({
         expectedMemberId: me.member.id,
         expectedWorkspaceId: me.workspace.id,
         visibility: "public",
-        sendToChannel: canMirror && value.mirror,
-        ...(value.issue
-          ? { issue: value.issue }
-          : { file_mentions: value.mentions }),
+        ...messageRouting(value, canMirror),
       }),
     );
     toggleToolbar(false);
-    remember({ start: 0, end: 0 }, "");
     if (input.current) paintEditor(input.current, "", origin);
+    remember({ start: 0, end: 0 }, "");
     resume();
     onPending?.();
   }
@@ -525,7 +544,7 @@ function WritingArea({
   }
   function showFiles(token?: string) {
     show(
-      "Link a file",
+      "Link a project file",
       <FilePicker
         projectId={channel?.projectId ?? undefined}
         term={token?.slice(2)}
@@ -607,6 +626,8 @@ function WritingArea({
   ];
   const menu = useAppleContext("Attach", [choices]);
   function toggleIssue() {
+    // The checkbox belongs to this reply. Issue mode suspends the choice
+    // until the author switches back or submits a new, independent attempt.
     const previous = shadow.current.issue;
     if (previous) savedIssue.current = previous;
     update({
@@ -617,7 +638,6 @@ function WritingArea({
             priority: "none",
             dueDate: null,
           }),
-      mirror: false,
     });
     if (!marked.current) resume();
   }
@@ -629,13 +649,14 @@ function WritingArea({
         projectId={channel?.projectId ?? undefined}
         apply={(value) => {
           savedIssue.current = value;
-          update({ issue: value, mirror: false });
+          update({ issue: value });
           close();
         }}
       />,
     );
   }
   function format(option: (typeof options)[number], token?: string) {
+    if (busy || !active() || marked.current) return;
     const { start, end } = caret.current;
     const from = token ? start - token.length : start;
     const body = shadow.current.body;
@@ -663,16 +684,31 @@ function WritingArea({
     }
     const mark = option.text,
       suffix = option.end ?? "";
-    if (suffix && start === end) {
-      const style = document
-        .getSelection()
-        ?.anchorNode?.parentElement?.closest<HTMLElement>("[data-prefix]");
-      if (
-        style &&
-        input.current?.contains(style) &&
-        style.dataset.prefix === mark &&
-        body.slice(end, end + suffix.length) === suffix
-      ) {
+    if (!suffix) {
+      nextStyle.current = undefined;
+      const updated = togglePrefix(
+        token ? body.slice(0, from) + body.slice(end) : body,
+        { start: from, end: token ? from : end },
+        mark,
+      );
+      change(updated.body, updated.caret, true);
+      resume();
+      return;
+    }
+    if (option.name === "Code block") {
+      nextStyle.current = undefined;
+      const prefix = from && body[from - 1] !== "\n" ? "\n" + mark : mark;
+      const extra = end < body.length && body[end] !== "\n" ? "\n" : "";
+      replace(
+        prefix + selected + suffix + extra,
+        from,
+        end,
+        from + prefix.length + selected.length,
+      );
+      return;
+    }
+    if (start === end) {
+      if (inline === mark && body.slice(end, end + suffix.length) === suffix) {
         const at = end + suffix.length;
         remember({ start: at, end: at });
         resume();
@@ -687,25 +723,13 @@ function WritingArea({
       return;
     }
     nextStyle.current = undefined;
-    if (
-      suffix &&
-      body.slice(Math.max(0, from - mark.length), from) === mark &&
-      body.slice(end, end + suffix.length) === suffix
-    ) {
-      replace(selected, from - mark.length, end + suffix.length);
-    } else {
-      const prefix =
-        option.name === "Code block" && from && body[from - 1] !== "\n"
-          ? `\n${mark}`
-          : mark;
-      const text =
-        prefix + (suffix ? selected : selected.replaceAll("\n", `\n${mark}`));
-      replace(text + suffix, from, end, from + text.length);
-    }
+    const updated = toggleInline(body, { start, end }, mark);
+    change(updated.body, updated.caret, true);
+    resume();
   }
   const disabled =
     busy || (!current.body.trim() && (!current.files.length || hasIssue));
-  const mirror = canMirror && current.mirror;
+  const mirror = canMirror && !hasIssue && current.mirror;
   function confirm() {
     if (marked.current) {
       input.current?.blur();
@@ -714,6 +738,14 @@ function WritingArea({
     send();
   }
   const dock = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const root = dock.current;
+    if (!appleUI || !root) return;
+    return observe((event) => {
+      if (event.event === "insets" && typeof event.keyboard === "number")
+        root.toggleAttribute("data-accessory", event.keyboard > 0);
+    });
+  }, []);
   useComposerLayout(
     dock,
     input,
@@ -722,6 +754,15 @@ function WritingArea({
     trigger?.[0],
     !current.body && !composing ? label : undefined,
   );
+  useLayoutEffect(() => {
+    if (!toolbar) return;
+    const mark = inline || block;
+    if (!mark) return;
+    const tool = dock.current?.querySelector<HTMLElement>(
+      '.m-format button[aria-pressed="true"]',
+    );
+    if (tool && document.activeElement === input.current) revealTool(tool);
+  }, [toolbar, inline, block]);
   function acceptSuggestion() {
     const button = dock.current?.querySelector<HTMLButtonElement>(
       ".m-suggestions button[data-current]:not(:disabled), .m-suggestions:not(:has([data-current])) .m-row:not(:disabled)",
@@ -778,7 +819,7 @@ function WritingArea({
     const next = rows[(Math.max(index, 0) + step + rows.length) % rows.length];
     if (!next) return false;
     rows[index]?.removeAttribute("data-current");
-    next.setAttribute("data-current", "");
+    next.setAttribute("data-current", "chosen");
     const bounds = list.getBoundingClientRect();
     const row = next.getBoundingClientRect();
     if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
@@ -872,12 +913,15 @@ function WritingArea({
             parent={parent?.id ?? edit?.parentThreadId ?? undefined}
             term={trigger.slice(1)}
             insert={(v) => {
-              const start = queryEnd.current - trigger.length;
-              const selected = marked.current
-                ? caret.current.end
-                : queryEnd.current;
-              const typed = shadow.current.body.slice(start, selected);
-              if (!typed.startsWith(trigger) || /\s/.test(typed)) return;
+              const selected = queryEnd.current;
+              const start = selected - trigger.length;
+              if (
+                marked.current ||
+                caret.current.start !== selected ||
+                caret.current.end !== selected ||
+                shadow.current.body.slice(start, selected) !== trigger
+              )
+                return;
               held.current = false;
               replace(v, start, selected);
             }}
@@ -1131,7 +1175,16 @@ function WritingArea({
                           label={v.name}
                           icon={v.icon}
                           disabled={busy}
-                          onClick={() => format(v)}
+                          aria-pressed={
+                            v.name === "Code block" || v.name === "Link"
+                              ? undefined
+                              : (v.end ? inline : block) === v.text
+                          }
+                          onFocus={(event) => revealTool(event.currentTarget)}
+                          onClick={(event) => {
+                            revealTool(event.currentTarget);
+                            format(v);
+                          }}
                         />
                       ))}
                     </div>

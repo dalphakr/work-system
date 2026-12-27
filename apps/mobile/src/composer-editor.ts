@@ -7,6 +7,13 @@ function decoration(node: Node, side: "prefix" | "suffix") {
   return node instanceof HTMLElement ? (node.dataset[side] ?? "") : "";
 }
 
+export function editorMark(root: HTMLElement | null) {
+  const node = root?.ownerDocument.getSelection()?.anchorNode;
+  if (!root || !node || !root.contains(node)) return "";
+  const owner = node instanceof HTMLElement ? node : node.parentElement;
+  return owner?.closest<HTMLElement>("[data-prefix]")?.dataset.prefix ?? "";
+}
+
 // Keep the browser's composing text node alive throughout marked-text updates.
 // React owns the editing host, never its children.
 export function readEditor(root: HTMLElement) {

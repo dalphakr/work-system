@@ -54,7 +54,14 @@ export function FilePicker({
     .slice(0, 100);
   return (
     <>
-      <Filter value={filter} onChange={setFilter} placeholder="Find a file" />
+      <div className="m-compose-file-search">
+        <Filter
+          value={filter}
+          onChange={setFilter}
+          label="Search files"
+          placeholder={`Search files in ${project.name}`}
+        />
+      </div>
       <Group
         title={project.name}
         action={
