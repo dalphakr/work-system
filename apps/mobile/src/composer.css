@@ -768,6 +768,14 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   isolation: isolate;
   background: transparent;
 }
+.m-compose-tools .m-save-label {
+  width: auto;
+  padding-inline: 18px;
+  font: var(--t-label);
+  font-weight: 600;
+  font-size: min(0.9375rem, 22px);
+  line-height: 1.2;
+}
 .m-compose-tools .m-send svg {
   stroke-width: 2;
 }
@@ -785,6 +793,10 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   border-radius: 50%;
   background: var(--primary);
   z-index: -1;
+}
+.m-compose-tools .m-save-label[aria-disabled="false"]::before {
+  width: calc(100% - 8px);
+  border-radius: 999px;
 }
 .m-compose-tools .m-send[aria-disabled="false"]:active {
   opacity: 0.85;
@@ -1057,6 +1069,12 @@ html[data-input="keyboard"] .m-compose-tools .m-icon:focus-visible::after {
 html[data-input="keyboard"] .m-compose-tools .m-send:focus-visible::after {
   width: 34px;
   height: 34px;
+}
+html[data-input="keyboard"]
+  .m-compose-tools
+  .m-save-label:focus-visible::after {
+  width: calc(100% - 8px);
+  border-radius: 999px;
 }
 html[data-input="keyboard"] .m-compose-tools .m-type:focus-visible {
   outline: 2px solid var(--m-ink-2);

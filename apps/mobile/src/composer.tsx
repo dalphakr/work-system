@@ -75,7 +75,7 @@ import { withFailureTitle } from "./failure-text";
 import { useAppleContext } from "./ios";
 import { type MessageEdits, useEditSave } from "./message-edit";
 import { canEdit } from "./message-menu";
-import { pickFiles, randomId } from "./native";
+import { appleUI, pickFiles, randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
 import { Group, IconButton, Row, State } from "./ui";
 import { useApp, useProjects, useRead } from "./workspace";
@@ -869,6 +869,8 @@ function WritingArea({
   const disabled =
     busy || (!current.body.trim() && (!current.files.length || hasIssue));
   const mirror = canMirror && !hasIssue && current.mirror;
+  const labelledSave = !!edit && appleUI;
+  const SubmitIcon = edit ? CheckIcon : SendHorizontalIcon;
   function confirm() {
     if (marked.current) {
       input.current?.blur();
@@ -1367,10 +1369,14 @@ function WritingArea({
                     )}
                   </>
                 )}
-                <IconButton
-                  className="m-send"
-                  icon={edit ? CheckIcon : SendHorizontalIcon}
-                  label={
+                <button
+                  type="button"
+                  className={
+                    labelledSave
+                      ? "m-icon m-send m-save-label"
+                      : "m-icon m-send"
+                  }
+                  aria-label={
                     edit
                       ? "Save"
                       : hasIssue
@@ -1384,7 +1390,13 @@ function WritingArea({
                   aria-description={uploads.blockedWhy}
                   title={uploads.blockedWhy}
                   onClick={confirm}
-                />
+                >
+                  {labelledSave ? (
+                    "Save"
+                  ) : (
+                    <SubmitIcon aria-hidden size={20} strokeWidth={1.75} />
+                  )}
+                </button>
               </>
             )}
           </div>

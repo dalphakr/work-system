@@ -126,7 +126,9 @@ test("a file and its posted copy show the applied market and keep independent fi
     await expect
       .poll(async () => {
         const shape = await bar.boundingBox();
+        // A previous press can leave the same city in the tooltip.
         const label = await chart
+          .locator(".recharts-xAxis")
           .getByText(city, { exact: true })
           .first()
           .boundingBox();

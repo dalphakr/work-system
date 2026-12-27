@@ -179,7 +179,9 @@ private final class Phone {
             }
         }
         wait(app.navigationBars.buttons["mobile.workspace"], "Workspace menu")
-        wait(button(alternate ? "general" : "discussion"), "Joined channels")
+        // A full WebKit predicate during initial list hydration can block the
+        // simulator's accessibility process. Wait for an exact, stable control.
+        wait(web.buttons[alternate ? "# general" : "More for Dashboard"].firstMatch, "Home directory")
     }
 
     func composer() -> XCUIElement {
@@ -253,7 +255,17 @@ private final class Phone {
     }
 
     func discussion() {
-        tap("discussion")
+        let row = wait(button("discussion"), "Project discussion")
+        // The last project row can be visible through the tab bar's scroll
+        // edge while it is still out of reach. Bring the whole row above it.
+        let safeBottom = min(web.frame.maxY, app.tabBars.firstMatch.frame.minY)
+        if row.frame.maxY + 16 > safeBottom || !row.isHittable {
+            let start = web.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.72))
+            start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)),
+                        withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.5)).tap()
         text("Kicking off the mobile pass")
     }
 
