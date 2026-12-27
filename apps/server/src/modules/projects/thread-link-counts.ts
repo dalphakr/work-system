@@ -8,7 +8,7 @@ import {
 } from "@work-system/db/schema/projects";
 import { and, count, eq, isNull, sql } from "drizzle-orm";
 import type { CommandContext } from "../../registry.ts";
-import { visiblePost } from "../conversations/access.ts";
+import { sharedBranch, visiblePost } from "../conversations/access.ts";
 import { projectVisibility } from "./access.ts";
 
 export type ThreadLinkCounts = {
@@ -22,6 +22,7 @@ export type ThreadLinkCounts = {
 export async function threadLinkCounts(
   ctx: CommandContext,
   roots: readonly { id: string; channelId: string }[],
+  excludePrivateThreads?: boolean,
 ): Promise<Map<string, ThreadLinkCounts>> {
   const unique = new Map(roots.map((row) => [row.id, row.channelId]));
   const counts = new Map<string, ThreadLinkCounts>();
@@ -84,6 +85,7 @@ export async function threadLinkCounts(
       and(
         projectVisibility(ctx.actor),
         visiblePost(ctx.actor.memberId),
+        sharedBranch(excludePrivateThreads),
         isNull(threads.deletedAt),
       ),
     )

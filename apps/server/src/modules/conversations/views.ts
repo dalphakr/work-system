@@ -53,7 +53,11 @@ export async function threadViews(
     ctx,
     visibleRows.map((row) => row.id),
   );
-  const counts = await threadLinkCounts(ctx, visibleRows);
+  const counts = await threadLinkCounts(
+    ctx,
+    visibleRows,
+    filter?.excludePrivateThreads,
+  );
   const repliers = ctx.db
     .select({
       parentId: threads.parentThreadId,

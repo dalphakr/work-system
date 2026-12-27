@@ -182,6 +182,13 @@ test("DB-05 Issue and PR directory rows agree with the current reader and lifecy
   const getThread = (who, id) =>
     cmd(who, "thread.get", { threadId: id }).then((r) => r.thread);
   const draftPost = await getThread(a, draft);
+  // The linked-items summary and the actual reply list share a scope.
+  assert.equal((await getThread(a, issueId)).linkCounts.draftPullRequests, 1);
+  const scoped = await cmd(a, "thread.get", {
+    threadId: issueId,
+    excludePrivateThreads: true,
+  });
+  assert.equal(scoped.thread.linkCounts.draftPullRequests, 0);
   const [d] = await query(a, "select * from work_system.pull_requests");
   assert.deepEqual(d.slice(0, 6), [draft, draft, issueId, null, "draft", a.id]);
   assert.equal(Date.parse(d[6]), Date.parse(draftPost.createdAt));
