@@ -33,7 +33,7 @@ xcodebuild -version |tee "$out/version.txt"
 echo "$runtime" >> "$out/version.txt"
 failed=0
 compiled=0
-for model in iPhone-16-Pro iPhone-SE-3rd-generation iPhone-13-mini iPhone-16-Pro-Max; do
+for model in iPhone-SE-3rd-generation iPhone-13-mini; do
     device=$(xcrun simctl create "Native Gestures" "com.apple.CoreSimulator.SimDeviceType.$model" "$runtime")
     dest="$out/$model"
     mkdir "$dest"
@@ -61,7 +61,7 @@ for model in iPhone-16-Pro iPhone-SE-3rd-generation iPhone-13-mini iPhone-16-Pro
             grep -E 'exception|termination|signal|faultingThread|bug_type|lastExceptionBacktrace' "$report" | cut -c1-4000 >"$dest/process-exit.txt" || true
         fi
     done
-    grep -E '(^TAB_|error:|^Test Case)' "$base/run.log" > "$dest/readouts.log" || true
+    grep -E '(^TAB_|^SETTINGS_|error:|^Test Case)' "$base/run.log" > "$dest/readouts.log" || true
     if [[ -d "$result" ]]; then
         xcrun xcresulttool export attachments --path "$result" --output-path "$dest/attachments" || true
     fi

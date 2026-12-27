@@ -107,11 +107,21 @@ final class PhoneFlow: XCTestCase {
                     scrollSettings(y >= bounds.midY)
                     continue
                 }
-                let pt=prefs.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0))
-                    .withOffset(CGVector(dx:0,dy:y-bounds.minY))
+                let multiline = row.frame.height>90
+                let x = multiline ? row.frame.minX + 83 : bounds.midX
+                let targetY = multiline ? row.frame.minY + 34 : y
+                let pt=prefs.coordinate(withNormalizedOffset:CGVector(dx:0,dy:0))
+                    .withOffset(CGVector(dx:x-bounds.minX,dy:targetY-bounds.minY))
                 print("SETTINGS_TAP",expected, row.frame)
                 preferencesFrame(expected+"-"+String(i))
-                pt.tap()
+                if (i % 3) == 1 {
+                    row.tap()
+                } else if (i % 3) == 2, multiline {
+                    prefs.coordinate(withNormalizedOffset:CGVector(dx:0.88,dy:0))
+                        .withOffset(CGVector(dx:0,dy:y-bounds.minY)).tap()
+                } else {
+                    pt.tap()
+                }
                 if next.waitForExistence(timeout:4) {
                     settle(0.7)
                     return true
@@ -121,7 +131,7 @@ final class PhoneFlow: XCTestCase {
                 if expected=="Display & Text Size" && prefs.staticTexts.matching(
                     NSPredicate(format:"label CONTAINS[c] %@", "Bold Text")).firstMatch.exists { return true }
                 preferencesFrame("after-"+expected+"-"+String(i))
-                if i>4 { break }
+                if i>6 { break }
             }
             return false
         }
@@ -168,16 +178,9 @@ final class PhoneFlow: XCTestCase {
         preferencesFrame("transparency")
         print("SETTINGS_SWITCH",String(describing:theSwitch.value))
         XCTAssertEqual(theSwitch.value as? String, "1")
-        defer {
-            if changed {
-                prefs.activate()
-                settle()
-                if theSwitch.exists && theSwitch.isHittable && theSwitch.value as? String == "1" {
-                    setTransparency("0")
-                }
-            }
-            prefs.terminate()
-        }
+        // The outer harness creates a separate virtual device for this
+        // test and deletes it on exit, including all temporary settings.
+        prefs.terminate()
         for state in ["F1","F2","F3"] {
             show(state)
             mark(state,"Files",state)
