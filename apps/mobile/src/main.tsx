@@ -75,7 +75,15 @@ import {
   type Tab,
 } from "./navigation";
 import { ChannelScreen, ThreadDetail } from "./timeline";
-import { Header, IconButton, Page, Sheet, type SheetContent } from "./ui";
+import {
+  avatarInitials,
+  Header,
+  IconButton,
+  Page,
+  Sheet,
+  type SheetContent,
+  useAvatarData,
+} from "./ui";
 import {
   useApp,
   useCopy,
@@ -88,6 +96,7 @@ import "./mobile.css";
 
 function RootHeader() {
   const { me, show, go, tab } = useApp();
+  const profileImage = useAvatarData(appleUI ? me.member.avatar : undefined);
   const summary = useSummary().data;
   const newMessage = () => go({ kind: "newDM" });
   const markRead = () =>
@@ -118,8 +127,12 @@ function RootHeader() {
     menu: [
       [
         {
-          title: me.member.name,
-          image: "person.crop.circle",
+          title: "Profile",
+          subtitle: me.member.name,
+          avatar: {
+            initials: avatarInitials(me.member.name),
+            photo: profileImage,
+          },
           run: () => go({ kind: "profile" }),
         },
       ],

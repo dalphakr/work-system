@@ -46,18 +46,32 @@ export function IconButton({
   );
 }
 
-function AvatarImage({ url, initials }: { url: string; initials: string }) {
+export function useAvatarData(url?: string | null) {
   const { api } = useApp();
   const image = useQuery({
+    enabled: !!url && /^\/api\/avatars\/[\w-]+(?:\?v=[\da-f]+)?$/.test(url),
     queryKey: ["avatar", url],
     queryFn: ({ signal }) =>
       native<string>("avatar", { origin: api.origin, path: url }, signal),
     staleTime: Infinity,
   });
-  return image.data && image.isSuccess ? (
-    <img src={image.data} alt="" />
-  ) : (
-    initials
+  return image.isSuccess ? image.data : undefined;
+}
+
+function AvatarImage({ url, initials }: { url: string; initials: string }) {
+  const data = useAvatarData(url);
+  return data ? <img src={data} alt="" /> : initials;
+}
+
+export function avatarInitials(name: string) {
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((s) => Array.from(s)[0])
+      .join("")
+      .toUpperCase() || "?"
   );
 }
 
@@ -70,24 +84,14 @@ export function Avatar({
   url?: string | null;
   size?: number;
 }) {
-  const initials = name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((s) => Array.from(s)[0])
-    .join("")
-    .toUpperCase();
+  const initials = avatarInitials(name);
   return (
     <span
       aria-hidden="true"
       className="f-avatar"
       style={{ width: size, height: size, fontSize: Math.max(9, size * 0.36) }}
     >
-      {url && /^\/api\/avatars\/[\w-]+(?:\?v=[\da-f]+)?$/.test(url) ? (
-        <AvatarImage url={url} initials={initials || "?"} />
-      ) : (
-        initials || "?"
-      )}
+      {url ? <AvatarImage url={url} initials={initials} /> : initials}
     </span>
   );
 }

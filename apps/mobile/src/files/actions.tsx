@@ -80,6 +80,7 @@ function SystemHeader({
         : []),
       {
         title: "File menu",
+        menuTitle: title,
         aliases: ["More"],
         image: "ellipsis",
         menu: items,

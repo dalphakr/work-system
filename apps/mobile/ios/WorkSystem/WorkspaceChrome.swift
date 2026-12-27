@@ -30,7 +30,13 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         }
     }
 
+    private struct MenuAvatar: Decodable {
+        let initials: String
+        let photo: String?
+    }
+
     private struct Entry: Decodable {
+        let avatar: MenuAvatar?
         let rowSize: String?
         let title: String
         let subtitle: String?
@@ -472,10 +478,38 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         return image.withRenderingMode(.alwaysTemplate)
     }
 
+    // Use the same authenticated, versioned photo as the member list.
+    // Only a local image payload crosses the bridge. UIKit never fetches a URL.
+    private func avatarImage(_ avatar: MenuAvatar) -> UIImage {
+        let bounds = CGRect(x: 0, y: 0, width: 30, height: 30)
+        let prefix = "data:image/webp;base64,"
+        return UIGraphicsImageRenderer(size: bounds.size).image { _ in
+            let circle = UIBezierPath(ovalIn: bounds)
+            circle.addClip()
+            let dark = traitCollection.userInterfaceStyle == .dark
+            UIColor(white: dark ? 0.19 : 0.9, alpha: 1).setFill()
+            circle.fill()
+            if let value = avatar.photo, value.hasPrefix(prefix), value.utf8.count <= 512 * 1024,
+               let data = Data(base64Encoded: String(value.dropFirst(prefix.count))),
+               let portrait = UIImage(data: data), portrait.size.width <= 256, portrait.size.height <= 256 {
+                portrait.draw(in: bounds)
+                return
+            }
+            let name = String(avatar.initials.prefix(2)) as NSString
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: UIColor.label.resolvedColor(with: traitCollection)
+            ]
+            let size = name.size(withAttributes: attributes)
+            name.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2),
+                      withAttributes: attributes)
+        }.withRenderingMode(.alwaysOriginal)
+    }
+
     private func menu(_ sections: [[Entry]], token: String, title: String = "") -> UIMenu {
         let sections = sections.compactMap { entries -> UIMenu? in
             let children: [UIMenuElement] = entries.compactMap { entry -> UIMenuElement? in
-                let image = entry.image.flatMap { name -> UIImage? in
+                let image = entry.avatar.map(avatarImage) ?? entry.image.flatMap { name -> UIImage? in
                     if entry.rowSize == "small", name == "face.smiling" { return addReactionImage() }
                     if let amount = entry.symbolValue, (0.0...1.0).contains(amount),
                        let icon = UIImage(systemName: name, variableValue: amount, configuration: nil) {
@@ -510,7 +544,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                 case "medium": group.preferredElementSize = .medium
                 default: break
                 }
-            } else if entries.allSatisfy({ $0.title.count == 1 && $0.image == nil }) {
+            } else if entries.allSatisfy({ $0.title.count == 1 && $0.image == nil && $0.avatar == nil }) {
                 group.preferredElementSize = .small
             }
             return group

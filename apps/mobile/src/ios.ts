@@ -52,6 +52,7 @@ export function tabMarks(
 }
 
 export type MenuEntry = {
+  avatar?: { initials: string; photo?: string };
   rowSize?: "small" | "medium";
   title: string;
   subtitle?: string;
@@ -102,6 +103,7 @@ function encoded(
           subtitle: entry.subtitle,
           rowSize: entry.rowSize,
           image: entry.image,
+          avatar: entry.avatar,
           symbolValue: entry.symbolValue,
           selected: entry.selected,
           disabled: entry.disabled,
