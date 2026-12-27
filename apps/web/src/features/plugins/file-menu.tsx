@@ -65,6 +65,7 @@ import {
   type KeyboardEvent,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { z } from "zod";
@@ -520,14 +521,20 @@ function moveChoice(event: KeyboardEvent<HTMLElement>) {
   choice.focus();
 }
 
-function iconChoice(
-  item: Action,
-  column: number,
-  invoke: DocumentMenu["invoke"],
-) {
+function IconChoice({
+  item,
+  column,
+  invoke,
+}: {
+  item: Action;
+  column: number;
+  invoke: DocumentMenu["invoke"];
+}) {
+  const trigger = useRef<HTMLDivElement>(null);
   const Icon = item.icon && icons[item.icon];
   if (!Icon) return null;
   const props = {
+    ref: trigger,
     "aria-label": item.label,
     "data-choice-column": column,
     label: item.label,
@@ -538,7 +545,7 @@ function iconChoice(
     children: <Icon aria-hidden />,
   };
   return (
-    <Tooltip key={item.id}>
+    <Tooltip>
       <TooltipTrigger
         render={
           item.checked === undefined ? (
@@ -552,7 +559,26 @@ function iconChoice(
           )
         }
       />
-      <TooltipContent sideOffset={6}>
+      <TooltipContent
+        side="left"
+        align="center"
+        className="[&>div[aria-hidden]]:hidden"
+        sideOffset={({ side }) => {
+          // Keep the hint outside the whole menu, even for later icons or
+          // when the positioner flips to the right at the viewport edge.
+          const button = trigger.current;
+          const menu = button?.closest('[role="menu"]');
+          if (!button || !menu || (side !== "left" && side !== "right"))
+            return 10;
+          const bounds = menu.getBoundingClientRect();
+          const icon = button.getBoundingClientRect();
+          const inset =
+            side === "left"
+              ? icon.left - bounds.left
+              : bounds.right - icon.right;
+          return Math.max(10, inset + 4);
+        }}
+      >
         {item.label}
         {item.shortcut && <Kbd>{item.shortcut}</Kbd>}
       </TooltipContent>
@@ -693,7 +719,14 @@ function detailedRows(
             className="flex flex-wrap gap-0.5 px-0.5"
             onKeyDownCapture={moveChoice}
           >
-            {items.map((item, column) => iconChoice(item, column, invoke))}
+            {items.map((item, column) => (
+              <IconChoice
+                key={item.id}
+                item={item}
+                column={column}
+                invoke={invoke}
+              />
+            ))}
           </DropdownMenuGroup>
         )}
       </Fragment>
@@ -807,8 +840,11 @@ function actionButton(
     g.dropdown &&
     !item.menuValue &&
     layout !== "regular";
+  // A picker's checked row identifies the current location, not a toggle.
+  const picker = !!(item.counter && item.menu && item.menuValue);
   const pressed = g.dropdown
     ? grouped &&
+      !picker &&
       !g.items.some(hasMenuDetail) &&
       g.items.some((row) => row.checked !== undefined)
       ? g.items.some((row) => row.checked)
@@ -878,7 +914,6 @@ function actionButton(
       )}
     </Button>
   );
-  const picker = !!(item.counter && item.menu && item.menuValue);
   if (g.dropdown)
     return (
       <DropdownMenu key={g.key}>

@@ -364,7 +364,12 @@ test("plugin file output", async (t) => {
         () => null,
       );
       t.mock.getter(window.Element.prototype, "clientWidth", function () {
-        return this.tagName === "HEADER" ? width : 0;
+        return this === document.documentElement || this.tagName === "HEADER"
+          ? width
+          : 0;
+      });
+      t.mock.getter(window.Element.prototype, "clientHeight", function () {
+        return this === document.documentElement ? 856 : 0;
       });
       t.after(async () => {
         await act(async () => root.unmount());
@@ -585,11 +590,43 @@ test("plugin file output", async (t) => {
       const strong = activeMenu().querySelector('[aria-label="Strong"]');
       assert.ok(strong.querySelector(".lucide-bold"));
       assert.equal(strong.getAttribute("aria-checked"), "true");
+      // Provide the dimensions jsdom lacks, leaving tooltip collision handling
+      // and alignment to the real positioner.
+      t.mock.getter(window.HTMLElement.prototype, "offsetWidth", function () {
+        return this.firstElementChild?.role === "tooltip" ? 77 : 0;
+      });
+      t.mock.getter(window.HTMLElement.prototype, "offsetHeight", function () {
+        return this.firstElementChild?.role === "tooltip" ? 32 : 0;
+      });
+      let left = 816;
+      t.mock.method(
+        activeMenu(),
+        "getBoundingClientRect",
+        () => new window.DOMRect(left, 44, 224, 250),
+      );
+      t.mock.method(
+        strong,
+        "getBoundingClientRect",
+        () => new window.DOMRect(left + 6, 48, 28, 28),
+      );
       await act(async () => user.hover(strong));
+      const hint = () =>
+        document.getElementById(strong.getAttribute("aria-describedby"));
+      assert.equal(hint().textContent, "Strong⌘B");
+      assert.equal(hint().dataset.side, "left");
+      assert.equal(hint().dataset.align, "center");
       assert.equal(
-        document.getElementById(strong.getAttribute("aria-describedby"))
-          ?.textContent,
-        "Strong⌘B",
+        hint().parentElement.style.transform,
+        "translate(735px, 46px)",
+      );
+      await act(async () => user.unhover(strong));
+      left = 8;
+      await act(async () => user.hover(strong));
+      assert.equal(hint().dataset.side, "right");
+      assert.equal(hint().dataset.align, "center");
+      assert.equal(
+        hint().parentElement.style.transform,
+        "translate(236px, 46px)",
       );
       await key("{ArrowRight}");
       assert.equal(
@@ -715,20 +752,33 @@ test("plugin file output", async (t) => {
       );
       assert.deepEqual(calls.pop(), ["size.10.8"]);
       assert.deepEqual(calls, [["n"]]);
-      async function openPicker(labels, value) {
+      function assertPickerButton(expanded) {
+        const button = center().querySelector("button");
+        assert.equal(button.getAttribute("aria-expanded"), String(expanded));
+        assert.equal(button.getAttribute("aria-pressed"), null);
+        assert.ok(!button.classList.contains("bg-accent"));
+        assert.ok(!button.classList.contains("ring-1"));
+        assert.ok(button.classList.contains("focus-visible:ring-3"));
+        assert.ok(button.classList.contains("hover:bg-muted"));
+        assert.ok(button.classList.contains("aria-expanded:bg-muted"));
+      }
+      async function openPicker(labels, value, current = 1) {
         await render(
           labels.map((label, i) => ({
             ...picker,
             id: `part${i}`,
             label,
-            checked: i === 0,
+            counter: { current, total: labels.length },
+            checked: i + 1 === current,
             menuValue: value,
           })),
         );
+        assertPickerButton(false);
         await act(async () => {
           center().querySelector("button").focus();
           await user.keyboard("{ArrowDown}");
         });
+        assertPickerButton(true);
         const menu = document.querySelector('[role="menu"]');
         assert.ok(menu.classList.contains("w-56"));
         return [...menu.querySelectorAll('[role="menuitemcheckbox"]')];
@@ -747,6 +797,18 @@ test("plugin file output", async (t) => {
       assert.equal(ordered[1].getAttribute("aria-checked"), "false");
       await act(async () => user.click(ordered[1]));
       assert.deepEqual(calls.pop(), ["part1"]);
+      assertPickerButton(false);
+      width = 704;
+      const medium = await openPicker(
+        ["1 Coast", "2 Harbor", "3 Sea"],
+        "Harbor",
+        2,
+      );
+      assert.equal(medium[1].getAttribute("aria-checked"), "true");
+      await key("{Escape}");
+      assertPickerButton(false);
+      assert.equal(center().textContent, "Harbor2/3");
+      width = 1118;
       for (const [labels, value] of [
         [["1 Coast", "3 Harbor"], "Coast"],
         [["1 Coast", "2 Harbor"], "1 Coast"],
@@ -772,7 +834,9 @@ test("plugin file output", async (t) => {
           checked: true,
         },
       ]);
-      assert.ok(center().querySelector('button[aria-pressed="true"]'));
+      const toggle = center().querySelector('button[aria-pressed="true"]');
+      assert.ok(toggle.classList.contains("bg-accent"));
+      assert.ok(toggle.classList.contains("ring-1"));
       await render([
         {
           ...base,
