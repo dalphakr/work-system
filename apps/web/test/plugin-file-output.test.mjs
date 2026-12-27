@@ -339,6 +339,47 @@ test("plugin file output", async (t) => {
       assert.ok(rows[2].querySelector(".lucide-pen-line"));
       await act(async () => user.click(rows[1]));
       assert.deepEqual(calls.pop(), ["plain"]);
+      async function openPicker(labels, value) {
+        await render(
+          labels.map((label, i) => ({
+            ...picker,
+            id: `part${i}`,
+            label,
+            checked: i === 0,
+            menuValue: value,
+          })),
+        );
+        await act(async () => {
+          center().querySelector("button").focus();
+          await user.keyboard("{ArrowDown}");
+        });
+        const menu = document.querySelector('[role="menu"]');
+        assert.ok(menu.classList.contains("w-56"));
+        return [...menu.querySelectorAll('[role="menuitemcheckbox"]')];
+      }
+      const ordered = await openPicker(
+        ["1 2027 Coast", "2 2 Harbor"],
+        "2027 Coast",
+      );
+      assert.equal(ordered[0].querySelector(".tabular-nums").textContent, "1");
+      assert.equal(
+        ordered[0].querySelector("[title]").textContent,
+        "2027 Coast",
+      );
+      assert.equal(ordered[1].querySelector("[title]").textContent, "2 Harbor");
+      assert.equal(ordered[0].getAttribute("aria-checked"), "true");
+      assert.equal(ordered[1].getAttribute("aria-checked"), "false");
+      await act(async () => user.click(ordered[1]));
+      assert.deepEqual(calls.pop(), ["part1"]);
+      for (const [labels, value] of [
+        [["1 Coast", "3 Harbor"], "Coast"],
+        [["1 Coast", "2 Harbor"], "1 Coast"],
+      ]) {
+        const plain = await openPicker(labels, value);
+        assert.equal(plain[0].querySelector(".tabular-nums"), null);
+        assert.equal(plain[0].querySelector("[title]").textContent, "1 Coast");
+        await act(async () => user.keyboard("{Escape}"));
+      }
       await render([
         { ...picker, menuValue: "Harbor", counter: { current: 2, total: 2 } },
         next,

@@ -261,17 +261,26 @@ function commandItem(
   item: Action,
   invoke: DocumentMenu["invoke"],
   first = false,
+  ordinal?: number,
 ) {
   if (item.counter && !item.menu)
     return <Counter key={item.id} item={item} invoke={invoke} />;
   const Icon = item.icon && icons[item.icon];
-  const parts = item.label.match(/^(.+?) (\(\*?\.[a-z0-9.]+\))$/i);
+  const label = ordinal
+    ? item.label.slice(String(ordinal).length + 1)
+    : item.label;
+  const parts = !ordinal ? label.match(/^(.+?) (\(\*?\.[a-z0-9.]+\))$/i) : null;
   const extension = item.group === "export" && parts?.[2]?.slice(1, -1);
   const content = (
     <>
       {Icon && <Icon aria-hidden />}
-      <span className="min-w-0 truncate" title={item.label}>
-        {parts?.[1] ?? item.label}
+      {ordinal && (
+        <span className="w-4 shrink-0 text-center text-xs text-muted-foreground tabular-nums">
+          {ordinal}
+        </span>
+      )}
+      <span className="min-w-0 truncate" title={label}>
+        {parts?.[1] ?? label}
         {parts && !extension && (
           <span className="text-muted-foreground"> {parts[2]}</span>
         )}
@@ -307,8 +316,35 @@ function commandItem(
 
 function menuRows(group: Group, invoke: DocumentMenu["invoke"]) {
   const caption = group.items[0]?.menuCaption;
+  // Only split a complete, explicitly checked sequence. A numeric document
+  // title, a filtered list or the single chooser fallback remains verbatim.
+  const first = group.items[0];
+  const counter = first?.counter;
+  const numbered = !!(
+    counter &&
+    first.menu &&
+    first.menuValue &&
+    counter.total === group.items.length &&
+    group.items.every((row, i) => {
+      const prefix = `${i + 1} `;
+      const title = row.label
+        .slice(prefix.length)
+        .slice(0, 32)
+        .replace(/[\uD800-\uDBFF]$/u, "")
+        .trimEnd();
+      const selected = counter.current === i + 1;
+      return (
+        row.checked === selected &&
+        row.counter?.total === counter.total &&
+        row.counter.current === counter.current &&
+        row.menuValue === first.menuValue &&
+        row.label.startsWith(prefix) &&
+        (!selected || title === first.menuValue)
+      );
+    })
+  );
   const rows = group.items.map((item, index) =>
-    commandItem(item, invoke, index === 0),
+    commandItem(item, invoke, index === 0, numbered ? index + 1 : undefined),
   );
   if (!caption) return rows;
   return (
@@ -442,14 +478,17 @@ function actionButton(
       )}
     </Button>
   );
+  const picker = !!(item.counter && item.menu && item.menuValue);
   if (g.dropdown)
     return (
       <DropdownMenu key={g.key}>
         <DropdownMenuTrigger render={button} />
         <DropdownMenuContent
-          align={!grouped && item.checked !== undefined ? "end" : "start"}
+          align={
+            !picker && !grouped && item.checked !== undefined ? "end" : "start"
+          }
           className={
-            grouped
+            grouped || picker
               ? "w-56 max-w-[calc(100vw-1rem)]"
               : item.menuValue && !count
                 ? "w-46"
