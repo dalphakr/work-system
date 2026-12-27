@@ -5,6 +5,7 @@ import {
   attachmentChunkBytes,
   conversationCommands as c,
 } from "@work-system/protocol/conversations";
+import { issueCommands } from "@work-system/protocol/projects";
 import { browserHost } from "./host";
 import { checkDestinations, mirrored, replyOnly } from "./mirror";
 import { publicReader } from "./public-database";
@@ -1283,4 +1284,54 @@ test("undo restores only the mirrored attachment after two different failed repl
   expect(phone.commands.filter((n) => n === c.createThread.name)).toHaveLength(
     3,
   );
+});
+
+test("completing a saved discussion is personal and leaves the linked issue unchanged", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  const { threadId, guest, owner } = scenario;
+  const item = { threadId };
+  const projectState = async () =>
+    issueCommands.get.output.parse(await guest(issueCommands.get.name, item))
+      .status;
+  const mine = async (member: typeof owner, state: "saved" | "completed") =>
+    c.later.output
+      .parse(await member(c.later.name, { state, excludePrivateThreads: true }))
+      .some((row) => row.id === threadId);
+  const status = await projectState();
+  await guest(c.save.name, item);
+  await signIn(page, scenario);
+  await button(page, "Later").click();
+  await button(page, "Complete").click();
+  await expect.poll(() => mine(owner, "completed")).toBe(true);
+  expect(await mine(guest, "saved")).toBe(true);
+  expect(await projectState()).toBe(status);
+  await button(page, "Completed").click();
+  await button(page, "Move back to saved").click();
+  await expect.poll(() => mine(owner, "saved")).toBe(true);
+  await button(page, "Back").click();
+  await text(page, "discussion").click();
+  await page
+    .getByText("Kicking off the mobile pass", { exact: false })
+    .first()
+    .click();
+  await expect(text(page, "I’ll check the numbers.")).toBeVisible();
+  await button(page, "Thread menu").click();
+  const actions = dialog(page);
+  await expect(
+    actions.getByRole("button", { name: "Remove from Later" }),
+  ).toBeVisible();
+  await expect(
+    actions.getByRole("button", {
+      name: /Mark (as )?completed|Move back to (saved|Later)/,
+    }),
+  ).toHaveCount(0);
+  await actions.getByRole("button", { name: "Remove from Later" }).click();
+  await expect.poll(() => mine(owner, "saved")).toBe(false);
+  expect(await mine(guest, "saved")).toBe(true);
+  expect(await projectState()).toBe(status);
+  expect(phone.commands.filter((n) => n === c.complete.name)).toHaveLength(2);
+  expect(phone.commands).not.toContain(issueCommands.update.name);
 });

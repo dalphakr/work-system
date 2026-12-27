@@ -6,7 +6,6 @@ import { gemoji } from "gemoji";
 import {
   BellIcon,
   BellOffIcon,
-  BookmarkCheckIcon,
   BookmarkIcon,
   BookmarkMinusIcon,
   BookOpenTextIcon,
@@ -21,7 +20,6 @@ import {
   MailIcon,
   MessageCircleIcon,
   PencilIcon,
-  RotateCcwIcon,
   SendIcon,
   Share2Icon,
   SmilePlusIcon,
@@ -717,21 +715,6 @@ export function useMessageMenu(
       image: post.savedState ? "bookmark.slash" : "bookmark",
       run: () => task.send(post.savedState ? c.unsave : c.save, input),
     });
-    if (post.savedState)
-      status.push({
-        title:
-          post.savedState === "saved" ? "Mark completed" : "Move back to Later",
-        icon: post.savedState === "saved" ? BookmarkCheckIcon : RotateCcwIcon,
-        image:
-          post.savedState === "saved"
-            ? "checkmark.circle"
-            : "arrow.uturn.backward",
-        run: () =>
-          task.send(c.complete, {
-            threadId,
-            completed: post.savedState === "saved",
-          }),
-      });
   }
   if (own)
     edit.push({
