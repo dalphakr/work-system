@@ -20,6 +20,7 @@
     "pdfjs-dist": "6.5.438",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "tldts": "7.6.10",
     "zod": "catalog:"
   },
   "devDependencies": {
