@@ -31,6 +31,34 @@ async function committed(stored: Promise<string>) {
 const text = (p: Page, body: string) =>
   p.getByText(body, { exact: true }).first();
 const value = (p: Page) => input(p).evaluate((n) => n.textContent ?? "");
+// A query can disappear when the IME resizes, or be visible to touch but
+// missing from the accessibility tree. Distinguish those states on failure.
+async function mentionCandidate(p: Page, name: RegExp) {
+  const candidate = p
+    .getByRole("region", { name: "Mentions" })
+    .getByRole("button", { name })
+    .first();
+  await expect
+    .poll(async () => {
+      if (await candidate.isVisible()) return "ready";
+      return input(p).evaluate((el) => {
+        const selection = window.getSelection();
+        const menu = document.querySelector(".m-suggestions");
+        return {
+          active: el === document.activeElement,
+          visible: document.visibilityState,
+          selectionInside: el.contains(selection?.anchorNode ?? null),
+          collapsed: selection?.isCollapsed,
+          offset: selection?.anchorOffset,
+          length: el.textContent?.length,
+          menuHeight: menu?.clientHeight ?? null,
+          options: menu?.querySelectorAll("button").length ?? null,
+        };
+      });
+    })
+    .toBe("ready");
+  return candidate;
+}
 const app = "app.worksystem.mobile.debug";
 function leave(phone: Phone) {
   phone.shell("input", "keyevent", "KEYCODE_HOME");
@@ -124,11 +152,7 @@ test("an attachment reaches a suspended second phone once even if the first phon
     await input(a).click();
     await input(a).fill(prefix + " @Anna");
     await expect.poll(() => value(a)).toContain("@Anna");
-    const person = a
-      .getByRole("region", { name: /mention/i })
-      .getByRole("button", { name: /Anna Park/ })
-      .first();
-    await expect(person).toBeVisible();
+    const person = await mentionCandidate(a, /Anna Park/);
     await writeFile(info.outputPath("45-mentions.png"), phone.grab());
     await s.guest(c.editThread.name, {
       threadId: offlineEdit.id,
@@ -443,11 +467,7 @@ test("a mention opened from Activity keeps the destination and both devices' dra
     await a.keyboard.insertText(incoming);
     await a.keyboard.insertText(" @Jinsu");
     await expect.poll(() => value(a)).toBe(`${incoming} @Jinsu`);
-    const candidate = a
-      .getByRole("region", { name: "Mentions" })
-      .getByRole("button", { name: /Jinsu Choi/ })
-      .first();
-    await expect(candidate).toBeVisible();
+    const candidate = await mentionCandidate(a, /Jinsu Choi/);
     await press(member, candidate);
     await expect.poll(() => value(a)).toContain("Jinsu Choi");
     await a
@@ -485,13 +505,18 @@ test("a mention opened from Activity keeps the destination and both devices' dra
     await b.keyboard.insertText(reply);
     await b.keyboard.insertText(" @Anna");
     await expect.poll(() => value(b)).toBe(`${reply} @Anna`);
-    await press(
-      owner,
-      b
-        .getByRole("region", { name: "Mentions" })
-        .getByRole("button", { name: /Anna Park/ })
-        .first(),
-    );
+    await press(owner, await mentionCandidate(b, /Anna Park/));
+    await expect.poll(() => value(b)).toContain("Anna Park");
+    // Receive a live correction after composing the reply, before opening
+    // the attachment. The reply still belongs to the original topic.
+    const revised = "Please use the latest checklist for Monday";
+    await s.guest(c.editThread.name, {
+      threadId: mention.id,
+      body: mention.body.replace(incoming, revised),
+    });
+    await expect(
+      b.getByRole("article").filter({ hasText: revised }),
+    ).toHaveCount(1);
     await expect.poll(() => value(b)).toContain("Anna Park");
     await press(
       owner,
