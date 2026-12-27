@@ -1839,3 +1839,45 @@ test("a committed summary reset retries only the failed reconstruction", async (
   await button(page, "Back").click();
   await expect(text(page, "I’ll check the numbers.")).toBeVisible();
 });
+
+test("a member returns to an archived channel and recovers a draft when the owner reopens it", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  const name = "pop-up-sale";
+  const { id: channelId } = c.createChannel.output.parse(
+    await scenario.owner(c.createChannel.name, { name }),
+  );
+  await scenario.guest(c.joinChannel.name, { channelId });
+  const posts = async () =>
+    c.listThreads.output.parse(
+      await scenario.owner(c.listThreads.name, { channelId }),
+    ).threads;
+  await address(page, scenario.origin);
+  await page.getByLabel("Email", { exact: true }).fill(scenario.peerEmail);
+  await page
+    .getByLabel("Password", { exact: true })
+    .fill(scenario.peerPassword);
+  await button(page, "Sign in").click();
+  await text(page, name).click();
+  const draft = "다음 행사 일정을 정리해 둘게요.";
+  await field(page).fill(draft);
+  await expect.poll(phone.online).toBe(true);
+  await phone.lifecycle("pause");
+  await expect.poll(phone.online).toBe(false);
+  await scenario.owner(c.archiveChannel.name, { channelId });
+  await phone.lifecycle("resume");
+  await expect(text(page, "Archived channel")).toBeVisible();
+  await expect(field(page)).toHaveCount(0);
+  await expect(button(page, "Send")).toHaveCount(0);
+  expect(await posts()).toHaveLength(0);
+  await expect.poll(phone.online).toBe(true);
+  await scenario.owner(c.unarchiveChannel.name, { channelId });
+  await expect(field(page)).toHaveText(draft);
+  await button(page, "Send").click();
+  await expect
+    .poll(posts)
+    .toMatchObject([{ authorId: scenario.peerId, body: draft }]);
+  await expect(field(page)).toHaveText("");
+});
