@@ -1,0 +1,165 @@
+.dr-table .m-scroll {
+  scrollbar-width: none;
+  padding-bottom: calc(var(--bottom) + 12px);
+}
+.dr-table.has-grid .m-scroll {
+  border-top: 1px solid var(--m-line);
+  padding-bottom: 0;
+  scroll-snap-type: x proximity;
+  scroll-padding-top: calc(var(--m-hit) + 1px);
+}
+.dr-table .m-scroll[data-more]:not(:has(td button:focus-visible)) {
+  mask-image: linear-gradient(to left, transparent 4px, black 32px);
+}
+.dr-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font: var(--t-secondary);
+}
+.dr-grid :is(th, td) {
+  padding: 0;
+  text-align: left;
+  white-space: nowrap;
+  background: var(--m-canvas);
+  border-bottom: 1px solid var(--m-line);
+  height: var(--m-hit);
+}
+.dr-grid th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  font: var(--t-label);
+  color: var(--m-ink-2);
+  border-bottom-color: var(--m-line-strong);
+  scroll-snap-align: none start;
+}
+.dr-grid th:not([aria-sort="none"]) {
+  color: var(--m-ink);
+}
+.dr-grid button {
+  font: inherit;
+  color: inherit;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+  height: 100%;
+  text-align: inherit;
+  padding: 0 12px;
+  white-space: nowrap;
+  line-height: inherit;
+}
+.dr-grid th button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--m-hit);
+  font: inherit;
+  color: inherit;
+}
+.dr-grid th button[aria-disabled="true"] {
+  cursor: default;
+}
+.dr-grid th button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dr-grid th[data-number] button {
+  justify-content: flex-end;
+}
+.dr-grid td {
+  overflow: hidden;
+  color: var(--m-ink);
+}
+.dr-grid td[data-number] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.dr-grid td[data-muted] {
+  color: var(--m-ink-2);
+  font-size: 0.8125rem;
+}
+.dr-grid td[data-ref] span {
+  text-decoration: underline;
+  text-decoration-color: var(--m-line-strong);
+  text-underline-offset: 3px;
+}
+.dr-grid td svg {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 4px;
+  color: var(--m-ink-2);
+}
+.dr-grid :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+.dr-grid th:first-child {
+  z-index: 3;
+}
+.dr-grid td:first-child {
+  font-weight: 500;
+}
+.dr-grid :is(th, td):first-child button {
+  padding-left: var(--m-gutter);
+}
+.dr-grid :is(th, td):last-child button {
+  padding-right: var(--m-gutter);
+}
+.dr-table .m-scroll[data-x] .dr-grid :is(th, td):first-child {
+  box-shadow:
+    1px 0 0 var(--m-line-strong),
+    6px 0 8px -6px rgb(0 0 0 / 18%);
+}
+.dark .dr-table .m-scroll[data-x] .dr-grid :is(th, td):first-child {
+  box-shadow:
+    1px 0 0 var(--m-line-strong),
+    6px 0 8px -6px rgb(0 0 0 / 60%);
+}
+.dr-grid tbody[aria-busy] td {
+  padding: 0 12px;
+}
+.dr-grid tbody tr:active td {
+  background: var(--m-press);
+}
+.dr-grid td[data-number] .dr-skelbar {
+  margin-left: auto;
+}
+.dr-grid th button:focus-visible {
+  outline: 2px solid var(--m-ink-2);
+  outline-offset: -4px;
+  border-radius: 8px;
+}
+.dr-grid td button:focus-visible {
+  outline: none;
+}
+.dr-ring {
+  position: absolute;
+  z-index: 5;
+  display: none;
+  border-radius: 12px;
+  border: 2px solid var(--m-focus-halo);
+  box-shadow: 0 0 0 3px var(--m-focus-glow);
+  pointer-events: none;
+}
+.dr-table .m-scroll:has(td button:focus-visible) .dr-ring:not([hidden]) {
+  display: block;
+}
+.dr-gridfoot,
+.dr-table .dr-state {
+  position: sticky;
+  left: 0;
+  width: 100%;
+}
+.dr-gridfoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px var(--m-gutter) calc(var(--bottom) + 16px);
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}

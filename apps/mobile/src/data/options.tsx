@@ -1,0 +1,401 @@
+import type { OriginalTableDescription } from "@work-system/protocol/rdb-structure";
+import {
+  CheckIcon,
+  ChevronsUpDownIcon,
+  CircleAlertIcon,
+  KeyRoundIcon,
+  PlusIcon,
+  XIcon,
+} from "lucide-react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useAppleContext } from "../ios";
+import { Header, Page } from "../ui";
+import { useApp } from "../workspace";
+import type { Filter } from "./read";
+import { type MenuItem, MenuRows } from "./reader";
+import "./options.css";
+
+type Columns = OriginalTableDescription["columns"];
+
+function useBack(close: () => void) {
+  const leave = useEffectEvent(close);
+  useLayoutEffect(() => {
+    const back = (event: Event) => {
+      if (event.defaultPrevented || document.querySelector("dialog[open]"))
+        return;
+      event.preventDefault();
+      leave();
+    };
+    window.addEventListener("reader-back", back);
+    return () => window.removeEventListener("reader-back", back);
+  }, []);
+}
+
+export function Columns({
+  columns,
+  hidden,
+  change,
+  close,
+}: {
+  columns: Columns;
+  hidden: string[];
+  change: (next: string[]) => void;
+  close: () => void;
+}) {
+  useBack(close);
+  const visible = columns.filter((c) => !hidden.includes(c.name)).length;
+  return (
+    <Page
+      className="dr-settings"
+      customScroll
+      header={
+        <Header
+          title="Visible columns"
+          context={`${visible} of ${columns.length} shown`}
+          onBack={close}
+          action={
+            !!hidden.length && (
+              <button
+                type="button"
+                className="ab-text"
+                onClick={() => change([])}
+              >
+                Show all
+              </button>
+            )
+          }
+        />
+      }
+    >
+      <p className="dr-description">
+        Hidden columns stay available in each row's details. At least one column
+        stays visible.
+      </p>
+      <fieldset aria-label="Visible columns">
+        {columns.map(({ name, type, primary_key }) => {
+          const on = !hidden.includes(name);
+          return (
+            <label className="dr-option" key={name}>
+              <span>
+                <span>
+                  {primary_key && <KeyRoundIcon size={14} aria-hidden />}
+                  <span>{name}</span>
+                </span>
+                <small>
+                  {type}
+                  {primary_key && " · Primary key, stays first"}
+                </small>
+              </span>
+              <input
+                type="checkbox"
+                aria-label={name}
+                checked={on}
+                disabled={on && visible === 1}
+                onChange={() =>
+                  change(
+                    on ? [...hidden, name] : hidden.filter((n) => n !== name),
+                  )
+                }
+              />
+              <i aria-hidden>
+                <CheckIcon size={14} strokeWidth={3} />
+              </i>
+            </label>
+          );
+        })}
+      </fieldset>
+    </Page>
+  );
+}
+
+const operators = [
+  "=",
+  "≠",
+  ">",
+  "<",
+  "contains",
+  "is null",
+  "is not null",
+] as const;
+type Draft = {
+  id: number;
+  column: string;
+  operator: Filter["operator"];
+  value: string;
+  edited?: boolean;
+  left?: boolean;
+};
+function condition({ column, operator, value }: Draft): Filter {
+  return operator === "is null" || operator === "is not null"
+    ? { column, operator }
+    : { column, operator, value: value.trim() };
+}
+function missing(draft: Draft) {
+  return !draft.operator.includes("null") && !draft.value.trim();
+}
+function Select({
+  name,
+  value,
+  groups,
+}: {
+  name: string;
+  value: string;
+  groups: MenuItem[][];
+}) {
+  const ui = useApp(),
+    menu = useAppleContext(name, groups);
+  return (
+    <label>
+      {name}
+      <button
+        className="dr-select"
+        type="button"
+        aria-label={`${name}, ${value}`}
+        data-apple-trigger={menu.token}
+        onClick={(e) =>
+          menu.token
+            ? menu.present(e.currentTarget)
+            : ui.show(name, <MenuRows groups={groups} />)
+        }
+      >
+        <span>{value}</span>
+        <ChevronsUpDownIcon size={16} aria-hidden />
+      </button>
+    </label>
+  );
+}
+
+export function Filters({
+  name,
+  columns,
+  initial,
+  apply,
+  close,
+}: {
+  name: string;
+  columns: Columns;
+  initial: Filter[];
+  apply: (filters: Filter[]) => void;
+  close: () => void;
+}) {
+  const ui = useApp();
+  const blank = (id: number): Draft => ({
+    column: columns[0]?.name ?? "",
+    operator: "=",
+    value: "",
+    id,
+  });
+  const [items, set] = useState<Draft[]>(() =>
+    initial.length
+      ? initial.map((f, id) => ({
+          ...f,
+          value: "value" in f ? f.value : "",
+          id,
+        }))
+      : [blank(0)],
+  );
+  const id = useRef(items.length);
+  const [tried, attempt] = useState(false);
+  const composing = useRef(false);
+  const dirty =
+    JSON.stringify(items.filter((f) => !missing(f)).map(condition)) !==
+    JSON.stringify(initial);
+  const ready = !items.some(missing);
+  function submit() {
+    if (composing.current) return;
+    if (!ready) {
+      attempt(true);
+      return;
+    }
+    if (dirty) apply(items.map(condition));
+  }
+  function back() {
+    if (!dirty) return close();
+    ui.show(
+      "Discard filter changes?",
+      <div className="f-confirm">
+        <p>The table keeps the filters it shows now.</p>
+        <div className="dlg-actions">
+          <button type="button" onClick={ui.close}>
+            Keep editing
+          </button>
+          <button
+            type="button"
+            data-danger
+            onClick={() => {
+              ui.close();
+              close();
+            }}
+          >
+            Discard
+          </button>
+        </div>
+      </div>,
+      { dialog: true },
+    );
+  }
+  useBack(back);
+  return (
+    <Page
+      className="dr-settings"
+      customScroll
+      header={
+        <Header
+          title="Filter rows"
+          context={name}
+          onBack={back}
+          action={
+            <button
+              type="button"
+              className="ab-text"
+              disabled={!dirty || !ready}
+              onClick={submit}
+            >
+              Apply
+            </button>
+          }
+        />
+      }
+    >
+      <form
+        className="dr-form"
+        aria-label="Filter rows"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        {items.map((f, i) => {
+          const change = (patch: Partial<Draft>) =>
+            set((current) =>
+              current.map((v) => (v.id === f.id ? { ...v, ...patch } : v)),
+            );
+          const invalid = (tried || f.left) && missing(f);
+          const needsValue = !f.operator.includes("null");
+          const next = items
+            .slice(i + 1)
+            .some((v) => !v.operator.includes("null"));
+          const errorId = `dr-error-${f.id}`;
+          const options = operators.map((op) => ({
+            title: op,
+            selected: op === f.operator,
+            run: () => change({ operator: op }),
+          }));
+          return (
+            <fieldset
+              className="dr-filter"
+              key={f.id}
+              aria-label={`Filter ${i + 1}`}
+            >
+              <legend>
+                <span>Filter {i + 1}</span>
+                <button
+                  className="dr-link"
+                  type="button"
+                  aria-label={`Remove filter ${i + 1}`}
+                  onClick={() =>
+                    set(
+                      items.length === 1
+                        ? [blank(id.current++)]
+                        : items.filter((item) => item !== f),
+                    )
+                  }
+                >
+                  <XIcon size={16} aria-hidden />
+                  Remove
+                </button>
+              </legend>
+              <Select
+                name="Column"
+                value={f.column}
+                groups={[
+                  columns.map((c) => ({
+                    title: c.name,
+                    subtitle: c.type,
+                    selected: c.name === f.column,
+                    run: () => change({ column: c.name }),
+                  })),
+                ]}
+              />
+              <Select
+                name="Condition"
+                value={f.operator}
+                groups={[options.slice(0, 5), options.slice(5)]}
+              />
+              {needsValue && (
+                <label className="dr-wide">
+                  Value
+                  <input
+                    className="dr-input m-focus-field"
+                    value={f.value}
+                    aria-label={`Value for ${f.column}`}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    enterKeyHint={next ? "next" : "done"}
+                    aria-invalid={invalid || undefined}
+                    data-invalid={invalid || undefined}
+                    aria-describedby={invalid ? errorId : undefined}
+                    onCompositionStart={() => {
+                      composing.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composing.current = false;
+                    }}
+                    onBlur={() => {
+                      composing.current = false;
+                      if (f.edited && !f.value.trim()) change({ left: true });
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key !== "Enter" ||
+                        event.nativeEvent.isComposing ||
+                        event.keyCode === 229 ||
+                        composing.current
+                      )
+                        return;
+                      event.preventDefault();
+                      const inputs = Array.from(
+                        event.currentTarget.form?.querySelectorAll("input") ??
+                          [],
+                      );
+                      const target =
+                        inputs[inputs.indexOf(event.currentTarget) + 1];
+                      if (target) target.focus();
+                      else submit();
+                    }}
+                    onChange={(e) =>
+                      change({
+                        value: e.target.value,
+                        edited: true,
+                        left: false,
+                      })
+                    }
+                  />
+                </label>
+              )}
+              {invalid && (
+                <div role="alert" className="dr-wide dr-error" id={errorId}>
+                  <CircleAlertIcon size={16} strokeWidth={1.75} aria-hidden />
+                  Enter a value.
+                </div>
+              )}
+            </fieldset>
+          );
+        })}
+        <button
+          type="button"
+          className="dr-button"
+          onClick={() => set([...items, blank(id.current++)])}
+        >
+          <PlusIcon size={16} aria-hidden />
+          Add filter
+        </button>
+        {initial.length > 0 && (
+          <button type="button" className="dr-link" onClick={() => apply([])}>
+            Clear all filters
+          </button>
+        )}
+      </form>
+    </Page>
+  );
+}

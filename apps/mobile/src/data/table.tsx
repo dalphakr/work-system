@@ -1,5 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { listEntities } from "@work-system/protocol/entities";
+import { rdbCommands } from "@work-system/protocol/rdb";
 import {
   type OriginalRowsPage,
   type OriginalTableDescription,
@@ -7,37 +8,42 @@ import {
   tableCommands,
 } from "@work-system/protocol/rdb-structure";
 import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  Columns3Icon,
+  ChevronRightIcon,
   CopyIcon,
-  EllipsisVerticalIcon,
-  FunnelIcon,
   KeyRoundIcon,
   MessageCircleIcon,
   NetworkIcon,
-  PlusIcon,
   RefreshCwIcon,
-  XIcon,
+  Table2Icon,
 } from "lucide-react";
-import { useState } from "react";
-import type { MenuEntry } from "../ios";
+import {
+  type RefObject,
+  useCallback,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { unavailable } from "../api";
 import type { Route } from "../navigation";
 import { useReaderDiscussion } from "../reader-discussion";
-import { LineTabs, More } from "../timeline";
-import { Group, Header, IconButton, Page, Row, State } from "../ui";
+import { Empty, Group, IconButton, Page, Row } from "../ui";
 import { useApp, useCopy, useRead, useScreenState } from "../workspace";
 import { useCloseOnAccessLoss } from "./access";
-import { useDiscussion } from "./data";
+import { Grid } from "./grid";
+import { Columns, Filters } from "./options";
+import { describeCount, displayCell, entityKey, type RowValues } from "./read";
 import {
-  cycleSort,
-  describeCount,
-  displayCell,
-  entityKey,
-  type Filter,
-  type RowValues,
-  type Sort,
-} from "./read";
+  DataFailure,
+  DataState,
+  ReaderBar,
+  Skeleton,
+  useDataDiscussion,
+} from "./reader";
+import { type Options, TableTabs, Toolbar } from "./toolbar";
+
+import { holdRows, includesRecord } from "./values";
 
 type TableRoute = Extract<Route, { kind: "table" }>;
 type Column = OriginalTableDescription["columns"][number];
@@ -47,15 +53,36 @@ type Values = {
   references?: Record<string, ProductCellReference>;
 };
 
+// Close the detached sheet if a successful read masks or removes its data.
+export function useOpenRecord(records: Values[]) {
+  const ui = useApp();
+  const record = useRef<Values | null>(null);
+  const close = useEffectEvent(ui.close);
+  useLayoutEffect(() => {
+    const active = record.current;
+    if (active && !includesRecord(records, active)) close();
+  }, [records]);
+  return record;
+}
+
 export function Properties({
   row,
   columns,
+  record,
 }: {
+  record?: RefObject<Values | null>;
   row: Values;
   columns?: Column[];
 }) {
   const copy = useCopy(),
     ui = useApp();
+  useLayoutEffect(() => {
+    if (!record) return;
+    record.current = row;
+    return () => {
+      if (record.current === row) record.current = null;
+    };
+  }, [record, row]);
   const names = columns?.map((c) => c.name) ?? Object.keys(row.values);
   return (
     <dl className="m-fields">
@@ -105,7 +132,9 @@ function RowSheet({
   row,
   route,
   columns,
+  record,
 }: {
+  record: RefObject<Values | null>;
   row: RecordRow;
   route: TableRoute;
   columns: Column[];
@@ -169,174 +198,17 @@ function RowSheet({
               </Group>
             ) : null;
           })}
-      <Properties row={row} columns={columns} />
+      <Properties row={row} columns={columns} record={record} />
     </>
   );
 }
 
-const operators = [
-  "=",
-  "≠",
-  ">",
-  "<",
-  "contains",
-  "is null",
-  "is not null",
-] as const;
-function Filters({
-  columns,
-  initial,
-  apply,
-}: {
-  columns: string[];
-  initial: Filter[];
-  apply: (v: Filter[]) => void;
-}) {
-  const [items, change] = useState<Filter[]>(
-    initial.length
-      ? initial
-      : [{ column: columns[0] ?? "", operator: "=", value: "" }],
-  );
-  function replace(index: number, item: Filter) {
-    change((v) => v.map((f, i) => (i === index ? item : f)));
-  }
+function SectionTitle({ title, count }: { title: string; count?: number }) {
   return (
-    <form
-      className="m-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        apply(items);
-      }}
-    >
-      {items.map((entry, i) => (
-        <fieldset key={i} className="m-data-filter">
-          <div className="m-inline">
-            <label>
-              Column
-              <select
-                value={entry.column}
-                onChange={(e) =>
-                  replace(i, { ...entry, column: e.target.value })
-                }
-              >
-                {columns.map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Condition
-              <select
-                value={entry.operator}
-                onChange={(e) => {
-                  const operator =
-                    operators.find((v) => v === e.target.value) ?? "=";
-                  replace(
-                    i,
-                    operator === "is null" || operator === "is not null"
-                      ? { column: entry.column, operator }
-                      : {
-                          column: entry.column,
-                          operator,
-                          value: "value" in entry ? entry.value : "",
-                        },
-                  );
-                }}
-              >
-                {operators.map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-            </label>
-            <IconButton
-              label="Remove filter"
-              icon={XIcon}
-              onClick={() => change((v) => v.filter((_, n) => n !== i))}
-            />
-          </div>
-          {"value" in entry && (
-            <label>
-              Value
-              <input
-                value={entry.value}
-                onChange={(e) =>
-                  replace(i, { ...entry, value: e.target.value })
-                }
-              />
-            </label>
-          )}
-        </fieldset>
-      ))}
-      <button
-        type="button"
-        className="m-outline"
-        onClick={() =>
-          change((v) => [
-            ...v,
-            { column: columns[0] ?? "", operator: "=", value: "" },
-          ])
-        }
-      >
-        <PlusIcon size={16} />
-        Add filter
-      </button>
-      <div className="m-footer-actions">
-        <button type="button" className="m-ghost" onClick={() => apply([])}>
-          Clear
-        </button>
-        <button type="submit" className="m-primary">
-          Apply filters
-        </button>
-      </div>
-    </form>
-  );
-}
-function Columns({
-  columns,
-  initial,
-  apply,
-}: {
-  columns: Column[];
-  initial: string[];
-  apply: (v: string[]) => void;
-}) {
-  const [hidden, change] = useState(initial);
-  return (
-    <>
-      <Group>
-        {columns.map((v) => (
-          <Row
-            key={v.name}
-            label={v.name}
-            detail={v.type}
-            selected={!hidden.includes(v.name)}
-            disabled={
-              !hidden.includes(v.name) &&
-              columns.filter((c) => !hidden.includes(c.name)).length === 1
-            }
-            onClick={() =>
-              change((items) =>
-                items.includes(v.name)
-                  ? items.filter((n) => n !== v.name)
-                  : [...items, v.name],
-              )
-            }
-          />
-        ))}
-      </Group>
-      <div className="m-footer-actions">
-        <button type="button" className="m-ghost" onClick={() => change([])}>
-          Show all
-        </button>
-        <button
-          type="button"
-          className="m-primary"
-          onClick={() => apply(hidden)}
-        >
-          Done
-        </button>
-      </div>
-    </>
+    <h2 className="dr-section">
+      {title}
+      {count !== undefined && <small>{count}</small>}
+    </h2>
   );
 }
 
@@ -349,18 +221,21 @@ function Structure({
 }) {
   const ui = useApp();
   return (
-    <>
-      {info.description && <p className="m-description">{info.description}</p>}
-      <Group title="Columns">
+    <div className="dr-structure">
+      {info.description && <p className="dr-description">{info.description}</p>}
+      <section>
+        <SectionTitle title="Columns" count={info.columns.length} />
         {info.columns.map((column) => (
-          <details className="m-column" key={column.name}>
-            <summary>
-              <span>
-                {column.primary_key && <KeyRoundIcon size={14} />}
+          <div className="dr-col" key={column.name}>
+            <div>
+              <b>
+                {column.primary_key && (
+                  <KeyRoundIcon size={16} strokeWidth={2} aria-hidden />
+                )}
                 {column.name}
-              </span>
-              <small>{column.type}</small>
-            </summary>
+              </b>
+              <code>{column.type}</code>
+            </div>
             <p>
               {[
                 column.primary_key && "Primary key",
@@ -375,27 +250,34 @@ function Structure({
                 Default <code>{column.default_value}</code>
               </p>
             )}
-            {column.enum_values && <p>{column.enum_values.join(", ")}</p>}
-            {column.description && <p>{column.description}</p>}
-          </details>
+            {!!column.enum_values?.length && (
+              <p>Values: {column.enum_values.join(", ")}</p>
+            )}
+            {column.description && (
+              <p className="dr-note">{column.description}</p>
+            )}
+          </div>
         ))}
-      </Group>
+      </section>
       {!!info.constraints.length && (
-        <Group title="Constraints">
-          {info.constraints.map((v) => {
-            const ref = v.references;
+        <section>
+          <SectionTitle title="Constraints" count={info.constraints.length} />
+          {info.constraints.map((c) => {
+            const ref = c.references;
             return (
-              <details className="m-column" key={v.name}>
-                <summary>
-                  {v.name}
-                  <small>{v.kind}</small>
-                </summary>
-                <p>{v.definition}</p>
+              <div className="dr-col" key={c.name}>
+                <div>
+                  <b>{c.name}</b>
+                  <span className="dr-tag">
+                    {c.kind.charAt(0).toUpperCase() + c.kind.slice(1)}
+                  </span>
+                </div>
+                <pre>{c.definition}</pre>
                 {ref && (
-                  <Row
-                    label={`${ref.schema}.${ref.table}`}
-                    detail={ref.columns.join(", ")}
-                    arrow
+                  <button
+                    className="dr-ref"
+                    type="button"
+                    aria-label={`Open referenced table ${ref.schema}.${ref.table}`}
                     onClick={() =>
                       ui.go({
                         kind: "table",
@@ -405,33 +287,68 @@ function Structure({
                         table: ref.table,
                       })
                     }
-                  />
+                  >
+                    <Table2Icon size={16} strokeWidth={1.75} aria-hidden />
+                    {ref.schema}.{ref.table}
+                    <ChevronRightIcon size={16} strokeWidth={2} aria-hidden />
+                  </button>
                 )}
-              </details>
+              </div>
             );
           })}
-        </Group>
+        </section>
       )}
       {!!info.indexes.length && (
-        <Group title="Indexes">
-          {info.indexes.map((v) => (
-            <details className="m-column" key={v.name}>
-              <summary>{v.name}</summary>
-              <p>{v.definition}</p>
-            </details>
+        <section>
+          <SectionTitle title="Indexes" count={info.indexes.length} />
+          {info.indexes.map((index) => (
+            <div className="dr-col" key={index.name}>
+              <div>
+                <b>{index.name}</b>
+              </div>
+              <pre>{index.definition}</pre>
+            </div>
           ))}
-        </Group>
+        </section>
       )}
       {info.view_definition && (
-        <Group title="View definition">
-          <pre className="m-plain">{info.view_definition}</pre>
-        </Group>
+        <section>
+          <SectionTitle title="View definition" />
+          <pre className="dr-definition">{info.view_definition}</pre>
+        </section>
       )}
-    </>
+    </div>
   );
 }
 
-type Options = { filters: Filter[]; sort?: Sort; hidden: string[] };
+const noColumns: Column[] = [];
+const noRows: RecordRow[] = [];
+
+// Background reads check access even while a sheet or a table setting is open.
+// Keep an unchanged reading position on ordinary cell edits, never on a
+// failed read, a changed relation, or a change to protected references.
+function useRowPages(
+  pages: OriginalRowsPage[] | undefined,
+  key: string,
+  columns: Column[],
+) {
+  const [previous, setPrevious] = useState({ key, pages, columns });
+  const matches = key === previous.key && previous.columns === columns;
+  const changed = matches && holdRows(previous.pages, pages);
+  if (!changed && (!matches || previous.pages !== pages))
+    setPrevious({ key, pages, columns });
+  return {
+    display: changed ? previous.pages : pages,
+    changed,
+    accept: (response: OriginalRowsPage[]) =>
+      setPrevious((prev) =>
+        prev.key === key && prev.columns === columns && prev.pages
+          ? { key, pages: response, columns }
+          : prev,
+      ),
+  };
+}
+
 export function TableScreen({ route }: { route: TableRoute }) {
   const ui = useApp();
   const source = { rdb: route.rdbId, schema: route.schema, table: route.table };
@@ -447,7 +364,10 @@ export function TableScreen({ route }: { route: TableRoute }) {
     info.data?.constraints.find((v) => v.kind === "primary key")?.columns ??
     info.data?.columns.filter((c) => c.primary_key).map((c) => c.name);
   const target = route.row;
-  const missingKey = target && info.isSuccess && target.length !== pk?.length;
+  const missingKey =
+    target &&
+    info.isSuccess &&
+    (!target.length || target.length !== pk?.length);
   const selection =
     target && pk
       ? pk.map((column, i) => ({
@@ -458,7 +378,6 @@ export function TableScreen({ route }: { route: TableRoute }) {
       : [];
   const request = {
     ...source,
-
     entityLink: route.entityLink,
     filters: [...selection, ...filters],
     sort,
@@ -477,267 +396,319 @@ export function TableScreen({ route }: { route: TableRoute }) {
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     enabled: tab === "rows" && info.isSuccess && !missingKey,
   });
-  const discussion = useDiscussion(source);
-  const blocked = info.isError || (tab === "rows" && rows.isError);
-  useCloseOnAccessLoss(blocked);
-  const columns = info.isSuccess ? info.data.columns : [];
-  const shown = columns.filter((column) => !hidden.includes(column.name));
-  const key = shown.find((v) => v.primary_key);
-  const visible = key ? [key, ...shown.filter((v) => v !== key)] : shown;
-  const configured = !!filters.length || !!sort || !!hidden.length;
-  function apply(patch: Partial<Options>) {
-    ui.close();
-    set((v) => ({ ...v, ...patch }));
-    document.querySelector(".m-page .m-scroll")?.scrollTo(0, 0);
-  }
+  const copy = useCopy();
+  const db = useRead(rdbCommands.get, { rdbId: route.rdbId }, true, "data");
+  const { discussion, refreshDiscussion } = useDataDiscussion(source);
+  const accessError = [info.error, rows.error, db.error].find(unavailable);
+  const failed =
+    !!accessError || info.isError || (tab === "rows" && rows.isError);
+  useCloseOnAccessLoss(failed);
+  const [panel, edit] = useState<"columns" | "filter">();
+  const scroll = useRef<HTMLDivElement>(null);
+  const measured = useRef(new Map<string, number>());
+  const columns =
+    info.isSuccess && !accessError ? info.data.columns : noColumns;
+  const restoredHidden = useMemo(() => {
+    const active = hidden.filter((n) => columns.some((c) => c.name === n));
+    return active.length === columns.length ? [] : active;
+  }, [hidden, columns]);
+  const visible = useMemo(() => {
+    const shown = columns.filter((c) => !restoredHidden.includes(c.name));
+    if (!shown.length) return columns;
+    const primary = shown.find((c) => c.primary_key);
+    return primary ? [primary, ...shown.filter((c) => c !== primary)] : shown;
+  }, [columns, restoredHidden]);
+  const valid = info.isSuccess && !accessError && !missingKey;
+  const result = useRowPages(
+    valid && rows.isSuccess ? rows.data.pages : undefined,
+    JSON.stringify([request, route.branch]),
+    columns,
+  );
+  const first = result.display?.[0];
+  const list = useMemo(
+    () => result.display?.flatMap((page) => page.rows) ?? noRows,
+    [result.display],
+  );
+  const count = first
+    ? describeCount(first.row_count, first.count_kind)
+    : undefined;
   const refresh = () => {
+    refreshDiscussion();
     void info.refetch();
-    if (tab === "rows" && info.isSuccess && !missingKey) void rows.refetch();
+    if (db.isError) void db.refetch();
+    if (
+      !missingKey &&
+      ((info.isSuccess && tab === "rows") ||
+        (rows.isError && (!target || info.isSuccess)))
+    )
+      void rows.refetch().then((updated) => {
+        if (updated.isSuccess) result.accept(updated.data.pages);
+      });
   };
-  const openColumns = () =>
-    ui.show(
-      "Visible columns",
-      <Columns
-        columns={columns}
-        initial={hidden}
-        apply={(hidden) => apply({ hidden })}
-      />,
-    );
-  const openFilters = () =>
-    ui.show(
-      "Filter rows",
+  const record = useOpenRecord(list);
+  const open = useCallback(
+    (index: number) => {
+      const row = list[index];
+      if (!row) return;
+      ui.show(
+        `Row ${index + 1}`,
+        <RowSheet row={row} columns={columns} route={route} record={record} />,
+        { large: true },
+      );
+    },
+    [ui, columns, route, list, record],
+  );
+  function apply(patch: Partial<Options>) {
+    set((prev) => ({ ...prev, ...patch }));
+    // Applying a filter happens on a separate page after the table unmounts.
+    ui.scroll.set(ui.entryId, 0);
+    scroll.current?.scrollTo(0, 0);
+  }
+  useLayoutEffect(() => {
+    if (failed || !valid) {
+      measured.current.clear();
+      edit(undefined);
+    }
+  }, [failed, valid]);
+  if (panel && valid && !failed) {
+    const close = () => edit(undefined);
+    if (panel === "columns")
+      return (
+        <Columns
+          columns={columns}
+          hidden={restoredHidden}
+          change={(hidden) => set((prev) => ({ ...prev, hidden }))}
+          close={close}
+        />
+      );
+    return (
       <Filters
-        columns={columns.map((v) => v.name)}
+        name={route.table}
+        columns={columns}
         initial={filters}
-        apply={(filters) => apply({ filters })}
-      />,
+        apply={(filters) => {
+          apply({ filters });
+          close();
+        }}
+        close={close}
+      />
     );
-  const menu: MenuEntry[][] = [
-    [
-      {
-        title: "Filter rows",
-        image: "line.3.horizontal.decrease",
-        run: openFilters,
-        disabled: !columns.length,
-      },
-      {
-        title: "Visible columns",
-        image: "rectangle.split.3x1",
-        run: openColumns,
-        disabled: !columns.length,
-      },
-      ...(configured
-        ? [
-            {
-              title: "Reset view",
-              image: "arrow.uturn.backward",
-              run: () => apply({ filters: [], sort: undefined, hidden: [] }),
-            },
-          ]
-        : []),
-    ],
-    [
-      ...(discussion
-        ? [{ title: "Discussion", image: "bubble.left", run: discussion }]
-        : []),
-      { title: "Refresh", image: "arrow.clockwise", run: refresh },
-    ],
-  ];
-  const more = () =>
-    ui.show(
-      "Table options",
-      <Group>
-        <Row
-          icon={FunnelIcon}
-          label="Filter rows"
-          disabled={!columns.length}
-          onClick={openFilters}
-        />
-        <Row
-          icon={Columns3Icon}
-          label="Visible columns"
-          disabled={!columns.length}
-          onClick={openColumns}
-        />
-        {configured && (
-          <Row
-            icon={XIcon}
-            label="Reset view"
-            onClick={() => apply({ filters: [], sort: undefined, hidden: [] })}
-          />
-        )}
-        {discussion && (
-          <Row
-            icon={MessageCircleIcon}
-            label="Discussion"
-            onClick={discussion}
-          />
-        )}
-        <Row
-          icon={RefreshCwIcon}
-          label="Refresh"
-          onClick={() => {
-            ui.close();
-            refresh();
-          }}
-        />
-      </Group>,
-    );
-  const first =
-    info.isSuccess && rows.isSuccess ? rows.data.pages[0] : undefined;
-  const list =
-    rows.isSuccess && info.isSuccess
-      ? rows.data.pages.flatMap((page) => page.rows)
-      : [];
-  const header = (
-    <>
-      <Header
-        title={route.table}
-        context={route.schema}
-        menu={menu}
-        action={
-          <IconButton
-            label="Table options"
-            icon={EllipsisVerticalIcon}
-            onClick={more}
+  }
+  if (
+    target &&
+    tab === "rows" &&
+    !filters.length &&
+    !accessError &&
+    (failed ||
+      missingKey ||
+      !info.isSuccess ||
+      !rows.isSuccess ||
+      !rows.data.pages[0]?.rows.length)
+  ) {
+    const widths = [30, 48, 36, 40, 56, 34, 44];
+    return (
+      <Page
+        className="dr-row"
+        header={
+          <ReaderBar
+            title={target.join(", ")}
+            context={route.table}
+            discussion={discussion}
           />
         }
-      />
-      <div className="m-feed-bar">
-        <LineTabs
-          label="Table"
-          current={tab}
-          options={[
-            { value: "rows", label: "Rows" },
-            { value: "structure", label: "Structure" },
-          ]}
-          select={choose}
-        />
-        {tab === "rows" && first && (
-          <small>{describeCount(first.row_count, first.count_kind)}</small>
+      >
+        {failed ? (
+          <DataFailure
+            noun="this row"
+            error={info.error ?? rows.error}
+            retry={refresh}
+            center
+          />
+        ) : missingKey || rows.isSuccess ? (
+          <DataState
+            center
+            icon={Table2Icon}
+            title="This row is no longer available"
+            text="It was deleted or its key changed. Open the table to find it again."
+            action={
+              <button
+                type="button"
+                className="dr-button"
+                onClick={() => ui.go({ ...route, row: undefined })}
+              >
+                <Table2Icon size={16} aria-hidden />
+                Open table
+              </button>
+            }
+          />
+        ) : (
+          <Skeleton
+            shape="field"
+            label="Loading row"
+            widths={
+              columns.length
+                ? columns.map((_, i) => widths[i % widths.length] ?? 30)
+                : widths
+            }
+          />
         )}
-      </div>
-      {tab === "rows" && configured && (
-        <div className="m-data-tools">
-          {filters.map((v, i) => (
-            <button type="button" key={i} onClick={openFilters}>
-              {v.column +
-                " " +
-                v.operator +
-                ("value" in v ? ` ${v.value}` : "")}
-            </button>
-          ))}
-          {hidden.length > 0 && (
-            <button type="button" onClick={openColumns}>
-              {hidden.length} hidden
-            </button>
-          )}
-          {sort && (
-            <button type="button" onClick={() => apply({ sort: undefined })}>
-              {`${sort.column} ${sort.direction}`}
-              <XIcon size={14} />
-            </button>
-          )}
+      </Page>
+    );
+  }
+  const dbName = db.isSuccess ? db.data.display_name : undefined;
+  const fullName = `${route.schema}.${route.table}`;
+  const grid = valid && tab === "rows";
+  const header = (
+    <>
+      <ReaderBar
+        title={route.table}
+        context={
+          accessError
+            ? undefined
+            : [route.entity, [dbName, route.schema].filter(Boolean).join(" / ")]
+                .filter(Boolean)
+                .join(" · ")
+        }
+        discussion={accessError ? undefined : discussion}
+        menu={
+          accessError
+            ? undefined
+            : {
+                label: "Table options",
+                subtitle: count,
+                groups: [
+                  [
+                    {
+                      title: "Refresh",
+                      icon: RefreshCwIcon,
+                      image: "arrow.clockwise",
+                      run: refresh,
+                    },
+                    {
+                      title: "Copy table name",
+                      icon: CopyIcon,
+                      image: "doc.on.doc",
+                      subtitle: fullName,
+                      run: () => copy(fullName),
+                    },
+                  ],
+                ],
+              }
+        }
+      />
+      <TableTabs
+        current={tab}
+        choose={(v) => {
+          if (tab !== v) {
+            scroll.current?.scrollTo(0, 0);
+            choose(v);
+          }
+        }}
+        count={grid && list.length ? count : undefined}
+      >
+        {grid && (
+          <Toolbar
+            options={{ ...options, hidden: restoredHidden }}
+            columns={columns}
+            disabled={!columns.length || !rows.isSuccess}
+            empty={!list.length && !filters.length}
+            apply={apply}
+            edit={edit}
+          />
+        )}
+      </TableTabs>
+      {grid && result.changed && (
+        <div className="dr-banner" role="status">
+          <RefreshCwIcon size={16} strokeWidth={1.75} aria-hidden />
+          <span>Rows changed since this table loaded.</span>
+          <button type="button" aria-label="Refresh rows" onClick={refresh}>
+            Refresh
+          </button>
         </div>
       )}
     </>
   );
+  const moreCount =
+    first?.count_kind === "exact" && first.row_count > list.length
+      ? Math.min(50, first.row_count - list.length)
+      : undefined;
   return (
-    <Page header={header} className="m-table-view">
-      <State query={info}>
-        {tab === "structure" && info.data ? (
-          <Structure info={info.data} route={route} />
-        ) : missingKey ? (
-          <p role="alert">This row is no longer available.</p>
-        ) : (
-          <State query={rows} empty={!list.length && "No rows."}>
-            <table className="m-grid">
-              <thead>
-                <tr>
-                  {visible.map((v) => (
-                    <th
-                      key={v.name}
-                      aria-sort={
-                        sort?.column === v.name
-                          ? sort.direction === "asc"
-                            ? "ascending"
-                            : "descending"
-                          : "none"
-                      }
-                    >
-                      <button
-                        type="button"
-                        onClick={() => apply({ sort: cycleSort(sort, v.name) })}
-                      >
-                        {v.primary_key && <KeyRoundIcon size={13} />}
-                        <span>{v.name}</span>
-                        {sort?.column === v.name &&
-                          (sort.direction === "asc" ? (
-                            <ArrowUpIcon size={14} />
-                          ) : (
-                            <ArrowDownIcon size={14} />
-                          ))}
-                      </button>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {list.map((row, index) => (
-                  <tr
-                    key={
-                      row.row_anchor ? JSON.stringify(row.row_anchor) : index
+    <Page
+      header={header}
+      className={grid ? "dr-table has-grid" : "dr-table"}
+      scrollRef={scroll}
+    >
+      {accessError || info.isError ? (
+        <DataFailure
+          noun="this table"
+          error={accessError ?? info.error}
+          retry={refresh}
+        />
+      ) : !info.isSuccess ? (
+        <Skeleton
+          label="Loading table"
+          widths={[30, 42, 36, 28, 40, 34, 26, 38]}
+          shape="text"
+        />
+      ) : tab === "structure" ? (
+        <Structure info={info.data} route={route} />
+      ) : missingKey ? (
+        <p role="alert">This row is no longer available.</p>
+      ) : (
+        <Grid
+          name={route.table}
+          scroller={scroll}
+          measured={measured}
+          columns={visible}
+          first={first?.rows ?? noRows}
+          rows={list}
+          sort={sort}
+          total={first?.count_kind === "exact" ? first.row_count : undefined}
+          loading={rows.isPending}
+          change={(sort) => apply({ sort })}
+          open={open}
+        >
+          {rows.isError ? (
+            <DataFailure noun="this table" error={rows.error} retry={refresh} />
+          ) : (
+            rows.isSuccess &&
+            (list.length ? (
+              <div className="dr-gridfoot">
+                <span role="status">
+                  {rows.hasNextPage
+                    ? `${list.length} of ${count}`
+                    : list.length === 1
+                      ? "1 row"
+                      : `All ${describeCount(list.length, "exact")}`}
+                </span>
+                {rows.hasNextPage && (
+                  <button
+                    type="button"
+                    className="dr-button small"
+                    disabled={rows.isFetching || result.changed}
+                    aria-busy={rows.isFetchingNextPage}
+                    onClick={() =>
+                      void rows.fetchNextPage({ cancelRefetch: false })
                     }
                   >
-                    {visible.map((column) => {
-                      const ref = row.references?.[column.name],
-                        raw = row.values[column.name];
-                      const val = displayCell(raw, ref);
-                      return (
-                        <td
-                          key={column.name}
-                          className={
-                            raw === null ||
-                            raw === "" ||
-                            ref?.state === "restricted"
-                              ? "dim"
-                              : undefined
-                          }
-                        >
-                          <button
-                            type="button"
-                            aria-label={`${column.name}, ${val}`}
-                            onClick={() =>
-                              ui.show(
-                                `Row ${index + 1}`,
-                                <RowSheet
-                                  columns={columns}
-                                  route={route}
-                                  row={row}
-                                />,
-                                { large: true },
-                              )
-                            }
-                          >
-                            <span>{val}</span>
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {rows.hasNextPage && (
-              <More
-                pending={rows.isFetchingNextPage}
-                label="More rows"
-                load={() => void rows.fetchNextPage()}
+                    {moreCount ? `Show ${moreCount} more` : "More rows"}
+                  </button>
+                )}
+              </div>
+            ) : filters.length ? (
+              <Empty>No rows.</Empty>
+            ) : target ? (
+              <p role="alert">This row is no longer available.</p>
+            ) : (
+              <DataState
+                icon={Table2Icon}
+                title="This table has no rows"
+                text="Rows added on desktop or by an agent appear here."
               />
-            )}
-          </State>
-        )}
-      </State>
+            ))
+          )}
+        </Grid>
+      )}
     </Page>
   );
 }

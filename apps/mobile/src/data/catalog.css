@@ -1,0 +1,16 @@
+.dr-catalog .m-scroll {
+  padding-top: 8px;
+  padding-bottom: calc(var(--bottom) + 12px);
+}
+.dr-catalog fieldset:disabled {
+  opacity: 0.4;
+}
+.dr-catalog .fr-row .m-row-label > span {
+  font: var(--t-row);
+}
+.dr-catalog .fr-row > svg:first-child {
+  color: inherit;
+}
+.dr-catalog .dr-section {
+  margin: 0;
+}
