@@ -6,7 +6,7 @@ mkdir -p "$out"
 here="$(cd "$(dirname "$0")" && pwd)"
 python3 "$here/prepare.py" template
 cd template/apps/mobile/ios
-shasum -a 256 WorkSystem/WorkspaceChrome.swift WorkSystem/AppDelegate.swift WorkSystemUITests/PhoneFlow.swift > "$out/inputs.txt"
+shasum -a 256 "$here/../native-controls/TabStudy.swift" WorkSystem/WorkspaceChrome.swift WorkSystem/AppDelegate.swift WorkSystemUITests/PhoneFlow.swift > "$out/inputs.txt"
 device=""
 rec=""
 stop_recording() {
@@ -56,6 +56,11 @@ for model in iPhone-16-Pro iPhone-SE-3rd-generation iPhone-13-mini iPhone-16-Pro
         failed=1
     fi
     stop_recording
+    for report in "$HOME/Library/Logs/DiagnosticReports/Work System"*.ips; do
+        if [[ -f "$report" ]];then
+            grep -E 'exception|termination|signal|faultingThread|bug_type|lastExceptionBacktrace' "$report" | cut -c1-4000 >"$dest/process-exit.txt" || true
+        fi
+    done
     grep -E '(^TAB_|error:|^Test Case)' "$base/run.log" > "$dest/readouts.log" || true
     if [[ -d "$result" ]]; then
         xcrun xcresulttool export attachments --path "$result" --output-path "$dest/attachments" || true

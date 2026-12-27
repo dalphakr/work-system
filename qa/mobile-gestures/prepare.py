@@ -14,7 +14,16 @@ if (mobile / "dist").exists():
 ios = mobile / "ios"
 for file in (ios / "WorkSystem").glob("*.swift"):
     file.write_text("// Simulator controls test only.\n")
-shutil.copyfile(study, ios/"WorkSystem/WorkspaceChrome.swift")
+# Keep all drawing, badge and size logic. Exercise the original controls
+# through the app's UITabBarControllerDelegate selection path.
+bar = study.read_text()
+start = bar.index("    // A tap may change")
+end = bar.index("    /// Changes the unread",start)
+body = bar[start:end]
+assert "super.tabBar(tabBar, didSelect: item)" in body
+bar = (bar[:start] + bar[end:]).replace(
+    "private func applyBadges()", "func applyBadges()")
+(ios/"WorkSystem/WorkspaceChrome.swift").write_text(bar)
 shutil.copyfile(source/"TouchHarness.swift",ios/"WorkSystem/AppDelegate.swift")
 shutil.copyfile(source/"TouchTests.swift",ios/"WorkSystemUITests/PhoneFlow.swift")
 pbx = ios / "WorkSystem.xcodeproj" / "project.pbxproj"

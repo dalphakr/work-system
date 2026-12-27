@@ -11,7 +11,10 @@ final class TouchApp: UIResponder, UIApplicationDelegate {
     }
 }
 
-final class TouchScene: UIResponder, UIWindowSceneDelegate {
+final class TouchScene: UIResponder, UIWindowSceneDelegate, UITabBarControllerDelegate {
+    func tabBarController(_ controller: UITabBarController, didSelect viewController: UIViewController) {
+        (controller as? TabStudy)?.applyBadges()
+    }
     var window: UIWindow?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
@@ -20,6 +23,7 @@ final class TouchScene: UIResponder, UIWindowSceneDelegate {
         let primary = run == "counts"
         let settings = run.hasPrefix("F")
         let screen = TabStudy(variant: primary ? "count-9" : "count-9-busy", section: settings ? 3 : 0, unread: true)
+        screen.delegate = self
         if run == "F3" {
             screen.traitOverrides.preferredContentSizeCategory = .extraExtraLarge
         } else if settings {

@@ -46,6 +46,10 @@ final class PhoneFlow: XCTestCase {
                 }
                 tab.tap()
                 settle()
+                guard app.state == .runningForeground else {
+                    XCTFail("The study left the foreground on " + name)
+                    return
+                }
                 mark(state+"-"+String(idx),name,state)
             }
             if state=="busy" {
