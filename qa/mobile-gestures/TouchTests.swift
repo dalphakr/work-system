@@ -13,8 +13,9 @@ final class PhoneFlow: XCTestCase {
             let entries = labels.map { name -> [String:Any] in
                 let item = app.tabBars.buttons[name].firstMatch
                 if !item.exists { return ["label":name,"exists":false] }
+                let frame = item.frame
                 return ["label":item.label,"exists":true,"value":String(describing:item.value ?? ""),
-                        "selected":item.isSelected,"hit":item.isHittable,"frame":NSStringFromCGRect(item.frame)]
+                        "selected":item.isSelected,"hit":item.isHittable,"frame":[frame.minX,frame.minY,frame.width,frame.height]]
             }
             let log:[String:Any]=["key":key,"run":state,"current":current,"time":Date().timeIntervalSince1970,"items":entries]
             print("TAB_READOUT:", String(data:infoData(log),encoding:.utf8)!)
