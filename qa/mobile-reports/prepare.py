@@ -18,6 +18,31 @@ if version=='original':
             if !keyboard.waitForExistence(timeout: 6) {
                 email.coordinate(withNormalizedOffset: fieldAnchor).tap()
             }''',1)
+    submit="""            field.tap()
+            field.typeText(password)
+            exact("Sign in")"""
+    assert submit in original
+    original=original.replace(submit,'''            RunLoop.current.run(until:Date(timeIntervalSinceNow:0.6))
+            field.coordinate(withNormalizedOffset:fieldAnchor).tap()
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:0.7))
+            field.typeText(password)
+            let formReady = Date(timeIntervalSinceNow: 10)
+            while (field.value as? String ?? "").isEmpty && Date()<formReady {
+                RunLoop.current.run(until:Date(timeIntervalSinceNow:0.25))
+            }
+            XCTAssertFalse((field.value as? String ?? "").isEmpty,"Test password present before submitting")
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:1.0))
+            // On short screens, WebKit's accessory may obscure most of the
+            // submit button while the password keyboard is appearing.
+            let done = app.buttons["Done"].firstMatch
+            if done.exists && done.isHittable {
+                done.tap()
+                _ = keyboard.waitForNonExistence(timeout:6)
+            } else {
+                web.staticTexts["Email"].firstMatch.tap()
+            }
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:1.2))
+            exact("Sign in")''',1)
 flow.write_text(original[:original.index("final class PhoneFlow: XCTestCase")]+suite)
 test=base/"scripts/run-xctest.py"
 s=test.read_text()
