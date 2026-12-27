@@ -1701,7 +1701,9 @@ export function mountBridge(
       if (id === ":copy" && !data.copy) return;
       const item = data.items.find((item) => item.id === id);
       if (!id.startsWith(":") && (!item || item.disabled)) return;
-      if (item?.counter) {
+      // A menu counter describes the current selection. Only standalone
+      // numeric inputs accept a value from the host.
+      if (item?.counter && !item.menu) {
         if (
           value === undefined ||
           !Number.isSafeInteger(value) ||

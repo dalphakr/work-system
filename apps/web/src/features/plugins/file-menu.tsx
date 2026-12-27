@@ -19,6 +19,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@work-system/ui/components/ui/tooltip";
+import { cn } from "@work-system/ui/lib/utils";
 import {
   BookOpenIcon,
   ChevronDownIcon,
@@ -61,7 +62,10 @@ import {
 import { Fragment, useLayoutEffect, useMemo, useState } from "react";
 import { z } from "zod";
 
+import * as commandIcons from "./file-command-icons";
+
 const icons = {
+  ...commandIcons,
   layout: LayoutPanelLeftIcon,
   rows: Rows2Icon,
   portrait: RectangleVerticalIcon,
@@ -101,26 +105,25 @@ const name = z
   .min(1)
   .max(80)
   .regex(/^[^\p{Cc}\p{Cf}]+$/u);
+const icon = z.enum(Object.keys(icons) as (keyof typeof icons)[]);
 const command = z.strictObject({
   id: z.string().regex(/^[a-zA-Z0-9][-a-zA-Z0-9_.:]{0,79}$/),
   label: name,
   group: z.enum(["tools", "export"]).optional(),
-  placement: z.literal("toolbar").optional(),
+  placement: z.enum(["toolbar", "center"]).optional(),
   presentation: z.enum(["icon", "label"]).optional(),
   menu: name.max(32).optional(),
-  icon: z.enum(Object.keys(icons) as (keyof typeof icons)[]).optional(),
+  icon: icon.optional(),
+  menuIcon: icon.optional(),
   disabled: z.boolean().optional(),
   checked: z.boolean().optional(),
   separator: z.boolean().optional(),
   shortcut: z
     .string()
-    .regex(/^[⌘⌥⇧⌃]+[A-Z0-9+−=[\]]$/)
+    .regex(/^[⌘⌥⇧⌃]+[A-Z0-9↩+−=[\]]$/)
     .max(8)
     .optional(),
-  menuValue: z
-    .string()
-    .regex(/^\d{1,5}%?$/)
-    .optional(),
+  menuValue: name.max(32).optional(),
   counter: z
     .strictObject({
       current: z.int().positive(),
@@ -146,10 +149,14 @@ export const fileMenuSchema = z
       items.every(
         (i) =>
           !reserved.test(i.label) &&
+          (!i.menuIcon || !!i.menu) &&
           (!i.menu || !reserved.test(i.menu)) &&
+          !(i.placement === "center" && i.group === "export") &&
           (!i.counter ||
-            (i.placement === "toolbar" && !i.menu && i.group !== "export")) &&
-          (!i.menuValue || !!i.menu),
+            (i.placement && !i.menu && i.group !== "export") ||
+            (i.placement === "center" && i.menu && i.menuValue)) &&
+          (!i.menuValue ||
+            (i.menu && (i.counter || /^\d{1,5}%?$/.test(i.menuValue)))),
       ),
   );
 type Action = z.output<typeof command>;
@@ -164,17 +171,22 @@ type Group = {
   items: Action[];
   dropdown: boolean;
   primary: boolean;
+  center: boolean;
 };
 function groupActions(items: Action[]) {
   const groups = new Map<string, Group>();
   for (const item of items) {
     if (item.group === "export") continue;
-    const key = item.menu ? `menu:${item.menu}` : `action:${item.id}`;
+    const center = item.placement === "center";
+    const key = item.menu
+      ? `${center ? "center" : "menu"}:${item.menu}`
+      : `action:${item.id}`;
     const group: Group = groups.get(key) ?? {
       key,
       label: item.menu ?? item.label,
       items: [],
       dropdown: !!item.menu,
+      center,
       primary: false,
     };
     group.items.push(item);
@@ -195,11 +207,21 @@ function Counter({
   const { counter } = item;
   if (!counter) return null;
   return (
-    <div className="mx-2 flex items-center gap-1.5 text-sm tabular-nums">
+    <div
+      className={cn(
+        "flex items-center gap-1.5 text-sm tabular-nums",
+        item.placement === "center" ? "px-1" : "mx-2",
+      )}
+    >
       <Input
         aria-label={item.label}
         inputMode="numeric"
-        className="w-11 px-1 text-center"
+        className={cn(
+          "px-1 text-center",
+          item.placement === "center"
+            ? "h-7 w-9 rounded-md border-input text-sm"
+            : "w-11",
+        )}
         value={draft ?? counter.current}
         disabled={item.disabled}
         onFocus={(event) => event.currentTarget.select()}
@@ -224,8 +246,12 @@ function Counter({
   );
 }
 
-function commandItem(item: Action, invoke: DocumentMenu["invoke"]) {
-  if (item.counter)
+function commandItem(
+  item: Action,
+  invoke: DocumentMenu["invoke"],
+  first = false,
+) {
+  if (item.counter && !item.menu)
     return <Counter key={item.id} item={item} invoke={invoke} />;
   const Icon =
     icons[item.icon ?? (item.group === "export" ? "download" : "file")];
@@ -245,7 +271,7 @@ function commandItem(item: Action, invoke: DocumentMenu["invoke"]) {
   const props = { disabled: item.disabled, onClick: () => invoke(item.id) };
   return (
     <Fragment key={item.id}>
-      {item.separator && <DropdownMenuSeparator />}
+      {!first && item.separator && <DropdownMenuSeparator />}
       {item.checked === undefined ? (
         <DropdownMenuItem {...props}>{content}</DropdownMenuItem>
       ) : (
@@ -264,7 +290,7 @@ function subGroup(group: Group, invoke: DocumentMenu["invoke"]) {
   const first = group.items[0];
   if (!first) return null;
   if (!group.dropdown) return commandItem(first, invoke);
-  const Icon = icons[group.items[0]?.icon ?? "file"];
+  const Icon = icons[first.menuIcon ?? first.icon ?? "file"];
   return (
     <DropdownMenuSub key={group.key}>
       <DropdownMenuSubTrigger>
@@ -272,7 +298,9 @@ function subGroup(group: Group, invoke: DocumentMenu["invoke"]) {
         {group.label}
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="w-60 max-w-[calc(100vw-1rem)]">
-        {group.items.map((item) => commandItem(item, invoke))}
+        {group.items.map((item, index) =>
+          commandItem(item, invoke, index === 0),
+        )}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
   );
@@ -292,35 +320,87 @@ function actionButton(
   g: Group,
   invoke: DocumentMenu["invoke"],
   compact: boolean,
+  layout: Fit["layout"],
 ) {
   const item = g.items[0];
   if (!item) return null;
-  const Icon = icons[item.icon ?? "file"];
-  if (item.counter) return <Counter key={g.key} item={item} invoke={invoke} />;
+  const Icon = icons[item.menuIcon ?? item.icon ?? "file"];
+  if (item.counter && !g.dropdown)
+    return <Counter key={g.key} item={item} invoke={invoke} />;
   const onlyIcon = iconOnly(item, compact);
-  const tip = item.shortcut ? `${g.label} ${item.shortcut}` : g.label;
+  const grouped = !!layout;
+  const foldedMenu =
+    g.center &&
+    onlyIcon &&
+    g.dropdown &&
+    !item.menuValue &&
+    layout !== "regular";
+  const pressed = g.dropdown
+    ? grouped && g.items.some((row) => row.checked !== undefined)
+      ? g.items.some((row) => row.checked)
+      : undefined
+    : item.checked;
+  const count = item.counter && `${item.counter.current}/${item.counter.total}`;
+  const label = count ? `${g.label}, ${item.menuValue} ${count}` : g.label;
+  const tip = item.shortcut ? `${label} ${item.shortcut}` : label;
   const button = (
     <Button
       key={g.key}
       size={onlyIcon && !g.dropdown ? "icon" : "default"}
-      className={
-        item.menuValue
-          ? "w-19 justify-between px-2 font-normal tabular-nums"
-          : onlyIcon && g.dropdown
-            ? "w-12 gap-1 px-1"
-            : "font-normal"
-      }
+      className={cn(
+        "font-normal",
+        grouped && "border-0",
+        g.dropdown && grouped && "pr-2",
+        g.dropdown &&
+          onlyIcon &&
+          (grouped ? "gap-0.5 pr-1.5 pl-2" : "w-12 gap-1 px-1"),
+        foldedMenu && "size-8 p-0",
+        item.menuValue &&
+          (count
+            ? "max-w-50 pr-1.5"
+            : g.center
+              ? "gap-0.5 pr-1.5 tabular-nums"
+              : "w-19 justify-between px-2 tabular-nums"),
+        grouped && pressed && "bg-accent ring-1 ring-input ring-inset",
+      )}
       variant="ghost"
-      aria-label={g.label}
+      aria-label={label}
       title={tip}
-      aria-pressed={g.dropdown ? undefined : item.checked}
+      aria-pressed={pressed}
       disabled={!g.dropdown && item.disabled}
       onClick={g.dropdown ? undefined : () => invoke(item.id)}
     >
-      {!item.menuValue && <Icon aria-hidden />}
-      {item.menuValue ??
-        (!onlyIcon && <span className="max-w-44 truncate">{g.label}</span>)}
-      {g.dropdown && <ChevronDownIcon aria-hidden className="opacity-60" />}
+      {!item.menuValue && (
+        <Icon
+          aria-hidden
+          className={
+            g.center && item.icon === "cursor" ? "fill-current" : undefined
+          }
+        />
+      )}
+      {count ? (
+        <>
+          <span className="min-w-0 truncate">{item.menuValue}</span>
+          <span className="shrink-0 text-muted-foreground tabular-nums">
+            {count}
+          </span>
+        </>
+      ) : (
+        (item.menuValue ??
+        (!onlyIcon && <span className="max-w-44 truncate">{g.label}</span>))
+      )}
+      {g.dropdown && !foldedMenu && (
+        <ChevronDownIcon
+          aria-hidden
+          className={
+            !grouped
+              ? "opacity-60"
+              : onlyIcon || item.menuValue
+                ? "size-3 text-muted-foreground"
+                : "-ml-0.5 size-3 text-muted-foreground"
+          }
+        />
+      )}
     </Button>
   );
   if (g.dropdown)
@@ -328,16 +408,18 @@ function actionButton(
       <DropdownMenu key={g.key}>
         <DropdownMenuTrigger render={button} />
         <DropdownMenuContent
-          align={item.checked !== undefined ? "end" : "start"}
+          align={!grouped && item.checked !== undefined ? "end" : "start"}
           className={
-            item.menuValue
-              ? "w-46"
-              : item.checked !== undefined
-                ? "w-58"
-                : "w-60 max-w-[calc(100vw-1rem)]"
+            grouped
+              ? "w-56 max-w-[calc(100vw-1rem)]"
+              : item.menuValue && !count
+                ? "w-46"
+                : item.checked !== undefined
+                  ? "w-58"
+                  : "w-60 max-w-[calc(100vw-1rem)]"
           }
         >
-          {g.items.map((i) => commandItem(i, invoke))}
+          {g.items.map((i, index) => commandItem(i, invoke, index === 0))}
         </DropdownMenuContent>
       </DropdownMenu>
     );
@@ -351,34 +433,37 @@ function actionButton(
   );
 }
 
-/** The breadcrumb and comments always have priority. The same invocation is
- * exposed in exactly one place, including on a floating shared header. */
-export function useFileCommands(
-  menu: DocumentMenu | undefined,
-  writable: boolean,
+function divider() {
+  return <span aria-hidden className="mx-1 h-5 shrink-0 border-l" />;
+}
+
+function buttons(
+  groups: Group[],
+  invoke: DocumentMenu["invoke"],
+  folded: number,
+  layout: Fit["layout"],
 ) {
-  const [bar, slot] = useState<HTMLDivElement | null>(null);
-  const [width, setWidth] = useState(0);
-  const groups = useMemo(
-    () => groupActions(menu?.data.items ?? []),
-    [menu?.data.items],
-  );
-  useLayoutEffect(() => {
-    if (!bar) return;
-    const frame = bar.closest("header");
-    if (!frame) return;
-    const measure = () => setWidth(frame.clientWidth);
-    const observer = new ResizeObserver(measure);
-    observer.observe(frame);
-    measure();
-    return () => observer.disconnect();
-  }, [bar]);
-  if (!menu) return {};
-  const { data, invoke } = menu;
+  return groups.map((group, index) => (
+    <Fragment key={group.key}>
+      {index > 0 && group.items[0]?.separator && divider()}
+      {actionButton(group, invoke, index >= folded, layout)}
+    </Fragment>
+  ));
+}
+
+type Fit = {
+  center: boolean;
+  shown: number;
+  folded: number;
+  layout?: "regular" | "compact" | "medium";
+};
+const empty: Fit = { center: false, shown: 0, folded: 0 };
+
+// Keep existing file menus on their original sizing and overflow contract.
+function toolbarFit(width: number, choices: Group[]): Fit {
   const compact = width < 900;
-  const choices = groups.filter((g) => g.primary);
-  const shown: Group[] = [];
   let room = width - (compact ? 368 : 464);
+  let shown = 0;
   for (const g of choices) {
     const item = g.items[0];
     if (!item) continue;
@@ -393,22 +478,212 @@ export function useFileCommands(
           : Math.min(g.label.length * 9, 176) + (g.dropdown ? 70 : 48);
     if (room < cost) break;
     room -= cost;
-    shown.push(g);
+    shown++;
   }
-  const hidden = groups.filter((g) => !shown.includes(g));
+  return { center: false, shown, folded: compact ? 0 : shown };
+}
+
+// Include the text behind each ellipsis so the calculation does not oscillate
+// as buttons move in and out of More. Long paths can still collapse normally.
+function breadcrumbWidth(nav: HTMLElement) {
+  let width = 0;
+  for (const child of nav.children) {
+    const title = child.querySelector(".truncate");
+    width += child.getBoundingClientRect().width;
+    if (title) width += Math.max(0, title.scrollWidth - title.clientWidth);
+  }
+  return width;
+}
+
+function centerGap(groups: Group[]) {
+  return groups.some((g) => !g.dropdown && g.items[0]?.counter) ? 4 : 2;
+}
+
+/** Center the requested group as a unit. Fold labels from the right before
+ * moving complete toolbar groups to More, preserving registration order. */
+function fitCommands(
+  width: number,
+  room: number,
+  path: number,
+  choices: Group[],
+  center: Group[],
+  textWidth: (label: string) => number,
+): Fit {
+  const layout =
+    width <= 600 ? "compact" : width <= 1000 ? "medium" : "regular";
+  const gap = layout === "compact" ? 4 : 8;
+  function cost(g: Group, compact: boolean) {
+    const item = g.items[0];
+    if (!item) return 0;
+    if (item.counter) {
+      const { current, total } = item.counter;
+      if (item.menuValue)
+        return Math.min(
+          200,
+          40 + textWidth(item.menuValue) + textWidth(`${current}/${total}`),
+        );
+      return (g.center ? 50 : 66) + textWidth(`/ ${total}`);
+    }
+    if (item.menuValue) return g.center ? 30 + textWidth(item.menuValue) : 76;
+    if (iconOnly(item, compact))
+      return g.dropdown && (!g.center || layout === "regular") ? 44 : 32;
+    return Math.min(176, textWidth(g.label)) + (g.dropdown ? 56 : 42);
+  }
+  // The 1px rule has 4px margins, plus the gap on either side.
+  function spacing(group: Group, index: number, space: number) {
+    if (!index) return 0;
+    return group.items[0]?.separator ? 9 + 2 * space : space;
+  }
+  const unit = centerGap(center);
+  const middle = center.reduce(
+    (sum, group, index) =>
+      sum + cost(group, false) + spacing(group, index, unit),
+    0,
+  );
+  const showCenter =
+    width > 600 && middle > 0 && middle + 2 * gap + 176 <= room;
+  const available = room - gap - (showCenter ? middle + gap : 0) - 17;
+  const reserve = Math.min(
+    path,
+    showCenter ? 208 : layout === "compact" ? 300 : 400,
+  );
+  let remaining = available - reserve;
+  let shown = 0;
+  for (const group of choices) {
+    remaining -= cost(group, true) + spacing(group, shown, 4);
+    if (remaining < 0) return { center: showCenter, shown, folded: 0, layout };
+    shown++;
+  }
+  remaining -= path - reserve;
+  let folded = 0;
+  for (const group of choices) {
+    remaining -= cost(group, false) - cost(group, true);
+    if (remaining < 0) break;
+    folded++;
+  }
+  return { center: showCenter, shown, folded, layout };
+}
+
+/** The breadcrumb and comments always have priority. The same invocation is
+ * exposed in exactly one place, including on a floating shared header. */
+export function useFileCommands(
+  menu: DocumentMenu | undefined,
+  writable: boolean,
+) {
+  const [bar, slot] = useState<HTMLDivElement | null>(null);
+  const [fit, setFit] = useState(empty);
+  const groups = useMemo(() => {
+    const all = groupActions(menu?.data.items ?? []);
+    return {
+      all,
+      center: all.filter((g) => g.center),
+      choices: all.filter((g) => g.primary),
+    };
+  }, [menu?.data.items]);
+  useLayoutEffect(() => {
+    const frame = bar?.closest("header");
+    if (!bar || !frame) return;
+    const end = frame.querySelector<HTMLElement>(
+      '[data-slot="file-header-actions"]',
+    );
+    const { choices, center } = groups;
+    const grouped =
+      center.length > 0 ||
+      choices.some(
+        ({ items: [first] }) =>
+          first &&
+          (first.separator ||
+            first.menuIcon ||
+            (first.icon && Object.hasOwn(commandIcons, first.icon))),
+      );
+    const nav = frame.querySelector("nav");
+    const middle = frame.querySelector<HTMLElement>(
+      '[data-slot="file-center"]',
+    );
+    const context =
+      grouped && document.createElement("canvas").getContext("2d");
+    const measure = () => {
+      const width = frame.clientWidth;
+      const style = getComputedStyle(frame);
+      const padding =
+        (parseFloat(style.paddingLeft) || 0) +
+        (parseFloat(style.paddingRight) || 0);
+      const room = width - padding - (end?.getBoundingClientRect().width ?? 0);
+      const path = grouped && nav ? breadcrumbWidth(nav) : 0;
+      if (context) context.font = `14px ${style.fontFamily}`;
+      const next = grouped
+        ? fitCommands(width, room, path, choices, center, (label) =>
+            context ? context.measureText(label).width : label.length * 9,
+          )
+        : toolbarFit(width, choices);
+      setFit((current) =>
+        current.layout === next.layout &&
+        current.center === next.center &&
+        current.shown === next.shown &&
+        current.folded === next.folded
+          ? current
+          : next,
+      );
+      if (middle && end) {
+        // Reserve exactly as much space after the controls as centering needs.
+        // In split frames a complete breadcrumb can use that spare space.
+        const span = middle.getBoundingClientRect().width;
+        const free = room - bar.getBoundingClientRect().width - span;
+        const side = (width - padding - span) / 2;
+        const start = Math.max(side, width <= 1000 ? path + 8 : 0);
+        middle.style.marginInlineEnd = `${Math.max(8, free - start)}px`;
+      }
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(frame);
+    if (grouped) observer.observe(bar);
+    if (grouped && nav) observer.observe(nav);
+    if (grouped && end) observer.observe(end);
+    if (middle) observer.observe(middle);
+    document.fonts?.addEventListener("loadingdone", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      document.fonts?.removeEventListener("loadingdone", measure);
+    };
+  }, [bar, groups, fit.center, fit.layout]);
+  if (!menu) return {};
+  const { data, invoke } = menu;
+  const shown = groups.choices.slice(0, fit.shown);
+  const centered = fit.center && groups.center.length > 0;
+  const hidden = groups.all.filter((g) =>
+    g.center ? !centered : !shown.includes(g),
+  );
   const exports = data.items.filter((i) => i.group === "export");
   const actions = hidden.map((g) => subGroup(g, invoke));
   const save = writable && data.save;
   const output = exports.length > 0 || data.print || data.copy;
   return {
+    commandLayout: fit.layout === "medium" ? ("regular" as const) : fit.layout,
+    center: centered ? (
+      <fieldset
+        data-slot="file-center"
+        aria-label="Document navigation"
+        className={cn(
+          "mx-2 flex shrink-0 items-center",
+          centerGap(groups.center) === 4 ? "gap-1" : "gap-0.5",
+        )}
+      >
+        {buttons(groups.center, invoke, groups.center.length, fit.layout)}
+      </fieldset>
+    ) : undefined,
     toolbar: (
       <div
         ref={slot}
         data-slot="file-tools"
-        className="flex shrink-0 items-center gap-1"
+        className={
+          fit.layout && shown.length
+            ? "flex shrink-0 items-center gap-1 pr-1"
+            : "flex shrink-0 items-center gap-1"
+        }
       >
-        {shown.map((g) => actionButton(g, invoke, compact))}
-        {shown.length > 0 && <span aria-hidden className="mx-1 h-5 border-l" />}
+        {buttons(shown, invoke, fit.folded, fit.layout)}
+        {shown.length > 0 && divider()}
       </div>
     ),
     documentItems: (

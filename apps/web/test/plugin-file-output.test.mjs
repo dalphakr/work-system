@@ -80,7 +80,7 @@ test("plugin file output", async (t) => {
       }
     },
   );
-  const { fileMenuSchema } = await vite.ssrLoadModule(
+  const { fileMenuSchema, useFileCommands } = await vite.ssrLoadModule(
     "/src/features/plugins/file-menu.tsx",
   );
   await t.test(
@@ -129,6 +129,210 @@ test("plugin file output", async (t) => {
       );
     },
   );
+  await t.test(
+    "navigation reuses validated menu fields without allowing export or numeric injection",
+    () => {
+      const item = {
+        id: "part",
+        label: "First",
+        menu: "Parts",
+        placement: "center",
+        counter: { current: 1, total: 3 },
+        menuValue: "Summer",
+      };
+      const valid = (change) =>
+        fileMenuSchema.safeParse({
+          revision: 1,
+          copy: false,
+          print: false,
+          printing: false,
+          items: [{ ...item, ...change }],
+        }).success;
+      assert.equal(valid({}), true);
+      assert.equal(valid({ counter: undefined, menuValue: "125%" }), true);
+      assert.equal(valid({ menu: undefined, menuValue: undefined }), true);
+      for (const change of [
+        { placement: "toolbar" },
+        { menu: undefined },
+        { counter: { current: 4, total: 3 } },
+        { group: "export" },
+        { menuValue: "bad\nvalue" },
+        { menuValue: "a".repeat(33) },
+        { counter: undefined },
+        { menuIcon: "arbitrary" },
+      ])
+        assert.equal(valid(change), false);
+    },
+  );
+
+  await t.test(
+    "the single file header routes live navigation, command groups, counters and overflow",
+    async (t) => {
+      const { createElement: h } = await import("react");
+      const { createRoot } = await import("react-dom/client");
+      const { FileTabHeader } = await vite.ssrLoadModule(
+        "@work-system/ui/patterns/files/file-tab-header",
+      );
+      const node = document.createElement("section");
+      document.body.append(node);
+      const root = createRoot(node);
+      let width = 1118;
+      const observers = new Set();
+      const previous = globalThis.ResizeObserver;
+      globalThis.ResizeObserver = class {
+        constructor(fn) {
+          this.measure = fn;
+        }
+        observe() {
+          observers.add(this.measure);
+        }
+        disconnect() {
+          observers.delete(this.measure);
+        }
+      };
+      window.ResizeObserver = globalThis.ResizeObserver;
+      t.mock.method(
+        window.HTMLCanvasElement.prototype,
+        "getContext",
+        () => null,
+      );
+      t.mock.getter(window.Element.prototype, "clientWidth", function () {
+        return this.tagName === "HEADER" ? width : 0;
+      });
+      t.after(async () => {
+        await act(async () => root.unmount());
+        node.remove();
+        globalThis.ResizeObserver = previous;
+        delete window.ResizeObserver;
+      });
+      const calls = [];
+      function Screen({ data }) {
+        const tools = useFileCommands(
+          { viewId: "sample", data, invoke: (...args) => calls.push(args) },
+          true,
+        );
+        return h(FileTabHeader, {
+          ...tools,
+          layout: "wide",
+          projectName: "Work",
+          path: "a/b/Long file.txt",
+          branch: "test",
+          source: "local",
+          client: "desktop",
+          commentCount: 2,
+          hasCurrentIssue: false,
+        });
+      }
+      async function render(items) {
+        const data = fileMenuSchema.parse({
+          revision: 1,
+          copy: false,
+          print: false,
+          printing: false,
+          items,
+        });
+        await act(async () => root.render(h(Screen, { data })));
+      }
+      const center = () => node.querySelector('[data-slot="file-center"]');
+      const bar = () => node.querySelector('[data-slot="file-tools"]');
+      const base = { placement: "center", presentation: "icon" };
+      const back = {
+        ...base,
+        id: "b",
+        label: "Earlier",
+        icon: "previous",
+        disabled: true,
+      };
+      const picker = {
+        placement: "center",
+        id: "v",
+        label: "Part",
+        menu: "Parts",
+        menuValue: "Coast",
+        counter: { current: 1, total: 2 },
+      };
+      const next = { ...base, id: "n", label: "Later", icon: "next" };
+      const undo = {
+        placement: "toolbar",
+        id: "u",
+        label: "Undo",
+        icon: "undo",
+      };
+      const row = {
+        placement: "toolbar",
+        id: "i",
+        label: "Row above",
+        menu: "Insert",
+        menuIcon: "plus",
+        icon: "betweenHorizontalStart",
+        separator: true,
+      };
+      const primary = [back, picker, next, undo, row];
+      await render(primary);
+      assert.equal(node.querySelectorAll("header").length, 1);
+      assert.equal(center().textContent, "Coast1/2");
+      assert.equal(center().querySelector("input"), null);
+      assert.equal(
+        center().querySelector('button[aria-label="Earlier"]').disabled,
+        true,
+      );
+      await act(async () =>
+        center().querySelector('button[aria-label="Later"]').click(),
+      );
+      assert.deepEqual(calls, [["n"]]);
+      assert.equal(bar().querySelectorAll("span.border-l").length, 2);
+      assert.ok(bar().querySelector("button[aria-label=Insert] .lucide-plus"));
+      await render([
+        { ...picker, menuValue: "Harbor", counter: { current: 2, total: 2 } },
+        next,
+      ]);
+      assert.equal(center().textContent, "Harbor2/2");
+      assert.equal(bar().childElementCount, 0);
+      await render([
+        {
+          ...base,
+          id: "move",
+          label: "Move",
+          menu: "Modes",
+          icon: "cursor",
+          checked: true,
+        },
+      ]);
+      assert.ok(center().querySelector('button[aria-pressed="true"]'));
+      await render([
+        {
+          ...base,
+          id: "page",
+          label: "Unit",
+          counter: { current: 1, total: 3 },
+        },
+        { ...base, id: "zoom", label: "Fit", menu: "Scale", menuValue: "88%" },
+      ]);
+      const input = center().querySelector("input");
+      assert.equal(input.value, "1");
+      await act(async () => {
+        input.value = "8";
+        input.dispatchEvent(
+          new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
+      });
+      assert.deepEqual(calls.at(-1), ["page", 3]);
+      assert.equal(center().querySelector("button").textContent, "88%");
+      await render(primary);
+      width = 474;
+      await act(async () => {
+        for (const measure of observers) measure();
+      });
+      assert.equal(center(), null);
+      assert.ok(node.querySelector("button[aria-label=More]"));
+      await render([undo]);
+      assert.equal(center(), null);
+      assert.ok(bar().querySelector("[aria-label=Undo]"));
+      await render([]);
+      assert.equal(bar().childElementCount, 0);
+    },
+  );
+
   const bytes = Buffer.from([0, 127, 128, 255]);
   const file = new File([bytes], "export/사본.pdf");
   const source = {
