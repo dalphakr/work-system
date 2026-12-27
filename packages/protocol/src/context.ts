@@ -159,8 +159,19 @@ export const contextCommands = {
               message: `Keep the summary under ${limit} characters.`,
             });
         }),
-      // 04 8-14: Reset discards the edit and rebuilds the part.
-      z.object({ threadId: id, part, reset: z.literal(true) }),
+      // A confirmation can outlive the revision on screen. Keep the original
+      // desktop command, but never let an old server silently drop a guard.
+      z.object({
+        threadId: id,
+        part,
+        reset: z.union([
+          z.literal(true),
+          saved.extend({
+            editedBy: id,
+            summary: z.string().max(summaryLimits.preceding),
+          }),
+        ]),
+      }),
     ]),
     output: saved.nullable(),
   }),

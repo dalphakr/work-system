@@ -360,6 +360,28 @@ test("context summaries, incremental handoff and delegated reads respect convers
   });
   assert.equal(savedPart.summaries.body.summary, manual.summary);
   assert.equal(savedPart.following, undefined);
+  // A delayed confirmation belongs to one exact edit. A different edit or
+  // a retry after a successful reset must never clear another summary.
+  for (const reset of [
+    { ...manual, summary: "An older version." },
+    { ...manual, editedBy: a.memberId },
+    { ...manual, updatedAt: new Date(0).toISOString() },
+  ]) {
+    await assert.rejects(
+      call(a, "context.editThread", { threadId: long.id, part: "body", reset }),
+      (e) => e.code === "summary_changed" && e.status === 409,
+    );
+  }
+  assert.equal(
+    (
+      await call(a, "context.getThread", {
+        threadId: long.id,
+        parts: ["body"],
+        summariesOnly: true,
+      })
+    ).summaries.body.summary,
+    manual.summary,
+  );
   await assert.rejects(
     call(c, "context.editThread", {
       threadId: long.id,
@@ -453,6 +475,14 @@ test("context summaries, incremental handoff and delegated reads respect convers
   });
   assert.equal(afterReset.summaries.preceding.editedBy, null);
   assert.equal(afterReset.summaries.preceding.changesSinceEdit, 0);
+  await assert.rejects(
+    call(a, "context.editThread", {
+      threadId: replyX.id,
+      part: "preceding",
+      reset: editedEarlier,
+    }),
+    (e) => e.code === "summary_changed",
+  );
   assert.match(afterReset.preceding, /Topic body changed after the edit/);
   assert.doesNotMatch(afterReset.preceding, /Edited earlier/);
   const privateProject = randomUUID();

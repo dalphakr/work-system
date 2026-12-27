@@ -120,7 +120,7 @@ export function register(registry: Registry) {
     const target = await requireThread(ctx, input.threadId);
     const channel = await requireChannel(ctx, target.channelId, true);
     if ("reset" in input) {
-      await resetThread(ctx, channel, input.threadId, input.part);
+      await resetThread(ctx, channel, input.threadId, input.part, input.reset);
       return null;
     }
     const material =

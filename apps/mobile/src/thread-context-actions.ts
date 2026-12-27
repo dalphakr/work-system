@@ -97,10 +97,19 @@ export function useContextActions(
             0,
           );
       } else {
+        const previous = record.summaries[part];
         const saved = await api.call(
           contextCommands.editThread,
           action.kind === "reset"
-            ? { threadId: id, part, reset: true }
+            ? {
+                threadId: id,
+                part,
+                reset: {
+                  editedBy: action.editedBy,
+                  updatedAt: action.updatedAt,
+                  summary: previous?.summary ?? "",
+                },
+              }
             : { threadId: id, part, summary: action.summary },
         );
         // An event may have started a read before the write committed.
@@ -150,6 +159,8 @@ export function useContextActions(
       return true;
     } catch (error) {
       setFailure({ ...operation, error });
+      if (error instanceof RequestError && error.code === "summary_changed")
+        void cache.invalidateQueries({ queryKey: key, exact: true });
       return false;
     } finally {
       busy.current = false;

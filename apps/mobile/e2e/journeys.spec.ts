@@ -1759,7 +1759,7 @@ test("editing a summary keeps the links and the reply draft across a missed save
     save.release();
   }
   const error = page
-    .getByRole("status")
+    .getByRole("alert")
     .filter({ hasText: "Couldn't save changes." });
   await expect(error).toBeInViewport({ ratio: 1 });
   await expect(error).toContainText("Tap Save to try again.");
@@ -1770,7 +1770,14 @@ test("editing a summary keeps the links and the reply draft across a missed save
     .poll(read)
     .toMatchObject({ summary: initial + sentence, editedBy: memberId });
   await button(page, "Reset").click();
-  await expect(text(page, "Discard edits to this context?")).toBeVisible();
+  await expect(text(page, "Reset the Earlier summary?")).toBeVisible();
+  await expect(dialog(page)).toContainText("Your edits will be discarded.");
+  await dialog(page)
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await read())?.summary).toBe(initial + sentence);
+  await button(page, "Reset").click();
   await dialog(page)
     .getByRole("button", { name: "Reset", exact: true })
     .click();
@@ -1812,6 +1819,8 @@ test("a committed summary reset retries only the failed reconstruction", async (
   await expect(text(page, summary)).toBeVisible();
   await button(page, "Reset").click();
   const prompt = dialog(page);
+  await expect(prompt).toContainText("The edits will be discarded.");
+  await expect(prompt).not.toContainText("Your edits");
   await expect(
     prompt.getByRole("button", { name: "Reset", exact: true }),
   ).toBeVisible();
@@ -1880,4 +1889,52 @@ test("a member returns to an archived channel and recovers a draft when the owne
     .poll(posts)
     .toMatchObject([{ authorId: scenario.peerId, body: draft }]);
   await expect(field(page)).toHaveText("");
+});
+
+test("a delayed reset cannot erase a newer edit from another member", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  const { guest, threadId, peerId } = scenario;
+  const { editThread: edit, getThread: get } = contextCommands;
+  const part = "preceding";
+  const first = "Please check with the supplier.";
+  const latest = "Friday is confirmed. 금요일 마감입니다.";
+  await guest(edit.name, { threadId, part, summary: first });
+  const read = async () =>
+    get.output.parse(
+      await guest(get.name, {
+        threadId,
+        parts: [part],
+        summariesOnly: true,
+        excludePrivateThreads: true,
+      }),
+    ).summaries.preceding;
+  await thread(page, scenario);
+  const draft = "Keep this reply until the quote arrives.";
+  await field(page).fill(draft);
+  await button(page, "Thread menu").click();
+  await button(page, "View context").click();
+  await expect(text(page, first)).toBeVisible();
+  await button(page, "Reset").click();
+  const hold = phone.delayNext(edit.name, "request");
+  try {
+    await dialog(page)
+      .getByRole("button", { name: "Reset", exact: true })
+      .click();
+    await expect.poll(() => hold.received).toBe(true);
+    await guest(edit.name, { threadId, part, summary: latest });
+    expect(await read()).toMatchObject({ summary: latest, editedBy: peerId });
+  } finally {
+    hold.release();
+  }
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Couldn't reset the summary." }),
+  ).toBeVisible();
+  await expect(text(page, latest)).toBeVisible();
+  expect(await read()).toMatchObject({ summary: latest, editedBy: peerId });
+  expect(phone.commands.filter((cmd) => cmd === edit.name)).toHaveLength(1);
+  await button(page, "Back").click();
+  await expect(field(page)).toHaveJSProperty("innerText", draft);
 });
