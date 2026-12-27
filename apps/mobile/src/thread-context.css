@@ -152,3 +152,41 @@
 .ctx-body .f-skel {
   height: 14px;
 }
+
+.ctx-editing .m-line-tabs button:disabled {
+  opacity: 0.38;
+}
+.ctx-editing > .m-scroll,
+.ctx-editing [role="tabpanel"] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.ctx-editing [role="tabpanel"] {
+  flex: 1;
+}
+.ctx-editor {
+  flex: 1 1 0;
+  min-height: min(4.5lh, 100%);
+  padding: 12px var(--ctx-gutter) 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--t-body);
+  color: var(--m-ink);
+  caret-color: var(--m-ink);
+  outline: none;
+}
+.ctx-editor[data-more-above] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px);
+  mask-image: linear-gradient(to bottom, transparent, #000 16px);
+}
+.ctx-editor .m-compose-token {
+  display: inline-block;
+  vertical-align: bottom;
+  max-width: 100%;
+  white-space: normal;
+  line-height: calc(1.5rem - 2px);
+}

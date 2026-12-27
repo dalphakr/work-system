@@ -1,0 +1,188 @@
+import { XIcon } from "lucide-react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import {
+  type SummaryDraft,
+  type SummaryPart,
+  summaryMarkdown,
+  validSummary,
+} from "./context-summary";
+import { appleUI } from "./native";
+import { revealSummaryCaret, summaryField } from "./thread-context-field";
+import { Header, IconButton } from "./ui";
+
+export function ContextEditorBar({
+  cancel,
+  save,
+  disabled,
+}: {
+  cancel: () => void;
+  save: () => void;
+  disabled: boolean;
+}) {
+  const action = (
+    <button
+      type="button"
+      className="ab-text"
+      disabled={disabled}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={save}
+    >
+      Save
+    </button>
+  );
+  if (appleUI)
+    return <Header title="Thread context" onBack={cancel} action={action} />;
+  return (
+    <header className="f-appbar">
+      <IconButton
+        className="ab-btn"
+        icon={XIcon}
+        label="Cancel"
+        onClick={cancel}
+      />
+      <h1 className="ab-title">
+        <b>
+          <span>Thread context</span>
+        </b>
+      </h1>
+      {action}
+    </header>
+  );
+}
+
+export function ContextEditor({
+  id,
+  part,
+  label,
+  origin,
+  initial,
+  draft,
+  valid,
+  setValid,
+}: {
+  id: string;
+  part: SummaryPart;
+  label: string;
+  origin: string;
+  initial: SummaryDraft;
+  draft: RefObject<SummaryDraft | undefined>;
+  valid: boolean | undefined;
+  setValid: (valid: boolean | undefined) => void;
+}) {
+  const composing = useRef(false);
+  const root = useRef<HTMLDivElement>(null);
+  const [field] = useState(() => summaryField(origin));
+
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const host = field.render(initial);
+    el.replaceChildren(...host.childNodes);
+    el.focus({ preventScroll: true });
+    const selection = el.ownerDocument.getSelection();
+    selection?.collapse(el, el.childNodes.length);
+    el.scrollTop = el.scrollHeight;
+    el.toggleAttribute("data-more-above", el.scrollTop > 2);
+
+    // The first layout can precede the native keyboard transition. Avoid
+    // stealing the scroll position when the reader scrolls away by hand.
+    let frame = 0;
+    function reveal() {
+      if (frame || !el || document.activeElement !== el) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        revealSummaryCaret(el);
+      });
+    }
+    // Software keyboards can send beforeinput without a useful keydown.
+    function beforeInput(event: InputEvent) {
+      if (!el || !event.cancelable || composing.current || event.isComposing)
+        return;
+      if (
+        event.inputType === "insertParagraph" ||
+        event.inputType === "insertLineBreak"
+      ) {
+        field.insert(el, "\n");
+      } else if (!field.removeChip(el, event.inputType)) return;
+      event.preventDefault();
+      el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    }
+    el.addEventListener("beforeinput", beforeInput);
+    const resize = new ResizeObserver(reveal);
+    resize.observe(el);
+    document.addEventListener("selectionchange", reveal);
+    el.addEventListener("input", reveal);
+    return () => {
+      el.removeEventListener("beforeinput", beforeInput);
+      resize.disconnect();
+      document.removeEventListener("selectionchange", reveal);
+      el.removeEventListener("input", reveal);
+      cancelAnimationFrame(frame);
+    };
+  }, [initial, field]);
+
+  function capture(el: HTMLElement) {
+    const value = field.read(el);
+    draft.current = value;
+    setValid(validSummary(id, part, summaryMarkdown(value)));
+  }
+
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: The editor contains atomic references.
+    <div
+      className="ctx-editor m-focus-field flush"
+      ref={root}
+      role="textbox"
+      aria-label={`Edit ${label}`}
+      aria-multiline="true"
+      aria-invalid={valid === false || undefined}
+      tabIndex={0}
+      contentEditable
+      suppressContentEditableWarning
+      onScroll={(event) =>
+        event.currentTarget.toggleAttribute(
+          "data-more-above",
+          event.currentTarget.scrollTop > 2,
+        )
+      }
+      onCompositionStart={() => {
+        composing.current = true;
+        draft.current = undefined;
+        setValid(undefined);
+      }}
+      onCompositionEnd={(event) => {
+        composing.current = false;
+        capture(event.currentTarget);
+      }}
+      onInput={(event) => {
+        if (!composing.current) capture(event.currentTarget);
+      }}
+      onKeyDown={(event) => {
+        if (
+          composing.current ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229
+        ) {
+          if (event.key === "Escape") event.stopPropagation();
+          return;
+        }
+        if (event.key === "Enter") {
+          event.preventDefault();
+          field.insert(event.currentTarget, "\n");
+          capture(event.currentTarget);
+        }
+      }}
+      onPaste={(event) => {
+        event.preventDefault();
+        if (composing.current) return;
+        field.insert(
+          event.currentTarget,
+          event.clipboardData.getData("text/plain"),
+        );
+        capture(event.currentTarget);
+      }}
+      onDragStart={(event) => event.preventDefault()}
+      onDrop={(event) => event.preventDefault()}
+    />
+  );
+}

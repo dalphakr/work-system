@@ -7,8 +7,9 @@ import {
   FileTextIcon,
   LoaderCircleIcon,
   RotateCwIcon,
+  Undo2Icon,
 } from "lucide-react";
-import { memo, useLayoutEffect, useRef } from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import {
   type Channel,
   messageOf,
@@ -20,18 +21,23 @@ import { DocumentBody } from "./body";
 import { MessagePerson } from "./channels";
 import { visibleText } from "./composer-text";
 import {
+  canEditSummary,
+  type SummaryDraft,
   type SummaryPart,
   summaryContent,
+  summaryDraft,
   summaryLinks,
   summaryRequest,
+  validSummary,
 } from "./context-summary";
 import { EmptyList } from "./foundation-list";
 import { internalLink, readerAddress } from "./links";
 import { firstLine, isDirect, nameOf } from "./navigation";
 import { useOpenLink } from "./reader-navigation";
 import { useContextActions } from "./thread-context-actions";
+import { ContextEditor, ContextEditorBar } from "./thread-context-editor";
 import { LineTabs } from "./timeline";
-import { Header, Page } from "./ui";
+import { Confirm, Header, Page } from "./ui";
 import { useApp, usePeople, useRead, useScreenState } from "./workspace";
 import "./thread-context.css";
 
@@ -200,7 +206,10 @@ function failureReason(error: unknown) {
 }
 
 export function ThreadContext({ id }: { id: string }) {
-  const { popRoute } = useApp();
+  const { api, popRoute, show, close } = useApp();
+  const [initial, setInitial] = useState<SummaryDraft>();
+  const draft = useRef<SummaryDraft | undefined>(undefined);
+  const [valid, setValid] = useState<boolean>();
   const [part, setPart] = useScreenState<SummaryPart>(
     "context-part",
     "preceding",
@@ -236,7 +245,6 @@ export function ThreadContext({ id }: { id: string }) {
   useLayoutEffect(() => {
     if (revoked) popRoute();
   }, [revoked, popRoute]);
-  if (revoked) return null;
 
   const content =
     read.data && thread
@@ -244,6 +252,67 @@ export function ThreadContext({ id }: { id: string }) {
       : undefined;
   const saved = content?.saved;
   const author = saved?.editedBy && people.get(saved.editedBy);
+  const editable =
+    !revoked && !!thread && canEditSummary(channel.data, read.data, part);
+  const editing = editable && initial;
+  useLayoutEffect(() => {
+    if (!editing) {
+      draft.current = undefined;
+      if (initial) setInitial(undefined);
+      return;
+    }
+    draft.current = editing;
+    const back = (event: Event) => {
+      event.preventDefault();
+      setInitial(undefined);
+    };
+    window.addEventListener("reader-back", back);
+    return () => {
+      draft.current = undefined;
+      window.removeEventListener("reader-back", back);
+    };
+  }, [initial, editing]);
+  if (revoked) return null;
+
+  function begin() {
+    if (!editable || !saved || actions.pending?.kind === "reset") return;
+    const value = summaryDraft(saved.summary, api.origin);
+    actions.clearFailure();
+    scroll.current?.scrollTo(0, 0);
+    setValid(validSummary(id, part, saved.summary));
+    setInitial(value);
+  }
+
+  async function save() {
+    if (!editing || !draft.current || actions.pending) return;
+    const submitted = draft.current;
+    if (await actions.saveDraft(submitted, () => draft.current))
+      setInitial((value) => (value === editing ? undefined : value));
+  }
+
+  function confirmReset() {
+    if (!editable || !saved?.editedBy || actions.pending) return;
+    const { updatedAt, editedBy } = saved;
+    show(
+      "Discard edits to this context?",
+      <div className="m-delete-confirm">
+        <Confirm
+          action="Reset"
+          danger
+          description={
+            part === "preceding"
+              ? "Your edit is removed and Earlier is put together again from its sources."
+              : "Your edit is removed and the summary is made again."
+          }
+          onAccept={() => {
+            close();
+            void actions.run({ kind: "reset", updatedAt, editedBy });
+          }}
+        />
+      </div>,
+      { dialog: true },
+    );
+  }
   const error =
     (!detail.data && detail.error) ||
     (!channel.data && channel.error) ||
@@ -258,26 +327,78 @@ export function ThreadContext({ id }: { id: string }) {
 
   return (
     <Page
-      className="ctx-page"
+      className={editing ? "ctx-page ctx-editing" : "ctx-page"}
       scrollRef={scroll}
-      header={<Header title="Thread context" />}
+      header={
+        editing ? (
+          <ContextEditorBar
+            disabled={!valid || !!actions.pending}
+            cancel={() => setInitial(undefined)}
+            save={() => void save()}
+          />
+        ) : (
+          <Header
+            title="Thread context"
+            action={
+              editable ? (
+                <button
+                  type="button"
+                  className="ab-text"
+                  disabled={actions.pending?.kind === "reset"}
+                  onClick={begin}
+                >
+                  Edit
+                </button>
+              ) : undefined
+            }
+          />
+        )
+      }
     >
       <LineTabs
         label="Thread context"
         current={part}
-        options={sections}
+        options={
+          editing
+            ? sections.map((option) => ({
+                ...option,
+                disabled: option.value !== part,
+              }))
+            : sections
+        }
         select={(next) => {
-          if (next === part) return;
+          if (editing || next === part) return;
           scroll.current?.scrollTo(0, 0);
           setPart(next);
         }}
       />
+      <div className="sr-only" role="status">
+        {actions.failure?.kind === "save" && editing
+          ? "Couldn't save changes."
+          : !editing && actions.failure && actions.failure.kind !== "save"
+            ? "Couldn't update the summary."
+            : null}
+      </div>
       <div
         role="tabpanel"
         id="m-thread-panel"
         aria-labelledby={`m-thread-tab-${part}`}
       >
-        {error || content?.unavailable ? (
+        {editing ? (
+          <ContextEditor
+            key={part}
+            id={id}
+            part={part}
+            label={
+              sections.find((section) => section.value === part)?.label ?? ""
+            }
+            origin={api.origin}
+            initial={editing}
+            draft={draft}
+            valid={valid}
+            setValid={setValid}
+          />
+        ) : error || content?.unavailable ? (
           <EmptyList
             icon={CircleAlertIcon}
             title="Couldn't load the context."
@@ -333,9 +454,20 @@ export function ThreadContext({ id }: { id: string }) {
                   </button>
                 </div>
               )}
-              {author && (
+              {saved?.editedBy && (author || editable) && (
                 <div className="ctx-row">
-                  <span>Edited by {author.name}</span>
+                  {author && <span>Edited by {author.name}</span>}
+                  {editable && (
+                    <button
+                      type="button"
+                      className="f-btn ghost sm ctx-reset"
+                      disabled={!!actions.pending}
+                      onClick={confirmReset}
+                    >
+                      <Undo2Icon size={16} aria-hidden />
+                      Reset
+                    </button>
+                  )}
                 </div>
               )}
             </div>

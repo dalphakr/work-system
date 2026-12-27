@@ -178,3 +178,92 @@ test("a delayed save cannot close a newer draft and retry submits only the edite
   );
   assert.deepEqual(sent, [mention, `${mention} 한글`]);
 });
+
+test("Save validates the trimmed source of each part, including hidden destinations", () => {
+  const earlier = { ...summary, sources: [], changesSinceEdit: 0 };
+  const data = {
+    threadId: "root",
+    summaries: { preceding: earlier, body: summary, following: summary },
+  };
+  const limits = { preceding: 24000, body: 2000, following: 3000 };
+  for (const part of ["preceding", "body", "following"] as const) {
+    const accepts = (value: string) =>
+      permitsContextAction(author, data, part, {
+        kind: "save",
+        summary: value,
+      });
+    const full = "한".repeat(limits[part]);
+    assert.equal(accepts(" \n\t"), false);
+    assert.equal(accepts(`  ${full}\n`), true);
+    assert.equal(accepts(`${full}a`), false);
+    const value = summaryDraft(
+      `${full.slice(20)} [@Lee](member://same-name)`,
+      "https://example.test",
+    );
+    assert.equal(accepts(value.text), true);
+    assert.equal(accepts(summaryMarkdown(value)), false);
+  }
+});
+
+test("reset and save never submit a generated legacy envelope", () => {
+  const data = {
+    threadId: "root",
+    preceding: "private routing",
+    summaries: {
+      preceding: {
+        ...summary,
+        editedBy: null,
+        sources: [],
+        changesSinceEdit: 0,
+        summary: "<thread>routing</thread>",
+      },
+    },
+  };
+  assert.equal(summaryContent(data, "preceding", "post").saved, undefined);
+  assert.equal(
+    permitsContextAction(author, data, "preceding", {
+      kind: "save",
+      summary: "New value",
+    }),
+    false,
+  );
+  assert.equal(
+    permitsContextAction(author, data, "preceding", {
+      kind: "reset",
+      editedBy: summary.editedBy,
+      updatedAt: summary.updatedAt,
+    }),
+    false,
+  );
+});
+
+test("composition, cancellation and a new editor isolate an outstanding save", async () => {
+  const original = summaryDraft("Text", "https://example.test");
+  for (const replacement of [
+    undefined,
+    summaryDraft("Text", "https://example.test"),
+  ]) {
+    let current: typeof original | undefined = original;
+    const result = saveSummaryDraft(
+      original,
+      async () => true,
+      () => current,
+    );
+    current = replacement;
+    assert.equal(await result, false);
+  }
+  let calls = 0;
+  const empty = changeSummary(original, "\n");
+  assert.equal(
+    await saveSummaryDraft(
+      empty,
+      async () => {
+        calls++;
+        return true;
+      },
+      () => empty,
+    ),
+    false,
+  );
+  assert.equal(calls, 0);
+});

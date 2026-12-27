@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { contextCommands } from "@work-system/protocol/context";
+import { conversationCommands } from "@work-system/protocol/conversations";
 import { useLayoutEffect, useRef, useState } from "react";
 import { type Channel, RequestError, unavailable } from "./api";
 import {
@@ -37,18 +38,31 @@ export function useContextActions(
 
   async function run(action: ContextAction) {
     const latest = current.current;
+    const scope = ["chat", contextCommands.getThread.name];
+    const key = [...scope, summaryRequest(id, part)];
+    // A cache notification can precede the next React commit, especially
+    // with a confirmation dialog still holding its original callback.
+    const record = cache.getQueryData<ThreadSummary>(key);
+    const access =
+      latest.channel &&
+      cache.getQueryData<Channel>([
+        "chat",
+        conversationCommands.getChannel.name,
+        { channelId: latest.channel.id },
+      ]);
     if (
       busy.current ||
       latest.part !== part ||
       latest.data?.threadId !== id ||
-      !permitsContextAction(latest.channel, latest.data, part, action)
+      record?.threadId !== id ||
+      access?.id !== latest.channel?.id ||
+      !permitsContextAction(access, record, part, action)
     )
       return false;
     busy.current = true;
     const operation = { part, kind: action.kind };
     setPending(operation);
     setFailure(undefined);
-    const scope = ["chat", contextCommands.getThread.name];
     try {
       if (action.kind === "refresh") {
         const result = await api.call(contextCommands.refresh, {
@@ -67,10 +81,24 @@ export function useContextActions(
             ? { threadId: id, part, reset: true }
             : { threadId: id, part, summary: action.summary },
         );
-        // A successful save stays successful if the follow-up read goes
-        // offline. Use the server's response, never the submitted draft.
-        const key = [...scope, summaryRequest(id, part)];
-        if (saved && action.kind === "save") {
+        // An event may have started a read before the write committed.
+        // Cancel it before installing the receipt, including on inactive tabs.
+        await cache.cancelQueries({ queryKey: key, exact: true });
+        if (action.kind === "reset") {
+          // The server has discarded the edit. If reconstruction goes
+          // offline, retry only getThread, never the destructive command.
+          const remaining = cache.getQueryData<ThreadSummary>(key);
+          if (permitsContextAction(access, remaining, part, action)) {
+            await cache.resetQueries({ queryKey: key, exact: true });
+            return true;
+          }
+        } else {
+          if (!saved)
+            throw new RequestError(
+              "summary_unavailable",
+              "Couldn't save changes.",
+              0,
+            );
           cache.setQueryData<ThreadSummary>(key, (record) => {
             const prior = record?.summaries[part];
             if (
@@ -89,12 +117,14 @@ export function useContextActions(
           });
         }
       }
-      // Refresh can affect any part. Reset is rebuilt by the next read,
-      // without sending another write or asking the model twice.
-      await cache.invalidateQueries(
-        { queryKey: [...scope, { threadId: id }] },
-        { throwOnError: action.kind !== "save" },
-      );
+      // A confirmed save survives an offline follow-up read. Only an
+      // explicit refresh needs to wait for the replacement text.
+      if (action.kind === "refresh")
+        await cache.invalidateQueries(
+          { queryKey: [...scope, { threadId: id }] },
+          { throwOnError: true },
+        );
+      else void cache.invalidateQueries({ queryKey: key, exact: true });
       return true;
     } catch (error) {
       setFailure({ ...operation, error });

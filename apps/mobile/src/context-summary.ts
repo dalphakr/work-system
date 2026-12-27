@@ -1,4 +1,4 @@
-import type { contextCommands } from "@work-system/protocol/context";
+import { contextCommands } from "@work-system/protocol/context";
 import type { Channel, CommandOutput } from "./api";
 import { type Caret, tokens } from "./composer-text";
 
@@ -138,6 +138,23 @@ export function summaryContent(
   };
 }
 
+// The protocol counts trimmed Markdown in UTF-16 units, including every
+// destination. Checking visible text alone lets overlong edits through.
+export function validSummary(
+  threadId: string,
+  part: SummaryPart,
+  summary: string,
+) {
+  return (
+    !!summary.trim() &&
+    contextCommands.editThread.input.safeParse({
+      threadId,
+      part,
+      summary,
+    }).success
+  );
+}
+
 type Access = Pick<Channel, "joined" | "canPost" | "archived">;
 export type ContextAction =
   | { kind: "refresh" }
@@ -155,7 +172,8 @@ export function permitsContextAction(
   if (unavailable) return false;
   if (action.kind === "refresh") return true;
   if (!canEditSummary(channel, data, part)) return false;
-  if (action.kind === "save") return !!action.summary.trim();
+  if (action.kind === "save")
+    return validSummary(data.threadId, part, action.summary);
   // The confirmation can stay open across a peer's edit.
   return (
     !!saved?.editedBy &&
