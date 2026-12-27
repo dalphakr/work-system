@@ -12,10 +12,10 @@ final class PhoneFlow: XCTestCase {
         func mark(_ key:String, _ current:String, _ state:String) {
             let entries = labels.map { name -> [String:Any] in
                 let item = app.tabBars.buttons[name].firstMatch
-                if !item.exists { return ["label":name,"exists":false] }
-                let frame = item.frame
-                return ["label":item.label,"exists":true,"value":String(describing:item.value ?? ""),
-                        "selected":item.isSelected,"hit":item.isHittable,"frame":[frame.minX,frame.minY,frame.width,frame.height]]
+                guard let attributes = try? item.snapshot() else { return ["label":name,"exists":false] }
+                let frame = attributes.frame
+                return ["label":attributes.label,"exists":true,"value":String(describing:attributes.value ?? ""),
+                        "selected":attributes.isSelected,"hit":item.isHittable,"frame":[frame.minX,frame.minY,frame.width,frame.height]]
             }
             let log:[String:Any]=["key":key,"run":state,"current":current,"time":Date().timeIntervalSince1970,"items":entries]
             print("TAB_READOUT:", String(data:infoData(log),encoding:.utf8)!)
@@ -145,8 +145,26 @@ final class PhoneFlow: XCTestCase {
             XCTFail("Reduce Transparency missing")
             return
         }
+        func setTransparency(_ value: String) {
+            for step in 0..<4 {
+                guard theSwitch.exists, (theSwitch.value as? String) != value else {return}
+                let area = theSwitch.frame, bounds = prefs.frame
+                if area.midY > bounds.maxY-74 || area.midY < bounds.minY+101 {
+                    scrollSettings(area.midY >= bounds.midY)
+                    continue
+                }
+                print("SETTINGS_TARGET",area,bounds)
+                // In a Settings cell the accessible switch can span the
+                // entire title. Touch the visible accessory on the right.
+                let point = prefs.coordinate(withNormalizedOffset:CGVector(dx:1,dy:0))
+                    .withOffset(CGVector(dx: -66,dy:area.midY-bounds.minY))
+                if step == 2 { theSwitch.tap() }
+                else { point.tap() }
+                settle(1.35)
+            }
+        }
         let changed = (theSwitch.value as? String) != "1"
-        if changed { theSwitch.tap();settle(1.2) }
+        if changed { setTransparency("1") }
         preferencesFrame("transparency")
         print("SETTINGS_SWITCH",String(describing:theSwitch.value))
         XCTAssertEqual(theSwitch.value as? String, "1")
@@ -155,7 +173,7 @@ final class PhoneFlow: XCTestCase {
                 prefs.activate()
                 settle()
                 if theSwitch.exists && theSwitch.isHittable && theSwitch.value as? String == "1" {
-                    theSwitch.tap()
+                    setTransparency("0")
                 }
             }
             prefs.terminate()
