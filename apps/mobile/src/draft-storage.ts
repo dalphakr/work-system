@@ -3,6 +3,10 @@
 const name = "work-system-mobile-drafts";
 const bucket = "conversations";
 const legacy = "ws-mobile:1:";
+// A launch with IndexedDB temporarily unavailable can still edit, send,
+// discard or clear a draft. Replay these operations on the next healthy launch.
+const fallback = "ws-mobile:2:";
+const signedOut = "ws-mobile:clear";
 const errors = new Set<string>();
 const listeners = new Set<() => void>();
 let database: IDBDatabase | undefined;
@@ -22,26 +26,42 @@ function write(db: IDBDatabase) {
   return db.transaction(bucket, "readwrite", { durability: "strict" });
 }
 
-function legacyKeys() {
-  const keys: string[] = [];
+function backup() {
+  const entries = new Map<string, string>();
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(legacy)) keys.push(key);
+      if (
+        !key ||
+        !(
+          key === signedOut ||
+          key.startsWith(legacy) ||
+          key.startsWith(fallback)
+        )
+      )
+        continue;
+      const value = localStorage.getItem(key);
+      if (value !== null) entries.set(key, value);
     }
   } catch {}
-  return keys;
+  return entries;
 }
 
-function open() {
+function removeBackup(entries: Map<string, string>) {
+  try {
+    for (const [key, value] of entries)
+      if (localStorage.getItem(key) === value) localStorage.removeItem(key);
+  } catch {}
+}
+
+function open(entries: Map<string, string>) {
   return new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(name, 1);
     let blocked = false;
     request.onupgradeneeded = () => {
       const store = request.result.createObjectStore(bucket);
-      for (const key of legacyKeys()) {
-        const value = localStorage.getItem(key);
-        if (value) store.put(value, key.slice(legacy.length));
+      for (const [key, value] of entries) {
+        if (key.startsWith(legacy)) store.put(value, key.slice(legacy.length));
       }
     };
     request.onblocked = () => {
@@ -58,11 +78,21 @@ function open() {
 
 async function restore(load: (key: string, serialized: string) => void) {
   let db: IDBDatabase | undefined;
+  const entries = backup();
+  const changes = [...entries].filter(([key]) => key.startsWith(fallback));
+  const reset = entries.has(signedOut);
   try {
-    db = await open();
-    const tx = db.transaction(bucket, "readonly");
+    db = await open(entries);
+    const tx =
+      reset || changes.length ? write(db) : db.transaction(bucket, "readonly");
     const done = complete(tx);
     const store = tx.objectStore(bucket);
+    if (reset) store.clear();
+    for (const [key, value] of changes) {
+      const id = key.slice(fallback.length);
+      if (value === "null") store.delete(id);
+      else store.put(value, id);
+    }
     const keys = store.getAllKeys();
     const records = store.getAll();
     await done;
@@ -72,20 +102,26 @@ async function restore(load: (key: string, serialized: string) => void) {
       if (typeof key === "string" && typeof record === "string")
         load(key, record);
     }
-    db.onversionchange = () => db?.close();
+    db.onversionchange = db.onclose = () => {
+      if (database === db) database = undefined;
+      db?.close();
+    };
     // Only clean up the previous format after the import transaction and
     // recovery have both completed. Never restore it on top of newer data.
-    try {
-      for (const key of legacyKeys()) localStorage.removeItem(key);
-    } catch {}
+    removeBackup(entries);
   } catch {
     db?.close();
     database = undefined;
     // Same-origin storage remains available on engines without IndexedDB.
-    for (const key of legacyKeys()) {
-      const value = localStorage.getItem(key);
-      if (value) load(key.slice(legacy.length), value);
+    if (!reset) {
+      for (const [key, value] of entries) {
+        if (!key.startsWith(legacy)) continue;
+        const id = key.slice(legacy.length);
+        if (!entries.has(fallback + id)) load(id, value);
+      }
     }
+    for (const [key, value] of changes)
+      if (value !== "null") load(key.slice(fallback.length), value);
   }
 }
 
@@ -115,8 +151,8 @@ function notify(key: string, failed: boolean) {
 export function persistDraft(key: string, serialized: string | null) {
   try {
     if (!database) {
-      if (serialized === null) localStorage.removeItem(legacy + key);
-      else localStorage.setItem(legacy + key, serialized);
+      localStorage.setItem(fallback + key, serialized ?? "null");
+      localStorage.removeItem(legacy + key);
       notify(key, false);
       return true;
     }
@@ -146,14 +182,19 @@ export function persistDraft(key: string, serialized: string | null) {
 export async function eraseDraftStorage() {
   revision.clear();
   errors.clear();
+  removeBackup(backup());
+  // Even a sign-out without database access must invalidate prior records.
   try {
-    for (const key of legacyKeys()) localStorage.removeItem(key);
+    localStorage.setItem(signedOut, "1");
   } catch {}
   if (!database) return;
   try {
     const tx = write(database);
     tx.objectStore(bucket).clear();
     await complete(tx);
+    try {
+      localStorage.removeItem(signedOut);
+    } catch {}
   } catch {
     database.close();
     database = undefined;
