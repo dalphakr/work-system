@@ -1,526 +1,431 @@
 import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  MinusIcon,
-  PlusIcon,
+  ArrowRightIcon,
+  DownloadIcon,
+  FileXIcon,
   RotateCwIcon,
   SearchIcon,
-  XIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
 } from "lucide-react";
 import {
   getDocument,
   PasswordResponses,
   type PDFDocumentProxy,
-  type PDFPageProxy,
-  type RenderTask,
-  Util,
 } from "pdfjs-dist/legacy/build/pdf.mjs";
 import "pdfjs-dist/legacy/build/pdf.worker.min.mjs";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { z } from "zod";
-
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useOpenLink } from "../reader-navigation";
-
-import { IconButton, Loading, Problem } from "../ui";
-import { useApp, useScreenState } from "../workspace";
+import { Loading, Problem } from "../ui";
+import { useScreenState } from "../workspace";
+import type { FileAction } from "./actions";
 import { type Match, pageMatches, pdfSearchTerm } from "./find";
+import { FindDock, GoToPage, PagePill, Password } from "./pdf-controls";
+import { pageLayout } from "./pdf-layout";
+import { content, PdfPage } from "./pdf-page";
 import "./pdf.css";
 
 type Challenge = { resume: (password: string) => void; wrong: boolean };
+type Tools = {
+  setTools: (items: FileAction[] | undefined) => void;
+  name: string;
+};
+type Results = {
+  filter: string;
+  matches: Match[];
+  pages: Map<number, Match[]>;
+  error?: unknown;
+};
 
-const svgNS = "http://www.w3.org/2000/svg";
-const link = z.object({
-  subtype: z.literal("Link"),
-  rect: z.tuple([z.number(), z.number(), z.number(), z.number()]),
-  url: z.string().optional(),
-  dest: z.union([z.string(), z.array(z.unknown())]).optional(),
-});
-
-async function content(page: PDFPageProxy) {
-  const data = await page.getTextContent();
-  return data.items.flatMap((it) => ("str" in it ? [it] : []));
-}
-
-/** Keep the canvas as the glyph source and align selection, links and highlights to its rotated viewport. */
-async function textOverlay(
-  doc: PDFDocumentProxy,
-  page: PDFPageProxy,
-  rotation: number,
-  open: (href: string | number) => void,
-) {
-  const layer = document.createElementNS(svgNS, "svg");
-  const viewport = page.getViewport({ scale: 1, rotation });
-  layer.setAttribute(
-    "viewBox",
-    [0, 0, viewport.width, viewport.height].join(" "),
-  );
-  layer.classList.add("m-pdf-text");
-  const [runs, links] = await Promise.all([
-    content(page),
-    page.getAnnotations().catch(() => []),
-  ]);
-  let offset = 0;
-  for (const run of runs) {
-    const [a, b, c, d, x, y] = Util.transform(
-      viewport.transform,
-      run.transform,
-    );
-    const text = document.createElementNS(svgNS, "text");
-    text.setAttribute(
-      "transform",
-      "translate(" +
-        x +
-        " " +
-        y +
-        ") rotate(" +
-        (Math.atan2(b, a) * 180) / Math.PI +
-        ")",
-    );
-    text.setAttribute("font-size", String(Math.hypot(c, d)));
-    if (run.width > 0) {
-      text.setAttribute("textLength", String(run.width * viewport.userUnit));
-      text.setAttribute("lengthAdjust", "spacingAndGlyphs");
-    }
-    text.dataset.start = String(offset);
-    const str = run.str.normalize();
-    offset += str.length;
-    text.textContent = str;
-    text.dataset.end = String(offset);
-    if (run.hasEOL) offset++;
-    layer.append(text);
-  }
-  for (const raw of links) {
-    const item = link.safeParse(raw).data;
-    if (!item) continue;
-    const { url, dest, rect } = item;
-    if (!dest && (!url || !/^https?:\/\//i.test(url))) continue;
-    const [x, y] = viewport.convertToViewportPoint(rect[0], rect[1]);
-    const [r, b] = viewport.convertToViewportPoint(rect[2], rect[3]);
-    const anchor = document.createElementNS(svgNS, "a");
-    const box = document.createElementNS(svgNS, "rect");
-    anchor.setAttribute("href", "#");
-    anchor.setAttribute("aria-label", url ?? "Go to destination");
-    box.setAttribute("x", String(Math.min(x, r)));
-    box.setAttribute("y", String(Math.min(y, b)));
-    box.setAttribute("height", String(Math.abs(b - y)));
-    box.setAttribute("width", String(Math.abs(r - x)));
-    anchor.append(box);
-    anchor.addEventListener("click", (event) => {
-      event.preventDefault();
-      if (!dest) {
-        if (url) open(url);
-        return;
-      }
-      void (async () => {
-        const target =
-          typeof dest === "string" ? await doc.getDestination(dest) : dest;
-        const ref = target?.[0];
-        const number =
-          typeof ref === "number"
-            ? ref
-            : await doc.getPageIndex(
-                z.object({ num: z.number(), gen: z.number() }).parse(ref),
-              );
-        if (layer.isConnected && number >= 0 && number < doc.numPages)
-          open(number + 1);
-      })().catch(() => {});
-    });
-    layer.append(anchor);
-  }
-  return layer;
-}
-function mark(layer: Element, current?: Match) {
-  for (const el of layer.querySelectorAll("[data-find]")) el.remove();
-  if (!current) return;
-  for (const text of layer.querySelectorAll<SVGTextElement>("text")) {
-    const start = Number(text.dataset.start),
-      end = Number(text.dataset.end);
-    if (
-      start >= current.offset + current.length ||
-      end <= current.offset ||
-      !text.textContent
-    )
-      continue;
-    const width = Math.max(1, text.textContent.length),
-      box = text.getBBox();
-    const from = Math.max(0, current.offset - start) / width,
-      to = Math.min(width, current.offset + current.length - start) / width;
-    const bg = document.createElementNS(svgNS, "rect");
-    bg.dataset.find = "true";
-    bg.setAttribute("transform", text.getAttribute("transform") ?? "");
-    bg.setAttribute("x", String(box.x + from * box.width));
-    bg.setAttribute("y", String(box.y));
-    bg.setAttribute("width", String(Math.max(1, (to - from) * box.width)));
-    bg.setAttribute("height", String(box.height));
-    layer.prepend(bg);
-  }
-}
-
-function Reader({ doc, initial }: { doc: PDFDocumentProxy; initial: number }) {
-  const ui = useApp();
-  const [requested, select] = useScreenState(
-    "pdf.page",
-    Math.min(Math.max(1, initial), doc.numPages),
-  );
-  const number = Math.min(requested, doc.numPages);
-  const [turn, rotate] = useScreenState("pdf.rotate", 0);
-  const [zoom, scale] = useScreenState("pdf.zoom", 1);
-  const [finding, find] = useState(false);
-  const [term, type] = useState(""),
-    [composing, ime] = useState(false);
-  const filter = pdfSearchTerm(term);
-  const [result, found] = useState<{
-    filter: string;
-    matches: Match[];
-    error?: unknown;
-  }>();
+function useFind(doc: PDFDocumentProxy) {
+  const [filter, change] = useState("");
+  const edit = useCallback((s: string) => change(pdfSearchTerm(s)), []);
+  const [result, found] = useState<Results>();
   const [index, setIndex] = useState(0);
-  const scanning = Boolean(filter && result?.filter !== filter);
-  const matches = filter && result?.filter === filter ? result.matches : [];
-  const current = matches[index];
-  const port = useRef<HTMLDivElement>(null);
-  const target = useRef<HTMLDivElement>(null);
-  const [width, size] = useState(0);
-  const [problem, fail] = useState<unknown>();
-  const [ready, show] = useState<{
-    layer: SVGSVGElement | null;
-    page: number;
-  }>();
-  const openLink = useOpenLink();
-  const open = useRef<(href: string | number) => void>(() => {});
-  open.current = (href) => {
-    if (typeof href === "number") {
-      select(href);
-      return;
-    }
-    openLink(href);
-  };
-  useLayoutEffect(() => {
-    const root = port.current;
-    if (!root) return;
-    const observer = new ResizeObserver(() => size(root.clientWidth));
-    observer.observe(root);
-    return () => observer.disconnect();
-  }, []);
+  const cache = useMemo(() => new Map<number, string>(), [doc]);
   useEffect(() => {
-    // Android can keep even a complete word marked until the next space.
-    // Debounce the live value without committing it or replacing the field.
-    found(undefined);
     setIndex(0);
+    found(undefined);
     if (!filter) return;
     let disposed = false;
+    const pages = new Map<number, Match[]>();
+    const matches: Match[] = [];
     const scan = async () => {
-      const list: Match[] = [];
-      for (let page = 1; page <= doc.numPages; page++) {
-        const pdfPage = await doc.getPage(page);
-        if (disposed) return;
-        const runs = await content(pdfPage);
-        if (disposed) return;
-        const text = runs
-          .map((t) => t.str.normalize() + (t.hasEOL ? " " : ""))
-          .join("");
-        for (const hit of pageMatches(text, filter, page)) list.push(hit);
-        if (page % 12 === 0)
+      for (let n = 1; n <= doc.numPages; n++) {
+        let text = cache.get(n);
+        if (text === undefined) {
+          const page = await doc.getPage(n);
+          if (disposed) return;
+          const runs = await content(page);
+          if (disposed) return;
+          text = runs
+            .map((t) => t.str.normalize() + (t.hasEOL ? " " : ""))
+            .join("");
+          if (cache.size < 256 && text.length <= 32768) cache.set(n, text);
+        }
+        const hits = pageMatches(text, filter, n);
+        if (hits.length) pages.set(n, hits);
+        for (const hit of hits) matches.push(hit);
+        if (n % 12 === 0)
           await new Promise((resolve) => setTimeout(resolve, 0));
         if (disposed) return;
       }
-      found({ filter, matches: list });
-      if (list[0]) select(list[0].page);
+      found({ filter, pages, matches });
     };
     const timer = setTimeout(() => {
       void scan().catch((error) => {
-        if (!disposed) found({ filter, matches: [], error });
+        if (!disposed) found({ filter, pages: new Map(), matches: [], error });
       });
     }, 230);
     return () => {
       disposed = true;
       clearTimeout(timer);
     };
-  }, [doc, filter, select]);
-  useEffect(() => {
-    const root = target.current,
-      frame = port.current;
-    if (!root || !frame || !width) return;
-    let render: RenderTask | undefined,
-      disposed = false;
-    fail(undefined);
-    show(undefined);
-    const canvas = document.createElement("canvas");
-    void (async () => {
-      const page = await doc.getPage(number);
-      if (disposed) return;
-      const rotation = (page.rotate + turn) % 360;
-      const base = page.getViewport({ scale: 1, rotation });
-      const ratio = (Math.max(1, width - 24) * zoom) / base.width;
-      const resolution = Math.min(
-        Math.max(1, devicePixelRatio),
-        Math.sqrt(9000000 / (base.width * base.height * ratio * ratio)),
-        8192 / (Math.max(base.width, base.height) * ratio),
-      );
-      const view = page.getViewport({ scale: ratio * resolution, rotation });
-      canvas.width = Math.ceil(view.width);
-      canvas.height = Math.ceil(view.height);
-      root.style.width = `${base.width * ratio}px`;
-      root.style.height = `${base.height * ratio}px`;
-      frame.scrollTop = 0;
-      frame.scrollLeft = 0;
-      root.replaceChildren(canvas);
-      render = page.render({ canvas, viewport: view });
-      const [, layer] = await Promise.all([
-        render.promise,
-        textOverlay(doc, page, rotation, (href) => open.current(href)).catch(
-          () => null,
-        ),
-      ]);
-      if (disposed) return;
-      if (layer) root.append(layer);
-      show({ layer, page: number });
-    })().catch((e) => {
-      if (!disposed) fail(e);
-    });
-    return () => {
-      disposed = true;
-      render?.cancel();
-      canvas.width = 0;
-      canvas.height = 0;
-      root.replaceChildren();
-    };
-  }, [doc, number, turn, width, zoom]);
-  // React may batch both transitions of a boolean "ready" into one render.
-  // A replacement SVG needs marking even when the match has not changed.
-  useLayoutEffect(() => {
-    const layer = ready?.layer;
-    if (!layer?.isConnected || ready?.page !== number) return;
-    mark(layer, current?.page === number ? current : undefined);
-    layer
-      .querySelector("[data-find]")
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [ready, current, number]);
-  const move = (offset: number) => {
-    if (!matches.length) return;
-    const next = (index + offset + matches.length) % matches.length;
-    const m = matches[next];
-    if (m) {
-      select(m.page);
-      setIndex(next);
-    }
+  }, [doc, cache, filter]);
+  const ready = result?.filter === filter ? result : undefined;
+  const count = ready?.matches.length ?? 0;
+  return {
+    current: ready?.matches[index],
+    pages: ready?.pages,
+    error: ready?.error,
+    props: {
+      count,
+      index,
+      pending: Boolean(filter && !ready),
+      failed: !!ready?.error,
+      move: (by: number) => {
+        if (count) setIndex((i) => (i + by + count) % count);
+      },
+      change: edit,
+    },
   };
-  const input = useRef<HTMLInputElement>(null);
-  const touch = useRef<{ x: number; y: number } | undefined>(undefined);
+}
+
+function Reader({
+  doc,
+  initial,
+  setTools,
+}: Tools & { doc: PDFDocumentProxy; initial: number }) {
+  const [page, select] = useScreenState("pdf.page", initial);
+  const start = useRef(Math.max(1, Math.min(page, doc.numPages)));
+  const [turn, rotate] = useScreenState("pdf.rotate", 0);
+  const [zoom, scale] = useScreenState("pdf.zoom", 1);
+  const [dock, setDock] = useState<"find" | "go">();
+  const port = useRef<HTMLDivElement>(null);
+  const [width, size] = useState(0);
+  const [ratios, setRatios] = useState(() => new Map<number, number>());
+  const measure = useCallback((number: number, ratio: number) => {
+    if (Number.isFinite(ratio) && ratio > 0)
+      setRatios((prev) =>
+        prev.get(number) === ratio ? prev : new Map(prev).set(number, ratio),
+      );
+  }, []);
+  const layout = useMemo(
+    () => pageLayout(doc.numPages, width * zoom, turn, ratios),
+    [doc.numPages, width, zoom, turn, ratios],
+  );
+  const anchor = useRef<
+    | {
+        n: number;
+        top: number;
+        left: number;
+        fraction: number;
+        horizontal: number;
+      }
+    | undefined
+  >(undefined);
+  const previous = useRef<typeof layout | undefined>(undefined);
+  const [range, setRange] = useState({
+    first: start.current,
+    last: start.current,
+  });
+  const { current, pages, error, props } = useFind(doc);
+  const track = useCallback(() => {
+    const frame = port.current;
+    if (!frame || !layout.width) return;
+    const { first, last, current } = layout.windowAt(
+      frame.scrollTop,
+      frame.clientHeight,
+    );
+    setRange((old) =>
+      old.first === first && old.last === last ? old : { first, last },
+    );
+    select(current);
+  }, [layout, select]);
+  const jump = useCallback(
+    (number: number) => {
+      const frame = port.current;
+      if (!frame || !layout.width) return;
+      frame.scrollTop = layout.top(number) - 8;
+      frame.scrollLeft = 0;
+      track();
+    },
+    [layout, track],
+  );
+  const link = useOpenLink();
+  const onOpen = useRef<(href: string | number) => void>(() => {});
+  onOpen.current = (href) =>
+    typeof href === "number" ? jump(href) : link(href);
+  const open = useCallback((href: string | number) => onOpen.current(href), []);
+  useLayoutEffect(() => {
+    const frame = port.current;
+    if (!frame) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      size(Math.max(1, entry.contentRect.width - 24));
+      track();
+    });
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, [track]);
+  useLayoutEffect(() => {
+    const frame = port.current;
+    if (!layout.width || !frame) return;
+    const old = previous.current;
+    previous.current = layout;
+    if (!old) {
+      jump(start.current);
+      return;
+    }
+    const focus = anchor.current;
+    if (focus) {
+      anchor.current = undefined;
+      frame.scrollTop =
+        layout.top(focus.n) +
+        focus.fraction * layout.height(focus.n) -
+        focus.top;
+      frame.scrollLeft = 12 + focus.horizontal * layout.width - focus.left;
+      track();
+      return;
+    }
+    // Keep the same position in the first visible page as a mixed-size
+    // document reports actual dimensions, and on width or scale changes.
+    const n = old.at(frame.scrollTop + 8);
+    const fraction = (frame.scrollTop + 8 - old.top(n)) / old.height(n);
+    frame.scrollTop = layout.top(n) + fraction * layout.height(n) - 8;
+    frame.scrollLeft *= layout.width / old.width;
+    track();
+  }, [layout, track, jump]);
+  useEffect(() => {
+    const frame = port.current;
+    if (!frame) return;
+    const zoomAt = (next: number, x: number, y: number) => {
+      if (next === zoom) return;
+      const bounds = frame.getBoundingClientRect();
+      const left = x - bounds.left;
+      const top = y - bounds.top;
+      const n = layout.at(frame.scrollTop + top);
+      anchor.current = {
+        n,
+        top,
+        left,
+        fraction: (frame.scrollTop + top - layout.top(n)) / layout.height(n),
+        horizontal: (frame.scrollLeft + left - 12) / layout.width,
+      };
+      scale(next);
+    };
+    const double = (event: MouseEvent) => {
+      if (
+        !(event.target instanceof Element && event.target.closest("a")) &&
+        !window.getSelection()?.toString()
+      )
+        zoomAt(zoom > 1 ? 1 : 2, event.clientX, event.clientY);
+    };
+    let pinch:
+      | { x: number; y: number; distance: number; next: number }
+      | undefined;
+    function touch(event: TouchEvent) {
+      const [a, b] = Array.from(event.touches);
+      if (!a || !b || event.touches.length !== 2) return;
+      if (event.cancelable) event.preventDefault();
+      const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      if (!pinch) {
+        pinch = {
+          x: (a.clientX + b.clientX) / 2,
+          y: (a.clientY + b.clientY) / 2,
+          distance: Math.max(distance, 1),
+          next: zoom,
+        };
+      } else {
+        pinch.next = Math.max(
+          1,
+          Math.min(4, (zoom * distance) / pinch.distance),
+        );
+        const stack = frame?.firstElementChild;
+        if (stack instanceof HTMLElement && frame) {
+          const rect = frame.getBoundingClientRect();
+          stack.style.transformOrigin = `${pinch.x - rect.left + frame.scrollLeft}px ${pinch.y - rect.top + frame.scrollTop}px`;
+          stack.style.transform = `scale(${pinch.next / zoom})`;
+        }
+      }
+    }
+    function finish(e?: TouchEvent) {
+      if (!pinch) return;
+      const stack = frame?.firstElementChild;
+      if (stack instanceof HTMLElement) stack.style.transform = "";
+      if (e?.type === "touchend") zoomAt(pinch.next, pinch.x, pinch.y);
+      pinch = undefined;
+    }
+    frame.addEventListener("dblclick", double);
+    frame.addEventListener("touchstart", touch, { passive: false });
+    frame.addEventListener("touchmove", touch, { passive: false });
+    frame.addEventListener("touchend", finish);
+    frame.addEventListener("touchcancel", finish);
+    return () => {
+      finish();
+      frame.removeEventListener("dblclick", double);
+      frame.removeEventListener("touchstart", touch);
+      frame.removeEventListener("touchmove", touch);
+      frame.removeEventListener("touchend", finish);
+      frame.removeEventListener("touchcancel", finish);
+    };
+  }, [scale, layout, zoom]);
+  const lastHit = useRef<Match | undefined>(undefined);
+  useLayoutEffect(() => {
+    const frame = port.current;
+    if (current && frame && current !== lastHit.current) {
+      const top = layout.top(current.page);
+      if (
+        top >= frame.scrollTop + frame.clientHeight ||
+        top + layout.height(current.page) <= frame.scrollTop
+      )
+        jump(current.page);
+    }
+    lastHit.current = current;
+  }, [current, jump, layout]);
+  const close = useCallback(() => {
+    setDock(undefined);
+    props.change("");
+  }, [props.change]);
+  useEffect(() => {
+    if (dock !== "find") props.change("");
+    if (!dock) return;
+    const back = (event: Event) => {
+      event.preventDefault();
+      close();
+    };
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.isComposing) back(event);
+    };
+    window.addEventListener("reader-back", back);
+    window.addEventListener("keydown", keyboard);
+    return () => {
+      window.removeEventListener("reader-back", back);
+      window.removeEventListener("keydown", keyboard);
+    };
+  }, [dock, close, props.change]);
+  useLayoutEffect(() => {
+    setTools([
+      {
+        title: "Find in PDF",
+        icon: SearchIcon,
+        image: "magnifyingglass",
+        run: () => setDock("find"),
+      },
+      {
+        title: "Go to page",
+        icon: ArrowRightIcon,
+        image: "arrow.right",
+        run: () => setDock("go"),
+      },
+      {
+        title: "Zoom in",
+        icon: ZoomInIcon,
+        image: "plus.magnifyingglass",
+        disabled: zoom >= 4,
+        run: () => scale((value) => Math.min(4, value + 0.5)),
+      },
+      {
+        title: "Zoom out",
+        icon: ZoomOutIcon,
+        image: "minus.magnifyingglass",
+        disabled: zoom <= 1,
+        run: () => scale((value) => Math.max(1, value - 0.5)),
+      },
+      {
+        title: "Rotate",
+        icon: RotateCwIcon,
+        image: "rotate.right",
+        run: () => rotate((value) => (value + 90) % 360),
+      },
+    ]);
+    return () => setTools(undefined);
+  }, [setTools, zoom, scale, rotate]);
+
   return (
     <>
-      {finding && (
-        <div className="m-pdf-find">
-          <input
-            ref={input}
-            type="search"
-            aria-label="Find in PDF"
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            aria-invalid={
-              !!filter &&
-              !scanning &&
-              !matches.length &&
-              !composing &&
-              !result?.error
-            }
-            onInput={(e) => type(e.currentTarget.value)}
-            onCompositionStart={() => ime(true)}
-            onCompositionEnd={(e) => {
-              type(e.currentTarget.value);
-              ime(false);
-            }}
-            onKeyDown={(e) => {
-              if (
-                !composing &&
-                !e.nativeEvent.isComposing &&
-                e.nativeEvent.keyCode !== 229 &&
-                e.key === "Enter"
-              )
-                move(e.shiftKey ? -1 : 1);
-            }}
-          />
-          <small aria-live="polite">
-            {!filter
-              ? ""
-              : scanning || (composing && !matches.length)
-                ? "…"
-                : result?.error
-                  ? ""
-                  : matches.length
-                    ? `${index + 1}/${matches.length}`
-                    : "No results"}
-          </small>
-          <IconButton
-            icon={ArrowUpIcon}
-            label="Previous result"
-            onMouseDown={(event) => event.preventDefault()}
-            disabled={!matches.length}
-            onClick={() => move(-1)}
-          />
-          <IconButton
-            icon={ArrowDownIcon}
-            label="Next result"
-            onMouseDown={(event) => event.preventDefault()}
-            disabled={!matches.length}
-            onClick={() => move(1)}
-          />
-          <IconButton
-            icon={XIcon}
-            label="Close find"
-            onClick={() => {
-              type("");
-              ime(false);
-              find(false);
-            }}
-          />
-        </div>
-      )}
-      <div
-        className="m-pdf-port"
-        ref={port}
-        onTouchStart={(e) => {
-          const t = e.touches[0];
-          touch.current =
-            t && e.touches.length === 1 && t.clientX > 32
-              ? { x: t.clientX, y: t.clientY }
-              : undefined;
-        }}
-        onTouchEnd={(e) => {
-          const start = touch.current,
-            t = e.changedTouches[0];
-          touch.current = undefined;
-          if (
-            !start ||
-            !t ||
-            zoom !== 1 ||
-            Math.abs(t.clientY - start.y) > 40 ||
-            Math.abs(t.clientX - start.x) < 70
-          )
-            return;
-          select(
-            Math.max(
-              1,
-              Math.min(doc.numPages, number + (t.clientX > start.x ? -1 : 1)),
-            ),
-          );
-        }}
-      >
-        <div className="m-pdf-paper" ref={target} />
-        {!ready && !problem && <Loading label="Rendering page…" />}
-        <Problem
-          error={
-            problem ?? (filter === result?.filter ? result?.error : undefined)
-          }
-        />
+      <div className="m-pdf-port" ref={port} onScroll={track}>
+        {width > 0 && (
+          <div
+            className="fr-pdf-stack"
+            style={{ width: layout.width + 24, height: layout.end }}
+          >
+            {Array.from({ length: range.last - range.first + 1 }, (_, i) => {
+              const n = i + range.first;
+              return (
+                <PdfPage
+                  key={n}
+                  doc={doc}
+                  number={n}
+                  turn={turn}
+                  width={layout.width}
+                  height={layout.height(n)}
+                  top={layout.top(n)}
+                  measure={measure}
+                  open={open}
+                  hits={pages?.get(n)}
+                  current={current?.page === n ? current : undefined}
+                />
+              );
+            })}
+          </div>
+        )}
       </div>
-      <nav className="m-pdf-controls" aria-label="PDF controls">
-        <IconButton
-          label="Previous page"
-          icon={ChevronLeftIcon}
-          disabled={number <= 1}
-          onClick={() => select(number - 1)}
+      <Problem error={error} />
+      {dock === "find" ? (
+        <FindDock {...props} close={close} />
+      ) : dock === "go" ? (
+        <GoToPage
+          current={page}
+          count={doc.numPages}
+          jump={jump}
+          close={close}
         />
-        <button
-          type="button"
-          onClick={() =>
-            ui.show(
-              "Go to page",
-              <Go current={number} max={doc.numPages} select={select} />,
-            )
-          }
-        >
-          {number} / {doc.numPages}
-        </button>
-        <IconButton
-          label="Next page"
-          icon={ChevronRightIcon}
-          disabled={number >= doc.numPages}
-          onClick={() => select(number + 1)}
+      ) : (
+        <PagePill
+          current={page}
+          count={doc.numPages}
+          zoom={zoom}
+          reset={() => scale(1)}
+          find={() => setDock("find")}
+          go={() => setDock("go")}
         />
-        <IconButton
-          label="Zoom out"
-          icon={MinusIcon}
-          onClick={() => scale(zoom - 0.5)}
-          disabled={zoom <= 1}
-        />
-        <IconButton
-          label="Zoom in"
-          icon={PlusIcon}
-          onClick={() => scale(zoom + 0.5)}
-          disabled={zoom >= 4}
-        />
-        <IconButton
-          label="Rotate"
-          icon={RotateCwIcon}
-          onClick={() => rotate((turn + 90) % 360)}
-        />
-        <IconButton
-          label="Find"
-          icon={SearchIcon}
-          onClick={() => {
-            find(true);
-            requestAnimationFrame(() => input.current?.focus());
-          }}
-        />
-      </nav>
+      )}
     </>
   );
 }
-function Go({
-  current,
-  max,
-  select,
-}: {
-  current: number;
-  max: number;
-  select: (page: number) => void;
-}) {
-  const ui = useApp();
-  const [target, set] = useState(String(current));
-  return (
-    <form
-      className="m-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const page = Number(target);
-        if (!Number.isInteger(page) || page < 1 || page > max) return;
-        select(page);
-        ui.close();
-      }}
-    >
-      <label>
-        Page
-        <input
-          required
-          min={1}
-          max={max}
-          type="number"
-          value={target}
-          onChange={(e) => set(e.target.value)}
-        />
-      </label>
-      <button type="submit" className="m-primary">
-        Go to page
-      </button>
-    </form>
-  );
-}
+
 export default function Pdf({
   bytes,
   page,
-}: {
+  save,
+  pending,
+  ...tools
+}: Tools & {
   bytes: Uint8Array<ArrayBuffer>;
   page?: number;
+  save: () => void;
+  pending: boolean;
 }) {
   const [doc, load] = useState<PDFDocumentProxy>();
   const [problem, fail] = useState<unknown>();
   const [challenge, request] = useState<Challenge>();
-  const [password, set] = useState("");
   useEffect(() => {
     let disposed = false;
     const asset = (folder: string) =>
@@ -551,36 +456,38 @@ export default function Pdf({
       void task.destroy();
     };
   }, [bytes]);
-  if (problem) return <Problem error={problem} />;
+  if (problem)
+    return (
+      <div className="fr-state fr-pdf-damaged" role="alert">
+        <FileXIcon size={24} strokeWidth={1.75} aria-hidden />
+        <b>Couldn't open this PDF</b>
+        <p>
+          {tools.name} may be damaged, or it isn't a PDF. Save a copy to open it
+          in another app.
+        </p>
+        <button
+          className="fr-button"
+          type="button"
+          disabled={pending}
+          onClick={save}
+        >
+          <DownloadIcon size={16} aria-hidden />
+          Save a copy
+        </button>
+      </div>
+    );
   if (challenge)
     return (
-      <form
-        className="m-form"
-        onSubmit={(e) => {
-          e.preventDefault();
+      <Password
+        wrong={challenge.wrong}
+        unlock={(password) => {
           challenge.resume(password);
-          set("");
           request(undefined);
         }}
-      >
-        <label>
-          Password
-          <input
-            required
-            type="password"
-            value={password}
-            autoComplete="off"
-            onChange={(e) => set(e.target.value)}
-          />
-        </label>
-        {challenge.wrong && <p role="alert">Incorrect password.</p>}
-        <button type="submit" className="m-primary">
-          Open PDF
-        </button>
-      </form>
+      />
     );
   return doc ? (
-    <Reader doc={doc} initial={page ?? 1} />
+    <Reader {...tools} doc={doc} initial={page ?? 1} />
   ) : (
     <Loading label="Opening PDF…" />
   );

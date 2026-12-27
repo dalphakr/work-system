@@ -1,19 +1,18 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { projectMediaFormat } from "@work-system/protocol/project-media";
 import { fileCommands } from "@work-system/protocol/projects";
 import { FileIcon } from "lucide-react";
 import { lazy, Suspense, useMemo, useState } from "react";
-import { RequestError } from "../api";
 import { DocumentBody, useBlobUrl } from "../body";
-import type { Route } from "../navigation";
+import { isDirect, nameOf, type Route } from "../navigation";
 import {
   type AttachmentBytes,
   download,
   exportCopy,
-  fileSize,
   fromBase64,
 } from "../transfer";
-import { Empty, Loading, Page, Problem } from "../ui";
+import { Loading, Page, Problem } from "../ui";
 import {
   useApp,
   useProjects,
@@ -21,12 +20,21 @@ import {
   useScreenState,
   useTask,
 } from "../workspace";
-import { FileHeader } from "./actions";
-import { Folder, Projects } from "./browser";
-import { remoteSource } from "./document-data";
+import { type FileAction, FileHeader } from "./actions";
+import { Folder, Projects, ReaderState } from "./browser";
+import { documentScope, remoteSource } from "./document-data";
+import {
+  FileError,
+  NoPreview,
+  Opening,
+  type Progress,
+  type Update,
+  VersionNotice,
+} from "./file-states";
 import { inspect } from "./kinds";
-import { AudioPlayer, Picture, VideoFailure, VideoPlayer } from "./player";
+import { AudioPlayer, Picture, VideoPlayer } from "./player";
 import { type ProjectBlob, readProjectMedia } from "./project-media";
+import { ReportFile } from "./report-screen";
 import { TextFile } from "./source";
 import "./files.css";
 import "./source.css";
@@ -44,9 +52,9 @@ export function FileScreen({
   if (route.kind === "folder") return <Folder route={route} />;
   if (route.kind === "files") return <Projects />;
   return route.kind === "file" ? (
-    <OpenFile route={route} />
+    <OpenFile key={JSON.stringify(route)} route={route} />
   ) : (
-    <OpenAttachment route={route} />
+    <OpenAttachment key={route.id} route={route} />
   );
 }
 
@@ -55,7 +63,7 @@ function OpenFile({ route }: { route: ProjectFile }) {
   const { api } = useApp();
   const project = useProjects().data?.projects.find((p) => p.id === projectId);
   const media = projectMediaFormat(path) !== null;
-  const [progress, set] = useState("");
+  const [progress, set] = useState<Progress>();
   const remote = useQuery({
     queryKey: ["files", "project-media", projectId, path, ref, refOrigin],
     enabled: media,
@@ -65,7 +73,7 @@ function OpenFile({ route }: { route: ProjectFile }) {
         api,
         { projectId, path, ref, refOrigin },
         signal,
-        (offset, total) => set(`${fileSize(offset)} / ${fileSize(total)}`),
+        (offset, total) => set({ offset, total }),
         client.getQueryData<ProjectBlob>(queryKey),
       ),
   });
@@ -93,21 +101,43 @@ function OpenFile({ route }: { route: ProjectFile }) {
   const context = [project?.name, ...path.split("/").slice(0, -1)]
     .filter(Boolean)
     .join(" / ");
+  // A newer document may arrive while reading. Keep the visible revision,
+  // including its copy action, until Refresh. Forget it immediately on lost access.
+  const [reading, setReading] = useState<ProjectBlob>();
+  const current =
+    !ref &&
+    bytes &&
+    query.isSuccess &&
+    query.data.revision &&
+    (inspect(name).kind === "markdown" || /\.pdf$/i.test(name))
+      ? { bytes, revision: query.data.revision }
+      : undefined;
+  if (reading && !current) setReading(undefined);
+  if (!reading && current) setReading(current);
+  const changed = current && reading && current.revision !== reading.revision;
   return (
     <Viewer
       origin={route}
       name={name}
+      updated={
+        changed
+          ? {
+              branch: project?.defaultBranch,
+              accept: () => setReading(current),
+            }
+          : undefined
+      }
       context={context}
       query={query}
-      bytes={bytes}
+      bytes={current && reading ? reading.bytes : bytes}
       progress={media ? progress : undefined}
-      revision={query.data?.revision}
+      revision={current && reading ? reading.revision : query.data?.revision}
     />
   );
 }
 function OpenAttachment({ route }: { route: Attachment }) {
-  const { api } = useApp();
-  const [progress, set] = useState("");
+  const { api, me } = useApp();
+  const [progress, set] = useState<Progress>();
   const query = useQuery({
     queryKey: ["files", "attachment", route.id],
     gcTime: 0,
@@ -116,15 +146,31 @@ function OpenAttachment({ route }: { route: Attachment }) {
         api,
         route.id,
         signal,
-        (offset, total) => set(`${fileSize(offset)} / ${fileSize(total)}`),
+        (offset, total) => set({ offset, total }),
         client.getQueryData<AttachmentBytes>(queryKey),
       ),
   });
+  // Only a post already visible to this member can supply an origin. Direct
+  // attachment links have no source. Do not infer one by searching the workspace.
+  const room = useRead(
+    c.getChannel,
+    { channelId: route.channelId ?? "" },
+    query.isSuccess && !!route.channelId,
+  );
+  const channel =
+    query.isSuccess && room.isSuccess && route.channelId === room.data.id
+      ? room.data
+      : undefined;
+  const context =
+    channel &&
+    ["workspace", "project", "dm", "group_dm", "self"].includes(channel.type)
+      ? `Attachment in ${isDirect(channel) ? "" : "# "}${nameOf(channel, me.member.id)}`
+      : "Attachment";
   return (
     <Viewer
       origin={route}
       name={query.data?.name ?? route.name}
-      context="Attachment"
+      context={context}
       query={query}
       bytes={query.isSuccess ? query.data.bytes : undefined}
       progress={progress}
@@ -139,32 +185,78 @@ function Viewer({
   query,
   progress,
   revision,
+  updated,
 }: {
   origin: Origin;
   name: string;
   context: string;
   bytes?: Uint8Array<ArrayBuffer>;
-  progress?: string;
+  progress?: Progress;
   revision?: string;
+  updated?: Update;
   query: {
     isPending: boolean;
     isSuccess: boolean;
     isError: boolean;
     error: unknown;
-    refetch: () => unknown;
+    refetch: () => Promise<{
+      isSuccess: boolean;
+      data?: { revision?: string } | { bytes: Uint8Array };
+    }>;
   };
 }) {
   const ui = useApp();
   const [wrap, set] = useScreenState("wrap", /\.(mdx|txt|log)$/i.test(name));
   const file = useMemo(() => inspect(name, bytes), [name, bytes]);
   const url = useBlobUrl(bytes, file.kind === "pdf" ? undefined : file.mime);
+  const [tools, setTools] = useState<FileAction[]>();
   const saveTask = useTask();
   const save = () =>
     saveTask.run(async () => {
       if (bytes && query.isSuccess && (await exportCopy(name, bytes)))
         ui.toast("Copy saved");
     });
-  const refresh = () => void query.refetch();
+  const cache = useQueryClient();
+  const projectFile = origin.kind === "file" ? origin : undefined;
+  const refresh =
+    updated?.accept ??
+    (async () => {
+      const result = await query.refetch();
+      if (
+        projectFile &&
+        file.kind === "markdown" &&
+        result.isSuccess &&
+        result.data &&
+        "revision" in result.data &&
+        result.data.revision === revision
+      ) {
+        const binding = remoteSource(projectFile, revision);
+        if (binding)
+          void cache.invalidateQueries({
+            queryKey: [
+              "data",
+              "document",
+              documentScope(
+                ui.me.workspace.id,
+                ui.me.member.id,
+                binding,
+                ui.connection,
+              ),
+            ],
+          });
+      }
+    });
+  const notice =
+    projectFile &&
+    bytes?.length &&
+    (file.kind === "markdown" || file.kind === "pdf") ? (
+      <VersionNotice file={projectFile} name={name} updated={updated} />
+    ) : null;
+  const empty = (
+    <div className="fr-centered">
+      <ReaderState icon={FileIcon} title="This file is empty" />
+    </div>
+  );
   const header = (
     <FileHeader
       origin={origin}
@@ -173,6 +265,7 @@ function Viewer({
       bytes={query.isSuccess ? bytes : undefined}
       revision={revision}
       wrap={wrap}
+      tools={bytes && file.kind === "pdf" ? tools : undefined}
       toggle={file.kind === "text" ? () => set(!wrap) : undefined}
       save={save}
       pending={saveTask.pending}
@@ -182,25 +275,44 @@ function Viewer({
   if (query.isPending)
     return (
       <Page header={header}>
-        <Loading label={progress || "Opening file…"} />
+        <Opening
+          name={name}
+          text={
+            !!projectFile &&
+            (file.kind === "markdown" || file.kind === "text") &&
+            !/\.(zip|xlsx|docx|pptx)$/i.test(name)
+          }
+          progress={progress}
+        />
       </Page>
     );
   if (!query.isSuccess || !bytes)
     return (
       <Page header={header}>
-        {file.kind === "video" &&
-        (!(query.error instanceof RequestError) || query.error.status === 0) ? (
-          <VideoFailure name={name} retry={refresh} />
-        ) : (
-          <Problem error={query.error} retry={refresh} />
-        )}
+        <FileError file={projectFile} error={query.error} retry={refresh} />
       </Page>
+    );
+  if (file.kind === "markdown")
+    return (
+      <ReportFile header={header} key={revision}>
+        <Problem error={saveTask.error} />
+        {notice}
+        {bytes.length ? (
+          <Markdown
+            text={file.text ?? ""}
+            origin={origin}
+            revision={revision}
+          />
+        ) : (
+          empty
+        )}
+      </ReportFile>
     );
   return (
     <Page header={header} className={`m-file m-file-${file.kind}`}>
       <Problem error={saveTask.error} />
       {!bytes.length ? (
-        <Empty>This file is empty.</Empty>
+        empty
       ) : file.kind === "text" ? (
         <TextFile
           text={file.text ?? ""}
@@ -208,22 +320,33 @@ function Viewer({
           endLine={origin.kind === "file" ? origin.endLine : undefined}
           line={origin.kind === "file" ? origin.line : undefined}
         />
-      ) : file.kind === "markdown" ? (
-        <Markdown text={file.text ?? ""} origin={origin} revision={revision} />
       ) : file.kind === "pdf" ? (
-        <Suspense fallback={<Loading label="Opening PDF…" />}>
-          <Pdf key={revision} bytes={bytes} page={origin.page} />
-        </Suspense>
+        <>
+          {notice}
+          <Suspense fallback={<Opening name={name} />}>
+            <Pdf
+              key={revision}
+              bytes={bytes}
+              page={origin.page}
+              name={name}
+              save={save}
+              pending={saveTask.pending}
+              setTools={setTools}
+            />
+          </Suspense>
+        </>
       ) : file.kind === "binary" ? (
-        <Empty icon={FileIcon}>
-          No preview available.
-          <button type="button" className="m-outline" onClick={save}>
-            Save a copy
-          </button>
-        </Empty>
+        <NoPreview
+          name={name}
+          size={bytes.length}
+          save={save}
+          pending={saveTask.pending}
+        />
       ) : url ? (
         <Media
           key={url}
+          save={save}
+          pending={saveTask.pending}
           retry={refresh}
           size={bytes.length}
           url={url}
@@ -275,6 +398,8 @@ function Markdown({
   );
 }
 function Media({
+  save,
+  pending,
   url,
   size,
   retry,
@@ -282,6 +407,8 @@ function Media({
   name,
   origin,
 }: {
+  save: () => void;
+  pending: boolean;
   url: string;
   size: number;
   retry: () => void;
@@ -331,7 +458,17 @@ function Media({
     return undefined;
   }, [ref, files.isSuccess, files.data, path, sidecar.isSuccess, sidecar.data]);
   const track = useBlobUrl(captions, "text/vtt");
-  if (kind === "image") return <Picture name={name} url={url} />;
+  if (kind === "image")
+    return (
+      <Picture
+        name={name}
+        url={url}
+        save={save}
+        pending={pending}
+        size={size}
+        retry={retry}
+      />
+    );
   const Player = kind === "audio" ? AudioPlayer : VideoPlayer;
   return (
     <Player name={name} size={size} url={url} track={track} retry={retry} />

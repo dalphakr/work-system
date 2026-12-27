@@ -27,6 +27,15 @@ export function postedSource(
   };
 }
 
+export function documentScope(
+  workspace: string,
+  member: string,
+  source: ReaderSource,
+  connection: string,
+) {
+  return JSON.stringify([workspace, member, source, connection]);
+}
+
 export function remoteSource(
   { projectId, path, ref, refOrigin }: Omit<FileSource, "kind" | "revision">,
   revision?: string,

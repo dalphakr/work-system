@@ -14,6 +14,7 @@ import {
   XIcon,
 } from "lucide-react";
 import {
+  type CSSProperties,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -24,6 +25,7 @@ import { fileSize } from "../transfer";
 import { Empty, Row } from "../ui";
 import { useApp } from "../workspace";
 import { ReaderState } from "./browser";
+import { NoPreview } from "./file-states";
 import "./player.css";
 
 type MediaProps = {
@@ -51,17 +53,40 @@ export function VideoFailure({
   );
 }
 
-export function Picture({ url, name }: Pick<MediaProps, "name" | "url">) {
+export function Picture({
+  url,
+  name,
+  size,
+  retry,
+  save,
+  pending,
+}: MediaProps & { save: () => void; pending: boolean }) {
   const [zoom, set] = useState(false);
   const [broken, fail] = useState(false);
   const box = useRef<HTMLButtonElement>(null);
+  const tap = useRef<{ at: number; x: number; y: number } | undefined>(
+    undefined,
+  );
   useLayoutEffect(() => {
     const port = box.current;
     if (!port) return;
     port.scrollLeft = zoom ? (port.scrollWidth - port.clientWidth) / 2 : 0;
     port.scrollTop = zoom ? (port.scrollHeight - port.clientHeight) / 2 : 0;
   }, [zoom]);
-  if (broken) return <Unavailable />;
+  if (broken)
+    return (
+      <NoPreview
+        name={name}
+        size={size}
+        save={save}
+        pending={pending}
+        retry={() => {
+          fail(false);
+          set(false);
+          retry();
+        }}
+      />
+    );
   return (
     <>
       <button
@@ -71,7 +96,18 @@ export function Picture({ url, name }: Pick<MediaProps, "name" | "url">) {
         ref={box}
         aria-label={zoom ? "Zoom out" : "Zoom in"}
         onClick={(e) => {
-          if (e.detail === 0 || e.detail === 2) set(!zoom);
+          const previous = tap.current;
+          // Some touch WebViews report both taps with a click count of one.
+          if (
+            e.detail === 0 ||
+            e.detail === 2 ||
+            (previous &&
+              e.timeStamp - previous.at < 350 &&
+              Math.hypot(previous.x - e.clientX, previous.y - e.clientY) < 24)
+          ) {
+            tap.current = undefined;
+            set(!zoom);
+          } else tap.current = { at: e.timeStamp, x: e.clientX, y: e.clientY };
         }}
       >
         <img src={url} alt={name} onError={() => fail(true)} />
@@ -143,23 +179,116 @@ function useMetadata(name: string, size: number) {
 }
 
 export function AudioPlayer({ url, name, track, size }: MediaProps) {
-  const { meta, measure, props, problem } = useMetadata(name, size);
+  const ui = useApp();
+  const { meta, duration, measure, props, problem } = useMetadata(name, size);
+  const player = useRef<HTMLAudioElement>(null);
+  const [time, update] = useState(0);
+  const [playing, play] = useState(false);
+  const [waiting, wait] = useState(false);
+  useLayoutEffect(() => {
+    const media = player.current;
+    if (!media) return;
+    measure(media);
+    return () => media.pause();
+  }, [measure]);
   if (problem) return <Unavailable />;
+  const at = duration ? Math.min(time, duration) : time;
+  const left = clock(Math.floor(duration) - Math.floor(at));
+  const busy = playing && waiting;
+  const Icon = busy ? LoaderCircleIcon : playing ? PauseIcon : PlayIcon;
+  function toggle() {
+    const media = player.current;
+    if (!media) return;
+    if (!media.paused) return media.pause();
+    void media.play().catch((error) => {
+      if (player.current !== media || error.name === "AbortError") return;
+      play(false);
+      wait(false);
+      ui.toast("Couldn't play this audio");
+    });
+  }
   return (
-    <div className="m-media">
-      <FileAudioIcon size={36} aria-hidden />
-      <strong>{name}</strong>
+    <div className="fr-audio">
+      <div className="fr-audio-tile">
+        <FileAudioIcon size={36} strokeWidth={1.6} aria-hidden />
+      </div>
+      <b>{name}</b>
       <small>{meta}</small>
       <audio
-        ref={measure}
-        controls
+        ref={player}
         src={url}
         aria-label={name}
         preload="metadata"
         {...props}
+        onPlay={(e) => {
+          play(true);
+          wait(e.currentTarget.readyState < 3);
+        }}
+        onPlaying={() => {
+          play(true);
+          wait(false);
+        }}
+        onPause={() => {
+          play(false);
+          wait(false);
+        }}
+        onWaiting={() => wait(true)}
+        onTimeUpdate={(e) => update(e.currentTarget.currentTime)}
+        onEnded={() => {
+          play(false);
+          wait(false);
+          update(0);
+        }}
       >
         {track && <track kind="captions" label="Captions" src={track} />}
       </audio>
+      <div className="fr-audio-controls">
+        <button
+          type="button"
+          aria-label={`${playing ? "Pause" : "Play"} ${name}${busy ? ", loading" : ""}`}
+          aria-busy={busy}
+          onClick={toggle}
+        >
+          <Icon size={22} className={busy ? "spin" : undefined} aria-hidden />
+        </button>
+        <div className="fr-audio-seek">
+          <input
+            type="range"
+            aria-label="Playback position"
+            min={0}
+            max={duration || 1}
+            step={0.1}
+            disabled={!duration}
+            aria-valuetext={
+              duration
+                ? `${clock(at)} of ${clock(duration)}`
+                : `${clock(at)}, length not available yet`
+            }
+            style={
+              {
+                "--progress": duration ? `${(at / duration) * 100}%` : "0%",
+              } as CSSProperties
+            }
+            value={duration ? at : 0}
+            onChange={(e) => {
+              if (!player.current || !duration) return;
+              player.current.currentTime = e.currentTarget.valueAsNumber;
+              update(player.current.currentTime);
+            }}
+          />
+          <div>
+            <small>{clock(at)}</small>
+            <small
+              role="timer"
+              aria-label={
+                duration ? `${left} remaining` : "Length not available yet"
+              }
+            >
+              {duration ? `−${left}` : "–:––"}
+            </small>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

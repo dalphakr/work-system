@@ -39,7 +39,7 @@ const icons = {
   pdf: FileTextIcon,
 };
 
-function fileIcon(name: string) {
+export function fileIcon(name: string) {
   if (/\.zip$/i.test(name)) return FileArchiveIcon;
   if (/\.(?:mdx|ts|tsx|js|json|css|html|py|sh|ya?ml)$/i.test(name))
     return FileCodeIcon;

@@ -127,7 +127,15 @@
   opacity: 1;
   color: var(--m-ink-2);
   pointer-events: none;
-  accent-color: var(--m-ink-2);
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+}
+.m-file-document .work-markdown-body li.task-list-item input:checked {
+  border: none;
+  background: currentColor;
+  clip-path: polygon(6% 52%, 15% 43%, 39% 66%, 86% 18%, 95% 27%, 39% 84%);
 }
 .m-file-document .work-markdown-body li.task-list-item:has(> input:checked) {
   color: var(--m-ink-2);
@@ -209,4 +217,21 @@
   font: var(--t-secondary);
   color: var(--m-ink-2);
   margin-top: 6px;
+}
+
+.m-file-document .work-markdown-body [data-slot="file-mention-chip"] {
+  height: auto;
+  min-height: 26px;
+  padding: 3px 8px 3px 6px;
+  gap: 6px;
+  font: var(--t-label);
+  background: var(--m-fill);
+  border-radius: 6px;
+}
+.m-file-document [data-slot="file-mention-chip"] svg {
+  width: 16px;
+  height: 16px;
+}
+.m-file-document .work-markdown-body img {
+  border: 1px solid var(--m-line);
 }

@@ -18,7 +18,7 @@ function softWrap(text: string) {
     ));
 }
 
-function tokens(line: string) {
+export function tokens(line: string) {
   if (line.length > 8192) return line;
   return line.split(/("[^"\n]{0,24}"|'[^'\n]{0,24}')/).map((part, i) =>
     i % 2 ? (

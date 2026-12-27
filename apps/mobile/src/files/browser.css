@@ -268,3 +268,21 @@
   margin: 4px var(--m-gutter);
   border-top: 1px solid var(--m-line);
 }
+
+:root[data-platform="ios"]
+  .fr-browser
+  .m-scroll
+  > h1:has(+ .fr-filter:focus-within) {
+  display: none;
+}
+.f-appbar .ab-btn.fr-comments {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: var(--m-hit);
+  width: auto;
+  padding-inline: 8px;
+  font: var(--t-label);
+  font-variant-numeric: tabular-nums;
+}
