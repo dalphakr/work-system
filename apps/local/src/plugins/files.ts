@@ -5,7 +5,7 @@ import { pluginBridge } from "@work-system/protocol/plugins";
 import { z } from "zod";
 import { saveDocumentImage } from "../document-image.ts";
 import { LocalError } from "../http.ts";
-import { hash, store } from "../projects.ts";
+import { hash, id, store } from "../projects.ts";
 import { retirePrepared, savedAssetRevision } from "./asset-journal.ts";
 import { companions } from "./companions.ts";
 import { LocalCustomFiles } from "./custom-file-list.ts";
@@ -686,15 +686,26 @@ export class PluginFiles {
   // of its exact document. A separate host-owned job grant has no bytes,
   // so it can only confirm the checkout already pinned by the caller.
   private async jobSource(input: unknown) {
-    const { viewId, uri, rootUri, expected } = resourceRequest
+    const {
+      viewId,
+      uri,
+      rootUri,
+      expected,
+      expectedMemberId,
+      expectedWorkspaceId,
+    } = resourceRequest
       .extend({
         rootUri: resourceRequest.shape.uri,
+        expectedMemberId: id,
+        expectedWorkspaceId: id,
         expected: z.hash("sha256").optional(),
       })
       .parse(input);
     const target = await this.scope.verify({ viewId, uri }, "read");
     const { grant } = target;
     if (
+      grant.memberId !== expectedMemberId ||
+      grant.workspaceId !== expectedWorkspaceId ||
       !grant.writable ||
       grant.ref !== null ||
       grant.resourceUri !== uri ||
