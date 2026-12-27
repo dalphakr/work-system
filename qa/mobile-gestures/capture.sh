@@ -52,7 +52,7 @@ for model in iPhone-16-Pro iPhone-SE-3rd-generation iPhone-13-mini iPhone-16-Pro
         rec=$!
     fi
     result="$base/$model.xcresult"
-    if ! xcodebuild "${options[@]}" test-without-building -resultBundlePath "$result" 2>&1 |tee "$base/run.log"; then
+    if ! python3 "$here/theme.py" "$device" "$base/Derived" "$result" 2>&1 |tee "$base/run.log"; then
         failed=1
     fi
     stop_recording
@@ -97,7 +97,7 @@ for key in ("counts","busy","dark","hide","hideDark","system","F1","F2","F3","F4
 PY
     then
         failed=1
-        if [[ "$model" == "iPhone-16-Pro" ]]; then break; fi
+        echo "Check the failed ${model} telemetry with its original screenshots."
     fi
 done
 exit "$failed"

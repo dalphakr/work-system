@@ -86,13 +86,26 @@ final class PhoneFlow: XCTestCase {
             app.terminate()
         }
         let device = XCUIDevice.shared
-        let previousTheme = device.appearance
         let previousOrientation = device.orientation
         defer {
-            if previousTheme != .unspecified { device.appearance = previousTheme }
-            device.orientation = previousOrientation
+            if previousOrientation == .portrait || previousOrientation == .landscapeLeft || previousOrientation == .landscapeRight {
+                device.orientation = previousOrientation
+            }
         }
-        device.appearance = .light
+        func appearance(_ name: String) throws {
+            let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_THEME"])
+            guard endpoint.hasPrefix("http://127.0.0.1:") else { throw URLError(.badURL) }
+            let url = try XCTUnwrap(URL(string: endpoint + "/" + name))
+            let complete = expectation(description: "Simulator appearance " + name)
+            URLSession.shared.dataTask(with: url) { _, response, error in
+                XCTAssertNil(error)
+                XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+                complete.fulfill()
+            }.resume()
+            wait(for: [complete], timeout: 50)
+            settle(1.3)
+        }
+        try appearance("light")
         device.orientation = .portrait
         show("system")
         let direct = app.tabBars.buttons["DMs"].firstMatch
@@ -107,11 +120,11 @@ final class PhoneFlow: XCTestCase {
         checkDirect("system-reselect")
         device.orientation = .landscapeLeft
         checkDirect("system-landscape")
-        device.appearance = .dark
+        try appearance("dark")
         checkDirect("system-dark-landscape")
         device.orientation = .portrait
         checkDirect("system-dark-portrait")
-        device.appearance = .light
+        try appearance("light")
         checkDirect("system-light-portrait")
         let source = direct.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let finish = app.tabBars.buttons["Files"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
