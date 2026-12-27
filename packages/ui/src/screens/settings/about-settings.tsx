@@ -51,7 +51,7 @@ export interface AboutSettingsProps extends BackupFailure {
   /** Try again, after the download or the signature check failed (R-08). */
   onRetry?: () => void;
   retrying?: boolean;
-  /** Download installer from the server, after the app couldn't be replaced (R-08). */
+  /** Open the verified release's installer if app replacement failed (R-08). */
   onDownloadInstaller?: () => void;
 }
 

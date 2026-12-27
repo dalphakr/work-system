@@ -238,98 +238,6 @@ def probe(release, data, log):
         stop(child)
 
 
-DMG = "Work-System-macOS-arm64.dmg"
-
-
-def link_installer(release):
-    dist = release / "apps/web/dist"
-    if not (dist / "index.html").is_file():
-        return
-    folder = dist / "downloads"
-    folder.mkdir(exist_ok=True)
-    for name in (DMG, "releases", "desktop-release.json"):
-        target = ROOT / "installer" / name
-        link = folder / name
-        if link.is_symlink() and os.readlink(link) == str(target):
-            continue
-        if link.is_symlink() or link.exists():
-            raise RuntimeError(f"Download path already in use in {release.name}")
-        link.symlink_to(target, target_is_directory=name == "releases")
-
-
-def publish_update(dmg, metadata, developer_id_team=None):
-    # The build and the distribution verifier share only the public key.
-    verifier = Path(__file__).resolve().parents[1] / "apps/desktop/scripts/verify-release.mjs"
-    # The first Developer ID release replaces the published signer with this team.
-    transition = ["--developer-id-team", developer_id_team] if developer_id_team else []
-    with lock("update", blocking=True):
-        folder = ROOT / "installer"
-        releases = folder / "releases"
-        releases.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=releases) as temp:
-            staged = Path(temp) / "release"
-            staged.mkdir()
-            for name in ("update.json", "desktop-release.json"):
-                shutil.copyfile(metadata / name, staged / name)
-            shutil.copyfile(dmg, staged / DMG)
-            current = read(folder / "desktop-release.json")
-            previous_dmg = [folder / DMG] if current else []
-            verified = json.loads(subprocess.check_output(
-                ["node", verifier, *transition, staged, staged / DMG, *previous_dmg], text=True))
-            destination = releases / verified["build"]
-            if destination.exists():
-                prior = json.loads(subprocess.check_output(
-                    ["node", verifier, destination, destination / DMG], text=True))
-                if prior != verified:
-                    raise RuntimeError("A different artifact already uses this build")
-            else:
-                staged.rename(destination)
-            for checkout in (ROOT / "releases").iterdir():
-                if re.fullmatch(r"[0-9a-f]{40,64}", checkout.name):
-                    link_installer(checkout)
-            def number(version):
-                return tuple(map(int, version.split(".")))
-            if current and number(current["version"]) > number(verified["version"]):
-                raise RuntimeError("A newer installer is already published")
-            # Keep immutable URLs valid before exposing either stable pointer.
-            for name in ("current", DMG, "desktop-release.json"):
-                target = destination.relative_to(folder) if name == "current" else Path("current") / name
-                link = Path(temp) / name
-                link.symlink_to(target, target_is_directory=name == "current")
-                os.replace(link, folder / name)
-        print(f"Published {verified['version']} ({verified['build']}) {verified['sha256']}")
-
-
-def publish_installer(source, expected):
-    if not re.fullmatch(r"[0-9a-f]{64}", expected) or source.suffix.lower() != ".dmg":
-        raise ValueError("Expected a DMG and its verified SHA-256")
-    with lock("update", blocking=True):
-        folder = ROOT / "installer"
-        folder.mkdir(mode=0o700, exist_ok=True)
-        if (folder / "desktop-release.json").is_file():
-            raise ValueError("Use publish-update for a signed desktop release")
-        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as output:
-            staged = Path(output.name)
-            try:
-                digest = hashlib.sha256()
-                with source.open("rb") as input_file:
-                    for data in iter(lambda: input_file.read(1024 * 1024), b""):
-                        digest.update(data)
-                        output.write(data)
-                if digest.hexdigest() != expected:
-                    raise ValueError("DMG checksum mismatch")
-                output.flush()
-                os.fsync(output.fileno())
-                for release in (ROOT / "releases").iterdir():
-                    if re.fullmatch(r"[0-9a-f]{40,64}", release.name):
-                        link_installer(release)
-                os.replace(staged, folder / DMG)
-            finally:
-                if staged.exists():
-                    staged.unlink()
-        print(f"/downloads/{DMG}  {(folder / DMG).stat().st_size} bytes  SHA-256 {expected}")
-
-
 def serving():
     try:
         with lock("serve"):
@@ -423,8 +331,6 @@ def deploy(sha, companion=None):
             run("/usr/bin/python3", release / "scripts/run-exclusive.py", config["pnpm"],
                 "--filter", "@work-system/web", "build", cwd=release, env=build_env)
             ready.touch()
-        if (ROOT / "installer" / DMG).is_file():
-            link_installer(release)
         with tempfile.TemporaryDirectory(dir=ROOT) as probe_data:
             probe(release, Path(probe_data), ROOT / "logs/deploy-probe.log")
         require_room()
@@ -670,28 +576,16 @@ def install(remote):
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["install", "serve", "deploy", "rollback", "publish-desktop", "publish-update", "sync-public-url"])
+    parser.add_argument("command", choices=["install", "serve", "deploy", "rollback", "sync-public-url"])
     parser.add_argument("sha", nargs="?")
     parser.add_argument("--remote")
-    parser.add_argument("--dmg", type=Path)
-    parser.add_argument("--sha256")
-    parser.add_argument("--metadata", type=Path)
-    parser.add_argument("--developer-id-team")
     args = parser.parse_args()
-    if args.command == "publish-desktop" and not (args.dmg and args.sha256):
-        parser.error("publish-desktop requires --dmg and --sha256")
     if args.command == "deploy" and not args.sha:
         parser.error("deploy requires the accepted commit SHA")
     if args.command == "install":
         install(args.remote or subprocess.check_output(["git", "remote", "get-url", "origin"], text=True).strip())
     elif args.command == "sync-public-url":
         sync_public_url()
-    elif args.command == "publish-update":
-        if not args.dmg or not args.metadata:
-            parser.error("publish-update requires --dmg and --metadata")
-        publish_update(args.dmg, args.metadata, args.developer_id_team)
-    elif args.command == "publish-desktop":
-        publish_installer(args.dmg, args.sha256)
     elif args.command == "deploy":
         deploy(args.sha)
     elif args.command == "rollback":

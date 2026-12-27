@@ -101,7 +101,6 @@ export const accountCommands = {
       setupCodeRequired: z.boolean(),
       version: z.union([releaseVersion, z.literal("0.1")]),
       build: releaseIdentity.shape.build.nullable().default(null),
-      desktop: releaseIdentity.nullable().default(null),
       minClientVersion: releaseVersion.default("0.1.0"),
       emailEnabled: z.boolean(),
       workspace: workspace.nullable(),

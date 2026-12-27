@@ -123,8 +123,7 @@ COPY --from=consent-builder /app/apps/web/dist ./apps/web/dist
 
 RUN cd /app/packages/db && node --input-type=module -e "await import('embedded-postgres')"
 
-RUN mkdir -p /data /app/apps/web/dist/downloads && \
-    chown -R node:node /data /app/apps/web/dist/downloads
+RUN mkdir -p /data && chown -R node:node /data
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \

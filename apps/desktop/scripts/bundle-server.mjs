@@ -110,7 +110,6 @@ export async function bundleServer(output, expectedCommit) {
     ],
     { cwd: repo, stdio: "inherit" },
   );
-  await mkdir(join(output, "apps/web/dist/downloads"), { recursive: true });
   const deps = join(output, "node_modules");
   async function copyPackage(folder, name) {
     const source = await realpath(join(folder, name));

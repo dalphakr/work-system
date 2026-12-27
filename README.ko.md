@@ -291,6 +291,8 @@ Work System은 [ChatGPT 플러그인 패키지 형식](https://developers.openai
 | 기존 팀에 참여 | [Work System](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg) | [초대 링크 열기](https://work-system.dalpha.so/ko/docs/start/join/) |
 | Linux에서 팀 서버 운영 | [Docker 빌드 파일](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-Server-Docker.tar.gz) | [서버 실행](https://work-system.dalpha.so/ko/docs/hosting/docker/) 후 Mac 접속용 앱에서 설정 코드 입력 |
 
+두 Mac 앱 모두 GitHub Releases에서 서명된 업데이트를 직접 받습니다. **접속용 Work System 0.1.1685 이하**를 사용 중이면 [최신 접속용 앱](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg)을 한 번 직접 설치해야 새 업데이트 방식으로 전환됩니다.
+
 **새로 시작할 때**는 소유자 계정을 만드세요. **초대받았다면** 초대 링크를 열고 내 계정을 설정하세요.
 
 <p align="center">

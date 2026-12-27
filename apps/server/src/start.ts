@@ -13,7 +13,7 @@ import { generationWriteOverlay } from "@work-system/db/write-overlay";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { isAllowedProofOrigin } from "./address-identity-origins.ts";
-import { appNotice, configuredDownloadUrl } from "./app-notice.ts";
+import { appNotice } from "./app-notice.ts";
 import { registerCommandHttp } from "./command-http.ts";
 import { commandFailure, execute, makeRegistry } from "./commands.js";
 import { context } from "./context.js";
@@ -37,7 +37,6 @@ import { mcpResponse } from "./mcp.js";
 import type { RequestState } from "./modules/account/auth.js";
 import { principal } from "./modules/account/auth.js";
 import { startModelRecovery } from "./modules/account/model.ts";
-import { releaseInfo } from "./modules/account/release-info.ts";
 import { requests } from "./modules/account/request.ts";
 import { stopServerCodex } from "./modules/account/server-codex/logins.ts";
 import { bindLegacySubscriptions } from "./modules/account/server-codex/migration.ts";
@@ -482,7 +481,7 @@ else {
   app.use("/assets/*", serveStatic({ root }));
   app.route(
     "/",
-    appNotice<{ Bindings: HttpBindings }>(root, {
+    appNotice<{ Bindings: HttpBindings }>({
       address(c) {
         const url = new URL(c.req.url);
         const network = integratedSettings();
@@ -507,10 +506,7 @@ else {
           .limit(1);
         return workspace?.name ?? null;
       },
-      async installerPublished() {
-        return (await releaseInfo()).desktop !== null;
-      },
-      downloadUrl: configuredDownloadUrl,
+      downloadUrl: process.env.WORK_SYSTEM_DESKTOP_DOWNLOAD_URL,
     }),
   );
 }

@@ -136,8 +136,8 @@ export function WorkspaceAbout() {
         onDownloadInstaller={async () => {
           if (!bridge) return;
           setError(undefined);
-          // The native command opens the installer from the registered server
-          // in the system browser. The webview refuses download windows.
+          // Open the verified release's installer in the system browser.
+          // The webview refuses download windows.
           try {
             await bridge.downloadInstaller();
           } catch {
