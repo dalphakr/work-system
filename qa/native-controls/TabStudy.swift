@@ -1,17 +1,17 @@
 import UIKit
 
-/// Root tab bar study v9 for the Work System iPhone app. Design code only. Nothing here is linked into the app.
+/// Root tab bar study v10 for the Work System iPhone app. Design code only. Nothing here is linked into the app.
 /// UIKit draws the bar, its Liquid Glass, the selection lens and every mark in every variant.
 ///
-/// v8's count-9 showed a digit disc for 1 to 9 and Home's dot from 10, so the larger count carried the weaker mark
-/// (review T3 MIX, TEN). On 375 pt phones the one-digit disc on DMs reached the open Activity lens (N-05), in landscape
-/// the open tab's mark sat on the lens edge (N-01), and with Bold Text the disc met the filled glyph (N-04).
-/// v9 keeps v8's bar (short titles, light symbols, the filled symbol on the open tab) and changes only the marks.
-/// - One mark. A tab with unread items shows a 7 pt ink dot, whatever the count. The spoken value keeps the number.
-/// - A mark is state. It shows while the tab has unread items and a change of selection never changes it.
-///   v8 hid Home's dot while Home was open. The unread rows can be below the fold or under a pushed list.
-/// - No mark is wider than the dot and nothing changes between 9 and 10, so no mark reaches a neighbouring lens.
-/// - The other variants are comparisons and candidates for the landscape position and for legibility over list text.
+/// v9 replaced v8's count discs with one dot per tab and kept the dot on the open tab. Its real frames (renders/v9,
+/// 512 frames on four phones, and the tap run on the same four) are clean in portrait and leave two findings open.
+/// - N-01. In landscape UIKit hangs the mark above the end of the title, and on the open tab that is the corner of the lens.
+/// - N-03. List text behind the glass competes with symbols, titles and dots, most of all at the accessibility text sizes.
+/// v10 keeps v9's bar and v9's mark rule and changes two things in the proposal.
+/// - In landscape the dot is 6 pt across and sits on the middle line of the title, 3.4 pt after its last letter. It covers
+///   no letter and stays inside the lens of the open tab. Portrait keeps UIKit's own position.
+/// - Every list under the bar draws the hard scroll edge effect at its bottom edge, so no text reads through the bar.
+/// The other variants are comparisons for the review's open questions. TabMarks.variants describes each one.
 final class TabStudy: UITabBarController, UITabBarControllerDelegate {
     /// The variant names. TabMarks.variants describes each one.
     static let variants: [String] = TabMarks.variants
@@ -23,21 +23,45 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
     private var channels: Bool
     private var messages: Int
     private var activity: Int
-    /// The item layout the marks were last styled for. dots-gap depends on it.
+    /// The item layout the marks were last styled for. The size of the dot depends on it.
     private var styledInline: Bool?
-    /// dots-soft and dots-edge only. See bindEdgeEffect().
+    /// See bindEdgeEffect().
     private var edgeElement: UIInteraction?
 
     private var control: Bool { variant == "count-9" }
 
-    /// The scroll edge effect the lists draw behind the bar: "soft", "hard", or "" for UIKit's default.
-    private var edge: String {
+    /// The size and the place of the dot in one item layout.
+    /// Offsets use UIKit's sign as measured on iOS 26.5 in renders/v9 (E6 to E8 and L9 to L16). A positive horizontal
+    /// value moves the badge left and a positive vertical value moves it down, point for point, in both layouts.
+    private struct DotLayout {
+        /// U+25CF in the system font is 0.79 of the font size across, 7.1 pt at 9 pt and 6.0 pt at 7.6 pt.
+        var font: CGFloat
+        var offset: UIOffset
+    }
+
+    /// Portrait. UIKit's own position, 5.8 pt right of and above the top right corner of the symbol.
+    private let stacked = DotLayout(font: 9, offset: .zero)
+
+    /// Landscape. UIKit's own position is 4.2 pt after the end of the title and 11.5 pt above its middle line.
+    private var inline: DotLayout {
         switch variant {
-        case "dots-soft": return "soft"
-        case "dots-edge": return "hard"
-        default: return ""
+        case "dots", "dots-glass":
+            // 2.2 pt right and 11.5 pt down put a 6 pt dot on the middle line, 3.4 pt after the last letter and 3.6 pt
+            // before the end of the lens. A badge shrinks with its font, by an expected 0.5 pt and 0.8 pt here, and
+            // half of that is added. L1 to L8 against L9 to L12 show the real shift.
+            return DotLayout(font: 7.6, offset: UIOffset(horizontal: -2.5, vertical: 11.9))
+        case "dots-inline-7":
+            // The 7 pt dot of portrait on the same line, 3.0 pt after the last letter. No font change, so no shift.
+            return DotLayout(font: 9, offset: UIOffset(horizontal: -2.4, vertical: 11.5))
+        default:
+            return DotLayout(font: 9, offset: .zero)
         }
     }
+
+    /// The dots variants draw their marks through one bar appearance, the only place UIKit takes a badge offset.
+    /// renders/v9 E3 to E5 show that this appearance leaves every other pixel of the bar as it was.
+    /// digits and the control need two badge styles in one bar, so they style each item and set no appearance.
+    private var usesAppearance: Bool { variant.hasPrefix("dots") }
 
     /// Unknown variant names fall back to dots.
     init(variant: String, section: Int, unread: Bool) {
@@ -48,9 +72,9 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
         activity = start.activity
         super.init(nibName: nil, bundle: nil)
         let extended = !control
-        let edge = self.edge
+        let hardEdge = TabMarks.hardEdge(self.variant)
         viewControllers = Destination.allCases.map { destination in
-            let list = StudyList(destination: destination, unread: unread, extended: extended, edge: edge)
+            let list = StudyList(destination: destination, unread: unread, extended: extended, hardEdge: hardEdge)
             let navigation = UINavigationController(rootViewController: list)
             navigation.tabBarItem = item(for: destination)
             return navigation
@@ -73,10 +97,8 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
         super.viewDidLoad()
         // The product tint is monochrome in every variant.
         view.tintColor = .label
-        if variant == "dots-offset-a" {
-            assign(dotAppearance(stacked: .zero, inline: UIOffset(horizontal: 3, vertical: 10.5)))
-        } else if variant == "dots-offset-b" {
-            assign(dotAppearance(stacked: UIOffset(horizontal: -2, vertical: 2), inline: UIOffset(horizontal: 4, vertical: 3)))
+        if usesAppearance {
+            assign(dotAppearance())
         }
         // Theme, rotation, Bold Text, Increase Contrast and text size changes restyle the marks.
         let traits: [UITrait] = [
@@ -128,7 +150,7 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
     }
 
     /// Changes the unread state after the bar is on screen, the way the app updates it from the server.
-    /// true restores the variant's own counts (24 and 128, or 3 and 5 in the control), false clears everything.
+    /// true restores the variant's own counts (24 and 128, 3 and 12 in digits, 3 and 5 in the control), false clears everything.
     func setUnread(_ unread: Bool) {
         let start = TabMarks.startingCounts(variant: variant, unread: unread)
         channels = unread
@@ -161,14 +183,18 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
     }
 
     /// Scrolls the selected list so the first text line of an unread row sits exactly behind the marks,
-    /// the worst case for review T3 N-03. Returns true when the list can really rest there.
+    /// the worst case for review finding N-03. Returns true when the list can really rest there.
     @discardableResult
     func showContentBehindMarks() -> Bool {
         guard let navigation = selectedViewController as? UINavigationController,
               let list = navigation.topViewController as? StudyList else { return false }
         view.layoutIfNeeded()
-        // The centre of the dots below the top of the bar, measured in renders/v8.
-        let centre: CGFloat = inlineLayout ? 11.5 : 13.5
+        // The centre of the dots below the top of the bar, measured in renders/v9: 13.5 pt in portrait, 11.5 pt at
+        // UIKit's own place in landscape, and 11.5 pt lower on the middle line of the title.
+        var centre: CGFloat = 13.5
+        if inlineLayout {
+            centre = inline.offset.vertical > 0 ? 23 : 11.5
+        }
         let bar: UITabBar = tabBar
         return list.alignUnreadRow { table in
             bar.convert(CGPoint(x: 0, y: centre), to: table).y
@@ -180,7 +206,7 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
         (tabBar.items ?? []).map { $0.badgeValue }
     }
 
-    /// What each tab shows, in tab order: "dot", a count (control only), or nil.
+    /// What each tab shows, in tab order: "dot", a count or "9+" (digits and the control), or nil.
     var indicators: [String?] {
         Destination.allCases.map { TabMarks.indicator(mark(for: $0)) }
     }
@@ -200,6 +226,18 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
         inlineLayout ? "inline" : "stacked"
     }
 
+    /// "hard" where the lists draw the hard scroll edge effect behind the bar, "default" where they keep UIKit's own.
+    var edgeName: String {
+        TabMarks.hardEdge(variant) ? "hard" : "default"
+    }
+
+    /// The dot's font size and badge offset in the layout on screen, for the report. "items" where each item is styled.
+    var markStyleName: String {
+        guard usesAppearance else { return "items" }
+        let layout = inlineLayout ? inline : stacked
+        return "font \(layout.font), offset \(layout.offset.horizontal) \(layout.offset.vertical)"
+    }
+
     /// Restyles every mark from the current counts, selection and layout. Safe to call at any time.
     func applyBadges() {
         styledInline = inlineLayout
@@ -215,10 +253,11 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
         bindEdgeEffect()
     }
 
-    /// dots-soft and dots-edge only. UIKit draws a scroll edge effect behind navigation bars by itself. v8's frames
-    /// show none behind the floating tab bar, so the bar is declared as an element over the bottom edge of the open list.
+    /// UIKit draws a scroll edge effect behind navigation bars by itself. renders/v9 show that the hard effect also
+    /// reaches behind the floating tab bar when the bar is declared as an element over the bottom edge of the open list
+    /// (H15 to H18), and that without it list text reads through the glass (B19 to B22, G).
     private func bindEdgeEffect() {
-        guard !edge.isEmpty, isViewLoaded, #available(iOS 26.0, *) else { return }
+        guard TabMarks.hardEdge(variant), isViewLoaded, #available(iOS 26.0, *) else { return }
         guard let navigation = selectedViewController as? UINavigationController,
               let list = navigation.topViewController as? UITableViewController else { return }
         let element: UIScrollEdgeElementContainerInteraction
@@ -259,59 +298,50 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
                       activity: activity, selected: selectedIndex, inline: inlineLayout)
     }
 
-    /// Marks are styled on each item. A dot is label ink on a clear badge. Only the control still draws count discs.
+    /// Every mark is label ink on a clear badge, except the control's count discs.
+    /// The dots variants repeat on each item what the bar appearance says for the layout on screen, so the result
+    /// does not depend on which of the two UIKit reads first.
     private func style(_ item: UITabBarItem, for destination: Destination) {
         let mark = mark(for: destination)
         item.badgeValue = mark.text
         // iOS 26 may not announce badges by itself, so the spoken value is explicit. It stays while the mark is hidden.
         item.accessibilityValue = mark.spoken
+        let numeral = mark.text != nil && mark.text != TabMarks.dot
         let attributes: [NSAttributedString.Key: Any]
-        if control && destination != .home && mark.text != TabMarks.dot {
+        if numeral && control {
             item.badgeColor = .label
             attributes = [.foregroundColor: UIColor.systemBackground, .font: UIFont.systemFont(ofSize: 10, weight: .semibold)]
+        } else if numeral {
+            // digits. A bare numeral the size of a tab title, one step heavier.
+            item.badgeColor = .clear
+            attributes = [.foregroundColor: UIColor.label, .font: UIFont.systemFont(ofSize: 10, weight: .semibold)]
         } else {
             item.badgeColor = .clear
-            attributes = dotAttributes
+            attributes = dotAttributes((inlineLayout ? inline : stacked).font)
         }
         item.setBadgeTextAttributes(attributes, for: .normal)
         item.setBadgeTextAttributes(attributes, for: .selected)
     }
 
-    /// U+25CF in the system font is a 7.1 pt disc at 9 pt and an 8.7 pt disc at 11 pt.
-    private var dotAttributes: [NSAttributedString.Key: Any] {
-        guard variant == "dots-halo" else {
-            return [.foregroundColor: UIColor.label, .font: UIFont.systemFont(ofSize: 9)]
-        }
-        // A 1.5 pt stroke centred on the 8.7 pt outline leaves 7.1 pt of ink inside a ring that ends at 10.2 pt.
-        // The ring has the colour of the glass at rest, so it only shows where list text passes behind the dot.
-        return [
-            .foregroundColor: UIColor.label,
-            .font: UIFont.systemFont(ofSize: 11),
-            .strokeColor: Self.restingGlass,
-            .strokeWidth: -13.6,
-        ]
+    private func dotAttributes(_ font: CGFloat) -> [NSAttributedString.Key: Any] {
+        [.foregroundColor: UIColor.label, .font: UIFont.systemFont(ofSize: font)]
     }
 
-    /// The bar's glass with nothing behind it, measured in renders/v8: white in light, 25 of 255 in dark.
-    private static let restingGlass = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 25.0 / 255.0, alpha: 1) : .white
-    }
-
-    /// One appearance for the whole bar. Every badge is the same clear dot, so no selection can restyle a mark.
-    /// The v5 and v7 appearance failures both needed two badge styles in one bar.
-    private func dotAppearance(stacked: UIOffset, inline: UIOffset) -> UITabBarAppearance {
+    /// One appearance for the whole bar. Every badge in it is the same clear dot, so no selection can restyle a mark.
+    private func dotAppearance() -> UITabBarAppearance {
         let appearance = UITabBarAppearance()
         appearance.configureWithDefaultBackground()
-        let layouts: [(UITabBarItemAppearance, UIOffset)] = [
+        let inline = self.inline
+        let layouts: [(UITabBarItemAppearance, DotLayout)] = [
             (appearance.stackedLayoutAppearance, stacked),
             (appearance.inlineLayoutAppearance, inline),
             (appearance.compactInlineLayoutAppearance, inline),
         ]
-        for (layout, offset) in layouts {
+        for (layout, dot) in layouts {
             for state in [layout.normal, layout.selected, layout.focused, layout.disabled] {
                 state.badgeBackgroundColor = .clear
-                state.badgeTextAttributes = dotAttributes
-                state.badgePositionAdjustment = offset
+                state.badgeTextAttributes = dotAttributes(dot.font)
+                state.badgePositionAdjustment = dot.offset
             }
             layout.normal.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 10, weight: .regular)]
             layout.selected.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 10, weight: .medium)]
@@ -329,19 +359,15 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
 
 /// The mark rule of every variant. It is free of UIKit so the preflight can run it and the app can take it as it is.
 enum TabMarks {
-    /// dots           Proposal. A dot on every tab with unread items, open or not. Styled on the items, no bar appearance.
-    /// dots-hide-open Comparison. The open tab hides its dot, as v8 did for Home.
-    /// dots-gap       Landscape route A. dots, and in the inline layout an en space in front of the dot moves it off the title.
-    /// dots-offset-a  Landscape route B. dots drawn through one bar appearance. Stacked offset 0, 0. Inline offset 3, 10.5,
-    ///                which should put the dot on the middle line of the title.
-    /// dots-offset-b  Landscape route B, second calibration point. Stacked offset -2, 2 and inline offset 4, 3.
-    /// dots-halo      Legibility. dots with a 1.5 pt ring in the resting glass colour around each dot.
-    /// dots-soft      Legibility. dots over lists that draw the soft scroll edge effect behind the bar.
-    /// dots-edge      Legibility. dots over lists that draw the hard scroll edge effect behind the bar.
-    /// count-9        Control. v8's final bar, unchanged, so its frames can be compared with renders/v8.
-    static let variants: [String] = [
-        "dots", "dots-hide-open", "dots-gap", "dots-offset-a", "dots-offset-b", "dots-halo", "dots-soft", "dots-edge", "count-9",
-    ]
+    /// dots           Proposal. A dot on every tab with unread items, open or not, whatever the count. In landscape the dot
+    ///                is 6 pt on the middle line of the title. The lists draw the hard scroll edge effect behind the bar.
+    /// dots-glass     Comparison for N-03. dots over lists that keep UIKit's default scroll edge effect, as v9 drew them.
+    /// dots-inline-7  Comparison for N-01. dots with portrait's 7 pt dot on the middle line of the title in landscape.
+    /// dots-hide-open Comparison for Q-01 and the landscape fallback. The open tab hides its dot, as v8 did for Home,
+    ///                and in landscape the dots keep UIKit's own place above the end of the title.
+    /// digits         Comparison for N-02. Home keeps the dot. DMs and Activity show a bare numeral, 1 to 9, then 9+.
+    /// count-9        Control. v8's final bar, unchanged, so its frames can be compared with renders/v8 and renders/v9.
+    static let variants: [String] = ["dots", "dots-glass", "dots-inline-7", "dots-hide-open", "digits", "count-9"]
 
     /// Named unread sets. Each is (channels, messages, activity).
     static let countSets: [String: (channels: Bool, messages: Int, activity: Int)] = [
@@ -359,8 +385,8 @@ enum TabMarks {
     ]
 
     static let dot = "\u{25CF}"
-    /// An en space. In the system font at 9 pt it is 4.7 pt wide.
-    static let gap = "\u{2002}"
+    /// What digits shows for 10 or more. Two characters are the widest mark the comparison tries.
+    static let more = "9+"
 
     struct Mark: Equatable {
         /// The badge text UIKit draws. nil draws nothing.
@@ -369,8 +395,14 @@ enum TabMarks {
         var spoken: String? = nil
     }
 
+    /// The lists under the bar draw the hard scroll edge effect. dots-glass and the control keep v9's and v8's glass.
+    static func hardEdge(_ variant: String) -> Bool {
+        variant != "dots-glass" && variant != "count-9"
+    }
+
     /// tab is 0 Home, 1 DMs, 2 Activity, 3 Files, 4 Data. selected is the open tab.
-    /// inline is UIKit's side-by-side item layout, which iPhones use in landscape.
+    /// inline is UIKit's side-by-side item layout, which iPhones use in landscape. No v10 variant changes its text
+    /// with the layout. The size and the place of the dot change there, and TabStudy draws those.
     static func mark(variant: String, tab: Int, channels: Bool, messages: Int, activity: Int,
                      selected: Int, inline: Bool) -> Mark {
         let open = selected == tab
@@ -384,19 +416,28 @@ enum TabMarks {
         if open && variant == "dots-hide-open" {
             return Mark(text: nil, spoken: spoken)
         }
-        return Mark(text: variant == "dots-gap" && inline ? gap + dot : dot, spoken: spoken)
+        if variant == "digits" && tab != 0 {
+            let value = tab == 1 ? messages : activity
+            return Mark(text: value > 9 ? more : String(value), spoken: spoken)
+        }
+        return Mark(text: dot, spoken: spoken)
     }
 
-    /// "dot", a count, or nil for no mark.
+    /// "dot", a count, "9+", or nil for no mark.
     static func indicator(_ mark: Mark) -> String? {
         guard let text = mark.text else { return nil }
-        return text.hasSuffix(dot) ? "dot" : text
+        return text == dot ? "dot" : text
     }
 
     /// The counts a study starts with. Dots must not depend on the count, so they start with 24 and 128.
+    /// digits starts with 3 and 12, one numeral of each kind.
     static func startingCounts(variant: String, unread: Bool) -> (messages: Int, activity: Int) {
         guard unread else { return (0, 0) }
-        return variant == "count-9" ? (3, 5) : (24, 128)
+        switch variant {
+        case "count-9": return (3, 5)
+        case "digits": return (3, 12)
+        default: return (24, 128)
+        }
     }
 
     /// Home's signal is channel unread. Mentions are counted once, on Activity. DMs count unread messages.
@@ -449,6 +490,7 @@ private enum Destination: Int, CaseIterable {
 
 /// Realistic root screen under the bar, with system navigation bar items (workspace menu, screen action, Search).
 /// extended adds the unread rows the dots variants need behind the bar. The control keeps v8's lists row for row.
+/// hardEdge ends the list at the top of the bar with UIKit's hard scroll edge effect.
 private final class StudyList: UITableViewController {
     private struct Row {
         var title: String
@@ -467,12 +509,12 @@ private final class StudyList: UITableViewController {
 
     private let destination: Destination
     private let sections: [Section]
-    private let edge: String
+    private let hardEdge: Bool
 
-    init(destination: Destination, unread: Bool, extended: Bool, edge: String) {
+    init(destination: Destination, unread: Bool, extended: Bool, hardEdge: Bool) {
         self.destination = destination
         self.sections = StudyList.content(for: destination, unread: unread, extended: extended)
-        self.edge = edge
+        self.hardEdge = hardEdge
         super.init(style: .plain)
     }
 
@@ -490,13 +532,10 @@ private final class StudyList: UITableViewController {
         if destination != .home {
             tableView.tableHeaderView = titleHeader(destination.heading)
         }
-        // dots-soft and dots-edge only. Soft fades the list out behind the bar. Hard cuts it off with a dividing line.
-        if #available(iOS 26.0, *) {
-            if edge == "soft" {
-                tableView.bottomEdgeEffect.style = .soft
-            } else if edge == "hard" {
-                tableView.bottomEdgeEffect.style = .hard
-            }
+        // Every variant but dots-glass and the control. The hard effect ends the list at the top of the bar,
+        // so no row reads through the glass. UIKit's default lets the list run on behind it.
+        if hardEdge, #available(iOS 26.0, *) {
+            tableView.bottomEdgeEffect.style = .hard
         }
     }
 

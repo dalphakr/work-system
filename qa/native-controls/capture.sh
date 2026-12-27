@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build tab bar study v9 and capture real system controls in the simulator.
+# Build tab bar study v10 and capture real system controls in the simulator.
 # Design study only. Nothing here is linked into Work System.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -111,12 +111,14 @@ for model in iPhone-16-Pro iPhone-13-mini iPhone-16-Pro-Max iPhone-SE-3rd-genera
 import collections, json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 screens = [json.loads(p.read_text()) for p in sorted(root.glob("*.json"))]
-DOT, GAP = chr(0x25cf), chr(0x2002)
+DOT, MORE = chr(0x25cf), "9+"
 TABS = ["Home", "DMs", "Activity", "Files", "Data"]
 SETS = {"read": [0, 0, 0], "few": [1, 3, 5], "one": [1, 1, 1], "nine": [1, 9, 9], "ten": [1, 10, 10],
         "mixed-low": [1, 9, 12], "mixed-high": [1, 12, 3], "busy": [1, 24, 128], "edge": [1, 99, 100],
         "no-channels": [0, 2, 0], "dm-only": [0, 5, 0]}
-VARIANTS = {"dots", "dots-hide-open", "dots-gap", "dots-offset-a", "dots-offset-b", "dots-halo", "dots-soft", "dots-edge", "count-9"}
+VARIANTS = {"dots", "dots-glass", "dots-inline-7", "dots-hide-open", "digits", "count-9"}
+# The lists of these two keep UIKit's default scroll edge effect. Every other variant draws the hard one.
+GLASS = {"dots-glass", "count-9"}
 PLANNED = {"main": 110, "reduced": 5, "contrast": 6, "contrast-landscape": 2,
            "ax1": 3, "ax2": 3, "ax3": 3, "ax4": 3, "ax5": 8}
 SIZES = {"ax1": "AccessibilityM", "ax2": "AccessibilityL", "ax3": "AccessibilityXL",
@@ -166,16 +168,21 @@ for s in screens:
             if tab == 0:
                 return "<none>" if opened == 0 else "dot"
             return "dot" if count >= 10 else str(count)
-        # v9: one dot whatever the count and whatever the selection. dots-hide-open hides it on the open tab.
+        # dots: one dot whatever the count and whatever the selection. dots-hide-open hides it on the open tab.
         if tab == opened and variant == "dots-hide-open":
             return "<none>"
+        # digits: Home keeps the dot. DMs and Activity show 1 to 9, then 9+.
+        if variant == "digits" and tab > 0:
+            return MORE if count >= 10 else str(count)
         return "dot"
 
     visual = [mark(home, 0), mark(dm, 1), mark(activity, 2), "<none>", "<none>"]
     assert s["indicators"] == visual, s
     assert s["expected"] == visual, s
-    drawn = GAP + DOT if variant == "dots-gap" and s["layout"] == "inline" else DOT
-    assert s["badges"] == [drawn if m == "dot" else m for m in visual], s
+    assert s["badges"] == [DOT if m == "dot" else m for m in visual], s
+    edge = "default" if variant in GLASS else "hard"
+    assert s["edge"] == edge and s["expectedEdge"] == edge, s
+    assert (s["markStyle"] == "items") == (variant in {"digits", "count-9"}), s
     # The spoken value keeps the number while the mark is hidden. v8's Home had none while Home was open.
     voice = ["Unread channels" if home and not (control and opened == 0) else "<none>",
              spoken(dm, "unread message", "unread messages"),

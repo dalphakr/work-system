@@ -11,7 +11,7 @@ final class StudyApp: UIResponder, UIApplicationDelegate {
     }
 }
 
-/// This disposable simulator target collects real UIKit design comparisons for tab bar study v9.
+/// This disposable simulator target collects real UIKit design comparisons for tab bar study v10.
 /// Nothing in this target is linked into Work System.
 final class StudyScene: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -136,6 +136,9 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             "run": run, "index": index, "planned": entries.count,
             "expected": expected,
             "layout": controller.layoutName,
+            "edge": controller.edgeName,
+            "expectedEdge": StudyMatrix.expectedEdge(variant: item.variant),
+            "markStyle": controller.markStyleName,
             "behind": item.behind,
             "behindNatural": behindNatural.map { $0 ? "yes" : "no" } ?? "",
             "offset": Double(offset),
@@ -213,6 +216,7 @@ struct StudyFrame {
 
 enum StudyMatrix {
     /// The 110 frames of a normal launch. Landscape runs last so every portrait frame is captured upright.
+    /// A to D keep v9's states frame for frame, so every one of them can be laid beside its v9 render.
     static func main() -> [StudyFrame] {
         var frames: [StudyFrame] = []
 
@@ -230,7 +234,7 @@ enum StudyMatrix {
         ]
 
         // B. Proposal, dots. Every tab open in both themes with 24 and 128 unread, then the quiet and the hard states.
-        // The open tab keeps its dot, so B1 to B3 and B6 to B8 show a dot on the lens beside the filled symbol.
+        // The marks are v9's. What changes from v9's B frames is the list behind the bar, which now ends at the bar.
         for section in 0...4 {
             frames.append(StudyFrame(code: "B" + String(section + 1), section: section))
         }
@@ -254,7 +258,7 @@ enum StudyMatrix {
             StudyFrame(code: "B20", section: 0, dark: true, behind: true),
             StudyFrame(code: "B21", section: 2, size: "AX5", bold: true, behind: true),
             StudyFrame(code: "B22", section: 2, dark: true, size: "AX5", bold: true, behind: true),
-            // N-04. v8 D17 again: DMs open at AX5 with Bold Text and 9 unread on DMs and Activity.
+            // N-04. DMs open at AX5 with Bold Text and 9 unread on DMs and Activity.
             StudyFrame(code: "B23", section: 1, size: "AX5", bold: true, counts: "nine"),
             // The bar over a scrolled list. It must stay whole.
             StudyFrame(code: "B24", section: 0, scroll: true),
@@ -291,43 +295,65 @@ enum StudyMatrix {
             StudyFrame(code: "D9", variant: "dots-hide-open", section: 1, size: "AX5", bold: true, counts: "nine"),
         ]
 
-        // E. The landscape routes in portrait. dots-gap must match B4 and B8 exactly.
-        // dots-offset-a shows whether a bar appearance reproduces B4, B8 and B2, dots-offset-b where a -2, 2 offset lands.
+        // E. Comparison, digits. The largest count mark the bar can try. It starts with 3 on DMs and 9+ on Activity.
+        // E2, E5 and E8 put a numeral on the open DMs tab, E3 and E6 put one beside the open Activity lens.
         frames += [
-            StudyFrame(code: "E1", variant: "dots-gap", section: 3),
-            StudyFrame(code: "E2", variant: "dots-gap", section: 2, dark: true),
-            StudyFrame(code: "E3", variant: "dots-offset-a", section: 3),
-            StudyFrame(code: "E4", variant: "dots-offset-a", section: 2, dark: true),
-            StudyFrame(code: "E5", variant: "dots-offset-a", section: 1),
-            StudyFrame(code: "E6", variant: "dots-offset-b", section: 3),
-            StudyFrame(code: "E7", variant: "dots-offset-b", section: 2, dark: true),
-            StudyFrame(code: "E8", variant: "dots-offset-b", section: 1),
+            StudyFrame(code: "E1", variant: "digits", section: 3),
+            StudyFrame(code: "E2", variant: "digits", section: 1),
+            StudyFrame(code: "E3", variant: "digits", section: 2),
+            StudyFrame(code: "E4", variant: "digits", section: 0, dark: true),
+            StudyFrame(code: "E5", variant: "digits", section: 1, counts: "busy"),
+            StudyFrame(code: "E6", variant: "digits", section: 2, counts: "busy"),
+            StudyFrame(code: "E7", variant: "digits", section: 1, dark: true, counts: "nine"),
+            StudyFrame(code: "E8", variant: "digits", section: 1, size: "AX5", bold: true, counts: "nine"),
         ]
 
-        // H. Legibility over list text. The same six states for the ring, the soft and the hard scroll edge effect.
-        for (start, variant) in [(1, "dots-halo"), (7, "dots-soft"), (13, "dots-edge")] {
-            frames += [
-                StudyFrame(code: "H" + String(start), variant: variant, section: 3),
-                StudyFrame(code: "H" + String(start + 1), variant: variant, section: 3, dark: true),
-                StudyFrame(code: "H" + String(start + 2), variant: variant, section: 0, behind: true),
-                StudyFrame(code: "H" + String(start + 3), variant: variant, section: 0, dark: true, behind: true),
-                StudyFrame(code: "H" + String(start + 4), variant: variant, section: 2, size: "AX5", bold: true, behind: true),
-                StudyFrame(code: "H" + String(start + 5), variant: variant, section: 2, dark: true, size: "AX5", bold: true, behind: true),
-            ]
-        }
-
-        // L. Landscape. Four states for the default position and for each route, then the comparisons.
-        for (start, variant) in [(1, "dots"), (5, "dots-gap"), (9, "dots-offset-a"), (13, "dots-offset-b")] {
-            frames += [
-                StudyFrame(code: "L" + String(start), variant: variant, section: 3, rotate: true),
-                StudyFrame(code: "L" + String(start + 1), variant: variant, section: 2, rotate: true),
-                StudyFrame(code: "L" + String(start + 2), variant: variant, section: 0, rotate: true),
-                StudyFrame(code: "L" + String(start + 3), variant: variant, section: 3, dark: true, rotate: true),
-            ]
-        }
+        // H. N-03, unread list text exactly behind the marks. H1 to H9 keep the default edge effect (v9's look),
+        // H10 to H18 are the proposal in the states B19 to B22 do not cover.
         frames += [
-            StudyFrame(code: "L17", variant: "dots-hide-open", section: 2, rotate: true),
-            StudyFrame(code: "L18", variant: "dots-hide-open", section: 1, rotate: true),
+            StudyFrame(code: "H1", variant: "dots-glass", section: 0, behind: true),
+            StudyFrame(code: "H2", variant: "dots-glass", section: 0, dark: true, behind: true),
+            StudyFrame(code: "H3", variant: "dots-glass", section: 2, behind: true),
+            StudyFrame(code: "H4", variant: "dots-glass", section: 2, dark: true, behind: true),
+            StudyFrame(code: "H5", variant: "dots-glass", section: 2, size: "AX5", bold: true, behind: true),
+            StudyFrame(code: "H6", variant: "dots-glass", section: 2, dark: true, size: "AX5", bold: true, behind: true),
+            StudyFrame(code: "H7", variant: "dots-glass", section: 1, behind: true),
+            StudyFrame(code: "H8", variant: "dots-glass", section: 2, size: "XXL", behind: true),
+            StudyFrame(code: "H9", variant: "dots-glass", section: 3),
+            StudyFrame(code: "H10", section: 2, behind: true),
+            StudyFrame(code: "H11", section: 2, dark: true, behind: true),
+            StudyFrame(code: "H12", section: 1, behind: true),
+            StudyFrame(code: "H13", section: 1, dark: true, behind: true),
+            StudyFrame(code: "H14", section: 2, size: "XXL", behind: true),
+            StudyFrame(code: "H15", section: 2, size: "AX3", bold: true, behind: true),
+            StudyFrame(code: "H16", section: 0, dark: true, size: "XXL", behind: true),
+            StudyFrame(code: "H17", section: 2, dark: true, bold: true, behind: true),
+            StudyFrame(code: "H18", section: 1, size: "AX5", bold: true, behind: true),
+        ]
+
+        // L. Landscape. L1 to L4 repeat v9's L1 to L4 with the proposal's dot. L9 to L12 are the same states with the 7 pt dot.
+        frames += [
+            StudyFrame(code: "L1", section: 3, rotate: true),
+            StudyFrame(code: "L2", section: 2, rotate: true),
+            StudyFrame(code: "L3", section: 0, rotate: true),
+            StudyFrame(code: "L4", section: 3, dark: true, rotate: true),
+            StudyFrame(code: "L5", section: 1, rotate: true),
+            StudyFrame(code: "L6", section: 2, dark: true, rotate: true),
+            // The hard edge effect in landscape, where the bar is narrower than the screen.
+            StudyFrame(code: "L7", section: 2, behind: true, rotate: true),
+            StudyFrame(code: "L8", section: 0, dark: true, behind: true, rotate: true),
+            StudyFrame(code: "L9", variant: "dots-inline-7", section: 3, rotate: true),
+            StudyFrame(code: "L10", variant: "dots-inline-7", section: 2, rotate: true),
+            StudyFrame(code: "L11", variant: "dots-inline-7", section: 0, rotate: true),
+            StudyFrame(code: "L12", variant: "dots-inline-7", section: 3, dark: true, rotate: true),
+            // The fallback. The system's own place for the dot, and the open tab hides its dot.
+            StudyFrame(code: "L13", variant: "dots-hide-open", section: 2, rotate: true),
+            StudyFrame(code: "L14", variant: "dots-hide-open", section: 1, rotate: true),
+            StudyFrame(code: "L15", variant: "digits", section: 3, rotate: true),
+            StudyFrame(code: "L16", variant: "digits", section: 2, rotate: true),
+            StudyFrame(code: "L17", variant: "dots-glass", section: 2, behind: true, rotate: true),
+            // Bold Text widens the titles and the item widths stay as they are.
+            StudyFrame(code: "L18", section: 2, bold: true, rotate: true),
             StudyFrame(code: "L19", variant: "count-9", section: 3, rotate: true),
             StudyFrame(code: "L20", section: 3, bold: true, contrast: true, rotate: true),
         ]
@@ -340,8 +366,8 @@ enum StudyMatrix {
             StudyFrame(code: "F1", section: 3),
             StudyFrame(code: "F2", section: 0, behind: true),
             StudyFrame(code: "F3", section: 0, dark: true, size: "XXL", behind: true),
-            StudyFrame(code: "F4", variant: "dots-halo", section: 0, behind: true),
-            StudyFrame(code: "F5", variant: "dots-halo", section: 0, dark: true, behind: true),
+            StudyFrame(code: "F4", variant: "dots-glass", section: 0, behind: true),
+            StudyFrame(code: "F5", variant: "dots-glass", section: 0, dark: true, behind: true),
         ]
     }
 
@@ -359,32 +385,36 @@ enum StudyMatrix {
             StudyFrame(code: "K2", section: 2, dark: true),
             StudyFrame(code: "K3", section: 0, behind: true),
             StudyFrame(code: "K4", section: 0, dark: true, behind: true),
-            StudyFrame(code: "K5", variant: "dots-halo", section: 0, dark: true, behind: true),
+            StudyFrame(code: "K5", variant: "dots-glass", section: 0, dark: true, behind: true),
             StudyFrame(code: "K6", variant: "count-9", section: 3),
         ]
     }
 
     /// G. Launched with -AXRun1 to -AXRun5 after the simulator's own text size was set to AX1 to AX5.
-    /// Activity is open with unread text behind the marks. Step 5 adds dark and the N-04 state.
+    /// Unread text sits behind the marks. Each step shows Activity with the proposal and with v9's glass, then Home
+    /// with the proposal. Step 5 adds the same three in dark and the N-04 state for dots and digits.
     static func accessibility(step: Int) -> [StudyFrame] {
         let prefix = "G" + String(step)
+        let states: [(variant: String, section: Int)] = [("dots", 2), ("dots-glass", 2), ("dots", 0)]
         var frames: [StudyFrame] = []
-        for (offset, variant) in ["dots", "dots-halo", "dots-soft"].enumerated() {
-            frames.append(StudyFrame(code: prefix + String(offset + 1), variant: variant, section: 2, behind: true, useSystemSize: true))
+        for (offset, state) in states.enumerated() {
+            frames.append(StudyFrame(code: prefix + String(offset + 1), variant: state.variant, section: state.section,
+                                     behind: true, useSystemSize: true))
         }
         if step == 5 {
-            for (offset, variant) in ["dots", "dots-halo", "dots-soft"].enumerated() {
-                frames.append(StudyFrame(code: prefix + String(offset + 4), variant: variant, section: 2, dark: true, behind: true, useSystemSize: true))
+            for (offset, state) in states.enumerated() {
+                frames.append(StudyFrame(code: prefix + String(offset + 4), variant: state.variant, section: state.section,
+                                         dark: true, behind: true, useSystemSize: true))
             }
             frames += [
                 StudyFrame(code: prefix + "7", section: 1, bold: true, counts: "nine", useSystemSize: true),
-                StudyFrame(code: prefix + "8", variant: "dots-hide-open", section: 1, bold: true, counts: "nine", useSystemSize: true),
+                StudyFrame(code: prefix + "8", variant: "digits", section: 1, bold: true, counts: "nine", useSystemSize: true),
             ]
         }
         return frames
     }
 
-    /// What each tab should show: "dot", a count, or "<none>". Written apart from TabMarks so the two can disagree.
+    /// What each tab should show: "dot", a count, "9+", or "<none>". Written apart from TabMarks so the two can disagree.
     static func expected(variant: String, channels: Bool, messages: Int, activity: Int, selected: Int) -> [String] {
         let counts = [channels ? 1 : 0, messages, activity, 0, 0]
         return counts.indices.map { tab in
@@ -395,8 +425,14 @@ enum StudyMatrix {
                 return count >= 10 ? "dot" : String(count)
             }
             if tab == selected && variant == "dots-hide-open" { return "<none>" }
+            if variant == "digits" && tab > 0 { return count >= 10 ? "9+" : String(count) }
             return "dot"
         }
+    }
+
+    /// "hard" or "default". Written apart from TabMarks.hardEdge.
+    static func expectedEdge(variant: String) -> String {
+        ["dots-glass", "count-9"].contains(variant) ? "default" : "hard"
     }
 }
 
