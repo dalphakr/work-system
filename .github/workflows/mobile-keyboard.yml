@@ -31,11 +31,10 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @work-system/mobile build
           pnpm exec playwright install chromium
-          MOBILE_STUDY=playback python3 ../study/qa/mobile-keyboard/prepare.py
-      - name: Check public access and media playback on an iPhone simulator
+          MOBILE_STUDY=guide python3 ../study/qa/mobile-keyboard/prepare.py
+      - name: Check the Korean search keyboard and profile picker on an iPhone simulator
         working-directory: product
         env:
-          MOBILE_MEDIA_LIMITS: '1'
           MOBILE_ARTIFACTS: ${{ runner.temp }}/screens
         run: bash apps/mobile/scripts/simulator.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

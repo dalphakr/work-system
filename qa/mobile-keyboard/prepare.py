@@ -29,12 +29,20 @@ extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ
 if reading and os.environ.get("STUDY_RETAKES"):
     for name in ["BDirect", "CDirectDraft", "DEmoji", "FShare", "ILongPress"]:
         tests = tests.replace("func test" + name + "(", "func prior" + name + "(")
+if os.environ.get("MOBILE_STUDY") == "guide":
+    tests = tests[:tests.index('        phone.capture("06-delivered")')] + '        phone.capture("06-delivered")\n' + Path(__file__).with_name("Guide.swift").read_text() + "\n}\n"
 tests = tests.rstrip()[:-1] + "\n"+extra+"}\n"
 target.write_text(s[:s.index("final class PhoneFlow: XCTestCase")] + tests)
 script = root / "scripts/simulator.sh"
 s = script.read_text()
 cut = s.index("xcodebuild -project", s.index("ditto -c -k"))
 s = s[:cut] + s[s.index("xcrun simctl bootstatus",cut):]
+if os.environ.get("MOBILE_STUDY") == "guide":
+    at=s.index('xcrun simctl bootstatus "$device"')
+    at=s.index("\n", at)+1
+    s=s[:at]+"""printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGP4z8AARwzIHABvqgf5gNwAKAAAAABJRU5ErkJggg==' | base64 -D > "$base/photo.png"
+xcrun simctl addmedia "$device" "$base/photo.png"
+"""+s[at:]
 script.write_text(s)
 driver = root / "scripts/run-xctest.py"
 motion = Path(__file__).with_name("motion.py").read_text()
