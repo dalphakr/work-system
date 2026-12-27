@@ -37,6 +37,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let title: String
         let subtitle: String?
         let image: String?
+        let symbolValue: Double?
         let selected: Bool?
         let destructive: Bool?
         let disabled: Bool?
@@ -436,7 +437,13 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     private func menu(_ sections: [[Entry]], token: String, title: String = "") -> UIMenu {
         let sections = sections.compactMap { entries -> UIMenu? in
             let children: [UIMenuElement] = entries.compactMap { entry -> UIMenuElement? in
-                let image = entry.image.flatMap { UIImage(systemName: $0) }
+                let image = entry.image.flatMap { name -> UIImage? in
+                    if let amount = entry.symbolValue, (0.0...1.0).contains(amount),
+                       let icon = UIImage(systemName: name, variableValue: amount, configuration: nil) {
+                        return icon
+                    }
+                    return UIImage(systemName: name)
+                }
                 if let nested = entry.children {
                     let submenu = UIMenu(title: entry.title, image: image, children: menu(nested, token: token).children)
                     submenu.subtitle = entry.subtitle

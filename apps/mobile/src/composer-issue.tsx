@@ -120,6 +120,10 @@ export function PriorityPicker({
         : priority === "none"
           ? "ellipsis"
           : "cellularbars",
+      symbolValue:
+        composer || priority === "none"
+          ? undefined
+          : { low: 0.25, medium: 0.5, high: 1 }[priority],
       selected: priority === value,
       run: () => change(priority),
     })),

@@ -56,6 +56,7 @@ export type MenuEntry = {
   title: string;
   subtitle?: string;
   image?: string;
+  symbolValue?: number;
   run?: () => void;
   destructive?: boolean;
   selected?: boolean;
@@ -101,6 +102,7 @@ function encoded(
           subtitle: entry.subtitle,
           rowSize: entry.rowSize,
           image: entry.image,
+          symbolValue: entry.symbolValue,
           selected: entry.selected,
           disabled: entry.disabled,
           destructive: entry.destructive,
