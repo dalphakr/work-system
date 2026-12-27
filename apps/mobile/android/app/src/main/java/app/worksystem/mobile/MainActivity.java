@@ -4,13 +4,16 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Base64;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -30,9 +33,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONException;
@@ -40,7 +41,7 @@ import org.json.JSONObject;
 
 /** This WebView only renders signed local assets. Network access is native. */
 public final class MainActivity extends Activity {
-    private static final int PICK = 21, SAVE = 22;
+    private static final int SAVE = 22;
     private static final String SITE = "https://appassets.androidplatform.net";
     private static final String START = SITE + "/assets/index.html";
     private final ExecutorService workers = Executors.newFixedThreadPool(5);
@@ -48,7 +49,11 @@ public final class MainActivity extends Activity {
     private WebView web;
     private WorkspaceClient workspace;
     private JavaScriptReplyProxy bridge;
-    private ValueCallback<Uri[]> fileInput;
+    private AttachmentPicker picker;
+    private boolean useDeviceTheme = true;
+    private boolean dark;
+    private int keyboard;
+    private int reportedKeyboard = -1;
     private String exportId;
     private File exportFile;
     private File pendingFile;
@@ -67,20 +72,19 @@ public final class MainActivity extends Activity {
             return;
         }
         FrameLayout container = new FrameLayout(this);
+        picker = new AttachmentPicker(this);
         web = new WebView(this);
         container.addView(web);
         setContentView(container);
         // Android 15 and later always draw behind system bars.
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
-            container.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets edge = insets.getInsets(WindowInsets.Type.systemBars()
-                        | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout());
-                v.setPadding(edge.left,edge.top,edge.right,edge.bottom);
-                return WindowInsets.CONSUMED;
+            new WorkspaceInsets(container, height -> {
+                keyboard = height;
+                reportInsets();
             });
-            container.requestApplyInsets();
         }
+        applyAppearance(deviceDark());
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -128,28 +132,68 @@ public final class MainActivity extends Activity {
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
-                if (fileInput != null) { cb.onReceiveValue(null); return true; }
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,
-                                params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
-                fileInput = cb;
-                try { startActivityForResult(intent,PICK); }
-                catch (RuntimeException missing) { fileInput = null; cb.onReceiveValue(null); }
+                if (view == web && START.equals(view.getUrl())) picker.show(cb, params);
+                else cb.onReceiveValue(null);
                 return true;
             }
         });
-        WebViewCompat.addWebMessageListener(web, "WorkSystemMobile", Collections.singleton(SITE),
-                (view, message, origin, main, reply) -> {
-                    if (!main || !SITE.equals(origin.toString()) || message.getData()==null) return;
-                    bridge = reply;
-                    try { receive(new JSONObject(message.getData())); }
-                    catch (JSONException ignored) {}
-                });
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "WorkSystemMobile", Collections.singleton(SITE),
+                    (view, message, origin, main, reply) -> {
+                        if (!main || !SITE.equals(origin.toString()) || message.getData()==null) return;
+                        boolean first = bridge == null;
+                        bridge = reply;
+                        if (first) reportInsets();
+                        try { receive(new JSONObject(message.getData())); }
+                        catch (JSONException ignored) {}
+                    });
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::navigateBack);
         }
         web.loadUrl(START);
+    }
+
+    private boolean deviceDark() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void applyAppearance(boolean enabled) {
+        dark = enabled;
+        int background = dark ? Color.BLACK : Color.WHITE;
+        getWindow().getDecorView().setBackgroundColor(background);
+        web.setBackgroundColor(background);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (controller != null) controller.setSystemBarsAppearance(dark ? 0 : flags, flags);
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(dark ? 0 :
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setStatusBarColor(background);
+            getWindow().setNavigationBarColor(background);
+        }
+        if (useDeviceTheme) send(WorkspaceClient.object("event","appearance","dark",dark));
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        if (web == null) return;
+        applyAppearance(useDeviceTheme ? deviceDark() : dark);
+        web.getRootView().requestApplyInsets();
+    }
+
+    private void reportInsets() {
+        if (bridge == null || keyboard == reportedKeyboard) return;
+        reportedKeyboard = keyboard;
+        float density = getResources().getDisplayMetrics().density;
+        send(WorkspaceClient.object("event","insets","top",0,"bottom",0,"left",0,"right",0,
+                "keyboard", keyboard / density));
     }
 
     private void showFailure(String text) {
@@ -162,7 +206,10 @@ public final class MainActivity extends Activity {
 
     private void send(JSONObject object) {
         runOnUiThread(() -> {
-            if (bridge != null && !isDestroyed()) bridge.postMessage(object.toString());
+            if (bridge == null || isDestroyed()) return;
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                bridge.postMessage(object.toString());
+            }
         });
     }
     private void resolve(String id, Object value) { send(WorkspaceClient.object("id",id,"value",value)); }
@@ -175,10 +222,8 @@ public final class MainActivity extends Activity {
             case "cancel": workspace.cancel(id); return;
             case "minimize": moveTaskToBack(true); resolve(id,true); return;
             case "appearance":
-                boolean dark = request.optBoolean("dark",false);
-                getWindow().getDecorView().setSystemUiVisibility(dark ? 0 :
-                        View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-                getWindow().getDecorView().setBackgroundColor(dark ? Color.BLACK : Color.WHITE);
+                useDeviceTheme = request.optBoolean("system",false);
+                applyAppearance(useDeviceTheme ? deviceDark() : request.optBoolean("dark",false));
                 resolve(id,true); return;
             case "copy":
                 ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(
@@ -201,6 +246,8 @@ public final class MainActivity extends Activity {
                 files.execute(() -> save(id,op,request));
                 return;
             default:
+                if (op.equals("restore")) applyAppearance(useDeviceTheme ? deviceDark() : dark);
+                if (op.equals("clear")) picker.clear();
                 workspace.enqueue(id,op);
                 workers.execute(() -> {
                     try {
@@ -271,17 +318,9 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code,result,data);
-        if (code==PICK && fileInput!=null) {
-            ValueCallback<Uri[]> cb=fileInput;
-            fileInput=null;
-            List<Uri> chosen = new ArrayList<>();
-            if (result==RESULT_OK && data!=null) {
-                ClipData group=data.getClipData();
-                if (group==null) chosen.add(data.getData());
-                else for (int i=0;i<group.getItemCount();i++) chosen.add(group.getItemAt(i).getUri());
-            }
-            chosen.removeIf(uri -> uri==null || !"content".equals(uri.getScheme()));
-            cb.onReceiveValue(chosen.isEmpty()?null:chosen.toArray(new Uri[0]));
+        if (code == AttachmentPicker.REQUEST && picker != null) {
+            picker.complete(result, data);
+            return;
         }
         if (code==SAVE && exportId!=null) {
             String id=exportId;
@@ -307,14 +346,36 @@ public final class MainActivity extends Activity {
     }
 
     private void navigateBack() {
-        if (bridge==null) super.onBackPressed();
-        else send(WorkspaceClient.object("event","back"));
+        if (bridge == null) {
+            moveTaskToBack(true);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 30 && web.getRootWindowInsets() != null
+                && web.getRootWindowInsets().isVisible(WindowInsets.Type.ime())) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.hide(WindowInsets.Type.ime());
+                return;
+            }
+        }
+        send(WorkspaceClient.object("event","back"));
     }
-    @Override public void onBackPressed() { navigateBack(); }
+
+    // API 28–32 deliver a tracked key pair after the IME has had first refusal.
+    @Override public boolean onKeyUp(int code, KeyEvent event) {
+        if (Build.VERSION.SDK_INT < 33 && code == KeyEvent.KEYCODE_BACK
+                && event.isTracking() && !event.isCanceled() && bridge != null) {
+            navigateBack();
+            return true;
+        }
+        return super.onKeyUp(code, event);
+    }
 
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
+        reportedKeyboard = -1;
+        reportInsets();
         send(WorkspaceClient.object("event","resume"));
     }
     @Override protected void onPause() {
@@ -325,6 +386,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         bridge=null;
+        if (picker != null) picker.clear();
         if (workspace!=null) workspace.close();
         workers.shutdownNow();
         if (web!=null) web.destroy();

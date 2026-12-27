@@ -17,6 +17,8 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     private var pending: [String: Task<Void, Never>] = [:]
     private var browser: WKWebView!
     private var exportURL: URL?
+    private var picker: WorkspacePicker?
+    private var imports = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     private var foreground = true
 
     override func viewDidLoad() {
@@ -54,8 +56,9 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
         browser.load(URLRequest(url: LocalAssets.page))
     }
 
-    #if DEBUG && targetEnvironment(simulator)
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        chrome.reportInsets(force: true)
+        #if DEBUG && targetEnvironment(simulator)
         DispatchQueue.main.asyncAfter(deadline: .now()+2) { [weak self] in
             guard let self else { return }
             print("Mobile launch browser=\(self.browser.frame) window=\(self.view.window != nil)")
@@ -66,8 +69,40 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
                 print("Mobile page \(value as? String ?? "unknown")")
             }
         }
+        #endif
     }
-    #endif
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        chrome.reportInsets(force: true)
+    }
+
+    @available(iOS 18.4, *)
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
+        guard picker == nil, frame.isMainFrame, LocalAssets.allows(frame.request.url),
+              webView === browser, LocalAssets.allows(webView.url) else {
+            completionHandler(nil)
+            return
+        }
+        let panel = WorkspacePicker(directory: imports) { [weak self] urls in
+            self?.picker = nil
+            completionHandler(urls)
+            self?.chrome.reportInsets(force: true)
+        }
+        picker = panel
+        webView.callAsyncJavaScript("return window.workSystemPicker?.()", arguments: [:],
+                                    in: nil, in: .page) { [weak self, weak panel] result in
+            guard let self, let panel, self.picker === panel else { return }
+            guard case .success(let value) = result, let source = value as? String,
+                  LocalAssets.allows(webView.url) else {
+                panel.cancel()
+                return
+            }
+            panel.show(source, multiple: parameters.allowsMultipleSelection, from: self)
+        }
+    }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -99,10 +134,19 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
 
     func resume() {
         foreground = true
+        chrome.reportInsets(force: true)
         send(["event":"resume"])
     }
 
+    private func discardImports() {
+        picker?.cancel()
+        let expired = imports
+        imports = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: expired) }
+    }
+
     func disconnect() {
+        discardImports()
         chrome.reset()
         for task in pending.values { task.cancel() }
         pending.removeAll()
@@ -127,6 +171,8 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
 
     func receive(_ args: [String: Any]) {
         guard let id = args["id"] as? String, let op = args["op"] as? String else { return }
+        if op == "clear" { discardImports() }
+        if op == "restore" { chrome.reportInsets(force: true) }
         if op == "cancel" {
             pending.removeValue(forKey:id)?.cancel()
             return
@@ -148,7 +194,8 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
                 switch op {
                 case "appearance":
                     let dark = args["dark"] as? Bool ?? false
-                    self.overrideUserInterfaceStyle = dark ? .dark : .light
+                    self.overrideUserInterfaceStyle = args["system"] as? Bool == true ? .unspecified :
+                        (dark ? .dark : .light)
                     result = true
                 case "copy":
                     guard let text = args["text"] as? String else { throw MobileError.unavailable }

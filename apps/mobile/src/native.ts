@@ -20,9 +20,14 @@ export type NativeEvent = {
     | "push"
     | "select"
     | "control"
+    | "appearance"
     | "insets";
   key?: string;
   token?: string;
+  dark?: boolean;
+  keyboard?: number;
+  left?: number;
+  right?: number;
   top?: number;
   bottom?: number;
   stream?: string;
@@ -40,6 +45,12 @@ const pending = new Map<string, Call>();
 const listeners = new Set<(event: NativeEvent) => void>();
 let counter = 0;
 const session = randomId();
+// Android can report a visible document while a different activity owns the
+// display. Retain this independently from any one query or route effect.
+let foreground = true;
+export function isForeground() {
+  return foreground && !document.hidden;
+}
 
 export function randomId() {
   if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
@@ -59,6 +70,50 @@ export function randomId() {
   ].join("-");
 }
 
+type PickerSource = "photos" | "camera" | "files";
+
+/** Keep the original input as the owner of the selected FileList and change/cancel events. */
+export function pickFiles(input: HTMLInputElement, source: PickerSource) {
+  if (input.type !== "file" || input.disabled || !input.isConnected) return;
+  input.accept =
+    source === "files"
+      ? "*/*"
+      : source === "camera"
+        ? "image/*"
+        : input.multiple
+          ? "image/*,video/*"
+          : "image/*";
+  if (source === "camera") input.setAttribute("capture", "environment");
+  else input.removeAttribute("capture");
+  input.click();
+}
+
+if (appleUI && typeof document !== "undefined") {
+  // WKOpenPanelParameters doesn't carry the accept list or capture mode. Read only
+  // the intent of the input which initiated WebKit's upload panel, once.
+  let opener: HTMLInputElement | undefined;
+  document.addEventListener(
+    "click",
+    (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement && target.type === "file")
+        opener = target;
+    },
+    true,
+  );
+  Object.assign(window, {
+    workSystemPicker: () => {
+      const input = opener;
+      opener = undefined;
+      if (!input?.isConnected || input.disabled) return null;
+      if (input.hasAttribute("capture")) return "camera";
+      if (/image\//i.test(input.accept))
+        return /video\//i.test(input.accept) ? "photos" : "images";
+      return "files";
+    },
+  });
+}
+
 function receive(text: string) {
   if (typeof text !== "string") return;
   let packet: NativeEvent | { id: string; value?: unknown; error?: string };
@@ -69,6 +124,25 @@ function receive(text: string) {
   }
   if (!packet || typeof packet !== "object") return;
   if ("event" in packet) {
+    if (packet.event === "pause") foreground = false;
+    if (packet.event === "resume") foreground = true;
+    if (
+      packet.event === "appearance" &&
+      typeof packet.dark === "boolean" &&
+      typeof document !== "undefined"
+    ) {
+      const root = document.documentElement;
+      root.classList.toggle("dark", packet.dark);
+      root.style.colorScheme = packet.dark ? "dark" : "light";
+    }
+    if (packet.event === "insets" && appleUI) {
+      const root = document.documentElement;
+      root.dataset.apple = "true";
+      for (const edge of ["top", "bottom", "left", "right"] as const) {
+        const size = Math.max(0, packet[edge] ?? 0);
+        root.style.setProperty(`--ios-${edge}`, `${size}px`);
+      }
+    }
     for (const listener of listeners) listener(packet);
     return;
   }
