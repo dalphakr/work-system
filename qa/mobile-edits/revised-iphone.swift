@@ -41,8 +41,18 @@ final class PhoneFlow: XCTestCase {
         p.capture("140-live-edits")
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(p.app.wait(for:.runningBackground,timeout:6) || p.app.state == .runningBackgroundSuspended)
+        var reply = URLRequest(url:try XCTUnwrap(URL(string:endpoint+"/away")))
+        reply.httpMethod="POST"
+        let other=expectation(description:"Another message arrived in the background")
+        URLSession.shared.dataTask(with:reply) { _,response,error in
+            XCTAssertNil(error)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode,204)
+            other.fulfill()
+        }.resume()
+        wait(for:[other],timeout:23)
         p.app.activate()
         p.text(finalText)
+        p.text("The chart is available too.")
         let value = composer.value as? String ?? ""
         print("Resume after edits", value.contains(draft),p.app.keyboards.firstMatch.exists)
         if !p.button("Send").exists { composer.tap() }

@@ -14,9 +14,17 @@ test("the iPhone keeps the draft when a second edit overtakes the first read",as
  const edit=async(body:string)=>s.guest("thread.update",{threadId:created.id,body});
  const route="/"+randomUUID();
  let failure:unknown;
- let triggered=false;
+ let triggered=false,whileAway=false;
  const last="Confirmed for 17 June.";
  const local=createServer(async(req,res)=>{
+    if(req.method==="POST" && req.url===route+"/away" && triggered && !whileAway){
+        try{
+            whileAway=true;
+            await s.guest("thread.create",{id:randomUUID(),channelId:s.channelId,parentThreadId:s.threadId,body:"The chart is available too."});
+            res.writeHead(204).end();
+        }catch(e){ failure=e;res.writeHead(500).end(); }
+        return;
+    }
     if(req.method!=="POST"||req.url!==route||triggered){res.writeHead(404).end();return}
     triggered=true;
     try{
@@ -45,7 +53,9 @@ test("the iPhone keeps the draft when a second edit overtakes the first read",as
    expect(code).toBe(0);
    expect(triggered).toBe(true);
    if(process.env.EDIT_CHECK==="revised"){
+     expect(whileAway).toBe(true);
      const stored=(await s.guest("thread.listReplies",{threadId:s.threadId})).threads;
+     expect(stored.filter(t=>t.authorId===s.peerId&&t.body==="The chart is available too.")).toHaveLength(1);
      expect(stored.filter(t=>t.authorId===s.memberId&&t.body==="Keep this draft.")).toHaveLength(1);
      expect(stored.filter(t=>t.id===created.id).map(t=>t.body)).toEqual([last]);
      console.log("The other account sees one reply and the final edit together after resume.");
