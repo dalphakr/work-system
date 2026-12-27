@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { Workspace } from "./api";
+import { liveRefresh } from "./live-refresh";
 import { native, observe, randomId } from "./native";
 
 type Connection = "connecting" | "online" | "offline";
@@ -19,6 +20,7 @@ export function useLive(workspace: Workspace) {
       debounce: ReturnType<typeof setTimeout> | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     const pending = new Set<string>();
+    const reads = liveRefresh(cache, () => !paused);
     function refresh(...groups: string[]) {
       for (const group of groups) pending.add(group);
       debounce ??= setTimeout(() => {
@@ -26,10 +28,7 @@ export function useLive(workspace: Workspace) {
         pending.clear();
         debounce = undefined;
         if (disposed || paused) return;
-        void cache.invalidateQueries(
-          { predicate: (q) => changed.has(String(q.queryKey[0])) },
-          { cancelRefetch: false },
-        );
+        reads.invalidate(changed);
       }, 120);
     }
     function changed(raw: unknown) {
@@ -119,7 +118,7 @@ export function useLive(workspace: Workspace) {
       if (msg.event === "online") {
         setStatus("online");
         attempt = 0;
-        void cache.invalidateQueries({}, { cancelRefetch: false });
+        reads.invalidate();
       } else if (msg.event === "offline") lost(msg.stream);
       else if (msg.event === "push") changed(msg.data);
     });
@@ -129,6 +128,7 @@ export function useLive(workspace: Workspace) {
     if (!paused) resume();
     return () => {
       disposed = true;
+      reads.dispose();
       remove();
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("online", resume);
