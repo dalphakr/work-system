@@ -23,7 +23,9 @@ export function summaryQuery(
 ) {
   const input = { pullRequestId: threadId, includeReviewState: true } as const;
   return queryOptions({
-    queryKey: ["data", dataPullCommands.get.name, input, version] as const,
+    // The endpoint always returns its latest revision. A simultaneous
+    // list refresh must join the same read, even if it raises the floor.
+    queryKey: ["data", dataPullCommands.get.name, input] as const,
     gcTime: 0,
     refetchOnMount: "always",
     retry: false,
@@ -184,6 +186,17 @@ export function summaryRows(
       hidden.push("not-applied");
     if (review?.uncountedApproval?.restricted) hidden.push("uncounted");
   }
+  // Resolve progress from the same visible groups as the receipts. A
+  // restricted marker cannot tell us whether an application failed.
+  const applying = groups.some(({ db }) => db.state === "applying");
+  const applied = groups.some(({ db }) => db.state === "applied");
+  const failed = groups.some(({ db }) => db.state === "failed");
+  const conflict =
+    conflicts > 0 || groups.some(({ db }) => db.state === "conflicts");
+  const awaiting =
+    groups.some(({ notices }) => notices.includes("approval")) ||
+    hidden.includes("approval");
+  const approved = review?.approval === "current";
   const stale = review?.approval === "stale";
   const reviewable =
     state === "open" &&
@@ -191,16 +204,34 @@ export function summaryRows(
     !conflicts &&
     groups.some(({ db }) => db.state === "pending") &&
     groups.every(({ db }) => db.state === "pending" || db.state === "applied");
-  const hint = !reviewable
-    ? null
-    : review.mergeAllowed
-      ? "You can merge this on desktop."
-      : review.canReview.includes("approve") &&
-          (review.mergeBlockReason === "review_required" ||
-            review.mergeBlockReason === "stale_approval")
-        ? "You can approve this on desktop."
-        : null;
+  const desktopApply =
+    (state === "files_merged" || failed) &&
+    state !== "merged" &&
+    state !== "closed" &&
+    state !== "draft" &&
+    !applying &&
+    !conflict &&
+    !awaiting &&
+    groups.length > 0;
+  const hint = desktopApply
+    ? "Data changes can be applied on desktop."
+    : !reviewable
+      ? null
+      : review.mergeAllowed
+        ? "You can merge this on desktop."
+        : review.canReview.includes("approve") &&
+            (review.mergeBlockReason === "review_required" ||
+              review.mergeBlockReason === "stale_approval")
+          ? "You can approve this on desktop."
+          : null;
   return {
+    applying,
+    applied,
+    failed,
+    conflict,
+    awaiting,
+    approved,
+    state,
     groups,
     total,
     hidden,
@@ -220,8 +251,16 @@ export function moreLabel(remaining: number) {
     : `Show ${formatCount(remaining)} more`;
 }
 
+export function changeCounts({ rowCounts }: Target) {
+  return [
+    { sign: "+", value: rowCounts.added, label: "added" },
+    { sign: "~", value: rowCounts.modified, label: "changed" },
+    { sign: "−", value: rowCounts.deleted, label: "removed" },
+  ].filter((count) => count.value > 0);
+}
+
 export function rowDetails(target: Target) {
-  const { targetKind, rowCounts, conflictCount } = target;
+  const { targetKind, conflictCount } = target;
   const schema = targetKind === "schema" ? undefined : target.schemaName;
   const kind = {
     table: "Table",
@@ -229,11 +268,7 @@ export function rowDetails(target: Target) {
     entity: "Entity",
     metric_view: "Metric View",
   }[targetKind];
-  const counts = [
-    { sign: "+", value: rowCounts.added, label: "added" },
-    { sign: "~", value: rowCounts.modified, label: "changed" },
-    { sign: "−", value: rowCounts.deleted, label: "removed" },
-  ].filter((count) => count.value > 0);
+  const counts = changeCounts(target);
   const spoken = [
     target.name,
     kind.toLowerCase(),

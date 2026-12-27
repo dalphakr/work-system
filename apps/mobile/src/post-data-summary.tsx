@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { pullCommands } from "@work-system/protocol/projects";
 import {
   BoxIcon,
   ChartLineIcon,
@@ -32,10 +31,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { RequestError, unavailable } from "./api";
+import { RequestError } from "./api";
 import { isForeground, observe } from "./native";
 import {
   type ChangeGroup,
+  changeCounts,
   type DatabaseNotice,
   formatCount,
   moreLabel,
@@ -47,8 +47,7 @@ import {
   summaryRows,
   type Target,
 } from "./post-data-read";
-import { Problem } from "./ui";
-import { useApp, useRead } from "./workspace";
+import { useApp } from "./workspace";
 import "./post-data-summary.css";
 
 const icons = {
@@ -58,9 +57,81 @@ const icons = {
   metric_view: ChartLineIcon,
 };
 
-const TargetRow = memo(function TargetRow({ target }: { target: Target }) {
-  const { schema, kind, counts, spoken } = rowDetails(target);
+function Counts({ target }: { target: Target }) {
+  const counts = changeCounts(target);
   const structure = target.targetKind === "table" && target.structureChanged;
+  if (!counts.length && !structure && !target.conflictCount) return null;
+  return (
+    <span className="pd-counts">
+      {counts.map(({ label, sign, value }) => (
+        <span key={label} data-change={label}>
+          {sign}
+          {formatCount(value)}
+        </span>
+      ))}
+      {structure && <span className="f-badge">Schema</span>}
+      {target.conflictCount > 0 && (
+        <span className="f-badge red">Conflict</span>
+      )}
+    </span>
+  );
+}
+
+// With tabular digits, the same signs, digit lengths and badges have the
+// same width. Measure each combination once, including undisclosed targets.
+function CountWidths({ groups }: { groups: ChangeGroup[] }) {
+  const probe = useRef<HTMLDivElement>(null);
+  const samples = useMemo(() => {
+    const unique = new Map<string, Target>();
+    for (const { db } of groups) {
+      for (const target of db.targets) {
+        const { added, modified, deleted } = target.rowCounts;
+        const key = [
+          added && String(added).length,
+          modified && String(modified).length,
+          deleted && String(deleted).length,
+          target.targetKind === "table" && target.structureChanged,
+          target.conflictCount > 0,
+        ].join("/");
+        if (!unique.has(key)) unique.set(key, target);
+      }
+    }
+    return Array.from(unique.entries());
+  }, [groups]);
+  useLayoutEffect(() => {
+    const node = probe.current;
+    const block = node?.closest(".pd");
+    const first = block?.querySelector<HTMLElement>(".pd-details");
+    if (!node || !first || !block) return;
+    const fit = () => {
+      const below =
+        parseFloat(getComputedStyle(first).fontSize) >= 21 ||
+        node.getBoundingClientRect().width >
+          first.getBoundingClientRect().width * 0.4;
+      block.toggleAttribute("data-below", below);
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(first);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      block.removeAttribute("data-below");
+    };
+  }, [samples]);
+  return (
+    <div className="pd-measure" aria-hidden>
+      <div ref={probe}>
+        {samples.map(([key, target]) => (
+          <Counts key={key} target={target} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const TargetRow = memo(function TargetRow({ target }: { target: Target }) {
+  const { schema, kind, spoken } = rowDetails(target);
   const Icon = icons[target.targetKind];
   return (
     <li className="pd-row" aria-label={spoken} tabIndex={-1}>
@@ -74,20 +145,7 @@ const TargetRow = memo(function TargetRow({ target }: { target: Target }) {
             </Fragment>
           ))}
         </span>
-        {(counts.length > 0 || structure || target.conflictCount > 0) && (
-          <span className="pd-counts">
-            {counts.map(({ label, sign, value }) => (
-              <span key={label} data-change={label}>
-                {sign}
-                {formatCount(value)}
-              </span>
-            ))}
-            {structure && <span className="f-badge">Schema</span>}
-            {target.conflictCount > 0 && (
-              <span className="f-badge amber">Conflict</span>
-            )}
-          </span>
-        )}
+        <Counts target={target} />
         <span className="pd-path">
           {kind}
           {schema && (
@@ -139,14 +197,14 @@ function SummaryFailure({
           }}
         >
           <Icon size={16} className={busy ? "spin" : undefined} aria-hidden />
-          Try again
+          {busy ? "Trying again…" : "Try again"}
         </button>
       </div>
     </div>
   );
 }
 
-// Read scrollTop before React removes rows. Once the scroll range shrinks,
+// Read the card edge before React removes rows. Once the scroll range shrinks,
 // WebKit may already have clamped it. A deliberate disclosure stays put.
 type BlockProps = {
   children: ReactNode;
@@ -160,19 +218,22 @@ class SummaryBlock extends Component<BlockProps> {
     const node = this.root.current;
     const port = node?.closest<HTMLElement>(".m-scroll");
     if (!node || !port || previous.limits !== this.props.limits) return null;
+    // Include the title and both status lines when they change with the
+    // card. Keep the reader at the same reply when the block shrinks.
     const bounds = node.getBoundingClientRect();
-    if (bounds.top >= port.getBoundingClientRect().top) return null;
-    return { port, offset: port.scrollTop - bounds.height };
+    const top = port.getBoundingClientRect().top;
+    if (bounds.top >= top) return null;
+    return { port, bottom: bounds.bottom };
   }
   override componentDidUpdate(
     _previous: BlockProps,
     _state: unknown,
-    snapshot: { port: HTMLElement; offset: number } | null,
+    snapshot: { port: HTMLElement; bottom: number } | null,
   ) {
     const node = this.root.current;
     if (snapshot && node)
-      snapshot.port.scrollTop =
-        snapshot.offset + node.getBoundingClientRect().height;
+      snapshot.port.scrollTop +=
+        node.getBoundingClientRect().bottom - snapshot.bottom;
   }
   override render() {
     return (
@@ -186,9 +247,9 @@ class SummaryBlock extends Component<BlockProps> {
         <h3>
           <Table2Icon size={16} aria-hidden />
           <span>
-            Data changes
-            {this.props.total !== undefined &&
-              ` · ${formatCount(this.props.total)}`}
+            {this.props.total === undefined
+              ? "Data changes"
+              : `Data changes · ${formatCount(this.props.total)}`}
           </span>
         </h3>
         {this.props.children}
@@ -266,27 +327,6 @@ function TargetList({
         head.scrollIntoView({ block: "start" });
     }
   }, [limit]);
-  // Align the change counts of a whole database. Text scaling can trigger
-  // the second line even when only one row has a long set of badges.
-  useLayoutEffect(() => {
-    const node = list.current;
-    if (!node || !visible.length) return;
-    const fit = () => {
-      const first = node.querySelector<HTMLElement>(".pd-details");
-      if (!first) return;
-      const width = first.getBoundingClientRect().width * 0.4;
-      const below =
-        parseFloat(getComputedStyle(first).fontSize) >= 21 ||
-        Array.from(node.querySelectorAll(".pd-counts")).some(
-          (el) => el.getBoundingClientRect().width > width,
-        );
-      node.toggleAttribute("data-below", below);
-    };
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [visible]);
   return (
     <div className="pd-group">
       <div className="pd-db">
@@ -307,6 +347,7 @@ function TargetList({
       {remaining > 0 && (
         <button
           ref={firstControl}
+          aria-label={moreLabel(remaining)}
           type="button"
           className="pd-more"
           onClick={(event) => {
@@ -315,7 +356,9 @@ function TargetList({
           }}
         >
           <ChevronDownIcon size={16} aria-hidden />
-          {moreLabel(remaining)}
+          {remaining > step
+            ? `Show ${step} more · ${formatCount(remaining)} left`
+            : moreLabel(remaining)}
         </button>
       )}
       {limit > 5 && db.targets.length > 5 && (
@@ -346,29 +389,43 @@ function subscribeForeground(changed: () => void) {
   };
 }
 
-function DataChanges({
+export function PullSummary({
   threadId,
   version,
   fileState,
+  children,
 }: {
   threadId: string;
-  version: number;
+  version?: number;
   fileState?: Parameters<typeof summaryRows>[1];
+  children: (rows?: ReturnType<typeof summaryRows>) => ReactNode;
 }) {
   const { api } = useApp();
   const cache = useQueryClient();
   const active = useSyncExternalStore(subscribeForeground, isForeground);
   const options = useMemo(
-    () => summaryQuery(api, threadId, version),
+    () => summaryQuery(api, threadId, version ?? 0),
     [api, threadId, version],
   );
-  const query = useQuery({ ...options, enabled: active });
+  const enabled = version !== undefined;
+  const query = useQuery({ ...options, enabled: enabled && active });
   const [limits, setLimits] = useState<ReadonlyMap<string, number>>(
     () => new Map(),
   );
   const [retrying, setRetrying] = useState<Error>();
-  const summary =
-    query.data && "databases" in query.data ? query.data : undefined;
+  const read =
+    active && enabled && query.data && "databases" in query.data
+      ? query.data
+      : undefined;
+  const behind = !!read && read.dataVersion < (version ?? 0);
+  const summary = behind ? undefined : read;
+  const { isFetching, isError, refetch } = query;
+  useLayoutEffect(() => {
+    // A push may have already read this revision. Only ask again if an
+    // earlier in-flight read actually returned an obsolete revision.
+    if (behind && !isFetching && !isError)
+      void refetch({ cancelRefetch: false });
+  }, [behind, isFetching, isError, refetch]);
   const error =
     query.error ??
     (query.data && "denied" in query.data ? query.data.denied : retrying);
@@ -381,10 +438,11 @@ function DataChanges({
 
   useLayoutEffect(() => {
     const { queryKey } = options;
-    if (!active) {
+    if (!enabled || !active) {
       const scope = { queryKey, exact: true };
       void cache.cancelQueries(scope);
-      cache.setQueryData(queryKey, () => ({ checking: true as const }));
+      if (enabled || cache.getQueryData(queryKey))
+        cache.setQueryData(queryKey, () => ({ checking: true as const }));
       void cache.invalidateQueries({ ...scope, refetchType: "none" });
       return;
     }
@@ -392,7 +450,7 @@ function DataChanges({
       if (message.event === "push" && isForeground())
         summaryPush(cache, queryKey, message.data);
     });
-  }, [active, cache, options]);
+  }, [active, cache, enabled, options]);
 
   useLayoutEffect(() => {
     const region = notice.current;
@@ -408,108 +466,88 @@ function DataChanges({
     }
   }, [summary]);
 
-  if (query.data === null && !error) return null;
+  const show = enabled && (query.data !== null || !!error);
   const loading = !error && !rows;
   const empty = rows && !rows.groups.length && !rows.restricted;
   return (
-    <SummaryBlock
-      limits={limits}
-      loading={loading}
-      total={rows && rows.groups.length > 1 ? rows.total : undefined}
-    >
-      <span className="sr-only" role="status" ref={notice} />
-      {rows?.stale && (
-        <div className="pd-state pd-stale">
-          <TriangleAlertIcon size={16} aria-hidden />
-          Data changed after the last approval
-        </div>
-      )}
-      {empty && <div className="pd-empty">No data changes</div>}
-      {(!empty || error) && (
-        <div className="pd-card">
-          {loading && (
-            <div className="pd-skeleton" aria-hidden>
-              <span />
-              <span />
-              <span />
+    <>
+      {children(rows)}
+      {show && (
+        <SummaryBlock
+          limits={limits}
+          loading={loading}
+          total={rows && rows.groups.length > 1 ? rows.total : undefined}
+        >
+          <span className="sr-only" role="status" ref={notice} />
+          {!!rows?.groups.length && <CountWidths groups={rows.groups} />}
+          {rows?.stale && (
+            <div className="pd-state pd-stale">
+              <TriangleAlertIcon size={16} aria-hidden />
+              Data changed after the last approval
             </div>
           )}
-          {rows?.groups.map((group) => (
-            <TargetList
-              key={group.db.rdbId}
-              group={group}
-              limit={limits.get(group.db.rdbId) ?? 5}
-              resize={(next) =>
-                setLimits((prev) => new Map(prev).set(group.db.rdbId, next))
-              }
-            />
-          ))}
-          {rows?.restricted && (
-            <div className="pd-restricted">
-              <LockIcon size={16} aria-hidden />
-              <div>
-                Changes in a database you can't access
-                <Notices items={rows.hidden} />
-              </div>
+          {empty && <div className="pd-empty">No data changes</div>}
+          {(!empty || error) && (
+            <div className="pd-card">
+              {loading && (
+                <div className="pd-skeleton" aria-hidden>
+                  <span />
+                  <span />
+                  <span />
+                </div>
+              )}
+              {rows?.groups.map((group) => (
+                <TargetList
+                  key={group.db.rdbId}
+                  group={group}
+                  limit={limits.get(group.db.rdbId) ?? 5}
+                  resize={(next) =>
+                    setLimits((prev) => new Map(prev).set(group.db.rdbId, next))
+                  }
+                />
+              ))}
+              {rows?.restricted && (
+                <div className="pd-restricted">
+                  <LockIcon size={16} aria-hidden />
+                  <div>
+                    Changes in a database you can't access
+                    <Notices items={rows.hidden} />
+                  </div>
+                </div>
+              )}
+              {error && (
+                <SummaryFailure
+                  error={error}
+                  stale={!!rows}
+                  busy={query.isFetching}
+                  retry={() => {
+                    setRetrying(error);
+                    void query
+                      .refetch({ cancelRefetch: false })
+                      .finally(() => setRetrying(undefined));
+                  }}
+                />
+              )}
             </div>
           )}
-          {error && (
-            <SummaryFailure
-              error={error}
-              stale={!!rows}
-              busy={query.isFetching}
-              retry={() => {
-                setRetrying(error);
-                void query
-                  .refetch({ cancelRefetch: false })
-                  .finally(() => setRetrying(undefined));
-              }}
-            />
+          {rows && rows.conflicts > 0 && (
+            <div className="pd-state pd-conflicts">
+              <TriangleAlertIcon size={16} aria-hidden />
+              <span>
+                {formatCount(rows.conflicts)}{" "}
+                {rows.conflicts === 1 ? "conflict" : "conflicts"} with original
+                data
+              </span>
+            </div>
           )}
-        </div>
+          {rows?.hint && !error && !query.isFetching && (
+            <div className="pd-state">
+              <MonitorIcon size={16} aria-hidden />
+              {rows.hint}
+            </div>
+          )}
+        </SummaryBlock>
       )}
-      {rows && rows.conflicts > 0 && (
-        <div className="pd-state pd-conflicts">
-          <TriangleAlertIcon size={16} aria-hidden />
-          {formatCount(rows.conflicts)}{" "}
-          {rows.conflicts === 1 ? "conflict" : "conflicts"} with original data
-        </div>
-      )}
-      {rows?.hint && !error && !query.isFetching && (
-        <div className="pd-state">
-          <MonitorIcon size={16} aria-hidden />
-          {rows.hint}
-        </div>
-      )}
-    </SummaryBlock>
-  );
-}
-
-export function PullSummary({
-  threadId,
-  standalone,
-}: {
-  threadId: string;
-  standalone: boolean;
-}) {
-  const file = useRead(pullCommands.get, { pullId: threadId }, !standalone);
-  if (!standalone && file.isError && (!file.data || unavailable(file.error))) {
-    return (
-      <Problem
-        error={file.error}
-        retry={() => void file.refetch({ cancelRefetch: false })}
-      />
-    );
-  }
-  const version = standalone ? 0 : (file.data?.dataVersion ?? 0);
-  if (!standalone && (!version || file.data?.threadId !== threadId))
-    return null;
-  return (
-    <DataChanges
-      key={threadId}
-      threadId={threadId}
-      version={version}
-      fileState={standalone ? undefined : file.data?.state}
-    />
+    </>
   );
 }

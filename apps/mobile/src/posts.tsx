@@ -55,6 +55,7 @@ import {
   PullDiscussion,
   priorityNames,
   ThreadIssueRow,
+  type ThreadPull,
 } from "./post-issue-panel";
 import { useHold } from "./press";
 import { Avatar, IconButton, Problem, State } from "./ui";
@@ -580,7 +581,7 @@ type PostProps = {
   root?: boolean;
   unread?: boolean;
   location?: ReactNode;
-  pullSummary?: ReactNode;
+  pullSummary?: ThreadPull;
   onMarkUnread?: () => void;
   onReply?: () => void;
   edits?: MessageEdits;
@@ -958,11 +959,7 @@ function Message({
           </small>
         )}
         {root && post.type === "pr" ? (
-          <PullDiscussion
-            post={post}
-            projectId={channel?.projectId}
-            summary={pullSummary}
-          >
+          <PullDiscussion post={post} summary={pullSummary}>
             {content}
           </PullDiscussion>
         ) : (

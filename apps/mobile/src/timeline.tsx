@@ -56,8 +56,7 @@ import {
   publicThreads,
   type Route,
 } from "./navigation";
-import { PullSummary } from "./post-data-summary";
-import { ParentIssue } from "./post-issue-panel";
+import { ParentIssue, useThreadPull } from "./post-issue-panel";
 import { IssueRow, ParentPost, Post, SharePost, usePostMenu } from "./posts";
 import { channelReadCursorOf, isPostAfterReadCursor } from "./read-cursor";
 import { useReadingPosition, useVisibleRead } from "./reading";
@@ -1176,15 +1175,22 @@ function Replies({
     ? sourceFile.path.split("/").at(-1)
     : (isDirect(channel) ? "" : "# ") + name;
   const deleted = !!post.deletedAt;
+  const pullSummary = useThreadPull(
+    post,
+    channel.projectId,
+    !!detail.standaloneDataPull,
+  );
   const title = useMemo(() => {
     if (deleted) return "Deleted thread";
+    if (post.type === "pr") return pullSummary?.pull?.name ?? "Pull request";
     if (issue.isSuccess && !issue.data.isPrivate) return issue.data.identifier;
     const visible = visibleText(post.body, ui.api.origin).trim();
     const description = visible ? firstLine(visible) : "";
-    if (!description) return post.type === "pr" ? "Pull request" : "Thread";
+    if (!description) return "Thread";
     return Array.from(description).slice(0, 80).join("");
   }, [
     deleted,
+    pullSummary?.pull?.name,
     issue.data,
     issue.isSuccess,
     post.type,
@@ -1318,14 +1324,7 @@ function Replies({
               ? issue.data.identifier
               : undefined
           }
-          pullSummary={
-            post.type === "pr" && !post.deletedAt ? (
-              <PullSummary
-                threadId={threadId}
-                standalone={!!detail.standaloneDataPull}
-              />
-            ) : undefined
-          }
+          pullSummary={pullSummary}
         />
         <LineTabs
           label="Thread sections"

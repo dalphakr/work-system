@@ -20,7 +20,8 @@ type Summary = Pick<
 type FilePull = Pick<
   PullRequest,
   "threadId" | "issueId" | "number" | "url" | "dataVersion" | "projectId"
->;
+> &
+  Partial<Pick<PullRequest, "title" | "state" | "updatedAt">>;
 
 export type Discussion = {
   threadId: string;
@@ -30,6 +31,8 @@ export type Discussion = {
   number?: number;
   filesUrl?: string;
   mixed: boolean;
+  file?: FilePull;
+  dataVersion?: number;
 };
 
 function githubPage(file: FilePull, mixed: boolean) {
@@ -69,10 +72,15 @@ export function publicDiscussions(
       continue;
     if (!file && summary.headSha !== null) continue;
     const mixed =
-      !!file && ((file.dataVersion ?? 0) > 0 || (summary.dataVersion ?? 0) > 0);
+      !!file &&
+      (file.state === "files_merged" ||
+        (file.dataVersion ?? 0) > 0 ||
+        (summary.dataVersion ?? 0) > 0);
     result.push({
       threadId: summary.threadId,
       name: file ? `Pull request #${file.number}` : "Pull request",
+      file,
+      dataVersion: summary.dataVersion,
       state: summary.state,
       label: pullRequestStateLabel(summary.state, summary.baseBranch),
       number: file?.number,
@@ -81,6 +89,37 @@ export function publicDiscussions(
     });
   }
   return result;
+}
+
+// The issue list establishes public visibility. A file read may finish on
+// either side of a list update. Never combine different linked records.
+export function threadDiscussion(
+  link: Discussion,
+  detail: FilePull & Pick<PullRequest, "updatedAt" | "title" | "state">,
+) {
+  const listed = link.file;
+  if (
+    !listed ||
+    listed.threadId !== detail.threadId ||
+    listed.projectId !== detail.projectId ||
+    listed.issueId !== detail.issueId ||
+    listed.number !== detail.number
+  )
+    return;
+  const file =
+    listed.updatedAt &&
+    Date.parse(listed.updatedAt) > Date.parse(detail.updatedAt)
+      ? listed
+      : detail;
+  const dataVersion = Math.max(link.dataVersion ?? 0, file.dataVersion ?? 0);
+  const mixed = dataVersion > 0 || file.state === "files_merged";
+  return {
+    ...link,
+    file,
+    dataVersion,
+    mixed,
+    filesUrl: githubPage(file, mixed),
+  };
 }
 
 export function currentDiscussion(rows: readonly Discussion[]) {

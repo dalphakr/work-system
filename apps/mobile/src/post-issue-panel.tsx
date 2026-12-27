@@ -8,6 +8,9 @@ import {
   CalendarIcon,
   CalendarXIcon,
   ChevronRightIcon,
+  CircleAlertIcon,
+  CircleDashedIcon,
+  ClockIcon,
   ExternalLinkIcon,
   FileDiffIcon,
   GitMergeIcon,
@@ -17,12 +20,16 @@ import {
   ListTodoIcon,
   LoaderCircleIcon,
   LockIcon,
+  type LucideIcon,
   TriangleAlertIcon,
   UserRoundIcon,
+  XIcon,
 } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
-import type { CommandOutput, Thread } from "./api";
+import { type CommandOutput, type Thread, unavailable } from "./api";
 import { statusIcons, statusNames } from "./composer-issue";
+import type { summaryRows } from "./post-data-read";
+import { PullSummary } from "./post-data-summary";
 import { openIssueEditor } from "./post-issue-entry";
 import {
   currentDiscussion,
@@ -30,9 +37,11 @@ import {
   issueAccess,
   issueDue,
   publicDiscussions,
+  threadDiscussion,
 } from "./post-issue-links";
+import { type PullStatus, pullHeading, pullStatus } from "./post-pull-status";
 import { useOpenLink } from "./reader-navigation";
-import { Avatar } from "./ui";
+import { Avatar, Problem } from "./ui";
 import { useApp, usePeople, useRead } from "./workspace";
 import "./post-issue-panel.css";
 
@@ -144,49 +153,193 @@ function PullLabel({ pull }: { pull: Discussion }) {
   );
 }
 
+export type ThreadPull = {
+  threadId: string;
+  pull?: Discussion;
+  version?: number;
+  fileState?: Parameters<typeof summaryRows>[1];
+  problem?: { error: Error; retry: () => void };
+};
+
+export function useThreadPull(
+  post: Thread,
+  projectId: string | null | undefined,
+  standalone: boolean,
+): ThreadPull | undefined {
+  const enabled = post.type === "pr" && !post.isPrivate && !post.deletedAt;
+  const links = useLinks(
+    enabled ? (post.parentThreadId ?? "") : "",
+    projectId ?? "",
+    enabled && !!post.parentThreadId && !!projectId,
+  );
+  const file = useRead(
+    pullCommands.get,
+    { pullId: enabled && !standalone ? post.id : "" },
+    enabled && !standalone,
+  );
+  const { data, error, refetch } = file;
+  return useMemo(() => {
+    if (!enabled) return;
+    const threadId = post.id;
+    const link = links.find((item) => item.threadId === threadId);
+    if (standalone) {
+      const pull = link?.file ? undefined : link;
+      return { threadId, pull, version: pull?.dataVersion ?? 0 };
+    }
+    if (error && (!data || unavailable(error))) {
+      return {
+        threadId,
+        problem: { error, retry: () => void refetch({ cancelRefetch: false }) },
+      };
+    }
+    if (!data) return { threadId, pull: link };
+    if (
+      data.threadId !== threadId ||
+      data.issueId !== post.parentThreadId ||
+      data.projectId !== projectId
+    )
+      return { threadId };
+    const pull = link && threadDiscussion(link, data);
+    const fileState =
+      pull?.state === "data-not-applied" && data.state !== "merged"
+        ? "files_merged"
+        : (pull?.file?.state ?? data.state);
+    const version = pull?.dataVersion ?? data.dataVersion;
+    return {
+      threadId,
+      pull,
+      fileState,
+      version: version || (fileState === "files_merged" ? 0 : undefined),
+    };
+  }, [
+    enabled,
+    post.id,
+    post.parentThreadId,
+    projectId,
+    standalone,
+    links,
+    data,
+    error,
+    refetch,
+  ]);
+}
+
+function PullLines({
+  pull,
+  rows,
+}: {
+  pull: Discussion;
+  rows?: ReturnType<typeof summaryRows>;
+}) {
+  const { state, filesMerged } = pullStatus(pull.state, rows, pull.file?.state);
+  // Keep the existing server line for a failed partial application until
+  // its separate treatment is settled. Each database keeps its own result.
+  if (state === "partial-failure")
+    return (
+      <div className="m-pr-state" data-unapplied={filesMerged || undefined}>
+        <PullLabel pull={pull} />
+      </div>
+    );
+  const special: Partial<Record<PullStatus, [LucideIcon, string]>> = {
+    merged: [GitMergeIcon, "Merged"],
+    draft: [GitPullRequestDraftIcon, "Draft"],
+    closed: [GitPullRequestClosedIcon, "Closed"],
+    "changes-requested": [XIcon, "Changes requested"],
+    "data-conflicts": [TriangleAlertIcon, "Conflicts with original data"],
+    merging: [LoaderCircleIcon, "Merging"],
+    applying: [LoaderCircleIcon, "Applying data changes"],
+    failed: [CircleAlertIcon, "Couldn't apply data"],
+    partial: [
+      CircleDashedIcon,
+      filesMerged ? "Data partly applied" : "Partly applied",
+    ],
+    approval: [ClockIcon, "Data needs approval"],
+    approved: [CircleDashedIcon, "Data approved, not applied"],
+    "data-not-applied": [CircleDashedIcon, "Data not applied"],
+  };
+  const [Icon, label] = special[state] ?? [GitPullRequestIcon, pull.label];
+  return (
+    <div className="m-pr-lines" role="status" aria-atomic="true">
+      {filesMerged && (
+        <div className="m-pr-state" data-state="files-merged">
+          <GitMergeIcon size={16} aria-hidden />
+          <span>Merged on GitHub</span>
+        </div>
+      )}
+      <div className="m-pr-state" data-state={state}>
+        <Icon
+          size={16}
+          aria-hidden
+          className={Icon === LoaderCircleIcon ? "spin" : undefined}
+        />
+        <span>{label}</span>
+      </div>
+    </div>
+  );
+}
+
 export function PullDiscussion({
   post,
-  projectId,
   children,
   summary,
 }: {
   post: Thread;
-  projectId?: string | null;
   children: ReactNode;
-  summary?: ReactNode;
+  summary?: ThreadPull;
 }) {
   const open = useOpenLink();
-  const links = useLinks(
-    post.parentThreadId ?? "",
-    projectId ?? "",
-    !!post.parentThreadId && !!projectId && !post.deletedAt && !post.isPrivate,
-  );
-  const pull = links.find((row) => row.threadId === post.id);
+  const { api } = useApp();
+  if (post.isPrivate || post.deletedAt) return null;
+  const read = summary?.threadId === post.id ? summary : undefined;
+  const pull = read?.pull;
   const url = pull?.mixed ? pull.filesUrl : undefined;
+  const { title, promote } = pullHeading(
+    post.body,
+    pull?.file?.title,
+    api.origin,
+  );
+  function content(rows?: ReturnType<typeof summaryRows>) {
+    return (
+      <>
+        {title && <h2 className="m-pr-title">{title}</h2>}
+        {promote && (
+          // biome-ignore lint/a11y/useSemanticElements: The existing Markdown post contains block elements that cannot be nested in an h2.
+          <div className="m-pr-title" role="heading" aria-level={2}>
+            {children}
+          </div>
+        )}
+        {pull ? (
+          <PullLines pull={pull} rows={rows} />
+        ) : (
+          <small className="m-flag">
+            <GitPullRequestIcon size={14} aria-hidden /> Pull request
+          </small>
+        )}
+        {!promote && children}
+        {url && (
+          <button
+            type="button"
+            className="m-pr-files"
+            onClick={() => open(url)}
+          >
+            <FileDiffIcon size={20} aria-hidden />
+            <span>View file changes on GitHub</span>
+            <ExternalLinkIcon size={16} aria-hidden />
+          </button>
+        )}
+        {read?.problem && <Problem {...read.problem} />}
+      </>
+    );
+  }
   return (
-    <>
-      {pull ? (
-        <div
-          className="m-pr-state"
-          data-unapplied={pull.state === "data-not-applied" || undefined}
-        >
-          <PullLabel pull={pull} />
-        </div>
-      ) : (
-        <small className="m-flag">
-          <GitPullRequestIcon size={14} aria-hidden /> Pull request
-        </small>
-      )}
-      {children}
-      {summary}
-      {url && (
-        <button type="button" className="m-pr-files" onClick={() => open(url)}>
-          <FileDiffIcon size={20} aria-hidden />
-          <span>View file changes on GitHub</span>
-          <ExternalLinkIcon size={16} aria-hidden />
-        </button>
-      )}
-    </>
+    <PullSummary
+      key={post.id}
+      threadId={post.id}
+      version={read?.version}
+      fileState={read?.fileState}
+    >
+      {content}
+    </PullSummary>
   );
 }
 

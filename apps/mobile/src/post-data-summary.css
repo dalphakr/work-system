@@ -76,7 +76,7 @@
 .pd-restricted > svg,
 .pd-more > svg {
   justify-self: center;
-  margin-top: 2px;
+  margin-top: calc((1.25rem - var(--m-icon-sm)) / 2);
   color: var(--m-ink-nav);
 }
 
@@ -91,10 +91,7 @@
 .pd-name {
   flex: 1;
   min-width: 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 5;
-  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .pd-counts {
@@ -104,14 +101,27 @@
   min-width: 0;
   gap: 6px;
   font: var(--t-caption);
-}
-
-.pd-counts {
   flex: none;
   flex-wrap: wrap;
   width: max-content;
   max-width: 100%;
   font-variant-numeric: tabular-nums;
+}
+
+.pd-measure {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.pd-measure > div {
+  width: max-content;
+}
+.pd-measure .pd-counts {
+  max-width: none;
+  flex-wrap: nowrap;
 }
 
 .pd-counts [data-change="added"] {
@@ -134,13 +144,9 @@
   font: var(--t-caption);
   font-weight: 400;
   overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  overflow: hidden;
 }
 
-.pd [data-below] .pd-name {
+.pd[data-below] .pd-name {
   flex-basis: 100%;
 }
 
@@ -155,7 +161,7 @@
 
 .pd-db > svg {
   justify-self: center;
-  margin-top: 2px;
+  margin-top: calc((1.25rem - var(--m-icon-sm)) / 2);
   color: var(--m-ink-2);
 }
 
@@ -228,6 +234,7 @@ html[data-input="keyboard"] .pd :is(.pd-row, .pd-more):focus-visible::after {
 
 .pd-more {
   position: relative;
+  padding-block: 8px;
   border-top: 1px solid var(--m-line);
   width: 100%;
   min-height: var(--m-hit);
@@ -238,7 +245,8 @@ html[data-input="keyboard"] .pd :is(.pd-row, .pd-more):focus-visible::after {
 }
 
 .pd-more > svg,
-.pd-restricted > svg {
+.pd-restricted > svg,
+.pd-state > svg {
   color: var(--m-ink-2);
 }
 
@@ -323,4 +331,29 @@ html[data-input="keyboard"] .pd :is(.pd-row, .pd-more):focus-visible::after {
 .pd-skeleton > span:last-child {
   grid-column: 2;
   width: 64%;
+}
+
+.m-post .pd svg {
+  stroke-width: 2;
+}
+.pd-error button[aria-busy="true"] {
+  color: var(--m-ink-2);
+}
+.pd-state:is(.pd-conflicts, .pd-stale) > svg {
+  color: inherit;
+}
+:root[data-platform="ios"] .pd {
+  --m-icon: 1.25rem;
+  --m-icon-sm: 1rem;
+}
+:root[data-platform="ios"] .pd svg {
+  width: var(--m-icon-sm);
+  height: var(--m-icon-sm);
+}
+:root[data-platform="ios"] .pd-error > svg {
+  width: var(--m-icon);
+  height: var(--m-icon);
+}
+:root[data-platform="ios"] .pd .pd-result svg {
+  height: 1.25rem;
 }
