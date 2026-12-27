@@ -31,7 +31,7 @@ import {
   Profile,
   restore,
   Settings,
-  SignOut,
+  useSignOut,
   WorkspaceMenu,
 } from "./account";
 import { Workspace } from "./api";
@@ -97,6 +97,7 @@ import "./mobile.css";
 
 function RootHeader() {
   const { me, show, go, tab } = useApp();
+  const signOut = useSignOut();
   const profileImage = useAvatarData(appleUI ? me.member.avatar : undefined);
   const summary = useSummary().data;
   const newMessage = () => go({ kind: "newDM" });
@@ -154,10 +155,7 @@ function RootHeader() {
           title: "Sign out",
           image: "rectangle.portrait.and.arrow.right",
           destructive: true,
-          run: () =>
-            show(`Sign out of ${me.workspace.name}?`, <SignOut />, {
-              dialog: true,
-            }),
+          run: signOut,
         },
       ],
     ],
@@ -401,6 +399,7 @@ function Phone({
       : rootNavigation(),
   );
   const [sheets, setSheets] = useState<SheetContent[]>([]);
+  const leaving = useRef(false);
   const [notice, notify] = useState("");
 
   const recent = useRef<string[]>([]);
@@ -430,6 +429,7 @@ function Phone({
         entry.route.kind,
       ));
   const back = useCallback(() => {
+    if (leaving.current) return;
     if (sheets.length) {
       setSheets((v) => v.slice(0, -1));
       return;
@@ -514,14 +514,26 @@ function Phone({
     scroll: scroll.current,
     recent: recent.current,
     screens: screens.current,
-    close: () => setSheets([]),
+    close: () => {
+      if (!leaving.current) setSheets([]);
+    },
     back,
     popRoute: () => {
       setSheets([]);
       navigate((v) => (active(v).id === entry.id && entry.id > 0 ? pop(v) : v));
     },
     toast: notify,
-    signOut: leave,
+    async signOut() {
+      // UIKit dismisses the alert on selection. A second activation, Back
+      // or a backdrop tap cannot undo or repeat a confirmed request.
+      if (leaving.current || api.lifetime.signal.aborted) return;
+      leaving.current = true;
+      try {
+        await leave();
+      } finally {
+        leaving.current = false;
+      }
+    },
     choose,
     show(title, body, options) {
       setSheets((s) => [
@@ -631,7 +643,7 @@ const makeCache = () =>
 
 type Stage =
   | { kind: "starting" }
-  | { kind: "failed"; error: unknown; platform?: Platform }
+  | { kind: "failed"; error: unknown; platform?: Platform; retry?: () => void }
   | {
       kind: "connect";
       platform: Platform;
@@ -694,7 +706,7 @@ function App() {
     return (
       <Opening
         error={stage.error}
-        retry={start}
+        retry={stage.retry ?? start}
         change={
           platform ? () => setStage({ kind: "connect", platform }) : undefined
         }
@@ -719,8 +731,25 @@ function App() {
       api.dispose();
       stage.cache.clear();
       await clearDrafts();
-      await native("clear");
-      setStage({ kind: "connect", platform: api.platform, origin: api.origin });
+      // A device storage failure must not return to the disposed session
+      // or retry a server command. Retry only the local removal.
+      let removing = false;
+      const remove = async () => {
+        if (removing) return;
+        removing = true;
+        try {
+          await native("clear");
+          setStage({
+            kind: "connect",
+            platform: api.platform,
+            origin: api.origin,
+          });
+        } catch (error) {
+          removing = false;
+          setStage({ kind: "failed", error, retry: remove });
+        }
+      };
+      await remove();
     }
   }
   return (

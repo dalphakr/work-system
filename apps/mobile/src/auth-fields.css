@@ -120,3 +120,29 @@
     black 24px
   );
 }
+
+/* Use the actual 48dp buttons for hit testing. Extending a pseudo-element
+   past the scroller made the end fade cover both enabled actions. */
+.m-sheet.f-dialog:has(.auth-sign-out) {
+  padding: 20px 12px 8px 20px;
+}
+.m-sheet.f-dialog:has(.auth-sign-out) .m-sheet-panel {
+  overflow-y: auto;
+}
+.m-sheet.f-dialog .m-sheet-body:has(> .auth-sign-out) {
+  flex: none;
+  mask-image: none;
+}
+.m-sheet.f-dialog:has(.auth-sign-out) header,
+.auth-sign-out .f-confirm > :not(.dlg-actions) {
+  margin-right: 8px;
+}
+.f-dialog .auth-sign-out .dlg-actions {
+  margin-top: 12px;
+}
+.f-dialog .auth-sign-out .dlg-actions button {
+  min-height: var(--m-hit);
+}
+.f-dialog .auth-sign-out .dlg-actions button::after {
+  content: none;
+}

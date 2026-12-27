@@ -7,11 +7,11 @@ private final class ScriptReceiver: NSObject, WKScriptMessageHandler {
         guard message.frameInfo.isMainFrame, LocalAssets.allows(message.frameInfo.request.url),
               let text = message.body as? String,
               let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return }
-        owner?.receive(object)
+        owner?.receive(object, from: message.webView)
     }
 }
 
-final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDelegate, UIAdaptivePresentationControllerDelegate {
     private let session = WorkspaceSession()
     private let chrome = WorkspaceChrome()
     private var pending: [String: Task<Void, Never>] = [:]
@@ -20,6 +20,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     private var picker: WorkspacePicker?
     private var imports = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     private var foreground = true
+    private var signOutPrompt: (token: String, alert: UIAlertController)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -54,6 +55,10 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
         chrome.mount(in: self, browser: browser) { [weak self] message in self?.send(message) }
         session.emit = { [weak self] in self?.send($0) }
         browser.load(URLRequest(url: LocalAssets.page))
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        cancelSignOut()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -146,6 +151,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     }
 
     func disconnect() {
+        cancelSignOut()
         discardImports()
         chrome.reset()
         for task in pending.values { task.cancel() }
@@ -169,8 +175,86 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
                                     in: nil, in: .page, completionHandler: nil)
     }
 
-    func receive(_ args: [String: Any]) {
-        guard let id = args["id"] as? String, let op = args["op"] as? String else { return }
+    // The alert is owned by UIKit, leaving the selected tab, navigation
+    // controls and the browser's layout constraints in place underneath.
+    private func confirmSignOut(token: String, workspace: String) {
+        let alert = UIAlertController(
+            title: "Sign out of \(workspace)?",
+            message: "You’ll need the workspace address and your password to sign in on this phone again.",
+            preferredStyle: .alert
+        )
+        let cancel = UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
+            self?.answerSignOut(token: token, accepted: false)
+        }
+        alert.addAction(cancel)
+        alert.addAction(UIAlertAction(title: "Sign out", style: .destructive) { [weak self] _ in
+            self?.answerSignOut(token: token, accepted: true)
+        })
+        alert.preferredAction = cancel
+        signOutPrompt = (token, alert)
+
+        // The workspace menu can still be finishing its dismissal animation.
+        if let current = presentedViewController, current.isBeingDismissed,
+           let transition = current.transitionCoordinator,
+           transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
+               self?.presentSignOut(token: token)
+           }) { return }
+        presentSignOut(token: token)
+    }
+
+    private func presentSignOut(token: String) {
+        guard let prompt = signOutPrompt, prompt.token == token else { return }
+        guard foreground, browser.window != nil, LocalAssets.allows(browser.url),
+              presentedViewController == nil, !browser.isLoading else {
+            cancelSignOut()
+            return
+        }
+        present(prompt.alert, animated: true)
+        prompt.alert.presentationController?.delegate = self
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        if let prompt = signOutPrompt, presentationController.presentedViewController === prompt.alert {
+            answerSignOut(token: prompt.token, accepted: false)
+        }
+    }
+
+    private func answerSignOut(token: String, accepted: Bool) {
+        guard signOutPrompt?.token == token else { return }
+        signOutPrompt = nil
+        let approved = accepted && foreground && browser.window != nil &&
+            LocalAssets.allows(browser.url) && !browser.isLoading
+        send(["event": "control", "token": token, "key": approved ? "signOut" : "cancelSignOut"])
+    }
+
+    private func cancelSignOut() {
+        guard let prompt = signOutPrompt else { return }
+        answerSignOut(token: prompt.token, accepted: false)
+        prompt.alert.dismiss(animated: false)
+    }
+
+    fileprivate func receive(_ args: [String: Any], from webView: WKWebView?) {
+        guard webView === browser, let id = args["id"] as? String, let op = args["op"] as? String else { return }
+        if op == "confirmSignOut" {
+            guard let token = args["token"] as? String, UUID(uuidString: token) != nil,
+                  let workspace = args["workspace"] as? String, !workspace.isEmpty,
+                  foreground, signOutPrompt == nil, picker == nil,
+                  LocalAssets.allows(browser.url), browser.url?.path == LocalAssets.page.path else {
+                send(["id": id, "error": "Couldn’t show the sign-out confirmation."])
+                return
+            }
+            // Only acknowledge the request here. The one-shot control event
+            // carries the user's decision, even after a long wait.
+            send(["id": id, "value": true])
+            confirmSignOut(token: token, workspace: workspace)
+            return
+        }
+        if op == "dismissSignOut" {
+            if let token = args["token"] as? String, signOutPrompt?.token == token { cancelSignOut() }
+            send(["id": id, "value": true])
+            return
+        }
+        if ["bind", "clear", "restore", "hideBars"].contains(op) { cancelSignOut() }
         if op == "clear" { discardImports() }
         if op == "restore" { chrome.reportInsets(force: true) }
         if op == "cancel" {

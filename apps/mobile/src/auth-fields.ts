@@ -38,8 +38,10 @@ export function watchAuthFields(panel: HTMLDivElement | null) {
     }
     const active = field.closest(".f-field") ?? field;
     if (clearEdge) {
+      // Inline feedback can push just the bottom of the wordmark into
+      // the dissolve. Clear the whole brand row along with the other lines.
       const lines = panel.querySelectorAll(
-        ".auth-head > *, .auth-note, .f-field > label, .f-field > .lbl",
+        ".auth-brand, .auth-head > *, .auth-note, .f-field > label, .f-field > .lbl",
       );
       const { offset, extra } = signInPosition(
         { top: view.top, bottom },

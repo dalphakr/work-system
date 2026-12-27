@@ -43,7 +43,15 @@ import { addressParts, fitAddress } from "./auth-layout";
 import { MenuRow } from "./foundation-list";
 import { activateHomeCounts, clearHomeCounts } from "./home-counts";
 import { useAppleContext } from "./ios";
-import { appleUI, native, observe, type Platform, pickFiles } from "./native";
+import {
+  appleUI,
+  isForeground,
+  native,
+  observe,
+  type Platform,
+  pickFiles,
+  randomId,
+} from "./native";
 import { Avatar, Confirm, Header, Page } from "./ui";
 import { useApp, useTask } from "./workspace";
 import "./auth-fields.css";
@@ -271,11 +279,18 @@ export function Connect({
         (reset && password.length < 8));
   const error = task.error ?? (!edited && !saved ? problem : null);
   const setup = error instanceof SetupError;
+  const signingIn = !!pending && !recover && !invite && !reset;
+  const badCredentials =
+    signingIn &&
+    error instanceof RequestError &&
+    error.code === "invalid_credentials";
   const help = short
     ? "Use at least 8 characters."
-    : error
-      ? messageOf(error)
-      : "";
+    : badCredentials
+      ? "Couldn’t sign in. Check your email and password."
+      : error
+        ? messageOf(error)
+        : "";
   const title = !pending
     ? "Connect to your workspace"
     : reset
@@ -350,7 +365,6 @@ export function Connect({
     };
   });
   const formKey = mode + (pending ? "-account" : "-address");
-  const signingIn = !!pending && !recover && !invite && !reset;
   return (
     <main className="auth-viewport">
       <div
@@ -703,10 +717,59 @@ export function Opening({
     </main>
   );
 }
-function useSignOut() {
-  const { me, show } = useApp();
-  return () =>
-    show(`Sign out of ${me.workspace.name}?`, <SignOut />, { dialog: true });
+export function useSignOut() {
+  const { me, api, entryId, show, signOut, toast } = useApp();
+  const workspace = me.workspace.name;
+  const cancel = useRef<(() => void) | null>(null);
+
+  // Retire the prompt with its originating screen, including a tab switch
+  // that reuses RootHeader. Live updates to unread counts keep it open.
+  useLayoutEffect(() => {
+    if (!appleUI) return;
+    const retire = () => cancel.current?.();
+    const signal = api.lifetime.signal;
+    signal.addEventListener("abort", retire);
+    return () => {
+      signal.removeEventListener("abort", retire);
+      retire();
+    };
+  }, [api, entryId, workspace]);
+
+  return () => {
+    if (api.lifetime.signal.aborted || cancel.current) return;
+    if (!appleUI) {
+      show(`Sign out of ${workspace}?`, <SignOut />, { dialog: true });
+      return;
+    }
+
+    // Acknowledge presentation separately from the decision. Waiting for
+    // the user must never be subject to the bridge's network timeout.
+    const token = randomId();
+    const release = () => {
+      stop();
+      cancel.current = null;
+    };
+    const stop = observe((event) => {
+      if (event.event !== "control" || event.token !== token) return;
+      release();
+      if (
+        event.key === "signOut" &&
+        isForeground() &&
+        !api.lifetime.signal.aborted
+      )
+        void signOut().catch((error) => toast(messageOf(error)));
+    });
+    const dismiss = () => {
+      release();
+      void native("dismissSignOut", { token }).catch(() => {});
+    };
+    cancel.current = dismiss;
+    void native("confirmSignOut", { token, workspace }).catch((error) => {
+      if (cancel.current !== dismiss) return;
+      dismiss();
+      toast(messageOf(error));
+    });
+  };
 }
 
 export function WorkspaceMenu() {
@@ -755,18 +818,20 @@ export function WorkspaceMenu() {
     </>
   );
 }
-export function SignOut() {
+function SignOut() {
   const { signOut } = useApp(),
     task = useTask();
   return (
-    <Confirm
-      description="You’ll need the workspace address and your password to sign in on this phone again."
-      action="Sign out"
-      danger
-      onAccept={() => task.run(signOut)}
-      pending={task.pending}
-      error={task.error}
-    />
+    <div className="auth-sign-out">
+      <Confirm
+        description="You’ll need the workspace address and your password to sign in on this phone again."
+        action="Sign out"
+        danger
+        onAccept={() => task.run(signOut)}
+        pending={task.pending}
+        error={task.error}
+      />
+    </div>
   );
 }
 
