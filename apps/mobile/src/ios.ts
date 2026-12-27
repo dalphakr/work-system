@@ -52,6 +52,7 @@ export function tabMarks(
 }
 
 export type MenuEntry = {
+  rowSize?: "small" | "medium";
   title: string;
   subtitle?: string;
   image?: string;
@@ -62,6 +63,7 @@ export type MenuEntry = {
   children?: MenuEntry[][];
 };
 type Display = {
+  count?: number;
   aliases?: readonly string[];
   title: string;
   image?: string;
@@ -96,6 +98,7 @@ function encoded(
         items.map((entry) => ({
           title: entry.title,
           subtitle: entry.subtitle,
+          rowSize: entry.rowSize,
           image: entry.image,
           selected: entry.selected,
           disabled: entry.disabled,
@@ -112,6 +115,7 @@ function encoded(
   function control(action: Display, key: string) {
     return {
       title: action.title,
+      count: action.count && action.count > 0 ? action.count : undefined,
       image: action.image,
       aliases: action.aliases,
       key: register(key, action.disabled ? undefined : action.run),

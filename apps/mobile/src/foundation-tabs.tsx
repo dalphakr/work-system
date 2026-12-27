@@ -5,7 +5,7 @@ import {
   HouseIcon,
   MessagesSquareIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { tabMarks, useAppleTabs } from "./ios";
 import { type Tab, tabs } from "./navigation";
 import { useApp, useChannels, useSummary } from "./workspace";
@@ -54,8 +54,38 @@ export function SystemTabs({
   root: boolean;
   overlay: boolean;
 }) {
-  const { tab, choose } = useApp();
-  useAppleTabs(tab, root, useSignals().marks, choose, overlay);
+  const { tab, choose, entryId } = useApp();
+  const [searchEntry, setSearchEntry] = useState<number>();
+  // Only an active catalog filter takes over compact iPhone navigation.
+  // Use the screen size, since the WebView itself shrinks with the keyboard.
+  useLayoutEffect(() => {
+    function sync() {
+      const focused = document.activeElement?.closest(
+        ".fr-browser .f-searchrow",
+      );
+      const landscape =
+        window.screen.orientation?.type.startsWith("landscape") ??
+        innerWidth > innerHeight;
+      const compact = landscape || window.screen.height <= 667;
+      setSearchEntry(focused && compact ? entryId : undefined);
+    }
+    sync();
+    document.addEventListener("focusin", sync);
+    document.addEventListener("focusout", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      document.removeEventListener("focusin", sync);
+      document.removeEventListener("focusout", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, [entryId]);
+  useAppleTabs(
+    tab,
+    root,
+    useSignals().marks,
+    choose,
+    overlay || searchEntry === entryId,
+  );
   return null;
 }
 

@@ -439,9 +439,45 @@ export function Page({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || customScroll) return;
-    el.scrollTop = scroll.get(entryId) ?? 0;
+    const saved = scroll.get(entryId) ?? 0;
+    el.scrollTop = saved;
+    // After a tab switch the list may initially contain only a loading row.
+    // Keep the saved offset until the rows arrive, unless the user takes over.
+    if (saved - el.scrollTop < 1)
+      return () => {
+        scroll.set(entryId, el.scrollTop);
+      };
+    const stop = new AbortController();
+    const size = new ResizeObserver(restore);
+    const rows = new MutationObserver(track);
+    function done() {
+      size.disconnect();
+      rows.disconnect();
+      stop.abort();
+    }
+    function restore() {
+      if (stop.signal.aborted || !el) return;
+      el.scrollTop = saved;
+      if (saved - el.scrollTop < 1) done();
+    }
+    function track() {
+      if (stop.signal.aborted || !el) return;
+      size.disconnect();
+      size.observe(el);
+      for (const child of el.children) size.observe(child);
+      restore();
+    }
+    for (const kind of ["pointerdown", "wheel", "keydown"])
+      el.addEventListener(kind, done, {
+        capture: true,
+        passive: true,
+        signal: stop.signal,
+      });
+    rows.observe(el, { childList: true });
+    track();
     return () => {
-      scroll.set(entryId, el.scrollTop);
+      scroll.set(entryId, stop.signal.aborted ? el.scrollTop : saved);
+      done();
     };
   }, [entryId, ref, scroll, customScroll]);
   return (

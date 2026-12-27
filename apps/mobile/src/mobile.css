@@ -687,6 +687,18 @@ html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
   font-weight: 400;
   font-size: 1rem;
 }
+/* WebKit gives native date editors intrinsic side insets on iPhone.
+   Let them shrink to their field without suppressing the native picker. */
+.m-form input:is([type="date"], [type="time"], [type="datetime-local"]) {
+  max-width: 100%;
+  min-inline-size: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.m-form input::-webkit-date-and-time-value {
+  min-width: 0;
+  text-align: start;
+}
 .m-check {
   display: flex;
   align-items: center;
@@ -703,13 +715,18 @@ html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
 .m-sheet {
   position: fixed;
   inset: auto 0 0;
-  margin: auto auto 0;
+  margin: 0 auto;
   width: min(100%, 640px);
   max-width: 100vw;
   padding: 0 var(--safe-right) 0 var(--safe-left);
   color: var(--m-ink);
   --m-focus-gap: var(--m-raised);
   overflow: hidden;
+}
+/* The modal container receives programmatic focus on entry. Keyboard focus
+   remains on the visible interactive control as the user tabs through it. */
+.m-sheet:focus {
+  outline: none;
 }
 .m-sheet::backdrop {
   background: var(--m-scrim);
@@ -826,7 +843,9 @@ html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
   min-height: var(--m-hit);
 }
 .m-sheet:not(.f-dialog) {
-  max-height: calc(100% - var(--safe-top) - 24px);
+  /* The panel inherits this limit. A percentage inside the auto-height
+     dialog can resolve against a zero-height box in WKWebView. */
+  max-height: calc(100dvh - var(--safe-top) - 24px);
   background: var(--m-raised);
   border-radius: var(--m-radius-lg) var(--m-radius-lg) 0 0;
   box-shadow: var(--m-shadow);

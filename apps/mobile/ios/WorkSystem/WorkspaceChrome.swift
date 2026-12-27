@@ -26,6 +26,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     }
 
     private struct Entry: Decodable {
+        let rowSize: String?
         let title: String
         let subtitle: String?
         let image: String?
@@ -37,6 +38,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     }
 
     private struct Button: Decodable {
+        let count: Int?
         let aliases: [String]?
         let title: String
         let image: String?
@@ -415,7 +417,14 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             }
             if children.isEmpty { return nil }
             let group = UIMenu(options: .displayInline, children: children)
-            if entries.allSatisfy({ $0.title.count == 1 && $0.image == nil }) {
+            // Size a whole row together. Dynamic Type can still choose a taller layout.
+            if let size = entries.first?.rowSize, entries.allSatisfy({ $0.rowSize == size }) {
+                switch size {
+                case "small": group.preferredElementSize = .small
+                case "medium": group.preferredElementSize = .medium
+                default: break
+                }
+            } else if entries.allSatisfy({ $0.title.count == 1 && $0.image == nil }) {
                 group.preferredElementSize = .small
             }
             return group
@@ -467,7 +476,28 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                 }
             } else {
                 let action = UIAction(title: spec.title, image: icon) { [weak self] _ in self?.fire(token, spec.key) }
-                if let icon {
+                if let count = spec.count, count > 0, let icon {
+                    // A document's comment total is metadata, separate from unread badges.
+                    let control = UIButton(type: .system)
+                    var configuration = UIButton.Configuration.plain()
+                    configuration.image = icon
+                    configuration.imagePadding = 4
+                    configuration.title = String(count)
+                    configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                        var styled = attributes
+                        styled.font = .preferredFont(forTextStyle: .subheadline)
+                        return styled
+                    }
+                    configuration.contentInsets = .init(top: 0, leading: 4, bottom: 0, trailing: 4)
+                    control.configuration = configuration
+                    control.addAction(action, for: .touchUpInside)
+                    control.isEnabled = spec.disabled != true
+                    control.accessibilityLabel = spec.title
+                    control.accessibilityIdentifier = "mobile.action.\(index)"
+                    control.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+                    control.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+                    button = UIBarButtonItem(customView: control)
+                } else if let icon {
                     button = UIBarButtonItem(image: icon, primaryAction: action)
                 } else {
                     button = UIBarButtonItem(title: spec.title, primaryAction: action)
