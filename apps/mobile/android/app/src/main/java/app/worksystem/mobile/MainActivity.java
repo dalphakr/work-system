@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -47,6 +48,8 @@ public final class MainActivity extends Activity {
     private final ExecutorService workers = Executors.newFixedThreadPool(5);
     private final ExecutorService files = Executors.newSingleThreadExecutor();
     private WebView web;
+    private FrameLayout container;
+    private String cover = "none";
     private WorkspaceClient workspace;
     private JavaScriptReplyProxy bridge;
     private AttachmentPicker picker;
@@ -71,7 +74,19 @@ public final class MainActivity extends Activity {
             showFailure("Couldn't open secure storage. Unlock the phone and reopen Work System.");
             return;
         }
-        FrameLayout container = new FrameLayout(this);
+        // The WebView ends at the physical system bars. Extend a modal's
+        // scrim through the system insets without tinting the sheet itself.
+        container = new FrameLayout(this) {
+            @Override protected void onDraw(Canvas canvas) {
+                canvas.drawColor(statusBackground());
+                if (getPaddingBottom() == 0) return;
+                int save = canvas.save();
+                canvas.clipRect(0, getHeight() - getPaddingBottom(), getWidth(), getHeight());
+                canvas.drawColor(navigationBackground());
+                canvas.restoreToCount(save);
+            }
+        };
+        container.setWillNotDraw(false);
         picker = new AttachmentPicker(this);
         web = new WebView(this);
         container.addView(web);
@@ -160,9 +175,32 @@ public final class MainActivity extends Activity {
                 == Configuration.UI_MODE_NIGHT_YES;
     }
 
+    private int canvasColor() {
+        return dark ? 0xff0a0a0a : Color.WHITE;
+    }
+
+    private int statusBackground() {
+        // --m-scrim over --m-canvas (32% in light mode, 60% in dark mode).
+        if ("none".equals(cover)) return canvasColor();
+        return dark ? 0xff040404 : 0xffadadad;
+    }
+
+    private int navigationBackground() {
+        if ("sheet".equals(cover)) return dark ? 0xff171717 : Color.WHITE;
+        return statusBackground();
+    }
+
+    private void paintBars() {
+        container.invalidate();
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setStatusBarColor(statusBackground());
+            getWindow().setNavigationBarColor(navigationBackground());
+        }
+    }
+
     private void applyAppearance(boolean enabled) {
         dark = enabled;
-        int background = dark ? Color.BLACK : Color.WHITE;
+        int background = canvasColor();
         getWindow().getDecorView().setBackgroundColor(background);
         web.setBackgroundColor(background);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -174,10 +212,7 @@ public final class MainActivity extends Activity {
             getWindow().getDecorView().setSystemUiVisibility(dark ? 0 :
                     View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
-        if (Build.VERSION.SDK_INT < 35) {
-            getWindow().setStatusBarColor(background);
-            getWindow().setNavigationBarColor(background);
-        }
+        paintBars();
         if (useDeviceTheme) send(WorkspaceClient.object("event","appearance","dark",dark));
     }
 
@@ -222,6 +257,11 @@ public final class MainActivity extends Activity {
             case "cancel": workspace.cancel(id); return;
             case "minimize": moveTaskToBack(true); resolve(id,true); return;
             case "appearance":
+                if (request.has("cover")) {
+                    cover = request.optString("cover", "none");
+                    paintBars();
+                    resolve(id, true); return;
+                }
                 useDeviceTheme = request.optBoolean("system",false);
                 applyAppearance(useDeviceTheme ? deviceDark() : request.optBoolean("dark",false));
                 resolve(id,true); return;

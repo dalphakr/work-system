@@ -206,7 +206,12 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         keyboardLimit = limit
         // Root lists stop at the floating bar. Leave the native canvas behind its
         // glass, rather than painting an opaque WebKit rectangle under the bar.
-        let edge = browser.bottomAnchor.constraint(lessThanOrEqualTo: page.view.bottomAnchor)
+        // Keep the previous root's usable viewport while the new navigation
+        // controller resolves its first safe area. A transient full-height
+        // WebView would clamp a short list's last scroll position to zero.
+        let previousEdge = atRoot && !overlay ? (listLimit?.constant ?? 0) : 0
+        let edge = browser.bottomAnchor.constraint(lessThanOrEqualTo: page.view.bottomAnchor,
+                                                   constant: previousEdge)
         listLimit = edge
         let bottom = browser.bottomAnchor.constraint(equalTo: page.view.bottomAnchor)
         bottom.priority = .defaultHigh

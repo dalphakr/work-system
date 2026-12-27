@@ -452,6 +452,19 @@ function Phone({
     const timer = setTimeout(() => notify(""), 2800);
     return () => clearTimeout(timer);
   }, [notice]);
+  const topSheet = sheets.at(-1);
+  const cover = topSheet ? (topSheet.dialog ? "dialog" : "sheet") : "none";
+  useLayoutEffect(() => {
+    if (api.platform === "android")
+      void native("appearance", { cover }).catch(() => {});
+  }, [api.platform, cover]);
+  useLayoutEffect(() => {
+    if (api.platform === "android")
+      return () => {
+        void native("appearance", { cover: "none" }).catch(() => {});
+      };
+  }, [api.platform]);
+
   function choose(tab: Tab) {
     setSheets([]);
     if (nav.tab === tab) {
