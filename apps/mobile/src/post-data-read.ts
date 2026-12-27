@@ -21,7 +21,7 @@ export function summaryQuery(
   threadId: string,
   version: number,
 ) {
-  const input = { pullRequestId: threadId };
+  const input = { pullRequestId: threadId, includeReviewState: true } as const;
   return queryOptions({
     queryKey: ["data", dataPullCommands.get.name, input, version] as const,
     gcTime: 0,
@@ -29,7 +29,21 @@ export function summaryQuery(
     retry: false,
     queryFn: async ({ signal, client, queryKey }): Promise<Read> => {
       try {
-        const result = await api.call(dataPullCommands.get, input, signal);
+        const result = await api
+          .call(dataPullCommands.get, input, signal)
+          .catch((error: unknown) => {
+            if (
+              !(error instanceof RequestError) ||
+              error.code !== "review_summary_unsupported"
+            )
+              throw error;
+            signal.throwIfAborted();
+            return api.call(
+              dataPullCommands.get,
+              { pullRequestId: threadId },
+              signal,
+            );
+          });
         signal.throwIfAborted();
         const last = client.getQueryData<Read>(queryKey);
         const current = last && "dataVersion" in last ? last.dataVersion : 0;

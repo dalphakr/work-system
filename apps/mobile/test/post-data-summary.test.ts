@@ -111,7 +111,10 @@ test("a private database vanishes during a pull refresh and cannot return throug
     const call = calls[index];
     assert.ok(call);
     assert.equal(call.name, "pullRequest.getDataChanges");
-    assert.deepEqual(call.body, { pullRequestId: "pull" });
+    assert.deepEqual(call.body, {
+      pullRequestId: "pull",
+      includeReviewState: true,
+    });
     phone.workSystemReceive(
       JSON.stringify({ id: call.id, value: { status, body } }),
     );
@@ -187,4 +190,61 @@ test("a private database vanishes during a pull refresh and cannot return throug
     404,
   );
   assert.equal(current(), null);
+});
+
+test("the optional review read only falls back on the matching unknown key", async () => {
+  const api = new Workspace("https://mobile.example.test", "android");
+  const cache = new QueryClient();
+  try {
+    for (const [i, key] of ["includeReviewState", "unrelated"].entries()) {
+      const start = calls.length;
+      const pending = cache.fetchQuery(summaryQuery(api, "doc", i));
+      const original = calls[start];
+      assert.ok(original);
+      assert.deepEqual(original.body, {
+        pullRequestId: "doc",
+        includeReviewState: true,
+      });
+      const rejected =
+        key === "unrelated"
+          ? assert.rejects(pending, /Invalid input/)
+          : undefined;
+      phone.workSystemReceive(
+        JSON.stringify({
+          id: original.id,
+          value: {
+            status: 400,
+            body: {
+              error: {
+                code: "invalid_input",
+                message: "Invalid input",
+                details: {
+                  inputIssues: [
+                    { path: "", message: `Unrecognized key: "${key}"` },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      );
+      if (rejected) {
+        await rejected;
+        assert.equal(calls.length, start + 1);
+        continue;
+      }
+      await setImmediate();
+      const retry = calls[start + 1];
+      assert.ok(retry);
+      assert.equal(retry.name, "pullRequest.getDataChanges");
+      assert.deepEqual(retry.body, { pullRequestId: "doc" });
+      phone.workSystemReceive(
+        JSON.stringify({ id: retry.id, value: { status: 200, body: mixed } }),
+      );
+      assert.deepEqual(await pending, mixed);
+      assert.equal(calls.length, start + 2);
+    }
+  } finally {
+    cache.clear();
+  }
 });
