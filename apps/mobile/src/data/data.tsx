@@ -79,7 +79,8 @@ export function DataScreen({ route }: { route: Source }) {
 }
 
 function databaseKind(db: RdbSummary) {
-  return db.kind === "postgres" ? "Connected PostgreSQL" : "Workspace database";
+  if (db.kind !== "postgres") return "Workspace database";
+  return db.status === "available" ? "Connected PostgreSQL" : "PostgreSQL";
 }
 
 function Databases() {
@@ -192,6 +193,7 @@ function Database({ route }: { route: DatabaseRoute }) {
   const info = useRead(rdbCommands.get, { rdbId: rdb }, active, "data");
   const db = info.isSuccess ? info.data : undefined;
   const enabled = active && db?.status === "available";
+  const unreachable = db?.kind === "postgres" && db.status === "unavailable";
   const schema = useRead(schemaCommands.list, { rdb, branch }, enabled, "data");
   const entities = useRead(
     listEntities,
@@ -208,7 +210,9 @@ function Database({ route }: { route: DatabaseRoute }) {
   ].find(unavailable);
   const { discussion, refreshDiscussion } = useDataDiscussion(
     { rdb },
-    enabled && !accessError,
+    // Discussion belongs to the workspace and checks its own permission.
+    // Losing connectivity to PostgreSQL only suspends live schema reads.
+    (enabled || (active && unreachable)) && !accessError,
   );
   const schemas =
     enabled && schema.isSuccess && !accessError
@@ -236,14 +240,14 @@ function Database({ route }: { route: DatabaseRoute }) {
     if (recheck) void refetch({ cancelRefetch: false });
   }, [recheck, refetch]);
   useLayoutEffect(() => {
-    if (!broken) return;
+    if (!enabled || !broken) return;
     function leave(event: Event) {
       event.preventDefault();
       showBroken(undefined);
     }
     window.addEventListener("reader-back", leave);
     return () => window.removeEventListener("reader-back", leave);
-  }, [broken]);
+  }, [enabled, broken]);
 
   if (accessError || info.isError)
     return (
@@ -278,7 +282,8 @@ function Database({ route }: { route: DatabaseRoute }) {
         <DataState
           center
           icon={NetworkIcon}
-          title="The key table is unavailable"
+          title="The key of this entity no longer exists."
+          text="Its key table or key column was deleted. Ask a database admin to fix it on desktop."
         />
       </Page>
     );
@@ -327,10 +332,11 @@ function Database({ route }: { route: DatabaseRoute }) {
         <DataState
           alert
           icon={CircleAlertIcon}
-          title={
-            db.status === "unavailable"
-              ? "Can't connect right now"
-              : "Unavailable"
+          title={unreachable ? `Can't reach ${name}` : "Unavailable"}
+          text={
+            unreachable
+              ? "Work System tries again every minute. You can also try now."
+              : undefined
           }
           action={
             <Retry retry={() => void info.refetch({ cancelRefetch: false })} />
