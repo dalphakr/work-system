@@ -22,7 +22,8 @@ s = s.replace("""                address.tap()
                 ).firstMatch, "Local network confirmation")
                 capture("88-local-confirm")""")
 reading = os.environ.get("MOBILE_STUDY", "reading") == "reading"
-tests = Path(__file__).with_name("Reading.swift" if reading else "Keyboard.swift").read_text()
+feedback = os.environ.get("MOBILE_STUDY") == "feedback"
+tests = Path(__file__).with_name("Feedback.swift" if feedback else "Reading.swift" if reading else "Keyboard.swift").read_text()
 extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ.get("EXTRA_SCREENS") else ""
 if reading and os.environ.get("STUDY_RETAKES"):
     for name in ["BDirect", "CDirectDraft", "DEmoji", "FShare", "ILongPress"]:
@@ -58,4 +59,25 @@ if reading:
   expect(selected(replies.threads)).toEqual([[first,true],[next,false]]);
   const channel=c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:scenario.channelId}));
   expect(selected(channel.threads)).toEqual([[first,true]]);"""))
+if feedback:
+    mock = root / "e2e/server.mjs"
+    samples = mock.read_text()
+    start = samples.index("function exerciseRecovery() {")
+    end = samples.index('  process.send?.("recovery-ready");',start)
+    mock.write_text(samples[:start]+"""function exerciseRecovery() {
+  server.beforeNextCommand("thread.create", async () => {
+    await delay(8000);
+    return Response.json(
+      { error: { code: "unavailable", message: "The connection was interrupted." } },
+      { status: 503 },
+    );
+  });
+"""+samples[end:])
+    probe.write_text(probe.read_text().replace("  const code =", """
+  expect(await scenario.exerciseRecovery()).toBe("recovery-ready");
+  const code =""").replace(
+        '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);',
+        """  expect(replies.threads.filter((v)=>v.body==="I will check the June numbers.")).toHaveLength(1);
+  console.log("Media response codes", scenario.mediaResponses);
+  expect(scenario.mediaResponses).toEqual(expect.arrayContaining([413,200,204]));"""))
 subprocess.run(["git", "diff", "--exit-code", "--", "apps/mobile/src", "apps/mobile/ios/WorkSystem", "apps/mobile/public"],check=True)

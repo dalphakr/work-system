@@ -31,10 +31,11 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @work-system/mobile build
           pnpm exec playwright install chromium
-          STUDY_RETAKES=1 python3 ../study/qa/mobile-keyboard/prepare.py
-      - name: Check reply delivery and secondary actions on an iPhone simulator
+          MOBILE_STUDY=feedback python3 ../study/qa/mobile-keyboard/prepare.py
+      - name: Check retry and media loading on an iPhone simulator
         working-directory: product
         env:
+          MOBILE_MEDIA_LIMITS: '1'
           MOBILE_ARTIFACTS: ${{ runner.temp }}/screens
         run: bash apps/mobile/scripts/simulator.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

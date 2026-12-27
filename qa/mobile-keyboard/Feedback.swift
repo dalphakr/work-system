@@ -1,0 +1,63 @@
+final class PhoneFlow: XCTestCase {
+    @MainActor
+    func testARetry() throws {
+        let p=Phone(self)
+        try p.launch()
+        p.thread()
+        let field=p.wait(p.web.textViews.firstMatch,"Reply")
+        let body="I will check the June numbers."
+        field.tap()
+        p.wait(p.app.keyboards.firstMatch,"Keyboard")
+        field.typeText(body)
+        p.exact("Send")
+        p.capture("110-sending")
+        let retry=p.wait(p.web.buttons["Try again"].firstMatch,"Retry for this reply")
+        p.capture("111-failed-send")
+        retry.tap()
+        p.text(body)
+        XCTAssertTrue(retry.waitForNonExistence(timeout:9))
+        p.capture("129-retry-sent")
+    }
+
+    @MainActor
+    func testBSizeLimit() throws {
+        let p=Phone(self)
+        try p.launch()
+        p.assets()
+        p.tap("Too large.pdf")
+        p.text("too large")
+        p.capture("130-too-large")
+    }
+
+    @MainActor
+    func testCLargeRecording() throws {
+        let p=Phone(self)
+        try p.launch()
+        p.assets()
+        let item = p.wait(p.button("Long recording.wav"),"Recording")
+        item.tap()
+        p.capture("131-downloading")
+        p.back()
+        let next = p.wait(p.button("Long recording.wav"),"Reopen this recording")
+        let start=Date()
+        next.tap()
+        let ready=p.app.navigationBars.buttons["mobile.action"].firstMatch
+        if !ready.waitForExistence(timeout:130) {
+            p.capture("missing-file-actions")
+            print(p.web.debugDescription.suffix(6000))
+            XCTFail("Recording did not load")
+            return
+        }
+        let enabled=ready.wait(for:\.isEnabled,toEqual:true,timeout:60)
+        print("RECORDING_READY_MS", Int(1000*Date().timeIntervalSince(start)), enabled)
+        p.text("Long recording.wav")
+        p.capture("132-recording")
+        p.more()
+        p.native("Reload")
+        RunLoop.current.run(until:Date(timeIntervalSinceNow:2.5))
+        p.text("Long recording.wav")
+        p.capture("133-recording-refresh")
+        p.back()
+        p.wait(p.button("Campaign.pdf"),"Return to files")
+    }
+}
