@@ -19,7 +19,7 @@ final class PhoneFlow: XCTestCase {
         try phone.launch()
         phone.thread()
         let app = phone.app
-        let input = phone.wait(phone.web.textViews.firstMatch, "Reply")
+        let input = phone.composer()
         try record("open")
         input.tap()
         phone.wait(app.keyboards.firstMatch, "Reply keyboard")
@@ -113,7 +113,7 @@ final class PhoneFlow: XCTestCase {
         app.terminate()
         try phone.launch()
         phone.thread()
-        let editor = phone.wait(phone.web.textViews.firstMatch, "Reply with Korean installed")
+        let editor = phone.composer()
         editor.tap()
         phone.wait(keyboard, "Installed keyboard")
         settle()

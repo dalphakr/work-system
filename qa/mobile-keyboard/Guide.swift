@@ -4,9 +4,9 @@
         try phone.launch()
         phone.assets()
         phone.tap("안내서.pdf")
-        phone.wait(phone.button("Next page"), "Guide document")
+        phone.wait(phone.button("Go to page"), "Guide document")
         phone.waitUntilLoaded()
-        phone.exact("Find")
+        phone.exact("Find in PDF")
         let search = phone.wait(phone.web.searchFields.firstMatch, "Find in PDF")
         search.tap()
         phone.wait(keyboard, "Find keyboard")
@@ -40,15 +40,15 @@
         settle()
         phone.capture("107-pdf-korean-result")
         XCTAssertEqual((search.value as? String)?.trimmingCharacters(in:.whitespaces), "한")
-        phone.text("1/3")
-        for (current,name) in [("2/3","108-pdf-korean-next"),("3/3","109-pdf-korean-last")] {
+        phone.text("1 of 3")
+        for (current,name) in [("2 of 3","108-pdf-korean-next"),("3 of 3","109-pdf-korean-last")] {
             phone.exact("Next result")
             phone.text(current)
             settle()
             phone.capture(name)
         }
         phone.exact("Close find")
-        phone.wait(phone.button("Next page"),"Still reading the same guide")
+        phone.wait(phone.button("Go to page"),"Still reading the same guide")
         phone.capture("guide-find-done")
     }
 
@@ -58,12 +58,9 @@
         try p.launch()
         p.native("mobile.workspace")
         p.native("Settings")
-        let picker = p.wait(p.web.buttons["Upload photo"].firstMatch, "Upload photo")
-        let center = picker.frame
-        p.app.coordinate(withNormalizedOffset:CGVector(dx:0,dy:0)).withOffset(
-            CGVector(dx:center.midX,dy:center.midY)
-        ).tap()
-        p.wait(p.app.buttons["Photo Library"].firstMatch, "Photo Library selection").tap()
+        p.tap("Edit profile,")
+        p.exact("Add photo")
+        p.menu("Choose from library")
         let loading=p.app.navigationBars["PUPickerUnavailableView"].firstMatch
         if loading.waitForExistence(timeout:6) {
             _ = loading.waitForNonExistence(timeout:65)
@@ -97,23 +94,25 @@
         RunLoop.current.run(until:Date(timeIntervalSinceNow:1.25))
         p.capture("photo-choice")
         for name in ["Choose","Done","Add","Use Photo"] {
-            if p.web.buttons["Remove"].firstMatch.exists { break }
+            if p.web.buttons["Change photo"].firstMatch.exists { break }
             let confirm=p.app.buttons[name].firstMatch
             if confirm.exists && confirm.isHittable { confirm.tap(); break }
         }
-        p.wait(p.web.buttons["Remove"].firstMatch, "Remove uploaded image")
+        let change = p.wait(p.web.buttons["Change photo"].firstMatch, "Uploaded image")
         RunLoop.current.run(until:Date(timeIntervalSinceNow:1.3))
         p.capture("112-photo")
         let picture=try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
         var foundRed=false
         for y in stride(from:117, through:340, by:6) {
             let ratio = CGFloat(picture.width)/p.app.frame.width
-            let rect = CGRect(x:floor(48*ratio),y:floor(CGFloat(y)*ratio),width:1,height:1)
+            let rect = CGRect(x:floor(change.frame.midX*ratio),y:floor(CGFloat(y)*ratio),width:1,height:1)
             guard let sample=picture.cropping(to:rect) else {continue}
             pixel.draw(sample,in:CGRect(x:0,y:0,width:1,height:1))
             if rgba[0]>215 && rgba[1]<54 && rgba[2]<54 {foundRed=true;break}
         }
         XCTAssertTrue(foundRed, "The selected photo should replace the initials")
-        p.exact("Remove")
-        XCTAssertTrue(p.web.buttons["Remove"].firstMatch.waitForNonExistence(timeout:14))
+        change.tap()
+        p.menu("Remove photo")
+        XCTAssertTrue(change.waitForNonExistence(timeout:14))
+        p.wait(p.web.buttons["Add photo"].firstMatch, "Profile without a photo")
     }

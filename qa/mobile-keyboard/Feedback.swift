@@ -4,7 +4,7 @@ final class PhoneFlow: XCTestCase {
         let p=Phone(self)
         try p.launch()
         p.thread()
-        let field=p.wait(p.web.textViews.firstMatch,"Reply")
+        let field=p.composer()
         let body="I will check the June numbers."
         field.tap()
         p.wait(p.app.keyboards.firstMatch,"Keyboard")
@@ -25,7 +25,7 @@ final class PhoneFlow: XCTestCase {
         try p.launch()
         p.assets()
         p.tap("Too large.pdf")
-        p.text("too large")
+        p.text("This file is too large to open on mobile")
         p.capture("130-too-large")
     }
 
@@ -36,24 +36,26 @@ final class PhoneFlow: XCTestCase {
         p.assets()
         let item = p.wait(p.button("Long recording.wav"),"Recording")
         item.tap()
+        p.text("Opening Long recording.wav")
         p.capture("131-downloading")
         p.back()
         let next = p.wait(p.button("Long recording.wav"),"Reopen this recording")
         let start=Date()
         next.tap()
-        let ready=p.app.navigationBars.buttons["mobile.action"].firstMatch
+        let ready=p.web.buttons["Play Long recording.wav"].firstMatch
         if !ready.waitForExistence(timeout:130) {
-            p.capture("missing-file-actions")
+            p.capture("missing-audio-player")
             print(p.web.debugDescription.suffix(6000))
             XCTFail("Recording did not load")
             return
         }
         let enabled=ready.wait(for:\.isEnabled,toEqual:true,timeout:60)
+        XCTAssertTrue(enabled, "Recording is playable")
         print("RECORDING_READY_MS", Int(1000*Date().timeIntervalSince(start)), enabled)
         p.text("Long recording.wav")
         p.capture("132-recording")
         p.more()
-        p.native("Reload")
+        p.menu("Refresh")
         RunLoop.current.run(until:Date(timeIntervalSinceNow:2.5))
         p.text("Long recording.wav")
         p.capture("133-recording-refresh")

@@ -5,21 +5,8 @@ import subprocess
 root = Path("apps/mobile")
 target = root / "ios/WorkSystemUITests/PhoneFlow.swift"
 s = "import UIKit\n" + target.read_text()
-s = s.replace("""                address.tap()
-                address.typeText(origin)""","""                func focusAddress() {
-                    address.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
-                }
-                focusAddress()
-                if !app.keyboards.firstMatch.waitForExistence(timeout: 10) { focusAddress() }
-                if !app.keyboards.firstMatch.waitForExistence(timeout: 12) {
-                    capture("missing-address-keyboard")
-                    throw NSError(domain: "Simulator did not open the keyboard", code: 1)
-                }
-                address.typeText(origin)
+s = s.replace("                address.typeText(origin)", """                address.typeText(origin)
                 wait(web.textFields.matching(NSPredicate(format: "value == %@", origin)).firstMatch, "Workspace address entered")
-                wait(web.descendants(matching: .any).matching(
-                    NSPredicate(format: "label BEGINSWITH %@", "I trust this network")
-                ).firstMatch, "Local network confirmation")
                 capture("88-local-confirm")""")
 reading = os.environ.get("MOBILE_STUDY", "reading") == "reading"
 feedback = os.environ.get("MOBILE_STUDY") == "feedback"
@@ -40,6 +27,8 @@ script = root / "scripts/simulator.sh"
 s = script.read_text()
 cut = s.index("xcodebuild -project", s.index("ditto -c -k"))
 s = s[:cut] + s[s.index("xcrun simctl bootstatus",cut):]
+if feedback or playback:
+    s = s.replace("pnpm exec playwright test", "export MOBILE_MEDIA_LIMITS=1\npnpm exec playwright test")
 if os.environ.get("MOBILE_STUDY") in ("guide","photo"):
     at=s.index('xcrun simctl bootstatus "$device"')
     at=s.index("\n", at)+1
@@ -52,73 +41,38 @@ motion = Path(__file__).with_name("motion.py").read_text()
 driver.write_text(motion+"\n"+driver.read_text().replace('    "MOBILE_OTHER_ORIGIN", "MOBILE_OTHER_PASSWORD",','').replace('for target in targets:', 'fixture["MOBILE_MOTION"] = motion_url\nfor target in targets:'))
 probe = root / "e2e/ios.spec.ts"
 old = probe.read_text()
+# Keep the pinned XCTest launch and result check. These plans use one workspace
+# and never call the main suite's peer callbacks or alternate workspace.
 begin = old[:old.index("  project,")]
-process = old[old.index("  const code ="):old.index("  expect(\n    replies")]
-probe.write_text(begin+"""}) => {
-  test.setTimeout(1_650_000);
-"""+process.replace("          MOBILE_OTHER_ORIGIN: workspaceURL,","").replace("          MOBILE_OTHER_PASSWORD: project.ownerPassword,","")+"""
-  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);
-});
-""")
-if os.environ.get("MOBILE_STUDY") == "photo":
-    harness = Path("apps/server/test/command-http.fixture.mjs")
-    auth = harness.read_text()
-    assert 'registerProjectMediaHttp(app, db, requestState);' in auth
-    if "/api/avatars/:id" not in auth:
-        # Older versions register the handler inline. Take the exact route
-        # from the pinned server and expose it in the isolated test process.
-        source = Path("apps/server/src/start.ts").read_text()
-        begin = source.index('app.get("/api/avatars/:id"')
-        end = source.index('app.all("/api/*"',begin)
-        route = source[begin:end].replace("database.db.transaction","db.transaction")
-        assert "await principal(tx, state)" in route and "from(avatars)" in route
-        deps = """import { avatars } from "@work-system/db/schema/account";
-import { eq } from "drizzle-orm";
-import { CommandError } from "../src/registry.ts";
-"""
-        route_at = auth.index('  // The CLI download')
-        harness.write_text(deps+auth[:route_at]+route+auth[route_at:])
-    probe.write_text(probe.read_text().replace(
-        '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);',
-        '  expect(replies.threads.length).toBeGreaterThan(0);'))
+process = old[old.index("    const child = spawn("):old.index("    expect.soft(posted)")]
+process = "".join(line for line in process.splitlines(True)
+                  if not line.strip().startswith(("MOBILE_TEST_PEER:", "MOBILE_OTHER_")))
+replies = old[old.index("  const replies ="):old.index("  expect(\n    replies")]
+setup = ""
+checks = '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);'
+if os.environ.get("MOBILE_STUDY") in ("guide", "photo"):
+    assert 'app.get("/api/avatars/:id"' in Path("apps/server/test/command-http.fixture.mjs").read_text()
+    if os.environ.get("MOBILE_STUDY") == "photo":
+        checks = '  expect(replies.threads.length).toBeGreaterThan(0);'
 if playback:
-    # Sign in as a workspace member who has not joined Warehouse.
+    # Use the existing invited peer and the public-reader fixture, including
+    # its server-side check of the customer on order 1001.
     target.write_text(target.read_text().replace('"jinsu@example.test"', '"anna@example.test"'))
-    fixture = root / "e2e/samples.ts"
-    seed = fixture.read_text()
-    assert seed.count("password: randomUUID(),") == 1
-    seed = seed.replace("password: randomUUID(),", 'password: email === "anna@example.test" ? readerSecret : randomUUID(),')
-    seed = seed.replace('const peerId = await invite(', 'const readerSecret = randomUUID(); const peerId = await invite(')
-    seed = seed.replace('const database = await table(owner, memberId);', """const database = await table(owner, memberId);
-      const current = async () => rdbCommands.list.output.parse(
-        await guest(rdbCommands.list.name,{})).rdbs.find((item) => item.id === database);
-      if ((await current())?.visibility !== "public")
-        await owner("rdb.update", {rdbId:database,visibility:"public"});
-      if ((await current())?.my_role)
-        await guest(rdbCommands.leave.name,{rdbId:database});
-      if ((await current())?.my_role !== null)
-        throw Error("Expected a public database.");
-      const visible = await guest("table.rows", {rdb:database, schema:"sales", table:"orders"});
-      if (!visible.rows.some((v) => v.values.customer === "Anna Park"))
-        throw Error("Expected at least one public row.");""")
-    seed = seed.replace("        password,\n        memberId,", "        password:readerSecret,\n        memberId,")
-    assert "password:readerSecret" in seed
-    fixture.write_text(seed)
-    probe.write_text(probe.read_text().replace(
-        '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);',
-        """  console.log("Server media responses", scenario.mediaResponses);
-  expect(scenario.mediaResponses).toEqual(expect.arrayContaining([200,204]));"""))
+    begin = 'import { publicReader } from "./public-database";\n' + begin
+    setup = "  const { membership } = await publicReader(scenario);"
+    process = process.replace("scenario.password", "scenario.peerPassword")
+    checks = """  expect((await membership())?.my_role).toBeNull();
+  console.log("Server media responses", scenario.mediaResponses);
+  expect(scenario.mediaResponses).toEqual(expect.arrayContaining([200,204]));"""
 if reading:
-    probe.write_text(probe.read_text().replace(
-        '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);',
-        """  const first="Please check the delivery date.";
+    checks = """  const first="Please check the delivery date.";
   const next="I will check the numbers here.";
   function selected(rows: typeof replies.threads) {
     return rows.filter((v)=> v.body===first||v.body===next).map(v=>[v.body,v.sendToChannel]);
   }
   expect(selected(replies.threads)).toEqual([[first,true],[next,false]]);
   const channel=c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:scenario.channelId}));
-  expect(selected(channel.threads)).toEqual([[first,true]]);"""))
+  expect(selected(channel.threads)).toEqual([[first,true]]);"""
 if feedback:
     mock = root / "e2e/server.mjs"
     samples = mock.read_text()
@@ -133,11 +87,10 @@ if feedback:
     );
   });
 """+samples[end:])
-    probe.write_text(probe.read_text().replace("  const code =", """
-  expect(await scenario.exerciseRecovery()).toBe("recovery-ready");
-  const code =""").replace(
-        '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);',
-        """  expect(replies.threads.filter((v)=>v.body==="I will check the June numbers.")).toHaveLength(1);
+    setup = '  expect(await scenario.exerciseRecovery()).toBe("recovery-ready");'
+    checks = """  expect(replies.threads.filter((v)=>v.body==="I will check the June numbers.")).toHaveLength(1);
   console.log("Media response codes", scenario.mediaResponses);
-  expect(scenario.mediaResponses).toEqual(expect.arrayContaining([413,200,204]));"""))
+  expect(scenario.mediaResponses).toEqual(expect.arrayContaining([413,200,204]));"""
+probe.write_text(begin + "}) => {\n  test.setTimeout(1_650_000);\n" + setup + "\n"
+                 + process + replies + checks + "\n});\n")
 subprocess.run(["git", "diff", "--exit-code", "--", "apps/mobile/src", "apps/mobile/ios/WorkSystem", "apps/mobile/public"],check=True)

@@ -21,27 +21,25 @@ final class PhoneFlow: XCTestCase {
         let database = p.wait(p.button("Warehouse"), "Visible public database")
         print("PUBLIC_READ_ENABLED", database.isEnabled)
         p.capture("134-database-reader")
-        // This driver is pinned to the original build. The public rows were
-        // unreachable even when the server granted read access.
-        XCTAssertFalse(database.isEnabled)
-        if !database.label.contains("Join on desktop to view") { p.text("Join on desktop to view") }
+        XCTAssertTrue(database.isEnabled)
+        XCTAssertFalse(database.label.contains("Join on desktop to view"))
+        XCTAssertFalse(p.web.staticTexts["Join on desktop to view"].exists)
+        database.tap()
+        p.tap("sales")
+        p.tap("orders")
+        p.exact("Row 1. id, 1001. Open details")
+        p.text("Anna Park")
+        p.wait(p.button("Copy id"), "Public order details")
+        p.capture("135-public-row")
     }
 
     @MainActor
-    private func player(_ p: Phone, at point: CGVector, movie: Bool) throws {
+    private func player(_ p: Phone, play: XCUIElement, movie: Bool) throws {
         let label = movie ? "Video" : "Audio"
         try record(movie ? "return" : "open")
         defer { try? record("stop") }
-        let app = p.app
-        let buttons = app.buttons.matching(NSPredicate(
-            format: "label IN %@", ["Play", "Play video", "Play Video", "Play audio", "Start Playback"]
-        )).firstMatch
         print("PLAYER_READY",label,p.web.debugDescription.suffix(4500))
-        if buttons.exists && buttons.isHittable {
-            buttons.tap()
-        } else {
-            app.coordinate(withNormalizedOffset: point).tap()
-        }
+        play.tap()
         RunLoop.current.run(until: Date(timeIntervalSinceNow: movie ? 0.35 : 2.30))
         p.capture(movie ? "138-video-play" : "136-audio-play")
         print("PLAYER_ACTIVE",label,p.web.debugDescription.suffix(4500))
@@ -50,7 +48,7 @@ final class PhoneFlow: XCTestCase {
             p.capture("139-video-end")
         } else {
             p.more()
-            p.native("Reload")
+            p.menu("Refresh")
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 2.1))
             p.capture("137-audio-play-refresh")
             print("PLAYER_RELOAD",p.web.debugDescription.suffix(4200))
@@ -63,7 +61,7 @@ final class PhoneFlow: XCTestCase {
         try p.launch()
         p.assets()
         p.tap("Long recording.wav")
-        let ready = p.app.navigationBars.buttons["mobile.action"].firstMatch
+        let ready = p.web.buttons["Play Long recording.wav"].firstMatch
         guard ready.waitForExistence(timeout:130),
               ready.wait(for:\.isEnabled, toEqual:true, timeout:65) else {
             p.capture("missing-long-recording")
@@ -72,7 +70,7 @@ final class PhoneFlow: XCTestCase {
         }
         p.text("Long recording.wav")
         RunLoop.current.run(until:Date(timeIntervalSinceNow:1.0))
-        try player(p,at: CGVector(dx:0.093,dy:0.597),movie:false)
+        try player(p, play: ready, movie: false)
         p.back()
         p.wait(p.button("Campaign.pdf"),"File list after recording")
     }
@@ -86,9 +84,10 @@ final class PhoneFlow: XCTestCase {
         let ready=p.app.navigationBars.buttons["mobile.action"].firstMatch
         p.wait(ready,"Video actions")
         XCTAssertTrue(ready.wait(for:\.isEnabled, toEqual:true, timeout:25))
+        let play = p.wait(p.web.buttons["Play intro.mp4"].firstMatch, "Video player")
         RunLoop.current.run(until:Date(timeIntervalSinceNow:1.2))
         p.capture("intro-video-ready")
-        try player(p,at: CGVector(dx:0.5,dy:0.547),movie:true)
+        try player(p, play: play, movie: true)
         p.back()
         p.wait(p.button("Campaign.pdf"),"File list after playback")
     }

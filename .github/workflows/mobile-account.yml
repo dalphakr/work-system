@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: product
-          ref: 74827663096dbd05540a79691bc92714bc8160fe
+          ref: 451c2eb9a13045ea9a435c1c7b4f8641c690fbe4
           persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
@@ -31,7 +31,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @work-system/mobile build
           pnpm exec playwright install chromium
-          AUTH_VARIANT=original python3 ../study/qa/mobile-account/prepare.py
+          AUTH_VARIANT=revised python3 ../study/qa/mobile-account/prepare.py
       - name: Check the invitation and password reset on an iPhone simulator
         working-directory: product
         env:
