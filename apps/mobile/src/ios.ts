@@ -149,6 +149,24 @@ const menus = new Map<
 >();
 let covered = false;
 let attached = false;
+let lifted: { token: string; row: HTMLElement; visibility: string } | undefined;
+
+// UIKit lifts a snapshot. Its source is a DOM row, so preserve that row's
+// layout and scroll anchor until the native dismissal animation completes.
+function setMessageLift(token: string, hidden: boolean) {
+  if (lifted && (hidden || lifted.token === token)) {
+    lifted.row.style.visibility = lifted.visibility;
+    lifted = undefined;
+  }
+  if (!hidden || !menus.has(token) || !canInvoke(token)) return;
+  const row = document.querySelector<HTMLElement>(
+    `.m-post[data-apple-menu="${CSS.escape(token)}"]`,
+  );
+  if (!row) return;
+  lifted = { token, row, visibility: row.style.visibility };
+  row.style.visibility = "hidden";
+}
+
 let presented: { token: string; target: Element } | undefined;
 
 function canInvoke(token: string) {
@@ -174,8 +192,11 @@ function listen() {
       event.token &&
       event.key &&
       canInvoke(event.token)
-    )
+    ) {
+      // Edit and reply can move focus before the dismissal animation finishes.
+      if (lifted?.token === event.token) setMessageLift(event.token, false);
       menus.get(event.token)?.invoke(event.key);
+    }
     if (count && (event.event === "insets" || event.event === "resume"))
       syncRects();
   });
@@ -215,12 +236,7 @@ export function useAppleTabs(
 ) {
   const current = useRef(choose);
   current.current = choose;
-  const state = JSON.stringify({
-    tab,
-    root,
-    overlay,
-    ...(typeof badges.home === "number" ? { badges } : { marks: badges }),
-  });
+  const lastState = useRef("");
   useLayoutEffect(() => {
     if (!appleUI) return;
     listen();
@@ -232,19 +248,38 @@ export function useAppleTabs(
     return () => {
       remove();
       covered = false;
+      lastState.current = "";
+      if (lifted) setMessageLift(lifted.token, false);
       void native("hideBars").catch(() => {});
     };
   }, []);
   useLayoutEffect(() => {
     if (!appleUI) return;
+    // Read the committed top panel. Its showModal effect can run after this
+    // one, and a different sheet can replace it without changing overlay.
+    const deleteAlert =
+      overlay &&
+      !!document.querySelector(
+        "dialog.f-dialog .m-sheet-body:not([hidden]) > .m-delete-confirm",
+      );
+    const state = JSON.stringify({
+      tab,
+      root,
+      overlay,
+      deleteAlert,
+      ...(typeof badges.home === "number" ? { badges } : { marks: badges }),
+    });
+    if (state === lastState.current) return;
+    lastState.current = state;
     if (covered !== overlay) {
+      if (lifted) setMessageLift(lifted.token, false);
       previous = "";
       presented = undefined;
     }
     covered = overlay;
     syncRects();
     void native("tabs", JSON.parse(state)).catch(() => {});
-  }, [state, overlay]);
+  });
 }
 
 /** Only visible, clipped source rectangles enter the native interaction. */
@@ -287,35 +322,10 @@ function sourceRect(item: Element) {
     y: (top - oy) * scale,
     w: (right - left) * scale,
     h: (bottom - top) * scale,
+    post: item.classList.contains("m-post")
+      ? { clippedTop: top > rect.top, clippedBottom: bottom < rect.bottom }
+      : undefined,
   };
-}
-
-// The hit area covers the complete post, including its footer. Only lift
-// the visible byline and up to two lines of text in the system preview.
-// No message text or attachment data is sent across the bridge.
-function postExcerpt(item: HTMLElement, rect: { y: number; h: number }) {
-  if (!item.matches(".m-post")) return;
-  const author = item.querySelector(":scope > .m-byline");
-  if (!author) return;
-  const viewport = window.visualViewport;
-  const scale = viewport?.scale ?? 1;
-  const shift = viewport?.offsetTop ?? 0;
-  const header = author.getBoundingClientRect();
-  const first = item.querySelector(
-    ":scope > .m-post-content .work-markdown-body > :first-child",
-  );
-  const body = first?.getBoundingClientRect();
-  let end = header.bottom;
-  if (body && first) {
-    const line = Number.parseFloat(getComputedStyle(first).lineHeight);
-    if (Number.isFinite(line) && body.top - header.bottom < line)
-      end = Math.min(body.bottom, body.top + 2 * line);
-  }
-  const top = Math.max(rect.y, (header.top - 8 - shift) * scale);
-  const bottom = Math.min(rect.y + rect.h, (end - shift) * scale);
-  // For a post taller than the screen the author may already be offscreen.
-  if (bottom <= top || top > (header.bottom - shift) * scale) return [];
-  return [top, bottom - top];
 }
 
 function syncRects() {
@@ -357,7 +367,6 @@ function syncRects() {
           ...rect,
           exclude,
           trigger,
-          excerpt: trigger ? undefined : postExcerpt(item, rect),
         });
       }
     }
@@ -371,6 +380,7 @@ function syncRects() {
 }
 if (appleUI) {
   Object.assign(window, {
+    workSystemMessageLift: setMessageLift,
     workSystemContext: (token: string) =>
       canInvoke(token) ? (menus.get(token)?.value ?? null) : null,
   });
@@ -445,6 +455,7 @@ function observeSource(token: string) {
   syncRects();
   return () => {
     if (presented?.token === token) presented = undefined;
+    if (lifted?.token === token) setMessageLift(token, false);
     if (!--count) {
       document.removeEventListener("scroll", syncRects, true);
       window.removeEventListener("resize", syncRects);

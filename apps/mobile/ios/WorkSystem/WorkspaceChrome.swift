@@ -16,13 +16,11 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let x, y, w, h: CGFloat
         let exclude: [[CGFloat]]
         let trigger: Bool?
-        let excerpt: [CGFloat]?
-
-        var previewFrame: CGRect? {
-            guard let excerpt else { return rect }
-            guard excerpt.count == 2, excerpt[1] > 0 else { return nil }
-            return rect.intersection(CGRect(x: x, y: excerpt[0], width: w, height: excerpt[1]))
+        struct Post: Decodable {
+            let clippedTop, clippedBottom: Bool
         }
+        let post: Post?
+
         var rect: CGRect { CGRect(x: x, y: y, width: w, height: h) }
         func contains(_ point: CGPoint) -> Bool {
             guard trigger != true, rect.contains(point) else { return false }
@@ -88,7 +86,10 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     private var legacyButtons: [String: UIButton] = [:]
     private var hold: UIContextMenuInteraction?
     private var source: Region?
+    private var lift: (configuration: UIContextMenuConfiguration, backdrop: UIVisualEffectView,
+                       preview: UITargetedPreview)?
     private var overlay = false
+    private var deleteAlert = false
     private var atRoot = false
     private var keyboardLimit: NSLayoutConstraint?
     private var listLimit: NSLayoutConstraint?
@@ -208,6 +209,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             traits.accessibilityContrast != previous?.accessibilityContrast ||
             traits.legibilityWeight != previous?.legibilityWeight {
             configureTabs()
+            if deleteAlert { updateNavigationCover() }
         }
     }
 
@@ -327,16 +329,28 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         }
     }
 
+    private func updateNavigationCover() {
+        guard let navigation = page?.navigationController?.navigationBar else { return }
+        navigation.isUserInteractionEnabled = !overlay
+        navigation.accessibilityElementsHidden = overlay
+        // Match the confirmation backdrop in message-menu.css over the native controls.
+        navigation.alpha = deleteAlert ? (traitCollection.userInterfaceStyle == .dark ? 0.55 : 0.78) : 1
+    }
+
     func reset() {
         active = false
         updateMarks([:])
         clearMenus()
         overlay = false
+        deleteAlert = false
         atRoot = false
         underlyingBar = nil
         showTabs(false)
         for navigation in viewControllers?.compactMap({ $0 as? UINavigationController }) ?? [] {
             navigation.setNavigationBarHidden(true, animated: false)
+            navigation.navigationBar.alpha = 1
+            navigation.navigationBar.isUserInteractionEnabled = true
+            navigation.navigationBar.accessibilityElementsHidden = false
             navigation.topViewController?.navigationItem.leftBarButtonItem = nil
             navigation.topViewController?.navigationItem.rightBarButtonItems = nil
             navigation.topViewController?.navigationItem.titleView = nil
@@ -356,12 +370,15 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                   let index = Self.destinations.firstIndex(where: { $0.0 == key }),
                   let root = args["root"] as? Bool else { throw MobileError.invalidResponse }
             let wasCovered = overlay
+            let wasDeleteAlert = deleteAlert
             let moved = selectedIndex != index
             let relayout = !active || moved || atRoot != root
             active = true
             atRoot = root
             overlay = args["overlay"] as? Bool ?? false
-            if moved || wasCovered != overlay { clearMenus() }
+            deleteAlert = overlay && !root && args["deleteAlert"] as? Bool == true
+            let coverChanged = wasCovered != overlay || wasDeleteAlert != deleteAlert
+            if moved || coverChanged { clearMenus() }
             if selectedIndex != index { selectedIndex = index }
             tabBar.isUserInteractionEnabled = !overlay
             tabBar.accessibilityElementsHidden = overlay
@@ -372,17 +389,15 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                 let counts = args["badges"] as? [String: Int] ?? [:]
                 updateMarks(counts.mapValues { Mark(shown: $0 != 0, spoken: $0 > 0 ? String($0) : nil) })
             }
-            guard relayout || wasCovered != overlay else { return }
+            guard relayout || coverChanged else { return }
             showTabs(root && !overlay)
             installBrowser()
-            if overlay {
+            if overlay && !deleteAlert {
                 page?.navigationController?.setNavigationBarHidden(true, animated: false)
-            } else if let bar = underlyingBar {
+            } else if let bar = underlyingBar, !deleteAlert || wasCovered || relayout {
                 apply(bar)
             }
-            let navigation = page?.navigationController?.navigationBar
-            navigation?.isUserInteractionEnabled = !overlay
-            navigation?.accessibilityElementsHidden = overlay
+            updateNavigationCover()
             view.layoutIfNeeded()
             reportInsets(force: true)
         case "bar":
@@ -390,12 +405,12 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             underlyingBar = bar
             if !overlay { apply(bar) }
         case "hitAreas":
-            guard active, (args["overlay"] as? Bool ?? false) == overlay else { return }
+            guard active, !deleteAlert, (args["overlay"] as? Bool ?? false) == overlay else { return }
             let raw = try JSONSerialization.data(withJSONObject: args["areas"] ?? [])
             areas = try JSONDecoder().decode([Region].self, from: raw)
             if #unavailable(iOS 17.4) { syncLegacyButtons() }
         case "presentMenu":
-            guard active, (args["overlay"] as? Bool ?? false) == overlay, let x = args["x"] as? Double, let y = args["y"] as? Double else {
+            guard active, !deleteAlert, (args["overlay"] as? Bool ?? false) == overlay, let x = args["x"] as? Double, let y = args["y"] as? Double else {
                 throw MobileError.invalidResponse
             }
             let bar = try decodeBar(args)
@@ -423,7 +438,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     }
 
     private func available(_ token: String) -> Bool {
-        active && (!overlay || presentedToken == token || legacyButtons[token] != nil)
+        active && !deleteAlert && (!overlay || presentedToken == token || legacyButtons[token] != nil)
     }
 
     private func fire(_ token: String, _ key: String?) {
@@ -431,10 +446,37 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         send?(["event": "control", "token": token, "key": key])
     }
 
+    // Template rendering keeps the smile and its plus legible in both appearances.
+    // The action title remains the spoken name even in the icon-only palette.
+    private func addReactionImage() -> UIImage {
+        let size = min(33, UIFontMetrics.default.scaledValue(for: 22, compatibleWith: traitCollection))
+        let image = UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { renderer in
+            let context = renderer.cgContext
+            context.scaleBy(x: size / 22, y: size / 22)
+            context.setLineWidth(1.75)
+            context.setLineCap(.round)
+            context.addArc(center: CGPoint(x: 11, y: 11), radius: 9, startAngle: 0,
+                           endAngle: 1.5 * .pi, clockwise: false)
+            context.move(to: CGPoint(x: 7, y: 14))
+            context.addQuadCurve(to: CGPoint(x: 15, y: 14), control: CGPoint(x: 11, y: 18))
+            for x: CGFloat in [8, 14] {
+                context.move(to: CGPoint(x: x, y: 8))
+                context.addLine(to: CGPoint(x: x, y: 9))
+            }
+            context.move(to: CGPoint(x: 15, y: 5))
+            context.addLine(to: CGPoint(x: 21, y: 5))
+            context.move(to: CGPoint(x: 18, y: 2))
+            context.addLine(to: CGPoint(x: 18, y: 8))
+            context.strokePath()
+        }
+        return image.withRenderingMode(.alwaysTemplate)
+    }
+
     private func menu(_ sections: [[Entry]], token: String, title: String = "") -> UIMenu {
         let sections = sections.compactMap { entries -> UIMenu? in
             let children: [UIMenuElement] = entries.compactMap { entry -> UIMenuElement? in
                 let image = entry.image.flatMap { name -> UIImage? in
+                    if entry.rowSize == "small", name == "face.smiling" { return addReactionImage() }
                     if let amount = entry.symbolValue, (0.0...1.0).contains(amount),
                        let icon = UIImage(systemName: name, variableValue: amount, configuration: nil) {
                         return icon
@@ -605,6 +647,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
 
     private func clearMenus() {
         areas.removeAll()
+        endLift()
         source = nil
         hold?.dismissMenu()
         menuAnchor?.contextMenuInteraction?.dismissMenu()
@@ -664,52 +707,136 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                 configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
         guard active, !overlay, let area = areas.first(where: { $0.contains(location) }) else { return nil }
+        endLift()
         source = area
-        let preview: UIContextMenuContentPreviewProvider? = area.excerpt == nil ? nil : { [weak self] in
-            self?.messagePreview(for: area.token)
+        let preview: UIContextMenuContentPreviewProvider? = area.post == nil ? nil : { [weak self] in
+            guard let self, self.active, !self.overlay,
+                  let current = self.areas.first(where: { $0.post != nil && $0.token == area.token }),
+                  let (content, _) = self.snapshot(current) else { return nil }
+            let controller = UIViewController()
+            controller.preferredContentSize = content.bounds.size
+            controller.view = content
+            return controller
         }
-        return UIContextMenuConfiguration(identifier: area.token as NSString, previewProvider: preview) { [weak self] _ in
+        let configuration = UIContextMenuConfiguration(identifier: area.token as NSString, previewProvider: preview) { [weak self] _ in
             self?.deferredMenu(area.token)
         }
+        if area.post != nil { configuration.preferredMenuElementOrder = .fixed }
+        return configuration
     }
 
-    // Keep the native menu independent of the height and position of the
-    // original message. Only snapshot the on-screen author and excerpt.
-    private func messagePreview(for token: String) -> UIViewController? {
-        guard active, !overlay, let current = areas.first(where: { $0.trigger != true && $0.token == token }),
-              let frame = current.previewFrame else { return nil }
-        let visible = frame.intersection(browser.bounds)
-        guard !visible.isEmpty,
-              let content = browser.resizableSnapshotView(from: visible, afterScreenUpdates: false, withCapInsets: .zero)
-        else { return nil }
-        let controller = UIViewController()
-        controller.preferredContentSize = CGSize(width: visible.width, height: visible.height + 8)
-        controller.view.frame = CGRect(origin: .zero, size: controller.preferredContentSize)
-        controller.view.backgroundColor = Self.canvas
-        content.frame = CGRect(origin: .zero, size: visible.size)
-        content.autoresizingMask = [.flexibleWidth]
-        controller.view.addSubview(content)
-        return controller
+    // Use the same crop for the lift and the preview controller. Reserve the
+    // reference menu height, two 8 pt margins and the 12 pt gap before the menu.
+    private func snapshot(_ region: Region) -> (UIView, CGRect)? {
+        var rect = region.rect.intersection(browser.bounds)
+        guard !rect.isEmpty else { return nil }
+        let bottom = rect.maxY
+        if region.post != nil {
+            let screen: UIView = view.window ?? self.view
+            let menuHeight: CGFloat = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 556 : 509
+            let available = screen.safeAreaLayoutGuide.layoutFrame.height - menuHeight - 28
+            let limit = min(screen.bounds.height * 0.42, max(70, available))
+            rect = rect.insetBy(dx: min(8, rect.width / 4), dy: 0)
+            rect.size.height = min(rect.height, limit)
+        }
+        guard !rect.isEmpty else { return nil }
+        let bounds = CGRect(origin: .zero, size: rect.size)
+        let content = UIView(frame: bounds)
+        content.backgroundColor = Self.canvas
+        content.isUserInteractionEnabled = false
+        content.accessibilityElementsHidden = true
+        content.clipsToBounds = true
+        // Even an unavailable surface must never fall back to lifting the web view.
+        let slice = browser.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero)
+            ?? UIView(frame: bounds)
+        slice.frame = bounds
+        content.addSubview(slice)
+        if let post = region.post {
+            let fadeBottom = post.clippedBottom || rect.maxY < bottom
+            if post.clippedTop || fadeBottom {
+                let mask = CAGradientLayer()
+                mask.frame = bounds
+                let solid = UIColor.black.cgColor
+                let clear = UIColor.clear.cgColor
+                mask.colors = [post.clippedTop ? clear : solid, solid, solid, fadeBottom ? clear : solid]
+                mask.locations = [0, 0.2, 0.8, 1]
+                slice.layer.mask = mask
+            }
+        }
+        return (content, rect)
     }
 
     private func preview(_ configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
         guard let token = configuration.identifier as? String,
               let region = areas.first(where: { $0.trigger != true && $0.token == token }) ?? source,
-              region.token == token, let frame = region.previewFrame else { return nil }
-        let rect = frame.intersection(browser.bounds)
-        guard !rect.isEmpty else { return nil }
-        // Snapshot only the visible portion of this row. Never use the web view as the preview.
-        let slice = browser.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero)
-            ?? UIView(frame: CGRect(origin: .zero, size: rect.size))
+              region.token == token, let (content, rect) = snapshot(region) else { return nil }
         let target = UIPreviewTarget(container: browser, center: CGPoint(x: rect.midX, y: rect.midY))
-        return UITargetedPreview(view: slice, parameters: UIPreviewParameters(), target: target)
+        let parameters = UIPreviewParameters()
+        if region.post != nil {
+            parameters.visiblePath = UIBezierPath(roundedRect: content.bounds, cornerRadius: 12)
+            parameters.backgroundColor = Self.canvas
+        }
+        return UITargetedPreview(view: content, parameters: parameters, target: target)
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                highlightPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? {
+        guard let result = preview(configuration) else { return nil }
+        if source?.post != nil {
+            lift = (configuration, UIVisualEffectView(effect: nil), result)
+        }
+        return result
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                dismissalPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? {
+        // The source row stays in layout but is invisible until the lift lands.
+        if let lift, lift.configuration === configuration { return lift.preview }
+        return preview(configuration)
+    }
+
+    private func setSourceHidden(_ hidden: Bool, configuration: UIContextMenuConfiguration) {
+        guard let token = configuration.identifier as? String, LocalAssets.allows(browser.url) else { return }
+        browser.callAsyncJavaScript("window.workSystemMessageLift?.(token, hidden)",
+                                    arguments: ["token": token, "hidden": hidden],
+                                    in: nil, in: .page, completionHandler: nil)
     }
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration)
-        -> UITargetedPreview? { preview(configuration) }
+                                willDisplayMenuFor configuration: UIContextMenuConfiguration,
+                                animator: UIContextMenuInteractionAnimating?) {
+        guard let lift, lift.configuration === configuration, interaction.menuAppearance != .compact else { return }
+        setSourceHidden(true, configuration: configuration)
+        // The iOS 26 glass menu dims the conversation but leaves its text sharp.
+        if #available(iOS 26.0, *) {
+            let backdrop = lift.backdrop
+            backdrop.frame = view.bounds
+            backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            backdrop.isUserInteractionEnabled = false
+            backdrop.accessibilityElementsHidden = true
+            backdrop.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+            view.addSubview(backdrop)
+        }
+    }
+
+    private func endLift() {
+        guard let lift else { return }
+        self.lift = nil
+        lift.backdrop.removeFromSuperview()
+        setSourceHidden(false, configuration: lift.configuration)
+    }
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration)
-        -> UITargetedPreview? { preview(configuration) }
+                                willEndFor configuration: UIContextMenuConfiguration,
+                                animator: UIContextMenuInteractionAnimating?) {
+        guard lift?.configuration === configuration else { return }
+        guard let animator else {
+            endLift()
+            return
+        }
+        animator.addCompletion { [weak self] in
+            guard self?.lift?.configuration === configuration else { return }
+            self?.endLift()
+        }
+    }
 }
