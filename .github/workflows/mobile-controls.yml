@@ -37,8 +37,9 @@ jobs:
           Path("capture-one.sh").write_text(script.replace(loop,'for model in "$STUDY_DEVICE";do'))
           PY
           shasum -a 256 capture-one.sh > "$STUDY_OUTPUT/driver.txt"
-          bash capture-one.sh
-          test -s "$STUDY_OUTPUT/$STUDY_DEVICE/A1-light-0.png"
+          bash capture-one.sh 2>&1 | tee "$STUDY_OUTPUT/capture.log"
+          test "$(find "$STUDY_OUTPUT/$STUDY_DEVICE" -name '*.png' | wc -l)" -eq 34
+          ! grep -q 'WARNING:' "$STUDY_OUTPUT/capture.log"
       - id: export
         if: always()
         continue-on-error: true

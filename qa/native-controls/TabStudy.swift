@@ -1,6 +1,14 @@
 import UIKit
 
-/// Root tab bar study v11 for the Work System iPhone app. Design code only. Nothing here is linked into the app.
+/// Root tab bar revision r1 for the Work System iPhone app, built on study v11. Design code only. Nothing here is linked
+/// into the app. r1 answers the independent review of v11 (reviews/crit-native/v11/ledger.tsv) with three variants:
+/// - rev       N1, the open DMs tab draws bubble.left.and.bubble.right.fill in hierarchical rendering, so the back bubble
+///             takes the secondary opacity. N7, the landscape dot is 5.3 pt and sits raised at the top right of the
+///             title instead of on its middle line. N2, the list ends at the bar's top edge with a 12 pt return to the
+///             page colour, as the app's web page draws it, and nothing of the list reaches the glass.
+/// - rev-small N1 fallback. DMs draws both symbols at 20 pt instead of the bar's own size, fill unchanged.
+/// - rev-high  N7 alternative. A 4.9 pt landscape dot placed higher and a little further from the title.
+/// Everything else is v11: the bar, the five tabs, the portrait marks, the mark rule and the N-06 rebuild.
 /// UIKit draws the bar, its Liquid Glass, the selection lens and every mark in every variant.
 ///
 /// v10 kept v9's one dot per tab and added two things. Its real frames (renders/v10, 512 frames on four phones) and its
@@ -33,6 +41,10 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
     private var rebuildPending = false
     /// N-06. How often the bar appearance was assigned again after a change of item layout. The report reads it.
     private(set) var appearanceRebuilds = 0
+    /// r1 N2. The page colour behind and under the bar, with its 12 pt return above the bar's top edge.
+    private var pageEnd: PageEndView?
+    /// r1 N1. The ink the hierarchical DMs symbol was last drawn with. It is resolved for the current theme and contrast.
+    private var hierarchicalInk: UIColor?
 
     private var control: Bool { variant == "count-9" }
 
@@ -51,6 +63,14 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
     /// Landscape. UIKit's own position is 4.2 pt after the end of the title and 11.5 pt above its middle line.
     private var inline: DotLayout {
         switch variant {
+        case "rev", "rev-small":
+            // r1 N7. Calibrated from v11's frames: UIKit's own place at 9 pt (L14) and the 7.6 pt dot at (-2.5, 11.9)
+            // (L2, L3, L5). Expected: a 5.3 pt dot whose left edge is 0.3 pt after the title's last letter and whose
+            // bottom is level with the top of the capitals, 3.9 pt from the open Activity lens rim.
+            return DotLayout(font: 6.9, offset: UIOffset(horizontal: -0.1, vertical: 5.6))
+        case "rev-high":
+            // r1 N7 alternative. A 4.9 pt dot, 0.6 pt after the title and 1.6 pt above the capitals, 3.2 pt from the rim.
+            return DotLayout(font: 6.3, offset: UIOffset(horizontal: -0.6, vertical: 4.6))
         case "dots", "dots-glass", "dots-norebuild":
             // 2.2 pt right and 11.5 pt down put a 6 pt dot on the middle line, 3.4 pt after the last letter and 3.6 pt
             // before the end of the lens. A badge shrinks with its font, by an expected 0.5 pt and 0.8 pt here, and
@@ -64,7 +84,7 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
     /// The dots variants draw their marks through one bar appearance, the only place UIKit takes a badge offset.
     /// renders/v9 E3 to E5 show that this appearance leaves every other pixel of the bar as it was.
     /// digits and the control need two badge styles in one bar, so they style each item and set no appearance.
-    private var usesAppearance: Bool { variant.hasPrefix("dots") }
+    private var usesAppearance: Bool { variant.hasPrefix("dots") || variant.hasPrefix("rev") }
 
     /// N-06. Every appearance variant but dots-norebuild, which keeps v10's behaviour for comparison.
     private var rebuildsAfterRotation: Bool { usesAppearance && variant != "dots-norebuild" }
@@ -79,8 +99,10 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
         super.init(nibName: nil, bundle: nil)
         let extended = !control
         let hardEdge = TabMarks.hardEdge(self.variant)
+        let pageEnds = TabMarks.pageEnd(self.variant)
         viewControllers = Destination.allCases.map { destination in
-            let list = StudyList(destination: destination, unread: unread, extended: extended, hardEdge: hardEdge)
+            let list = StudyList(destination: destination, unread: unread, extended: extended, hardEdge: hardEdge,
+                                 pageEnd: pageEnds)
             let navigation = UINavigationController(rootViewController: list)
             navigation.tabBarItem = item(for: destination)
             return navigation
@@ -106,6 +128,11 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
         if usesAppearance {
             assign(dotAppearance())
             appearanceInline = inlineLayout
+        }
+        if TabMarks.pageEnd(variant) {
+            let end = PageEndView()
+            (tabBar.superview ?? view).insertSubview(end, belowSubview: tabBar)
+            pageEnd = end
         }
         // Theme, rotation, Bold Text, Increase Contrast and text size changes restyle the marks.
         let traits: [UITrait] = [
@@ -142,9 +169,24 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        layoutPageEnd()
         if styledInline != inlineLayout {
             applyBadges()
         }
+    }
+
+    /// r1 N2. The page colour covers everything from 12 pt above the bar's top edge to the bottom of the screen, full
+    /// width, under the bar and over the list. The app's web page draws the same: its list ends at the bar's top edge
+    /// and the strip behind the bar is page. Re-inserted under the bar on every layout, so a tab change cannot put a
+    /// list above it.
+    private func layoutPageEnd() {
+        guard let end = pageEnd, let host = tabBar.superview ?? view else { return }
+        if end.superview !== host || host.subviews.firstIndex(of: end) != host.subviews.firstIndex(of: tabBar).map({ $0 - 1 }) {
+            host.insertSubview(end, belowSubview: tabBar)
+        }
+        let bar = tabBar.convert(tabBar.bounds, to: host)
+        let top = bar.minY - PageEndView.ret
+        end.frame = CGRect(x: 0, y: top, width: host.bounds.width, height: max(0, host.bounds.maxY - top))
     }
 
     // The control and dots-hide-open depend on the selection, so every way the selection changes refreshes the marks.
@@ -241,7 +283,8 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
 
     /// "hard" where the lists draw the hard scroll edge effect behind the bar, "default" where they keep UIKit's own.
     var edgeName: String {
-        TabMarks.hardEdge(variant) ? "hard" : "default"
+        if TabMarks.pageEnd(variant) { return "page" }
+        return TabMarks.hardEdge(variant) ? "hard" : "default"
     }
 
     /// The dot's font size and badge offset in the layout on screen, for the report. "items" where each item is styled.
@@ -254,6 +297,7 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
     /// Restyles every mark from the current counts, selection and layout. Safe to call at any time.
     func applyBadges() {
         styledInline = inlineLayout
+        refreshHierarchicalInk()
         for (index, controller) in (viewControllers ?? []).enumerated() {
             guard let destination = Destination(rawValue: index) else { continue }
             style(controller.tabBarItem, for: destination)
@@ -320,10 +364,48 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
         traitCollection.verticalSizeClass == .compact || traitCollection.horizontalSizeClass == .regular
     }
 
+    /// r1 N1. How the DMs symbols are drawn: "hierarchical" (rev, rev-high), "small" (rev-small) or "fill" (v11).
+    var dmsStyle: String {
+        switch variant {
+        case "rev", "rev-high": return "hierarchical"
+        case "rev-small": return "small"
+        default: return "fill"
+        }
+    }
+
+    /// r1 N1. The open DMs symbol in hierarchical rendering. The front bubble takes the full ink and the back bubble the
+    /// symbol's secondary opacity. The ink is resolved for the current traits and the image is drawn as it is, because
+    /// the bar would otherwise tint it as a template and flatten the two layers into one.
+    private func hierarchicalDMs() -> UIImage? {
+        let ink = UIColor.label.resolvedColor(with: traitCollection)
+        hierarchicalInk = ink
+        let configuration = UIImage.SymbolConfiguration(weight: .light)
+            .applying(UIImage.SymbolConfiguration(hierarchicalColor: ink))
+        return UIImage(systemName: Destination.messages.symbol(filled: true), withConfiguration: configuration)?
+            .withRenderingMode(.alwaysOriginal)
+    }
+
+    /// r1 N1. Redraws the hierarchical DMs symbol when the theme or the contrast changes its ink.
+    private func refreshHierarchicalInk() {
+        guard dmsStyle == "hierarchical" else { return }
+        let ink = UIColor.label.resolvedColor(with: traitCollection)
+        if let current = hierarchicalInk, current.isEqual(ink) { return }
+        let image = hierarchicalDMs()
+        viewControllers?[Destination.messages.rawValue].tabBarItem.selectedImage = image
+        tabBar.items?[Destination.messages.rawValue].selectedImage = image
+    }
+
     private func item(for destination: Destination) -> UITabBarItem {
-        let weight = UIImage.SymbolConfiguration(weight: .light)
+        var weight = UIImage.SymbolConfiguration(weight: .light)
+        if destination == .messages && dmsStyle == "small" {
+            // 20 pt against the bar's 23 pt: 0.87 of the size, about 0.76 of the ink.
+            weight = UIImage.SymbolConfiguration(pointSize: 20, weight: .light)
+        }
         let image = UIImage(systemName: destination.symbol(filled: false), withConfiguration: weight)
-        let selected = UIImage(systemName: destination.symbol(filled: true), withConfiguration: weight)
+        var selected = UIImage(systemName: destination.symbol(filled: true), withConfiguration: weight)
+        if destination == .messages && dmsStyle == "hierarchical" {
+            selected = hierarchicalDMs()
+        }
         // The accessible name is the title, so voice control finds the word on screen. DMs also answers to its full name.
         let item = UITabBarItem(title: destination.title, image: image, selectedImage: selected)
         if destination == .messages {
@@ -410,7 +492,11 @@ enum TabMarks {
     ///                and in landscape the dots keep UIKit's own place above the end of the title.
     /// digits         Comparison for N-02. Home keeps the dot. DMs and Activity show a bare numeral, 1 to 9, then 9+.
     /// count-9        Control. v8's final bar, unchanged, so its frames can be compared with renders/v8 and renders/v9.
-    static let variants: [String] = ["dots", "dots-glass", "dots-norebuild", "dots-hide-open", "digits", "count-9"]
+    /// rev            r1 proposal. dots with the hierarchical DMs symbol, the raised landscape dot and the page end (N1, N7, N2).
+    /// rev-small      r1 N1 fallback. rev with both DMs symbols at 20 pt and the plain fill.
+    /// rev-high       r1 N7 alternative. rev with a 4.9 pt landscape dot placed higher.
+    static let variants: [String] = ["dots", "dots-glass", "dots-norebuild", "dots-hide-open", "digits", "count-9",
+                                     "rev", "rev-small", "rev-high"]
 
     /// Named unread sets. Each is (channels, messages, activity).
     static let countSets: [String: (channels: Bool, messages: Int, activity: Int)] = [
@@ -440,7 +526,12 @@ enum TabMarks {
 
     /// The lists under the bar draw the hard scroll edge effect. dots-glass and the control keep v9's and v8's glass.
     static func hardEdge(_ variant: String) -> Bool {
-        variant != "dots-glass" && variant != "count-9"
+        variant != "dots-glass" && variant != "count-9" && !pageEnd(variant)
+    }
+
+    /// r1 N2. The list ends at the bar's top edge with a 12 pt return to the page colour. No scroll edge effect is drawn.
+    static func pageEnd(_ variant: String) -> Bool {
+        variant.hasPrefix("rev")
     }
 
     /// tab is 0 Home, 1 DMs, 2 Activity, 3 Files, 4 Data. selected is the open tab.
@@ -553,11 +644,13 @@ private final class StudyList: UITableViewController {
     private let destination: Destination
     private let sections: [Section]
     private let hardEdge: Bool
+    private let pageEnd: Bool
 
-    init(destination: Destination, unread: Bool, extended: Bool, hardEdge: Bool) {
+    init(destination: Destination, unread: Bool, extended: Bool, hardEdge: Bool, pageEnd: Bool = false) {
         self.destination = destination
         self.sections = StudyList.content(for: destination, unread: unread, extended: extended)
         self.hardEdge = hardEdge
+        self.pageEnd = pageEnd
         super.init(style: .plain)
     }
 
@@ -579,6 +672,10 @@ private final class StudyList: UITableViewController {
         // so no row reads through the glass. UIKit's default lets the list run on behind it.
         if hardEdge, #available(iOS 26.0, *) {
             tableView.bottomEdgeEffect.style = .hard
+        }
+        // r1 N2. The app's web view has no scroll edge effect at the bottom. The page end draws the edge instead.
+        if pageEnd, #available(iOS 26.0, *) {
+            tableView.bottomEdgeEffect.isHidden = true
         }
     }
 
@@ -788,5 +885,49 @@ private final class StudyList: UITableViewController {
                 Row(title: "events", symbol: "tablecells", subtitle: "Analytics · product"),
             ])]
         }
+    }
+}
+
+
+/// r1 N2. The page under and behind the bar. Clear at its top, the page colour 12 pt lower at the bar's top edge, then
+/// solid to the bottom of the screen. It takes no touches. The colours follow the theme and Increase Contrast.
+private final class PageEndView: UIView {
+    /// The return above the bar's top edge, as the app's page draws it (mobile.css, 12 px after the last row).
+    static let ret: CGFloat = 12
+    private let fade = CAGradientLayer()
+    private let solid = CALayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        layer.addSublayer(fade)
+        layer.addSublayer(solid)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: PageEndView, _: UITraitCollection) in
+            view.recolour()
+        }
+        recolour()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("PageEndView is created in code")
+    }
+
+    private func recolour() {
+        let page = UIColor.systemBackground.resolvedColor(with: traitCollection)
+        // Same steps as the page's CSS return: clear, 22% at a third, 62% at two thirds, solid at the edge.
+        fade.colors = [page.withAlphaComponent(0).cgColor, page.withAlphaComponent(0.22).cgColor,
+                       page.withAlphaComponent(0.62).cgColor, page.cgColor]
+        fade.locations = [0, 0.375, 0.6875, 1]
+        solid.backgroundColor = page.cgColor
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fade.frame = CGRect(x: 0, y: 0, width: bounds.width, height: min(Self.ret, bounds.height))
+        solid.frame = CGRect(x: 0, y: Self.ret, width: bounds.width, height: max(0, bounds.height - Self.ret))
+        CATransaction.commit()
     }
 }

@@ -11,7 +11,7 @@ final class StudyApp: UIResponder, UIApplicationDelegate {
     }
 }
 
-/// This disposable simulator target collects real UIKit design comparisons for tab bar study v11.
+/// This disposable simulator target collects real UIKit frames for tab bar revision r1 (built on study v11).
 /// Nothing in this target is linked into Work System.
 final class StudyScene: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -169,6 +169,7 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             "edge": controller.edgeName,
             "expectedEdge": StudyMatrix.expectedEdge(variant: item.variant),
             "markStyle": controller.markStyleName,
+            "dmsStyle": controller.dmsStyle,
             "behind": item.behind,
             "behindNatural": behindNatural.map { $0 ? "yes" : "no" } ?? "",
             "offset": Double(offset),
@@ -265,151 +266,48 @@ struct StudyFrame {
 }
 
 enum StudyMatrix {
-    /// The 110 frames of a normal launch. Landscape runs last so every portrait frame is captured upright.
-    /// A to D keep v9's states frame for frame, so every one of them can be laid beside its v9 render.
+    /// r1. 32 frames per phone: 14 portrait (P) and 18 landscape (Q). Landscape runs last so every portrait frame is
+    /// captured upright. Each frame names the v11 frame it answers, so the two can be laid side by side.
     static func main() -> [StudyFrame] {
         var frames: [StudyFrame] = []
-
-        // A. Control, v8 count-9. A1 to A4 repeat v8's A1 to A4.
-        // A5 to A8 are its MIX and TEN thresholds with Files open, so all three marks show.
+        // P. Portrait. N1 on the open DMs tab, N2 with list text at the bar's top edge, the N1 fallback.
         frames += [
-            StudyFrame(code: "A1", variant: "count-9", section: 0),
-            StudyFrame(code: "A2", variant: "count-9", section: 1),
-            StudyFrame(code: "A3", variant: "count-9", section: 2),
-            StudyFrame(code: "A4", variant: "count-9", section: 3, dark: true),
-            StudyFrame(code: "A5", variant: "count-9", section: 3, counts: "nine"),
-            StudyFrame(code: "A6", variant: "count-9", section: 3, select: true, counts: "ten"),
-            StudyFrame(code: "A7", variant: "count-9", section: 3, select: true, counts: "mixed-low"),
-            StudyFrame(code: "A8", variant: "count-9", section: 3, select: true, counts: "mixed-high"),
+            StudyFrame(code: "P1", variant: "rev", section: 1),                                   // v11 B2
+            StudyFrame(code: "P2", variant: "rev", section: 1, dark: true),                       // v11 B7
+            StudyFrame(code: "P3", variant: "rev", section: 1, bold: true, contrast: true),       // N1 with Bold Text and contrast
+            StudyFrame(code: "P4", variant: "rev", section: 0),                                   // v11 C1
+            StudyFrame(code: "P5", variant: "rev", section: 1, select: true),                     // v11 C2, a selection into DMs
+            StudyFrame(code: "P6", variant: "rev", section: 1, size: "AX5", bold: true, counts: "nine"), // v11 B23
+            StudyFrame(code: "P7", variant: "rev", section: 2, behind: true),                     // v11 H10, B3
+            StudyFrame(code: "P8", variant: "rev", section: 2, dark: true, behind: true),         // v11 H11, B8
+            StudyFrame(code: "P9", variant: "rev", section: 2, size: "XXL", behind: true),        // v11 H14, B15
+            StudyFrame(code: "P10", variant: "rev", section: 2, size: "AX5", bold: true, behind: true), // v11 B21
+            StudyFrame(code: "P11", variant: "rev", section: 1, behind: true),                    // v11 H12
+            StudyFrame(code: "P12", variant: "rev", section: 3),                                  // v11 B4, DMs unselected beside Files
+            StudyFrame(code: "P13", variant: "rev-small", section: 1),                            // N1 fallback, v11 B2
+            StudyFrame(code: "P14", variant: "rev-small", section: 1, dark: true),                // N1 fallback, v11 B7
         ]
-
-        // B. Proposal, dots. Every tab open in both themes with 24 and 128 unread, then the quiet and the hard states.
-        // The marks are v9's. What changes from v9's B frames is the list behind the bar, which now ends at the bar.
-        for section in 0...4 {
-            frames.append(StudyFrame(code: "B" + String(section + 1), section: section))
-        }
-        for section in 0...4 {
-            frames.append(StudyFrame(code: "B" + String(section + 6), section: section, dark: true))
-        }
+        // Q. Landscape. N7 with every tab open, N1 in landscape, N2 in landscape, the turned bar (N-06) and the
+        // N7 alternative.
         frames += [
-            // Nothing unread.
-            StudyFrame(code: "B11", section: 3, unread: false),
-            StudyFrame(code: "B12", section: 0, dark: true, unread: false),
-            // One mark alone, beside the open tab and on the open tab.
-            StudyFrame(code: "B13", section: 0, counts: "no-channels"),
-            StudyFrame(code: "B14", section: 1, counts: "dm-only"),
-            // Larger text, Bold Text and Increase Contrast.
-            StudyFrame(code: "B15", section: 2, size: "XXL"),
-            StudyFrame(code: "B16", section: 3, dark: true, bold: true),
-            StudyFrame(code: "B17", section: 2, bold: true, contrast: true),
-            StudyFrame(code: "B18", section: 3, dark: true, bold: true, contrast: true),
-            // N-03. Unread list text exactly behind the marks, at the default size and at AX5 with Bold Text.
-            StudyFrame(code: "B19", section: 0, behind: true),
-            StudyFrame(code: "B20", section: 0, dark: true, behind: true),
-            StudyFrame(code: "B21", section: 2, size: "AX5", bold: true, behind: true),
-            StudyFrame(code: "B22", section: 2, dark: true, size: "AX5", bold: true, behind: true),
-            // N-04. DMs open at AX5 with Bold Text and 9 unread on DMs and Activity.
-            StudyFrame(code: "B23", section: 1, size: "AX5", bold: true, counts: "nine"),
-            // The bar over a scrolled list. It must stay whole.
-            StudyFrame(code: "B24", section: 0, scroll: true),
-            StudyFrame(code: "B25", section: 0, dark: true, scroll: true),
-        ]
-
-        // C. Proposal, dots, changing on screen. Two selection cycles, then the counts series with Files open.
-        frames.append(StudyFrame(code: "C1", section: 0))
-        for (offset, section) in [1, 2, 3, 0].enumerated() {
-            frames.append(StudyFrame(code: "C" + String(offset + 2), section: section, select: true))
-        }
-        frames.append(StudyFrame(code: "C6", section: 0, dark: true))
-        for (offset, section) in [1, 2, 3].enumerated() {
-            frames.append(StudyFrame(code: "C" + String(offset + 7), section: section, dark: true, select: true))
-        }
-        frames.append(StudyFrame(code: "C10", section: 3, counts: "read"))
-        for (offset, counts) in ["one", "nine", "ten", "mixed-low", "mixed-high", "busy", "edge", "read"].enumerated() {
-            frames.append(StudyFrame(code: "C" + String(offset + 11), section: 3, select: true, counts: counts))
-        }
-        frames.append(StudyFrame(code: "C19", section: 3, dark: true, counts: "few"))
-        for (offset, counts) in ["nine", "ten", "read"].enumerated() {
-            frames.append(StudyFrame(code: "C" + String(offset + 20), section: 3, dark: true, select: true, counts: counts))
-        }
-
-        // D. Comparison, dots-hide-open. The open tab hides its dot and shows it again when another tab opens.
-        frames.append(StudyFrame(code: "D1", variant: "dots-hide-open", section: 0))
-        for (offset, section) in [1, 2, 3, 0].enumerated() {
-            frames.append(StudyFrame(code: "D" + String(offset + 2), variant: "dots-hide-open", section: section, select: true))
-        }
-        frames += [
-            StudyFrame(code: "D6", variant: "dots-hide-open", section: 2, dark: true),
-            StudyFrame(code: "D7", variant: "dots-hide-open", section: 1, dark: true),
-            StudyFrame(code: "D8", variant: "dots-hide-open", section: 1),
-            StudyFrame(code: "D9", variant: "dots-hide-open", section: 1, size: "AX5", bold: true, counts: "nine"),
-        ]
-
-        // E. Comparison, digits. The largest count mark the bar can try. It starts with 3 on DMs and 9+ on Activity.
-        // E2, E5 and E8 put a numeral on the open DMs tab, E3 and E6 put one beside the open Activity lens.
-        frames += [
-            StudyFrame(code: "E1", variant: "digits", section: 3),
-            StudyFrame(code: "E2", variant: "digits", section: 1),
-            StudyFrame(code: "E3", variant: "digits", section: 2),
-            StudyFrame(code: "E4", variant: "digits", section: 0, dark: true),
-            StudyFrame(code: "E5", variant: "digits", section: 1, counts: "busy"),
-            StudyFrame(code: "E6", variant: "digits", section: 2, counts: "busy"),
-            StudyFrame(code: "E7", variant: "digits", section: 1, dark: true, counts: "nine"),
-            StudyFrame(code: "E8", variant: "digits", section: 1, size: "AX5", bold: true, counts: "nine"),
-        ]
-
-        // H. N-03, unread list text exactly behind the marks. H1 to H9 keep the default edge effect (v9's look),
-        // H10 to H18 are the proposal in the states B19 to B22 do not cover.
-        frames += [
-            StudyFrame(code: "H1", variant: "dots-glass", section: 0, behind: true),
-            StudyFrame(code: "H2", variant: "dots-glass", section: 0, dark: true, behind: true),
-            StudyFrame(code: "H3", variant: "dots-glass", section: 2, behind: true),
-            StudyFrame(code: "H4", variant: "dots-glass", section: 2, dark: true, behind: true),
-            StudyFrame(code: "H5", variant: "dots-glass", section: 2, size: "AX5", bold: true, behind: true),
-            StudyFrame(code: "H6", variant: "dots-glass", section: 2, dark: true, size: "AX5", bold: true, behind: true),
-            StudyFrame(code: "H7", variant: "dots-glass", section: 1, behind: true),
-            StudyFrame(code: "H8", variant: "dots-glass", section: 2, size: "XXL", behind: true),
-            StudyFrame(code: "H9", variant: "dots-glass", section: 3),
-            StudyFrame(code: "H10", section: 2, behind: true),
-            StudyFrame(code: "H11", section: 2, dark: true, behind: true),
-            StudyFrame(code: "H12", section: 1, behind: true),
-            StudyFrame(code: "H13", section: 1, dark: true, behind: true),
-            StudyFrame(code: "H14", section: 2, size: "XXL", behind: true),
-            StudyFrame(code: "H15", section: 2, size: "AX3", bold: true, behind: true),
-            StudyFrame(code: "H16", section: 0, dark: true, size: "XXL", behind: true),
-            StudyFrame(code: "H17", section: 2, dark: true, bold: true, behind: true),
-            StudyFrame(code: "H18", section: 1, size: "AX5", bold: true, behind: true),
-        ]
-
-        // L. Landscape. L1 to L8, L14 and L16 to L20 keep v10's frames. L1 is the first frame to turn a bar that is on
-        // screen in portrait, without a pause. L9 to L13 and L15 test N-06 with the bar upright on screen first.
-        frames += [
-            StudyFrame(code: "L1", section: 3, rotate: true),
-            StudyFrame(code: "L2", section: 2, rotate: true),
-            StudyFrame(code: "L3", section: 0, rotate: true),
-            StudyFrame(code: "L4", section: 3, dark: true, rotate: true),
-            StudyFrame(code: "L5", section: 1, rotate: true),
-            StudyFrame(code: "L6", section: 2, dark: true, rotate: true),
-            // The hard edge effect in landscape, where the bar is narrower than the screen.
-            StudyFrame(code: "L7", section: 2, behind: true, rotate: true),
-            StudyFrame(code: "L8", section: 0, dark: true, behind: true, rotate: true),
-            // N-06. The proposal turned from portrait with a marked tab open in both themes, then a selection after the turn.
-            StudyFrame(code: "L9", section: 1, rotate: true, fromPortrait: true),
-            StudyFrame(code: "L10", section: 2, dark: true, rotate: true, fromPortrait: true),
-            StudyFrame(code: "L11", section: 0, rotate: true, fromPortrait: true),
-            StudyFrame(code: "L12", section: 1, select: true),
-            // v10's behaviour in the state of L9.
-            StudyFrame(code: "L13", variant: "dots-norebuild", section: 1, rotate: true, fromPortrait: true),
-            // The fallback. The system's own place for the dot, and the open tab hides its dot.
-            StudyFrame(code: "L14", variant: "dots-hide-open", section: 1, rotate: true),
-            // N-06. digits sets no bar appearance and keeps the scroll edge interaction, so it tells the two causes apart.
-            StudyFrame(code: "L15", variant: "digits", section: 3, rotate: true, fromPortrait: true),
-            StudyFrame(code: "L16", variant: "digits", section: 2, rotate: true),
-            StudyFrame(code: "L17", variant: "dots-glass", section: 2, behind: true, rotate: true),
-            // Bold Text widens the titles and the item widths stay as they are.
-            StudyFrame(code: "L18", section: 2, bold: true, rotate: true),
-            StudyFrame(code: "L19", variant: "count-9", section: 3, rotate: true),
-            StudyFrame(code: "L20", section: 3, bold: true, contrast: true, rotate: true),
+            StudyFrame(code: "Q1", variant: "rev", section: 3, rotate: true),                     // v11 L1
+            StudyFrame(code: "Q2", variant: "rev", section: 3, dark: true, rotate: true),         // v11 L4
+            StudyFrame(code: "Q3", variant: "rev", section: 4, rotate: true),                     // Data open
+            StudyFrame(code: "Q4", variant: "rev", section: 4, dark: true, rotate: true),         // Data open, dark
+            StudyFrame(code: "Q5", variant: "rev", section: 1, rotate: true),                     // v11 L5
+            StudyFrame(code: "Q6", variant: "rev", section: 2, rotate: true),                     // v11 L2
+            StudyFrame(code: "Q7", variant: "rev", section: 2, bold: true, rotate: true),         // v11 L18
+            StudyFrame(code: "Q8", variant: "rev", section: 2, dark: true, rotate: true),         // v11 L6
+            StudyFrame(code: "Q9", variant: "rev", section: 0, rotate: true),                     // v11 L3
+            StudyFrame(code: "Q10", variant: "rev", section: 2, behind: true, rotate: true),      // v11 L7
+            StudyFrame(code: "Q11", variant: "rev", section: 0, dark: true, behind: true, rotate: true), // v11 L8
+            StudyFrame(code: "Q12", variant: "rev", section: 1, rotate: true, fromPortrait: true), // v11 L9
+            StudyFrame(code: "Q13", variant: "rev", section: 2, select: true),                    // v11 L12, a selection after the turn
+            StudyFrame(code: "Q14", variant: "rev", section: 3, bold: true, contrast: true, rotate: true), // v11 L20
+            StudyFrame(code: "Q15", variant: "rev-high", section: 2, rotate: true),               // N7 alternative, v11 L2
+            StudyFrame(code: "Q16", variant: "rev-high", section: 2, bold: true, rotate: true),   // N7 alternative, v11 L18
+            StudyFrame(code: "Q17", variant: "rev-high", section: 1, rotate: true),               // N7 alternative, v11 L5
+            StudyFrame(code: "Q18", variant: "rev-high", section: 3, dark: true, rotate: true),   // N7 alternative, v11 L4
         ]
         return frames
     }
@@ -429,19 +327,14 @@ enum StudyMatrix {
     /// in the simulator's own settings. The trait override in B17, B18 and L20 may not reach the glass itself.
     static func contrast(landscape: Bool) -> [StudyFrame] {
         if landscape {
+            // r1. The two landscape frames of v11 with the system setting on (v11 K7 and K8).
             return [
-                StudyFrame(code: "K7", section: 3, rotate: true),
-                StudyFrame(code: "K8", section: 2, dark: true, rotate: true),
+                StudyFrame(code: "K7", variant: "rev", section: 3, rotate: true),
+                StudyFrame(code: "K8", variant: "rev", section: 2, dark: true, rotate: true),
             ]
         }
-        return [
-            StudyFrame(code: "K1", section: 3),
-            StudyFrame(code: "K2", section: 2, dark: true),
-            StudyFrame(code: "K3", section: 0, behind: true),
-            StudyFrame(code: "K4", section: 0, dark: true, behind: true),
-            StudyFrame(code: "K5", variant: "dots-glass", section: 0, dark: true, behind: true),
-            StudyFrame(code: "K6", variant: "count-9", section: 3),
-        ]
+        // r1 captures no portrait contrast run.
+        return []
     }
 
     /// G. Launched with -AXRun1 to -AXRun5 after the simulator's own text size was set to AX1 to AX5.
@@ -486,7 +379,8 @@ enum StudyMatrix {
 
     /// "hard" or "default". Written apart from TabMarks.hardEdge.
     static func expectedEdge(variant: String) -> String {
-        ["dots-glass", "count-9"].contains(variant) ? "default" : "hard"
+        if variant.hasPrefix("rev") { return "page" }
+        return ["dots-glass", "count-9"].contains(variant) ? "default" : "hard"
     }
 }
 
