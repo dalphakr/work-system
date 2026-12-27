@@ -115,7 +115,7 @@ function RootHeader() {
       : tab === "notes"
         ? {
             title: "Mark all as read",
-            image: "checkmark.circle",
+            image: "mark-all-read",
             run: markRead,
             disabled: !canRead,
           }

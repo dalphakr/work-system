@@ -543,6 +543,7 @@ final class PhoneFlow: XCTestCase {
         p.exact("Close find")
         p.more()
         p.native("Rotate")
+        p.wait(p.button("Page 2 of 2"), "Keep the search result page after rotating")
         p.capture("62-pdf-rotate")
     }
 

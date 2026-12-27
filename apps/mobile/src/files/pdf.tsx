@@ -114,6 +114,7 @@ function Reader({
 }: Tools & { doc: PDFDocumentProxy; initial: number }) {
   const [page, select] = useScreenState("pdf.page", initial);
   const start = useRef(Math.max(1, Math.min(page, doc.numPages)));
+  const activePage = useRef(start.current);
   const [turn, rotate] = useScreenState("pdf.rotate", 0);
   const [zoom, scale] = useScreenState("pdf.zoom", 1);
   const [dock, setDock] = useState<"find" | "go">();
@@ -152,7 +153,9 @@ function Reader({
     const { first, last, current } = layout.windowAt(
       frame.scrollTop,
       frame.clientHeight,
+      activePage.current,
     );
+    activePage.current = current;
     setRange((old) =>
       old.first === first && old.last === last ? old : { first, last },
     );
@@ -162,6 +165,7 @@ function Reader({
     (number: number) => {
       const frame = port.current;
       if (!frame || !layout.width) return;
+      activePage.current = number;
       frame.scrollTop = layout.top(number) - 8;
       frame.scrollLeft = 0;
       track();
@@ -191,6 +195,10 @@ function Reader({
     previous.current = layout;
     if (!old) {
       jump(start.current);
+      return;
+    }
+    if (old.turn !== layout.turn) {
+      jump(activePage.current);
       return;
     }
     const focus = anchor.current;
@@ -290,16 +298,17 @@ function Reader({
   useLayoutEffect(() => {
     const frame = port.current;
     if (current && frame && current !== lastHit.current) {
-      const top = layout.top(current.page);
-      if (
-        top >= frame.scrollTop + frame.clientHeight ||
-        top + layout.height(current.page) <= frame.scrollTop
-      )
-        jump(current.page);
+      // Selecting a result changes the reading page even when both sheets
+      // fit the viewport. PdfPage brings the exact text into view.
+      if (activePage.current !== current.page) jump(current.page);
     }
     lastHit.current = current;
   }, [current, jump, layout]);
   const close = useCallback(() => {
+    // Dismiss WebKit's input accessory before unmounting the find field.
+    const input = document.activeElement;
+    if (input instanceof HTMLInputElement && input.closest(".fr-dock"))
+      input.blur();
     setDock(undefined);
     props.change("");
   }, [props.change]);

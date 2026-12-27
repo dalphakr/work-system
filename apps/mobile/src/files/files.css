@@ -1,3 +1,9 @@
+/* Continue the document backdrop behind the native floating buttons. */
+:root[data-apple]
+  .m-shell:has(> .m-file :is(.fr-picture, .fr-video, .m-pdf-port)),
+:root[data-apple] .m-file:has(:is(.fr-picture, .fr-video, .m-pdf-port)) {
+  background: var(--m-fill);
+}
 .m-file .m-scroll {
   padding-bottom: 0;
 }

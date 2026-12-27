@@ -752,6 +752,9 @@ export async function catalog(
       await click("Close find");
       await click("File menu");
       await row("Rotate");
+      await expect(
+        page.getByRole("button", { name: "Page 2 of 2. Go to page" }),
+      ).toBeVisible();
       await show("62-pdf-rotate");
       await back();
       await back();

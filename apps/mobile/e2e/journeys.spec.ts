@@ -5,7 +5,7 @@ import {
   attachmentChunkBytes,
   conversationCommands as c,
 } from "@work-system/protocol/conversations";
-import { issueCommands } from "@work-system/protocol/projects";
+import { fileCommands, issueCommands } from "@work-system/protocol/projects";
 import { browserHost } from "./host";
 import { checkDestinations, mirrored, replyOnly } from "./mirror";
 import { publicReader } from "./public-database";
@@ -1334,4 +1334,45 @@ test("completing a saved discussion is personal and leaves the linked issue unch
   expect(await projectState()).toBe(status);
   expect(phone.commands.filter((n) => n === c.complete.name)).toHaveLength(2);
   expect(phone.commands).not.toContain(issueCommands.update.name);
+});
+
+test("a delayed caption read follows its project video, never a different file", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  const projectId = scenario.projectId;
+  const path = "assets/intro.vtt";
+  const tree = fileCommands.listTree.output.parse(
+    await scenario.owner(fileCommands.listTree.name, { projectId }),
+  );
+  expect(tree.paths).toContain(path);
+  const track = fileCommands.read.output.parse(
+    await scenario.owner(fileCommands.read.name, { projectId, path }),
+  );
+  expect(track.encoding).toBe("utf8");
+  expect(track.content).toContain("Northwind launch");
+  await signIn(page, scenario);
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await text(page, "Dashboard").click();
+  await text(page, "assets").click();
+  const held = phone.delayNext(fileCommands.read.name);
+  try {
+    await page.locator('[title="intro.mp4"]').first().click();
+    await expect.poll(() => held.received).toBe(true);
+    await button(page, "Back").click();
+    await page.locator('[title="Outline.wav"]').first().click();
+    await expect(page.locator("audio")).toHaveCount(1);
+  } finally {
+    held.release();
+  }
+  await expect(page.locator("track")).toHaveCount(0);
+  await button(page, "Back").click();
+  await page.locator('[title="intro.mp4"]').first().click();
+  const subtitles = page.locator("video track");
+  await expect(subtitles).toHaveCount(1);
+  const content = await subtitles.evaluate(async (el: HTMLTrackElement) =>
+    (await fetch(el.src)).text(),
+  );
+  expect(content).toBe(track.content);
 });

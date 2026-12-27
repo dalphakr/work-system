@@ -171,7 +171,7 @@ export function FileHeader({
       addresses.push({
         title: "Copy revision",
         icon: GitCommitHorizontalIcon,
-        image: "point.3.connected.trianglepath.dotted",
+        image: "file-revision",
         subtitle: revision.slice(0, 7),
         run: () => copy(revision),
       });

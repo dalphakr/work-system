@@ -32,6 +32,18 @@ test("rotating mixed pages preserves their document slots and limits mounted pag
   });
 });
 
+test("the chosen PDF page survives rotation when both pages fit the phone", () => {
+  const ratios = new Map([
+    [1, 1.3],
+    [2, 1.5],
+  ]);
+  const landscape = pageLayout(2, 378, 90, ratios);
+  assert.equal(landscape.windowAt(0, 740, 2).current, 2);
+  assert.equal(landscape.windowAt(0, 740, 1).current, 1);
+  assert.equal(landscape.windowAt(0, 320, 2).current, 1);
+  assert.equal(landscape.windowAt(landscape.top(2) - 8, 320, 1).current, 2);
+});
+
 test("Go to page accepts only whole page numbers inside the current document", () => {
   assert.equal(pageNumber("02", 2), 2);
   for (const input of ["0", "-1", "2.1", "1e0", "", "3", "0x1"])

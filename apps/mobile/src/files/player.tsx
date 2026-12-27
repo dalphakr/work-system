@@ -526,9 +526,10 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
       >
         <video
           ref={video}
-          controls={ios}
+          controls={ios && status !== "rest"}
           playsInline
-          src={url}
+          // Request a decoded frame without starting playback on WebKit.
+          src={ios ? `${url}#t=0.001` : url}
           preload="metadata"
           aria-label={name}
           {...props}
@@ -566,6 +567,20 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
           <p className="fr-vcap" aria-hidden={ios} aria-live="off">
             {cue}
           </p>
+        )}
+        {ios && status === "rest" && (
+          <div className="fr-vctl">
+            <div className="fr-vcenter">
+              <button
+                type="button"
+                className="fr-vmain"
+                aria-label={`Play ${name}`}
+                onClick={toggle}
+              >
+                <PlayIcon size={30} aria-hidden />
+              </button>
+            </div>
+          </div>
         )}
         {!ios && (
           <div className="fr-vctl">

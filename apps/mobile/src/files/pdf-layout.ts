@@ -29,7 +29,7 @@ export function pageLayout(
     }
     return low;
   }
-  function windowAt(y: number, viewport: number) {
+  function windowAt(y: number, viewport: number, preferred?: number) {
     const first = at(y);
     const last = at(y + viewport);
     let current = first;
@@ -37,6 +37,12 @@ export function pageLayout(
     for (let n = first; n <= last; n++) {
       const visible =
         Math.min(y + viewport, top(n + 1) - gap) - Math.max(top(n), y);
+      // A short document can fit several complete pages after a rotation.
+      // Retain the requested page when it fits, even if its neighbor is taller.
+      if (n === preferred && visible >= height(n) - 1 && visible > 0) {
+        current = n;
+        break;
+      }
       if (visible > best + 1) {
         best = visible;
         current = n;
@@ -48,7 +54,7 @@ export function pageLayout(
       current,
     };
   }
-  return { width, top, height, at, windowAt, end: top(count + 1) - gap };
+  return { width, turn, top, height, at, windowAt, end: top(count + 1) - gap };
 }
 
 export function pageNumber(value: string, count: number) {

@@ -452,6 +452,35 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         send?(["event": "control", "token": token, "key": key])
     }
 
+    private func controlImage(_ name: String) -> UIImage? {
+        guard name == "mark-all-read" || name == "file-revision" else {
+            return UIImage(systemName: name)
+        }
+        let size = min(32, UIFontMetrics.default.scaledValue(for: 22, compatibleWith: traitCollection))
+        return UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { renderer in
+            let ctx = renderer.cgContext
+            ctx.scaleBy(x: size / 24, y: size / 24)
+            ctx.setLineWidth(1.9)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            if name == "file-revision" {
+                ctx.addEllipse(in: CGRect(x: 7.5, y: 7.5, width: 9, height: 9))
+                ctx.move(to: CGPoint(x: 2, y: 12))
+                ctx.addLine(to: CGPoint(x: 7.5, y: 12))
+                ctx.move(to: CGPoint(x: 16.5, y: 12))
+                ctx.addLine(to: CGPoint(x: 22, y: 12))
+            } else {
+                ctx.move(to: CGPoint(x: 1.5, y: 12))
+                ctx.addLine(to: CGPoint(x: 6.5, y: 17))
+                ctx.addLine(to: CGPoint(x: 16.5, y: 7))
+                ctx.move(to: CGPoint(x: 11, y: 15.5))
+                ctx.addLine(to: CGPoint(x: 12.5, y: 17))
+                ctx.addLine(to: CGPoint(x: 22.5, y: 7))
+            }
+            ctx.strokePath()
+        }.withRenderingMode(.alwaysTemplate)
+    }
+
     // Template rendering keeps the smile and its plus legible in both appearances.
     // The action title remains the spoken name even in the icon-only palette.
     private func addReactionImage() -> UIImage {
@@ -515,7 +544,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                        let icon = UIImage(systemName: name, variableValue: amount, configuration: nil) {
                         return icon
                     }
-                    return UIImage(systemName: name)
+                    return controlImage(name)
                 }
                 if let nested = entry.children {
                     let submenu = UIMenu(title: entry.title, image: image, children: menu(nested, token: token).children)
@@ -622,7 +651,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         }
         let controls = bar.actions ?? bar.action.map { [$0] } ?? []
         item.rightBarButtonItems = controls.enumerated().reversed().map { index, spec in
-            let icon = spec.image.flatMap { UIImage(systemName: $0) }
+            let icon = spec.image.flatMap { controlImage($0) }
             let button: UIBarButtonItem
             if let groups = spec.menu {
                 let choices = menu(groups, token: token, title: spec.menuTitle ?? "")
