@@ -28,12 +28,14 @@ import {
 import { type ReactNode, useState } from "react";
 import type { CommandInput, FeedPost, Notice } from "./api";
 import { MessagePerson } from "./channels";
+import { distinctIssues, issuePages } from "./issue-pages";
 import {
   firstLine,
   nameOf,
   postDate,
   publicThreads,
   type Route,
+  threadEntry,
 } from "./navigation";
 import { IssueRow, Post } from "./posts";
 import { useHold } from "./press";
@@ -75,7 +77,7 @@ const batch = 32;
 function unique<T extends { id: string }>(rows: T[]) {
   return Array.from(new Map(rows.map((row) => [row.id, row])).values());
 }
-function MarkAll() {
+export function MarkAll() {
   const task = useCommand();
   return (
     <Confirm
@@ -103,6 +105,21 @@ function NoteActions({ note }: { note: Notice }) {
     </Group>
   );
 }
+function notificationEntry(note: Notice) {
+  const dedicated =
+    (note.event?.type === "mention" && note.event.origin === "edit") ||
+    [
+      "pr_activity",
+      "review_requested",
+      "issue_assigned",
+      "issue_status_changed",
+      "share",
+    ].includes(note.type);
+  return threadEntry(
+    note.thread.id,
+    dedicated ? null : note.thread.parentThreadId,
+  );
+}
 function NotificationRow({ note }: { note: Notice }) {
   const ui = useApp(),
     read = useCommand();
@@ -122,7 +139,7 @@ function NotificationRow({ note }: { note: Notice }) {
         {...hold}
         onClick={() => {
           if (!note.read) read.send(c.readNotes, { ids: [note.id] }, () => {});
-          ui.go({ kind: "thread", id: note.thread.id });
+          ui.go(notificationEntry(note));
         }}
       >
         <Avatar name={name} url={note.actor.avatar} />
@@ -172,19 +189,27 @@ export function Activity() {
   return (
     <Page
       header={
-        <div className="m-feed-bar">
-          <LineTabs
-            label="Notifications"
-            options={readModes}
-            current={filter}
-            select={set}
-          />
-          <IconButton
-            label="Mark all read"
-            icon={CheckCheckIcon}
-            disabled={!summary.data?.notifications}
-            onClick={() => ui.show("Mark all read?", <MarkAll />)}
-          />
+        <div className="f-title">
+          <h1>Activity</h1>
+          <fieldset className="f-seg" aria-label="Show">
+            <button
+              type="button"
+              aria-pressed={filter === "all"}
+              onClick={() => set("all")}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              aria-pressed={filter === "unread"}
+              onClick={() => set("unread")}
+            >
+              Unread
+              {summary.data?.notifications
+                ? " " + summary.data.notifications
+                : ""}
+            </button>
+          </fieldset>
         </div>
       }
     >
@@ -409,31 +434,32 @@ export function Issues({ projectId }: { projectId?: string }) {
   const ui = useApp(),
     project = useProjects().data?.projects.find((v) => v.id === projectId);
   const [status, set] = useScreenState("status", "open");
-  const list = useInfiniteQuery({
-    queryKey: ["chat", issueCommands.list.name, projectId, status],
-    initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) =>
-      ui.api.call(
-        issueCommands.list,
-        {
-          projectId,
-          mine: !projectId,
-          open: status === "open" ? true : undefined,
-          status: issueStatus.safeParse(status).data,
-          offset: pageParam,
-          limit: batch,
-        },
-        signal,
-      ),
-    getNextPageParam: (page, _, offset) =>
-      page.hasMore && page.issues.length
-        ? offset + page.issues.length
-        : undefined,
-  });
-  const rows =
-    list.data?.pages
-      .flatMap((page) => page.issues)
-      .filter((v) => !v.isPrivate) ?? [];
+  const statuses = [
+    "in_progress",
+    "need_review",
+    "todo",
+    "backlog",
+    "completed",
+    "closed",
+  ] as const;
+  const visible = statuses.filter(
+    (value) =>
+      status === "all" ||
+      (status === "open"
+        ? value !== "completed" && value !== "closed"
+        : value === status),
+  );
+  const list = useInfiniteQuery(
+    issuePages(
+      (input, signal) => ui.api.call(issueCommands.list, input, signal),
+      projectId ? { projectId } : { mine: true },
+      visible,
+    ),
+  );
+  const latest = distinctIssues(list.data?.pages);
+  const rows = visible.flatMap((value) =>
+    latest.filter((issue) => issue.status === value),
+  );
   const options = ["open", "all", ...issueStatus.options].map((value) => ({
     value,
     label: value[0]?.toUpperCase() + value.slice(1).replaceAll("_", " "),
@@ -734,7 +760,7 @@ export function Search({
                   className="m-hit"
                   type="button"
                   key={v.id}
-                  onClick={() => ui.go({ kind: "thread", id: v.id })}
+                  onClick={() => ui.go(threadEntry(v.id, v.parent?.id))}
                 >
                   <small>
                     {v.location} · {postDate(v.publishedAt ?? v.createdAt)}

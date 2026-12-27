@@ -1,10 +1,76 @@
 @import "@work-system/ui/styles/globals.css";
 @import "@work-system/markdown/styles.css";
+@import "./foundation.css";
 
 :root {
+  --m-canvas: var(--background);
+  --m-raised: #ffffff;
+  --m-press: var(--accent);
+  --m-press-raised: var(--secondary);
+  --m-fill: var(--secondary);
+  --m-line: var(--border);
+  --m-line-strong: var(--input);
+  --m-tab-indicator: #e5e5e5;
+  --m-tab-indicator-press: #d4d4d4;
+  --m-skel: #e3e3e3;
+  --m-focus-halo: rgb(10 10 10 / 50%);
+  --m-focus-glow: rgb(10 10 10 / 14%);
+  --m-focus-gap: var(--m-canvas);
+  --m-scrim: rgb(0 0 0 / 32%);
+  --m-shadow: 0 1px 3px rgb(0 0 0 / 10%), 0 1px 2px -1px rgb(0 0 0 / 10%);
+  --m-shadow-float: 0 8px 24px rgb(0 0 0 / 12%), 0 1px 3px rgb(0 0 0 / 8%);
+
+  --m-ink: var(--foreground);
+  --m-ink-nav: var(--sidebar-foreground);
+  --m-ink-2: var(--muted-foreground);
+  --m-unread: var(--primary);
+
+  --m-font:
+    "Geist Variable", "Pretendard Variable", ui-sans-serif, system-ui,
+    sans-serif;
+  --m-mono:
+    "Geist Mono Variable", ui-monospace, "Pretendard Variable", monospace;
+  --t-title: 600 1.375rem / 1.75rem var(--m-font);
+  --t-heading: 600 1.125rem / 1.5rem var(--m-font);
+  --t-body: 400 1rem / 1.5rem var(--m-font);
+  --t-row: 400 1rem / 1.375rem var(--m-font);
+  --t-label: 500 0.875rem / 1.25rem var(--m-font);
+  --t-secondary: 400 0.875rem / 1.25rem var(--m-font);
+  --t-caption: 500 0.75rem / 1rem var(--m-font);
+  --t-title-tracking: -0.02em;
+
+  --m-gutter: 16px;
+  --m-slot: 24px;
+  --m-gap: 12px;
+  --m-key-text: 52px;
+  --m-indent: 36px;
+
+  --m-hit: 44px;
+  --m-row: 48px;
+  --m-row-2: 64px;
+  --m-icon: 20px;
+  --m-icon-sm: 16px;
+  --m-control-lg: 48px;
+  --m-control: 40px;
+  --m-control-sm: 32px;
+  --m-radius-sm: 8px;
+  --m-radius: 10px;
+  --m-radius-lg: 14px;
+  --m-appbar: 56px;
+  --m-tabbar: 64px;
+
+  --m-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --m-fast: 120ms;
+  --m-sheet: 260ms;
+
+  --safe-top: var(--top);
+  --safe-bottom: var(--bottom);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
   --top: env(safe-area-inset-top, 0px);
   --bottom: env(safe-area-inset-bottom, 0px);
-  --target: 44px;
+  --target: var(--m-hit);
   --page-padding: max(
     16px,
     env(safe-area-inset-left, 0px),
@@ -20,7 +86,24 @@
   -webkit-text-size-adjust: 100%;
 }
 :root[data-platform="android"] {
-  --target: 48px;
+  --m-hit: 48px;
+}
+.dark {
+  --m-raised: #171717;
+  --m-press: #171717;
+  --m-press-raised: #262626;
+  --m-fill: #1f1f1f;
+  --m-line: rgb(255 255 255 / 8%);
+  --m-line-strong: #333333;
+  --m-tab-indicator: #3a3a3a;
+  --m-tab-indicator-press: #4d4d4d;
+  --m-skel: #333333;
+  --m-focus-halo: rgb(255 255 255 / 45%);
+  --m-focus-glow: rgb(255 255 255 / 14%);
+  --m-scrim: rgb(0 0 0 / 60%);
+  --m-shadow: 0 0 0 1px rgb(255 255 255 / 6%);
+  --m-shadow-float:
+    0 0 0 1px rgb(255 255 255 / 8%), 0 12px 32px rgb(0 0 0 / 60%);
 }
 :root[data-platform="ios"] {
   --bottom: 0px;
@@ -44,6 +127,9 @@ html,
   overscroll-behavior: none;
 }
 body {
+  font-family: var(--m-font);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
   font-size: var(--ui-size);
   line-height: 1.45;
   word-break: normal;
@@ -87,17 +173,42 @@ button:disabled {
   opacity: 0.46;
   cursor: default;
 }
-button:focus-visible,
-a:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible,
-summary:focus-visible,
-[role="button"]:focus-visible {
-  outline: 2px solid var(--ring);
+:where(button, a, [role="button"], [tabindex], summary):focus-visible {
+  outline: 2px solid var(--m-ink-2);
   outline-offset: -2px;
 }
-button:not(:disabled):active,
+:is(input, textarea, select, [contenteditable="true"]):focus,
+:is(input, textarea, select, [contenteditable="true"]):focus-visible {
+  outline: none;
+}
+html[data-input="keyboard"] .m-focus-field:focus-within {
+  box-shadow:
+    0 0 0 2px var(--m-focus-gap),
+    0 0 0 4px var(--m-focus-halo),
+    0 0 0 7px var(--m-focus-glow);
+}
+html[data-input="keyboard"] .m-focus-field[data-invalid]:focus-within {
+  box-shadow:
+    0 0 0 2px var(--m-focus-gap),
+    0 0 0 4px color-mix(in srgb, var(--destructive) 75%, transparent),
+    0 0 0 7px color-mix(in srgb, var(--destructive) 20%, transparent);
+}
+html[data-input="keyboard"] .m-focus-field.flush:focus-within {
+  box-shadow: none;
+  background-image: linear-gradient(var(--m-focus-halo), var(--m-focus-halo));
+  background-size: calc(100% - 2 * var(--m-gutter)) 2px;
+  background-position: center bottom;
+  background-repeat: no-repeat;
+}
+
+html[data-input="keyboard"]
+  :is(input, textarea, select, [contenteditable="true"]):focus:not(
+    .m-focus-field *,
+    .m-focus-field
+  ) {
+  box-shadow: inset 0 -2px var(--m-focus-halo);
+}
+:where(button:not(:disabled)):active,
 .m-row[data-pressed],
 a:active {
   background: var(--accent);
@@ -238,57 +349,96 @@ a:active {
   border-radius: 10px;
   color: var(--sidebar-foreground);
 }
-.m-tabs {
-  display: flex;
+.m-tabbar {
+  --tb-gap: var(--m-tab-indicator);
   flex: none;
-  border-top: var(--line);
-  padding: 0 var(--edge) var(--bottom);
-  background: var(--surface);
+  display: flex;
+  height: calc(var(--m-tabbar) + var(--safe-bottom));
+  padding: 0 4px var(--safe-bottom);
+  background: var(--m-canvas);
+  border-top: 1px solid var(--m-line);
 }
-.m-tabs button {
-  display: grid;
-  place-items: center;
+
+.m-tabbar button {
   flex: 1;
-  height: 50px;
-  color: var(--soft-ink);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+
+  justify-content: flex-start;
+  padding-top: 5.5px;
+  gap: 4px;
+  color: var(--m-ink-2);
+
+  font: 400 0.75rem / 1rem var(--m-font);
+  font-size: min(0.75rem, 16px);
+  line-height: min(1rem, 18px);
 }
-.m-tabs button:active {
-  background: none;
-}
-.m-tabs button > span {
+.m-tabbar button > i {
   position: relative;
-  width: min(56px, 100%);
-  height: 32px;
-  border-radius: 10px;
   display: grid;
   place-items: center;
+
+  width: min(56px, calc(100% - 14px));
+  height: 32px;
+  border-radius: 16px;
+  transition: background var(--m-fast);
 }
-.m-tabs button[aria-current="page"] > span,
-.m-tabs button:active > span {
-  color: var(--foreground);
-  background: var(--sidebar-accent);
-}
-.m-tab-count,
-.m-tab-dot {
-  position: absolute;
-  border-radius: 999px;
-  background: var(--primary);
-  color: var(--primary-foreground);
-  font-size: var(--caption);
-  line-height: 17px;
-  min-width: 17px;
-  padding: 0 4px;
-  top: -3px;
-  left: 60%;
-  box-shadow: 0 0 0 2px var(--surface);
+.m-tabbar button[aria-current="page"] {
+  color: var(--m-ink);
   font-weight: 500;
 }
-.m-tab-dot {
-  height: 6px;
+
+.m-tabbar button[aria-current="page"] > i {
+  background: var(--m-tab-indicator);
+}
+
+.m-tabbar button:not(:disabled):active {
+  background: transparent;
+  color: var(--m-ink);
+}
+.m-tabbar button:active > i {
+  background: color-mix(in srgb, var(--m-tab-indicator) 60%, var(--m-canvas));
+}
+.m-tabbar button[aria-current="page"]:active > i {
+  background: var(--m-tab-indicator-press);
+}
+
+.m-tabbar button:focus-visible {
+  outline: none;
+}
+html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
+  box-shadow: inset 0 0 0 2px var(--m-ink-2);
+}
+.m-tabbar .tb-count,
+.m-tabbar .tb-dot {
+  position: absolute;
+
+  top: -2px;
+  left: calc(50% + 10px);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--m-unread);
+  color: var(--primary-foreground);
+
+  font: 600 11px / 16px var(--m-font);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  font-style: normal;
+}
+.m-tabbar .tb-count[data-wide] {
+  padding: 0 3px;
+}
+.m-tabbar .tb-dot {
   min-width: 6px;
+  width: 6px;
+  height: 6px;
   padding: 0;
-  top: 4px;
-  left: 64%;
+  top: 5px;
+  left: calc(50% + 8px);
 }
 .m-group {
   padding: 6px calc(var(--page-padding) - 8px) 8px;
@@ -611,9 +761,7 @@ a:active {
 .m-filter .m-icon {
   height: 42px;
 }
-.m-filter:focus-within {
-  box-shadow: 0 0 0 2px var(--ring);
-}
+
 .m-sheet {
   position: fixed;
   inset: auto 0 0;
@@ -686,51 +834,169 @@ a:active {
 .m-sheet-body[hidden] {
   display: none;
 }
-.m-auth {
+
+.auth-viewport {
   height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-  padding: calc(36px + var(--top)) max(24px, var(--page-padding))
-    calc(32px + var(--bottom));
+  padding: var(--top) var(--safe-right) 0 var(--safe-left);
+  overflow: hidden;
 }
-.m-auth-inner {
-  margin: auto;
-  max-width: 380px;
-  width: 100%;
+.auth-scroll {
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
 }
-.m-auth .m-form {
-  gap: 20px;
+.auth {
+  overflow-wrap: anywhere;
+}
+.auth-splash {
+  flex: none;
+}
+.auth-splash h1 {
+  font: var(--t-heading);
+  text-align: center;
+}
+.auth-splash p {
+  text-align: center;
+}
+.auth-form .f-btn {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.auth-origin > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.f-btn.filled[aria-busy="true"] {
+  opacity: 1;
+}
+.f-input input:read-only {
+  opacity: 1;
+}
+.f-input .f-iconbtn {
+  margin-block: -1px;
+}
+.f-input .f-iconbtn:focus-visible,
+.f-iconbtn:focus-visible {
+  outline-offset: -3px;
+}
+:root[data-apple] {
+  --safe-left: var(--ios-left, env(safe-area-inset-left, 0px));
+  --safe-right: var(--ios-right, env(safe-area-inset-right, 0px));
+}
+.m-shell {
+  padding-inline: var(--safe-left) var(--safe-right);
+}
+:root[data-apple-tab="notes"] .m-shell[data-root] {
+  background: var(--background);
+}
+.f-appbar .m-icon {
+  width: var(--m-hit);
+  height: var(--m-hit);
+}
+.f-appbar .ab-ws {
+  min-height: var(--m-hit);
+}
+.m-sheet:not(.f-dialog) {
+  max-height: calc(100% - var(--safe-top) - 24px);
+  background: var(--m-raised);
+  border-radius: var(--m-radius-lg) var(--m-radius-lg) 0 0;
+  box-shadow: var(--m-shadow);
+}
+.m-sheet {
+  color: var(--m-ink);
+  --m-focus-gap: var(--m-raised);
+  padding-inline: var(--safe-left) var(--safe-right);
+}
+.m-sheet::backdrop {
+  background: var(--m-scrim);
+}
+.m-sheet .m-sheet-grab > span {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--m-line-strong);
+}
+.m-sheet:not(.f-dialog) .m-sheet-panel > header {
+  min-height: 44px;
+  padding: 0 var(--m-gutter) 4px;
+  gap: 4px;
+  border: 0;
+}
+.m-sheet .m-sheet-panel > header h2 {
+  font: var(--t-heading);
+}
+.m-sheet-panel header small {
+  display: block;
+  font: var(--t-secondary);
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.m-sheet-body.fade-end {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+.m-sheet.f-dialog {
+  position: fixed;
+  inset: 50% 24px auto;
+  max-width: 340px;
+  width: calc(100% - 48px);
+  margin: 0 auto;
+  max-height: calc(100% - 48px);
+  background: var(--m-raised);
+  padding: 20px 20px 12px;
+  border-radius: var(--m-radius-lg);
+}
+.m-sheet.f-dialog .m-sheet-grab {
+  display: none;
+}
+.m-sheet.f-dialog .m-sheet-panel {
   padding: 0;
+  max-height: calc(100dvh - 80px);
 }
-.m-wordmark {
+.m-sheet.f-dialog header {
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.m-sheet.f-dialog header h2 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.m-sheet.f-dialog .m-sheet-body {
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.f-dialog .dlg-actions {
+  margin-right: 0;
+  flex-wrap: wrap;
+}
+.f-dialog .dlg-actions button {
+  position: relative;
+  white-space: normal;
+}
+.f-dialog .dlg-actions button::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+.m-sheet:not(.f-dialog) .f-confirm {
+  padding: 12px var(--m-gutter);
+  font: var(--t-secondary);
+}
+.m-sheet:not(.f-dialog) .dlg-actions {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 1.125rem;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  margin-bottom: 38px;
+  justify-content: flex-end;
+  gap: var(--m-gap);
 }
-.m-auth h1 {
-  font-size: 1.5rem;
-  line-height: 1.23;
-  letter-spacing: -0.035em;
-  font-weight: 600;
-  margin-bottom: 6px;
+.m-sheet:not(.f-dialog) .dlg-actions button {
+  font: var(--t-label);
+  min-height: var(--m-hit);
 }
-.m-address {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  background: var(--surface);
-  border-radius: 10px;
-  border: var(--line);
+.m-sheet:not(.f-dialog) .dlg-actions [data-danger] {
+  color: var(--destructive);
 }
-.m-auth .m-primary {
-  margin-top: 6px;
-  font-size: 1rem;
+.m-shell:has(.f-net) .f-toast {
+  bottom: calc(var(--toast-bottom) + 52px);
 }
 .m-notices {
   font-size: var(--caption);

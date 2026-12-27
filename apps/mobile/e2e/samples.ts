@@ -43,6 +43,10 @@ export interface Scenario {
   origin: string;
   exerciseRecovery(): Promise<string>;
   pauseDirectory(): Promise<{ busy: Promise<string>; release(): void }>;
+  holdDelivery(): Promise<{
+    stored: Promise<string>;
+    release(lost?: boolean): void;
+  }>;
   connectAgent(): Promise<string>;
   answerMention(): Promise<string>;
   linkOnEdit(
@@ -526,6 +530,17 @@ export const test = base.extend<{ scenario: Scenario }>({
           return {
             busy: receive(),
             release: () => child.send("resume-directory"),
+          };
+        },
+        async holdDelivery() {
+          const ready = receive();
+          child.send("hold-delivery");
+          if ((await ready) !== "delivery-ready")
+            throw Error("Could not delay the reply");
+          return {
+            stored: receive(),
+            release: (lost = false) =>
+              child.send(lost ? "lose-delivery" : "resume-delivery"),
           };
         },
         connectAgent() {

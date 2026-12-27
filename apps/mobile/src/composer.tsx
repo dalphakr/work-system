@@ -5,36 +5,50 @@ import {
   type SelectedFileMention,
 } from "@work-system/protocol/conversations";
 import {
-  fileCommands,
-  githubCommands,
-  issuePriority,
-  issueStatus,
-  type Project,
-} from "@work-system/protocol/projects";
-import {
   AtSignIcon,
   BoldIcon,
   CameraIcon,
   CheckIcon,
+  ChevronDownIcon,
   CodeIcon,
-  FileIcon,
   FolderClosedIcon,
-  HashIcon,
   ImageIcon,
   ItalicIcon,
+  LinkIcon,
   ListChecksIcon,
+  ListIcon,
+  ListOrderedIcon,
   ListTodoIcon,
   MessageCircleIcon,
   PaperclipIcon,
   PlusIcon,
   QuoteIcon,
-  RotateCwIcon,
   SendHorizontalIcon,
+  StrikethroughIcon,
   TypeIcon,
-  XIcon,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type Channel, messageOf, refreshChat, type Thread } from "./api";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { type Channel, refreshChat, type Thread } from "./api";
+import { Deliveries, useDelivery } from "./composer-delivery";
+import { paintEditor, readEditor, selectEditor } from "./composer-editor";
+import { Mentions } from "./composer-mentions";
+import { FilePicker, IssueSettings, LinkPrompt } from "./composer-options";
+import {
+  type Caret,
+  escapeText,
+  messageBody,
+  tokens,
+  triggerAt,
+  visibleText,
+} from "./composer-text";
+import { UploadStrip, useUploads } from "./composer-uploads";
+import type { Discussion } from "./discussion";
 import {
   type Draft,
   draft,
@@ -46,24 +60,36 @@ import {
 import { useAppleContext } from "./ios";
 import { randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
-import { escapeLabel, type Upload, upload } from "./transfer";
-import {
-  Filter,
-  Group,
-  IconButton,
-  Problem,
-  Row,
-  State,
-  useDebounced,
-} from "./ui";
-import { useApp, useProjects, useRead, useTask } from "./workspace";
+import { Group, IconButton, Problem, Row } from "./ui";
+import { useApp, useProjects, useTask } from "./workspace";
 import "./composer.css";
 
-type Change = { start: number; end: number };
+export { IssueSettings };
+export type Sent = (thread: Thread) => void;
+type Props = {
+  channel?: Channel | null;
+  parent?: Thread;
+  edit?: Thread;
+  focus?: boolean;
+  onSent: Sent;
+  cancel?: () => void;
+  quote?: string;
+  discussion?: Discussion;
+  canPost?: boolean;
+  visibleIds?: readonly string[];
+  onPending?: () => void;
+  underPullRequest?: boolean;
+};
+
 const options = [
   { name: "Bold", text: "**", end: "**", icon: BoldIcon },
   { name: "Italic", text: "_", end: "_", icon: ItalicIcon },
   { name: "Code", text: "\x60", end: "\x60", icon: CodeIcon },
+  { name: "Link", text: "", icon: LinkIcon },
+  { name: "Strikethrough", text: "~~", end: "~~", icon: StrikethroughIcon },
+  { name: "Bulleted list", text: "- ", icon: ListIcon },
+  { name: "Numbered list", text: "1. ", icon: ListOrderedIcon },
+  { name: "Quote", text: "> ", icon: QuoteIcon },
   {
     name: "Code block",
     text: "\x60\x60\x60\n",
@@ -71,353 +97,373 @@ const options = [
     icon: CodeIcon,
   },
   { name: "Checklist", text: "- [ ] ", icon: ListChecksIcon },
-  { name: "Quote", text: "> ", icon: QuoteIcon },
   { name: "Heading", text: "## ", icon: TypeIcon },
 ];
-function Mentions({
-  channelId,
-  parent,
-  term,
-  insert,
-}: {
-  channelId: string;
-  parent?: string;
-  term: string;
-  insert: (text: string) => void;
-}) {
-  const input = { channelId, threadId: parent };
-  const members = useRead(c.mentionable, input);
-  const agents = useRead(c.mentionableAgents, input);
-  const lookup = useDebounced(term);
-  const teams = useRead(githubCommands.teams, { query: lookup }, !!lookup);
-  const names = members.data?.filter((p) =>
-    `${p.name} ${p.email}`.toLowerCase().includes(term.toLowerCase()),
-  );
-  const available = agents.data?.filter(
-    (a) =>
-      a.status === "connected" &&
-      a.alias.toLowerCase().includes(term.toLowerCase()),
-  );
+
+export function Composer(props: Props) {
+  const { api, me } = useApp();
+  const { channel, parent, edit, discussion } = props;
+  if (
+    api.lifetime.signal.aborted ||
+    props.canPost === false ||
+    channel?.archived ||
+    (!channel?.canPost && !(discussion && !channel && props.canPost)) ||
+    (parent &&
+      (parent.deletedAt ||
+        parent.isPrivate ||
+        parent.channelId !== channel?.id)) ||
+    (edit &&
+      (edit.channelId !== channel?.id ||
+        edit.authorId !== me.member.id ||
+        edit.authorAgent ||
+        edit.githubAuthor ||
+        edit.authorCloudAgent ||
+        edit.deletedAt ||
+        edit.isPrivate ||
+        edit.type !== "thread"))
+  )
+    return null;
+  const target =
+    discussion && !parent ? JSON.stringify(discussion) : channel?.id;
+  if (!target) return null;
+  const place = draftKey(api.origin, me, target, parent?.id);
   return (
-    <section className="m-suggestions" aria-label="Mentions">
-      {names?.slice(0, 30).map((p) => (
-        <Row
-          key={p.id}
-          label={p.name}
-          detail={p.email}
-          onClick={() => insert(`[@${escapeLabel(p.name)}](member://${p.id}) `)}
-        />
-      ))}
-      {available?.map((p) => (
-        <Row
-          key={p.id}
-          label={`@${p.alias}`}
-          trail={<small>Cloud agent</small>}
-          onClick={() => insert(`[@${escapeLabel(p.alias)}](agent://${p.id}) `)}
-        />
-      ))}
-      {teams.data?.teams.map((team) => (
-        <Row
-          key={`${team.organization}/${team.slug}`}
-          label={`${team.organization}/${team.slug}`}
-          trail={<small>Team</small>}
-          onClick={() => insert(`@${team.organization}/${team.slug} `)}
-        />
-      ))}
-      {members.isSuccess &&
-        !names?.length &&
-        !available?.length &&
-        !teams.data?.teams.length && <small>No matches</small>}
-      <Problem error={members.error} retry={members.refetch} />
-    </section>
+    <WritingArea key={place + (edit?.id ?? "")} {...props} place={place} />
   );
 }
 
-function FilePicker({
-  projectId,
-  term = "",
-  select,
-}: {
-  projectId?: string;
-  term?: string;
-  select: (p: Project, path: string) => void;
-}) {
-  const projects = useProjects();
-  const [id, pick] = useState(projectId);
-  const [filter, setFilter] = useState(term);
-  const project = projects.data?.projects.find((p) => p.id === id);
-  const files = useRead(
-    fileCommands.listTree,
-    { projectId: id ?? "" },
-    !!id,
-    "files",
-  );
-  if (!project)
-    return (
-      <Group>
-        <State
-          query={projects}
-          empty={!projects.data?.projects.length && "No joined projects yet."}
-        >
-          {projects.data?.projects.map((p) => (
-            <Row
-              key={p.id}
-              label={p.name}
-              icon={FolderClosedIcon}
-              onClick={() => pick(p.id)}
-              arrow
-            />
-          ))}
-        </State>
-      </Group>
-    );
-  const choices = files.data?.paths
-    .filter((path) => path.toLowerCase().includes(filter.toLowerCase()))
-    .slice(0, 100);
-  return (
-    <>
-      <Filter value={filter} onChange={setFilter} placeholder="Find a file" />
-      <Group
-        title={project.name}
-        action={
-          <button type="button" onClick={() => pick(undefined)}>
-            Change project
-          </button>
-        }
-      >
-        <State query={files} empty={!choices?.length && "No matching files."}>
-          {choices?.map((path) => (
-            <Row
-              key={path}
-              icon={FileIcon}
-              label={path.split("/").at(-1)}
-              detail={path}
-              onClick={() => select(project, path)}
-            />
-          ))}
-        </State>
-      </Group>
-    </>
-  );
-}
-
-export function IssueSettings({
-  initial,
-  apply,
-  action = "Done",
-}: {
-  action?: string;
-  initial?: Draft["issue"];
-  apply: (issue: Draft["issue"]) => void;
-}) {
-  const [value, set] = useState<NonNullable<Draft["issue"]>>(
-    initial ?? { status: "todo", priority: "none", dueDate: null },
-  );
-  return (
-    <div className="m-form">
-      <label>
-        Issue title (optional)
-        <input
-          value={value.title ?? ""}
-          placeholder="Use the first line"
-          maxLength={100}
-          onChange={(e) =>
-            set({ ...value, title: e.target.value || undefined })
-          }
-        />
-      </label>
-      <label>
-        Status
-        <select
-          value={value.status}
-          onChange={(e) =>
-            set({ ...value, status: issueStatus.parse(e.target.value) })
-          }
-        >
-          {issueStatus.options.map((s) => (
-            <option key={s} value={s}>
-              {s.replaceAll("_", " ")}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Priority
-        <select
-          value={value.priority}
-          onChange={(e) =>
-            set({ ...value, priority: issuePriority.parse(e.target.value) })
-          }
-        >
-          {issuePriority.options.map((p) => (
-            <option key={p}>{p}</option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Due date
-        <input
-          type="date"
-          value={value.dueDate ?? ""}
-          onChange={(e) => set({ ...value, dueDate: e.target.value || null })}
-        />
-      </label>
-      <div className="m-footer-actions">
-        {initial && (
-          <button
-            type="button"
-            className="m-ghost"
-            onClick={() => apply(undefined)}
-          >
-            Remove issue
-          </button>
-        )}
-        <button
-          type="button"
-          className="m-primary"
-          onClick={() => apply(value)}
-        >
-          {action}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-export type Sent = (thread: Thread) => void;
-export function Composer({
+function WritingArea({
   channel,
   parent,
   edit,
-  focus = false,
+  focus,
   onSent,
   cancel,
-}: {
-  channel: Channel;
-  parent?: Thread;
-  edit?: Thread;
-  focus?: boolean;
-  onSent: Sent;
-  cancel?: () => void;
-}) {
+  quote,
+  place,
+  discussion,
+  visibleIds,
+  onPending,
+  underPullRequest,
+}: Props & { place: string }) {
   const ui = useApp(),
     cache = useQueryClient(),
     task = useTask();
-  const key = draftKey(ui.api.origin, ui.me, channel.id, parent?.id);
+  const { api, me } = ui;
+  const projects = useProjects();
+  const origin = api.origin;
+  const original = useRef(edit);
   const [current, set] = useState<Draft>(() =>
     edit
       ? draft.parse({ body: edit.body, mentions: edit.file_mentions })
-      : loadDraft(key),
+      : loadDraft(place),
   );
   const shadow = useRef(current);
-  const [writing, setWriting] = useState(focus || !!edit);
+  const [writing, setWriting] = useState(!!focus || !!edit);
   const [toolbar, toggleToolbar] = useState(false);
-  const [caret, setCaret] = useState({
+  const [saveProblem, setSaveProblem] = useState(false);
+  const [composing, ime] = useState(false);
+  const marked = useRef(false);
+  const input = useRef<HTMLDivElement>(null),
+    chooser = useRef<HTMLInputElement>(null);
+  const live = useRef(true);
+  const caret = useRef<Caret>({
     start: current.body.length,
     end: current.body.length,
   });
-  const [composing, ime] = useState(false);
-  const [saveProblem, setSaveProblem] = useState(false);
-  const input = useRef<HTMLTextAreaElement>(null),
-    chooser = useRef<HTMLInputElement>(null);
-  const [uploads, setUploads] = useState<Upload[]>([]);
-  const transfers = useRef(new Map<string, AbortController>());
-  const alive = useRef(true);
+  const [query, suggest] = useState<string>();
+  const trigger = writing ? query : undefined;
+  const held = useRef(false);
+  const delivery = useDelivery(
+    place,
+    parent ? undefined : discussion,
+    onSent,
+    visibleIds,
+  );
+  const uploads = useUploads((file) =>
+    update({ files: [...shadow.current.files, file] }),
+  );
+  const direct = channel && isDirect(channel);
+  const project = projects.data?.projects.find(
+    (p) => p.id === channel?.projectId,
+  );
+  const destination = channel
+    ? direct
+      ? nameOf(channel, me.member.id)
+      : `# ${channel.name}`
+    : "";
+  const label = edit
+    ? "Edit message"
+    : parent
+      ? "Reply…"
+      : discussion
+        ? "Comment…"
+        : `Message ${project ? `${project.name} > ` : ""}${destination}`;
   const hasIssue = !!current.issue;
-  const canIssue = !!channel.projectId && channel.type === "project" && !edit;
-  function update(patch: Partial<Draft>, keepId = false) {
-    const next = { ...shadow.current, ...patch };
-    if (!keepId) next.id = undefined;
+  const canIssue =
+    !!channel?.projectId &&
+    channel.type === "project" &&
+    !edit &&
+    !discussion &&
+    !underPullRequest &&
+    parent?.type !== "pr" &&
+    parent?.parentLocationKind !== "pull-request" &&
+    !parent?.dataReviewDiscussion;
+  const canMirror =
+    !!parent &&
+    !edit &&
+    !parent.dataReviewDiscussion &&
+    !discussion &&
+    !!channel &&
+    ["workspace", "project", "dm", "group_dm", "self"].includes(channel.type) &&
+    !hasIssue;
+  const busy = !!edit && task.pending;
+  const expanded =
+    writing ||
+    !!current.body ||
+    !!current.files.length ||
+    !!uploads.jobs.length ||
+    !!edit ||
+    hasIssue;
+  function active() {
+    return live.current && !api.lifetime.signal.aborted;
+  }
+  function update(patch: Partial<Draft>) {
+    if (!active()) return;
+    const next = { ...shadow.current, ...patch, id: undefined };
     shadow.current = next;
     set(next);
-    if (!edit) setSaveProblem(!saveDraft(key, next));
+    if (!edit) setSaveProblem(!saveDraft(place, next));
   }
-  const busy = task.pending;
-  const label = parent
-    ? "Reply…"
-    : isDirect(channel)
-      ? `Message ${nameOf(channel, ui.me.member.id)}`
-      : `Message #${channel.name}`;
-  const trigger =
-    !composing && writing && caret.start === caret.end
-      ? /(?:^|\s)(@[^\s@]*|\[\[[^\]\n]*|\/[^\s/]*)$/u.exec(
-          current.body.slice(0, caret.start),
-        )?.[1]
-      : undefined;
-
-  useEffect(() => {
-    alive.current = true;
-    const active = transfers.current;
-    return () => {
-      alive.current = false;
-      for (const abort of active.values()) abort.abort();
-    };
-  }, []);
-  useLayoutEffect(() => {
+  function remember(range: Caret, body = shadow.current.body) {
+    caret.current = range;
+    if (!marked.current) suggest(triggerAt(body, range));
+  }
+  function resume() {
     const el = input.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(146, Math.max(42, el.scrollHeight))}px`;
-  }, [current.body, writing]);
-  useEffect(() => {
-    if (focus || edit) input.current?.focus();
-  }, [focus, edit]);
+    if (!el || !active()) return;
+    const saved = caret.current;
+    el.focus({ preventScroll: true });
+    selectEditor(el, saved);
+    remember(saved);
+    setWriting(true);
+  }
   function change(
     body: string,
-    range: Change,
-    added?: { projectId: string; path: string; at: number },
+    range: Caret,
+    redraw = false,
+    added?: Pick<SelectedFileMention, "projectId" | "path"> & { at: number },
   ) {
     const old = shadow.current;
-    const mentions = reconcileFiles(
-      old.body,
-      body,
-      old.mentions,
-      ui.api.origin,
-    );
-    if (added) {
-      const ordinal = fileMentionTokens(body, ui.api.origin).findIndex(
-        (token) => token.start >= added.at && token.path === added.path,
-      );
-      if (ordinal !== -1)
-        mentions.push({
-          projectId: added.projectId,
-          path: added.path,
-          ordinal,
-        });
+    if (body.length > 100000 && !marked.current) {
+      ui.toast("This message is too long.");
+      if (input.current)
+        paintEditor(input.current, old.body, origin, caret.current);
+      return;
     }
-    update({ body, mentions });
-    setCaret(range);
-    task.reset();
+    if (body !== old.body) {
+      const mentions = reconcileFiles(
+        old.body,
+        body,
+        old.mentions,
+        origin,
+      ).slice();
+      if (added) {
+        const ordinal = fileMentionTokens(body, origin).findIndex(
+          (v) => v.start === added.at && v.path === added.path,
+        );
+        if (ordinal >= 0)
+          mentions.push({
+            projectId: added.projectId,
+            path: added.path,
+            ordinal,
+          });
+      }
+      update({ body, mentions });
+      if (task.error) task.reset();
+    }
+    remember(range, body);
+    if (redraw && input.current && !marked.current)
+      paintEditor(input.current, body, origin, range);
+  }
+  function sync() {
+    const el = input.current;
+    if (!el || busy || !active()) return;
+    const { body, caret: selection } = readEditor(el);
+    const end = body.length;
+    change(body, selection ?? { start: end, end });
+  }
+  function replace(
+    text: string,
+    from = caret.current.start,
+    to = caret.current.end,
+    after = from + text.length,
+    file?: Pick<SelectedFileMention, "projectId" | "path">,
+  ) {
+    if (!active() || busy) return;
+    const old = shadow.current.body;
+    const body = old.slice(0, from) + text + old.slice(to);
+    change(
+      body,
+      { start: after, end: after },
+      true,
+      file && { ...file, at: from },
+    );
+    resume();
   }
   function insert(
     text: string,
-    close = "",
     token?: string,
     file?: Pick<SelectedFileMention, "projectId" | "path">,
   ) {
-    const from = token ? Math.max(0, caret.start - token.length) : caret.start;
-    const before = current.body.slice(0, from);
-    const selected = token ? "" : current.body.slice(caret.start, caret.end);
-    const body =
-      before + text + selected + close + current.body.slice(caret.end);
-    const end = before.length + text.length + selected.length;
+    const { start, end } = caret.current;
+    let from = start;
+    if (token) {
+      const latest = triggerAt(shadow.current.body, caret.current);
+      if (!latest || latest[0] !== token[0]) return;
+      from -= latest.length;
+    }
+    replace(text, from, end, from + text.length, file);
+  }
+  function snapshot() {
+    const el = input.current;
+    if (!el || document.activeElement !== el || held.current) return;
+    const { caret: selection } = readEditor(el);
+    if (selection) remember(selection);
+  }
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    live.current = true;
+    paintEditor(el, shadow.current.body, origin);
+    function selection() {
+      if (!marked.current) snapshot();
+    }
+    document.addEventListener("selectionchange", selection);
+    return () => {
+      live.current = false;
+      document.removeEventListener("selectionchange", selection);
+    };
+  }, [origin]);
+  useLayoutEffect(() => {
+    if (focus || original.current) resume();
+  }, [focus]);
+  const quoted = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (quote && quoted.current !== quote) {
+      quoted.current = quote;
+      insert(`${quote.replace(/^/gm, "> ")}\n\n`);
+    }
+  }, [quote]);
+
+  function send() {
+    if (!active() || busy || marked.current) return;
+    if (uploads.current.current.length) {
+      ui.toast("Wait for uploads to finish");
+      return;
+    }
+    const value = shadow.current;
+    if (!value.body.trim() && (!value.files.length || value.issue)) return;
+    if (value.issue && !canIssue) {
+      ui.toast("You can’t create an issue here.");
+      return;
+    }
+    const body = messageBody(value, origin);
     if (body.length > 100000) {
       ui.toast("This message is too long.");
       return;
     }
-    change(body, { start: end, end }, file ? { ...file, at: from } : undefined);
-    ui.close();
-    setWriting(true);
-    requestAnimationFrame(() => {
-      input.current?.focus();
-      input.current?.setSelectionRange(end, end);
-    });
+    if (edit) {
+      const initial = original.current;
+      if (!initial) return;
+      task.run(async () => {
+        const { thread: latest } = await api.call(c.getThread, {
+          threadId: initial.id,
+        });
+        if (!active()) return;
+        if (
+          latest.deletedAt ||
+          latest.authorId !== me.member.id ||
+          latest.isPrivate ||
+          latest.authorAgent ||
+          latest.authorCloudAgent ||
+          latest.githubAuthor ||
+          latest.type !== "thread"
+        )
+          throw new Error("You can’t edit this message.");
+        if (
+          latest.body !== body &&
+          (latest.body !== initial.body || latest.editedAt !== initial.editedAt)
+        )
+          throw new Error(
+            "This message changed. Copy your changes and reopen it to edit the latest version.",
+          );
+        const result =
+          latest.body === body
+            ? latest
+            : await api.call(c.editThread, {
+                threadId: initial.id,
+                body,
+                file_mentions: value.mentions,
+              });
+        void refreshChat(cache);
+        if (!active()) return;
+        ui.toast("Changes saved");
+        onSent(result);
+      });
+      return;
+    }
+    const blank = draft.parse({});
+    shadow.current = blank;
+    set(blank);
+    setSaveProblem(
+      !delivery.submit({
+        id: value.id ?? randomId(),
+        body,
+        channelId: discussion && !parent ? undefined : channel?.id,
+        parentThreadId: parent?.id,
+        expectedMemberId: me.member.id,
+        expectedWorkspaceId: me.workspace.id,
+        visibility: "public",
+        sendToChannel: canMirror && value.mirror,
+        ...(value.issue
+          ? { issue: value.issue }
+          : { file_mentions: value.mentions }),
+      }),
+    );
+    toggleToolbar(false);
+    remember({ start: 0, end: 0 }, "");
+    if (input.current) paintEditor(input.current, "", origin);
+    resume();
+    onPending?.();
+  }
+
+  const latestUI=useRef(ui);
+  latestUI.current=ui;
+  function show(title: string, children: ReactNode, large = false) {
+    const el = input.current;
+    if (!el || !active()) return;
+    const refocus = writing;
+    const before = el.closest("dialog");
+    ui.show(title, children, { large, nested: !!before });
+    if (refocus) {
+      queueMicrotask(() => {
+        const modal = document.querySelector("dialog[open]");
+        if (modal && modal !== before)
+          modal.addEventListener("close", () => resume(), { once: true });
+      });
+    }
+  }
+  function close() {
+    if (!active()) return;
+    latestUI.current.back();
+    queueMicrotask(resume);
   }
   function showFiles(token?: string) {
-    ui.show(
+    show(
       "Link a file",
       <FilePicker
-        projectId={channel.projectId ?? undefined}
+        projectId={channel?.projectId ?? undefined}
         term={token?.slice(2)}
         select={(project, path) => {
           const url =
@@ -426,453 +472,521 @@ export function Composer({
             "/files/" +
             path
               .split("/")
-              .map((p) =>
-                encodeURIComponent(p)
+              .map((v) =>
+                encodeURIComponent(v)
                   .replaceAll("(", "%28")
                   .replaceAll(")", "%29"),
               )
               .join("/");
           insert(
             "[" +
-              escapeLabel(path.split("/").at(-1) ?? path) +
+              escapeText(path.split("/").at(-1) ?? path) +
               "](" +
               url +
               ") ",
-            "",
             token,
             { projectId: project.id, path },
           );
+          close();
         }}
       />,
-      { large: true },
+      true,
     );
-  }
-  function choose(accept: string, camera = false) {
-    const picker = chooser.current;
-    if (!picker) return;
-    ui.close();
-    picker.accept = accept;
-    if (camera) picker.setAttribute("capture", "environment");
-    else picker.removeAttribute("capture");
-    picker.multiple = !camera;
-    picker.click();
-  }
-  const attachmentMenu = useAppleContext("Attach", [
-    [{ title: "Link a file", image: "folder", run: () => showFiles() }],
-    [
-      {
-        title: "Photo library",
-        image: "photo",
-        run: () => choose("image/*,video/*"),
-      },
-      {
-        title: "Take photo",
-        image: "camera",
-        run: () => choose("image/*", true),
-      },
-      { title: "Choose files", image: "paperclip", run: () => choose("*/*") },
-    ],
-  ]);
-  function attach() {
-    ui.show(
-      "Attach",
-      <Group>
-        <Row
-          icon={FolderClosedIcon}
-          label="Link a file"
-          onClick={() => showFiles()}
-        />
-        <Row
-          icon={ImageIcon}
-          label="Photo library"
-          onClick={() => choose("image/*,video/*")}
-        />
-        {ui.api.platform === "ios" && (
-          <Row
-            icon={CameraIcon}
-            label="Take photo"
-            onClick={() => choose("image/*", true)}
-          />
-        )}
-        <Row
-          icon={PaperclipIcon}
-          label="Choose files"
-          onClick={() => choose("*/*")}
-        />
-      </Group>,
-    );
-  }
-  async function transfer(job: Upload) {
-    const abort = new AbortController();
-    transfers.current.set(job.id, abort);
-    function progress(partial: Partial<Upload>) {
-      if (!abort.signal.aborted)
-        setUploads((prev) =>
-          prev.map((u) => (u.id === job.id ? { ...u, ...partial } : u)),
-        );
-    }
-    progress({ error: undefined });
-    try {
-      await upload(ui.api, ui.me, job, abort.signal, (offset) =>
-        progress({ offset }),
-      );
-      if (abort.signal.aborted) return;
-      update({
-        files: [
-          ...shadow.current.files,
-          {
-            id: job.id,
-            name: job.file.name,
-            image: /^image\/(png|jpeg|webp|gif)$/.test(job.file.type),
-          },
-        ],
-      });
-      setUploads((prev) => prev.filter((u) => u.id !== job.id));
-    } catch (e) {
-      progress({ error: messageOf(e) });
-    } finally {
-      transfers.current.delete(job.id);
-    }
   }
   function add(files: File[]) {
-    const jobs = files.map((file) => ({
-      id: randomId(),
-      file,
-      offset: 0,
-      ready: false,
-    }));
-    setUploads((prev) => [...prev, ...jobs]);
-    setWriting(true);
-    for (const job of jobs) void transfer(job);
+    if (!active() || busy) return;
+    const value = shadow.current;
+    uploads.add(
+      files,
+      value.files.length +
+        tokens(value.body, origin).filter((v) => v.kind === "attachment")
+          .length,
+    );
+    resume();
+  }
+  function choose(accept: string, camera = false) {
+    const file = chooser.current;
+    if (!file || !active()) return;
+    file.accept = accept;
+    file.multiple = !camera;
+    if (camera) file.setAttribute("capture", "environment");
+    else file.removeAttribute("capture");
+    file.click();
+    if (document.querySelector("dialog[open]") && (!file.closest("dialog") || file.closest("[hidden].m-sheet-body")))
+      close();
+  }
+  const choices = [
+    {
+      title: "Photo library",
+      image: "photo",
+      icon: ImageIcon,
+      run: () => choose("image/*,video/*"),
+    },
+    {
+      title: "Take photo",
+      image: "camera",
+      icon: CameraIcon,
+      run: () => choose("image/*", true),
+    },
+    {
+      title: "Choose files",
+      image: "paperclip",
+      icon: PaperclipIcon,
+      run: () => choose("*/*"),
+    },
+    {
+      title: "Link a project file",
+      image: "folder",
+      icon: FolderClosedIcon,
+      run: () => showFiles(),
+    },
+  ];
+  const menu = useAppleContext("Attach", [choices]);
+  function issue() {
+    show(
+      "Issue details",
+      <IssueSettings
+        initial={current.issue}
+        projectId={channel?.projectId ?? undefined}
+        apply={(value) => {
+          update({ issue: value, mirror: false });
+          close();
+        }}
+      />,
+    );
+  }
+  function format(option: (typeof options)[number], token?: string) {
+    const { start, end } = caret.current;
+    const from = token ? start - token.length : start;
+    const body = shadow.current.body;
+    const selected = body.slice(start, end);
+    if (option.name === "Link") {
+      show(
+        "Link",
+        <LinkPrompt
+          text={visibleText(selected, origin)}
+          insert={(label, url) => {
+            replace(
+              "[" +
+                escapeText(label) +
+                "](" +
+                encodeURI(url).replaceAll("(", "%28").replaceAll(")", "%29") +
+                ")",
+              from,
+              end,
+            );
+            close();
+          }}
+        />,
+      );
+      return;
+    }
+    const mark = option.text,
+      suffix = option.end ?? "";
+    if (
+      suffix &&
+      body.slice(Math.max(0, from - mark.length), from) === mark &&
+      body.slice(end, end + suffix.length) === suffix
+    ) {
+      replace(selected, from - mark.length, end + suffix.length);
+    } else {
+      const prefix =
+        option.name === "Code block" && from && body[from - 1] !== "\n"
+          ? `\n${mark}`
+          : mark;
+      const text =
+        prefix + (suffix ? selected : selected.replaceAll("\n", `\n${mark}`));
+      replace(text + suffix, from, end, from + text.length);
+    }
   }
   const disabled =
-    busy || !!uploads.length || (!current.body.trim() && !current.files.length);
-  function send() {
-    if (disabled || composing) return;
-    const payload = shadow.current;
-    const id = payload.id ?? randomId();
-    update({ id }, true);
-    const body = [
-      payload.body,
-      ...payload.files.map(
-        (f) =>
-          (f.image ? "!" : "") +
-          "[" +
-          escapeLabel(f.name) +
-          "](attachment://" +
-          f.id +
-          ")",
-      ),
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    task.run(async () => {
-      const thread = edit
-        ? await ui.api.call(c.editThread, {
-            threadId: edit.id,
-            body,
-            file_mentions: payload.mentions,
-          })
-        : await ui.api.call(c.createThread, {
-            id,
-            channelId: channel.id,
-            parentThreadId: parent?.id,
-            body,
-            file_mentions: payload.mentions,
-            expectedMemberId: ui.me.member.id,
-            expectedWorkspaceId: ui.me.workspace.id,
-            visibility: "public",
-            sendToChannel: !!parent && payload.mirror,
-            issue: payload.issue,
-          });
-      if (!edit && loadDraft(key).id === id) saveDraft(key, draft.parse({}));
-      void refreshChat(cache);
-      if (!alive.current) return;
-      if (shadow.current.id === id) {
-        update(draft.parse({}), true);
-        setCaret({ start: 0, end: 0 });
-        toggleToolbar(false);
-      }
-      onSent(thread);
-    });
+    busy || (!current.body.trim() && (!current.files.length || hasIssue));
+  const mirror = canMirror && current.mirror;
+  function confirm() {
+    if (marked.current) {
+      input.current?.blur();
+      if (marked.current) return;
+    }
+    send();
   }
-
-  const expanded =
-    writing ||
-    !!current.body ||
-    !!current.files.length ||
-    !!uploads.length ||
-    !!edit ||
-    !!current.issue;
-  const canMirror =
-    !!parent &&
-    !isDirect(channel) &&
-    ["workspace", "project"].includes(channel.type);
+  const card = useRef<HTMLDivElement>(null);
+  function acceptSuggestion() {
+    const button = card.current?.querySelector<HTMLButtonElement>(
+      ".m-suggestions button:not(:disabled)",
+    );
+    if (!button) return false;
+    button.click();
+    return true;
+  }
+  useLayoutEffect(() => {
+    const editor = input.current;
+    if (!editor) return;
+    function beforeInput(event: InputEvent) {
+      if (!editor || event.isComposing || marked.current || !event.cancelable)
+        return;
+      delete editor.dataset.arrived;
+      const type = event.inputType;
+      if (type === "insertParagraph" || type === "insertLineBreak") {
+        event.preventDefault();
+        snapshot();
+        if (!acceptSuggestion()) insert("\n");
+      } else if (
+        type === "deleteContentBackward" ||
+        type === "deleteContentForward"
+      ) {
+        snapshot();
+        const { start, end } = caret.current;
+        if (start !== end) return;
+        const prior = type === "deleteContentBackward";
+        const t = tokens(shadow.current.body, origin).find(
+          (v) => (prior ? v.end : v.start) === start,
+        );
+        if (t) {
+          event.preventDefault();
+          replace("", t.start, t.end);
+        }
+      }
+    }
+    const file = chooser.current;
+    file?.addEventListener("cancel", resume);
+    editor.addEventListener("beforeinput", beforeInput);
+    return () => {
+      file?.removeEventListener("cancel", resume);
+      editor.removeEventListener("beforeinput", beforeInput);
+    };
+  });
+  function release() {
+    held.current = false;
+    if (
+      active() &&
+      document.activeElement !== input.current &&
+      !document.querySelector("dialog[open]")
+    )
+      resume();
+  }
   return (
-    <section
-      className="m-compose"
-      data-expanded={expanded || undefined}
-      aria-label={edit ? "Edit message" : label}
-      onBlur={(e) => {
-        if (
-          !e.currentTarget.contains(e.relatedTarget as Node | null) &&
-          !composing
-        )
-          setWriting(false);
-      }}
-    >
-      <input
-        ref={chooser}
-        type="file"
-        hidden
-        multiple
-        onChange={(e) => {
-          add(Array.from(e.target.files ?? []));
-          e.target.value = "";
+    <>
+      {!edit && (
+        <Deliveries
+          items={delivery.items}
+          place={place}
+          retry={delivery.retry}
+        />
+      )}
+      <section
+        aria-label={label}
+        className="m-compose"
+        data-expanded={expanded || undefined}
+        onPointerDownCapture={(e) => {
+          if (e.target instanceof Element && e.target.closest("button")) {
+            snapshot();
+            held.current = true;
+            e.preventDefault();
+          }
         }}
-      />
-      {trigger?.startsWith("@") && (
-        <Mentions
-          channelId={channel.id}
-          parent={parent?.id}
-          term={trigger.slice(1)}
-          insert={(s) => insert(s, "", trigger)}
+        onMouseDownCapture={(e) => {
+          if (e.target instanceof Element && e.target.closest("button"))
+            e.preventDefault();
+        }}
+        onPointerCancelCapture={() => {
+          if (held.current) release();
+        }}
+        onPointerUpCapture={() => {
+          if (held.current) release();
+        }}
+        onBlur={(e) => {
+          if (
+            !held.current &&
+            !marked.current &&
+            !e.currentTarget.contains(e.relatedTarget) &&
+            !document.querySelector("dialog[open]")
+          )
+            setWriting(false);
+        }}
+      >
+        <input
+          type="file"
+          ref={chooser}
+          hidden
+          multiple
+          onChange={(e) => {
+            add(Array.from(e.currentTarget.files ?? []));
+            e.currentTarget.value = "";
+          }}
         />
-      )}
-      {trigger?.startsWith("/") && (
-        <div className="m-suggestions">
-          {options
-            .filter((v) =>
-              v.name.toLowerCase().includes(trigger.slice(1).toLowerCase()),
-            )
-            .map((v) => (
-              <Row
-                key={v.name}
-                label={v.name}
-                icon={v.icon}
-                onClick={() => insert(v.text, v.end, trigger)}
-              />
-            ))}
-        </div>
-      )}
-      {trigger?.startsWith("[[") && (
-        <div className="m-suggestions">
-          <Row
-            icon={FolderClosedIcon}
-            label={`Find a file ${trigger.slice(2)}`}
-            onClick={() => showFiles(trigger)}
-          />
-        </div>
-      )}
-      {edit && (
-        <div className="m-compose-info">
-          Editing message
-          <button
-            type="button"
-            className="m-ghost"
-            onClick={cancel}
-            disabled={busy}
-          >
-            Cancel
-          </button>
-        </div>
-      )}
-      {expanded && canIssue && (
-        <div className="m-compose-mode">
-          <IconButton
-            label="Thread"
-            icon={MessageCircleIcon}
-            aria-pressed={!hasIssue}
-            onClick={() => update({ issue: undefined })}
-          />
-          <IconButton
-            label="Issue"
-            icon={ListTodoIcon}
-            aria-pressed={hasIssue}
-            onClick={() =>
-              ui.show(
-                "Issue details",
-                <IssueSettings
-                  initial={current.issue}
-                  apply={(issue) => {
-                    update({ issue });
-                    ui.close();
-                  }}
-                />,
-              )
-            }
-          />
-          {current.issue && (
-            <small>
-              {current.issue.title || "Issue"} ·{" "}
-              {current.issue.status.replaceAll("_", " ")} ·{" "}
-              {current.issue.priority}
-            </small>
+        {saveProblem && <small>Draft kept for this session only.</small>}
+        <Problem error={task.error} retry={send} />
+        <div ref={card} className="m-compose-card">
+          {trigger?.startsWith("@") && channel && (
+            <Mentions
+              channel={channel}
+              parent={parent?.id ?? edit?.parentThreadId ?? undefined}
+              term={trigger.slice(1)}
+              insert={(v) => insert(v, trigger)}
+            />
           )}
-        </div>
-      )}
-      {(!!uploads.length || !!current.files.length) && (
-        <div className="m-upload-list">
-          {current.files.map((f) => (
-            <div key={f.id}>
-              <FileIcon size={15} />
-              <span>{f.name}</span>
-              <IconButton
-                icon={XIcon}
-                label={`Remove ${f.name}`}
-                disabled={busy}
-                onClick={() =>
-                  update({ files: current.files.filter((v) => v.id !== f.id) })
-                }
+          {trigger?.startsWith("/") && (
+            <div className="m-suggestions">
+              {options
+                .filter((v) =>
+                  v.name.toLowerCase().includes(trigger.slice(1).toLowerCase()),
+                )
+                .map((v) => (
+                  <Row
+                    key={v.name}
+                    icon={v.icon}
+                    label={v.name}
+                    onClick={() => format(v, trigger)}
+                  />
+                ))}
+            </div>
+          )}
+          {trigger?.startsWith("[[") && (
+            <div className="m-suggestions">
+              <Row
+                label="Link a project file"
+                icon={FolderClosedIcon}
+                onClick={() => showFiles(trigger)}
               />
             </div>
-          ))}
-          {uploads.map((job) => (
-            <div key={job.id}>
-              <span>
-                {job.file.name}
-                <small>
-                  {job.error ||
-                    `${Math.floor(
-                      (job.offset / Math.max(job.file.size, 1)) * 100,
-                    )}%`}
-                </small>
-              </span>
-              {job.error && (
-                <IconButton
-                  icon={RotateCwIcon}
-                  label="Retry upload"
-                  onClick={() => void transfer(job)}
-                />
-              )}
-              <IconButton
-                icon={XIcon}
-                label={`Cancel ${job.file.name}`}
-                onClick={() => {
-                  transfers.current.get(job.id)?.abort();
-                  setUploads((v) => v.filter((u) => u.id !== job.id));
-                }}
-              />
+          )}
+          {edit && (
+            <div className="m-compose-info">
+              Editing message
+              <button type="button" disabled={busy} onClick={cancel}>
+                Cancel
+              </button>
             </div>
-          ))}
-        </div>
-      )}
-      <Problem error={task.error} retry={send} />
-      {saveProblem && <small>Draft kept for this session only.</small>}
-      <div className="m-compose-main">
-        <IconButton
-          label="Attach"
-          icon={PlusIcon}
-          onClick={(e) =>
-            attachmentMenu.token
-              ? attachmentMenu.present(e.currentTarget)
-              : attach()
-          }
-          disabled={busy}
-        />
-        <textarea
-          value={current.body}
-          rows={1}
-          ref={input}
-          aria-label={label}
-          placeholder={composing ? "" : label}
-          maxLength={100000}
-          readOnly={busy}
-          onFocus={() => setWriting(true)}
-          onCompositionStart={() => ime(true)}
-          onCompositionEnd={() => ime(false)}
-          onChange={(e) =>
-            change(e.currentTarget.value, {
-              start: e.currentTarget.selectionStart,
-              end: e.currentTarget.selectionEnd,
-            })
-          }
-          onKeyDown={(e) => {
-            if (
-              !e.nativeEvent.isComposing &&
-              (e.metaKey || e.ctrlKey) &&
-              e.key === "Enter"
-            ) {
-              e.preventDefault();
-              send();
-            }
-          }}
-          onSelect={(e) =>
-            setCaret({
-              start: e.currentTarget.selectionStart,
-              end: e.currentTarget.selectionEnd,
-            })
-          }
-          onPaste={(e) => {
-            if (e.clipboardData.files.length) {
-              e.preventDefault();
-              add(Array.from(e.clipboardData.files));
-            }
-          }}
-        />
-        {expanded && (
-          <>
-            <IconButton
-              icon={AtSignIcon}
-              label="Mention"
-              disabled={busy}
-              onClick={() =>
-                insert(
-                  `${
-                    caret.start &&
-                    !/\s/.test(current.body[caret.start - 1] ?? "")
-                      ? " "
-                      : ""
-                  }@`,
+          )}
+          {hasIssue && (
+            <div className="m-compose-mode">
+              <button type="button" onClick={issue}>
+                {current.issue?.title || "Issue"} ·{" "}
+                {current.issue?.status.replaceAll("_", " ")} ·{" "}
+                {current.issue?.priority}
+              </button>
+            </div>
+          )}
+          <UploadStrip
+            files={current.files}
+            jobs={uploads.jobs}
+            retry={uploads.start}
+            disabled={busy}
+            remove={(id) => {
+              uploads.cancel(id);
+              update({
+                files: shadow.current.files.filter((v) => v.id !== id),
+              });
+              resume();
+            }}
+          />
+          <div className="m-compose-main">
+            <div
+              ref={input}
+              className="m-writing"
+              // biome-ignore lint/a11y/useSemanticElements: A multiline editor needs atomic non-editable mentions and file chips.
+              role="textbox"
+              aria-label={label}
+              aria-multiline="true"
+              aria-readonly={busy}
+              aria-placeholder={label}
+              tabIndex={0}
+              contentEditable={!busy}
+              suppressContentEditableWarning
+              data-placeholder={!current.body && !composing ? label : undefined}
+              onFocus={(e) => {
+                e.currentTarget.dataset.arrived = "";
+                setWriting(true);
+              }}
+              onScroll={(e) =>
+                e.currentTarget.toggleAttribute(
+                  "data-scroll",
+                  e.currentTarget.scrollTop > 1,
                 )
               }
+              onCompositionStart={(e) => {
+                delete e.currentTarget.dataset.arrived;
+                marked.current = true;
+                ime(true);
+              }}
+              onCompositionEnd={() => {
+                marked.current = false;
+                ime(false);
+                sync();
+              }}
+              onInput={(e) => {
+                delete e.currentTarget.dataset.arrived;
+                sync();
+              }}
+              onKeyDown={(e) => {
+                if (
+                  marked.current ||
+                  e.nativeEvent.isComposing ||
+                  e.keyCode === 229
+                )
+                  return;
+                if (e.key === "Escape") {
+                  suggest(undefined);
+                  return;
+                }
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (e.metaKey || e.ctrlKey) send();
+                  else if (e.shiftKey || !acceptSuggestion()) insert("\n");
+                }
+              }}
+              onPaste={(e) => {
+                e.preventDefault();
+                snapshot();
+                if (e.clipboardData.files.length)
+                  add(Array.from(e.clipboardData.files));
+                else
+                  insert(
+                    e.clipboardData
+                      .getData("text/plain")
+                      .replaceAll("\r\n", "\n"),
+                  );
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (e.dataTransfer.files.length)
+                  add(Array.from(e.dataTransfer.files));
+                else insert(e.dataTransfer.getData("text/plain"));
+              }}
             />
+          </div>
+          {expanded && canMirror && (
+            <button
+              className="m-mirror"
+              // biome-ignore lint/a11y/useSemanticElements: This full-row checkbox preserves the active editing host through touch activation.
+              role="checkbox"
+              type="button"
+              aria-checked={mirror}
+              onClick={() => {
+                update({ mirror: !shadow.current.mirror });
+                resume();
+              }}
+            >
+              <span aria-hidden>{mirror && <CheckIcon size={14} />}</span>
+              <span>Also send to {destination}</span>
+            </button>
+          )}
+          <div className="m-compose-tools">
             <IconButton
-              icon={TypeIcon}
-              label="Formatting"
+              label="Attach"
+              icon={PlusIcon}
               disabled={busy}
-              aria-pressed={toolbar}
-              onClick={() => toggleToolbar(!toolbar)}
+              onClick={(e) => {
+                if (menu.token) menu.present(e.currentTarget);
+                else
+                  show(
+                    "Attach",
+                    <Group>
+                      {choices.map((v) => (
+                        <Row
+                          key={v.title}
+                          icon={v.icon}
+                          label={v.title}
+                          onClick={v.run}
+                        />
+                      ))}
+                    </Group>,
+                  );
+              }}
             />
-            {canMirror && (
-              <button
-                className="m-mirror"
-                type="button"
-                aria-pressed={current.mirror}
-                aria-label="Send to channel"
-                disabled={busy}
-                onClick={() => update({ mirror: !current.mirror })}
-              >
-                {current.mirror ? (
-                  <CheckIcon size={16} />
-                ) : (
-                  <HashIcon size={16} />
+            {expanded && (
+              <>
+                <IconButton
+                  icon={AtSignIcon}
+                  label="Mention"
+                  disabled={busy || !channel}
+                  onClick={() => {
+                    const start = caret.current.start;
+                    insert(
+                      `${
+                        start &&
+                        !/\s/.test(shadow.current.body[start - 1] ?? "")
+                          ? " "
+                          : ""
+                      }@`,
+                    );
+                  }}
+                />
+                <IconButton
+                  icon={TypeIcon}
+                  label="Formatting"
+                  disabled={busy}
+                  aria-pressed={toolbar}
+                  onClick={() => {
+                    toggleToolbar(!toolbar);
+                    resume();
+                  }}
+                />
+                {canIssue && (
+                  <button
+                    type="button"
+                    className="m-type"
+                    aria-label="Message type"
+                    aria-haspopup="dialog"
+                    onClick={() =>
+                      show(
+                        "Message type",
+                        <Group>
+                          <Row
+                            label="Thread"
+                            icon={MessageCircleIcon}
+                            selected={!hasIssue}
+                            onClick={() => {
+                              update({ issue: undefined });
+                              close();
+                            }}
+                          />
+                          <Row
+                            label="Issue"
+                            icon={ListTodoIcon}
+                            selected={hasIssue}
+                            onClick={issue}
+                          />
+                        </Group>,
+                      )
+                    }
+                  >
+                    {hasIssue ? "Issue" : <MessageCircleIcon size={20} />}
+                    <ChevronDownIcon size={14} />
+                  </button>
                 )}
-                <span>Send to channel</span>
-              </button>
+                <IconButton
+                  className="m-send"
+                  icon={edit ? CheckIcon : SendHorizontalIcon}
+                  label={
+                    edit
+                      ? "Save"
+                      : mirror
+                        ? `Send to thread and ${destination}`
+                        : "Send"
+                  }
+                  disabled={disabled && !uploads.jobs.length}
+                  aria-disabled={disabled || !!uploads.jobs.length}
+                  onClick={confirm}
+                />
+              </>
             )}
-            <IconButton
-              className="m-send"
-              icon={edit ? CheckIcon : SendHorizontalIcon}
-              label={busy ? "Sending…" : edit ? "Save" : "Send"}
-              onClick={send}
-              disabled={disabled}
-            />
-          </>
-        )}
-      </div>
-      {toolbar && expanded && (
-        <div className="m-format">
-          {options.map((v) => (
-            <IconButton
-              key={v.name}
-              label={v.name}
-              icon={v.icon}
-              onClick={() => insert(v.text, v.end)}
-            />
-          ))}
+          </div>
+          {toolbar && expanded && (
+            <div className="m-format">
+              {options.map((v) => (
+                <IconButton
+                  key={v.name}
+                  label={v.name}
+                  icon={v.icon}
+                  disabled={busy}
+                  onClick={() => format(v)}
+                />
+              ))}
+            </div>
+          )}
         </div>
-      )}
-    </section>
+      </section>
+    </>
   );
 }

@@ -22,7 +22,10 @@ export async function listenToCommands(t, db, registry, secret) {
   const app = new Hono();
   let loseReply = false;
   const beforeCommand = new Map();
+  const afterCommand = new Map();
   app.use("/api/commands/*", async (c, next) => {
+    const after = afterCommand.get(c.req.path);
+    afterCommand.delete(c.req.path);
     const intercept = beforeCommand.get(c.req.path);
     if (intercept) {
       beforeCommand.delete(c.req.path);
@@ -30,6 +33,7 @@ export async function listenToCommands(t, db, registry, secret) {
       if (response) return response;
     }
     await next();
+    if (after) c.res = await after(c.res);
     if (
       loseReply &&
       c.res.ok &&
@@ -146,6 +150,9 @@ export async function listenToCommands(t, db, registry, secret) {
     invoke,
     beforeNextCommand(name, intercept) {
       beforeCommand.set("/api/commands/" + name, intercept);
+    },
+    afterNextCommand(name, intercept) {
+      afterCommand.set("/api/commands/" + name, intercept);
     },
     loseNextPostReply: () => {
       loseReply = true;

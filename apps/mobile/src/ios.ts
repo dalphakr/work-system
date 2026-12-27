@@ -2,6 +2,54 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { appleUI, native, observe, randomId } from "./native";
 import { type Tab, tabs } from "./navigation";
 
+type TabMark = { shown: boolean; spoken?: string };
+type TabMarks = Record<"home" | "dm" | "notes", TabMark>;
+type Summary = {
+  home: number;
+  dm: number;
+  notifications: number;
+  unreadChannelIds?: readonly string[];
+};
+type Conversation = { id: string; type: string; joined: boolean };
+
+function mark(count: number, noun: string): TabMark {
+  if (!(count > 0)) return { shown: false };
+  const amount = count > 99 ? "More than 99" : String(count);
+  return {
+    shown: true,
+    spoken: `${amount} unread ${noun}${count === 1 ? "" : "s"}`,
+  };
+}
+
+/** Both tab bars use the same filtered workspace summary and joined channel directory. */
+export function tabMarks(
+  summary: Summary | undefined,
+  conversations: readonly Conversation[],
+): TabMarks {
+  const unread = new Set(summary?.unreadChannelIds);
+  let channels = 0;
+  if (!summary?.home && unread.size) {
+    for (const { id, type, joined } of conversations) {
+      if (
+        joined &&
+        type !== "dm" &&
+        type !== "group_dm" &&
+        type !== "self" &&
+        unread.delete(id)
+      ) {
+        channels++;
+      }
+    }
+  }
+  return {
+    home: summary?.home
+      ? mark(summary.home, "notification")
+      : mark(channels, "channel"),
+    dm: mark(summary?.dm ?? 0, "message"),
+    notes: mark(summary?.notifications ?? 0, "notification"),
+  };
+}
+
 export type MenuEntry = {
   title: string;
   image?: string;
@@ -12,6 +60,7 @@ export type MenuEntry = {
   children?: MenuEntry[][];
 };
 type Display = {
+  aliases?: readonly string[];
   title: string;
   image?: string;
   disabled?: boolean;
@@ -19,6 +68,8 @@ type Display = {
   menu?: MenuEntry[][];
 };
 type NavigationBar = {
+  aliases?: readonly string[];
+  actions?: readonly Display[];
   title: string;
   subtitle?: string;
   root?: boolean;
@@ -55,7 +106,16 @@ function encoded(
       )
       .filter((items) => items.length > 0);
   }
-  const { action } = bar;
+  function control(action: Display, key: string) {
+    return {
+      title: action.title,
+      image: action.image,
+      aliases: action.aliases,
+      key: register(key, action.disabled ? undefined : action.run),
+      disabled: action.disabled,
+      menu: action.menu ? group(action.menu) : undefined,
+    };
+  }
   return JSON.stringify({
     token,
     title: bar.title,
@@ -64,15 +124,11 @@ function encoded(
     back: register("back", bar.back),
     tap: register("tap", bar.tap),
     menu: bar.menu ? group(bar.menu) : undefined,
-    action: action
-      ? {
-          title: action.title,
-          image: action.image,
-          key: register("action", action.disabled ? undefined : action.run),
-          disabled: action.disabled,
-          menu: action.menu ? group(action.menu) : undefined,
-        }
-      : undefined,
+    aliases: bar.aliases,
+    action: bar.action ? control(bar.action, "action") : undefined,
+    actions: bar.actions?.map((action, i) =>
+      control(action, `action.${i}.${action.title}`),
+    ),
   });
 }
 
@@ -80,7 +136,24 @@ const menus = new Map<
   string,
   { invoke: (key: string) => void; value: string }
 >();
+let covered = false;
 let attached = false;
+let presented: { token: string; target: Element } | undefined;
+
+function canInvoke(token: string) {
+  const dialog = document.querySelector("dialog[open]");
+  if (!dialog) return !covered;
+  const trigger =
+    presented?.token === token
+      ? presented.target
+      : dialog.querySelector(`[data-apple-trigger="${CSS.escape(token)}"]`);
+  return (
+    !!trigger &&
+    dialog.contains(trigger) &&
+    !trigger.closest("[hidden],[inert],:disabled") &&
+    trigger.getClientRects().length > 0
+  );
+}
 function listen() {
   if (attached) return;
   attached = true;
@@ -89,14 +162,11 @@ function listen() {
       event.event === "control" &&
       event.token &&
       event.key &&
-      !document.querySelector("dialog[open]")
+      canInvoke(event.token)
     )
       menus.get(event.token)?.invoke(event.key);
-    if (event.event === "insets") {
-      const root = document.documentElement.style;
-      root.setProperty("--ios-top", `${Math.max(0, event.top ?? 0)}px`);
-      root.setProperty("--ios-bottom", `${Math.max(0, event.bottom ?? 0)}px`);
-    }
+    if (count && (event.event === "insets" || event.event === "resume"))
+      syncRects();
   });
 }
 function useMenu(bar: NavigationBar | undefined) {
@@ -128,109 +198,204 @@ export function useAppleBar(bar: NavigationBar) {
 export function useAppleTabs(
   tab: Tab,
   root: boolean,
-  badges: Record<Tab, number>,
+  badges: Record<Tab, number> | TabMarks,
   choose: (tab: Tab) => void,
   overlay: boolean,
 ) {
   const current = useRef(choose);
   current.current = choose;
-  const state = JSON.stringify({ tab, root, badges, overlay });
+  const state = JSON.stringify({
+    tab,
+    root,
+    overlay,
+    ...(typeof badges.home === "number" ? { badges } : { marks: badges }),
+  });
   useLayoutEffect(() => {
     if (!appleUI) return;
     listen();
     document.documentElement.dataset.apple = "true";
     const remove = observe((event) => {
       const next = tabs.find((t) => t === event.key);
-      if (event.event === "select" && next) current.current(next);
+      if (event.event === "select" && next && !covered) current.current(next);
     });
     return () => {
       remove();
-      delete document.documentElement.dataset.apple;
+      covered = false;
+      delete document.documentElement.dataset.appleTab;
       void native("hideBars").catch(() => {});
     };
   }, []);
   useLayoutEffect(() => {
-    if (appleUI) void native("tabs", JSON.parse(state)).catch(() => {});
-  }, [state]);
+    if (!appleUI) return;
+    if (covered !== overlay) {
+      previous = "";
+      presented = undefined;
+    }
+    covered = overlay;
+    document.documentElement.dataset.appleTab = tab;
+    syncRects();
+    void native("tabs", JSON.parse(state)).catch(() => {});
+  }, [state, tab, overlay]);
 }
 
-/** Only send the visible hit regions to UIKit. A held post resolves to the current set of actions. */
-let frame = 0,
-  count = 0;
+/** Only visible, clipped source rectangles enter the native interaction. */
+let frame = 0;
+let count = 0;
+let previous = "";
+let boundsObserver: ResizeObserver | undefined;
+let visibility: IntersectionObserver | undefined;
+const visible = new Set<HTMLElement>();
+
+function sourceRect(item: Element) {
+  const rect = item.getBoundingClientRect();
+  const port = item.closest(".m-scroll,.m-sheet-body")?.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const ox = viewport?.offsetLeft ?? 0;
+  const oy = viewport?.offsetTop ?? 0;
+  const right = Math.min(
+    rect.right,
+    port?.right ?? Infinity,
+    ox + (viewport?.width ?? innerWidth),
+  );
+  const bottom = Math.min(
+    rect.bottom,
+    port?.bottom ?? Infinity,
+    oy + (viewport?.height ?? innerHeight),
+  );
+  const left = Math.max(rect.left, port?.left ?? 0, ox);
+  const top = Math.max(rect.top, port?.top ?? 0, oy);
+  if (right <= left || bottom <= top) return;
+  const scale = viewport?.scale ?? 1;
+  return {
+    x: (left - ox) * scale,
+    y: (top - oy) * scale,
+    w: (right - left) * scale,
+    h: (bottom - top) * scale,
+  };
+}
+
 function syncRects() {
   if (frame) return;
   frame = requestAnimationFrame(() => {
     frame = 0;
     const areas = [];
-    if (!document.querySelector("dialog[open]")) {
-      for (const item of document.querySelectorAll<HTMLElement>(
-        "[data-apple-menu]",
-      )) {
-        const token = item.dataset.appleMenu;
-        const rect = item.getBoundingClientRect();
-        const port = item.closest(".m-scroll")?.getBoundingClientRect();
-        if (!token || !port) continue;
-        const top = Math.max(rect.top, port.top),
-          bottom = Math.min(rect.bottom, port.bottom);
-        if (bottom <= top) continue;
-        const exclude = Array.from(
-          item.querySelectorAll(
-            "a,input,textarea,button,video,audio,pre,select,img,summary",
-          ),
+    const dialog = document.querySelector("dialog[open]");
+    if (covered === !!dialog) {
+      for (const item of visible) {
+        const token = item.dataset.appleMenu ?? item.dataset.appleTrigger;
+        if (
+          !item.isConnected ||
+          (dialog && (!item.dataset.appleTrigger || !dialog.contains(item))) ||
+          !token ||
+          !menus.has(token) ||
+          item.matches(":disabled,[inert] *")
         )
-          .filter((node) => !node.closest(".m-byline,.m-avatar"))
-          .map((node) => {
-            const r = node.getBoundingClientRect();
-            return [r.left, r.top, r.width, r.height];
-          });
-        areas.push({
-          token,
-          x: rect.left,
-          y: top,
-          w: rect.width,
-          h: bottom - top,
-          exclude,
-        });
+          continue;
+        const rect = sourceRect(item);
+        if (!rect) continue;
+        const trigger = !!item.dataset.appleTrigger;
+        const exclude: number[][] = [];
+        if (!trigger) {
+          for (const node of item.querySelectorAll(
+            "a,input,textarea,button,video,audio,pre,select,img,summary,[contenteditable],[data-apple-trigger]",
+          )) {
+            if (
+              !node.hasAttribute("data-apple-trigger") &&
+              node.closest(".m-byline,.m-avatar")
+            )
+              continue;
+            const r = sourceRect(node);
+            if (r) exclude.push([r.x, r.y, r.w, r.h]);
+          }
+        }
+        areas.push({ token, ...rect, exclude, trigger });
       }
     }
-    void native("hitAreas", { areas }).catch(() => {});
+    const current = JSON.stringify(areas);
+    if (current === previous) return;
+    previous = current;
+    void native("hitAreas", { areas, overlay: covered }).catch(() => {
+      if (previous === current) previous = "";
+    });
   });
 }
 if (appleUI) {
   Object.assign(window, {
-    workSystemContext: (token: string) => menus.get(token)?.value ?? null,
+    workSystemContext: (token: string) =>
+      canInvoke(token) ? (menus.get(token)?.value ?? null) : null,
   });
 }
-export function useAppleContext(title: string, menu?: MenuEntry[][]) {
-  const { token, payload } = useMenu(menu ? { title, menu } : undefined);
-  useLayoutEffect(() => {
-    if (!appleUI || !payload) return;
-    if (!count++) {
-      document.addEventListener("scroll", syncRects, true);
-      window.addEventListener("resize", syncRects);
-    }
-    syncRects();
-    const item = document.querySelector(`[data-apple-menu="${token}"]`);
-    const watcher = new ResizeObserver(syncRects);
-    if (item) watcher.observe(item);
-    return () => {
-      watcher.disconnect();
-      if (!--count) {
-        document.removeEventListener("scroll", syncRects, true);
-        window.removeEventListener("resize", syncRects);
+
+function observeSource(token: string) {
+  if (!count++) {
+    previous = "";
+    document.addEventListener("scroll", syncRects, true);
+    window.addEventListener("resize", syncRects);
+    window.visualViewport?.addEventListener("resize", syncRects);
+    window.visualViewport?.addEventListener("scroll", syncRects);
+    boundsObserver = new ResizeObserver(syncRects);
+    visibility = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!(entry.target instanceof HTMLElement)) continue;
+        if (entry.isIntersecting) visible.add(entry.target);
+        else visible.delete(entry.target);
       }
       syncRects();
-    };
-  }, [payload, token]);
+    });
+  }
+  const items = document.querySelectorAll<HTMLElement>(
+    `[data-apple-menu="${token}"],[data-apple-trigger="${token}"]`,
+  );
+  for (const item of items) {
+    boundsObserver?.observe(item);
+    visibility?.observe(item);
+  }
+  syncRects();
+  return () => {
+    if (presented?.token === token) presented = undefined;
+    for (const item of items) {
+      visible.delete(item);
+      boundsObserver?.unobserve(item);
+      visibility?.unobserve(item);
+    }
+    if (!--count) {
+      document.removeEventListener("scroll", syncRects, true);
+      window.removeEventListener("resize", syncRects);
+      window.visualViewport?.removeEventListener("resize", syncRects);
+      window.visualViewport?.removeEventListener("scroll", syncRects);
+      boundsObserver?.disconnect();
+      visibility?.disconnect();
+      visible.clear();
+    }
+    syncRects();
+  };
+}
+
+export function useAppleContext(title: string, menu?: MenuEntry[][]) {
+  const { token, payload } = useMenu(menu ? { title, menu } : undefined);
+  const enabled = !!payload;
+  useLayoutEffect(() => {
+    if (enabled) return observeSource(token);
+  }, [enabled, token]);
   return {
     token: payload ? token : undefined,
     present: (target: Element) => {
-      if (!payload) return;
-      const { left, top, width, height } = target.getBoundingClientRect();
+      const dialog = document.querySelector("dialog[open]");
+      if (
+        !payload ||
+        !target.isConnected ||
+        !!dialog !== covered ||
+        (dialog && !dialog.contains(target)) ||
+        target.closest("[hidden],[inert],:disabled")
+      )
+        return;
+      const rect = sourceRect(target);
+      if (!rect) return;
+      presented = { token, target };
       void native("presentMenu", {
         bar: payload,
-        x: left + width / 2,
-        y: top + height / 2,
+        overlay: covered,
+        ...rect,
       }).catch(() => {});
     },
   };

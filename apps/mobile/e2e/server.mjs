@@ -236,6 +236,31 @@ function linkOnEdit({
   process.send?.("link-ready");
 }
 let resumeDirectory;
+let resumeDelivery;
+function holdDelivery() {
+  const gate = new Promise((resolve) => {
+    resumeDelivery = resolve;
+  });
+  server.afterNextCommand("thread.create", async (response) => {
+    if (!response.ok) {
+      process.send?.("delivery-rejected");
+      return response;
+    }
+    process.send?.("delivery-stored");
+    const lost = await gate;
+    if (!lost) return response;
+    return Response.json(
+      {
+        error: {
+          code: "unavailable",
+          message: "The response was interrupted.",
+        },
+      },
+      { status: 503 },
+    );
+  });
+  process.send?.("delivery-ready");
+}
 function pauseDirectory() {
   const gate = new Promise((release) => {
     resumeDirectory = release;
@@ -253,6 +278,9 @@ process.on("message", (message) => {
   if (message === "seed") void run();
   else if (message === "pause-directory") pauseDirectory();
   else if (message === "resume-directory") resumeDirectory?.();
+  else if (message === "hold-delivery") holdDelivery();
+  else if (message === "lose-delivery") resumeDelivery?.(true);
+  else if (message === "resume-delivery") resumeDelivery?.(false);
   else if (message === "recovery") exerciseRecovery();
   else if (message?.connectAgent) void connectAgent(message.connectAgent);
   else if (message === "answerMention") void answerMention();
@@ -260,6 +288,7 @@ process.on("message", (message) => {
 });
 process.once("disconnect", async () => {
   resumeDirectory?.();
+  resumeDelivery?.(false);
   await stop();
   server.server.closeAllConnections();
   for (const fn of cleanup.reverse()) await fn();

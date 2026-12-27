@@ -2,26 +2,32 @@ import { useQueryClient } from "@tanstack/react-query";
 import { accountCommands as account } from "@work-system/protocol/account";
 import { settingsCommands } from "@work-system/protocol/account-settings";
 import {
-  ArrowRightIcon,
   CheckIcon,
   ChevronDownIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
+  EyeIcon,
+  EyeOffIcon,
   GlobeIcon,
   InfoIcon,
+  LoaderCircleIcon,
   LogOutIcon,
   MoonIcon,
+  RotateCwIcon,
   Settings2Icon,
   SunIcon,
   UserRoundIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { parseWorkspaceLink, type WorkspaceLink } from "./address";
 import {
   type CommandOutput,
+  messageOf,
   RequestError,
   type Session,
   Workspace,
 } from "./api";
-import { native, type Platform } from "./native";
+import { native, observe, type Platform } from "./native";
 import { Avatar, Confirm, Group, Header, Page, Problem, Row } from "./ui";
 import { useApp, useTask } from "./workspace";
 
@@ -90,8 +96,8 @@ export function Connect({
     await native("bind", { origin: link.origin, localConfirmed: local });
     const info = await api.call(account.getInfo, {});
     if (info.setupRequired || info.workspaceModelRequired)
-      throw new Error(
-        "Finish workspace setup on the server before signing in.",
+      throw new SetupError(
+        `Couldn’t open ${info.workspace?.name ?? "this workspace"} yet. Finish workspace setup on the server, then try again.`,
       );
     let user = "";
     if (link.account?.action === "invite")
@@ -158,149 +164,432 @@ export function Connect({
       },
     });
   }
+  const workspace = pending?.info.workspace?.name || "your workspace";
+  const [reveal, show] = useState(false);
+  const [short, setShort] = useState(false);
+  const waiting = task.pending;
+  const insecure = /^http:\/\//i.test(address.trim());
+  const disabled =
+    waiting ||
+    (!pending
+      ? !address.trim() || (insecure && !local)
+      : !email.trim() || (!recover && !password) || (invite && !name.trim()));
+  const error = task.error ?? (!edited && !saved ? problem : null);
+  const setup = error instanceof SetupError;
+  const help = short
+    ? "Use at least 8 characters."
+    : error
+      ? messageOf(error)
+      : "";
+  const title = !pending
+    ? "Connect to your workspace"
+    : reset
+      ? "Set a new password"
+      : recover
+        ? "Reset your password"
+        : (invite ? "Join " : "Sign in to ") + workspace;
+  const action = !pending
+    ? setup
+      ? "Try again"
+      : "Continue"
+    : reset
+      ? "Update password"
+      : recover
+        ? "Send reset link"
+        : invite
+          ? "Join " + workspace
+          : "Sign in";
+  function clear() {
+    setPassword("");
+    show(false);
+    setShort(false);
+    setEdited(true);
+    setMessage("");
+    task.reset();
+  }
+  function signIn() {
+    clear();
+    setRecover(false);
+    if (pending) setPending({ ...pending, account: undefined });
+  }
+  function change() {
+    clear();
+    setPending(undefined);
+    setRecover(false);
+    setLocal(false);
+    setName("");
+    setEmail("");
+  }
+  const feedback = help ? (
+    <p className="f-error" role="alert" id="auth-error">
+      <CircleAlertIcon size={16} aria-hidden />
+      {help}
+    </p>
+  ) : null;
+  const submitForm = () => {
+    if (disabled) return;
+    if ((invite || reset) && password.length < 8) {
+      setShort(true);
+      return;
+    }
+    show(false);
+    task.run(submit);
+  };
+  useEffect(() => {
+    const back = () => {
+      if (waiting) return;
+      if (recover || reset || invite) signIn();
+      else if (pending) change();
+      else if (platform === "android") void native("minimize").catch(() => {});
+    };
+    const detach = observe((e) => {
+      if (e.event === "back") back();
+    });
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented) back();
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => {
+      detach();
+      window.removeEventListener("keydown", onEscape);
+    };
+  });
   return (
-    <main className="m-auth">
-      <div className="m-auth-inner">
-        <div className="m-wordmark">
-          <img alt="" src="./icon.png" width="36" height="36" />
-          Work System
+    <main className="auth-viewport">
+      <div
+        className="auth-scroll"
+        key={mode + (pending ? "-account" : "-address")}
+      >
+        <div className="auth">
+          <div className="auth-brand">
+            <img src="./icon.png" alt="" width={32} height={32} />
+            Work System
+          </div>
+          <form
+            className="auth-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitForm();
+            }}
+            noValidate
+          >
+            <div className="auth-head">
+              <h1>{title}</h1>
+              {!pending ? (
+                <p>Enter the address your team uses for Work System.</p>
+              ) : reset ? (
+                <p>
+                  For {email} at {workspace}.
+                </p>
+              ) : recover ? (
+                <p>We’ll email you a link to set a new one.</p>
+              ) : (
+                <>
+                  <div className="auth-origin">
+                    <GlobeIcon size={16} aria-hidden />
+                    <span>{pending.api.origin.replace(/^https:\/\//, "")}</span>
+                    <button
+                      type="button"
+                      className="f-link"
+                      onClick={change}
+                      disabled={waiting}
+                    >
+                      Change
+                    </button>
+                  </div>
+                  {invite && (
+                    <p>Create your account to accept the invitation.</p>
+                  )}
+                </>
+              )}
+            </div>
+            {setup && (
+              <p className="auth-note bad" role="alert">
+                <CircleAlertIcon size={16} aria-hidden />
+                {help}
+              </p>
+            )}
+            {saved && !edited && (
+              <p className="auth-note" role="status">
+                <InfoIcon size={16} aria-hidden />
+                Your session ended. Sign in again.
+              </p>
+            )}
+            {message && (
+              <p role="status" className="auth-note ok">
+                <CircleCheckIcon aria-hidden size={16} />
+                {message}
+              </p>
+            )}
+            {!pending ? (
+              <>
+                <div className="f-field">
+                  <label htmlFor="workspace-address">Workspace address</label>
+                  <div
+                    className="f-input m-focus-field"
+                    data-invalid={(!!error && !setup) || undefined}
+                  >
+                    <input
+                      id="workspace-address"
+                      type="url"
+                      placeholder="team.example.com"
+                      inputMode="url"
+                      autoComplete="url"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      enterKeyHint="go"
+                      value={address}
+                      readOnly={waiting}
+                      aria-invalid={!!error && !setup}
+                      required
+                      onChange={(e) => {
+                        setAddress(e.target.value);
+                        setLocal(false);
+                        setEdited(true);
+                        task.reset();
+                      }}
+                    />
+                  </div>
+                  {error && !setup ? (
+                    feedback
+                  ) : (
+                    <p className="f-help">
+                      You can also paste an invitation or password reset link.
+                    </p>
+                  )}
+                </div>
+                {insecure && (
+                  <label className="m-check">
+                    <input
+                      type="checkbox"
+                      checked={local}
+                      disabled={waiting}
+                      onChange={(e) => setLocal(e.target.checked)}
+                    />
+                    I trust this network. HTTP sends data without encryption.
+                  </label>
+                )}
+              </>
+            ) : (
+              <>
+                {!reset &&
+                  (invite ? (
+                    <div className="f-field">
+                      <span className="lbl">Email</span>
+                      <p className="f-value">{email}</p>
+                      <p className="f-help">
+                        From your invitation. You sign in with this email.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="f-field">
+                      <label htmlFor="email">Email</label>
+                      <div
+                        className="f-input m-focus-field"
+                        data-invalid={!!error || undefined}
+                      >
+                        <input
+                          type="email"
+                          id="email"
+                          inputMode="email"
+                          autoCapitalize="none"
+                          autoComplete="username"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          required
+                          readOnly={waiting}
+                          value={email}
+                          onChange={(e) => {
+                            setEmail(e.target.value);
+                            if (task.error) task.reset();
+                          }}
+                        />
+                      </div>
+                      {recover && feedback}
+                    </div>
+                  ))}
+                {invite && (
+                  <div className="f-field">
+                    <label htmlFor="full-name">Name</label>
+                    <div className="f-input m-focus-field">
+                      <input
+                        id="full-name"
+                        required
+                        readOnly={waiting}
+                        autoComplete="name"
+                        value={name}
+                        maxLength={100}
+                        onChange={(e) => setName(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+                {!recover && (
+                  <div className="f-field">
+                    <div className="lbl">
+                      <label htmlFor="password">
+                        {reset ? "New password" : "Password"}
+                      </label>
+                      {!invite && !reset && pending.info.emailEnabled && (
+                        <button
+                          type="button"
+                          className="f-link"
+                          disabled={waiting}
+                          onClick={() => {
+                            clear();
+                            setRecover(true);
+                          }}
+                        >
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    <div
+                      className="f-input m-focus-field"
+                      data-invalid={!!help || undefined}
+                    >
+                      <input
+                        id="password"
+                        required
+                        aria-invalid={!!help}
+                        aria-describedby={help ? "auth-error" : undefined}
+                        readOnly={waiting}
+                        maxLength={128}
+                        type={reveal ? "text" : "password"}
+                        autoComplete={
+                          reset || invite ? "new-password" : "current-password"
+                        }
+                        value={password}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          setShort(false);
+                          if (task.error) task.reset();
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="f-iconbtn affix"
+                        aria-label={reveal ? "Hide password" : "Show password"}
+                        onPointerDown={(e) => e.preventDefault()}
+                        onClick={() => show(!reveal)}
+                      >
+                        {reveal ? (
+                          <EyeOffIcon size={20} aria-hidden />
+                        ) : (
+                          <EyeIcon size={20} aria-hidden />
+                        )}
+                      </button>
+                    </div>
+                    {feedback ||
+                      ((invite || reset) && (
+                        <p className="f-help">Use at least 8 characters.</p>
+                      ))}
+                  </div>
+                )}
+              </>
+            )}
+            <button
+              className="f-btn filled wide"
+              type="submit"
+              disabled={disabled}
+              aria-busy={waiting}
+            >
+              {waiting ? (
+                <LoaderCircleIcon size={18} className="spin" aria-hidden />
+              ) : setup ? (
+                <RotateCwIcon size={18} aria-hidden />
+              ) : null}
+              {waiting
+                ? pending && !recover && !invite && !reset
+                  ? "Signing in…"
+                  : "Please wait…"
+                : action}
+            </button>
+            {invite && (
+              <p className="auth-foot">
+                Already have an account?{" "}
+                <button
+                  className="f-link"
+                  type="button"
+                  disabled={waiting}
+                  onClick={signIn}
+                >
+                  Sign in
+                </button>
+              </p>
+            )}
+            {recover && (
+              <button
+                type="button"
+                className="f-btn ghost wide"
+                disabled={waiting}
+                onClick={signIn}
+              >
+                Back to sign in
+              </button>
+            )}
+          </form>
         </div>
-        <form
-          className="m-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            task.run(submit);
-          }}
-        >
-          <h1>{pending ? mode : "Connect to a workspace"}</h1>
-          {pending ? (
-            <button
-              className="m-address"
-              type="button"
-              disabled={task.pending}
-              onClick={() => {
-                setEdited(true);
-                setRecover(false);
-                setMessage("");
-                setPending(undefined);
-                setPassword("");
-                task.reset();
-              }}
-            >
-              <GlobeIcon aria-hidden size={18} />
-              <span>
-                {pending.info.workspace?.name || "Workspace"}
-                <small>{pending.api.origin}</small>
-              </span>
-              <ChevronDownIcon size={16} />
-            </button>
-          ) : null}
-          {!pending ? (
-            <>
-              <label>
-                Workspace address
-                <input
-                  placeholder="team.example.com"
-                  autoComplete="url"
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  inputMode="url"
-                  value={address}
-                  required
-                  onChange={(e) => {
-                    setAddress(e.target.value);
-                    setLocal(false);
-                    setEdited(true);
-                    task.reset();
-                  }}
-                />
-                <small>
-                  Use your workspace URL, invitation or password reset link.
-                </small>
-              </label>
-              {/^http:\/\//i.test(address.trim()) && (
-                <label className="m-check">
-                  <input
-                    type="checkbox"
-                    checked={local}
-                    onChange={(e) => setLocal(e.target.checked)}
-                  />
-                  I trust this network. HTTP sends data without encryption.
-                </label>
-              )}
-            </>
-          ) : (
-            <>
-              <label>
-                Email
-                <input
-                  type="email"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  autoComplete="username"
-                  readOnly={invite || reset}
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-              </label>
-              {invite && (
-                <label>
-                  Name
-                  <input
-                    required
-                    autoComplete="name"
-                    value={name}
-                    maxLength={100}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </label>
-              )}
-              {!recover && (
-                <label>
-                  {reset ? "New password" : "Password"}
-                  <input
-                    required
-                    minLength={invite || reset ? 8 : 1}
-                    maxLength={128}
-                    type="password"
-                    autoComplete={
-                      reset || invite ? "new-password" : "current-password"
-                    }
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
-                </label>
-              )}
-            </>
-          )}
-          {message && <p role="status">{message}</p>}
-          <Problem error={task.error ?? (!edited && problem)} />
-          <button className="m-primary" disabled={task.pending} type="submit">
-            {task.pending ? "Please wait…" : pending ? mode : "Continue"}
-            {!pending && <ArrowRightIcon size={17} />}
-          </button>
-          {pending && !invite && !reset && pending.info.emailEnabled && (
-            <button
-              type="button"
-              disabled={task.pending}
-              className="m-ghost"
-              onClick={() => {
-                task.reset();
-                setRecover(!recover);
-                setMessage("");
-                setPassword("");
-              }}
-            >
-              {recover ? "Back to sign in" : "Forgot password?"}
-            </button>
-          )}
-        </form>
       </div>
     </main>
   );
 }
 
+class SetupError extends Error {}
+export function Opening({
+  error,
+  retry,
+  change,
+}: {
+  error?: unknown;
+  retry?: () => void;
+  change?: () => void;
+}) {
+  return (
+    <main className="auth-viewport">
+      <div className="auth-scroll">
+        <div className="auth">
+          <div className="auth-splash">
+            <img width={56} height={56} alt="" src="./icon.png" />
+            {error ? (
+              <>
+                <div className="auth-head">
+                  <h1>Couldn’t open Work System</h1>
+                  <p>{messageOf(error)}</p>
+                </div>
+                <div className="auth-row">
+                  <button
+                    type="button"
+                    className="f-btn outlined"
+                    onClick={retry}
+                  >
+                    <RotateCwIcon size={16} aria-hidden />
+                    Try again
+                  </button>
+                  {change && (
+                    <button
+                      className="f-btn ghost dim"
+                      type="button"
+                      onClick={change}
+                    >
+                      Use another workspace
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p role="status">
+                <LoaderCircleIcon size={16} className="spin" aria-hidden />
+                Opening Work System…
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}
 export function WorkspaceMenu() {
   const { me, api, go, show } = useApp();
   return (

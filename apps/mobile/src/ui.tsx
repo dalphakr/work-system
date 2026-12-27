@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeftIcon,
   CheckIcon,
-  ChevronLeftIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   LoaderCircleIcon,
@@ -42,7 +41,7 @@ export function IconButton({
       aria-label={label}
       {...props}
     >
-      <Icon aria-hidden size={20} />
+      <Icon aria-hidden size={20} strokeWidth={1.75} />
     </button>
   );
 }
@@ -74,8 +73,8 @@ export function Avatar({
   return (
     <span
       aria-hidden="true"
-      className="m-avatar"
-      style={{ width: size, height: size, fontSize: Math.max(9, size * 0.38) }}
+      className="f-avatar"
+      style={{ width: size, height: size, fontSize: Math.max(9, size * 0.36) }}
     >
       {image.data && image.isSuccess ? (
         <img src={image.data} alt="" />
@@ -239,29 +238,66 @@ export function Filter({
   useEffect(() => {
     if (initial) ref.current?.focus();
   }, [initial]);
+  const ios = document.documentElement.dataset.platform === "ios";
   return (
-    <div className="m-filter">
-      <SearchIcon size={17} aria-hidden />
-      <input
-        ref={ref}
-        value={value}
-        type="search"
-        autoCorrect="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        aria-label={placeholder}
-        placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {value && (
-        <IconButton
-          label="Clear search"
-          icon={XIcon}
-          onClick={() => {
-            onChange("");
+    <div className="f-searchrow" data-active={!!value || undefined}>
+      <div
+        className="f-search m-focus-field"
+        onPointerDown={(event) => {
+          if (event.target === event.currentTarget) {
+            event.preventDefault();
             ref.current?.focus();
-          }}
+          }
+        }}
+      >
+        <SearchIcon size={ios ? 17 : 20} aria-hidden />
+        <input
+          ref={ref}
+          value={value}
+          type="search"
+          enterKeyHint="search"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          aria-label={placeholder}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
         />
+        {value && (
+          <button
+            type="button"
+            className="f-iconbtn"
+            aria-label="Clear search"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => {
+              onChange("");
+              ref.current?.focus();
+            }}
+          >
+            {ios ? (
+              <span className="xcirc">
+                <XIcon size={11} strokeWidth={3} aria-hidden />
+              </span>
+            ) : (
+              <XIcon size={20} aria-hidden />
+            )}
+          </button>
+        )}
+      </div>
+      {ios && (
+        <button
+          type="button"
+          className="f-cancel"
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            onChange("");
+            ref.current?.blur();
+            e.currentTarget.blur();
+          }}
+        >
+          Cancel
+        </button>
       )}
     </div>
   );
@@ -304,13 +340,17 @@ export function Header({
   const { back } = useApp();
   const control = isValidElement<{
     label?: string;
+    children?: ReactNode;
     "aria-label"?: string;
     disabled?: boolean;
     onClick?: () => void;
   }>(action)
     ? action.props
     : undefined;
-  const name = control?.label ?? control?.["aria-label"] ?? "More";
+  const name =
+    control?.label ??
+    control?.["aria-label"] ??
+    (typeof control?.children === "string" ? control.children : "More");
   useAppleBar({
     title,
     subtitle: context,
@@ -319,7 +359,9 @@ export function Header({
     action: control
       ? {
           title: name,
-          image: symbols[name] ?? "ellipsis",
+          image:
+            symbols[name] ??
+            (typeof control.children === "string" ? undefined : "ellipsis"),
           disabled: control.disabled,
           run: control.onClick,
           menu,
@@ -329,26 +371,27 @@ export function Header({
   if (appleUI) return null;
   const label = (
     <>
-      {context && <small>{context}</small>}
-      <span>
-        {Icon && <Icon size={16} />}
+      <b>
+        {Icon && <Icon size={16} aria-hidden />}
         <span>{title}</span>
-      </span>
+      </b>
+      {context && <small>{context}</small>}
     </>
   );
   return (
-    <header className="m-header">
+    <header className="f-appbar">
       <IconButton
+        className="ab-btn"
         label="Back"
-        icon={ChevronLeftIcon}
+        icon={ArrowLeftIcon}
         onClick={onBack ?? back}
       />
       {onTitle ? (
-        <button className="m-header-title" onClick={onTitle} type="button">
+        <button className="ab-title" type="button" onClick={onTitle}>
           {label}
         </button>
       ) : (
-        <h1 className="m-header-title">{label}</h1>
+        <h1 className="ab-title">{label}</h1>
       )}
       {action}
     </header>
@@ -398,7 +441,13 @@ export function Page({
   );
 }
 
-export type SheetContent = { title: string; body: ReactNode; large?: boolean };
+export type SheetContent = {
+  title: string;
+  body: ReactNode;
+  large?: boolean;
+  dialog?: boolean;
+  subtitle?: string;
+};
 export function Sheet({
   sheets,
   back,
@@ -417,10 +466,32 @@ export function Sheet({
     return () => el.close();
   }, []);
   const sheet = sheets.at(-1);
+  const depth = sheets.length;
+  useLayoutEffect(() => {
+    const dialog = layer.current;
+    const scroller = dialog?.querySelector<HTMLElement>(
+      ".m-sheet-body:not([hidden])",
+    );
+    if (!dialog || !scroller) return;
+    if (!scroller.contains(document.activeElement))
+      dialog.focus({ preventScroll: true });
+    const sync = () =>
+      scroller.classList.toggle(
+        "fade-end",
+        scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > 2,
+      );
+    const size = new ResizeObserver(sync);
+    size.observe(scroller);
+    scroller.addEventListener("scroll", sync);
+    return () => {
+      size.disconnect();
+      scroller.removeEventListener("scroll", sync);
+    };
+  }, [depth, sheet]);
   if (!sheet) return null;
   return (
     <dialog
-      className="m-sheet"
+      className={sheet.dialog ? "m-sheet f-dialog in" : "m-sheet"}
       ref={layer}
       aria-labelledby="m-sheet-title"
       onKeyDown={(event) => {
@@ -436,7 +507,10 @@ export function Sheet({
       onClick={(e) => {
         if (
           e.target === layer.current &&
-          e.clientY < e.currentTarget.getBoundingClientRect().top
+          (e.clientY < e.currentTarget.getBoundingClientRect().top ||
+            e.clientY > e.currentTarget.getBoundingClientRect().bottom ||
+            e.clientX < e.currentTarget.getBoundingClientRect().left ||
+            e.clientX > e.currentTarget.getBoundingClientRect().right)
         )
           close();
       }}
@@ -457,11 +531,17 @@ export function Sheet({
           <span />
         </div>
         <header>
-          {sheets.length > 1 && (
+          {sheets.length > 1 && !sheet.dialog && (
             <IconButton label="Back" icon={ArrowLeftIcon} onClick={back} />
           )}
-          <h2 id="m-sheet-title">{sheet.title}</h2>
-          <IconButton label="Close" icon={XIcon} onClick={close} />
+          <h2 id="m-sheet-title">
+            {sheet.title}
+            {sheet.subtitle && <small>{sheet.subtitle}</small>}
+          </h2>
+          {!sheet.dialog &&
+            document.documentElement.dataset.platform !== "android" && (
+              <IconButton label="Close" icon={XIcon} onClick={close} />
+            )}
         </header>
         {sheets.map((panel, i) => (
           <section
@@ -494,20 +574,15 @@ export function Confirm({
 }) {
   const { close } = useApp();
   return (
-    <div className="m-form">
+    <div className="f-confirm">
       <p>{description}</p>
       <Problem error={error} />
-      <div className="m-footer-actions">
-        <button
-          className="m-outline"
-          type="button"
-          onClick={close}
-          disabled={pending}
-        >
+      <div className="dlg-actions">
+        <button type="button" onClick={close} disabled={pending}>
           Cancel
         </button>
         <button
-          className={danger ? "m-danger" : "m-primary"}
+          data-danger={danger || undefined}
           type="button"
           onClick={onAccept}
           disabled={pending}
