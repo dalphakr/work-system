@@ -21,8 +21,15 @@ Object.defineProperty(globalThis, "window", {
   configurable: true,
 });
 const { Workspace } = await import("../src/api.ts");
-const { summaryRows, rowDetails, moreLabel, summaryQuery, summaryPush } =
-  await import("../src/post-data-read.ts");
+const {
+  disclosure,
+  changeBadge,
+  summaryRows,
+  rowDetails,
+  moreLabel,
+  summaryQuery,
+  summaryPush,
+} = await import("../src/post-data-read.ts");
 
 const warehouse: Database = {
   access: "visible",
@@ -87,7 +94,15 @@ test("only visible targets contribute to the disclosure, spoken paths and apply 
     details.counts.map((count) => count.sign),
     ["+", "~"],
   );
-  assert.equal(rowDetails(second).spoken, "archive, schema");
+  assert.equal(rowDetails(second).spoken, "archive, schema, definition change");
+  assert.equal(changeBadge(first), "Schema");
+  assert.equal(changeBadge(second), "Definition");
+  assert.equal(changeBadge({ ...first, structureChanged: false }), null);
+  assert.equal(rows.failures, 1);
+  assert.equal(
+    rows.hint?.replaceAll("\u00a0", " "),
+    "Billing can be applied with Merge pull request on desktop.",
+  );
   assert.deepEqual([1, 50, 1235, 1185].map(moreLabel), [
     "Show 1 more",
     "Show 50 more",
@@ -116,6 +131,7 @@ test("a private database vanishes during a pull refresh and cannot return throug
     assert.deepEqual(call.body, {
       pullRequestId: "pull",
       includeReviewState: true,
+      includeConflicts: true,
     });
     phone.workSystemReceive(
       JSON.stringify({ id: call.id, value: { status, body } }),
@@ -198,7 +214,11 @@ test("the optional review read only falls back on the matching unknown key", asy
   const api = new Workspace("https://mobile.example.test", "android");
   const cache = new QueryClient();
   try {
-    for (const [i, key] of ["includeReviewState", "unrelated"].entries()) {
+    for (const [i, key] of [
+      "includeReviewState",
+      "includeConflicts",
+      "unrelated",
+    ].entries()) {
       const start = calls.length;
       const pending = cache.fetchQuery(summaryQuery(api, "doc", i));
       const original = calls[start];
@@ -206,6 +226,7 @@ test("the optional review read only falls back on the matching unknown key", asy
       assert.deepEqual(original.body, {
         pullRequestId: "doc",
         includeReviewState: true,
+        includeConflicts: true,
       });
       const rejected =
         key === "unrelated"
@@ -239,7 +260,10 @@ test("the optional review read only falls back on the matching unknown key", asy
       const retry = calls[start + 1];
       assert.ok(retry);
       assert.equal(retry.name, "pullRequest.getDataChanges");
-      assert.deepEqual(retry.body, { pullRequestId: "doc" });
+      assert.deepEqual(retry.body, {
+        pullRequestId: "doc",
+        ...(key === "includeConflicts" ? { includeReviewState: true } : {}),
+      });
       phone.workSystemReceive(
         JSON.stringify({ id: retry.id, value: { status: 200, body: mixed } }),
       );
@@ -274,9 +298,14 @@ test("database notices use only the visible review result and current permission
   const rows = summaryRows(current);
   assert.equal(rows.total, 2);
   assert.deepEqual(rows.groups[1]?.notices, ["approval"]);
-  assert.deepEqual(rows.hidden, ["approval"]);
+  assert.deepEqual(rows.hidden, ["other-approval"]);
   assert.equal(rows.hint, "You can approve this on desktop.");
   assert.equal(rows.stale, true);
+  assert.deepEqual(
+    summaryRows({ ...current, reviewState: { ...review, canReview: [] } })
+      .groups[1]?.notices,
+    ["other-approval"],
+  );
   assert.equal(summaryRows(current, "closed").hint, null);
   assert.equal(
     summaryRows({ ...current, reviewState: { ...review, canReview: [] } }).hint,
@@ -296,4 +325,30 @@ test("database notices use only the visible review result and current permission
   assert.deepEqual(privateOnly.groups, []);
   assert.equal(privateOnly.hint, null);
   assert.deepEqual(privateOnly.hidden, []);
+});
+
+test("disclosure keeps all conflicting objects in server order and never leaves one hidden", () => {
+  const base = warehouse.targets[0];
+  assert.ok(base);
+  const targets = Array.from({ length: 57 }, (_, index) => ({
+    ...base,
+    name: String(index),
+    conflictCount: index % 9 === 2 ? index + 1 : 0,
+  }));
+  const start = disclosure(targets);
+  assert.deepEqual(
+    start.visible.map((row) => row.name),
+    ["2", "11", "20", "29", "38", "47", "56"],
+  );
+  assert.equal(start.initial, 7);
+  assert.equal(start.remaining, 50);
+  assert.equal(targets[0]?.name, "0");
+  assert.equal(moreLabel(51), "Show 51 more");
+  assert.equal(disclosure(targets.slice(0, 6)).remaining, 0);
+  assert.equal(disclosure(targets.slice(0, 7)).remaining, 2);
+  assert.equal(disclosure(targets, 56).remaining, 0);
+  const all = disclosure(targets, 57);
+  assert.equal(all.visible.length, 57);
+  assert.equal(all.visible[7]?.name, "0");
+  assert.equal(all.visible.at(-1)?.name, "55");
 });

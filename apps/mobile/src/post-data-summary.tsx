@@ -35,8 +35,10 @@ import { RequestError } from "./api";
 import { isForeground, observe } from "./native";
 import {
   type ChangeGroup,
+  changeBadge,
   changeCounts,
   type DatabaseNotice,
+  disclosure,
   formatCount,
   moreLabel,
   rowDetails,
@@ -59,7 +61,7 @@ const icons = {
 
 function Counts({ target }: { target: Target }) {
   const counts = changeCounts(target);
-  const structure = target.targetKind === "table" && target.structureChanged;
+  const structure = changeBadge(target);
   if (!counts.length && !structure && !target.conflictCount) return null;
   return (
     <span className="pd-counts">
@@ -69,7 +71,7 @@ function Counts({ target }: { target: Target }) {
           {formatCount(value)}
         </span>
       ))}
-      {structure && <span className="f-badge">Schema</span>}
+      {structure && <span className="f-badge">{structure}</span>}
       {target.conflictCount > 0 && (
         <span className="f-badge red">Conflict</span>
       )}
@@ -90,7 +92,7 @@ function CountWidths({ groups }: { groups: ChangeGroup[] }) {
           added && String(added).length,
           modified && String(modified).length,
           deleted && String(deleted).length,
-          target.targetKind === "table" && target.structureChanged,
+          changeBadge(target),
           target.conflictCount > 0,
         ].join("/");
         if (!unique.has(key)) unique.set(key, target);
@@ -264,7 +266,11 @@ const messages = {
   failed: [CircleAlertIcon, "Couldn’t apply data"],
   conflicts: [TriangleAlertIcon, "Conflicts with original data"],
   "not-applied": [CircleDashedIcon, "Not applied"],
-  approval: [ClockIcon, "Needs approval from another member"],
+  approval: [ClockIcon, "Needs approval"],
+  "other-approval": [
+    ClockIcon,
+    "Another\u00a0member needs\u00a0to\u00a0approve",
+  ],
   uncounted: [
     InfoIcon,
     "Your approval doesn't count because you aren't a member of this database.",
@@ -289,7 +295,7 @@ function Notices({ items }: { items: DatabaseNotice[] }) {
 
 function TargetList({
   group,
-  limit,
+  limit: requested,
   resize,
 }: {
   group: ChangeGroup;
@@ -301,10 +307,9 @@ function TargetList({
   const firstControl = useRef<HTMLButtonElement>(null);
   const move = useRef<number | "less" | "collapse" | null>(null);
   const heading = useId();
-  const remaining = db.targets.length - limit;
-  const visible = useMemo(
-    () => db.targets.slice(0, limit),
-    [db.targets, limit],
+  const { initial, remaining, visible, limit } = useMemo(
+    () => disclosure(db.targets, requested),
+    [db.targets, requested],
   );
   useLayoutEffect(() => {
     const node = list.current;
@@ -356,12 +361,12 @@ function TargetList({
           }}
         >
           <ChevronDownIcon size={16} aria-hidden />
-          {remaining > step
+          {remaining > step + 1
             ? `Show ${step} more · ${formatCount(remaining)} left`
             : moreLabel(remaining)}
         </button>
       )}
-      {limit > 5 && db.targets.length > 5 && (
+      {limit > initial && (
         <button
           type="button"
           className="pd-more"
@@ -543,7 +548,7 @@ export function PullSummary({
           {rows?.hint && !error && !query.isFetching && (
             <div className="pd-state">
               <MonitorIcon size={16} aria-hidden />
-              {rows.hint}
+              <span>{rows.hint}</span>
             </div>
           )}
         </SummaryBlock>

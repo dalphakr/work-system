@@ -21,7 +21,11 @@ export function summaryQuery(
   threadId: string,
   version: number,
 ) {
-  const input = { pullRequestId: threadId, includeReviewState: true } as const;
+  const input = {
+    pullRequestId: threadId,
+    includeReviewState: true,
+    includeConflicts: true,
+  } as const;
   return queryOptions({
     // The endpoint always returns its latest revision. A simultaneous
     // list refresh must join the same read, even if it raises the floor.
@@ -36,13 +40,16 @@ export function summaryQuery(
           .catch((error: unknown) => {
             if (
               !(error instanceof RequestError) ||
-              error.code !== "review_summary_unsupported"
+              (error.code !== "review_summary_unsupported" &&
+                error.code !== "conflict_summary_unsupported")
             )
               throw error;
             signal.throwIfAborted();
             return api.call(
               dataPullCommands.get,
-              { pullRequestId: threadId },
+              error.code === "conflict_summary_unsupported"
+                ? { pullRequestId: threadId, includeReviewState: true }
+                : { pullRequestId: threadId },
               signal,
             );
           });
@@ -142,6 +149,7 @@ export type DatabaseNotice =
   | "conflicts"
   | "not-applied"
   | "approval"
+  | "other-approval"
   | "uncounted";
 export type ChangeGroup = { db: Database; notices: DatabaseNotice[] };
 
@@ -165,7 +173,12 @@ export function summaryRows(
     }
     const notices: DatabaseNotice[] = [];
     if (db.state !== "pending") notices.push(db.state);
-    else if (pending.has(db.rdbId)) notices.push("approval");
+    else if (pending.has(db.rdbId))
+      notices.push(
+        review?.canReview.includes("approve") && !uncounted.has(db.rdbId)
+          ? "approval"
+          : "other-approval",
+      );
     else if (state === "closed" || state === "files_merged")
       notices.push("not-applied");
     if (uncounted.has(db.rdbId)) notices.push("uncounted");
@@ -177,25 +190,22 @@ export function summaryRows(
   if (restricted) {
     // The protocol deliberately folds all inaccessible databases into one
     // anonymous row. Never infer names or a database count from this marker.
-    if (review?.awaitingApproval?.restricted) hidden.push("approval");
-    else if (
-      state === "closed" ||
-      (state === "files_merged" &&
-        groups.every(({ db }) => db.state === "applied"))
-    )
-      hidden.push("not-applied");
+    if (review?.awaitingApproval?.restricted) hidden.push("other-approval");
     if (review?.uncountedApproval?.restricted) hidden.push("uncounted");
   }
   // Resolve progress from the same visible groups as the receipts. A
   // restricted marker cannot tell us whether an application failed.
   const applying = groups.some(({ db }) => db.state === "applying");
   const applied = groups.some(({ db }) => db.state === "applied");
-  const failed = groups.some(({ db }) => db.state === "failed");
+  const failures = groups.filter(({ db }) => db.state === "failed").length;
+  const failed = failures > 0;
   const conflict =
     conflicts > 0 || groups.some(({ db }) => db.state === "conflicts");
   const awaiting =
-    groups.some(({ notices }) => notices.includes("approval")) ||
-    hidden.includes("approval");
+    groups.some(
+      ({ notices }) =>
+        notices.includes("approval") || notices.includes("other-approval"),
+    ) || hidden.includes("other-approval");
   const approved = review?.approval === "current";
   const stale = review?.approval === "stale";
   const reviewable =
@@ -204,8 +214,20 @@ export function summaryRows(
     !conflicts &&
     groups.some(({ db }) => db.state === "pending") &&
     groups.every(({ db }) => db.state === "pending" || db.state === "applied");
+  const toApply = groups
+    .filter(
+      ({ db }) =>
+        db.state === "failed" ||
+        (state === "files_merged" && db.state === "pending"),
+    )
+    .map(({ db }) => db.displayName);
+  // A folded row carries no receipt. Only refer to remaining changes when a
+  // visible receipt and the pull's own state demonstrate partial application.
   const desktopApply =
-    (state === "files_merged" || failed) &&
+    (toApply.length > 0 ||
+      (applied &&
+        restricted &&
+        (state === "open" || state === "files_merged"))) &&
     state !== "merged" &&
     state !== "closed" &&
     state !== "draft" &&
@@ -214,7 +236,7 @@ export function summaryRows(
     !awaiting &&
     groups.length > 0;
   const hint = desktopApply
-    ? "Data changes can be applied on desktop."
+    ? applicationHint(toApply, state === "files_merged")
     : !reviewable
       ? null
       : review.mergeAllowed
@@ -228,6 +250,7 @@ export function summaryRows(
     applying,
     applied,
     failed,
+    failures,
     conflict,
     awaiting,
     approved,
@@ -242,11 +265,45 @@ export function summaryRows(
   };
 }
 
+function applicationHint(names: string[], filesMerged: boolean) {
+  const subject = names.length
+    ? new Intl.ListFormat("en-US", { type: "conjunction" }).format(names)
+    : "The remaining changes";
+  const command = filesMerged
+    ? "Apply\u00a0data\u00a0changes"
+    : "Merge\u00a0pull\u00a0request";
+  return `${subject} can be applied with ${command} on\u00a0desktop.`;
+}
+
+// Keep every conflict visible, without rearranging the server's array.
+// An expansion should never leave a single object hidden.
+export function disclosure(targets: Target[], requested = 5) {
+  const conflicts: Target[] = [];
+  const rest: Target[] = [];
+  for (const target of targets) {
+    (target.conflictCount > 0 ? conflicts : rest).push(target);
+  }
+  const through = (n: number) => (n + 1 >= targets.length ? targets.length : n);
+  const initial = through(Math.max(5, conflicts.length));
+  const limit = through(Math.max(initial, requested));
+  return {
+    initial,
+    limit,
+    remaining: targets.length - limit,
+    visible: conflicts.concat(rest.slice(0, limit - conflicts.length)),
+  };
+}
+
+export function changeBadge(target: Target) {
+  if (!target.structureChanged) return null;
+  return target.targetKind === "table" ? "Schema" : "Definition";
+}
+
 const number = new Intl.NumberFormat("en-US");
 export const formatCount = number.format;
 export const step = 50;
 export function moreLabel(remaining: number) {
-  return remaining > step
+  return remaining > step + 1
     ? `Show ${step} more of ${formatCount(remaining)}`
     : `Show ${formatCount(remaining)} more`;
 }
@@ -277,7 +334,8 @@ export function rowDetails(target: Target) {
       (c) =>
         `${formatCount(c.value)} ${c.value === 1 ? "row" : "rows"} ${c.label}`,
     ),
-    targetKind === "table" && target.structureChanged && "structure changed",
+    target.structureChanged &&
+      (targetKind === "table" ? "structure changed" : "definition change"),
     conflictCount > 0 &&
       `${formatCount(conflictCount)} ${conflictCount === 1 ? "conflict" : "conflicts"}`,
   ]

@@ -232,14 +232,9 @@ function PullLines({
   rows?: ReturnType<typeof summaryRows>;
 }) {
   const { state, filesMerged } = pullStatus(pull.state, rows, pull.file?.state);
-  // Keep the existing server line for a failed partial application until
-  // its separate treatment is settled. Each database keeps its own result.
-  if (state === "partial-failure")
-    return (
-      <div className="m-pr-state" data-unapplied={filesMerged || undefined}>
-        <PullLabel pull={pull} />
-      </div>
-    );
+  const failure = rows?.failures
+    ? `Couldn't apply data to ${rows.failures}\u00a0${rows.failures === 1 ? "database" : "databases"}`
+    : "Couldn't apply data";
   const special: Partial<Record<PullStatus, [LucideIcon, string]>> = {
     merged: [GitMergeIcon, "Merged"],
     draft: [GitPullRequestDraftIcon, "Draft"],
@@ -248,7 +243,8 @@ function PullLines({
     "data-conflicts": [TriangleAlertIcon, "Conflicts with original data"],
     merging: [LoaderCircleIcon, "Merging"],
     applying: [LoaderCircleIcon, "Applying data changes"],
-    failed: [CircleAlertIcon, "Couldn't apply data"],
+    failed: [CircleAlertIcon, failure],
+    "partial-failure": [CircleAlertIcon, failure],
     partial: [
       CircleDashedIcon,
       filesMerged ? "Data partly applied" : "Partly applied",

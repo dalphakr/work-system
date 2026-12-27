@@ -192,10 +192,16 @@ export class Workspace {
             .includeReviewState === true &&
           issues?.length === 1 &&
           issues[0]?.path === "" &&
-          /^Unrecognized keys?: "includeReviewState"$/.test(issues[0].message)
+          (parsed.data as { includeConflicts?: boolean }).includeConflicts ===
+            true &&
+          /^Unrecognized keys?: (?:"includeReviewState"(?:, "includeConflicts")?|"includeConflicts"(?:, "includeReviewState")?)$/.test(
+            issues[0].message,
+          )
         )
           throw new RequestError(
-            "review_summary_unsupported",
+            issues[0].message.includes('"includeReviewState"')
+              ? "review_summary_unsupported"
+              : "conflict_summary_unsupported",
             error.message,
             response.status,
           );

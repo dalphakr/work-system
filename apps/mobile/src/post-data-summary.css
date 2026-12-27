@@ -80,6 +80,13 @@
   color: var(--m-ink-nav);
 }
 
+.pd-state > span,
+.pd-result,
+.pd-restricted > div {
+  min-width: 0;
+  text-wrap: balance;
+}
+
 .pd-details {
   display: flex;
   flex-wrap: wrap;
@@ -200,6 +207,7 @@
   height: 1lh;
 }
 
+.pd-result[data-state="other-approval"],
 .pd-result[data-state="approval"],
 .pd-stale {
   color: var(--badge-amber-foreground);

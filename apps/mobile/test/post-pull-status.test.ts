@@ -94,7 +94,10 @@ test("file and data results retain their separate meanings across the same read"
     filesMerged: true,
     state: "approved",
   });
-  assert.equal(rows(current).hint, "Data changes can be applied on desktop.");
+  assert.equal(
+    rows(current).hint?.replaceAll("\u00a0", " "),
+    "pending can be applied with Apply data changes on desktop.",
+  );
   const waiting = rows({
     ...current,
     reviewState: {
@@ -128,7 +131,12 @@ test("file and data results retain their separate meanings across the same read"
     "partial",
   );
   assert.deepEqual(summaryRows(partial).hidden, []);
-  assert.deepEqual(rows(partial).hidden, ["not-applied"]);
+  assert.deepEqual(rows(partial).hidden, []);
+  assert.deepEqual(summaryRows(partial, "closed").hidden, []);
+  assert.equal(
+    rows(partial).hint?.replaceAll("\u00a0", " "),
+    "The remaining changes can be applied with Apply data changes on desktop.",
+  );
   assert.equal(pullStatus("data-not-applied", rows(partial)).state, "partial");
   const unknown = rows({ dataVersion: 4, databases: [restricted] });
   assert.equal(

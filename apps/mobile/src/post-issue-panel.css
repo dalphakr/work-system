@@ -296,6 +296,7 @@ span.m-issue-prop {
 }
 .m-pr-lines .m-pr-state > span {
   min-width: 0;
+  text-wrap: balance;
 }
 .m-pr-state[data-state="ready-to-merge"] {
   color: var(--success-foreground);
@@ -306,6 +307,7 @@ span.m-issue-prop {
 .m-pr-state:is(
   [data-state="changes-requested"],
   [data-state="data-conflicts"],
+  [data-state="partial-failure"],
   [data-state="failed"]
 ) {
   color: var(--destructive);
@@ -314,6 +316,7 @@ span.m-issue-prop {
   + .m-pr-state:not(
     [data-state="approval"],
     [data-state="failed"],
+    [data-state="partial-failure"],
     [data-state="data-conflicts"]
   ) {
   font-weight: 400;
