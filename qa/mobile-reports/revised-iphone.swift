@@ -19,9 +19,20 @@ final class PhoneFlow: XCTestCase {
             p.capture(key + "-menu")
             show.tap()
             p.text("SQL")
-            p.text("1 row")
-            p.text(city)
+            let content = p.web.descendants(matching: .any)
+            let cityCell = content.matching(NSPredicate(format: "label == %@", city)).firstMatch
+            p.wait(cityCell, "Filtered order result for " + city)
             p.capture(key + "-result")
+            let heading = content.matching(NSPredicate(format: "label CONTAINS %@", "1 row")).firstMatch
+            if !heading.exists {
+                let one = content.matching(NSPredicate(format: "label == %@", "1")).firstMatch
+                let row = content.matching(NSPredicate(format: "label BEGINSWITH %@", "row")).firstMatch
+                let amount = p.wait(one, "Result count").frame
+                let units = p.wait(row, "Result units").frame
+                XCTAssertEqual(amount.midY, units.midY, accuracy:3)
+                XCTAssertLessThan(amount.minX, units.minX)
+            }
+            XCTAssertTrue(content.matching(NSPredicate(format:"label CONTAINS[c] %@ OR label CONTAINS[c] %@", "just now", "min")).firstMatch.exists, "Result includes its returned timestamp")
             if posted { p.close() } else { p.back() }
             _ = p.control("market, " + city)
             p.waitUntilLoaded()
