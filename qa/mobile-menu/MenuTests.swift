@@ -22,7 +22,8 @@ final class PhoneFlow: XCTestCase {
             wait(for:[finished],timeout:138)
             settle(0.8)
         }
-        defer {device.orientation = .portrait}
+        var landscape = false
+        defer { if landscape { device.orientation = .portrait } }
         var names=["Profile","Settings","About Work System","Sign out"]
         func item(_ name:String)->XCUIElement {
             let byLabel=NSPredicate(format:"label BEGINSWITH[c] %@",name)
@@ -113,7 +114,11 @@ final class PhoneFlow: XCTestCase {
                         names[0] = "Profile"
                         let name=id+"-"+variant+(dark ? "-dark":"-light")+(wide ? "-wide":"")
                         if !retakes.contains(name) {continue}
-                        device.orientation=wide ? .landscapeLeft : .portrait
+                        if wide != landscape {
+                            device.orientation=wide ? .landscapeLeft : .portrait
+                            settle(0.85)
+                            landscape=wide
+                        }
                         app.launchArguments = ["-AppleLanguages","(en)","-AppleLocale","en_US"] + extra
                         app.launchEnvironment=["MENU_CASE":name]
                         app.launch()
