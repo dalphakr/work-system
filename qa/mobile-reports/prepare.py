@@ -8,6 +8,16 @@ original=flow.read_text()
 version=os.environ.get("REPORT_VARIANT","original")
 assert version in ("original","revised")
 suite=(here/(version+"-iphone.swift")).read_text()
+if version=='original':
+    assert '            email.tap()' in original
+    original=original.replace('            email.tap()', '''            // The current keyboard can disappear one frame after the next
+            // form has appeared. A tap then dismisses the old keyboard only.
+            let keyboard = app.keyboards.firstMatch
+            let fieldAnchor = CGVector(dx: 0.35, dy: 0.5)
+            email.coordinate(withNormalizedOffset: fieldAnchor).tap()
+            if !keyboard.waitForExistence(timeout: 6) {
+                email.coordinate(withNormalizedOffset: fieldAnchor).tap()
+            }''',1)
 flow.write_text(original[:original.index("final class PhoneFlow: XCTestCase")]+suite)
 test=base/"scripts/run-xctest.py"
 s=test.read_text()
