@@ -70,9 +70,9 @@ function useWidths(
   ref: RefObject<HTMLTableElement | null>,
   columns: Column[],
   first: Row[],
+  cache: RefObject<Map<string, number>>,
 ) {
   const [widths, set] = useState<number[]>([]);
-  const cache = useRef(new Map<string, number>());
   useLayoutEffect(() => {
     const table = ref.current,
       wrap = table?.parentElement;
@@ -83,7 +83,7 @@ function useWidths(
     const update = () => {
       if (!active || !wrap.clientWidth) return;
       const style = getComputedStyle(table);
-      const font = style.fontSize + " " + style.fontFamily;
+      const font = `${style.fontSize} ${style.fontFamily}`;
       const gutter = parseFloat(style.getPropertyValue("--m-gutter")) || 16;
       const measured = columns.map((c, i) => {
         const key = JSON.stringify([
@@ -95,12 +95,12 @@ function useWidths(
         ]);
         const saved = cache.current.get(key);
         if (saved !== undefined) return saved;
-        context.font = "500 " + font;
+        context.font = `500 ${font}`;
         let size =
           context.measureText(c.name).width + 18 + (c.primary_key ? 18 : 0);
-        if (i) context.font = "400 " + font;
+        if (i) context.font = `400 ${font}`;
         const num = numeric(c.type);
-        const cap = i ? 220 : wrap.clientWidth * 0.45;
+        const cap = i ? 220 : Math.max(wrap.clientWidth * 0.45, 220);
         for (const row of first) {
           if (size >= cap) break;
           const value = shown(c, row).slice(0, 256);
@@ -124,7 +124,7 @@ function useWidths(
     observer.observe(wrap);
     if (table.tHead) observer.observe(table.tHead);
     update();
-    if (document.fonts.status !== "loaded")
+    if (document.fonts?.status === "loading")
       void document.fonts.ready.then(() => {
         if (active) {
           cache.current.clear();
@@ -135,7 +135,7 @@ function useWidths(
       active = false;
       observer.disconnect();
     };
-  }, [columns, first, ref]);
+  }, [columns, first, ref, cache]);
   return widths;
 }
 
@@ -237,6 +237,7 @@ export function Grid({
   open,
   children,
   scroller,
+  measured,
 }: {
   name: string;
   columns: Column[];
@@ -249,10 +250,11 @@ export function Grid({
   open: (index: number) => void;
   children?: ReactNode;
   scroller: RefObject<HTMLDivElement | null>;
+  measured: RefObject<Map<string, number>>;
 }) {
   const table = useRef<HTMLTableElement>(null),
     ring = useRef<HTMLDivElement>(null);
-  const widths = useWidths(table, columns, first);
+  const widths = useWidths(table, columns, first, measured);
   useLayoutEffect(() => {
     const wrap = scroller.current,
       el = table.current,
@@ -336,13 +338,16 @@ export function Grid({
                 >
                   <button
                     type="button"
-                    disabled={loading || !rows.length}
+                    aria-disabled={loading || !rows.length || undefined}
                     aria-label={
                       c.name +
                       (order === "none" ? "" : `, sorted ${order}`) +
                       ". Sort"
                     }
-                    onClick={() => change(cycleSort(sort, c.name))}
+                    onClick={() => {
+                      if (!loading && rows.length)
+                        change(cycleSort(sort, c.name));
+                    }}
                   >
                     {c.primary_key && (
                       <KeyRoundIcon size={14} strokeWidth={2} aria-hidden />

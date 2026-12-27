@@ -275,7 +275,7 @@ export function Filters({
           const next = items
             .slice(i + 1)
             .some((v) => !v.operator.includes("null"));
-          const errorId = "dr-error-" + f.id;
+          const errorId = `dr-error-${f.id}`;
           const options = operators.map((op) => ({
             title: op,
             selected: op === f.operator,

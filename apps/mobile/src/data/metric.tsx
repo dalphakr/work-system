@@ -7,7 +7,7 @@ import { unavailable } from "../api";
 import { useAppleContext } from "../ios";
 import { randomId } from "../native";
 import type { Route } from "../navigation";
-import { useReaderDiscussion } from "../reader-discussion";
+
 import { Empty, Page } from "../ui";
 import { useApp, useRead, useScreenState } from "../workspace";
 import { useCloseOnAccessLoss } from "./access";
@@ -18,6 +18,7 @@ import {
   type MenuItem,
   MenuRows,
   ReaderBar,
+  useDataDiscussion,
 } from "./reader";
 import { Properties } from "./table";
 import { groupDigits, type Period, periodBounds, periods } from "./values";
@@ -138,9 +139,9 @@ export function MetricPage({
   });
   const accessError = [data.error, db.error, query.error].find(unavailable);
   useCloseOnAccessLoss(data.isError || query.isError || !!accessError);
-  const discussion = useReaderDiscussion({
-    kind: "data",
-    data: { rdb, metric_view: route.name },
+  const { discussion, refreshDiscussion } = useDataDiscussion({
+    rdb,
+    metric_view: route.name,
   });
   const label = metric?.label || metric?.name || "";
   const values =
@@ -185,7 +186,12 @@ export function MetricPage({
         <DataFailure
           noun="this metric view"
           error={accessError ?? data.error}
-          retry={() => void data.refetch()}
+          retry={() => {
+            refreshDiscussion();
+            if (db.isError) void db.refetch();
+            void data.refetch();
+            if (query.isError && valid) void query.refetch();
+          }}
         />
       ) : !data.isSuccess ? (
         <Loading />

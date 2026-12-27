@@ -409,7 +409,9 @@ function Phone({
   const hasTabs =
     !androidKeyboard &&
     (isRoot ||
-      ["channels", "feed", "issues", "folder"].includes(entry.route.kind));
+      ["channels", "feed", "issues", "folder", "database"].includes(
+        entry.route.kind,
+      ));
   const back = useCallback(() => {
     if (sheets.length) {
       setSheets((v) => v.slice(0, -1));

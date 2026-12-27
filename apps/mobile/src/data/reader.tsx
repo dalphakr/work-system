@@ -1,9 +1,10 @@
+import { useQueryClient } from "@tanstack/react-query";
+import type { DataChannelAddress } from "@work-system/protocol/data-channels";
 import {
   ArrowLeftIcon,
   CheckIcon,
   CircleAlertIcon,
   EllipsisVerticalIcon,
-  LockIcon,
   type LucideIcon,
   MessageCircleIcon,
   MessageCircleMoreIcon,
@@ -14,9 +15,23 @@ import type { ReactNode } from "react";
 import { RequestError, unavailable } from "../api";
 import { type MenuEntry, useAppleBar } from "../ios";
 import { appleUI } from "../native";
-import type { useReaderDiscussion } from "../reader-discussion";
-import { IconButton } from "../ui";
+import { useReaderDiscussion } from "../reader-discussion";
+import { IconButton, Problem } from "../ui";
 import { useApp } from "../workspace";
+
+// A retry after access is restored must recheck canPost independently.
+// A visible database is not evidence of permission to start a discussion.
+export function useDataDiscussion(data: DataChannelAddress) {
+  const cache = useQueryClient();
+  const target = { kind: "data" as const, data };
+  const discussion = useReaderDiscussion(target);
+  const refreshDiscussion = () =>
+    void cache.invalidateQueries({
+      queryKey: ["chat", "discussion", target],
+      exact: true,
+    });
+  return { discussion, refreshDiscussion };
+}
 
 export type MenuItem = MenuEntry & {
   icon?: LucideIcon;
@@ -232,16 +247,7 @@ export function DataFailure({
   center?: boolean;
 }) {
   const offline = !(error instanceof RequestError) || error.status === 0;
-  if (unavailable(error))
-    return (
-      <DataState
-        alert
-        center={center}
-        icon={LockIcon}
-        title={`You don't have access to ${noun}`}
-        text="Ask a database admin for access, then open it again."
-      />
-    );
+  if (unavailable(error)) return <Problem error={error} retry={retry} />;
   return (
     <DataState
       alert

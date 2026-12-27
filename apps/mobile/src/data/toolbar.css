@@ -86,7 +86,7 @@
 .dr-chip svg:not(:first-child) {
   color: var(--m-ink-2);
 }
-.dr-chip::after {
+.dr-chips .dr-chip::after {
   left: -3px;
   right: -3px;
 }
@@ -137,4 +137,18 @@
   .dr-head .dr-tabs small {
     display: none;
   }
+}
+
+.dr-chips[data-icon-only] .dr-chip {
+  padding: 0 7px;
+  gap: 2px;
+}
+.dr-chips[data-icon-only] .dr-chip > span {
+  display: none;
+}
+.dr-chips[data-icon-only] .dr-chip::after {
+  left: 50%;
+  right: auto;
+  width: var(--m-hit);
+  transform: translate(-50%, -50%);
 }

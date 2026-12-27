@@ -16,11 +16,17 @@ import {
 } from "lucide-react";
 import { unavailable } from "../api";
 import type { Route } from "../navigation";
-import { useReaderDiscussion } from "../reader-discussion";
+
 import { Count, Filter, Group, Header, Page, Row, State } from "../ui";
 import { useApp, useRead, useScreenState } from "../workspace";
 import { EntityPage, MetricPage } from "./details";
-import { DataFailure, DataState, ReaderBar, Skeleton } from "./reader";
+import {
+  DataFailure,
+  DataState,
+  ReaderBar,
+  Skeleton,
+  useDataDiscussion,
+} from "./reader";
 import { TableScreen } from "./table";
 import "../files/browser.css";
 import "./data.css";
@@ -152,15 +158,20 @@ function Database({ route }: { route: DatabaseRoute }) {
     rdb = route.rdbId;
   const info = useRead(rdbCommands.get, { rdbId: rdb }, true, "data");
   const name = info.isSuccess ? info.data.display_name : "Database";
-  const schema = useRead(schemaCommands.list, { rdb }, true, "data");
+  const schema = useRead(
+    schemaCommands.list,
+    { rdb, branch: route.branch },
+    true,
+    "data",
+  );
   const entities = useRead(
     listEntities,
-    { rdb, includeManualLinks: true },
+    { rdb, branch: route.branch, includeManualLinks: true },
     true,
     "data",
   );
   const metrics = useRead(listMetrics, { rdb }, true, "data");
-  const discussion = useReaderDiscussion({ kind: "data", data: { rdb } });
+  const { discussion, refreshDiscussion } = useDataDiscussion({ rdb });
   const [term, set] = useScreenState("filter", "");
   const match = (value: string) =>
     value.toLowerCase().includes(term.toLowerCase().trim());
@@ -187,7 +198,13 @@ function Database({ route }: { route: DatabaseRoute }) {
         <DataFailure
           noun="this database"
           error={accessError}
-          retry={() => void info.refetch()}
+          retry={() => {
+            refreshDiscussion();
+            void info.refetch();
+            void schema.refetch();
+            void entities.refetch();
+            void metrics.refetch();
+          }}
         />
       </Page>
     );
@@ -319,10 +336,7 @@ function Schema({ route, schema }: { route: DatabaseRoute; schema: string }) {
   const rows = data.data?.tables.filter((v) =>
     v.name.toLowerCase().includes(term.trim().toLowerCase()),
   );
-  const discussion = useReaderDiscussion({
-    kind: "data",
-    data: { rdb, schema },
-  });
+  const { discussion, refreshDiscussion } = useDataDiscussion({ rdb, schema });
   const accessError = [info.error, data.error].find(unavailable);
   return (
     <Page
@@ -348,7 +362,11 @@ function Schema({ route, schema }: { route: DatabaseRoute; schema: string }) {
         <DataFailure
           noun="this schema"
           error={accessError ?? data.error}
-          retry={() => void data.refetch()}
+          retry={() => {
+            refreshDiscussion();
+            if (info.isError) void info.refetch();
+            void data.refetch();
+          }}
         />
       ) : data.isPending ? (
         <>

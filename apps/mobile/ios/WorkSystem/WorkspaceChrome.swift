@@ -27,6 +27,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
 
     private struct Entry: Decodable {
         let title: String
+        let subtitle: String?
         let image: String?
         let selected: Bool?
         let destructive: Bool?
@@ -395,7 +396,9 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             let children: [UIMenuElement] = entries.compactMap { entry -> UIMenuElement? in
                 let image = entry.image.flatMap { UIImage(systemName: $0) }
                 if let nested = entry.children {
-                    return UIMenu(title: entry.title, image: image, children: menu(nested, token: token).children)
+                    let submenu = UIMenu(title: entry.title, image: image, children: menu(nested, token: token).children)
+                    submenu.subtitle = entry.subtitle
+                    return submenu
                 }
                 guard entry.key != nil || entry.disabled == true else { return nil }
                 var attributes: UIMenuElement.Attributes = []
@@ -403,10 +406,12 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                     attributes.insert(.disabled)
                 }
                 if entry.destructive == true { attributes.insert(.destructive) }
-                return UIAction(title: entry.title, image: image, attributes: attributes,
-                                state: entry.selected == true ? .on : .off) { [weak self] _ in
+                let action = UIAction(title: entry.title, image: image, attributes: attributes,
+                                      state: entry.selected == true ? .on : .off) { [weak self] _ in
                     self?.fire(token, entry.key)
                 }
+                action.subtitle = entry.subtitle
+                return action
             }
             if children.isEmpty { return nil }
             let group = UIMenu(options: .displayInline, children: children)

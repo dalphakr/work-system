@@ -9,7 +9,7 @@ import { useCloseOnAccessLoss } from "./access";
 
 import { describeCount, displayCell } from "./read";
 import { DataState } from "./reader";
-import { Properties } from "./table";
+import { Properties, useOpenRecord } from "./table";
 
 export { MetricPage } from "./metric";
 
@@ -35,6 +35,9 @@ export function EntityPage({
   useCloseOnAccessLoss(state.isError);
   const detail = state.isSuccess ? state.data : undefined,
     entity = detail?.entity;
+  const record = useOpenRecord(
+    detail?.linked.flatMap((link) => link.rows) ?? [],
+  );
   const label =
     entity?.label_column && detail?.row
       ? displayCell(
@@ -115,7 +118,10 @@ export function EntityPage({
                   .map((k) => displayCell(item.values[k], item.references?.[k]))
                   .join(" · ")}
                 onClick={() =>
-                  ui.show(link.table_name, <Properties row={item} />)
+                  ui.show(
+                    link.table_name,
+                    <Properties row={item} record={record} />,
+                  )
                 }
               />
             ))}

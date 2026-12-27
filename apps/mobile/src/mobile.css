@@ -703,7 +703,7 @@ html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
 .m-sheet {
   position: fixed;
   inset: auto 0 0;
-  margin: auto auto 0;
+  margin: 0 auto;
   width: min(100%, 640px);
   max-width: 100vw;
   padding: 0 var(--safe-right) 0 var(--safe-left);
@@ -826,7 +826,9 @@ html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
   min-height: var(--m-hit);
 }
 .m-sheet:not(.f-dialog) {
-  max-height: calc(100% - var(--safe-top) - 24px);
+  /* The panel inherits this limit. A percentage inside the auto-height
+     dialog can resolve against a zero-height box in WKWebView. */
+  max-height: calc(100dvh - var(--safe-top) - 24px);
   background: var(--m-raised);
   border-radius: var(--m-radius-lg) var(--m-radius-lg) 0 0;
   box-shadow: var(--m-shadow);

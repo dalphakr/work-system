@@ -1,4 +1,7 @@
-import type { OriginalTableDescription } from "@work-system/protocol/rdb-structure";
+import type {
+  OriginalRowsPage,
+  OriginalTableDescription,
+} from "@work-system/protocol/rdb-structure";
 
 type Column = OriginalTableDescription["columns"][number];
 export function numeric(type: string) {
@@ -76,4 +79,52 @@ export function periodBounds(period: Period, today: Date) {
     from: start.toISOString().slice(0, 10),
     to: end.toISOString().slice(0, 10),
   };
+}
+
+type Snapshot = Pick<OriginalRowsPage["rows"][number], "values" | "references">;
+
+// Query structural sharing retains cell values and references separately.
+// A change to discussion counts alone does not invalidate the open record.
+export function includesRecord(rows: Snapshot[], record: Snapshot) {
+  return rows.some(
+    (row) =>
+      row.values === record.values && row.references === record.references,
+  );
+}
+
+// Stage ordinary data edits until refresh. Never retain a previous set of
+// cells across a relation change, failed read or reference redaction.
+export function holdRows(
+  previous: OriginalRowsPage[] | undefined,
+  incoming: OriginalRowsPage[] | undefined,
+) {
+  if (
+    !previous?.length ||
+    !incoming?.length ||
+    previous === incoming ||
+    previous.length !== incoming.length
+  )
+    return false;
+  let edited = false;
+  for (const [i, page] of incoming.entries()) {
+    const before = previous[i];
+    if (!before || before.relationOid !== page.relationOid) return false;
+    if (page === before) continue;
+    if (
+      page.rows.some(
+        (row) => row.references && Object.keys(row.references).length,
+      ) ||
+      before.rows.some(
+        (row) => row.references && Object.keys(row.references).length,
+      )
+    )
+      return false;
+    if (
+      page.row_count !== before.row_count ||
+      page.rows.length !== before.rows.length ||
+      page.rows.some((row, n) => row.values !== before.rows[n]?.values)
+    )
+      edited = true;
+  }
+  return edited;
 }

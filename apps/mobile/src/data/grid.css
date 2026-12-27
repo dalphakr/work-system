@@ -58,8 +58,8 @@
   font: inherit;
   color: inherit;
 }
-.dr-grid th button:disabled {
-  opacity: 1;
+.dr-grid th button[aria-disabled="true"] {
+  cursor: default;
 }
 .dr-grid th button > span {
   min-width: 0;

@@ -10,25 +10,40 @@ import {
 import {
   ChevronRightIcon,
   CopyIcon,
-  FunnelIcon,
   KeyRoundIcon,
   MessageCircleIcon,
   NetworkIcon,
   RefreshCwIcon,
   Table2Icon,
 } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { unavailable } from "../api";
 import type { Route } from "../navigation";
 import { useReaderDiscussion } from "../reader-discussion";
-import { Group, IconButton, Page, Row } from "../ui";
+import { Empty, Group, IconButton, Page, Row } from "../ui";
 import { useApp, useCopy, useRead, useScreenState } from "../workspace";
 import { useCloseOnAccessLoss } from "./access";
 import { Grid } from "./grid";
 import { Columns, Filters } from "./options";
 import { describeCount, displayCell, entityKey, type RowValues } from "./read";
-import { DataFailure, DataState, ReaderBar, Skeleton } from "./reader";
-import { filterLabel, type Options, TableTabs, Toolbar } from "./toolbar";
+import {
+  DataFailure,
+  DataState,
+  ReaderBar,
+  Skeleton,
+  useDataDiscussion,
+} from "./reader";
+import { type Options, TableTabs, Toolbar } from "./toolbar";
+
+import { holdRows, includesRecord } from "./values";
 
 type TableRoute = Extract<Route, { kind: "table" }>;
 type Column = OriginalTableDescription["columns"][number];
@@ -38,15 +53,36 @@ type Values = {
   references?: Record<string, ProductCellReference>;
 };
 
+// Close the detached sheet if a successful read masks or removes its data.
+export function useOpenRecord(records: Values[]) {
+  const ui = useApp();
+  const record = useRef<Values | null>(null);
+  const close = useEffectEvent(ui.close);
+  useLayoutEffect(() => {
+    const active = record.current;
+    if (active && !includesRecord(records, active)) close();
+  }, [records]);
+  return record;
+}
+
 export function Properties({
   row,
   columns,
+  record,
 }: {
+  record?: RefObject<Values | null>;
   row: Values;
   columns?: Column[];
 }) {
   const copy = useCopy(),
     ui = useApp();
+  useLayoutEffect(() => {
+    if (!record) return;
+    record.current = row;
+    return () => {
+      if (record.current === row) record.current = null;
+    };
+  }, [record, row]);
   const names = columns?.map((c) => c.name) ?? Object.keys(row.values);
   return (
     <dl className="m-fields">
@@ -96,7 +132,9 @@ function RowSheet({
   row,
   route,
   columns,
+  record,
 }: {
+  record: RefObject<Values | null>;
   row: RecordRow;
   route: TableRoute;
   columns: Column[];
@@ -160,7 +198,7 @@ function RowSheet({
               </Group>
             ) : null;
           })}
-      <Properties row={row} columns={columns} />
+      <Properties row={row} columns={columns} record={record} />
     </>
   );
 }
@@ -289,35 +327,25 @@ const noRows: RecordRow[] = [];
 // Background reads check access even while a sheet or a table setting is open.
 // Keep an unchanged reading position on ordinary cell edits, never on a
 // failed read, a changed relation, or a change to protected references.
-function useRowPages(pages: OriginalRowsPage[] | undefined, key: string) {
-  const [previous, setPrevious] = useState({ key, pages });
-  const incoming = pages?.[0],
-    current = previous.pages?.[0];
-  const reset =
-    key !== previous.key ||
-    !incoming ||
-    !current ||
-    current.relationOid !== incoming.relationOid ||
-    pages?.length !== previous.pages?.length;
-  const changed = !reset && previous.pages !== pages;
-  const sensitive =
-    changed &&
-    [pages, previous.pages].some((data) =>
-      data?.some((page) =>
-        page.rows.some(
-          (row) => row.references && Object.keys(row.references).length > 0,
-        ),
-      ),
-    );
-  if (
-    (reset || sensitive) &&
-    (previous.pages !== pages || key !== previous.key)
-  )
-    setPrevious({ key, pages });
+function useRowPages(
+  pages: OriginalRowsPage[] | undefined,
+  key: string,
+  columns: Column[],
+) {
+  const [previous, setPrevious] = useState({ key, pages, columns });
+  const matches = key === previous.key && previous.columns === columns;
+  const changed = matches && holdRows(previous.pages, pages);
+  if (!changed && (!matches || previous.pages !== pages))
+    setPrevious({ key, pages, columns });
   return {
-    display: changed && !sensitive ? previous.pages : pages,
-    changed: changed && !sensitive,
-    accept: () => setPrevious({ key, pages }),
+    display: changed ? previous.pages : pages,
+    changed,
+    accept: (response: OriginalRowsPage[]) =>
+      setPrevious((prev) =>
+        prev.key === key && prev.columns === columns && prev.pages
+          ? { key, pages: response, columns }
+          : prev,
+      ),
   };
 }
 
@@ -370,13 +398,14 @@ export function TableScreen({ route }: { route: TableRoute }) {
   });
   const copy = useCopy();
   const db = useRead(rdbCommands.get, { rdbId: route.rdbId }, true, "data");
-  const discussion = useReaderDiscussion({ kind: "data", data: source });
+  const { discussion, refreshDiscussion } = useDataDiscussion(source);
   const accessError = [info.error, rows.error, db.error].find(unavailable);
   const failed =
     !!accessError || info.isError || (tab === "rows" && rows.isError);
   useCloseOnAccessLoss(failed);
   const [panel, edit] = useState<"columns" | "filter">();
   const scroll = useRef<HTMLDivElement>(null);
+  const measured = useRef(new Map<string, number>());
   const columns =
     info.isSuccess && !accessError ? info.data.columns : noColumns;
   const restoredHidden = useMemo(() => {
@@ -392,7 +421,8 @@ export function TableScreen({ route }: { route: TableRoute }) {
   const valid = info.isSuccess && !accessError && !missingKey;
   const result = useRowPages(
     valid && rows.isSuccess ? rows.data.pages : undefined,
-    JSON.stringify([request, route.branch, columns]),
+    JSON.stringify([request, route.branch]),
+    columns,
   );
   const first = result.display?.[0];
   const list = useMemo(
@@ -403,30 +433,42 @@ export function TableScreen({ route }: { route: TableRoute }) {
     ? describeCount(first.row_count, first.count_kind)
     : undefined;
   const refresh = () => {
-    result.accept();
+    refreshDiscussion();
     void info.refetch();
     if (db.isError) void db.refetch();
-    if (info.isSuccess && !missingKey && (tab === "rows" || rows.isError))
-      void rows.refetch();
+    if (
+      !missingKey &&
+      ((info.isSuccess && tab === "rows") ||
+        (rows.isError && (!target || info.isSuccess)))
+    )
+      void rows.refetch().then((updated) => {
+        if (updated.isSuccess) result.accept(updated.data.pages);
+      });
   };
+  const record = useOpenRecord(list);
   const open = useCallback(
     (index: number) => {
       const row = list[index];
       if (!row) return;
       ui.show(
         `Row ${index + 1}`,
-        <RowSheet row={row} columns={columns} route={route} />,
+        <RowSheet row={row} columns={columns} route={route} record={record} />,
         { large: true },
       );
     },
-    [ui, columns, route, list],
+    [ui, columns, route, list, record],
   );
   function apply(patch: Partial<Options>) {
     set((prev) => ({ ...prev, ...patch }));
+    // Applying a filter happens on a separate page after the table unmounts.
+    ui.scroll.set(ui.entryId, 0);
     scroll.current?.scrollTo(0, 0);
   }
   useLayoutEffect(() => {
-    if (failed || !valid) edit(undefined);
+    if (failed || !valid) {
+      measured.current.clear();
+      edit(undefined);
+    }
   }, [failed, valid]);
   if (panel && valid && !failed) {
     const close = () => edit(undefined);
@@ -616,6 +658,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
         <Grid
           name={route.table}
           scroller={scroll}
+          measured={measured}
           columns={visible}
           first={first?.rows ?? noRows}
           rows={list}
@@ -636,7 +679,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
                     ? `${list.length} of ${count}`
                     : list.length === 1
                       ? "1 row"
-                      : "All " + describeCount(list.length, "exact")}
+                      : `All ${describeCount(list.length, "exact")}`}
                 </span>
                 {rows.hasNextPage && (
                   <button
@@ -653,20 +696,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
                 )}
               </div>
             ) : filters.length ? (
-              <DataState
-                icon={FunnelIcon}
-                title="No rows match these filters"
-                text={filters.map(filterLabel).join(" · ")}
-                action={
-                  <button
-                    type="button"
-                    className="dr-button"
-                    onClick={() => apply({ filters: [] })}
-                  >
-                    Clear filters
-                  </button>
-                }
-              />
+              <Empty>No rows.</Empty>
             ) : target ? (
               <p role="alert">This row is no longer available.</p>
             ) : (

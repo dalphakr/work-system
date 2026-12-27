@@ -14,7 +14,7 @@ import type { Filter, Sort } from "./read";
 import { type MenuItem, MenuRows } from "./reader";
 
 export type Options = { filters: Filter[]; sort?: Sort; hidden: string[] };
-export const filterLabel = (f: Filter) =>
+const filterLabel = (f: Filter) =>
   [f.column, f.operator, ...("value" in f ? [f.value] : [])].join(" ");
 
 export function TableTabs({
@@ -97,6 +97,29 @@ export function Toolbar({
   const ui = useApp();
   const { sort, filters, hidden } = options;
   const configured = !!(sort || filters.length || hidden.length);
+  const chips = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const bar = chips.current;
+    if (!bar) return;
+    let active = true;
+    const fit = () => {
+      if (!active) return;
+      bar.removeAttribute("data-icon-only");
+      if (!configured && bar.scrollWidth > bar.clientWidth) {
+        bar.setAttribute("data-icon-only", "");
+      }
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(bar);
+    observer.observe(document.documentElement);
+    fit();
+    if (document.fonts?.status === "loading")
+      void document.fonts.ready.then(fit);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [configured]);
   const items: MenuItem[][] = [
     [
       {
@@ -133,7 +156,7 @@ export function Toolbar({
   const shown = `${columns.length - hidden.length} of ${columns.length} columns`;
   return (
     <div className="dr-tools" role="toolbar" aria-label="Table view">
-      <div className="dr-chips">
+      <div className="dr-chips" ref={chips}>
         <button
           className="dr-chip"
           type="button"

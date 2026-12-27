@@ -1,3 +1,6 @@
+.dark .dr-settings {
+  --m-control-line: #6b6b6b;
+}
 .dr-settings .m-scroll {
   padding-top: 8px;
   padding-bottom: calc(var(--bottom) + 12px);
@@ -63,7 +66,7 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  border: 1.5px solid var(--m-control-line, var(--m-ink-2));
+  border: 1.5px solid var(--m-control-line, #8a8a8a);
   display: grid;
   place-items: center;
   color: transparent;
