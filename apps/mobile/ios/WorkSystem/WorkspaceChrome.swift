@@ -91,6 +91,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     private var atRoot = false
     private var keyboardLimit: NSLayoutConstraint?
     private var listLimit: NSLayoutConstraint?
+    private weak var workspaceLimit: NSLayoutConstraint?
     private var keyboardFrame: CGRect?
     private var previousKeyboard: CGFloat = 0
     private var constraints: [NSLayoutConstraint] = []
@@ -108,7 +109,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     private func selectedMessagesIcon() -> UIImage? {
         let symbol = "bubble.left.and.bubble.right"
         let asset = UIImageAsset()
-        for (vertical, points) in [(UIUserInterfaceSizeClass.regular, CGFloat(23)), (.compact, 17)] {
+        for (vertical, points) in [(UIUserInterfaceSizeClass.regular, CGFloat(22.7)), (.compact, 16.9)] {
             for legibility in [UILegibilityWeight.regular, .bold] {
                 let size = UIImage.SymbolConfiguration(pointSize: points,
                     weight: legibility == .bold ? .regular : .light)
@@ -117,11 +118,14 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                       let face = UIImage(systemName: symbol + ".fill", withConfiguration: front) else {
                     return UIImage(systemName: symbol + ".fill")
                 }
+                let ringBounds = CGRect(origin: .zero, size: rings.size).inset(by: rings.alignmentRectInsets)
+                let faceBounds = CGRect(origin: .zero, size: face.size).inset(by: face.alignmentRectInsets)
+                let baseline = rings.size.height - rings.baselineOffsetFromBottom
+                let origin = CGPoint(x: ringBounds.midX - faceBounds.midX,
+                                     y: baseline - (face.size.height - face.baselineOffsetFromBottom))
                 let image = UIGraphicsImageRenderer(size: rings.size).image { _ in
                     rings.withTintColor(.black, renderingMode: .alwaysOriginal).draw(at: .zero)
-                    face.withRenderingMode(.alwaysOriginal).draw(
-                        at: CGPoint(x: (rings.size.width - face.size.width) / 2,
-                                    y: (rings.size.height - face.size.height) / 2))
+                    face.withRenderingMode(.alwaysOriginal).draw(at: origin)
                 }
                 let traits = UITraitCollection(traitsFrom: [
                     UITraitCollection(verticalSizeClass: vertical),
@@ -316,6 +320,10 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         guard let surface = page?.viewIfLoaded, let browser, browser.superview === surface,
               browser.window != nil, !browser.bounds.isEmpty else { return }
         let safe = surface.safeAreaLayoutGuide.layoutFrame
+        if let limit = workspaceLimit, let bar = underlyingBar, bar.root == true {
+            let width = workspaceButtonWidth(bar, available: safe.width)
+            if limit.constant != width { limit.constant = width }
+        }
         let showsList = atRoot && !overlay && !tabBar.isHidden && tabBar.window != nil
         let barY = showsList ? tabBar.convert(tabBar.bounds, to: surface).minY : surface.bounds.maxY
         let end = showsList && barY > 0 ? min(safe.maxY, barY) : surface.bounds.maxY
@@ -495,6 +503,46 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         return UIMenu(title: title, children: sections)
     }
 
+    private func workspaceButtonWidth(_ bar: Bar, available: CGFloat) -> CGFloat {
+        // Keep a gap between the glass groups, even when the name truncates.
+        let actions = bar.actions?.count ?? (bar.action == nil ? 0 : 1)
+        return max(44, available - 48 - 44 * CGFloat(actions))
+    }
+
+    private func workspaceButton(_ bar: Bar, groups: [[Entry]]) -> UIBarButtonItem {
+        var style = UIButton.Configuration.plain()
+        style.title = bar.title
+        style.titleLineBreakMode = .byTruncatingTail
+        style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { input in
+            var output = input
+            output.font = UIFont.preferredFont(forTextStyle: .headline)
+            return output
+        }
+        style.baseForegroundColor = .label
+        style.image = UIImage(systemName: "chevron.down",
+                              withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))?
+            .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
+        style.imagePlacement = .trailing
+        style.imagePadding = 6
+        style.contentInsets = .init(top: 0, leading: 14, bottom: 0, trailing: 14)
+        let button = UIButton(configuration: style)
+        button.titleLabel?.numberOfLines = 1
+        button.titleLabel?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.imageView?.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.menu = menu(groups, token: bar.token)
+        button.showsMenuAsPrimaryAction = true
+        button.accessibilityLabel = "Workspace, " + bar.title
+        button.accessibilityIdentifier = "mobile.workspace"
+        button.accessibilityUserInputLabels = [bar.title, "Workspace"] + (bar.aliases ?? [])
+        let available = view.safeAreaLayoutGuide.layoutFrame.width
+        let limit = button.widthAnchor.constraint(lessThanOrEqualToConstant: workspaceButtonWidth(bar, available: available))
+        workspaceLimit = limit
+        NSLayoutConstraint.activate([limit, button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)])
+        let item = UIBarButtonItem(customView: button)
+        if #available(iOS 26.0, *) { item.hidesSharedBackground = false }
+        return item
+    }
+
     private func apply(_ bar: Bar) {
         guard let page else { return }
         let token = bar.token
@@ -503,12 +551,9 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         item.title = bar.root == true ? nil : bar.title
         item.titleView = nil
         item.leftBarButtonItem = nil
+        workspaceLimit = nil
         if let groups = bar.menu, bar.root == true {
-            let workspace = UIBarButtonItem(title: bar.title, menu: menu(groups, token: token))
-            workspace.accessibilityLabel = "Workspace, " + bar.title
-            workspace.accessibilityIdentifier = "mobile.workspace"
-            workspace.accessibilityUserInputLabels = [bar.title, "Workspace"] + (bar.aliases ?? [])
-            item.leftBarButtonItem = workspace
+            item.leftBarButtonItem = workspaceButton(bar, groups: groups)
         } else if let back = bar.back {
             let action = UIAction(title: "Back", image: UIImage(systemName: "chevron.backward")) { [weak self] _ in
                 self?.fire(token, back)
