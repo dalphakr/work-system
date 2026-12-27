@@ -1411,3 +1411,62 @@ test("a delayed caption read follows its project video, never a different file",
   );
   expect(content).toBe(track.content);
 });
+
+test("returning Home restores only row counts and a sent file opens from overflow", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  await page.setViewportSize({ width: 412, height: 915 });
+  const saved = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith("ws-mobile:home-rows:"))
+        .map((key) => JSON.parse(localStorage.getItem(key) || "null")),
+    );
+  await signIn(page, scenario);
+  await expect.poll(saved).toEqual([{ workspace: 4, projects: [3] }]);
+  const hold = phone.delayNext(c.listChannels.name);
+  try {
+    await page.reload();
+    await expect.poll(() => hold.received).toBe(true);
+    const workspace = page.getByRole("region", { name: "Workspace channels" });
+    const projects = page.getByRole("region", {
+      name: "Projects",
+      exact: true,
+    });
+    await expect(workspace.locator(".f-skel.icon")).toHaveCount(4);
+    await expect(projects.locator(".f-skel.icon")).toHaveCount(4);
+    await expect(text(page, "Dashboard")).toHaveCount(0);
+    await expect(text(page, "discussion")).toHaveCount(0);
+    await expect(button(page, "Sent")).toBeEnabled();
+  } finally {
+    hold.release();
+  }
+  await expect(text(page, "discussion")).toBeVisible();
+  await button(page, "Sent").click();
+  const files = page.getByRole("button", {
+    name: /3 files: Campaign\.pdf, Outline\.wav, Campaign notes\.md/,
+  });
+  await expect(files).toHaveCount(1);
+  await expect(files.locator(".att-chip.more")).toHaveText("+1");
+  await page.setViewportSize({ width: 320, height: 640 });
+  const overflow = files.locator(".att-chip.more");
+  await expect(overflow).toHaveText("+2");
+  await overflow.click();
+  await expect(text(page, "Campaign notes.md")).toBeVisible();
+  await text(page, "Campaign notes.md").click();
+  await expect(text(page, "This is a read-only attachment.")).toBeVisible();
+  await button(page, "Back").click();
+  await expect(text(page, "Outline.wav")).toBeVisible();
+  await button(page, "Back").click();
+  await expect(files).toHaveCount(1);
+  await button(page, "Back").click();
+  await page.locator(".ab-ws").click();
+  await button(page, "Sign out").click();
+  await dialog(page)
+    .getByRole("button", { name: "Sign out", exact: true })
+    .click();
+  await expect(page.getByPlaceholder("team.example.com")).toBeVisible();
+  expect(await saved()).toEqual([]);
+});
