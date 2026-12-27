@@ -1,14 +1,14 @@
 import {
-  fileCommands,
   issuePriority,
   issueStatus,
   type Project,
   projectCommands,
 } from "@work-system/protocol/projects";
-import { FileIcon, FolderClosedIcon } from "lucide-react";
+import { FolderClosedIcon } from "lucide-react";
 import { useState } from "react";
+import { ProjectFiles } from "./composer-files";
 import type { Draft } from "./drafts";
-import { Filter, Group, Row, State } from "./ui";
+import { Group, Row, State } from "./ui";
 import { usePeople, useProjects, useRead } from "./workspace";
 
 export function FilePicker({
@@ -22,67 +22,37 @@ export function FilePicker({
 }) {
   const projects = useProjects();
   const [id, pick] = useState(projectId);
-  const [filter, setFilter] = useState(term);
-  const project = projects.data?.projects.find((p) => p.id === id);
-  const files = useRead(
-    fileCommands.listTree,
-    { projectId: id ?? "" },
-    !!id,
-    "files",
-  );
-  if (!project)
-    return (
-      <Group>
-        <State
-          query={projects}
-          empty={!projects.data?.projects.length && "No joined projects yet."}
-        >
-          {projects.data?.projects.map((p) => (
-            <Row
-              key={p.id}
-              label={p.name}
-              icon={FolderClosedIcon}
-              onClick={() => pick(p.id)}
-              arrow
-            />
-          ))}
-        </State>
-      </Group>
-    );
-  const choices = files.data?.paths
-    .filter((path) => path.toLowerCase().includes(filter.toLowerCase()))
-    .slice(0, 100);
+  const joined = projects.isSuccess ? projects.data.projects : [];
+  const project = joined.find((p) => p.id === id);
   return (
-    <>
-      <div className="m-compose-file-search">
-        <Filter
-          value={filter}
-          onChange={setFilter}
-          label="Search files"
-          placeholder={`Search files in ${project.name}`}
+    <div className="m-file-picker">
+      {project ? (
+        <ProjectFiles
+          key={project.id}
+          project={project}
+          term={term}
+          changeProject={joined.length > 1 ? () => pick(undefined) : undefined}
+          select={select}
         />
-      </div>
-      <Group
-        title={project.name}
-        action={
-          <button type="button" onClick={() => pick(undefined)}>
-            Change project
-          </button>
-        }
-      >
-        <State query={files} empty={!choices?.length && "No matching files."}>
-          {choices?.map((path) => (
-            <Row
-              key={path}
-              icon={FileIcon}
-              label={path.split("/").at(-1)}
-              detail={path}
-              onClick={() => select(project, path)}
-            />
-          ))}
-        </State>
-      </Group>
-    </>
+      ) : (
+        <Group>
+          <State
+            query={projects}
+            empty={!joined.length && "No joined projects yet."}
+          >
+            {joined.map((p) => (
+              <Row
+                key={p.id}
+                label={p.name}
+                icon={FolderClosedIcon}
+                onClick={() => pick(p.id)}
+                arrow
+              />
+            ))}
+          </State>
+        </Group>
+      )}
+    </div>
   );
 }
 
