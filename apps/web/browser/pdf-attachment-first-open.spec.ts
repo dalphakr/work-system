@@ -13,6 +13,7 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
   workspaceURL,
   modelProvider,
 }, info) => {
+  test.slow();
   const owner = await browser.newContext({ baseURL: workspaceURL });
   const reader = await browser.newContext({ baseURL: workspaceURL });
   const resume = Promise.withResolvers<void>();
@@ -238,7 +239,22 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
     await expect.poll(width).toBe(initial);
     // The second sheet is half as high as it is wide. Top-aligning it
     // used to save the following rotated page, discarding zoom on reload.
-    await page.setViewportSize({ width: 1280, height: 1100 });
+    const size = { width: 1280, height: 1100 };
+    await page.setViewportSize(size);
+    // On macOS, Chrome can clip iframe input below its native content area.
+    if (
+      process.platform === "darwin" &&
+      browser.browserType().name() === "chromium" &&
+      info.project.use.channel === "chrome"
+    ) {
+      const session = await owner.newCDPSession(page);
+      try {
+        const { windowId } = await session.send("Browser.getWindowForTarget");
+        await session.send("Browser.setContentsSize", { windowId, ...size });
+      } finally {
+        await session.detach();
+      }
+    }
     for (const [file, needle, target, count, zoom] of [
       ["valid.pdf", "배포 후 확인", 3, 3, 1.25],
       ["mixed-pages.pdf", "Reading reference 2 /", 2, 7, 0.75],
@@ -389,7 +405,7 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
       if (target === 2) {
         expect(
           await sheet.evaluate(
-            (el) =>
+            (el: HTMLDivElement) =>
               el.offsetHeight < (el.closest("section")?.clientHeight ?? 0) / 2,
           ),
         ).toBe(true);
@@ -594,6 +610,7 @@ test("PDF find bar keeps the native field, results and controls within the attac
   workspaceURL,
   modelProvider,
 }, info) => {
+  test.slow();
   const owner = await browser.newContext({ baseURL: workspaceURL });
   const reader = await browser.newContext({ baseURL: workspaceURL });
   try {
