@@ -33,7 +33,7 @@ xcodebuild -version |tee "$out/version.txt"
 echo "$runtime" >> "$out/version.txt"
 failed=0
 compiled=0
-for model in iPhone-SE-3rd-generation iPhone-13-mini; do
+for model in iPhone-16-Pro iPhone-SE-3rd-generation iPhone-13-mini iPhone-16-Pro-Max; do
     device=$(xcrun simctl create "Native Gestures" "com.apple.CoreSimulator.SimDeviceType.$model" "$runtime")
     dest="$out/$model"
     mkdir "$dest"
@@ -45,9 +45,9 @@ for model in iPhone-SE-3rd-generation iPhone-13-mini; do
     fi
     xcrun simctl bootstatus "$device"
     xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3 || true
-    if [[ "$model" == "iPhone-13-mini" || "$model" == "iPhone-SE-3rd-generation" ]]; then
+    if [[ "$model" == "iPhone-13-mini" || "$model" == "iPhone-SE-3rd-generation" || "$model" == "iPhone-16-Pro" ]]; then
         xcrun simctl ui "$device" content_size large
-        date +%s > "$dest/recording-start.txt"
+        python3 -c 'import time;print(time.time())' > "$dest/recording-start.txt"
         xcrun simctl io "$device" recordVideo "$dest/active.mov" > "$dest/recording.log" 2>&1 &
         rec=$!
     fi
@@ -66,7 +66,7 @@ for model in iPhone-SE-3rd-generation iPhone-13-mini; do
         xcrun xcresulttool export attachments --path "$result" --output-path "$dest/attachments" || true
     fi
     if docs=$(xcrun simctl get_app_container "$device" app.work-system.studies.touches data); then
-        find "$docs/Documents/" -type f \( -name '*-traits.json' -o -name '*-events.json' \) -exec cp {} "$dest/" \;
+        find "$docs/Documents/" -type f \( -name '*-traits.json' -o -name '*-events.json' -o -name '*-transitions.json' \) -exec cp {} "$dest/" \;
     fi
     dispose
     if ! [[ -f "$dest/busy-traits.json" ]]; then
@@ -76,10 +76,24 @@ for model in iPhone-SE-3rd-generation iPhone-13-mini; do
 import json, sys
 from pathlib import Path
 base=Path(sys.argv[1])
-for key in ("counts","busy","dark","F1","F2","F3"):
+for key in ("counts","busy","dark","hide","hideDark","system","F1","F2","F3","F4","F5"):
     info=json.loads((base/(key+"-traits.json")).read_text())
     print(info)
     assert info["reduced"]==key.startswith("F")
+    print("Transition samples",key)
+    seen=json.loads((base/(key+"-transitions.json")).read_text())
+    if key=="system":
+        print([(row["layout"],row["selected"],row["dark"]) for row in seen])
+        requested={("inline",False),("inline",True),("stacked",False),("stacked",True)}
+        measured={(x["layout"],x["dark"]) for x in seen if x["selected"]==1}
+        assert requested==measured, (requested-measured)
+    if key!="counts":
+        for row in seen:
+            if row['indicators']!=["dot" if (i!=row["selected"] or not key.startswith("hide")) and i<3 else "" for i in range(5)]:
+                print("Unexpected indicators",row)
+                raise AssertionError("Unexpected indicator state during a transition")
+            if row["badges"]!=["●" if x=="dot" else "" for x in row["indicators"]]:
+                print("Transient discrepancy on first frame",row)
 PY
     then
         failed=1

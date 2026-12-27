@@ -15,6 +15,40 @@ final class TouchApp: UIResponder, UIApplicationDelegate {
 // Keep input delivery separate from the selected-state readout.
 final class StudyWindow: UIWindow {
     private var log = [[String:Any]]()
+    private var changes = [[String:Any]]()
+    private var lastKey = ""
+    private var link: CADisplayLink?
+    private let run = ProcessInfo.processInfo.environment["TOUCH_CASE"] ?? "none"
+    private let folder = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+
+    func recordTransitions() {
+        link = CADisplayLink(target:self,selector:#selector(observeDisplay))
+        link?.add(to:.main,forMode:.common)
+    }
+
+    @objc private func observeDisplay() {
+        guard let root = rootViewController as? TabStudy else { return }
+        let chosen = root.selectedIndex
+        let dark = root.traitCollection.userInterfaceStyle == .dark
+        let reduced = UIAccessibility.isReduceTransparencyEnabled
+        let key = "\(chosen)/\(dark)/\(reduced)/\(root.layoutName)"
+        guard key != lastKey else { return }
+        lastKey = key
+        let badges = root.badgeValues.map { $0 ?? "" }
+        let values = root.spokenValues.map { $0 ?? "" }
+        let entry: [String: Any] = [
+            "time": Date().timeIntervalSince1970, "selected":chosen, "layout":root.layoutName,
+            "dark":dark, "reduced":reduced, "badges":badges, "spokenValues":values,
+            "indicators":root.indicators.map { $0 ?? "" },
+        ]
+        changes.append(entry)
+        let output=folder.appendingPathComponent(run+"-transitions.json")
+        let copy=changes
+        DispatchQueue.main.async {
+            try? JSONSerialization.data(withJSONObject:copy,options:.sortedKeys).write(to:output,options:.atomic)
+        }
+    }
+
     override func sendEvent(_ event: UIEvent) {
         super.sendEvent(event)
         guard event.type == .touches, let touch = event.allTouches?.first,
@@ -25,18 +59,14 @@ final class StudyWindow: UIWindow {
         let row:[String:Any] = ["time":now,"phase":touch.phase.rawValue,"x":location.x,"y":location.y,"selected":controller.selectedIndex]
         log.append(row)
         let snapshot=log
-        let run=ProcessInfo.processInfo.environment["TOUCH_CASE"] ?? "none"
         DispatchQueue.main.async {
-            let output=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent(run+"-events.json")
+            let output=self.folder.appendingPathComponent(self.run+"-events.json")
             try? JSONSerialization.data(withJSONObject:snapshot,options:.sortedKeys).write(to:output,options:.atomic)
         }
     }
 }
 
-final class TouchScene: UIResponder, UIWindowSceneDelegate, UITabBarControllerDelegate {
-    func tabBarController(_ controller: UITabBarController, didSelect viewController: UIViewController) {
-        (controller as? TabStudy)?.applyBadges()
-    }
+final class TouchScene: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
@@ -44,22 +74,30 @@ final class TouchScene: UIResponder, UIWindowSceneDelegate, UITabBarControllerDe
         let run = ProcessInfo.processInfo.environment["TOUCH_CASE"] ?? "base"
         let primary = run == "counts"
         let settings = run.hasPrefix("F")
-        let screen = TabStudy(variant: primary ? "count-9" : "count-9-busy", section: settings ? 3 : 0, unread: true)
-        screen.delegate = self
-        if run == "F3" {
+        let halo = run == "F4" || run == "F5"
+        let comparison = run == "hide" || run == "hideDark"
+        let variant = primary ? "count-9" : (halo ? "dots-halo" : (comparison ? "dots-hide-open" : "dots"))
+        let screen = TabStudy(variant: variant, section: run == "F1" ? 3 : 0, unread: true)
+        if run == "F3" || run == "F5" {
             screen.traitOverrides.preferredContentSizeCategory = .extraExtraLarge
         } else if settings {
             screen.traitOverrides.preferredContentSizeCategory = .large
         }
         let window = StudyWindow(windowScene: scene)
         self.window = window
-        window.overrideUserInterfaceStyle = run == "F3" || run == "dark" ? .dark : .light
+        if run != "system" {
+            window.overrideUserInterfaceStyle = run == "F3" || run == "F5" || run == "dark" || run == "hideDark" ? .dark : .light
+        }
         window.rootViewController = screen
         window.makeKeyAndVisible()
+        window.recordTransitions()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
-            if run == "F2" || run == "F3" { screen.showScrolledContent() }
+            let behind = settings && run != "F1"
+            let natural = behind ? screen.showContentBehindMarks() : false
             let facts: [String:Any] = [
-                "case": run, "reduced": UIAccessibility.isReduceTransparencyEnabled,
+                "case": run, "variant": variant, "selected":screen.selectedIndex,
+                "layout":screen.layoutName, "indicators":screen.indicators.map { $0 ?? "" },
+                "behind":behind, "natural":natural, "reduced": UIAccessibility.isReduceTransparencyEnabled,
                 "system": UIApplication.shared.preferredContentSizeCategory.rawValue,
                 "root": screen.traitCollection.preferredContentSizeCategory.rawValue,
                 "effective": screen.tabBar.traitCollection.preferredContentSizeCategory.rawValue,

@@ -35,7 +35,7 @@ final class PhoneFlow: XCTestCase {
             XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout:15))
             settle(1)
         }
-        for state in ["counts","busy","dark"] {
+        for state in ["counts","busy","dark","hide","hideDark"] {
             show(state)
             mark(state+"-start","Home",state)
             for (idx,name) in ["DMs","Activity","Files","Data","Home"].enumerated() {
@@ -85,6 +85,43 @@ final class PhoneFlow: XCTestCase {
             }
             app.terminate()
         }
+        let device = XCUIDevice.shared
+        let previousTheme = device.appearance
+        let previousOrientation = device.orientation
+        defer {
+            if previousTheme != .unspecified { device.appearance = previousTheme }
+            device.orientation = previousOrientation
+        }
+        device.appearance = .light
+        device.orientation = .portrait
+        show("system")
+        let direct = app.tabBars.buttons["DMs"].firstMatch
+        func checkDirect(_ key: String) {
+            settle(0.9)
+            if !direct.wait(for:\.isSelected,toEqual:true,timeout:6) { missed.append(key) }
+            mark(key,"DMs","system")
+        }
+        direct.tap()
+        checkDirect("system-select")
+        direct.tap()
+        checkDirect("system-reselect")
+        device.orientation = .landscapeLeft
+        checkDirect("system-landscape")
+        device.appearance = .dark
+        checkDirect("system-dark-landscape")
+        device.orientation = .portrait
+        checkDirect("system-dark-portrait")
+        device.appearance = .light
+        checkDirect("system-light-portrait")
+        let source = direct.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let finish = app.tabBars.buttons["Files"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        print("TAB_DRAG",Date().timeIntervalSince1970)
+        source.press(forDuration: 0.35, thenDragTo: finish, withVelocity: .slow, thenHoldForDuration: 0.3)
+        settle(1.2)
+        let selected = labels.first(where: { app.tabBars.buttons[$0].firstMatch.isSelected }) ?? "Missing"
+        print("TAB_DRAG_SELECTION",selected)
+        mark("system-drag",selected,"system")
+        app.terminate()
         let prefs=XCUIApplication(bundleIdentifier:"com.apple.Preferences")
         prefs.launchArguments = ["-AppleLanguages","(en)","-AppleLocale","en_US"]
         prefs.launch()
@@ -199,9 +236,9 @@ final class PhoneFlow: XCTestCase {
         // The outer harness creates a separate virtual device for this
         // test and deletes it on exit, including all temporary settings.
         prefs.terminate()
-        for state in ["F1","F2","F3"] {
+        for state in ["F1","F2","F3","F4","F5"] {
             show(state)
-            mark(state,"Files",state)
+            mark(state,state == "F1" ? "Files" : "Home",state)
             app.terminate()
         }
         XCTAssertTrue(missed.isEmpty, "Unselected taps: "+String(describing:missed))
