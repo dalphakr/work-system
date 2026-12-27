@@ -53,6 +53,7 @@ export function tabMarks(
 
 export type MenuEntry = {
   title: string;
+  subtitle?: string;
   image?: string;
   run?: () => void;
   destructive?: boolean;
@@ -94,6 +95,7 @@ function encoded(
       .map((items) =>
         items.map((entry) => ({
           title: entry.title,
+          subtitle: entry.subtitle,
           image: entry.image,
           selected: entry.selected,
           disabled: entry.disabled,
