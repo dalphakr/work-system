@@ -1,6 +1,6 @@
 final class PhoneFlow: XCTestCase {
     @MainActor
-    func testResetInviteAndFirstMessage() throws {
+    func testInviteAndFirstMessage() throws {
         let p=Phone(self)
         let env=ProcessInfo.processInfo.environment
         func sample(_ field:String) throws -> String {
@@ -62,55 +62,9 @@ final class PhoneFlow: XCTestCase {
             p.wait(p.web.buttons[kind=="RESET" ? "Set a new password":"Accept invitation"],"Account form")
             _=keyboard.waitForNonExistence(timeout:4)
         }
-        try open("RESET")
-        p.capture("141-reset")
+        // The reset and sign-out flow was captured independently.
+        // Start this invitation with a fresh iPhone installation.
         let secret=p.web.secureTextFields.firstMatch
-        type(secret,try sample("PASS1"))
-        p.exact("Set a new password")
-        p.text("Password updated.")
-        p.capture("142-reset-done")
-        type(secret,"wrong")
-        p.exact("Sign in")
-        p.text("Incorrect email or password.")
-        p.capture("143-wrong-password")
-        secret.coordinate(withNormalizedOffset:CGVector(dx:0.88,dy:0.5)).tap()
-        p.wait(keyboard,"Correct the test password")
-        pause()
-        let erase = keyboard.descendants(matching:.any).matching(
-            NSPredicate(format:"(label ==[c] %@ OR identifier ==[c] %@)","delete","delete")
-        ).firstMatch
-        p.wait(erase,"Delete key")
-        for _ in 0..<5 {
-            if (secret.value as? String ?? "").isEmpty {break}
-            erase.tap()
-        }
-        pause()
-        if !(secret.value as? String ?? "").isEmpty {
-            p.capture("password-correction-diagnostic")
-            // A cold launch must never retain failed credentials.
-            p.app.terminate()
-            p.app.launch()
-            p.wait(p.web.buttons["Sign in"].firstMatch,"Known workspace")
-            let email=p.wait(p.web.textFields["Email"].firstMatch,"User email")
-            if (email.value as? String ?? "").isEmpty { type(email,try sample("EMAIL")) }
-            XCTAssertEqual((secret.value as? String ?? "").count,0,"Forget the rejected credential")
-            type(secret,try sample("PASS1"))
-        } else {
-            secret.typeText(try sample("PASS1"))
-        }
-        pause()
-        p.exact("Sign in")
-        let team = p.button("discussion")
-        if !team.waitForExistence(timeout: 90) {
-            p.capture("reset-load-stalled")
-            throw NSError(domain:"Test workspace did not finish loading",code:1)
-        }
-        p.waitUntilLoaded()
-        p.capture("144-team-home")
-        p.native("mobile.workspace")
-        p.native("Sign out")
-        p.exact("Sign out")
-        XCTAssertTrue(p.web.buttons["Continue"].firstMatch.waitForExistence(timeout: 38))
         try open("INVITE")
         p.capture("145-invite")
         type(p.web.textFields["Name"],try sample("NAME"))
@@ -133,7 +87,17 @@ final class PhoneFlow: XCTestCase {
         }
         XCTAssertTrue(keyboard.waitForNonExistence(timeout:5))
         pause()
-        type(secret,try sample("PASS2"))
+        let invitedPassword=try sample("PASS2")
+        type(secret,invitedPassword)
+        if (secret.value as? String ?? "").isEmpty {
+            pause(1.8)
+            if (secret.value as? String ?? "").isEmpty {type(secret,invitedPassword)}
+        }
+        if (secret.value as? String ?? "").isEmpty {
+            p.capture("empty-invitation-password")
+            throw NSError(domain:"The typed password is not in the form",code:1)
+        }
+        pause(0.8)
         p.exact("Accept invitation")
         XCTAssertTrue(p.button("Browse channels").waitForExistence(timeout: 72))
         p.waitUntilLoaded()
