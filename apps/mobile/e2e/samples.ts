@@ -65,6 +65,7 @@ export interface Scenario {
   password: string;
   memberId: string;
   peerId: string;
+  minaId: string;
   peerEmail: string;
   peerPassword: string;
   projectId: string;
@@ -603,6 +604,7 @@ export const test = base.extend<{ scenario: Scenario }>({
         password,
         memberId,
         peerId,
+        minaId,
         peerEmail,
         peerPassword,
         projectId,

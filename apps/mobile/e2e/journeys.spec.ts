@@ -149,7 +149,15 @@ test("a channel, a group direct message and a one-to-one message reach the right
   await signIn(page, scenario);
   await button(page, "Add a workspace channel").click();
   await text(page, "Create a channel").click();
-  await page.getByLabel("Channel name", { exact: true }).fill("product-review");
+  const channelName = page.getByLabel("Channel name", { exact: true });
+  const description = page.getByLabel("Description", { exact: true });
+  await channelName.fill("discussion");
+  await description.fill("Weekly review agenda");
+  await button(page, "Create").click();
+  await expect(channelName).toHaveAccessibleDescription(/A channel with this name already exists\./);
+  await expect(channelName).toHaveValue("discussion");
+  await expect(description).toHaveValue("Weekly review agenda");
+  await channelName.fill("product-review");
   await button(page, "Create").click();
   await expect(dialog(page)).toHaveCount(0);
   await field(page).fill("New channel agenda");
@@ -161,14 +169,19 @@ test("a channel, a group direct message and a one-to-one message reach the right
   await button(page, "New message").click();
   await text(page, "Anna Park").click();
   await text(page, "Mina Kim").click();
-  // This pair already belongs to Launch team. Do not silently duplicate it.
-  await expect(button(page, "Open conversation")).toBeEnabled();
-  await expect(text(page, "Launch team")).toBeVisible();
-  await expect(page.getByLabel(/Group name/)).toHaveCount(0);
-  await button(page, "Remove Mina Kim").click();
+  await button(page, "Next").click();
+  await expect(
+    page.getByRole("button", { name: /^Open Launch team/ }),
+  ).toBeVisible();
+  await button(page, "Edit").click();
+  await button(page, "Remove Mina Kim, mina@example.test").click();
   await text(page, "Sofia Tan").click();
-  await page.getByLabel(/Group name/).fill("Design leads");
-  await button(page, "Create group").click();
+  await button(page, "Next").click();
+  await page.getByLabel("New group name").fill("Design leads");
+  await expect(
+    page.getByRole("button", { name: /^Open Launch team/ }),
+  ).toHaveCount(0);
+  await button(page, "Create new group").click();
   await field(page).fill("Group check-in");
   await button(page, "Send").click();
   await expect(posted(page, "Group check-in")).toBeVisible();
@@ -2451,4 +2464,132 @@ test("a blocked Send never queues a reply and an unrelated upload cannot hide a 
   const message = (await get())[0]?.body ?? "";
   expect(message.match(/attachment:\/\//g)).toHaveLength(2);
   expect(message).toMatch(/Campaign brief\.pdf[\s\S]*Notes\.md/);
+});
+
+test("Hangul search highlights retain PDF glyph positions across pages and rotation", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  await signIn(page, scenario);
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await text(page, "Dashboard").click();
+  await text(page, "assets").click();
+  await text(page, "안내서.pdf").click();
+  await expect(page.locator(".m-pdf-paper canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
+  async function search(query: string, expected: string) {
+    await page.getByRole("searchbox").fill(query);
+    await expect(text(page, expected)).toBeVisible();
+  }
+  async function hit(n: number, width: number) {
+    const active = page.locator(
+      `.m-pdf-paper[aria-label="Page ${n}"] rect[data-current]`,
+    );
+    await expect(active).toHaveAttribute("x", "22");
+    await expect
+      .poll(async () => Number(await active.getAttribute("width")))
+      .toBeCloseTo(width);
+    await expect(active).toBeInViewport();
+  }
+  await button(page, "Find in PDF").click();
+  await search("한", "1 of 3");
+  await hit(2, 11);
+  await button(page, "Next result").click();
+  await expect(text(page, "2 of 3")).toBeVisible();
+  await hit(2, 11);
+  await button(page, "Next result").click();
+  await hit(3, 11);
+  await button(page, "Close find").click();
+  await expect(page.locator("rect[data-find]")).toHaveCount(0);
+  await button(page, "File menu").click();
+  await text(page, "Rotate").click();
+  await button(page, "Find in PDF").click();
+  await search("한 변", "1 of 1");
+  await hit(2, 25.52);
+  await expect(page.locator("rect[data-current]")).toHaveAttribute(
+    "transform",
+    /rotate\(90\)/,
+  );
+  await button(page, "Close find").click();
+  await button(page, "Back").click();
+  await expect(text(page, "안내서.pdf")).toBeVisible();
+  expect(phone.commands).toContain(fileCommands.read.name);
+});
+
+test("opening a closed group and then creating one with the same people keeps their histories separate", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  const open = c.listDirect.output.parse(
+    await scenario.owner(c.listDirect.name, {}),
+  );
+  const original = open.find((room) => room.groupName === "Launch team");
+  expect(original).toBeDefined();
+  if (!original) throw Error("Missing Launch team");
+  await scenario.owner(c.closeDirect.name, { channelId: original.id });
+  await signIn(page, scenario);
+  await page.getByRole("tab", { name: "DMs" }).click();
+  await expect(text(page, "Anna Park")).toBeVisible();
+  await expect(text(page, "Launch team")).toHaveCount(0);
+  async function choose() {
+    await button(page, "New message").click();
+    await text(page, "Mina Kim").click();
+    await text(page, "Anna Park").click();
+    await button(page, "Next").click();
+    await expect(button(page, "Create new group")).toBeEnabled();
+  }
+  async function send(body: string) {
+    await field(page).fill(body);
+    await button(page, "Send").click();
+    await expect(posted(page, body)).toBeVisible();
+    await button(page, "Back").click();
+    await expect(button(page, "New message")).toBeVisible();
+  }
+  await choose();
+  await page.getByRole("button", { name: /^Open Launch team/ }).click();
+  await send("Original group only");
+  expect(phone.commands).not.toContain(c.createGroup.name);
+  await choose();
+  await expect(
+    page.getByRole("button", { name: /^Open Launch team/ }),
+  ).toBeVisible();
+  await page.getByLabel("New group name").fill("Release planning");
+  await button(page, "Create new group").click();
+  await expect(field(page)).toBeVisible();
+  await expect(posted(page, "Original group only")).toHaveCount(0);
+  await send("New group only");
+  expect(phone.commands.filter((n) => n === c.createGroup.name)).toHaveLength(
+    1,
+  );
+  const groups = c.listDirect.output.parse(
+    await scenario.owner(c.listDirect.name, {
+      memberIds: [scenario.peerId, scenario.minaId],
+    }),
+  );
+  expect(groups).toHaveLength(2);
+  const other = groups.find((room) => room.groupName === "Release planning");
+  expect(other?.id).toBeTruthy();
+  expect(other?.id).not.toBe(original.id);
+  for (const [channelId, expected] of [
+    [original.id, "Original group only"],
+    [other?.id, "New group only"],
+  ]) {
+    const data = c.listThreads.output.parse(
+      await scenario.guest(c.listThreads.name, { channelId }),
+    );
+    expect(data.threads.map((post) => post.body)).toEqual([expected]);
+  }
+  await choose();
+  await expect(
+    page.getByRole("button", { name: /^Open Launch team/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Open Release planning/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /^Open Launch team/ }).click();
+  await expect(posted(page, "Original group only")).toBeVisible();
+  await expect(posted(page, "New group only")).toHaveCount(0);
 });
