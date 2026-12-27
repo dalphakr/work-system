@@ -31,8 +31,8 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @work-system/mobile build
           pnpm exec playwright install chromium
-          MOBILE_STUDY=feedback python3 ../study/qa/mobile-keyboard/prepare.py
-      - name: Check retry and media loading on an iPhone simulator
+          MOBILE_STUDY=playback python3 ../study/qa/mobile-keyboard/prepare.py
+      - name: Check public access and media playback on an iPhone simulator
         working-directory: product
         env:
           MOBILE_MEDIA_LIMITS: '1'

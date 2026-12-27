@@ -23,7 +23,8 @@ s = s.replace("""                address.tap()
                 capture("88-local-confirm")""")
 reading = os.environ.get("MOBILE_STUDY", "reading") == "reading"
 feedback = os.environ.get("MOBILE_STUDY") == "feedback"
-tests = Path(__file__).with_name("Feedback.swift" if feedback else "Reading.swift" if reading else "Keyboard.swift").read_text()
+playback = os.environ.get("MOBILE_STUDY") == "playback"
+tests = Path(__file__).with_name("Playback.swift" if playback else "Feedback.swift" if feedback else "Reading.swift" if reading else "Keyboard.swift").read_text()
 extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ.get("EXTRA_SCREENS") else ""
 if reading and os.environ.get("STUDY_RETAKES"):
     for name in ["BDirect", "CDirectDraft", "DEmoji", "FShare", "ILongPress"]:
@@ -48,6 +49,33 @@ probe.write_text(begin+"""}) => {
   expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);
 });
 """)
+if playback:
+    # Sign in as a workspace member who has not joined Warehouse.
+    target.write_text(target.read_text().replace('"jinsu@example.test"', '"anna@example.test"'))
+    fixture = root / "e2e/samples.ts"
+    seed = fixture.read_text()
+    assert seed.count("password: randomUUID(),") == 1
+    seed = seed.replace("password: randomUUID(),", 'password: email === "anna@example.test" ? readerSecret : randomUUID(),')
+    seed = seed.replace('const peerId = await invite(', 'const readerSecret = randomUUID(); const peerId = await invite(')
+    seed = seed.replace('const database = await table(owner, memberId);', """const database = await table(owner, memberId);
+      const current = async () => rdbCommands.list.output.parse(
+        await guest(rdbCommands.list.name,{})).rdbs.find((item) => item.id === database);
+      if ((await current())?.visibility !== "public")
+        await owner("rdb.update", {rdbId:database,visibility:"public"});
+      if ((await current())?.my_role)
+        await guest(rdbCommands.leave.name,{rdbId:database});
+      if ((await current())?.my_role !== null)
+        throw Error("Expected a public database.");
+      const visible = await guest("table.rows", {rdb:database, schema:"sales", table:"orders"});
+      if (!visible.rows.some((v) => v.values.customer === "Anna Park"))
+        throw Error("Expected at least one public row.");""")
+    seed = seed.replace("        password,\n        memberId,", "        password:readerSecret,\n        memberId,")
+    assert "password:readerSecret" in seed
+    fixture.write_text(seed)
+    probe.write_text(probe.read_text().replace(
+        '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);',
+        """  console.log("Server media responses", scenario.mediaResponses);
+  expect(scenario.mediaResponses).toEqual(expect.arrayContaining([200,204]));"""))
 if reading:
     probe.write_text(probe.read_text().replace(
         '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);',
