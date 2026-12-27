@@ -43,7 +43,14 @@ import {
   UsersRoundIcon,
   XIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type Channel,
   type CommandOutput,
@@ -68,7 +75,7 @@ import {
   supportsSubChannels,
 } from "./foundation-state";
 import { type MenuEntry, useAppleContext } from "./ios";
-import { appleUI } from "./native";
+import { appleUI, isForeground, observe } from "./native";
 import { firstLine, isDirect, nameOf, relativeTime } from "./navigation";
 import { useHold } from "./press";
 import {
@@ -858,8 +865,40 @@ export function NewDM() {
   return <PeoplePicker />;
 }
 
+// UIKit reports the new viewport when New message hides the root tabs.
+// Focus in that WKWebView callback, before another task loses the gesture.
+function focusNewMessage(field: HTMLInputElement) {
+  const events = new AbortController();
+  const detach = observe(({ event }) => {
+    if (event === "insets") focus();
+    if (event === "pause") cancel();
+  });
+  // Keep keyboard navigation available even if the host sends no layout event.
+  const fallback = window.setTimeout(focus, 250);
+  function cancel() {
+    detach();
+    window.clearTimeout(fallback);
+    events.abort();
+  }
+  function focus() {
+    cancel();
+    if (
+      field.isConnected &&
+      isForeground() &&
+      document.activeElement === document.body
+    )
+      field.focus({ preventScroll: true });
+  }
+  for (const type of ["focusin", "pointerdown", "keydown"])
+    document.addEventListener(type, cancel, {
+      capture: true,
+      signal: events.signal,
+    });
+  return cancel;
+}
+
 function PeoplePicker({ channel }: { channel?: Channel }) {
-  const { me, api, root, popRoute, toast } = useApp();
+  const { me, api, root, popRoute, toast, entryId, screens } = useApp();
   const task = useTask(),
     cache = useQueryClient(),
     people = usePeople();
@@ -881,9 +920,17 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
   const [filter, set] = useScreenState("recipient-query", "");
   const [name, setName] = useScreenState("group-name", "");
   const input = useRef<HTMLInputElement>(null);
+  const nativeDM = appleUI && !channel;
+  const [firstVisit] = useState(
+    () => !screens.get(entryId)?.has("recipient-query"),
+  );
+  useLayoutEffect(() => {
+    if (nativeDM && firstVisit && input.current)
+      return focusNewMessage(input.current);
+  }, [nativeDM, firstVisit]);
   useEffect(() => {
-    input.current?.focus({ preventScroll: true });
-  }, []);
+    if (!nativeDM) input.current?.focus({ preventScroll: true });
+  }, [nativeDM]);
   const group = !channel && ids.length > 1;
   const self = me.member.id;
   const groups = useRead(c.listDirect, { memberIds: [...ids].sort() }, group);
@@ -1019,7 +1066,13 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
     >
       <div className="f-sticky f-recipient-field">
         <div className="f-tokens m-focus-field flush">
-          <span className="to">{channel ? "Add:" : "To:"}</span>
+          {channel ? (
+            <span className="to">Add:</span>
+          ) : (
+            <label className="to" htmlFor="dm-recipient">
+              To:
+            </label>
+          )}
           {ids.map((id) => {
             const person = people.people.get(id);
             return (
@@ -1049,6 +1102,7 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
           })}
           <input
             ref={input}
+            id={channel ? undefined : "dm-recipient"}
             aria-label={channel ? "Add people" : "To"}
             value={filter}
             placeholder={ids.length ? "Add more" : "Name or email"}
@@ -1821,7 +1875,12 @@ export function useChannelMenu(channel: Channel | Room, quick = false) {
   useEffect(() => {
     if (appleUI && task.error) toast(messageOf(task.error));
   }, [toast, task.error]);
-  return groups;
+  if (!appleUI || quick) return groups;
+  return groups.map((group) =>
+    group.map((item) =>
+      item.value ? { ...item, subtitle: item.value } : item,
+    ),
+  );
 }
 function ChoiceRow({
   item,

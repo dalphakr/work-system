@@ -1891,9 +1891,17 @@ export function Search({
       : section === "channels"
         ? channels
         : people;
-  const filtered = Object.values(criteria).some(
-    (v) => v && v !== "all" && v !== "any" && v !== "relevance",
-  );
+  const filtered =
+    section === "threads" &&
+    Object.values(criteria).some(
+      (v) => v && v !== "all" && v !== "any" && v !== "relevance",
+    );
+  const noMatches =
+    section === "threads"
+      ? !rows.length && !results.hasNextPage
+      : section === "channels"
+        ? !channels.data?.results.length && people.isSuccess && !groups.length
+        : !people.data?.members.length;
   const current = term.trim() === query;
   return (
     <Page
@@ -2005,7 +2013,28 @@ export function Search({
           retry={() => active.refetch()}
         />
       ) : (
-        <section aria-label="Results">
+        <section className="search-results" aria-label="Results">
+          {noMatches && (
+            <EmptyList
+              icon={SearchIcon}
+              title={`No ${section === "threads" ? "messages" : section} match “${query}”`}
+              action={
+                filtered && (
+                  <button
+                    type="button"
+                    className="f-btn outlined"
+                    onClick={() => update({})}
+                  >
+                    Clear filters
+                  </button>
+                )
+              }
+            >
+              {filtered
+                ? "Remove a filter or try other words."
+                : "Try other words or check the spelling."}
+            </EmptyList>
+          )}
           {section === "threads" && (
             <>
               {rows.map((v) => {
@@ -2052,27 +2081,6 @@ export function Search({
                   </button>
                 );
               })}
-              {!rows.length && !results.hasNextPage && (
-                <EmptyList
-                  icon={SearchIcon}
-                  title={`No messages match “${query}”`}
-                  action={
-                    filtered && (
-                      <button
-                        type="button"
-                        className="f-btn outlined"
-                        onClick={() => update({})}
-                      >
-                        Clear filters
-                      </button>
-                    )
-                  }
-                >
-                  {filtered
-                    ? "Remove a filter or try other words."
-                    : "Try other words or check the spelling."}
-                </EmptyList>
-              )}
               <NextPage query={results} label="Searching" />
             </>
           )}
@@ -2143,21 +2151,10 @@ export function Search({
                   retry={() => void people.refetch()}
                 />
               )}
-              {!channels.data?.results.length &&
-                !groups.length &&
-                people.isSuccess && (
-                  <EmptyList
-                    icon={HashIcon}
-                    title={`No channels match “${query}”`}
-                  />
-                )}
             </>
           )}
           {section === "people" && (
-            <State
-              query={people}
-              empty={!people.data?.members.length && "No matches."}
-            >
+            <State query={people}>
               {people.data?.members.map((v) => {
                 const member = directory.people.get(v.id);
                 const inactive = member?.active === false;

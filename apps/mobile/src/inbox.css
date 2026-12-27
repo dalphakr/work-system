@@ -197,6 +197,9 @@ html[data-text="large"] .f-note-row .sentence > span {
 .search-top {
   padding: 4px var(--m-gutter) 8px;
 }
+.search-results > .f-empty {
+  overflow-wrap: anywhere;
+}
 .f-result {
   position: relative;
   display: block;
