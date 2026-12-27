@@ -384,6 +384,23 @@ test("conversation exclusions apply before cursors and counters without changing
     earlier.summaries.preceding.summary,
     /<thread |<following |Private answer/,
   );
+  assert.equal(latest.summaries.preceding.bylines, undefined);
+  const { summary: markdown, bylines } = earlier.summaries.preceding;
+  assert.ok(bylines?.length);
+  let cursor = 0;
+  const lines = bylines.map((line) => {
+    assert.ok(Number.isFinite(Date.parse(line.postedAt)));
+    const body = markdown.slice(cursor, cursor + line.codeUnits);
+    cursor += line.codeUnits + 2;
+    return [line.threadId, line.author, body];
+  });
+  assert.equal(cursor - 2, markdown.length);
+  assert.deepEqual(lines.slice(0, 2), [
+    [visible.id, "Reader", "Published sample"],
+    [reply.id, "Reader", "Public answer"],
+  ]);
+  assert.ok(lines.some(([id, name]) => id === ordinary.id && name === "Peer"));
+  assert.ok(lines.every(([id]) => id !== hiddenReply.id));
   const authored = "Keep **these notes** and the literal example `</thread>`.";
   await call("context.editThread", {
     threadId: reference.id,
@@ -396,6 +413,7 @@ test("conversation exclusions apply before cursors and counters without changing
     summariesOnly: true,
   });
   assert.equal(edited.summaries.preceding.summary, authored);
+  assert.equal(edited.summaries.preceding.bylines, undefined);
   assert.equal(edited.summaries.preceding.editedBy, me.id);
   // This deleted post is only an entry point to a private reply. The
   // author's desktop can still open it, but it has no mobile content.

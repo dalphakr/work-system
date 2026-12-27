@@ -9,7 +9,7 @@ import {
   RotateCwIcon,
   Undo2Icon,
 } from "lucide-react";
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { messageOf, RequestError, type Thread, unavailable } from "./api";
 import { DocumentBody } from "./body";
 import { MessagePerson } from "./channels";
@@ -23,6 +23,7 @@ import {
   summaryLinks,
   summaryRequest,
   validSummary,
+  writtenMessages,
 } from "./context-summary";
 import { EmptyList } from "./foundation-list";
 import { internalLink, readerAddress } from "./links";
@@ -56,13 +57,22 @@ function Skeleton() {
   );
 }
 
+const sourceTime = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 // Summaries are their own Markdown, with no file ordinals from the post.
 // Resolve a project link through the reader only when the person opens it.
 const ContextText = memo(function ContextText({
   summary,
   original,
   thread,
+  messages,
 }: {
+  messages?: ReturnType<typeof writtenMessages>;
   summary?: string;
   original?: string;
   thread: Thread;
@@ -138,10 +148,29 @@ const ContextText = memo(function ContextText({
             },
           }}
         >
-          <MarkdownView
-            source={summaryLinks(summary ?? "").markdown}
-            taskCheckboxesDisabled
-          />
+          {messages ? (
+            <ol className="ctx-written" aria-label="Earlier messages, as sent">
+              {messages.map(({ threadId, author, postedAt, body }) => (
+                <li key={threadId}>
+                  <p className="ctx-written-meta">
+                    <b>{author}</b>
+                    <time dateTime={postedAt}>
+                      {sourceTime.format(new Date(postedAt))}
+                    </time>
+                  </p>
+                  <MarkdownView
+                    source={summaryLinks(body).markdown}
+                    taskCheckboxesDisabled
+                  />
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <MarkdownView
+              source={summaryLinks(summary ?? "").markdown}
+              taskCheckboxesDisabled
+            />
+          )}
         </MarkdownFileProvider>
       )}
     </div>
@@ -227,6 +256,10 @@ export function ThreadContext({ id }: { id: string }) {
       ? summaryContent(read.data, part, thread.body)
       : undefined;
   const saved = content?.saved;
+  const messages = useMemo(
+    () => (part === "preceding" ? writtenMessages(read.data) : undefined),
+    [part, read.data],
+  );
   const author = saved?.editedBy && people.get(saved.editedBy);
   const editable =
     !revoked && !!thread && canEditSummary(channel.data, read.data, part);
@@ -383,9 +416,16 @@ export function ThreadContext({ id }: { id: string }) {
           <>
             <div className="ctx-status">
               {part === "preceding" && (
-                <p className="ctx-line">Built from its sources</p>
+                <p className="ctx-line">
+                  Built from{" "}
+                  {channel.data &&
+                  (channel.data.type === "project" ||
+                    channel.data.type === "workspace")
+                    ? `# ${channel.data.name}`
+                    : "its sources"}
+                </p>
               )}
-              {!saved?.summary ? (
+              {!saved?.summary || messages ? (
                 <p className="ctx-line">Sent as written. No summary yet.</p>
               ) : (
                 <div className="ctx-row">
@@ -453,6 +493,7 @@ export function ThreadContext({ id }: { id: string }) {
               )}
             </div>
             <ContextText
+              messages={messages}
               summary={saved?.summary}
               original={content.original}
               thread={detail.data.thread}

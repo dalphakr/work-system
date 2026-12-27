@@ -1581,6 +1581,59 @@ test("returning Home restores only row counts and a sent file opens from overflo
   expect(await saved()).toEqual([]);
 });
 
+test("Earlier attributes raw public messages without mistaking blank lines for a new author", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  const { owner, guest, channelId } = scenario;
+  const send = (
+    author: typeof owner,
+    body: string,
+    visibility: "public" | "private" = "public",
+  ) =>
+    author(c.createThread.name, {
+      id: randomUUID(),
+      channelId,
+      body,
+      visibility,
+    });
+  await send(guest, "One detail for the phone.\n\nKeep the title short.");
+  await send(owner, "Not for the mobile reader.", "private");
+  await send(owner, "저장하면 알려 주세요.");
+  const title = "Where should this go next?";
+  await send(guest, title);
+  await signIn(page, scenario);
+  await text(page, "discussion").click();
+  await posted(page, title).click();
+  await button(page, "Thread menu").click();
+  await button(page, "View context").click();
+  await expect(text(page, "Sent as written. No summary yet.")).toBeVisible();
+  const list = page.getByRole("list", { name: "Earlier messages, as sent" });
+  const first = list
+    .locator(":scope > li")
+    .filter({ hasText: "Keep the title short." });
+  await expect(first).toContainText("Anna Park");
+  await expect(first).toContainText("One detail for the phone.");
+  await expect(first.locator("time")).toHaveAttribute(
+    "datetime",
+    /^\d{4}-\d{2}-/,
+  );
+  await expect(list.locator(":scope > li").last()).toContainText("Jinsu Choi");
+  await expect(list.locator(":scope > li").last()).toContainText(
+    "저장하면 알려 주세요.",
+  );
+  await expect(list).not.toContainText("Not for the mobile reader.");
+  await expect(list).not.toContainText("posted_at=");
+  await expect(list).not.toContainText(title);
+  await page.screenshot({
+    path: info.outputPath("earlier-public-sources.png"),
+  });
+  await button(page, "Back").click();
+  await expect(posted(page, title)).toBeVisible();
+  expect(phone.commands).not.toContain(c.createThread.name);
+});
+
 test("a reader can type after returning from context and keep an earlier reply in view", async ({
   page,
   scenario,
@@ -1627,7 +1680,22 @@ test("a reader can type after returning from context and keep an earlier reply i
     parentThreadId: scenario.threadId,
     body: note,
   });
-  await expect(button(page, "New replies")).toBeVisible();
+  const latest = button(page, "New replies");
+  await expect(latest).toBeVisible();
+  const jump = await latest.evaluate((el) => {
+    const { left, right, top, bottom, height } = el.getBoundingClientRect();
+    const draft = el.closest(".m-page")?.querySelector(".m-compose-card");
+    const at = (y: number) =>
+      el.contains(document.elementFromPoint((left + right) / 2, y));
+    return {
+      target: Math.round(height + 8),
+      before: at(top - 3),
+      after: at(bottom + 3),
+      gap: Math.round((draft?.getBoundingClientRect().top ?? 0) - bottom),
+    };
+  });
+  expect([44, 48]).toContain(jump.target);
+  expect(jump).toMatchObject({ before: true, after: true, gap: 12 });
   expect(await scroll.evaluate((el) => el.scrollTop)).toBeLessThan(2);
   await button(page, "New replies").click();
   await expect(text(page, note)).toBeInViewport({ ratio: 1 });

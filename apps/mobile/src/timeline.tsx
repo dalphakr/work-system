@@ -788,11 +788,11 @@ function Conversation({
           {(view.newer || later) && (
             <div className="m-jump">
               <button
-                className="m-outline"
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => move()}
               >
-                <ArrowDownIcon size={16} />
+                <ArrowDownIcon size={18} aria-hidden />
                 {later ? "Jump to latest" : "New messages"}
               </button>
             </div>
@@ -1418,8 +1418,12 @@ function Replies({
         <>
           {view.newer && section === "Replies" && (
             <div className="m-jump">
-              <button type="button" className="m-outline" onClick={showLatest}>
-                <ArrowDownIcon size={16} /> New replies
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={showLatest}
+              >
+                <ArrowDownIcon size={18} aria-hidden /> New replies
               </button>
             </div>
           )}

@@ -138,6 +138,15 @@ function receive(text: string) {
       root.classList.toggle("dark", packet.dark);
       root.style.colorScheme = packet.dark ? "dark" : "light";
     }
+    if (
+      packet.event === "insets" &&
+      typeof packet.keyboard === "number" &&
+      typeof document !== "undefined"
+    )
+      document.documentElement.toggleAttribute(
+        "data-keyboard",
+        packet.keyboard > 0,
+      );
     if (packet.event === "insets" && appleUI) {
       const root = document.documentElement;
       root.dataset.apple = "true";

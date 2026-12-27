@@ -127,10 +127,51 @@
   z-index: 3;
 }
 .m-jump button {
-  border-radius: 22px;
+  position: absolute;
+  bottom: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(var(--m-hit) - 8px);
+  padding: 0 14px 0 12px;
+  border-radius: 999px;
+  font: var(--t-label);
+  font-weight: 600;
+  font-size: min(0.875rem, 20px);
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--primary-foreground);
+  background: var(--primary);
   box-shadow: var(--m-shadow-float);
-  transform: translateY(-36px);
-  background: var(--m-canvas);
+}
+.m-jump button::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+.m-jump button:where(:active) {
+  opacity: 0.85;
+}
+/* Reserve a full target above the writing surface. A picker temporarily
+   owns this space, but the jump must return when the picker closes. */
+.m-jump:has(+ .m-compose :is(.m-suggestions, .m-compose-file-search)) {
+  visibility: hidden;
+}
+:root:is([data-text="large"], [data-keyboard])
+  .m-jump
+  + .m-compose:not(:has(.m-suggestions, .m-compose-file-search)) {
+  padding-top: calc(var(--m-hit) + 8px);
+}
+:where(:root:is([data-text="large"], [data-keyboard]))
+  .m-jump:where(:has(+ .m-compose))
+  button {
+  top: 4px;
+  bottom: auto;
+  right: var(--m-gutter);
+  padding-inline: 10px 12px;
+  color: var(--m-ink);
+  background: var(--m-raised);
+  box-shadow: inset 0 0 0 1px var(--m-line-strong);
 }
 .m-event {
   width: 100%;

@@ -119,6 +119,35 @@ export function summaryMarkdown({ text, references }: SummaryDraft) {
   return source + text.slice(at);
 }
 
+// Offsets describe the original Markdown, including blank lines and links.
+// A partial or stale set of bylines must never misattribute a message.
+export function writtenMessages(data: ThreadSummary | undefined) {
+  const part = data?.summaries.preceding;
+  if (!part?.bylines?.length || data?.preceding !== undefined || part.editedBy)
+    return;
+  const sources = new Set(part.sources);
+  const items = [];
+  let at = 0;
+  for (const { threadId, author, postedAt, codeUnits } of part.bylines) {
+    if (
+      !sources.delete(threadId) ||
+      !Number.isFinite(Date.parse(postedAt)) ||
+      codeUnits < 1
+    )
+      return;
+    if (at) {
+      if (!part.summary.startsWith("\n\n", at)) return;
+      at += 2;
+    }
+    const body = part.summary.slice(at, at + codeUnits);
+    if (body.length !== codeUnits) return;
+    at += codeUnits;
+    items.push({ threadId, author, postedAt, body });
+  }
+  if (at !== part.summary.length) return;
+  return items.sort((a, b) => Date.parse(a.postedAt) - Date.parse(b.postedAt));
+}
+
 export function summaryRequest(threadId: string, part: SummaryPart) {
   return { threadId, parts: [part], summariesOnly: true as const };
 }

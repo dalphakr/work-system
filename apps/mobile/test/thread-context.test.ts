@@ -10,6 +10,7 @@ import {
   summaryMarkdown,
   summaryRequest,
   summaryResetCopy,
+  writtenMessages,
 } from "../src/context-summary.ts";
 import { active, pop, push, rootNavigation } from "../src/navigation.ts";
 
@@ -317,4 +318,58 @@ test("each reset is bound to the displayed edit and cannot be repeated after rec
       );
     }
   }
+});
+
+test("the earlier message reader keeps paragraphs together and ignores incomplete or legacy bylines", () => {
+  const first = "초안 👋\n\n[Plan](/projects/a/files/June.md)";
+  const second = "Looks good.";
+  const bylines = [
+    {
+      threadId: "one",
+      author: "Mina",
+      postedAt: "2026-12-24T07:40:00Z",
+      codeUnits: first.length,
+    },
+    {
+      threadId: "two",
+      author: "Anna",
+      postedAt: "2026-12-24T07:52:00Z",
+      codeUnits: second.length,
+    },
+  ];
+  const preceding = {
+    ...summary,
+    editedBy: null,
+    summary: `${first}\n\n${second}`,
+    bylines,
+    sources: ["one", "two"],
+    changesSinceEdit: 0,
+  };
+  const data = { threadId: "current", summaries: { preceding } };
+  assert.deepEqual(
+    writtenMessages(data)?.map((m) => [m.author, m.body]),
+    [
+      ["Mina", first],
+      ["Anna", second],
+    ],
+  );
+  for (const patch of [
+    { editedBy: "Anna" },
+    { bylines: undefined },
+    { sources: ["one"] },
+    { summary: `${first}${second}` },
+    { summary: `${preceding.summary}extra` },
+  ]) {
+    assert.equal(
+      writtenMessages({
+        ...data,
+        summaries: { preceding: { ...preceding, ...patch } },
+      }),
+      undefined,
+    );
+  }
+  assert.equal(
+    writtenMessages({ ...data, preceding: "<thread>internal</thread>" }),
+    undefined,
+  );
 });

@@ -98,6 +98,34 @@
 .ctx-body {
   padding: 8px var(--ctx-gutter) 24px;
 }
+.ctx-written {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ctx-written-meta {
+  margin: 0 0 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  overflow-wrap: anywhere;
+}
+.ctx-written-meta b {
+  font: var(--t-label);
+  font-weight: 600;
+  color: var(--m-ink);
+}
+.ctx-written-meta time {
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+.ctx-written .work-markdown-body > :last-child {
+  margin-bottom: 0;
+}
 .ctx-body.m-markdown .work-markdown-body {
   font: var(--t-body);
   color: var(--m-ink);
