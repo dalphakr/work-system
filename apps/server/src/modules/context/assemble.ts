@@ -98,7 +98,7 @@ export function summaryBylines(pieces: Piece[]) {
   for (const piece of pieces) {
     if (!piece.markdown) continue;
     if (!piece.bylines) return;
-    bylines.push(...piece.bylines);
+    for (const byline of piece.bylines) bylines.push(byline);
   }
   return bylines.length ? bylines : undefined;
 }
