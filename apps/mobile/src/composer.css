@@ -652,7 +652,7 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
 html:not([data-input="keyboard"]) .m-compose button:focus {
   outline: none;
 }
-.m-compose-tools {
+.m-tool-line {
   display: flex;
   align-items: center;
   padding: 0 0 2px 4px;
@@ -673,7 +673,7 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   z-index: 1;
   background: var(--m-fill);
 }
-.m-compose:not([data-expanded]) .m-compose-tools {
+.m-compose:not([data-expanded]) .m-tool-line {
   position: absolute;
   left: 0;
   top: 50%;
@@ -989,41 +989,53 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   > header {
   display: none;
 }
-.m-format-divider {
-  flex: none;
-  width: 1px;
-  height: 20px;
-  margin: 0 4px;
-  background: var(--m-line-strong);
+.m-format-row {
+  display: flex;
+  height: var(--m-hit);
+  align-items: center;
+  padding-left: 4px;
 }
 .m-format {
   display: flex;
-  flex: 1;
+  max-width: 100%;
   min-width: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   overflow-y: hidden;
-  scroll-snap-type: x proximity;
+  scroll-snap-type: x mandatory;
   scrollbar-width: none;
   touch-action: pan-x;
-  isolation: isolate;
+}
+.m-format::-webkit-scrollbar {
+  display: none;
 }
 .m-format .m-icon {
   flex: none;
   touch-action: pan-x;
-  width: var(--pitch, var(--m-hit));
-  padding-inline: calc((var(--pitch, var(--m-hit)) - 40px) / 2);
   scroll-snap-align: start;
 }
-:is(.m-format, .m-issue-fields)[data-left] {
+.m-format-next {
+  margin-left: auto;
+  flex: none;
+}
+.m-format-next::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: calc(50% - 10px);
+  width: 1px;
+  height: 20px;
+  background: var(--m-line-strong);
+}
+.m-issue-fields[data-left] {
   -webkit-mask-image: linear-gradient(to right, transparent, black 24px);
   mask-image: linear-gradient(to right, transparent, black 24px);
 }
-:is(.m-format, .m-issue-fields)[data-right] {
+.m-issue-fields[data-right] {
   -webkit-mask-image: linear-gradient(to left, transparent, black 24px);
   mask-image: linear-gradient(to left, transparent, black 24px);
 }
-:is(.m-format, .m-issue-fields)[data-left][data-right] {
+.m-issue-fields[data-left][data-right] {
   -webkit-mask-image: linear-gradient(
     to right,
     transparent,

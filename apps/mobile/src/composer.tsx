@@ -8,6 +8,8 @@ import {
   BoldIcon,
   CameraIcon,
   CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   CodeIcon,
   FileTextIcon,
@@ -31,6 +33,7 @@ import {
 import {
   type ReactNode,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -45,7 +48,7 @@ import {
   selectEditor,
 } from "./composer-editor";
 import { ComposerIssueFields } from "./composer-issue";
-import { revealTool, useComposerLayout } from "./composer-layout";
+import { formatSlots, revealTool, useComposerLayout } from "./composer-layout";
 import { Mentions } from "./composer-mentions";
 import { FilePicker, IssueSettings, LinkPrompt } from "./composer-options";
 import {
@@ -120,6 +123,76 @@ const options = [
   { name: "Checklist", text: "- [ ] ", icon: ListChecksIcon },
   { name: "Heading", text: "## ", icon: TypeIcon },
 ];
+
+// Only show whole formatting targets. A swipe or the last control pages the
+// strip without moving the caret, the conversation or the send button.
+function FormattingRow({ id, children }: { id: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [page, setPage] = useState({ width: 0, overflow: false, end: false });
+  useLayoutEffect(() => {
+    const strip = ref.current;
+    const row = strip?.parentElement;
+    if (!strip || !row) return;
+    function measure() {
+      if (!row || !strip || !row.clientWidth) return;
+      const style = getComputedStyle(row);
+      const hit = parseFloat(style.getPropertyValue("--m-hit"));
+      const room = row.clientWidth - parseFloat(style.paddingLeft);
+      const shown = formatSlots(room, hit, strip.childElementCount);
+      const width = shown * hit;
+      const overflow = shown < strip.childElementCount;
+      const end = strip.scrollLeft + width >= strip.scrollWidth - 2;
+      setPage((last) =>
+        last.width === width && last.overflow === overflow && last.end === end
+          ? last
+          : { width, overflow, end },
+      );
+    }
+    const size = new ResizeObserver(measure);
+    size.observe(row);
+    size.observe(strip);
+    strip.addEventListener("scroll", measure, { passive: true });
+    measure();
+    return () => {
+      size.disconnect();
+      strip.removeEventListener("scroll", measure);
+    };
+  }, []);
+  return (
+    <div className="m-format-row" id={id}>
+      <div
+        ref={ref}
+        className="m-format"
+        role="toolbar"
+        aria-label="Formatting tools"
+        style={{ width: page.width || undefined }}
+      >
+        {children}
+      </div>
+      {page.overflow && (
+        <IconButton
+          className="m-format-next"
+          icon={page.end ? ChevronLeftIcon : ChevronRightIcon}
+          label={
+            page.end
+              ? "Back to first formatting tools"
+              : "More formatting tools"
+          }
+          onClick={() => {
+            const strip = ref.current;
+            if (!strip) return;
+            strip.scrollTo({
+              left: page.end ? 0 : strip.scrollLeft + strip.clientWidth,
+              behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+                ? "instant"
+                : "smooth",
+            });
+          }}
+        />
+      )}
+    </div>
+  );
+}
 
 export function Composer(props: Props) {
   const { api, me, route } = useApp();
@@ -327,6 +400,7 @@ function WritingArea({
     update,
   } = session;
   const [writing, setWriting] = useState(!!focus || !!edit);
+  const formatId = useId();
   const [toolbar, toggleToolbar] = useState(false);
   const [inline, setInline] = useState("");
   const [block, setBlock] = useState("");
@@ -986,7 +1060,7 @@ function WritingArea({
           return;
         if (
           e.target.matches(
-            ".m-compose, .m-compose-card, .m-compose-main, .m-compose-tools, .m-compose-actions",
+            ".m-compose, .m-compose-card, .m-compose-main, .m-compose-tools, .m-tool-line, .m-compose-actions",
           ) &&
           !marked.current
         ) {
@@ -1266,147 +1340,140 @@ function WritingArea({
             </button>
           )}
           <div className="m-compose-tools">
-            <IconButton
-              className="m-compose-attach"
-              data-apple-trigger={menu.token}
-              label="Attach"
-              icon={PlusIcon}
-              disabled={busy}
-              onClick={(e) => {
-                if (menu.token) menu.present(e.currentTarget);
-                else
-                  show(
-                    "Attach",
-                    <div className={edit ? undefined : "f-context-actions"}>
-                      {choices.map((v) => (
-                        <MenuRow
-                          key={v.title}
-                          icon={v.icon}
-                          label={v.title}
-                          action={v.run}
-                        />
-                      ))}
-                      <div className="f-menu-sep" />
-                      <MenuRow
-                        icon={projectLink.icon}
-                        label={projectLink.title}
-                        action={projectLink.run}
-                      />
-                    </div>,
-                  );
-              }}
-            />
-            {expanded && (
-              <>
-                <IconButton
-                  icon={TypeIcon}
-                  label="Formatting"
-                  disabled={busy}
-                  aria-pressed={toolbar}
-                  aria-expanded={toolbar}
-                  onClick={() => {
-                    toggleToolbar(!toolbar);
-                    resume();
-                  }}
-                />
-                {toolbar ? (
-                  <>
-                    <span aria-hidden className="m-format-divider" />
-                    <div
-                      className="m-format"
-                      role="toolbar"
-                      aria-label="Formatting tools"
-                    >
-                      {options.map((v) => (
-                        <IconButton
-                          key={v.name}
-                          label={v.name}
-                          icon={v.icon}
-                          disabled={busy}
-                          aria-pressed={
-                            v.name === "Code block" || v.name === "Link"
-                              ? undefined
-                              : (v.end ? inline : block) === v.text
-                          }
-                          onFocus={(event) => revealTool(event.currentTarget)}
-                          onClick={(event) => {
-                            revealTool(event.currentTarget);
-                            format(v);
-                          }}
-                        />
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <IconButton
-                      icon={AtSignIcon}
-                      className="m-compose-mention"
-                      label="Mention someone"
-                      disabled={busy || !channel}
-                      onClick={() => {
-                        const start = caret.current.start;
-                        insert(
-                          `${
-                            start &&
-                            !/\s/.test(shadow.current.body[start - 1] ?? "")
-                              ? " "
-                              : ""
-                          }@`,
-                        );
-                      }}
-                    />
-                    {canIssue && (
-                      <button
-                        type="button"
-                        className="m-type"
-                        aria-pressed={hasIssue}
-                        aria-description={
-                          parent
-                            ? "Creates a sub-issue of this thread"
-                            : project
-                              ? `Creates an issue in ${project.name}`
-                              : undefined
-                        }
-                        aria-label="Issue"
-                        onClick={toggleIssue}
-                      >
-                        <ListTodoIcon aria-hidden size={16} strokeWidth={2} />
-                        <span>Issue</span>
-                      </button>
-                    )}
-                  </>
-                )}
-                <button
-                  type="button"
-                  className={
-                    labelledSave
-                      ? "m-icon m-send m-save-label"
-                      : "m-icon m-send"
-                  }
-                  aria-label={
-                    edit
-                      ? "Save"
-                      : hasIssue
-                        ? "Send as issue"
-                        : mirror
-                          ? `Send to thread and ${destination}`
-                          : "Send"
-                  }
-                  disabled={disabled && !uploads.jobs.length}
-                  aria-disabled={disabled || !!uploads.jobs.length}
-                  aria-description={uploads.blockedWhy}
-                  title={uploads.blockedWhy}
-                  onClick={confirm}
-                >
-                  {labelledSave ? (
-                    "Save"
-                  ) : (
-                    <SubmitIcon aria-hidden size={20} strokeWidth={1.75} />
-                  )}
-                </button>
-              </>
+            {expanded && toolbar && (
+              <FormattingRow id={formatId}>
+                {options.map((v) => (
+                  <IconButton
+                    key={v.name}
+                    label={v.name}
+                    icon={v.icon}
+                    disabled={busy}
+                    aria-pressed={
+                      v.name === "Code block" || v.name === "Link"
+                        ? undefined
+                        : (v.end ? inline : block) === v.text
+                    }
+                    onFocus={(event) => revealTool(event.currentTarget)}
+                    onClick={(event) => {
+                      revealTool(event.currentTarget);
+                      format(v);
+                    }}
+                  />
+                ))}
+              </FormattingRow>
             )}
+            <div className="m-tool-line">
+              <IconButton
+                className="m-compose-attach"
+                data-apple-trigger={menu.token}
+                label="Attach"
+                icon={PlusIcon}
+                disabled={busy}
+                onClick={(e) => {
+                  if (menu.token) menu.present(e.currentTarget);
+                  else
+                    show(
+                      "Attach",
+                      <div className={edit ? undefined : "f-context-actions"}>
+                        {choices.map((v) => (
+                          <MenuRow
+                            key={v.title}
+                            icon={v.icon}
+                            label={v.title}
+                            action={v.run}
+                          />
+                        ))}
+                        <div className="f-menu-sep" />
+                        <MenuRow
+                          icon={projectLink.icon}
+                          label={projectLink.title}
+                          action={projectLink.run}
+                        />
+                      </div>,
+                    );
+                }}
+              />
+              {expanded && (
+                <>
+                  <IconButton
+                    icon={TypeIcon}
+                    label="Formatting"
+                    disabled={busy}
+                    aria-pressed={toolbar}
+                    aria-expanded={toolbar}
+                    aria-controls={toolbar ? formatId : undefined}
+                    onClick={() => {
+                      toggleToolbar(!toolbar);
+                      resume();
+                    }}
+                  />
+                  <IconButton
+                    icon={AtSignIcon}
+                    className="m-compose-mention"
+                    label="Mention someone"
+                    disabled={busy || !channel}
+                    onClick={() => {
+                      const start = caret.current.start;
+                      insert(
+                        `${
+                          start &&
+                          !/\s/.test(shadow.current.body[start - 1] ?? "")
+                            ? " "
+                            : ""
+                        }@`,
+                      );
+                    }}
+                  />
+                  {canIssue && (
+                    <button
+                      type="button"
+                      className="m-type"
+                      aria-pressed={hasIssue}
+                      aria-description={
+                        parent
+                          ? "Creates a sub-issue of this thread"
+                          : project
+                            ? `Creates an issue in ${project.name}`
+                            : undefined
+                      }
+                      aria-label="Issue"
+                      onClick={toggleIssue}
+                    >
+                      <ListTodoIcon aria-hidden size={16} strokeWidth={2} />
+                      <span>Issue</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={
+                      labelledSave
+                        ? "m-icon m-send m-save-label"
+                        : "m-icon m-send"
+                    }
+                    aria-label={
+                      edit
+                        ? "Save"
+                        : hasIssue
+                          ? "Send as issue"
+                          : mirror
+                            ? `Send to thread and ${destination}`
+                            : "Send"
+                    }
+                    disabled={disabled && !uploads.jobs.length}
+                    aria-disabled={disabled || !!uploads.jobs.length}
+                    aria-description={uploads.blockedWhy}
+                    title={uploads.blockedWhy}
+                    onClick={confirm}
+                  >
+                    {labelledSave ? (
+                      "Save"
+                    ) : (
+                      <SubmitIcon aria-hidden size={20} strokeWidth={1.75} />
+                    )}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>

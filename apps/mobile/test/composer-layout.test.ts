@@ -4,7 +4,7 @@ import {
   caretOffset,
   deliveryClearance,
   editorLines,
-  stripPitch,
+  formatSlots,
   suggestionRoom,
   uploadRoom,
 } from "../src/composer-layout.ts";
@@ -31,17 +31,20 @@ test("tight mention results yield their heading before losing the first row", ()
   assert.deepEqual(suggestionRoom(32, 44, 62), { tight: true, reserve: 32 });
 });
 
-test("the formatting strip reserves Send and never shrinks the first two targets", () => {
-  for (const hit of [44, 48]) {
-    for (const width of [320, 402, 412, 430]) {
-      const strip = width - 32 - 4 - 3 * hit - 9;
-      const pitch = stripPitch(strip, hit, 11);
-      assert.ok(pitch >= hit);
-      assert.ok(2 * pitch <= strip);
-      const partial = (strip / pitch) % 1;
-      assert.ok(partial >= 0.3 && partial <= 0.8);
-    }
+test("formatting reserves a whole paging target, and none when every command fits", () => {
+  for (const [phone, hit, count] of [
+    [320, 44, 5],
+    [320, 48, 4],
+    [402, 44, 7],
+    [412, 48, 6],
+  ] as const) {
+    const space = phone - 32 - 4;
+    assert.equal(formatSlots(space, hit, 11), count);
+    assert.ok((count + 1) * hit <= space);
+    assert.ok((count + 2) * hit > space);
   }
+  assert.equal(formatSlots(11 * 48, 48, 11), 11);
+  assert.equal(formatSlots(11 * 48 - 1, 48, 11), 9);
 });
 
 test("a following draft gives the newest failure room without losing its last two lines", () => {

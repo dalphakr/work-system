@@ -110,14 +110,9 @@ export function suggestionRoom(
   return { tight, reserve: Math.max(0, Math.min(minimum, available)) };
 }
 
-export function stripPitch(width: number, hit: number, tools: number) {
-  const fit = width / hit;
-  if (fit >= tools) return hit;
-  const whole = Math.floor(fit);
-  const part = fit - whole;
-  if (part >= 0.3 && part <= 0.8) return hit;
-  const shown = part < 0.3 ? whole - 0.5 : whole + 0.5;
-  return shown >= 2.5 ? width / shown : hit;
+export function formatSlots(room: number, hit: number, total: number) {
+  const slots = Math.floor(room / hit);
+  return slots >= total ? total : Math.max(1, slots - 1);
 }
 
 // Attach, Formatting, Mention and Send keep their full touch targets.
@@ -151,7 +146,7 @@ export function revealTool(button: HTMLElement) {
   if (!tool.width || !box.width) return;
   const left = tool.left - box.left;
   const right = box.right - tool.right;
-  if (left < 24 || right < 24) {
+  if (left < -0.5 || right < -0.5) {
     const leadingTools = Math.floor((box.width / tool.width - 1) / 2);
     strip.scrollLeft += left - Math.max(0, leadingTools) * tool.width;
   }
@@ -289,7 +284,6 @@ export function useComposerLayout(
         "data-more-below",
         card.scrollHeight - card.clientHeight - card.scrollTop > 2,
       );
-      if (strip) stripEdges(strip);
       if (fields) stripEdges(fields);
     };
     let line = 0;
@@ -392,11 +386,6 @@ export function useComposerLayout(
             ),
         );
         if (strip?.clientWidth) {
-          px(
-            strip,
-            "--pitch",
-            stripPitch(strip.clientWidth, hit, strip.childElementCount),
-          );
           const focused = strip.querySelector<HTMLElement>("button:focus");
           if (focused) revealTool(focused);
         }
@@ -458,7 +447,6 @@ export function useComposerLayout(
     editor.addEventListener("input", typing);
     if (tail) document.addEventListener("selectionchange", moveCaret);
     card.addEventListener("scroll", edges);
-    strip?.addEventListener("scroll", edges);
     window.visualViewport?.addEventListener("resize", fit);
     fit();
     return () => {
@@ -469,7 +457,6 @@ export function useComposerLayout(
       document.removeEventListener("selectionchange", moveCaret);
       tail?.style.removeProperty("--delivery-trim");
       card.removeEventListener("scroll", edges);
-      strip?.removeEventListener("scroll", edges);
       window.visualViewport?.removeEventListener("resize", fit);
     };
   }, [dock, input, expanded, toolbar, hasIssue, trigger, placeholder]);
