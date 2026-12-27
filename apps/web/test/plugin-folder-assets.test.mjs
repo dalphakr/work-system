@@ -68,7 +68,7 @@ test("only one exact, current local choice can be consumed once", () => {
     item.name,
     [uri],
     uri + "?ref=1",
-    uri.replace("%20", " "),
+    "ws-file://PR/gallery/Dawn 1.png",
   ]) {
     picks.click(uri, path);
     picks.click(invalid, path);
