@@ -46,9 +46,15 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.dr-head > small,
-.dr-tabs[data-tight] small {
+.dr-head > small {
   display: none;
+}
+.dr-tabs[data-tight] small {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .dr-tabs button:focus-visible :where(span) {
   outline: 2px solid var(--m-ink-2);
@@ -139,55 +145,105 @@
   }
 }
 
-.dr-chips[data-icon-only] .dr-chip {
-  padding: 0 7px;
-  gap: 2px;
+.dr-tools {
+  flex-direction: column;
+  align-items: stretch;
 }
-.dr-chips[data-icon-only] .dr-chip > span {
-  display: none;
-}
-.dr-chips[data-icon-only] .dr-chip::after {
-  left: 50%;
-  right: auto;
-  width: var(--m-hit);
-  transform: translate(-50%, -50%);
-}
-
-.dr-condition,
-.dr-extra,
-.dr-fraction,
-.dr-chips .dr-reset > svg,
-.dr-chips[data-fit] .dr-unabridged,
-.dr-chips[data-fit="short"] .dr-column-count span,
-.dr-chips[data-fit] .dr-reset span span,
-.dr-chips[data-fit] .dr-sort[data-active] > svg:last-child,
-.dr-chips[data-fit]:not([data-fit="compact"])
-  .dr-sort[data-active]
-  > svg:first-child,
-.dr-chips[data-fit="compact"]
-  :is(.dr-column-count, .dr-sort[data-active] > span) {
-  display: none;
-}
-.dr-chips[data-fit] :is(.dr-condition, .dr-extra, .dr-reset > svg),
-.dr-chips[data-fit="compact"] .dr-fraction {
-  display: block;
-}
-.dr-chips[data-fit] .dr-reset {
-  margin-left: auto;
-}
-.dr-chips[data-fit="compact"] .dr-sort[data-active] {
-  gap: 0;
-  min-width: var(--m-hit);
-}
-.dr-chips[data-fit] .dr-extra {
+.dr-tools .dr-chips {
   flex: none;
 }
+.dr-chips .dr-reset {
+  margin-left: auto;
+}
+.dr-chips .dr-reset::after {
+  inset-inline: -4px;
+}
+.dr-chip-summary {
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  column-gap: 12px;
+  color: var(--m-ink-2);
+  font: var(--t-caption);
+  margin-inline: var(--m-gutter);
+}
+.dr-chip-summary > span {
+  display: none;
+  position: relative;
+  flex: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding-bottom: 8px;
+}
+/* Clip each line's first separator at the gutter. Other dots sit in the gap. */
+.dr-chip-summary > span::before {
+  content: "·";
+  position: absolute;
+  right: 100%;
+  width: 12px;
+  text-align: center;
+}
+.dr-filter-count,
+.dr-chips[data-fit]:not([data-fit="full"])
+  .dr-chip:not([data-active])
+  > :not(:first-child),
+.dr-chips:is(
+    [data-fit="tight"],
+    [data-fit="direction"],
+    [data-fit="summary"],
+    [data-fit="counted"]
+  )
+  .dr-sort
+  > svg:last-child,
+.dr-chips[data-fit="tight"] .dr-sort[data-active] > svg:first-child,
+.dr-chips:is([data-fit="direction"], [data-fit="summary"], [data-fit="counted"])
+  .dr-sort
+  > span,
+.dr-chips:is([data-fit="summary"], [data-fit="counted"]) .dr-fields > span,
+.dr-chips[data-fit="counted"] .dr-condition,
+.dr-chips[data-fit]:not([data-fit="full"], [data-fit="active"])
+  .dr-reset
+  > span {
+  display: none;
+}
+.dr-chips[data-fit="counted"] .dr-filter-count {
+  display: block;
+}
+.dr-chips[data-fit]:not([data-fit="full"]) .dr-chip:not([data-active]),
+.dr-chips:is([data-fit="summary"], [data-fit="counted"]) .dr-fields,
+.dr-chips[data-fit]:not([data-fit="full"], [data-fit="active"]) .dr-reset {
+  padding-inline: 7px;
+  width: var(--m-control-sm);
+}
+.dr-chips[data-fit="tight"] .dr-sort[data-active] {
+  gap: 2px;
+  padding-inline: 6px;
+}
+.dr-chips[data-fit="tight"] .dr-fields[data-active] {
+  gap: 4px;
+  padding-inline: 6px;
+}
+.dr-chips:is([data-fit="direction"], [data-fit="summary"], [data-fit="counted"])
+  .dr-sort[data-active] {
+  gap: 2px;
+  padding-inline: 7px;
+}
+.dr-tabs[data-tight] + .dr-tools .dr-count,
+.dr-chips[data-fit="counted"] + .dr-chip-summary .dr-filter-summary,
+.dr-chips:is([data-fit="direction"], [data-fit="summary"], [data-fit="counted"])
+  + .dr-chip-summary
+  .dr-sort-summary,
+.dr-chips:is([data-fit="summary"], [data-fit="counted"])
+  + .dr-chip-summary
+  .dr-fields-summary {
+  display: block;
+}
 .dr-metric .dr-chip[data-active],
-.dr-chips[data-fit] .dr-chip[data-active] {
+.dr-tools .dr-chip[data-active] {
   background: var(--m-fill);
   border-color: transparent;
 }
 .dr-metric .dr-chip[data-active]:active,
-.dr-chips[data-fit] .dr-chip[data-active]:active {
+.dr-tools .dr-chip[data-active]:active {
   background: var(--m-press);
 }

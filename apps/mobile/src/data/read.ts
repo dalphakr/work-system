@@ -10,16 +10,17 @@ export type Filter = NonNullable<OriginalRowsInput["filters"]>[number];
 export type Sort = OriginalRowsInput["sort"];
 export type Value = string | null;
 export type RowValues = Record<string, Value>;
+export function filterLabel(f: Filter, compact = false) {
+  return [
+    f.column,
+    compact && f.operator === "contains" ? "~" : f.operator,
+    ...("value" in f ? [f.value] : []),
+  ].join(" ");
+}
 export function filterSummary(filters: Filter[]) {
-  const describe = (f: Filter, compact = false) =>
-    [
-      f.column,
-      compact && f.operator === "contains" ? "~" : f.operator,
-      ...("value" in f ? [f.value] : []),
-    ].join(" ");
   return {
-    full: filters.map((f) => describe(f)).join(", "),
-    first: filters[0] ? describe(filters[0], true) : "",
+    full: filters.map((f) => filterLabel(f)).join(", "),
+    first: filters[0] ? filterLabel(filters[0], true) : "",
     extra: filters.length > 1 ? `+${filters.length - 1}` : "",
   };
 }

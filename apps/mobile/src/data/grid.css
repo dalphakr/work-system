@@ -5,11 +5,15 @@
 .dr-table.has-grid .m-scroll {
   border-top: 1px solid var(--m-line);
   padding-bottom: 0;
-  scroll-snap-type: x proximity;
+  scroll-snap-type: x mandatory;
   scroll-padding-top: calc(var(--m-hit) + 1px);
 }
 .dr-table .m-scroll[data-more]:not(:has(td button:focus-visible)) {
-  mask-image: linear-gradient(to left, transparent 4px, black 32px);
+  mask-image: linear-gradient(
+    to left,
+    transparent min(4px, var(--dr-fade)),
+    black var(--dr-fade)
+  );
 }
 .dr-grid {
   border-collapse: separate;
@@ -32,6 +36,8 @@
   font: var(--t-label);
   color: var(--m-ink-2);
   border-bottom-color: var(--m-line-strong);
+}
+.dr-grid th:not(:first-child) {
   scroll-snap-align: none start;
 }
 .dr-grid th:not([aria-sort="none"]) {

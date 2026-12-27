@@ -9,6 +9,7 @@ import {
 import {
   ChevronRightIcon,
   CopyIcon,
+  FunnelIcon,
   KeyRoundIcon,
   LockIcon,
   RefreshCwIcon,
@@ -26,7 +27,7 @@ import {
 } from "react";
 import { unavailable } from "../api";
 import type { Route } from "../navigation";
-import { Empty, IconButton, Page } from "../ui";
+import { IconButton, Page } from "../ui";
 import { useApp, useCopy, useRead, useScreenState } from "../workspace";
 import { useCloseOnAccessLoss } from "./access";
 import { Grid } from "./grid";
@@ -292,8 +293,10 @@ export function TableScreen({ route }: { route: TableRoute }) {
   const [options, set] = useScreenState<Options>("table", {
     filters: [],
     hidden: [],
+    linked: !!route.entityLink,
   });
   const { filters, sort, hidden } = options;
+  const entityLink = options.linked ? route.entityLink : undefined;
   const pk =
     info.data?.constraints.find((v) => v.kind === "primary key")?.columns ??
     info.data?.columns.filter((c) => c.primary_key).map((c) => c.name);
@@ -312,7 +315,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
       : [];
   const request = {
     ...source,
-    entityLink: route.entityLink,
+    entityLink,
     filters: [...selection, ...filters],
     sort,
   };
@@ -340,6 +343,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
   const [panel, edit] = useState<"columns" | "filter">();
   const scroll = useRef<HTMLDivElement>(null);
   const measured = useRef(new Map<string, number>());
+  const reveal = useRef<((column: string) => void) | null>(null);
   const columns =
     info.isSuccess && !accessError ? info.data.columns : noColumns;
   const restoredHidden = useMemo(() => {
@@ -363,9 +367,10 @@ export function TableScreen({ route }: { route: TableRoute }) {
     () => result.display?.flatMap((page) => page.rows) ?? noRows,
     [result.display],
   );
-  const count = first
+  const pageCount = first
     ? describeCount(first.row_count, first.count_kind)
     : undefined;
+  const count = result.changed ? undefined : pageCount;
   const refresh = () => {
     refreshDiscussion();
     void info.refetch();
@@ -385,10 +390,10 @@ export function TableScreen({ route }: { route: TableRoute }) {
       const row = list[index];
       if (!row) return;
       const key = rowAddress(row, pk);
-      if (key) ui.go({ ...route, row: key });
+      if (key) ui.go({ ...route, entityLink, row: key });
       else setLocal({ row, index });
     },
-    [ui, route, list, pk],
+    [ui, route, entityLink, list, pk],
   );
   // Tables without a stable key have no row address. Do not reopen by
   // index if refreshing the page removes or redacts the chosen row.
@@ -400,7 +405,12 @@ export function TableScreen({ route }: { route: TableRoute }) {
     set((prev) => ({ ...prev, ...patch }));
     // Applying a filter happens on a separate page after the table unmounts.
     ui.scroll.set(ui.entryId, 0);
-    scroll.current?.scrollTo(0, 0);
+    if (patch.filters) {
+      ui.screens.get(ui.entryId)?.delete("grid-left");
+      scroll.current?.scrollTo(0, 0);
+    } else if (scroll.current) {
+      scroll.current.scrollTop = 0;
+    }
   }
   useLayoutEffect(() => {
     if (failed || !valid) {
@@ -569,7 +579,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
             choose(v);
           }
         }}
-        count={grid && list.length ? count : undefined}
+        count={grid ? count : undefined}
       >
         {grid && (
           <Toolbar
@@ -577,7 +587,16 @@ export function TableScreen({ route }: { route: TableRoute }) {
             columns={columns}
             disabled={!columns.length || !rows.isSuccess}
             hasRows={!!list.length}
-            apply={apply}
+            count={count}
+            entity={
+              first && entityLink
+                ? { ...entityLink, rdb: route.rdbId, branch: route.branch }
+                : undefined
+            }
+            apply={(patch) => {
+              if (patch.sort) reveal.current?.(patch.sort.column);
+              apply(patch);
+            }}
             edit={edit}
           />
         )}
@@ -602,8 +621,11 @@ export function TableScreen({ route }: { route: TableRoute }) {
       header={header}
       className={grid ? "dr-table has-grid" : "dr-table"}
       scrollRef={scroll}
+      onScroll={(list) =>
+        list.parentElement?.classList.toggle("scrolled", list.scrollTop > 0)
+      }
     >
-      {accessError && !target && !route.entityLink ? (
+      {accessError && !target && !entityLink ? (
         <DataState
           alert
           icon={LockIcon}
@@ -637,6 +659,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
           name={route.table}
           scroller={scroll}
           measured={measured}
+          reveal={reveal}
           columns={visible}
           first={first?.rows ?? noRows}
           rows={list}
@@ -657,7 +680,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
               >
                 <span role="status">
                   {rows.hasNextPage
-                    ? `${list.length} of ${count}`
+                    ? `${list.length} of ${pageCount}`
                     : list.length === 1
                       ? "1 row"
                       : `All ${describeCount(list.length, "exact")}`}
@@ -676,8 +699,20 @@ export function TableScreen({ route }: { route: TableRoute }) {
                   </button>
                 )}
               </div>
-            ) : filters.length ? (
-              <Empty>No rows.</Empty>
+            ) : filters.length || entityLink ? (
+              <DataState
+                icon={FunnelIcon}
+                title="No rows match these filters"
+                action={
+                  <button
+                    type="button"
+                    className="dr-button"
+                    onClick={() => apply({ filters: [], linked: false })}
+                  >
+                    Clear filters
+                  </button>
+                }
+              />
             ) : target ? (
               <p role="alert">This row is no longer available.</p>
             ) : (

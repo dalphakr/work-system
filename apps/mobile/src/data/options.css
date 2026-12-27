@@ -8,7 +8,7 @@
 .dr-settings .dr-description {
   padding-top: 4px;
 }
-.dr-columns .f-appbar .ab-text {
+.dr-settings .f-appbar .ab-text {
   margin-right: 0;
   white-space: nowrap;
 }
@@ -95,6 +95,11 @@
   display: grid;
   gap: 16px;
 }
+.dr-form > p {
+  margin: 0;
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
 .dr-form > .dr-button {
   justify-self: start;
 }
@@ -113,9 +118,13 @@
   width: 100%;
   padding: 0;
   margin-bottom: -6px;
-  font: var(--t-caption);
-  color: var(--m-ink-2);
+  font: var(--t-row);
+  font-weight: 600;
+  color: var(--m-ink);
   float: left;
+}
+:root[data-platform="ios"] .dr-filter legend {
+  margin-bottom: -18px;
 }
 .dr-link {
   font: var(--t-label);
@@ -131,6 +140,8 @@
   position: relative;
 }
 .dr-filter .dr-link {
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
   margin-right: -8px;
   min-height: 36px;
   gap: 4px;
@@ -185,6 +196,9 @@
   color: var(--destructive);
   margin-top: -6px;
 }
-.dr-input[aria-invalid="true"] {
+.dr-filters .m-scroll {
+  scroll-padding-block: 16px;
+}
+.dr-filter :is(.dr-input, .dr-select)[aria-invalid="true"] {
   border-color: var(--destructive);
 }

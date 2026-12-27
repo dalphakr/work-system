@@ -16,13 +16,21 @@ import {
   memo,
   type ReactNode,
   type RefObject,
+  useCallback,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { useApp } from "../workspace";
 import { cycleSort, displayCell, type Sort } from "./read";
-import { fitColumns, groupDigits, numeric } from "./values";
+import {
+  edgeFade,
+  fitColumns,
+  groupDigits,
+  numeric,
+  sortOffset,
+} from "./values";
 
 type Column = OriginalTableDescription["columns"][number];
 type Row = OriginalRowsPage["rows"][number];
@@ -240,6 +248,7 @@ export function Grid({
   children,
   scroller,
   measured,
+  reveal,
 }: {
   name: string;
   columns: Column[];
@@ -253,10 +262,34 @@ export function Grid({
   children?: ReactNode;
   scroller: RefObject<HTMLDivElement | null>;
   measured: RefObject<Map<string, number>>;
+  reveal: RefObject<((column: string) => void) | null>;
 }) {
   const table = useRef<HTMLTableElement>(null),
     ring = useRef<HTMLDivElement>(null);
   const widths = useWidths(table, columns, first, measured);
+  // A workspace update can replace the navigation callback while all cells
+  // stay identical. Keep the row props stable and use the last committed route.
+  const currentOpen = useRef(open);
+  useLayoutEffect(() => {
+    currentOpen.current = open;
+  }, [open]);
+  const openRow = useCallback(
+    (index: number) => currentOpen.current(index),
+    [],
+  );
+  // Only the Sort menu calls this. Refetching, returning from a record and
+  // tapping a header must never reapply a previous reveal.
+  useImperativeHandle(
+    reveal,
+    () => (name: string) => {
+      const wrap = scroller.current;
+      if (!wrap) return;
+      const index = columns.findIndex((c) => c.name === name);
+      const next = sortOffset(widths, index, wrap.scrollLeft, wrap.clientWidth);
+      if (next !== wrap.scrollLeft) wrap.scrollLeft = next;
+    },
+    [columns, scroller, widths],
+  );
   const { screens, entryId } = useApp();
   const columnNames = JSON.stringify(columns.map((column) => column.name));
   const measuredGrid =
@@ -282,12 +315,16 @@ export function Grid({
       entry.set("grid-columns", columnNames);
       entry.set("grid-left", wrap.scrollLeft);
     }
+    let lastEdge = -1;
     const position = () => {
-      wrap.toggleAttribute("data-x", wrap.scrollLeft > 1);
-      wrap.toggleAttribute(
-        "data-more",
-        wrap.scrollLeft + wrap.clientWidth < wrap.scrollWidth - 1,
-      );
+      const edge = wrap.scrollLeft + wrap.clientWidth;
+      if (edge !== lastEdge) {
+        lastEdge = edge;
+        const fade = edgeFade(widths, edge);
+        wrap.toggleAttribute("data-x", wrap.scrollLeft > 1);
+        wrap.toggleAttribute("data-more", fade > 0);
+        wrap.style.setProperty("--dr-fade", `${fade}px`);
+      }
       const focused = document.activeElement;
       const row = focused?.closest("tbody tr");
       if (!row || !el.contains(row)) {
@@ -320,6 +357,7 @@ export function Grid({
       observer.disconnect();
       wrap.removeEventListener("scroll", remember);
       wrap.style.removeProperty("scroll-padding-left");
+      wrap.style.removeProperty("--dr-fade");
       wrap.removeAttribute("data-x");
       wrap.removeAttribute("data-more");
       wrap.removeEventListener("scroll", position);
@@ -409,7 +447,7 @@ export function Grid({
                 row={row}
                 index={i}
                 columns={columns}
-                open={open}
+                open={openRow}
               />
             ))}
           </tbody>

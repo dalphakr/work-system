@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { OriginalRowsPage } from "@work-system/protocol/rdb-structure";
 import {
+  chipLayout,
+  edgeFade,
   fitColumns,
   groupDigits,
   holdRows,
   includesRecord,
   numeric,
   periodBounds,
+  sortOffset,
 } from "../src/data/values.tsx";
 
 const id = {
@@ -41,12 +44,84 @@ test("a change in width or column visibility keeps the pinned key within the ava
     const sizes = fitColumns([id, label, money], [900, 500, 320], width, 16);
     assert.equal(sizes[0], Math.round(width * 0.45));
     assert.equal(sizes[2], 220);
-    assert.ok((sizes[1] ?? 0) >= 220);
+    assert.equal(
+      sizes[1],
+      Math.min(220, width - Math.round(width * 0.45) - 48),
+    );
     assert.deepEqual(fitColumns([id], [900], width, 16), [width]);
   }
   assert.deepEqual(
     fitColumns([id, label, money], [48, 54, 90], 402, 16),
     [76, 208, 118],
+  );
+});
+
+test("the right edge only borrows space from flexible text wider than 96", () => {
+  const columns = [id, label, label, money];
+  assert.deepEqual(
+    fitColumns(columns, [48, 98, 61, 58], 320, 16),
+    [76, 122, 85, 86],
+  );
+  assert.deepEqual(
+    fitColumns(columns, [48, 98, 97, 58], 320, 16),
+    [76, 122, 96, 86],
+  );
+  assert.deepEqual(
+    fitColumns(columns, [48, 98, 125, 58], 384, 16),
+    [76, 122, 138, 86],
+  );
+  assert.deepEqual(
+    fitColumns([id, money, label], [48, 190, 100], 320, 16),
+    [76, 214, 128],
+  );
+  assert.deepEqual(
+    fitColumns([id, label, label], [48, 196, 80], 320, 16),
+    [76, 196, 108],
+  );
+  assert.deepEqual(
+    fitColumns([id, label, label], [144, 196, 80], 320, 16),
+    [144, 128, 108],
+  );
+});
+
+test("a menu sort reveals the column once beside the key and leaves visible columns in place", () => {
+  const widths = [76, 122, 85, 88, 106, 220];
+  assert.equal(sortOffset(widths, 3, 0, 320), 122);
+  assert.equal(sortOffset(widths, 3, 0, 402), 0);
+  assert.equal(sortOffset(widths, 3, 0, 412), 0);
+  assert.equal(sortOffset(widths, 3, 207, 320), 207);
+  assert.equal(sortOffset(widths, 1, 207, 320), 0);
+  assert.equal(sortOffset(widths, 0, 122, 320), 122);
+  assert.equal(sortOffset(widths, -1, 122, 320), 122);
+  assert.equal(sortOffset(widths, 5, 0, 320), 377);
+  assert.equal(edgeFade(widths, 320), 32);
+  assert.equal(edgeFade(widths, 371), 0);
+  assert.equal(edgeFade(widths, 381), 10);
+  assert.equal(edgeFade(widths, 402), 31);
+  assert.equal(edgeFade(widths, 697), 0);
+});
+
+test("table controls retain full filter words or move them into the caption", () => {
+  const combined = { filter: 196, sort: 112, columns: 64, reset: 82 };
+  const active = { filter: true, sort: true, columns: true };
+  assert.equal(chipLayout(380, combined, active), "tight");
+  assert.equal(chipLayout(370, combined, active), "direction");
+  assert.equal(chipLayout(288, combined, active), "counted");
+  assert.equal(
+    chipLayout(720, { ...combined, filter: Infinity }, active),
+    "counted",
+  );
+  const filtered = { filter: 133, sort: 90, columns: 64, reset: 82 };
+  assert.equal(
+    chipLayout(288, filtered, { ...active, sort: false }),
+    "summary",
+  );
+  const single = { filter: true, sort: false, columns: false };
+  assert.equal(chipLayout(288, filtered, single), "short");
+  assert.equal(chipLayout(370, filtered, single), "active");
+  assert.equal(
+    chipLayout(288, combined, { filter: false, sort: true, columns: false }),
+    "active",
   );
 });
 
