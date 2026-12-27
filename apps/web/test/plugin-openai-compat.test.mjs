@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { AppBridge } from "@modelcontextprotocol/ext-apps/app-bridge";
+import { embedTransport } from "../src/features/plugins/embed-lease.ts";
+import { withOpenaiFallback } from "../src/features/plugins/openai-compat-transport.ts";
 
 const source = await readFile(
   new URL("../src/features/plugins/openai-compat.js", import.meta.url),
@@ -179,9 +183,6 @@ test("an answer widget can distinguish an unlinked bundle from an ordinary read 
   const { connectResultGuest } = await import(
     "../src/features/plugins/result-guest.ts"
   );
-  const { embedTransport } = await import(
-    "../src/features/plugins/embed-lease.ts"
-  );
   const { CommandError } = await import("../src/api.ts");
   const { window, parent, fromHost } = guest();
   const { port1, port2 } = new MessageChannel();
@@ -260,4 +261,143 @@ test("an answer widget can distinguish an unlinked bundle from an ordinary read 
     { code: -32603, message, data: { code: "local_folder_required" } },
     { code: -32603, message: "Read failed" },
   ]);
+});
+
+async function connectedFrame(t) {
+  const { port1, port2 } = new MessageChannel();
+  const bridge = new AppBridge(
+    null,
+    { name: "Host", version: "1" },
+    {},
+    {
+      hostContext: { theme: "dark" },
+    },
+  );
+  t.after(async () => {
+    await bridge.close();
+    port1.close();
+    port2.close();
+  });
+  await bridge.connect(withOpenaiFallback(embedTransport(port1)));
+  const frame = guest();
+  return {
+    ...frame,
+    bridge,
+    async exchange(request) {
+      const reply = once(port2, "message");
+      port2.postMessage(request);
+      const [message] = await reply;
+      assert.equal(message.id, request.id);
+      return message;
+    },
+    async fallback() {
+      frame.window.dispatchEvent(new Event("load"));
+      await tick();
+      return frame.requests[0];
+    },
+  };
+}
+
+const editor = {
+  jsonrpc: "2.0",
+  method: "ui/initialize",
+  id: 1,
+  params: {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "Editor", version: "1" },
+    appCapabilities: { experimental: { "work-system/fileSync": {} } },
+  },
+};
+
+test("a delayed package reply cannot let the fallback replace fileSync", {
+  timeout: 3000,
+}, async (t) => {
+  const frame = await connectedFrame(t);
+  const packageReply = await frame.exchange(editor);
+  const fallback = await frame.fallback();
+  const declined = await frame.exchange(fallback);
+  assert.equal(declined.error?.code, -32600);
+  frame.fromHost(declined);
+  await tick();
+  frame.fromHost({ jsonrpc: "2.0", id: 7, method: "ping", params: {} });
+  frame.fromHost(packageReply);
+  await tick();
+  assert.deepEqual(frame.requests, [fallback]);
+  assert.equal(frame.window.openai.theme, "dark");
+  assert.deepEqual(frame.bridge.getAppVersion(), editor.params.appInfo);
+  assert.deepEqual(
+    frame.bridge.getAppCapabilities(),
+    editor.params.appCapabilities,
+  );
+});
+
+test("a denied package handshake stays denied and a fresh frame initializes independently", {
+  timeout: 3000,
+}, async (t) => {
+  const frame = await connectedFrame(t);
+  const denied = await frame.exchange({ ...editor, params: {} });
+  assert.ok(denied.error);
+  frame.fromHost(denied);
+  const fallback = await frame.fallback();
+  const declined = await frame.exchange(fallback);
+  assert.ok(declined.error);
+  frame.fromHost(declined);
+  await tick();
+  assert.equal(frame.bridge.getAppCapabilities(), undefined);
+  assert.deepEqual(frame.requests, [fallback]);
+
+  const fresh = await connectedFrame(t);
+  const request = await fresh.fallback();
+  const reply = await fresh.exchange(request);
+  fresh.fromHost(reply);
+  await tick();
+  assert.equal(fresh.requests[1].method, "ui/notifications/initialized");
+  assert.deepEqual(fresh.bridge.getAppCapabilities(), {});
+  assert.equal(frame.bridge.getAppCapabilities(), undefined);
+});
+
+test("a late client takes over from a successful fallback without inheriting capabilities", {
+  timeout: 3000,
+}, async (t) => {
+  const frame = await connectedFrame(t);
+  const init = await frame.fallback();
+  frame.fromHost(await frame.exchange(init));
+  await tick();
+  assert.deepEqual(frame.bridge.getAppCapabilities(), {});
+  const late = { ...editor, params: { ...editor.params, appCapabilities: {} } };
+  frame.fromHost(await frame.exchange(late));
+  const input = {
+    jsonrpc: "2.0",
+    method: "ui/notifications/tool-input",
+    params: { arguments: { current: true } },
+  };
+  const inputs = [];
+  frame.window.addEventListener("message", ({ data }) => {
+    if (data.method === input.method) inputs.push(data);
+  });
+  frame.fromHost(input);
+  await tick();
+  assert.deepEqual(inputs, [input]);
+  assert.deepEqual(frame.bridge.getAppVersion(), editor.params.appInfo);
+  assert.deepEqual(frame.bridge.getAppCapabilities(), {});
+});
+
+test("a retired guest cannot start or finish fallback initialization", async () => {
+  const before = guest();
+  before.window.dispatchEvent(new Event("load"));
+  before.window.dispatchEvent(new Event("pagehide"));
+  await tick();
+  assert.deepEqual(before.requests, []);
+  const after = guest();
+  after.window.dispatchEvent(new Event("load"));
+  await tick();
+  after.fromHost({
+    jsonrpc: "2.0",
+    id: after.requests[0].id,
+    result: { protocolVersion: "2026-01-26", hostContext: { theme: "dark" } },
+  });
+  after.window.dispatchEvent(new Event("pagehide"));
+  await tick();
+  assert.equal(after.requests.length, 1);
+  assert.equal(after.window.openai.theme, "light");
 });
