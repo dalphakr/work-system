@@ -24,14 +24,19 @@ final class PhoneFlow: XCTestCase {
         }
         defer {device.orientation = .portrait}
         var names=["Profile","Settings","About Work System","Sign out"]
-        let buttons=app.descendants(matching:.any)
         func item(_ name:String)->XCUIElement {
             let byLabel=NSPredicate(format:"label BEGINSWITH[c] %@",name)
-            let choices=app.menuItems.matching(byLabel).firstMatch
-            if choices.exists {return choices}
-            let button=app.buttons.matching(byLabel).firstMatch
-            if button.exists {return button}
-            return buttons.matching(byLabel).firstMatch
+            return app.buttons.matching(byLabel).firstMatch
+        }
+        func visibleCenter(_ rect:CGRect, in viewport:CGRect)->Bool {
+            guard !rect.isNull, !rect.isInfinite, !rect.isEmpty else {return false}
+            return viewport.contains(CGPoint(x:rect.midX,y:rect.midY))
+        }
+        func scrollMenu(from x:CGFloat) {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx:x,dy:0.74))
+            let stop = app.coordinate(withNormalizedOffset: CGVector(dx:x,dy:0.43))
+            start.press(forDuration:0.075,thenDragTo:stop,withVelocity:.slow,thenHoldForDuration:0.35)
+            settle()
         }
         func shot(_ tag:String){
             let snap=XCTAttachment(screenshot:XCUIScreen.main.screenshot())
@@ -39,17 +44,24 @@ final class PhoneFlow: XCTestCase {
             snap.lifetime = .keepAlways
             add(snap)
         }
-        func record(_ tag:String) {
+        func record(_ tag:String) -> Set<String> {
             shot(tag)
+            let viewport=app.frame
+            var reachable=Set<String>()
             let result=names.map { name -> [String:Any] in
                 let entry=item(name)
-                guard let snap=try? entry.snapshot() else {return ["name":name,"exists":false]}
+                guard entry.exists,let snap=try? entry.snapshot() else {return ["name":name,"exists":false]}
                 let f=snap.frame
-                return ["name":name,"exists":true,"label":snap.label,"value":String(describing:snap.value ?? ""),"hit":entry.isHittable,
+                // XCTest raises a failure for isHittable on a recycled offscreen row.
+                let hit=visibleCenter(f,in:viewport) && entry.isHittable
+                if hit {reachable.insert(name)}
+                guard f.minX.isFinite && f.minY.isFinite else {return ["name":name,"exists":true,"hit":false]}
+                return ["name":name,"exists":true,"label":snap.label,"value":String(describing:snap.value ?? ""),"hit":hit,
                         "frame":[f.minX,f.minY,f.width,f.height]]
             }
             let data:[String:Any]=["id":tag,"rows":result,"width":app.frame.width,"height":app.frame.height]
             print("MENU_RESULT:", String(data:try! JSONSerialization.data(withJSONObject:data,options:.sortedKeys),encoding:.utf8)!)
+            return reachable
         }
         let settings = [
            ("standard","large"),
@@ -96,23 +108,19 @@ final class PhoneFlow: XCTestCase {
                         shot(name+"-closed")
                         workspace.tap()
                         settle(0.85)
-                        record(name+"-open")
-                        if id=="standard" && !dark {print("MENU_TREE",name,app.debugDescription.prefix(4500))}
-                        let end=item("Sign out")
-                        if !end.exists || !end.isHittable {
-                            for index in 1...3 {
-                                let target=app.menus.firstMatch
-                                if target.exists { target.swipeUp() }
-                                else if item("Settings").exists {item("Settings").swipeUp()}
-                                else {break}
-                                settle(0.8)
-                                record(name+"-scroll"+String(index))
-                                if end.exists && end.isHittable {break}
-                            }
+                        var hits = record(name+"-open")
+                        var reached = hits
+                        let startRow=item(names[0])
+                        let scrollX = startRow.exists ? startRow.frame.midX/app.frame.width : (wide ? 0.25:0.5)
+                        for index in 1...7 {
+                            if hits.contains("Sign out") && reached.count==names.count {break}
+                            scrollMenu(from:scrollX)
+                            hits=record(name+"-scroll"+String(index))
+                            reached.formUnion(hits)
                         }
-                        if end.exists && end.isHittable {
+                        if hits.contains("Sign out") {
                             // All actions in this stand-alone designer study are inert.
-                            end.tap()
+                            item("Sign out").tap()
                             settle()
                             shot(name+"-done")
                             if item("Sign out").exists {absent.append(name+"-dismiss")}
