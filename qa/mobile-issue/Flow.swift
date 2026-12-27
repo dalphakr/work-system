@@ -46,13 +46,22 @@ final class PhoneFlow: XCTestCase {
             )).firstMatch
         }
         func choose(_ label:String, _ old:String, _ new:String) {
-            p.wait(selection(label,old),label+" selection").tap()
+            let field = p.wait(selection(label,old),label+" selection")
+            let rect=field.frame
+            print("Native form", label, rect, "Save", save.frame)
+            if label=="Status" && old=="To do" {p.capture("issue-editor")}
+            let point=p.app.coordinate(withNormalizedOffset:CGVector(dx:0,dy:0))
+            point.withOffset(CGVector(dx:rect.midX,dy:rect.midY)).tap()
             let wheel = p.app.pickerWheels.firstMatch
             let option = p.app.descendants(matching:.any).matching(NSPredicate(format:"label == %@",new)).firstMatch
             if wheel.waitForExistence(timeout:1) {
                 wheel.adjust(toPickerWheelValue:new)
                 p.native("Done")
             } else {
+                if !option.waitForExistence(timeout:5) {
+                    print("Picker visible",p.app.pickerWheels.count,"menus",p.app.menus.count)
+                    print("Menu buttons",p.app.buttons.allElementsBoundByIndex.filter{ $0.isHittable }.map{$0.label.prefix(32)})
+                }
                 p.wait(option,new).tap()
             }
             p.wait(selection(label,new),"Selected "+new)
@@ -60,6 +69,7 @@ final class PhoneFlow: XCTestCase {
         choose("Status","To do",choice)
         save.tap()
         p.text("on desktop")
+        p.capture("issue-refused")
         p.text("Nothing was saved.")
         XCTAssertFalse(save.isEnabled)
         XCTAssertTrue(selection("Status",choice).exists)
