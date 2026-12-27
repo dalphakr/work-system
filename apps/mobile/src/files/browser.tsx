@@ -244,18 +244,28 @@ export function Projects() {
             <Row
               key={project.id}
               className="fr-row"
+              aria-label={
+                project.visibility === "private"
+                  ? `${project.name}, Private, ${project.defaultBranch}`
+                  : undefined
+              }
               icon={FolderClosedIcon}
               arrow
               label={
                 <span className="fr-project">
                   <span>{matches(project.name, term)}</span>
                   {project.visibility === "private" && (
-                    <LockKeyholeIcon size={14} aria-label="Private" />
+                    <LockKeyholeIcon size={14} aria-hidden />
                   )}
                 </span>
               }
               detail={
                 <>
+                  {project.visibility === "private" && (
+                    <span className="fr-private" aria-hidden>
+                      Private ·
+                    </span>
+                  )}
                   <GitBranchIcon size={16} strokeWidth={1.75} aria-hidden />
                   <span>{project.defaultBranch}</span>
                 </>

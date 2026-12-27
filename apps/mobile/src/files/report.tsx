@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type DocumentDropdownOption,
   type DocumentMetricBigValue,
@@ -20,7 +20,7 @@ import {
   readDocument,
 } from "./document-data";
 import { type Display, ReportDisplay, ValueCard } from "./report-display";
-import { ReportInputs } from "./report-inputs";
+import { ReportAccess, ReportInputs } from "./report-inputs";
 import { QueryPage, ResultBody, useResultPage } from "./report-screen";
 import { Placeholder } from "./report-table";
 import "./report.css";
@@ -105,6 +105,7 @@ function NamedResult(
     display: Display;
     database?: string;
     filters: string[];
+    refreshReport?: () => void;
   },
 ) {
   const ui = useApp();
@@ -116,7 +117,11 @@ function NamedResult(
       ui.show(props.block.name, <PostedResult {...props} />, { large: true }));
   return (
     <>
+      {props.refreshReport && info.result.state === "no-access" && (
+        <ReportAccess database={info.database} refresh={props.refreshReport} />
+      )}
       <ReportDisplay
+        report={props.context.source.kind === "file"}
         info={info}
         display={props.display}
         view={view}
@@ -223,7 +228,17 @@ function BoundMarkdown({
 }) {
   const ui = useApp();
   const active = ui.connection === "online";
+  const cache = useQueryClient();
   const doc = useMemo(() => parseDocumentQueries(view.source), [view.source]);
+  // A multi-database report can lose access to a single block without
+  // losing the rest. Reserve the report-wide notice for a single source.
+  const first = doc.blocks[0];
+  const reportBlock =
+    context.source.kind === "file" &&
+    first &&
+    doc.blocks.every((item) => item.connection === first.connection)
+      ? first.name
+      : undefined;
   const dbs = useRead(
     rdbCommands.list,
     { includeExternal: true },
@@ -302,6 +317,14 @@ function BoundMarkdown({
         variables={values}
         display={display}
         database={database ?? block.connection}
+        refreshReport={
+          display.kind === "query" && block.name === reportBlock
+            ? () =>
+                void cache.invalidateQueries({
+                  queryKey: ["data", "document", context.scope],
+                })
+            : undefined
+        }
         filters={block.dependencies.flatMap((id) => labels.get(id) ?? [])}
       />
     );

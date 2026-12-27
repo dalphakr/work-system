@@ -3,10 +3,48 @@ import type {
   DocumentDropdownOption,
   DocumentQueryVariables,
 } from "@work-system/markdown";
-import { ChevronDownIcon } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { ChevronDownIcon, LockIcon, RefreshCwIcon } from "lucide-react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { useReportMenu } from "./report-screen";
+
+const FirstInput = createContext<HTMLElement | undefined>(undefined);
+
+export function ReportAccess({
+  database,
+  refresh,
+}: {
+  database?: string;
+  refresh: () => void;
+}) {
+  const target = useContext(FirstInput);
+  const notice = (
+    <div className="fr-report-access" role="alert">
+      <LockIcon aria-hidden size={20} strokeWidth={1.75} />
+      <div>
+        <b>
+          {database ? `You don't have access to the ${database}` : "No access"}
+        </b>
+        <p>
+          {database && "This report's numbers come from it. "}
+          Ask a workspace admin for access, then refresh.
+        </p>
+        <button type="button" onClick={refresh}>
+          <RefreshCwIcon aria-hidden size={16} strokeWidth={1.75} />
+          Refresh
+        </button>
+      </div>
+    </div>
+  );
+  return target ? createPortal(notice, target) : notice;
+}
 
 function Choice({
   label,
@@ -113,7 +151,7 @@ export function ReportInputs({
   }, [inputs]);
   return (
     <div className="fr-report" ref={wrapper}>
-      {children}
+      <FirstInput.Provider value={slots[0]}>{children}</FirstInput.Provider>
       {inputs.map(({ id, title }, i) => {
         const slot = slots[i];
         return slot

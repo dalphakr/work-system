@@ -6,8 +6,8 @@ import {
 } from "@work-system/markdown";
 import { valueText } from "@work-system/ui/patterns/structured-data/data-grid";
 import { EvidenceChart } from "@work-system/ui/patterns/structured-data/evidence-components";
-import { CodeXmlIcon, FunnelIcon, RotateCwIcon } from "lucide-react";
-import { type ReactNode, useRef } from "react";
+import { CodeXmlIcon, FunnelIcon, LockIcon, RotateCwIcon } from "lucide-react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import type { MenuItem } from "../data/reader";
 import { appleUI } from "../native";
 import { useHold } from "../press";
@@ -58,19 +58,46 @@ function ContextArea({
   );
 }
 
+function ScopeNote({ filters }: { filters: string[] }) {
+  const note = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = note.current;
+    const card = el?.parentElement;
+    if (!el || !card?.classList.contains("fr-value")) return;
+    // Markdown renders consecutive cards independently. Only combine notes
+    // when the adjacent cards actually depend on the same choices.
+    const previous = card.previousElementSibling;
+    el.toggleAttribute(
+      "data-repeated",
+      previous?.classList.contains("fr-value") &&
+        previous.querySelector(".fr-scope")?.textContent === el.textContent,
+    );
+  });
+  if (!filters.length) return null;
+  return (
+    <small ref={note} className="fr-scope">
+      <FunnelIcon size={12} strokeWidth={1.75} aria-hidden />
+      {filters.join(" · ")}
+    </small>
+  );
+}
+
 export function ValueCard({
   label,
   value,
   actions,
   name,
+  filters,
 }: {
   label: string;
   value?: string;
   actions: MenuItem[];
   name: string;
+  filters?: string[];
 }) {
   return (
     <div className="fr-value" data-slot="evidence-component">
+      {filters && <ScopeNote filters={filters} />}
       <ContextArea title={label} subtitle={name} actions={actions}>
         <span>{label}</span>
         {value === undefined ? (
@@ -88,11 +115,13 @@ export function ReportDisplay({
   view,
   display,
   filters,
+  report,
 }: {
   info: QueryInfo;
   view: () => void;
   display: Display;
   filters: string[];
+  report: boolean;
 }) {
   const { block, result } = info;
   const { name } = block;
@@ -113,6 +142,13 @@ export function ReportDisplay({
   if (display.kind === "query") return <QueryCard info={info} view={view} />;
   const ready = result.state === "ready" ? result : undefined;
   if (display.kind === "inline") {
+    if (report && result.state === "no-access")
+      return (
+        <span data-document-query-value="no-access">
+          <span aria-hidden>—</span>
+          <span className="sr-only">No access</span>
+        </span>
+      );
     const column = ready?.columns.find((c) => c.name === display.column);
     const cell = ready?.rows[0]?.values[display.column];
     if (column && ready?.rowCount === 1 && cell != null)
@@ -134,8 +170,27 @@ export function ReportDisplay({
       ? buildDocumentQueryChart(ready, display.chart)
       : undefined;
   function body() {
-    if (result.state === "no-access")
-      return <Placeholder kind={kind} denied connection={block.connection} />;
+    if (result.state === "no-access") {
+      if (report && display.kind === "big")
+        return (
+          <div className="fr-value" data-slot="evidence-component">
+            <div className="fr-context">
+              <span>{display.value.title ?? display.value.value}</span>
+              <small className="fr-value-denied">
+                <LockIcon size={14} strokeWidth={1.75} aria-hidden />
+                No access
+              </small>
+            </div>
+          </div>
+        );
+      return (
+        <Placeholder
+          kind={kind}
+          denied
+          connection={report ? undefined : block.connection}
+        />
+      );
+    }
     if (result.state === "error") return failure(result.message);
     if (result.state === "read-only")
       return failure("Queries in documents are read-only.");
@@ -152,6 +207,7 @@ export function ReportDisplay({
       return (
         <ValueCard
           label={title ?? value}
+          filters={report ? filters : undefined}
           name={name}
           actions={actions}
           value={column ? resultText(column, valueText(raw)) : undefined}
@@ -165,7 +221,7 @@ export function ReportDisplay({
         <EvidenceChart
           {...chart}
           type={display.chart.type}
-          title={display.chart.title}
+          title={report ? undefined : display.chart.title}
           onMenuAction={(action) =>
             action === "refresh" ? info.refresh() : view()
           }
@@ -185,6 +241,19 @@ export function ReportDisplay({
   const output = body();
   if (kind === "values") return output;
   if (kind === "chart" && display.kind === "chart") {
+    if (report)
+      return (
+        <figure className="fr-result-chart">
+          {(display.chart.title ||
+            (result.state !== "no-access" && filters.length > 0)) && (
+            <figcaption>
+              {result.state !== "no-access" && <ScopeNote filters={filters} />}
+              {display.chart.title}
+            </figcaption>
+          )}
+          {output}
+        </figure>
+      );
     if (chart?.status.state === "ready") return output;
     return (
       <div className="fr-result-chart">
@@ -195,12 +264,7 @@ export function ReportDisplay({
   }
   return (
     <div className="fr-result-table">
-      {filters.length > 0 && result.state !== "no-access" && (
-        <small className="fr-scope">
-          <FunnelIcon size={12} aria-hidden />
-          {filters.join(" · ")}
-        </small>
-      )}
+      {result.state !== "no-access" && <ScopeNote filters={filters} />}
       {output}
     </div>
   );

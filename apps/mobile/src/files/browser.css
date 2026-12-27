@@ -112,6 +112,12 @@
 .fr-project {
   gap: 6px;
 }
+.fr-row small > .fr-private {
+  flex: none;
+}
+html[data-text="large"] .fr-row small > .fr-private {
+  display: none;
+}
 .fr-name {
   gap: 0;
 }

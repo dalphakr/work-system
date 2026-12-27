@@ -26,6 +26,7 @@ import { Empty, Row } from "../ui";
 import { useApp } from "../workspace";
 import { ReaderState } from "./browser";
 import { NoPreview } from "./file-states";
+import { splitTimeline, videoLayout } from "./video-layout";
 import "./player.css";
 
 type MediaProps = {
@@ -293,6 +294,57 @@ export function AudioPlayer({ url, name, track, size }: MediaProps) {
   );
 }
 
+// Observe geometry, not the playback clock. The frame keeps its picture
+// height even when a caption below it takes up space in the surrounding flex row.
+function observeVideoLayout(box: HTMLElement, ios: boolean, full: boolean) {
+  const bar = box.querySelector<HTMLElement>(".fr-vbar");
+  const cue = box.querySelector<HTMLElement>(".fr-vcap");
+  const times = Array.from(box.querySelectorAll("small"));
+  const buttons = bar?.querySelectorAll("button").length ?? 0;
+  function measure() {
+    if (!box.isConnected || !box.clientHeight) return;
+    const labels = times.reduce((sum, label) => sum + label.offsetWidth, 0);
+    const stacked =
+      !!bar && splitTimeline(bar.clientWidth, labels, buttons, full);
+    const caption = cue?.offsetHeight ?? 0;
+    const large = !!cue && parseFloat(getComputedStyle(cue).fontSize) > 15;
+    // Normal-size long captions on the compact Android player retain the
+    // existing inline controls until the separate band has been reviewed.
+    const inline =
+      !ios &&
+      !full &&
+      !large &&
+      stacked &&
+      caption > 0 &&
+      box.clientHeight - 84 - caption - 10 < 56;
+    bar?.toggleAttribute("data-stacked", stacked && !inline);
+    const bottom = ios ? 42 : (bar?.offsetHeight ?? 0) + (full ? 8 : 0);
+    const layout = videoLayout({
+      height: box.clientHeight,
+      top: ios ? 42 : full ? 56 : 0,
+      bottom,
+      caption,
+      full,
+      allowBand: ios || large,
+    });
+    box.style.setProperty("--bar-height", `${bottom}px`);
+    box.style.setProperty("--center-y", inline ? "50%" : `${layout.center}px`);
+    box.style.setProperty("--caption-height", `${caption}px`);
+    box.toggleAttribute("data-compact", !inline && layout.compact);
+    box.toggleAttribute("data-band", layout.band);
+  }
+  const observer = new ResizeObserver(measure);
+  for (const el of [box, bar, cue, ...times]) {
+    if (el) observer.observe(el);
+  }
+  measure();
+  return () => {
+    observer.disconnect();
+    box.removeAttribute("data-band");
+    box.removeAttribute("data-compact");
+  };
+}
+
 export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
   const ui = useApp();
   const ios = ui.api.platform === "ios";
@@ -341,29 +393,55 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
     window.addEventListener("reader-back", exit);
     return () => window.removeEventListener("reader-back", exit);
   }, [full]);
-  useEffect(() => {
-    const trackEl = captionsTrack.current;
-    if (ios || !track || !trackEl || !cc) {
+  useLayoutEffect(() => {
+    const media = video.current;
+    const subtitles = captionsTrack.current?.track;
+    if (!media || !track || !subtitles || (!ios && !cc)) {
       caption("");
       return;
     }
-    const subtitles = trackEl.track;
     function sync() {
-      const cues = Array.from(subtitles.activeCues ?? []);
+      // UIKit owns language selection, picture in picture and full screen.
+      // Only mirror an already selected track while playing inline.
+      if (
+        !media ||
+        !subtitles ||
+        (ios &&
+          (subtitles.mode !== "showing" ||
+            ("webkitPresentationMode" in media &&
+              media.webkitPresentationMode !== "inline") ||
+            document.fullscreenElement === media))
+      ) {
+        caption("");
+        return;
+      }
       caption(
-        cues
+        Array.from(subtitles.activeCues ?? [])
           .map((c) => (c instanceof VTTCue ? c.getCueAsHTML().textContent : ""))
           .join("\n"),
       );
     }
     subtitles.addEventListener("cuechange", sync);
-    subtitles.mode = "hidden";
+    if (ios) {
+      media.textTracks.addEventListener("change", sync);
+      media.addEventListener("webkitpresentationmodechanged", sync);
+      media.addEventListener("fullscreenchange", sync);
+    } else subtitles.mode = "hidden";
     sync();
     return () => {
       subtitles.removeEventListener("cuechange", sync);
-      subtitles.mode = "disabled";
+      media.textTracks.removeEventListener("change", sync);
+      media.removeEventListener("webkitpresentationmodechanged", sync);
+      media.removeEventListener("fullscreenchange", sync);
+      if (!ios) subtitles.mode = "disabled";
     };
-  }, [cc, ios, track]);
+  }, [cc, ios, track, problem]);
+  const hasCue = !!(track && cue && (ios || cc));
+  useLayoutEffect(() => {
+    const box = frame.current;
+    if (!box || problem || (ios && !hasCue)) return;
+    return observeVideoLayout(box, ios, full);
+  }, [ios, full, hasCue, problem, track]);
   function toggle() {
     const media = video.current;
     if (!media) return;
@@ -382,6 +460,8 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
   function seek(value: number) {
     if (video.current && duration)
       video.current.currentTime = Math.max(0, Math.min(value, duration));
+    if (video.current && ended && video.current.currentTime < duration)
+      change("paused");
     controls();
   }
   const Main = waiting
@@ -437,8 +517,9 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
             change("paused");
           }}
           onWaiting={() => wait(true)}
-          onEnded={() => {
+          onEnded={(e) => {
             wait(false);
+            update(e.currentTarget.currentTime);
             change("ended");
           }}
           onTimeUpdate={(e) => update(e.currentTarget.currentTime)}
@@ -453,155 +534,164 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
             />
           )}
         </video>
+        {hasCue && (
+          <p className="fr-vcap" aria-hidden={ios} aria-live="off">
+            {cue}
+          </p>
+        )}
         {!ios && (
-          <>
-            {cc && track && cue && (
-              <p className="fr-vcap" aria-live="off">
-                {cue}
-              </p>
+          <div className="fr-vctl">
+            <button
+              type="button"
+              className="fr-surface"
+              aria-label={visible ? "Hide controls" : "Show controls"}
+              onClick={() => {
+                if (status === "rest") toggle();
+                else if (visible && playing) reveal(false);
+                else controls();
+              }}
+              onFocus={() => {
+                if (document.documentElement.dataset.input === "keyboard")
+                  controls();
+              }}
+            />
+            {full && (
+              <div className="fr-vtop">
+                <button
+                  type="button"
+                  className="fr-vbtn"
+                  aria-label="Exit full screen"
+                  onClick={() => expand(false)}
+                >
+                  <ArrowLeftIcon size={24} />
+                </button>
+                <b>{name}</b>
+              </div>
             )}
-            <div className="fr-vctl">
+            <div className="fr-vcenter">
               <button
+                className="fr-vskip"
                 type="button"
-                className="fr-surface"
-                aria-label={visible ? "Hide controls" : "Show controls"}
-                onClick={() => {
-                  if (status === "rest") toggle();
-                  else if (visible && playing) reveal(false);
-                  else controls();
-                }}
-                onFocus={() => {
-                  if (document.documentElement.dataset.input === "keyboard")
-                    controls();
-                }}
-              />
-              {full && (
-                <div className="fr-vtop">
-                  <button
-                    type="button"
-                    className="fr-vbtn"
-                    aria-label="Exit full screen"
-                    onClick={() => expand(false)}
-                  >
-                    <ArrowLeftIcon size={24} />
-                  </button>
-                  <b>{name}</b>
-                </div>
-              )}
-              <div className="fr-vcenter">
-                <button
-                  className="fr-vskip"
-                  type="button"
-                  aria-label="Back 10 seconds"
-                  onClick={() => seek(time - 10)}
-                >
-                  <RotateCcwIcon size={28} />
-                  <i>10</i>
-                </button>
-                <button
-                  className="fr-vmain"
-                  type="button"
-                  aria-label={`${verb} ${name}`}
-                  aria-busy={waiting}
-                  onClick={toggle}
-                >
-                  <Main className={waiting ? "spin" : undefined} size={32} />
-                </button>
-                <button
-                  className="fr-vskip"
-                  type="button"
-                  aria-label="Forward 10 seconds"
-                  onClick={() => seek(time + 10)}
-                >
-                  <RotateCwIcon size={28} />
-                  <i>10</i>
-                </button>
-              </div>
-              <div className="fr-vbar">
-                <small>{clock(time)}</small>
-                <input
-                  type="range"
-                  min={0}
-                  step={0.1}
-                  max={duration || 1}
-                  value={duration ? time : 0}
-                  disabled={!duration}
-                  aria-label="Playback position"
-                  aria-valuetext={
-                    duration
-                      ? `${clock(time)} of ${clock(duration)}`
-                      : clock(time)
-                  }
-                  className="fr-vrange"
-                  style={{
-                    ...{
-                      "--p": duration ? `${(time / duration) * 100}%` : "0%",
-                    },
-                    minWidth: 0,
-                  }}
-                  onChange={(e) => seek(e.currentTarget.valueAsNumber)}
-                />
-                <small>
-                  {duration
-                    ? `−${clock(Math.floor(duration) - Math.floor(time))}`
-                    : "–:––"}
-                </small>
-                {track && (
-                  <button
-                    className="fr-vbtn"
-                    type="button"
-                    aria-label="Captions"
-                    aria-pressed={cc}
-                    onClick={() => {
-                      captions(!cc);
-                      controls();
-                    }}
-                  >
-                    <CaptionsIcon size={22} />
-                  </button>
-                )}
-                <button
-                  className="fr-vbtn"
-                  type="button"
-                  aria-label={`Playback speed, ${rate}×`}
-                  onClick={() => {
-                    controls();
-                    ui.show(
-                      "Playback speed",
-                      <div className="fr-actions">
-                        {[0.5, 1, 1.25, 1.5, 2].map((n) => (
-                          <Row
-                            className="fr-row"
-                            key={n}
-                            label={n === 1 ? "1× (Normal)" : `${n}×`}
-                            selected={n === rate}
-                            onClick={() => {
-                              if (video.current) video.current.playbackRate = n;
-                              ui.close();
-                              controls();
-                            }}
-                          />
-                        ))}
-                      </div>,
-                    );
-                  }}
-                >
-                  <GaugeIcon size={22} />
-                </button>
-                <button
-                  className="fr-vbtn"
-                  type="button"
-                  aria-label={full ? "Exit full screen" : "Full screen"}
-                  onClick={() => {
-                    expand(!full);
-                    controls();
-                  }}
-                >
-                  <Full size={22} />
-                </button>
-              </div>
+                aria-label="Back 10 seconds"
+                onClick={() => seek(time - 10)}
+              >
+                <RotateCcwIcon size={28} />
+                <i>10</i>
+              </button>
+              <button
+                className="fr-vmain"
+                type="button"
+                aria-label={`${verb} ${name}`}
+                aria-busy={waiting}
+                onClick={toggle}
+              >
+                <Main className={waiting ? "spin" : undefined} size={32} />
+              </button>
+              <button
+                className="fr-vskip"
+                type="button"
+                aria-label="Forward 10 seconds"
+                disabled={ended}
+                onClick={() => seek(time + 10)}
+              >
+                <RotateCwIcon size={28} />
+                <i>10</i>
+              </button>
             </div>
-          </>
+            <div className="fr-vbar">
+              <small>{clock(time)}</small>
+              <input
+                type="range"
+                min={0}
+                step={0.1}
+                max={duration || 1}
+                value={duration ? time : 0}
+                disabled={!duration}
+                aria-label="Playback position"
+                aria-valuetext={
+                  duration
+                    ? `${clock(time)} of ${clock(duration)}`
+                    : clock(time)
+                }
+                className="fr-vrange"
+                style={{
+                  ...{
+                    "--p": duration ? `${(time / duration) * 100}%` : "0%",
+                  },
+                  minWidth: 0,
+                }}
+                onChange={(e) => seek(e.currentTarget.valueAsNumber)}
+              />
+              <span className="fr-time-dot" aria-hidden>
+                ·
+              </span>
+              <small>
+                {ended && duration ? (
+                  <>
+                    {clock(duration)}
+                    <span className="sr-only"> total</span>
+                  </>
+                ) : duration ? (
+                  `−${clock(Math.floor(duration) - Math.floor(time))}`
+                ) : (
+                  "–:––"
+                )}
+              </small>
+              {track && (
+                <button
+                  className="fr-vbtn"
+                  type="button"
+                  aria-label="Captions"
+                  aria-pressed={cc}
+                  onClick={() => {
+                    captions(!cc);
+                    controls();
+                  }}
+                >
+                  <CaptionsIcon size={22} />
+                </button>
+              )}
+              <button
+                className="fr-vbtn"
+                type="button"
+                aria-label={`Playback speed, ${rate}×`}
+                onClick={() => {
+                  controls();
+                  ui.show(
+                    "Playback speed",
+                    <div className="fr-actions">
+                      {[0.5, 1, 1.25, 1.5, 2].map((n) => (
+                        <Row
+                          className="fr-row"
+                          key={n}
+                          label={n === 1 ? "1× (Normal)" : `${n}×`}
+                          selected={n === rate}
+                          onClick={() => {
+                            if (video.current) video.current.playbackRate = n;
+                            ui.close();
+                            controls();
+                          }}
+                        />
+                      ))}
+                    </div>,
+                  );
+                }}
+              >
+                <GaugeIcon size={22} />
+              </button>
+              <button
+                className="fr-vbtn"
+                type="button"
+                aria-label={full ? "Exit full screen" : "Full screen"}
+                onClick={() => {
+                  expand(!full);
+                  controls();
+                }}
+              >
+                <Full size={22} />
+              </button>
+            </div>
+          </div>
         )}
       </fieldset>
       {!full && <small className="fr-vmeta">{meta}</small>}

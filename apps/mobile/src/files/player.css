@@ -18,6 +18,8 @@
 }
 .fr-picture img {
   display: block;
+  min-width: 0;
+  min-height: 0;
   max-width: 100cqw;
   max-height: 100cqh;
   object-fit: contain;
@@ -180,9 +182,10 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 12px;
-  padding: 0px 0 calc(var(--bottom) + 8px);
+  overflow-y: auto;
+  padding: 0 0 calc(var(--bottom) + 8px);
   background: var(--m-fill);
   container-type: size;
 }
@@ -224,7 +227,10 @@
   position: absolute;
   left: 50%;
   bottom: 14px;
-  z-index: 1;
+  z-index: 3;
+  pointer-events: none;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   transform: translateX(-50%);
   width: max-content;
   max-width: calc(100% - 32px);
@@ -247,13 +253,35 @@
 .fr-vctl input {
   pointer-events: auto;
 }
-.fr-video[data-show] .fr-vctl {
-  background: rgb(0 0 0 / 40%);
+/* The controls remain inside the safe edges. The scrims span the picture. */
+.fr-video[data-show] .fr-vframe::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      to top,
+      rgb(0 0 0 / 45%) var(--bar-height),
+      transparent calc(var(--bar-height) + 32px)
+    ),
+    var(--fr-top-scrim, none), rgb(0 0 0 / 40%);
+}
+:root[data-platform="ios"] .fr-video[data-show] .fr-vframe::before {
+  content: none;
+}
+.fr-video[data-full] {
+  --fr-top-scrim: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / 45%) 56px,
+    transparent 88px
+  );
 }
 .fr-vcenter {
   position: absolute;
   left: 50%;
-  top: 50%;
+  top: var(--center-y, 50%);
   display: flex;
   align-items: center;
   gap: 28px;
@@ -278,6 +306,16 @@
   border-radius: 50%;
   color: #fff;
 }
+.fr-vframe[data-compact] .fr-vcenter {
+  gap: 14px;
+}
+.fr-vframe[data-compact] .fr-vmain {
+  width: 48px;
+  height: 48px;
+}
+.fr-vskip:disabled {
+  opacity: 0.38;
+}
 .fr-vskip i {
   position: absolute;
   left: 50%;
@@ -291,10 +329,10 @@
   left: 0;
   right: 0;
   bottom: 0;
-  height: 48px;
+  min-height: 48px;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 0 2px;
   padding: 0 2px 0 12px;
 }
 .fr-vbar small {
@@ -311,11 +349,34 @@
 .fr-vrange {
   flex: 1;
   min-width: 0;
-  height: 44px;
+  height: 48px;
+  padding: 0;
   margin: 0 6px;
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
+}
+.fr-time-dot {
+  display: none;
+}
+.fr-vbar[data-stacked] {
+  flex-wrap: wrap;
+  padding-left: 16px;
+  white-space: nowrap;
+}
+.fr-vbar[data-stacked] .fr-vrange {
+  order: -1;
+  flex: none;
+  width: calc(100% - var(--track-end, 14px));
+  margin: -12px var(--track-end, 14px) 0 0;
+  padding-top: 12px;
+}
+.fr-vbar[data-stacked] .fr-time-dot {
+  display: block;
+  padding: 0 4px;
+}
+.fr-vbar[data-stacked] small:nth-of-type(2) {
+  margin-right: auto;
 }
 .fr-vrange::-webkit-slider-runnable-track {
   height: 4px;
@@ -368,7 +429,7 @@ html[data-input="keyboard"] .fr-vrange:focus-visible {
   outline-offset: -2px;
   border-radius: 999px;
 }
-.fr-video .fr-vbar small {
+.fr-video .fr-vbar :is(small, .fr-time-dot) {
   font-size: min(0.75rem, 18px);
   line-height: 1.34;
 }
@@ -389,7 +450,7 @@ html[data-input="keyboard"] .fr-vrange:focus-visible {
   aspect-ratio: auto;
 }
 .fr-video[data-full] .fr-vctl {
-  inset: 0 var(--sys-navside, 0px) 0 var(--sys-cutout, 0px);
+  inset: 0 var(--safe-right) 0 var(--safe-left);
 }
 .fr-video[data-full] .fr-vtop {
   position: absolute;
@@ -412,12 +473,10 @@ html[data-input="keyboard"] .fr-vrange:focus-visible {
   font-size: min(1.125rem, 24px);
 }
 .fr-video[data-full] .fr-vbar {
+  --track-end: 8px;
   bottom: 8px;
   padding-left: 16px;
   padding-right: 8px;
-}
-.fr-video[data-full] .fr-vcap {
-  bottom: 72px;
 }
 
 .fr-video:not([data-show]) .fr-vtop,
@@ -434,8 +493,37 @@ html[data-input="keyboard"] .fr-vrange:focus-visible {
   visibility: hidden;
 }
 
-.fr-video[data-show]:not([data-full]) .fr-vcap {
-  bottom: 58px;
+.fr-video[data-show] .fr-vcap {
+  bottom: calc(var(--bar-height, 48px) + 10px);
+}
+.fr-vframe[data-band] {
+  overflow: visible;
+  margin-bottom: calc(var(--caption-height) + 22px);
+}
+.fr-vframe[data-band] .fr-vcap {
+  top: calc(100% + 11px);
+  bottom: auto;
+  border-radius: 0;
+  background: #000;
+  width: calc(100% - 32px);
+}
+.fr-vframe[data-band]::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  height: calc(var(--caption-height) + 22px);
+  background: #000;
+  pointer-events: none;
+}
+:root[data-platform="ios"] .fr-vframe:not([data-band]) .fr-vcap {
+  visibility: hidden;
+}
+:root[data-platform="ios"] .fr-vframe[data-band] video::cue {
+  color: transparent;
+  background: transparent;
+  text-shadow: none;
 }
 
 html[data-input="keyboard"] .fr-vframe:focus-visible {

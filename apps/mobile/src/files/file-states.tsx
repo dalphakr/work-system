@@ -6,6 +6,7 @@ import {
   FileImageIcon,
   FolderOpenIcon,
   GitCommitHorizontalIcon,
+  LockIcon,
   MonitorIcon,
   RefreshCwIcon,
   RotateCwIcon,
@@ -160,6 +161,25 @@ function MissingFile({
   );
 }
 
+function FileDenied({ file, retry }: { file: File; retry: () => void }) {
+  const projects = useProjects();
+  const name = projects.isSuccess
+    ? projects.data.projects.find((project) => project.id === file.projectId)
+        ?.name
+    : undefined;
+  return (
+    <div className="fr-centered">
+      <ReaderState
+        alert
+        icon={LockIcon}
+        title="You don't have access to this file"
+        text={`Ask a project admin for access${name ? ` to ${name}` : ""}, then try again.`}
+        retry={retry}
+      />
+    </div>
+  );
+}
+
 export function FileError({
   error,
   file,
@@ -178,6 +198,16 @@ export function FileError({
       error.message === "File not found."
     )
       return <MissingFile file={file} error={error} retry={retry} />;
+    // Project removal is deliberately indistinguishable from a missing
+    // project. Keep missing blobs, revisions and older media servers separate.
+    if (
+      file &&
+      (error.code === "forbidden" ||
+        (error.code === "not_found" &&
+          error.message ===
+            "This page doesn't exist or you don't have access."))
+    )
+      return <FileDenied file={file} retry={retry} />;
     const old =
       error.status === 404 &&
       error.code === "http_error" &&
