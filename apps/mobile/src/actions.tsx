@@ -10,8 +10,6 @@ import {
   BookOpenTextIcon,
   CheckIcon,
   CopyIcon,
-  DatabaseIcon,
-  HashIcon,
   LinkIcon,
   ListTodoIcon,
   type LucideIcon,
@@ -24,29 +22,37 @@ import {
   ShareIcon,
   SmilePlusIcon,
   Trash2Icon,
-  UserIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { Channel, CommandInput, Thread } from "./api";
+import type { Channel, Thread } from "./api";
 import { messageOf } from "./api";
+import { DocumentBody } from "./body";
 import { Composer, IssueSettings } from "./composer";
+import { visibleText } from "./composer-text";
 import type { MenuEntry } from "./ios";
 import { threadUrl } from "./links";
-import { appleUI, native, randomId } from "./native";
-import { displayTime, firstLine, nameOf } from "./navigation";
-import {
-  Confirm,
-  Empty,
-  Filter,
-  Group,
-  IconButton,
-  Problem,
-  Row,
-  State,
-} from "./ui";
+import { appleUI, native } from "./native";
+import { displayTime } from "./navigation";
+import { EditIssue } from "./post-issue";
+import { Share } from "./post-share";
+import { pauseChannelReads } from "./reading";
+import { Confirm, Filter, Group, IconButton, Problem, Row, State } from "./ui";
 import { useApp, useCommand, useCopy, useRead } from "./workspace";
 
-const common = ["👍", "❤️", "🎉", "👀", "👏", "✅"];
+const common = ["👍", "❤️", "🎉", "👀", "👏", "✅", "🙌", "😂"];
+const smileys =
+  "😀 😁 😄 😅 🤣 🙂 😉 😊 😍 🤔 😐 😴 😮 😢 😭 😡 🥳 🤯 😎 🤝 🙏 💪 👋 🤞".split(
+    " ",
+  );
+const objects = "🔥 ✨ 💡 📌 📎 📈 📉 🧪 🛠️ 🚀 🐛 ⏰ 📅 💬 🔒 ⭐".split(" ");
+const emojiLookup = new Map(
+  gemoji.map((v) => [
+    v.emoji,
+    [v.emoji, v.category, v.description, ...v.tags, ...v.names]
+      .join(" ")
+      .toLowerCase(),
+  ]),
+);
 const emojiStore = "work-system.mobile.reactions";
 function recent() {
   try {
@@ -57,7 +63,7 @@ function recent() {
           ...list.filter((v) => typeof v === "string" && v.length <= 32),
           ...common,
         ]),
-      ).slice(0, 6);
+      ).slice(0, 8);
   } catch {}
   return common;
 }
@@ -71,7 +77,7 @@ export function useReaction(post: Thread) {
         localStorage.setItem(
           emojiStore,
           JSON.stringify(
-            [emoji, ...recent().filter((e) => e !== emoji)].slice(0, 6),
+            [emoji, ...recent().filter((e) => e !== emoji)].slice(0, 8),
           ),
         );
       } catch {}
@@ -94,37 +100,26 @@ export function PickReaction({
   const ui = useApp(),
     action = useReaction(post);
   const [term, set] = useState("");
-  const [limit, more] = useState(84);
+  const [limit, more] = useState(0);
   const parts = term.trim().toLowerCase().split(/\s+/);
+  const favorites = recent();
+  const featured = new Set([...favorites, ...smileys, ...objects]);
   const options = short
-    ? recent()
-    : gemoji
-        .filter((v) =>
-          parts.every((part) =>
-            [v.emoji, v.category, v.description, ...v.tags, ...v.names]
-              .join(" ")
-              .toLowerCase()
-              .includes(part),
-          ),
+    ? []
+    : Array.from(emojiLookup)
+        .filter(([emoji, words]) =>
+          term.trim()
+            ? parts.every((part) => words.includes(part))
+            : !featured.has(emoji),
         )
-        .map((v) => v.emoji);
-  return (
-    <>
-      {!short && (
-        <Filter
-          placeholder="Find emoji"
-          value={term}
-          onChange={(v) => {
-            set(v);
-            more(84);
-          }}
-        />
-      )}
+        .map(([emoji]) => emoji);
+  function grid(emojis: string[]) {
+    return (
       <div className="m-emoji-grid" data-short={short || undefined}>
-        {options.slice(0, limit).map((emoji) => (
+        {emojis.map((emoji) => (
           <button
-            type="button"
             key={emoji}
+            type="button"
             aria-pressed={post.reactions.some(
               (r) => r.emoji === emoji && r.mine,
             )}
@@ -147,7 +142,38 @@ export function PickReaction({
           />
         )}
       </div>
-      {!options.length && <Empty>No matching emoji.</Empty>}
+    );
+  }
+  if (short)
+    return (
+      <>
+        {grid(favorites.slice(0, 6))}
+        <Problem error={action.error} />
+      </>
+    );
+  return (
+    <div className="m-emoji-picker">
+      <Filter
+        placeholder="Search emoji"
+        value={term}
+        onChange={(v) => {
+          set(v);
+          more(v.trim() ? 84 : 0);
+        }}
+      />
+      {!term.trim() ? (
+        <>
+          <h3 className="m-emoji-title">Recent</h3>
+          {grid(favorites)}
+          <h3 className="m-emoji-title">Smileys</h3>
+          {grid(smileys)}
+          <h3 className="m-emoji-title">Objects</h3>
+          {grid(objects)}
+        </>
+      ) : !options.length ? (
+        <p role="status">No emoji found</p>
+      ) : null}
+      {limit > 0 && grid(options.slice(0, limit))}
       {options.length > limit && (
         <button
           type="button"
@@ -158,167 +184,7 @@ export function PickReaction({
         </button>
       )}
       <Problem error={action.error} />
-    </>
-  );
-}
-
-type Target = Pick<
-  CommandInput<typeof c.shareThread>,
-  "channelId" | "memberId" | "data_channel"
-> & {
-  id: string;
-  name: string;
-  type: "Channel" | "Person" | "Data";
-  partial?: boolean;
-};
-function Share({ post }: { post: Thread }) {
-  const ui = useApp(),
-    action = useCommand();
-  const targets = useRead(c.shareTargets, { threadId: post.id });
-  const [text, set] = useState(""),
-    [filter, search] = useState("");
-  const [choice, select] = useState<Target>();
-  const [key, setKey] = useState(randomId);
-  const term = filter.trim().toLowerCase();
-  const options: Target[] = targets.data
-    ? [
-        ...targets.data.channels.map(
-          (v): Target => ({
-            channelId: v.id,
-            id: v.id,
-            type: "Channel",
-            name: nameOf(v, ui.me.member.id),
-            partial: v.has_viewers_without_access,
-          }),
-        ),
-        ...targets.data.people.map(
-          (v): Target => ({
-            id: v.id,
-            memberId: v.id,
-            type: "Person",
-            name: v.name,
-          }),
-        ),
-        ...targets.data.rdbs.map(
-          (v): Target => ({
-            id: v.id,
-            type: "Data",
-            data_channel: { rdb: v.id },
-            name: v.display_name,
-            partial: v.has_viewers_without_access,
-          }),
-        ),
-      ].filter((v) => v.name.toLowerCase().includes(term))
-    : [];
-  if (!choice)
-    return (
-      <>
-        <Filter
-          value={filter}
-          onChange={search}
-          placeholder="Find a channel or person"
-        />
-        <State
-          query={targets}
-          empty={!options.length && "No destinations found."}
-        >
-          {(["Channel", "Person", "Data"] as const).map((kind) => {
-            const list = options.filter((v) => v.type === kind);
-            if (!list.length) return null;
-            return (
-              <Group
-                key={kind}
-                title={
-                  {
-                    Channel: "Channels",
-                    Person: "People",
-                    Data: "Data conversations",
-                  }[kind]
-                }
-              >
-                {list.map((item) => (
-                  <Row
-                    key={item.id}
-                    icon={
-                      kind === "Channel"
-                        ? HashIcon
-                        : kind === "Person"
-                          ? UserIcon
-                          : DatabaseIcon
-                    }
-                    label={item.name}
-                    onClick={() => {
-                      select(item);
-                      setKey(randomId());
-                    }}
-                  />
-                ))}
-              </Group>
-            );
-          })}
-        </State>
-      </>
-    );
-  return (
-    <>
-      <Group title="Share to">
-        <Row
-          label={choice.name}
-          trail={<small>Change</small>}
-          disabled={action.pending}
-          onClick={() => {
-            select(undefined);
-            action.reset();
-          }}
-        />
-      </Group>
-      <div className="m-form">
-        <blockquote>{firstLine(post.body)}</blockquote>
-        <label>
-          Message (optional)
-          <textarea
-            value={text}
-            rows={4}
-            maxLength={100000}
-            disabled={action.pending}
-            onChange={(event) => {
-              set(event.target.value);
-              setKey(randomId());
-            }}
-          />
-        </label>
-        {choice.partial && (
-          <p>
-            Some people here do not have access to the original conversation.
-          </p>
-        )}
-        <Problem error={action.error} />
-        <button
-          className="m-primary"
-          type="button"
-          disabled={action.pending}
-          onClick={() =>
-            action.send(
-              c.shareThread,
-              {
-                threadId: post.id,
-                shareId: key,
-                body: text,
-                channelId: choice.channelId,
-                memberId: choice.memberId,
-                data_channel: choice.data_channel,
-              },
-              () => {
-                ui.close();
-                ui.toast(`Shared with ${choice.name}`);
-              },
-            )
-          }
-        >
-          <SendIcon size={16} /> Share
-        </button>
-      </div>
-    </>
+    </div>
   );
 }
 
@@ -334,14 +200,10 @@ function Delete({ post }: { post: Thread }) {
       description="Delete this message? This action can’t be undone."
       onAccept={() =>
         task.send(c.deleteThread, { threadId: post.id }, () => {
-          ui.close();
+          if (ui.route.kind === "thread" && ui.route.id === post.id)
+            ui.popRoute();
+          else ui.close();
           ui.toast("Message deleted");
-          if (
-            ui.route.kind === "thread" &&
-            ui.route.id === post.id &&
-            !post.replyCount
-          )
-            ui.back();
         })
       }
     />
@@ -376,35 +238,61 @@ export function canEdit(post: Thread, memberId: string) {
   );
 }
 
+const parts = {
+  preceding: "Earlier context",
+  body: "This message",
+  following: "Replies",
+} as const;
 export function Context({ id }: { id: string }) {
-  const state = useRead(contextCommands.getThread, { threadId: id });
+  const [selected, select] = useState<keyof typeof parts>("preceding");
+  const state = useRead(contextCommands.getThread, {
+    threadId: id,
+    parts: [selected],
+    summariesOnly: true,
+  });
   const data = state.data;
+  const summary = data?.summaries[selected];
+  const oldEnvelope =
+    selected === "preceding" &&
+    data?.preceding !== undefined &&
+    !summary?.editedBy;
   return (
-    <State query={state}>
-      {data &&
-        (["preceding", "body", "following"] as const).map((key) => {
-          const text = data.summaries[key]?.summary || data[key];
-          if (!text) return null;
-          return (
-            <section className="m-form" key={key}>
-              <h3>
-                {
-                  {
-                    preceding: "Earlier context",
-                    body: "This message",
-                    following: "Replies",
-                  }[key]
-                }
-              </h3>
-              <p className="m-plain">{text}</p>
-            </section>
-          );
-        })}
-    </State>
+    <section className="m-form">
+      <label>
+        Thread context
+        <select
+          value={selected}
+          onChange={(e) => {
+            const value = e.target.value;
+            if (
+              value === "preceding" ||
+              value === "body" ||
+              value === "following"
+            )
+              select(value);
+          }}
+        >
+          {Object.entries(parts).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <State query={state}>
+        {oldEnvelope ? (
+          <p>This summary isn’t available on this workspace version.</p>
+        ) : summary?.summary ? (
+          <DocumentBody source={summary.summary} />
+        ) : (
+          <p>Sent as written. No summary yet.</p>
+        )}
+      </State>
+    </section>
   );
 }
 
-function MakeIssue({ post }: { post: Thread }) {
+function MakeIssue({ post, projectId }: { post: Thread; projectId?: string }) {
   const ui = useApp(),
     action = useCommand();
   return (
@@ -422,6 +310,7 @@ function MakeIssue({ post }: { post: Thread }) {
             );
         }}
         action="Create issue"
+        projectId={projectId}
       />
       <Problem error={action.error} />
     </>
@@ -442,7 +331,10 @@ export function useMessageMenu(
   const threadId = post.id,
     input = { threadId };
   const link = threadUrl(ui.api.origin, post.id);
-  const own = canEdit(post, ui.me.member.id);
+  const own =
+    canEdit(post, ui.me.member.id) &&
+    !channel?.archived &&
+    (post.subChannel?.canPost ?? channel?.canPost) !== false;
   const active = !post.deletedAt && post.type !== "activity";
   const open = (title: string, body: React.ReactNode, large = false) =>
     ui.show(title, body, { nested: true, large });
@@ -454,7 +346,11 @@ export function useMessageMenu(
   const main: PostCommand[] = [],
     status: PostCommand[] = [],
     remove: PostCommand[] = [];
-  if (channel?.canPost !== false && !post.deletedAt)
+  if (
+    (post.subChannel?.canPost ?? channel?.canPost) !== false &&
+    !channel?.archived &&
+    active
+  )
     main.push({
       icon: MessageCircleIcon,
       image: "arrowshape.turn.up.left",
@@ -465,12 +361,13 @@ export function useMessageMenu(
         else ui.go({ kind: "thread", id: threadId, reply: true });
       },
     });
-  if (active)
+  if (active && !post.dataReviewDiscussion)
     main.push({
       title: "Share",
       icon: SendIcon,
       image: "paperplane",
-      run: () => open("Share message", <Share post={post} />, true),
+      run: () =>
+        ui.show("Share thread", <Share post={post} />, { large: true }),
     });
   main.push({
     title: "Copy link",
@@ -487,7 +384,7 @@ export function useMessageMenu(
       icon: CopyIcon,
       image: "doc.on.doc",
       run: () => {
-        copy(post.body);
+        copy(visibleText(post.body, ui.api.origin));
         ui.close();
       },
     });
@@ -513,9 +410,14 @@ export function useMessageMenu(
       title: "View parent",
       icon: MessagesSquareIcon,
       image: "bubble.left.and.bubble.right",
-      run: () => ui.go({ kind: "thread", id: parent }),
+      run: () => ui.go({ kind: "thread", id: parent, target: threadId }),
     });
-  if (!post.subChannel && (!parent || post.sendToChannel))
+  if (
+    active &&
+    post.publishedAt &&
+    !post.subChannel &&
+    (!parent || post.sendToChannel)
+  )
     status.push({
       title: "Mark as unread",
       icon: MailOpenIcon,
@@ -525,8 +427,13 @@ export function useMessageMenu(
           c.markRead,
           { threadId, channelId: post.channelId, unread: true },
           () => {
-            ui.close();
+            pauseChannelReads(ui.screens, post.channelId);
+            for (const screen of ui.screens.values()) {
+              if (screen.get("timeline-channel") === post.channelId)
+                screen.set("channel-divider", threadId);
+            }
             onMarkUnread?.();
+            ui.close();
             ui.toast("Marked as unread");
           },
         ),
@@ -567,12 +474,23 @@ export function useMessageMenu(
       image: "pencil",
       run: () => open("Edit message", <Edit post={post} />),
     });
+  if (active && post.isIssue)
+    status.push({
+      title: "Edit issue",
+      icon: ListTodoIcon,
+      image: "checklist",
+      run: () => open("Edit issue", <EditIssue threadId={post.id} />, true),
+    });
   if (active && post.canCreateIssue && !post.isIssue)
     status.push({
       title: "Create issue",
       icon: ListTodoIcon,
       image: "checklist",
-      run: () => open("Create issue", <MakeIssue post={post} />),
+      run: () =>
+        open(
+          "Create issue",
+          <MakeIssue post={post} projectId={channel?.projectId ?? undefined} />,
+        ),
     });
   if (own)
     remove.push({
@@ -590,6 +508,8 @@ export function useMessageMenu(
             .slice(0, 5)
             .map((emoji) => ({
               title: emoji,
+              selected: post.reactions.some((r) => r.emoji === emoji && r.mine),
+              disabled: reaction.pending,
               run: () => reaction.toggle(emoji),
             })),
           [
