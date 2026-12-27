@@ -579,6 +579,70 @@ test("plugin file output", async (t) => {
           ],
         },
       ];
+      // A checked tool controls the trigger even when its siblings are pickers.
+      // The choices inside those pickers must never select the tool themselves.
+      const tool = {
+        ...rootMenu,
+        id: "tool",
+        label: "Tool",
+        menuIcon: "pen",
+        icon: "pen",
+      };
+      const choices = [
+        ...nested,
+        {
+          ...rootMenu,
+          id: "shade",
+          label: "Shade",
+          swatch: "#336699",
+          checked: true,
+        },
+        {
+          ...rootMenu,
+          id: "leaf",
+          label: "Choice",
+          checked: true,
+          menuPath: [{ label: "Options", icon: "settings" }],
+        },
+        {
+          ...rootMenu,
+          id: "cell",
+          label: "1x1",
+          checked: true,
+          menuCell: { column: 1, row: 1 },
+          menuPath: [{ label: "Size", icon: "grid3x3" }],
+        },
+      ];
+      for (const checked of [true, false, undefined]) {
+        await render([{ ...tool, checked }, ...choices]);
+        const trigger = bar().querySelector('button[aria-label="Styles"]');
+        assert.equal(
+          trigger.getAttribute("aria-pressed"),
+          checked === undefined ? null : String(checked),
+        );
+        assert.equal(trigger.classList.contains("bg-accent"), checked === true);
+        assert.equal(trigger.classList.contains("ring-1"), checked === true);
+      }
+      await render([...choices, { ...tool, checked: true }]);
+      assert.equal(
+        bar().querySelector("button").getAttribute("aria-pressed"),
+        "true",
+      );
+      await render([
+        {
+          ...base,
+          id: "scale",
+          label: "Scale",
+          menu: "Sizes",
+          menuValue: "100%",
+          checked: true,
+        },
+      ]);
+      assert.equal(
+        center().querySelector("button").getAttribute("aria-pressed"),
+        null,
+      );
+      assert.deepEqual(calls, [["n"]]);
       await render(nested);
       assert.ok(bar().querySelector(".lucide-letter-text"));
       assert.equal(

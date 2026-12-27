@@ -820,6 +820,24 @@ function iconOnly(item: Action, compact: boolean) {
   );
 }
 
+// Only explicit, top-level tool toggles contribute to a dropdown's pressed
+// state. A checked picker choice or submenu leaf describes its own selection.
+function toolPressed(items: Action[]): boolean | undefined {
+  let pressed: boolean | undefined;
+  for (const row of items) {
+    if (
+      row.checked === undefined ||
+      row.counter ||
+      row.menuValue ||
+      hasMenuDetail(row)
+    )
+      continue;
+    if (row.checked) return true;
+    pressed = false;
+  }
+  return pressed;
+}
+
 function actionButton(
   g: Group,
   invoke: DocumentMenu["invoke"],
@@ -843,11 +861,8 @@ function actionButton(
   // A picker's checked row identifies the current location, not a toggle.
   const picker = !!(item.counter && item.menu && item.menuValue);
   const pressed = g.dropdown
-    ? grouped &&
-      !picker &&
-      !g.items.some(hasMenuDetail) &&
-      g.items.some((row) => row.checked !== undefined)
-      ? g.items.some((row) => row.checked)
+    ? grouped && !item.menuValue
+      ? toolPressed(g.items)
       : undefined
     : item.checked;
   const count = item.counter && `${item.counter.current}/${item.counter.total}`;
