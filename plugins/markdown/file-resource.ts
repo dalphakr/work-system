@@ -42,9 +42,16 @@ export async function readMarkdownFile(
   host: Host,
   uri: string,
 ): Promise<FileSnapshot> {
-  const { contents } = readResult.parse(
-    await host.request("resources/read", { uri }),
+  return snapshot(
+    readResult.parse(await host.request("resources/read", { uri })),
+    uri,
   );
+}
+
+function snapshot(
+  { contents }: z.output<typeof readResult>,
+  uri: string,
+): FileSnapshot {
   const content = contents.find((item) => item.uri === uri);
   if (!content) throw new Error("The host did not return the linked file.");
   return {
@@ -69,10 +76,33 @@ export async function writeMarkdownFile(
 }
 
 export async function readMarkdownDraft(host: Host, uri: string) {
-  const { draft } = draftResult.parse(
-    await host.request("work-system/resources/readDraft", { uri }),
-  );
-  return draft;
+  const result = await host
+    .request("work-system/resources/readWithDraft", { uri })
+    .catch((error: unknown) => {
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        (error.code === "-32601" || error.code === "method_not_found")
+      )
+        return host.request("work-system/resources/readDraft", { uri });
+      throw error;
+    });
+  const { draft, contents, deleted } = draftResult
+    .extend({
+      contents: readResult.shape.contents.optional(),
+      deleted: z.literal(true).optional(),
+    })
+    .parse(result);
+  // Legacy hosts and runtimes can only return the draft.
+  return {
+    draft,
+    file: deleted
+      ? null
+      : contents?.length
+        ? snapshot({ contents }, uri)
+        : undefined,
+  };
 }
 
 export async function keepMarkdownDraft(

@@ -52,7 +52,7 @@ import type { ReactNode } from "react";
 import { PluginIcon } from "./plugin-icon";
 import type { PluginIdentity } from "./plugin-types";
 
-export type BuiltInPackageKey = "markdown" | "media" | "pdf";
+export type BuiltInPackageKey = "markdown" | "media" | "pdf" | "text-editor";
 
 /** Server-verified provenance. A development plugin has its own local runtime ID. */
 type CatalogSource =

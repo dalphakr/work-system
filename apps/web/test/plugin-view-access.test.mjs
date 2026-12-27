@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  filePermissions,
   pluginAccessChanged,
   viewAccess,
 } from "../src/features/plugins/view-access.ts";
@@ -173,4 +174,36 @@ test("only a too_large HTTP 413 exposes the server's verified byte count", async
     });
     request.mock.restore();
   }
+});
+
+test("a permission downgrade also blocks draft recovery and stale draft replies", async (t) => {
+  let writable = true;
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ ...active, writable }),
+  );
+  const file = viewAccess("folder-view", uri, true);
+  const methods = [
+    "keepDraft",
+    "readDraft",
+    "discardDraft",
+    "readWithDraft",
+  ].map((name) => `work-system/resources/${name}`);
+  await file.refresh();
+  for (const method of methods) file.assertAllowed(method);
+  writable = false;
+  await file.refresh();
+  file.assertAllowed("resources/read");
+  assert.deepEqual(filePermissions(active, file.get()), {
+    writable: false,
+    canComment: true,
+  });
+  const readonly = { writable: false, canComment: false };
+  assert.deepEqual(filePermissions(readonly, active), readonly);
+  assert.equal(filePermissions(active, { state: "revoked" }), undefined);
+  assert.throws(
+    () => file.assertAllowed("work-system/editing", { dirty: true }),
+    { code: "forbidden" },
+  );
+  for (const method of methods)
+    assert.throws(() => file.assertAllowed(method), { code: "forbidden" });
 });

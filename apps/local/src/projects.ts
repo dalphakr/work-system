@@ -33,7 +33,7 @@ import {
 } from "./attachment-project-copy.ts";
 import { baseMergeCommand } from "./base-merge.ts";
 import { saveDocumentImage } from "./document-image.ts";
-import { fileAccessMode, fileExportCommand } from "./file-access.ts";
+import { fileAccessMode, fileExportCommand, fileStamp } from "./file-access.ts";
 import { readFileBundle } from "./file-bundle.ts";
 import {
   assertPathNamesWithinLimit,
@@ -181,10 +181,14 @@ export async function fileData(root: string, path: string) {
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
   try {
-    const info = await handle.stat();
+    const info = await handle.stat({ bigint: true });
     if (!info.isFile() || info.size > 4 * 1024 * 1024)
       throw new LocalError("unsupported_file", "Cannot preview this file.");
-    return { bytes: await handle.readFile(), mode: info.mode };
+    return {
+      bytes: await handle.readFile(),
+      mode: Number(info.mode),
+      stamp: fileStamp(info),
+    };
   } finally {
     await handle.close();
   }
@@ -493,10 +497,16 @@ async function readProjectGit(
   name: string,
   input: unknown,
 ) {
-  const requested = z
-    .object({ branch: assignedBranch.optional() })
-    .parse(input).branch;
+  const { branch: requested, checkoutOnly } = z
+    .object({
+      branch: assignedBranch.optional(),
+      checkoutOnly: z.boolean().optional(),
+    })
+    .parse(input);
   const current = await branch(root);
+  // File views need the checkout, not changes, commit ranges or unpushed counts.
+  if (name === "local.getStatus" && !requested && checkoutOnly)
+    return { connected: true, folderPath: root, branch: current };
   const wrongBranch = () =>
     new LocalError("wrong_branch", "Switch to this issue branch first.", 409);
   let revision = "HEAD";
@@ -603,6 +613,9 @@ async function readProjectGit(
   }
   return result;
 }
+
+// A single read owns this binding, including any final disk validation.
+type FileOpen = { m: Mapping; root: string; confirm?: () => Promise<void> };
 
 export class Projects {
   dir: string;
@@ -723,13 +736,24 @@ export class Projects {
         ),
     );
   }
-  async resolve(projectId: string) {
+  private async readMapping(projectId: string) {
     const raw = await readFile(this.mappingFile(projectId), "utf8").catch(
       () => {
         throw new LocalError("not_connected", "Connect a local folder.", 404);
       },
     );
     const m = mapping.parse(JSON.parse(raw));
+    if (m.projectId !== projectId)
+      throw new LocalError(
+        "repository_mismatch",
+        "The connected project changed.",
+        403,
+      );
+    const root = m.projectPath ? safePath(m.root, m.projectPath) : m.root;
+    return { m, root };
+  }
+  async resolve(projectId: string) {
+    const { m, root } = await this.readMapping(projectId);
     if (
       (await realpath(m.root).catch(() => null)) !== m.root ||
       (await git(m.root, "rev-parse", "--show-toplevel")).trimEnd() !== m.root
@@ -742,7 +766,6 @@ export class Projects {
         undefined,
         { folderPath: m.root },
       );
-    const root = m.projectPath ? safePath(m.root, m.projectPath) : m.root;
     if ((await realpath(root).catch(() => null)) !== root)
       throw new LocalError(
         "folder_missing",
@@ -887,7 +910,16 @@ export class Projects {
       (ref != null || refOrigin != null || fileSource === "remote")
     )
       throw new LocalError("read_only", "This file is read-only.", 403);
-    const { m, root } = await this.resolve(projectId);
+    // Authorization resolves the repository after each server call. For a
+    // file open, use that verified folder directly until the post-read check.
+    const opening =
+      name === "local.files.read" ||
+      name === "local.files.info" ||
+      name === "local.files.chunk";
+    const { m, root } = opening
+      ? await this.readMapping(projectId)
+      : await this.resolve(projectId);
+    const fileOpen: FileOpen | undefined = opening ? { m, root } : undefined;
     const access = this.fileAccess;
     const authorize = async () => {
       await access(m, mode === "write");
@@ -895,10 +927,8 @@ export class Projects {
       if (
         current.root !== root ||
         current.m.repository !== m.repository ||
-        (exporting &&
-          (m.projectId !== projectId ||
-            current.m.projectId !== projectId ||
-            current.m.root !== m.root ||
+        ((exporting || opening) &&
+          (current.m.root !== m.root ||
             current.m.projectPath !== m.projectPath))
       )
         throw new LocalError(
@@ -917,8 +947,18 @@ export class Projects {
         throw new LocalError("forbidden", "No active project file view.", 403);
       return exportProjectFile(root, input, authorize, scope, m);
     }
-    const result = await this.execute(name, input, authorize, options);
-    if (mode === "read") await authorize();
+    const result = await this.execute(
+      name,
+      input,
+      authorize,
+      options,
+      fileOpen,
+    );
+    if (mode === "read") {
+      await authorize();
+      await fileOpen?.confirm?.();
+      checkSession();
+    }
     return result;
   }
   private async execute(
@@ -926,6 +966,7 @@ export class Projects {
     input: unknown,
     authorize: () => void | Promise<void>,
     commandOptions?: { excludeRunId?: string },
+    fileOpen?: FileOpen,
   ) {
     const { projectId } = project.parse(input);
     const repository = async () =>
@@ -933,7 +974,7 @@ export class Projects {
         ? connectInput.parse(input).repository
         : (await this.resolve(projectId)).m.repository;
     return this.withGitAccount(projectId, repository, () =>
-      this.runCommand(name, input, authorize, commandOptions),
+      this.runCommand(name, input, authorize, commandOptions, fileOpen),
     );
   }
   private async runCommand(
@@ -941,6 +982,7 @@ export class Projects {
     input: unknown,
     authorize: () => void | Promise<void>,
     commandOptions?: { excludeRunId?: string },
+    fileOpen?: FileOpen,
   ) {
     const { projectId } = project.parse(input);
     if (name === "local.connectFolder") {
@@ -989,7 +1031,7 @@ export class Projects {
       await rm(this.mappingFile(projectId), { force: true });
       return { connected: false };
     }
-    const { m, root } = await this.resolve(projectId);
+    const { m, root } = fileOpen ?? (await this.resolve(projectId));
     if (name === "local.getPullDiff") return pullFileDiff(m, input);
     if (
       name === "local.getBaseMerge" ||
@@ -1464,13 +1506,24 @@ export class Projects {
     }
     if (name === "local.files.read") {
       const source = await documentSource();
-      const { bytes } = await fileData(root, path);
-      if (source !== (await documentSource()))
-        throw new LocalError(
-          "file_changed",
-          "The document source changed.",
-          409,
-        );
+      const { bytes, stamp } = await fileData(root, path);
+      const confirm = async () => {
+        const file = safePath(root, path);
+        await verifyParent(root, file);
+        const current = await lstat(file, { bigint: true }).catch(() => null);
+        if (
+          !current?.isFile() ||
+          stamp !== fileStamp(current) ||
+          source !== (await documentSource())
+        )
+          throw new LocalError(
+            "file_changed",
+            "The document source changed.",
+            409,
+          );
+      };
+      if (fileOpen) fileOpen.confirm = confirm;
+      else await confirm();
       return fileContent(path, source, bytes);
     }
     if (name === "local.files.write" || name === "local.files.create") {

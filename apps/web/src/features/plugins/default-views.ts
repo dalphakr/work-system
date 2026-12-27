@@ -1,7 +1,7 @@
 import { pluginCommands } from "@work-system/protocol/plugins";
-import { projectFileTypesCommand } from "@work-system/protocol/projects";
 import { CommandError, callCommand, refusedInput } from "../../api.ts";
 import { type FileResource, fileTargets, pluginFileViews } from "./entries.ts";
+import { installedHandler, projectTypes } from "./file-handlers.ts";
 import type { PluginTarget } from "./location.ts";
 
 export interface DefaultFileViews {
@@ -86,11 +86,7 @@ export async function resolveDefaultFileViews(
       ...(viewer.preview ? { previewHeader: viewer.preview.header } : {}),
     };
   }
-  const { types } = await callCommand(
-    projectFileTypesCommand,
-    { projectId: resource.projectId },
-    signal,
-  );
+  const { types } = await projectTypes(resource.projectId, signal);
   const extension = /\.([a-z0-9]+)$/i
     .exec(resource.filePath)?.[1]
     ?.toLowerCase();
@@ -101,11 +97,7 @@ export async function resolveDefaultFileViews(
       row.extension === extension,
   );
   if (!selected) return null;
-  const item = await callCommand(
-    pluginCommands.get,
-    { pluginId: selected.pluginId },
-    signal,
-  );
+  const item = await installedHandler(selected, signal);
   const views = pluginFileViews(item, resource);
   if (!views) return null;
   const preview = item.entrypoints.find(

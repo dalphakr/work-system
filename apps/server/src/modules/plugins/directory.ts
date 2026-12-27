@@ -154,7 +154,9 @@ export async function directorySource(
   signal.throwIfAborted();
   const source = await packageSource(bytes, name, choice.sha256);
   const { metadata, server, content } = declaredSource(source);
-  const types = metadata.fileTypes.map((t) => t.extension).sort();
+  // The directory advertises suffixes. At installation we keep each full
+  // declaration, including a legacy file and a new folder sharing a suffix.
+  const types = [...new Set(metadata.fileTypes.map((t) => t.extension))].sort();
   if (
     server ||
     !content.has("plugin.json") ||

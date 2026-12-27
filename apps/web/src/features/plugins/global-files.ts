@@ -1,13 +1,14 @@
 import {
   pluginCommands,
   type pluginFileItem,
+  type pluginGlobalFileListInput,
 } from "@work-system/protocol/plugins";
 import { z } from "zod";
 import { CommandError } from "../../api.ts";
 
 type Row = z.output<typeof pluginFileItem>;
 type Rows = { items: Row[] };
-type Input = z.output<typeof pluginCommands.listFiles.input>;
+type Input = z.output<typeof pluginGlobalFileListInput>;
 const localList = pluginCommands.listFiles.output.extend({
   projectIds: z.array(z.string()),
 });
@@ -45,7 +46,10 @@ export function globalFileList(
   }
   return {
     async list(input: Input): Promise<Rows> {
-      const key = JSON.stringify([input.extension, input.kind]);
+      const key =
+        "extensions" in input
+          ? "declared"
+          : JSON.stringify([input.extension, input.kind]);
       const query = queries.get(key) ?? {
         epoch: 0,
         rows: [],

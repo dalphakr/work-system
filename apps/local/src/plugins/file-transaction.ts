@@ -45,11 +45,7 @@ const revision = (target: Target, bytes: Buffer) =>
 
 export type Observation = { stamp: string; etag: string };
 
-export async function observeFile(
-  target: Target,
-  previous: Observation,
-  signal: AbortSignal,
-): Promise<Observation | null> {
+async function present(target: Target) {
   // An absent ancestor counts as deletion only inside the verified working copy.
   let path = target.root;
   for (const part of target.grant.filePath.split("/")) {
@@ -58,10 +54,35 @@ export async function observeFile(
       if (absent(error)) return null;
       throw missing();
     });
-    if (!info) return null;
+    if (!info) return false;
     if (info.isSymbolicLink() || (path !== target.path && !info.isDirectory()))
       throw missing();
   }
+  return true;
+}
+
+// Recheck the path after the server round trip. Never publish bytes from
+// a descriptor that was replaced or edited while permission was in flight.
+export async function confirmSnapshot(
+  target: Target,
+  stamp: string | undefined,
+) {
+  if (!(await present(target))) {
+    if (stamp !== undefined) throw conflict();
+    return;
+  }
+  if (stamp === undefined) throw conflict();
+  const current = await openRegular(target.path);
+  await current.file.close();
+  if (current.stamp !== stamp) throw conflict();
+}
+
+export async function observeFile(
+  target: Target,
+  previous: Observation,
+  signal: AbortSignal,
+): Promise<Observation | null> {
+  if (!(await present(target))) return null;
   const { file, stamp, size } = await openRegular(target.path);
   try {
     if (stamp === previous.stamp) return previous;

@@ -1,11 +1,10 @@
 import { pluginCommands, type pluginItem } from "@work-system/protocol/plugins";
-import {
-  type ProjectFileType,
-  projectFileTypesCommand,
-} from "@work-system/protocol/projects";
+import type { ProjectFileType } from "@work-system/protocol/projects";
 import type { z } from "zod";
 import { callCommand } from "../../api.ts";
+import { editorSession, recentCatalog } from "../plugins/editor-session.ts";
 import { fileSurfaces } from "../plugins/entries.ts";
+import { projectTypes } from "../plugins/file-handlers.ts";
 import { hasLocalRuntime, localCommand } from "./client.ts";
 
 type Item = z.output<typeof pluginItem>;
@@ -13,14 +12,42 @@ export type FileTypeChoice = ProjectFileType & { dev?: Item };
 
 export async function devicePlugins(member?: string) {
   if (!hasLocalRuntime()) return [];
-  return pluginCommands.list.output
-    .parse(
-      await localCommand(
-        "local.plugin.listDev",
-        member ? { expectedMemberId: member } : {},
-      ),
-    )
-    .plugins.filter((p) => p.status === "enabled");
+  const session = editorSession(member);
+  const read = async (signal?: AbortSignal) => {
+    const input = session
+      ? {
+          expectedMemberId: session.member,
+          expectedWorkspaceId: session.workspace,
+          recheck: true,
+        }
+      : member
+        ? { expectedMemberId: member }
+        : {};
+    return pluginCommands.list.output.parse(
+      await localCommand("local.plugin.listDev", input, signal),
+    ).plugins;
+  };
+  // Prefer the live 500 ms catalog poll. If no observer is mounted, share
+  // the fallback read for at most one poll interval.
+  const plugins = session
+    ? (recentCatalog(session, "dev") ??
+      (await session.client.fetchQuery<Item[]>({
+        queryKey: [
+          "plugins",
+          session.workspace,
+          session.member,
+          "dev",
+          "file-handlers",
+          session.origin,
+        ],
+        queryFn: ({ signal }) => read(signal),
+        staleTime: 500,
+      })))
+    : await read();
+  session?.signal.throwIfAborted();
+  return plugins.filter(
+    (p) => p.status === "enabled" && (!session || p.addedBy === session.member),
+  );
 }
 
 // Device overrides change the initial choice in this client. Keep installed
@@ -68,17 +95,24 @@ export async function readFileTypes(
   signal?: AbortSignal,
   member?: string,
 ) {
+  const current = editorSession(member);
   const [{ types }, dev] = await Promise.all([
-    callCommand(projectFileTypesCommand, { projectId }, signal),
+    projectTypes(projectId, signal, member),
     devicePlugins(member),
   ]);
   signal?.throwIfAborted();
+  current?.signal.throwIfAborted();
   if (!dev.length) return { types: mergeFileTypes(types, [], new Set()) };
   const overlap = types.some((t) => dev.some((d) => d.name === t.pluginName));
   const official = overlap
-    ? (await callCommand(pluginCommands.list, {}, signal)).plugins
+    ? (
+        (current && recentCatalog(current, "installed")) ??
+        (await callCommand(pluginCommands.list, {}, signal)).plugins
+      )
         .filter((p) => p.builtIn)
         .map((p) => p.id)
     : [];
+  current?.signal.throwIfAborted();
+  signal?.throwIfAborted();
   return { types: mergeFileTypes(types, dev, new Set(official)) };
 }

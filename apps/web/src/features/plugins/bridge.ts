@@ -66,6 +66,7 @@ import { createAppPicker } from "./app-picker";
 import { blockWrite, fileBlockInput } from "./block-input";
 import { customFileRequest, type ShowCustomFile } from "./custom-file-request";
 import { diskConflict, resolveConflict } from "./disk-conflict";
+import { displayOptions } from "./display-options";
 import { showDocumentPicker } from "./document-picker";
 import { documentQueryBinding } from "./document-query-binding";
 import { parentDocument } from "./document-reference";
@@ -131,7 +132,7 @@ import { savedWidgetEmbed } from "./saved-widget-embed";
 import { sendScreenInput } from "./screen-input";
 import { sourceObserver } from "./source-observer";
 import { announceSqliteChange, onSqliteChange } from "./sqlite-changes";
-import type { viewAccess } from "./view-access";
+import { filePermissions, type viewAccess } from "./view-access";
 import { parseWidgetState, type WidgetStateStore } from "./widget-state";
 
 export interface HostEvents {
@@ -435,8 +436,32 @@ export function mountBridge(
     (target.source === "installed" &&
       target.fileSource === "remote" &&
       !!blockFile);
-  const fileHostContext = {
+  const localProject =
+    attached &&
+    "projectId" in attached &&
+    target.entrypoint === "file" &&
+    target.fileSource === "local"
+      ? attached
+      : undefined;
+  const initialPermissions =
+    localProject && filePermissions(localProject, access.get());
+  const options =
+    target.source === "installed" && view.displayOptions?.length
+      ? displayOptions(
+          view.hostContext.workspace.id,
+          view.hostContext.member.id,
+          view.pluginId,
+          view.displayOptions,
+        )
+      : undefined;
+  let fileHostContext = {
     ...view.hostContext,
+    ...(options && { displayOptions: options.read() }),
+    ...(localProject &&
+      initialPermissions && {
+        ...initialPermissions,
+        file: { ...localProject, ...initialPermissions },
+      }),
     ...(supportsDocumentMetric && { documentMetric: true }),
     ...(workspaceFiles && {
       fileWorkspace: true,
@@ -445,7 +470,7 @@ export function mountBridge(
       backgroundJobs:
         !view.hostViewId &&
         target.source === "installed" &&
-        !!attached?.writable,
+        (initialPermissions?.writable ?? !!attached?.writable),
     }),
   };
   const queryEditors = fileQueryEditors();
@@ -510,7 +535,8 @@ export function mountBridge(
         current.writable &&
         target.entrypoint === "file" &&
         target.fileSource === "local" &&
-        !target.ref
+        !target.ref &&
+        host.sourceUri() === attached?.resourceUri
         ? host.fileVersion()
         : undefined;
     },
@@ -577,6 +603,38 @@ export function mountBridge(
   function updateHostContext(change: Partial<McpUiHostContext>) {
     context = { ...context, ...change };
     if (initialized) bridge.setHostContext(context);
+  }
+  if (options) {
+    const unsubscribe = options.subscribe(() => {
+      fileHostContext = { ...fileHostContext, displayOptions: options.read() };
+      updateHostContext({ "work-system/context": fileHostContext });
+    });
+    controller.signal.addEventListener("abort", unsubscribe, { once: true });
+  }
+  if (localProject) {
+    const applyPermissions = () => {
+      const permissions = filePermissions(localProject, access.get());
+      if (
+        !permissions ||
+        (permissions.writable === fileHostContext.file?.writable &&
+          permissions.canComment === fileHostContext.file.canComment)
+      )
+        return;
+      fileHostContext = {
+        ...fileHostContext,
+        ...permissions,
+        file: { ...localProject, ...permissions },
+        ...(workspaceFiles && {
+          backgroundJobs: !view.hostViewId && permissions.writable,
+        }),
+      };
+      updateHostContext({ "work-system/context": fileHostContext });
+    };
+    controller.signal.addEventListener(
+      "abort",
+      access.subscribe(applyPermissions),
+      { once: true },
+    );
   }
   const timeout = window.setTimeout(
     () => events.error(new Error("The plugin took too long to respond.")),
@@ -849,7 +907,12 @@ export function mountBridge(
       : undefined;
   const getSourceLabel = () =>
     bound && target.projectId
-      ? localCommand("local.getStatus", { projectId: target.projectId })
+      ? localCommand("local.getStatus", {
+          projectId: target.projectId,
+          expectedMemberId: view.hostContext.member.id,
+          expectedWorkspaceId: view.hostContext.workspace.id,
+          checkoutOnly: true,
+        })
           .then(
             (value) =>
               z
@@ -859,6 +922,9 @@ export function mountBridge(
           .catch(() => undefined)
       : undefined;
   const sourceLabel = getSourceLabel();
+  // CF-11 keeps notifications on the outer URI. Poll and acknowledge only
+  // the member whose version supplied the editor's save base.
+  const observing = (uri: string) => !!bound && host.sourceUri() === uri;
   const observer = bound
     ? sourceObserver(
         async () => {
@@ -868,11 +934,25 @@ export function mountBridge(
               "local.plugin.sourceStatus",
               {
                 viewId: view.hostViewId ?? view.viewId,
-                uri: bound,
+                uri: host.sourceUri(),
               },
               controller.signal,
             );
             ready();
+            const current = access.get();
+            // A repository can remain readable after a write grant is revoked.
+            // Ask the server to refresh this view even if its bytes did not change.
+            if (
+              current.state === "active" &&
+              value &&
+              typeof value === "object" &&
+              "writable" in value &&
+              typeof value.writable === "boolean" &&
+              current.writable !== value.writable
+            ) {
+              await access.refresh();
+              ready();
+            }
             return value;
           } catch (error) {
             if (
@@ -1010,7 +1090,14 @@ export function mountBridge(
       void checkSqlite();
     }
   };
-  const interval = observer ? window.setInterval(observe, 5000) : undefined;
+  const interval = observer
+    ? window.setInterval(
+        observe,
+        attached && "kind" in attached && attached.kind === "folder"
+          ? 1500
+          : 5000,
+      )
+    : undefined;
   if (observer) {
     window.addEventListener("focus", observe);
     window.addEventListener(
@@ -1102,21 +1189,24 @@ export function mountBridge(
     return { address, link, file };
   }
   const selectedBundles = new Map<string, ProjectFile>();
-  async function readResource(uri: string) {
+  async function readResource(uri: string, withDraft = false) {
     ready();
     if (workspaceFiles && uri !== documentUri) {
       await workspaceFiles.restore(uri, controller.signal);
       ready();
     }
-    if (bound === uri && (await observer?.check())?.state === "sourceChanged")
+    if (
+      (bound === uri || observing(uri)) &&
+      (await observer?.check())?.state === "sourceChanged"
+    )
       throw new McpError(
         ErrorCode.InvalidRequest,
         "The working source changed.",
         { code: "conflict" },
       );
     const readSignal = fileUpdates?.signalFor(uri) ?? controller.signal;
-    const result = await host
-      .resource(uri, readSignal)
+    const { sourceVerified, recovery, ...result } = await host
+      .resource(uri, readSignal, withDraft)
       .catch((cause: unknown) => {
         readSignal.throwIfAborted();
         ready();
@@ -1134,11 +1224,15 @@ export function mountBridge(
       });
     ready();
     if (uri === attached?.resourceUri) events.oversizedFile?.();
-    if (bound === uri && observer) {
+    if (observing(uri) && observer) {
       const meta = result.contents.find((item) => item.uri === uri)?._meta;
       if (typeof meta?.etag === "string" && typeof meta.revision === "number") {
-        if (!observer.get()) observer.record(meta.etag);
-        const current = await observer.check();
+        const initial = !observer.get();
+        if (initial) observer.record(meta.etag);
+        // A current runtime already checked this snapshot after the final
+        // grant. Keep independent notifications and later reads observable.
+        const current =
+          initial && sourceVerified ? observer.get() : await observer.check();
         if (current?.state !== "present" || current.etag !== meta.etag)
           throw new McpError(
             ErrorCode.InvalidRequest,
@@ -1157,16 +1251,20 @@ export function mountBridge(
     }
     if (result.contents.some((item) => item.uri === uri))
       access.recordRead(uri);
-    return result;
+    return withDraft ? { ...result, ...recovery } : result;
+  }
+  function readDocument(uri: string, withDraft = false) {
+    if (localQuery && uri === documentUri)
+      return localQuery.fileIO("read", async (record) => {
+        const read = await readResource(uri, withDraft);
+        record(read.contents.find((item) => item.uri === uri)?._meta);
+        return read;
+      });
+    return readResource(uri, withDraft);
   }
   bridge.onreadresource = async ({ uri }) => {
     try {
-      if (localQuery && uri === documentUri)
-        return await localQuery.fileIO("read", async (record) => {
-          const read = await readResource(uri);
-          record(read.contents.find((item) => item.uri === uri)?._meta);
-          return read;
-        });
+      if (localQuery && uri === documentUri) return await readDocument(uri);
       const bundle = selectedBundles.get(uri);
       if (bundle) {
         ready();
@@ -1495,7 +1593,9 @@ export function mountBridge(
         ...output,
         view,
         signal: active,
-        project,
+        // local.files.export requires a single-file write root. A folder
+        // editor can still export a standalone copy through Download.
+        project: project && localProject?.kind !== "folder",
         check,
         download: events.saveDownload,
         verify: async (operation) => {
@@ -1568,7 +1668,7 @@ export function mountBridge(
     const data = parseCommandInput(fileMenuSchema, params);
     if (data.revision <= menuRevision) return {};
     menuRevision = data.revision;
-    const invoke = async (id: string) => {
+    const invoke = async (id: string, value?: number) => {
       const activeFile = await verifyFile(controller.signal);
       if (!events.fileMenu) return;
       if (menuRevision !== data.revision) {
@@ -1579,17 +1679,27 @@ export function mountBridge(
       if (id === ":print" && (!data.print || data.printing || requestedPrint))
         return;
       if (id === ":copy" && !data.copy) return;
-      if (
-        !id.startsWith(":") &&
-        !data.items.some((item) => item.id === id && !item.disabled)
-      )
-        return;
+      const item = data.items.find((item) => item.id === id);
+      if (!id.startsWith(":") && (!item || item.disabled)) return;
+      if (item?.counter) {
+        if (
+          value === undefined ||
+          !Number.isSafeInteger(value) ||
+          value < 1 ||
+          value > item.counter.total
+        )
+          return;
+      } else if (value !== undefined) return;
       if (id === ":print") requestedPrint = true;
       try {
         const reply = await extensions.request(
           {
             method: "work-system/files/action",
-            params: { id, revision: data.revision },
+            params: {
+              id,
+              revision: data.revision,
+              ...(value !== undefined && { value }),
+            },
           },
           z.object({ accepted: z.boolean() }),
           { signal: controller.signal, timeout: 120000 },
@@ -1603,8 +1713,8 @@ export function mountBridge(
     events.fileMenu({
       viewId: view.viewId,
       data,
-      invoke: (id) => {
-        void invoke(id).catch(() => {
+      invoke: (id, value) => {
+        void invoke(id, value).catch(() => {
           if (!controller.signal.aborted)
             events.actionFailed?.("Couldn’t complete the file action.");
         });
@@ -2602,14 +2712,11 @@ export function mountBridge(
       if (write.success && write.data.uri === documentUri)
         originalDocument.record(write.data.text, ack);
       committed();
-      if (
-        bound &&
-        z.object({ uri: z.literal(bound) }).safeParse(params).success
-      )
-        observer?.record(ack.etag);
+      const { uri } = z.object({ uri: z.string() }).parse(params);
+      if (observing(uri)) observer?.record(ack.etag);
       return ack;
     } catch (cause) {
-      const uri = view.hostContext.file?.resourceUri;
+      const uri = host.sourceUri();
       if (
         uri &&
         target.entrypoint === "file" &&
@@ -2629,6 +2736,11 @@ export function mountBridge(
       host.draft(operation, params),
     );
   }
+  handle("work-system/resources/readWithDraft", (params) => {
+    const { uri } = z.strictObject({ uri: z.string() }).parse(params);
+    host.assertDocument(uri);
+    return readDocument(uri, true);
+  });
   function pasteRequest(params: unknown) {
     if (!document.hasFocus() || document.activeElement !== frame)
       throw new CommandError(
@@ -3402,6 +3514,7 @@ export function mountBridge(
       if (current() && access.get().state === "active") frame.focus();
     },
     supportsFileSync,
+    sourceUri: host.sourceUri,
     async save({
       cleanWithoutFileSync = false,
       requireFileSync = false,
@@ -3429,9 +3542,10 @@ export function mountBridge(
       }
     },
     setPath(path: string) {
+      fileHostContext = { ...fileHostContext, path };
       updateHostContext({
         "openai/deepLink": path,
-        "work-system/context": { ...fileHostContext, path },
+        "work-system/context": fileHostContext,
       });
     },
     dispose() {

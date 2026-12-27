@@ -154,6 +154,7 @@ import {
 } from "./device-permission";
 import type { diskConflict } from "./disk-conflict";
 import { pluginEdits } from "./editing";
+import { openView } from "./editor-open.ts";
 import { fileSurfaces, hasEntry, isProjectFileScreen } from "./entries";
 import { type DocumentMenu, useFileCommands } from "./file-menu";
 import {
@@ -161,13 +162,14 @@ import {
   openedFileType,
   readFileTabIcon,
 } from "./file-tab-icon";
-import { openView, type PluginView, viewGateway } from "./gateway";
+import { type PluginView, viewGateway } from "./gateway";
 import { installedHome } from "./home-status";
 import { PluginInputRequests } from "./input-requests";
 import { InstalledAppIcon } from "./installed-app-icon";
 import { decodePlugin, type PluginTarget, pluginLocation } from "./location";
 import { ownView } from "./media";
 import { usePluginPins } from "./pins";
+import { PluginImage } from "./plugin-image";
 import { saveBeforeReleaseReload } from "./release-reload";
 import { prepareSourceReload } from "./source-reload";
 import { useDevicePermission } from "./use-device-permission";
@@ -498,15 +500,9 @@ function InstalledFileHeader({
       icon || dirty ? (
         <>
           {icon ? (
-            <span
-              aria-hidden="true"
-              className={`${size} shrink-0 bg-current`}
-              style={{
-                maskImage: `url("${icon}")`,
-                maskRepeat: "no-repeat",
-                maskSize: "contain",
-                maskPosition: "center",
-              }}
+            <PluginImage
+              src={icon}
+              fallback={<FileIcon path={path} className={size} />}
             />
           ) : (
             <FileIcon path={path} className={size} />
@@ -522,6 +518,7 @@ function InstalledFileHeader({
       <>
         {treeKind && paths && types.isSuccess && types.data && (
           <FileOpenWith
+            session={session}
             resource={{
               projectId,
               filePath: path,
@@ -1248,21 +1245,22 @@ function PluginSurfaceBody({
         : targetRef.current;
     const issue = () =>
       ownView(
-        openView(
-          opening,
-          parentViewId,
-          previewSizeRef.current,
-          deviceRelease,
-        ).then((grant) => ({
+        openView(opening, parentViewId, previewSizeRef.current, deviceRelease, {
+          fileTypes: plugin?.fileTypes,
+        }).then((grant) => ({
           ...grant,
           fileType: openedFileType(grant, plugin),
           folderOnly:
-            !!plugin &&
-            !!opening.filePath &&
-            fileSurfaces(plugin, opening.filePath, "folder", opening.source)
-              .file &&
-            !fileSurfaces(plugin, opening.filePath, "file", opening.source)
-              .file,
+            grant.hostContext.file &&
+            "kind" in grant.hostContext.file &&
+            grant.hostContext.file.kind
+              ? grant.hostContext.file.kind === "folder"
+              : !!plugin &&
+                !!opening.filePath &&
+                fileSurfaces(plugin, opening.filePath, "folder", opening.source)
+                  .file &&
+                !fileSurfaces(plugin, opening.filePath, "file", opening.source)
+                  .file,
           instance,
           commentCheckout:
             opening.entrypoint === "file" && !opening.attachmentId
@@ -1325,6 +1323,7 @@ function PluginSurfaceBody({
           next,
           viewGateway(opening, next, lifetime.signal).resource,
           lifetime.signal,
+          channel.current?.sourceUri(),
         );
         previous.access.assertAllowed();
         if (!(await confirm())) return false;

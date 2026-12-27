@@ -22,6 +22,7 @@ import { readFileTabIcon } from "./file-tab-icon.ts";
 import type { PluginView } from "./gateway.ts";
 import type { PluginTarget } from "./location.ts";
 import { canRetryPicker } from "./picker-data.ts";
+import { PluginImage } from "./plugin-image.tsx";
 
 export type PickerContext = Pick<
   PluginView["hostContext"],
@@ -129,7 +130,7 @@ async function projectFiles(
             }
             const url = await image;
             icon = url ? (
-              <img alt="" className="size-4" src={url} />
+              <PluginImage src={url} fallback={<Puzzle />} />
             ) : (
               <Puzzle />
             );

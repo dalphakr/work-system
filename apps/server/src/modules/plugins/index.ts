@@ -5,6 +5,7 @@ import {
   plugins,
 } from "@work-system/db/schema/plugins";
 import { projects } from "@work-system/db/schema/projects";
+import { editorResponse } from "@work-system/plugin-runtime";
 import { conversationCommands } from "@work-system/protocol/conversations";
 import {
   listLocalDocumentDropdownOptions,
@@ -545,7 +546,9 @@ export function register(
     verifyFileView(registry, ctx, input),
   );
   registry.register(c.closeView, ({ viewId }, ctx) => closeView(viewId, ctx));
-  registry.register(c.open, (input, ctx) => open(registry, ctx, input));
+  registry.register(c.open, async ({ cachedEditor, ...input }, ctx) =>
+    editorResponse(await open(registry, ctx, input), cachedEditor),
+  );
   registerRunTool(registry);
   registerInputRequests(registry);
   registry.register(c.callTool, ({ viewId, name, arguments: args }, ctx) =>

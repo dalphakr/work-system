@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {
   mkdir,
   mkdtemp,
@@ -8,14 +10,111 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { LocalError } from "../src/http.ts";
 import { git } from "../src/lifetime.ts";
+import { LocalCustomFiles } from "../src/plugins/custom-file-list.ts";
 import { PluginFileScope } from "../src/plugins/file-scope.ts";
 import { PluginFiles } from "../src/plugins/files.ts";
 import { Projects } from "../src/projects.ts";
+
+test("Global scans one working tree for all declared files and rechecks reads by exact extension", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ws-declared-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const names = ["first.TS", "second.test.js", "js", "notes.md", "bundle.ts"];
+  for (const path of names) await writeFile(join(root, path), path);
+  await symlink(join(root, "notes.md"), join(root, "link.ts"));
+  let scans = 0,
+    statuses = 0;
+  // Count the tree and status passes separately from the ignored-sidecar probe.
+  const spawn = t.mock.method(childProcess, "spawn", (name, args) => {
+    assert.equal(name, "git");
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+    });
+    queueMicrotask(() => {
+      if (args.includes("--cached")) {
+        scans++;
+        child.stdout.write([...names, "link.ts", "missing.js", ""].join("\0"));
+      }
+      if (args.includes("status")) {
+        statuses++;
+        child.stdout.write("?? first.TS\0");
+      }
+      child.emit("close", 0);
+    });
+    return child;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const project = {
+    id: "p",
+    identifier: "PR",
+    name: "Project",
+    repository: "test/project",
+  };
+  const requests = [];
+  let grants = ["ts", "js"];
+  const files = new LocalCustomFiles({
+    member: "member",
+    projects: { listMappings: async () => [{ projectId: project.id }] },
+    workspaceFor: async () => "workspace",
+    workingCopy: async () => ({ root, branch: "main", source: "checkout" }),
+    check() {},
+    async post(name, input) {
+      assert.equal(name, "plugin.localFileScope");
+      requests.push(input);
+      const types = grants
+        .filter(
+          (ext) => input.extensions === "declared" || input.extension === ext,
+        )
+        .map((extension) => ({ extension, kind: "file", required: [] }));
+      return {
+        workspaceId: "workspace",
+        memberId: "member",
+        projects: [project],
+        types,
+      };
+    },
+  });
+  const query = {
+    viewId: "global",
+    expectedMemberId: "member",
+    kind: "file",
+    extensions: "declared",
+  };
+  const { items, projectIds } = await files.list(query);
+  assert.deepEqual(items.map((item) => item.path).sort(), [
+    "bundle.ts",
+    "first.TS",
+    "second.test.js",
+  ]);
+  assert.deepEqual(projectIds, [project.id]);
+  assert.equal(
+    items.find((item) => item.path === "first.TS").changeKind,
+    "added",
+  );
+  assert.equal(scans, 1);
+  assert.equal(statuses, 1);
+  assert.equal(requests.length, 2);
+  const read = (name) =>
+    files.readable({ viewId: query.viewId, uri: "ws-file://PR/" + name });
+  assert.equal(await read("notes.md"), null);
+  assert.equal((await read("first.TS")).target.grant.writable, false);
+  assert.equal(requests.at(-1).extension, "ts");
+  grants = ["ts"];
+  await assert.rejects(read("second.test.js"), { code: "not_found" });
+  assert.equal(requests.at(-1).extension, "js");
+});
 
 test("Global lists live custom files from authorized checkouts, including empty overlays, and rechecks each read", async (t) => {
   const dir = await realpath(

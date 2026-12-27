@@ -391,6 +391,7 @@ test("a folder preview uses B's parent grant and opens only the confirmed CRM re
     fileSource: "local",
     projectId: project.projectId,
     filePath: company,
+    fileKind: "folder",
     path: "/",
     parentViewId: "parent",
     referenceId: reference.referenceId,

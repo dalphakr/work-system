@@ -44,8 +44,9 @@ export async function pageContent(
   doc: PDFDocumentProxy,
   page: PDFPageProxy,
   go: (page: number) => void,
+  rotation: number,
 ) {
-  const view = page.getViewport({ scale: 1 });
+  const view = page.getViewport({ scale: 1, rotation });
   const layer = document.createElementNS(svgNS, "svg");
   layer.setAttribute("viewBox", `0 0 ${view.width} ${view.height}`);
   layer.setAttribute("fill", "transparent");

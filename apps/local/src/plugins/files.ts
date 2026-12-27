@@ -25,6 +25,7 @@ import {
 import {
   absent,
   commitFiles,
+  confirmSnapshot,
   conflict,
   contentEtag,
   type Mutation,
@@ -110,6 +111,7 @@ type Original = {
 };
 type ViewState = {
   source: string;
+  folder?: { root: string; members: Set<string>; document?: string };
   originals: Map<string, Original>;
   drafts: Map<string, { etag: string; revision: number; digest: string }>;
   readEtags: Map<string, string>;
@@ -264,13 +266,54 @@ export class PluginFiles {
     } else await visit(root.path, "");
     return items.sort((a, b) => a.path.localeCompare(b.path));
   }
-  private async read(request: ResourceRequest) {
-    const listed = await this.customFiles.readable(request);
+  // A folder grant alone is insufficient for recovery. Require the exact
+  // member returned by this view's own verified root listing, on this source.
+  private checkDraft(
+    request: ResourceRequest,
+    grant: Target["grant"],
+    source: string,
+  ) {
+    const { uri, viewId } = request;
+    if (!grant.writable || grant.ref || grant.resourceUri !== uri)
+      throw forbidden();
+    const root = grant.writeRoot;
+    if (!root) return; // Compatibility with servers predating writeRoot.
+    if (root.kind === "file") {
+      if (root.uri !== uri) throw forbidden();
+      return;
+    }
+    const state = this.views.get(viewId);
+    const folder = state?.folder;
+    if (
+      !folder ||
+      folder.root !== root.uri ||
+      !folder.members.has(uri) ||
+      (folder.document && folder.document !== uri)
+    )
+      throw forbidden();
+    if (state?.source !== source) throw conflict();
+    folder.document = uri;
+  }
+  private async read(request: ResourceRequest, withDraft = false) {
+    // A recovery read is always for the writable document, never a listed file.
+    const listed = withDraft ? null : await this.customFiles.readable(request);
     const resolve = async () =>
       listed
         ? (await this.customFiles.readable(request))?.target
         : this.scope.verify(request, "read");
     const target = listed?.target ?? (await this.scope.verify(request, "read"));
+    const checkDocument = (file: Target) => {
+      this.checkDraft(request, file.grant, file.source);
+      const state = this.views.get(request.viewId);
+      if (state && state.source !== file.source) throw conflict();
+    };
+    if (withDraft) checkDocument(target);
+    const prior = this.views.get(request.viewId);
+    if (
+      prior?.folder?.members.has(request.uri) &&
+      prior.source !== target.source
+    )
+      throw conflict();
     if (target.grant.ref) {
       const result = await this.readPinned(request, target);
       if (
@@ -281,28 +324,76 @@ export class PluginFiles {
       return result;
     }
     const uri = target.grant.resourceUri;
-    if ((await realpath(target.path).catch(() => null)) !== target.path)
+    const info = await lstat(target.path).catch((error) => {
+      if (withDraft && absent(error)) return null;
       throw missing();
-    if ((await lstat(target.path)).isDirectory()) {
-      if (listed && !listed.children) throw missing();
-      const text = JSON.stringify(
-        await this.list(request, target, listed?.children),
-      );
-      if (listed && (await resolve())?.source !== target.source)
-        throw conflict();
+    });
+    if (info && (await realpath(target.path).catch(() => null)) !== target.path)
+      throw missing();
+    const root = target.grant.writeRoot;
+    if (
+      root?.uri === uri &&
+      info &&
+      info.isDirectory() !== (root.kind === "folder")
+    )
+      throw conflict();
+    if (info?.isDirectory()) {
+      if (withDraft || (listed && !listed.children)) throw missing();
+      const items = await this.list(request, target, listed?.children);
+      if (listed || root?.uri === uri) {
+        const current = await resolve();
+        if (
+          !current ||
+          current.source !== target.source ||
+          current.path !== target.path ||
+          current.grant.resourceUri !== uri
+        )
+          throw conflict();
+        if (
+          root &&
+          (!current.grant.writable ||
+            current.grant.writeRoot?.kind !== root.kind ||
+            current.grant.writeRoot.uri !== root.uri)
+        )
+          throw forbidden();
+      }
       this.scope.check(request.viewId);
-      this.state(request.viewId, target.source);
-      return { contents: [{ uri, mimeType: "application/json", text }] };
+      const state = this.state(request.viewId, target.source);
+      if (root?.kind === "folder" && root.uri === uri) {
+        if (state.source !== target.source) throw conflict();
+        state.folder = {
+          root: uri,
+          members: new Set(items.map((item) => item.uri)),
+          document: state.folder?.document,
+        };
+      }
+      return {
+        contents: [
+          { uri, mimeType: "application/json", text: JSON.stringify(items) },
+        ],
+      };
     }
-    const file = await snapshot(target);
-    if (!file) throw missing();
+    // Share only this read's resolved checkout. The second verification must
+    // still see a live grant and the same checkout after both reads finish.
+    const [file, draft] = await Promise.all([
+      snapshot(target),
+      withDraft
+        ? this.readDraft(target.source, target.grant.filePath)
+        : undefined,
+    ]);
+    if (!file && !draft) throw missing();
     const current = await resolve();
     if (
       !current ||
       current.source !== target.source ||
-      current.path !== target.path
+      current.path !== target.path ||
+      current.grant.resourceUri !== uri
     )
       throw conflict();
+    if (withDraft) checkDocument(current);
+    await confirmSnapshot(current, file?.stamp);
+    this.scope.check(request.viewId);
+    if (!file) return { contents: [], draft, deleted: true };
     const state = this.state(request.viewId, target.source);
     if (state.source === target.source)
       state.observed.set(uri, {
@@ -335,11 +426,14 @@ export class PluginFiles {
       editVersion,
       target.source,
     );
+    this.scope.check(request.viewId);
     const body =
       isUtf8(file.bytes) && !file.bytes.includes(0)
         ? { text: file.bytes.toString("utf8") }
         : { blob: file.bytes.toString("base64") };
     return {
+      ...(state.source === target.source && { sourceVerified: true }),
+      ...(withDraft && { draft }),
       contents: [
         {
           uri,
@@ -556,9 +650,10 @@ export class PluginFiles {
       this.scope.check(request.viewId);
       if (!current) return { sameSource: false, state: "sourceChanged" };
       if (!initial) throw conflict();
-      if (!file) return { sameSource: true, state: "deleted" };
+      const { writable } = current.target.grant;
+      if (!file) return { sameSource: true, state: "deleted", writable };
       current.observed.file = file;
-      return { sameSource: true, state: "present", etag: file.etag };
+      return { sameSource: true, state: "present", etag: file.etag, writable };
     } catch (error) {
       if (this.scope.signal.aborted) throw missing();
       if (error instanceof LocalError) {
@@ -684,6 +779,7 @@ export class PluginFiles {
         original.filePath !== grant.filePath
       )
         throw conflict();
+      this.checkDraft(args, grant, original.source);
       const previous = await this.readDraft(original.source, original.filePath);
       if (previous && previous.editVersion > args.editVersion) throw conflict();
       this.scope.check(args.viewId);
@@ -694,13 +790,26 @@ export class PluginFiles {
       return { kept: true, editVersion: args.editVersion };
     }
     if (
+      name === "local.plugin.readDraft" &&
+      z.object({ includeResource: z.boolean().optional() }).parse(input)
+        .includeResource
+    )
+      return this.read(resourceRequest.strip().parse(input), true);
+    if (
       name === "local.plugin.readDraft" ||
       name === "local.plugin.discardDraft"
     ) {
       const args = resourceRequest.strip().parse(input);
       const target = await this.scope.verify(args, "read");
-      if (!target.grant.writable) throw forbidden();
+      this.checkDraft(args, target.grant, target.source);
       const draft = await this.readDraft(target.source, target.grant.filePath);
+      if (target.grant.writeRoot?.kind === "folder") {
+        const current = await this.scope.verify(args, "read");
+        this.checkDraft(args, current.grant, current.source);
+        if (target.source !== current.source || target.path !== current.path)
+          throw conflict();
+      }
+      this.scope.check(args.viewId);
       if (name === "local.plugin.readDraft") return { draft };
       if (draft) {
         const expected = draftInput

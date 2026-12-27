@@ -287,6 +287,15 @@ export async function resolveProjectMedia(
 }
 
 export function registerFiles(registry: Registry) {
+  registry.register(c.verifyAccess, async ({ projectId }, ctx) => {
+    const { id, repository } = await requireProject(ctx, projectId);
+    return {
+      id,
+      repository,
+      workspaceId: ctx.actor.workspaceId,
+      memberId: ctx.actor.memberId,
+    };
+  });
   registry.register(c.listTree, async ({ projectId }, ctx) => {
     const repo = await remote(ctx, projectId);
     const commit = await syncDefaultFiles(ctx, projectId, {

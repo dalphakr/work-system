@@ -4,7 +4,6 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { pluginCommands } from "@work-system/protocol/plugins";
 import {
   groupProjectChanges,
   type Project,
@@ -15,7 +14,6 @@ import {
   type FileTreeTarget,
   ProjectFilesMenu,
 } from "@work-system/ui/patterns/files/index";
-import { Puzzle } from "lucide-react";
 import {
   type ComponentProps,
   useEffect,
@@ -24,7 +22,6 @@ import {
   useState,
 } from "react";
 import { z } from "zod";
-import { callCommand } from "../../api";
 import type {
   NavigateOptions,
   ScreenLocation,
@@ -33,6 +30,8 @@ import type {
 } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
 import { readStorage, readStorageJson, writeStorage } from "../../storage.ts";
+import { defaultFileIcons } from "../plugins/file-tab-icon";
+import { FileTypeIcon } from "../plugins/installed-app-icon";
 import { projectKey } from "../projects/data";
 import { withGitHubConnection } from "../projects/github-gate";
 import { useProjectEvents } from "../projects/live";
@@ -114,65 +113,6 @@ function SidebarFileDialog({
     return () => controller.abort();
   }, []);
   return actions.dialogs;
-}
-
-function FileTypeIcon({
-  type,
-  session,
-}: {
-  type: FileTypeChoice;
-  session: Session;
-}) {
-  const { pluginId, releaseId, kind, extension } = type;
-  const dev = type.dev;
-  const imageAvailable =
-    !dev ||
-    dev.fileTypes.some(
-      (f) =>
-        f.kind === kind && f.extension === extension && (f.icon || dev.icon),
-    );
-  const args = {
-    pluginId,
-    releaseId,
-    kind,
-    extension,
-    expectedMemberId: session.member.id,
-  };
-  const definition = pluginCommands.fileTypeIcon;
-  const icon = useQuery({
-    queryKey: [
-      "file-type-icon",
-      dev ? "dev" : "installed",
-      session.workspace.id,
-      session.member.id,
-      pluginId,
-      releaseId,
-      kind,
-      extension,
-    ],
-    enabled: imageAvailable,
-    staleTime: Infinity,
-    queryFn: async ({ signal }) =>
-      dev
-        ? definition.output.parse(
-            await localCommand("local.plugin.fileTypeIcon", args),
-          )
-        : callCommand(definition, args, signal),
-  });
-  return imageAvailable && icon.data ? (
-    <span
-      aria-hidden="true"
-      className="size-4 shrink-0 bg-current"
-      style={{
-        maskImage: `url("data:image/svg+xml;base64,${icon.data.data}")`,
-        maskSize: "contain",
-        maskRepeat: "no-repeat",
-        maskPosition: "center",
-      }}
-    />
-  ) : (
-    <Puzzle />
-  );
 }
 
 function pref(s: Session, key: string) {
@@ -322,7 +262,22 @@ function Menu(
     ]),
   );
   const notifications = useFrameToastManager();
-  const types = useFileTypes(p.session, id).data?.types ?? [];
+  const fileTypes = useFileTypes(p.session, id);
+  const types = fileTypes.data?.types ?? [];
+  const installed = new Map(fileTypes.installed.map((item) => [item.id, item]));
+  const defaultFile = defaultFileIcons(types);
+  const typeIcon = (type: FileTypeChoice, path?: string) => {
+    const plugin = type.dev ?? installed.get(type.pluginId);
+    return (
+      <FileTypeIcon
+        session={p.session}
+        plugin={plugin?.activeReleaseId === type.releaseId ? plugin : undefined}
+        type={type}
+        source={type.dev ? "dev" : "installed"}
+        path={path}
+      />
+    );
+  };
   const paths = data?.paths ?? [];
   const groups = groupProjectChanges(
     paths.map((path) => ({ path })),
@@ -480,15 +435,15 @@ function Menu(
         paths={groups.map((g) => g.path)}
         changes={treeChanges}
         renderFileIcon={(path) => {
-          const type = foldersByPath.get(path);
-          return type && <FileTypeIcon type={type} session={p.session} />;
+          const type = foldersByPath.get(path) ?? defaultFile(path);
+          return type && typeIcon(type, path);
         }}
         customFileTypes={folderTypeChoices(types)
           .filter(() => !hasLocalRuntime() || canWriteProjectFiles(current))
           .map((t) => ({
             extension: t.extension,
             name: t.name,
-            icon: <FileTypeIcon type={t} session={p.session} />,
+            icon: typeIcon(t),
           }))}
         onNewCustomFile={(extension, target) => {
           void showNewCustomFile({
@@ -506,6 +461,7 @@ function Menu(
         }}
         renderOpenWith={(path) => (
           <FileOpenWith
+            session={p.session}
             resource={resource(path)}
             currentViewId={currentFilePlugin(resource(path), p.location)}
             types={types}

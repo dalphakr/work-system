@@ -1,7 +1,10 @@
 import { basename, join } from "node:path";
 import {
+  listedFileExtension,
   pluginCommands,
   type pluginFileItem,
+  type pluginGlobalFileListInput,
+  pluginLocalFileListInput,
 } from "@work-system/protocol/plugins";
 import type { z } from "zod";
 import { changes } from "../file-operations.ts";
@@ -16,11 +19,8 @@ import {
 import { conflict, type Target } from "./file-transaction.ts";
 
 const scopeCommand = pluginCommands.localFileScope;
-const query = scopeCommand.input.omit({ projectIds: true }).extend({
-  expectedMemberId: scopeCommand.output.shape.memberId,
-});
 type Project = z.output<typeof scopeCommand.output>["projects"][number];
-type Query = z.output<typeof query>;
+type Query = z.output<typeof pluginGlobalFileListInput> & { viewId: string };
 type Item = z.output<typeof pluginFileItem>;
 type Source = { root: string; branch: string; source: string };
 type Listed = {
@@ -48,10 +48,7 @@ export class LocalCustomFiles {
     this.rows.delete(viewId);
   }
 
-  private async authorized(
-    input: Omit<Query, "expectedMemberId">,
-    projectIds: string[],
-  ) {
+  private async authorized(input: Query, projectIds: string[]) {
     const workspace = await this.scope.workspaceFor(input.viewId);
     const result = scopeCommand.output.parse(
       await this.scope.post(scopeCommand.name, { ...input, projectIds }),
@@ -88,7 +85,7 @@ export class LocalCustomFiles {
   }
 
   async list(raw: unknown) {
-    const { expectedMemberId, ...input } = query.parse(raw);
+    const { expectedMemberId, ...input } = pluginLocalFileListInput.parse(raw);
     if (expectedMemberId !== this.scope.member) throw forbidden();
     const ids = (await this.scope.projects.listMappings()).map(
       (m) => m.projectId,
@@ -96,6 +93,12 @@ export class LocalCustomFiles {
     const first = await this.authorized(input, ids);
     const type = first.types[0];
     if (!type) return { items: [], projectIds: [] };
+    if (
+      "extensions" in input &&
+      (first.documentUri || first.types.some((t) => t.kind !== "file"))
+    )
+      throw forbidden();
+    const extensions = new Set(first.types.map((t) => t.extension));
     const candidates = new Map<
       string,
       { project: Project; source: Source; items: Item[] }
@@ -106,7 +109,7 @@ export class LocalCustomFiles {
       if (!source) continue;
       const entries = await customFileTree(
         source.root,
-        input.extension,
+        "extension" in input ? input.extension : extensions,
         type.kind,
         first.types.map((t) => t.required),
       );
@@ -171,7 +174,7 @@ export class LocalCustomFiles {
               item,
               source: candidate.source.source,
               repository: project.repository,
-              extension: input.extension,
+              extension: listedFileExtension(item.path),
             },
           ]);
         items.push(item);

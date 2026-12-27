@@ -78,18 +78,34 @@ test("the directory binds an install to a reviewed screen package from the relea
       resource: "view.html",
       ...(type !== "global" && { extensions: ["sample"] }),
     }));
-    return zip(root, {
-      name,
-      version: "1.0.0",
-      interface: { displayName: "Notebook" },
-      extensions: {
-        "work-system": {
-          fileTypes: [{ name: "Sample", kind: "file", extension: "sample" }],
-          screens,
+    return zip(
+      root,
+      {
+        name,
+        version: "1.0.0",
+        interface: { displayName: "Notebook" },
+        extensions: {
+          "work-system": {
+            fileTypes: [
+              { name: "Sample", kind: "file", extension: "sample" },
+              {
+                name: "Sample folder",
+                kind: "folder",
+                extension: "sample",
+                template: "template",
+                required: ["content.txt"],
+              },
+            ],
+            screens,
+          },
         },
       },
-    });
+      undefined,
+      ["template/content.txt"],
+    );
   };
+  await mkdir(join(root, "template"));
+  await writeFile(join(root, "template/content.txt"), "New document");
   const archive = await make("notebook");
   const wrong = await make("other");
   const row = {
@@ -193,6 +209,17 @@ test("the directory binds an install to a reviewed screen package from the relea
   phase = "ready";
   const first = await directorySource(request);
   assert.equal(first.treeSha, hash(archive));
+  assert.deepEqual(
+    declaredSource(first).metadata.fileTypes.map((t) => [
+      t.kind,
+      t.extension,
+      t.required,
+    ]),
+    [
+      ["file", "sample", []],
+      ["folder", "sample", ["content.txt"]],
+    ],
+  );
   assert.equal(first.projectId, null);
   assert.equal(first.path, "notebook.zip");
   assert.deepEqual(await directorySource(request), first);

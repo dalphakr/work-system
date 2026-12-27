@@ -60,6 +60,7 @@ import { hasLocalRuntime } from "./features/local/client";
 import { catalogKey, pluginKey } from "./features/plugins/catalog-data";
 import { useDeviceHomes } from "./features/plugins/device-homes";
 import { opensGlobal } from "./features/plugins/home-status";
+import { AppIcon } from "./features/plugins/installed-app-icon";
 import { decodePlugin, pluginLocation } from "./features/plugins/location";
 import { usePluginPins } from "./features/plugins/pins";
 import type { Edit } from "./frame";
@@ -524,7 +525,7 @@ export function Sidebar({
         pinnedApps={pinned.map((row) => ({
           id: row.id,
           label: row.displayName,
-          icon: <PluginIcon />,
+          icon: <AppIcon session={session} plugin={row} />,
         }))}
         onReorderPinnedApps={pluginPins.reorder}
         onUnpinApp={(id) => pluginPins.set(id, false)}

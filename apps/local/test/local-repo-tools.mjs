@@ -45,6 +45,8 @@ test("a run that starts without the server or a plugin still answers the local f
     for await (const _ of req);
     const name = req.url.split("/").at(-1);
     let value;
+    if (online && name === "projects.files.verifyAccess")
+      value = { workspaceId, memberId: "alice", id: projectId, repository };
     if (online && name === "me.get")
       value = {
         member: { id: "alice", name: "alice", email: "alice@example.test" },

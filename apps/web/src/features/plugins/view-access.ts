@@ -8,6 +8,18 @@ const changedEvent = "work-system:plugin-access-changed";
 
 export { changedEvent as pluginAccessChanged };
 
+// Refreshes can narrow an open grant but cannot promote a read-only frame.
+export function filePermissions(
+  original: { writable: boolean; canComment: boolean },
+  access: Access,
+) {
+  if (access.state !== "active") return;
+  return {
+    writable: original.writable && access.writable,
+    canComment: original.canComment && access.canComment,
+  };
+}
+
 /** One authorization check per mounted grant; superseded replies cannot reveal its contents. */
 export function viewAccess(
   viewId: string,
@@ -74,6 +86,15 @@ export function viewAccess(
         method === "work-system/resources/writeBatch" ||
         method === "work-system/resources/delete" ||
         method === "work-system/resources/saveImage" ||
+        method === "work-system/resources/readDraft" ||
+        method === "work-system/resources/readWithDraft" ||
+        (method === "work-system/editing" &&
+          typeof params === "object" &&
+          params !== null &&
+          "dirty" in params &&
+          params.dirty === true) ||
+        method === "work-system/resources/keepDraft" ||
+        method === "work-system/resources/discardDraft" ||
         method === "work-system/assets.paste";
       if (
         (!write || access.writable) &&

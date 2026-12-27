@@ -33,7 +33,19 @@ test("ordinary file commands use the current member's grant at publication and b
       access: "granted",
     };
   let onGet = () => {};
-  const post = async (name) => {
+  const calls = [];
+  const post = async (name, input) => {
+    calls.push(name);
+    if (name === "projects.files.verifyAccess") {
+      assert.deepEqual(input, { projectId });
+      await onGet();
+      return {
+        id: projectId,
+        repository,
+        workspaceId: "workspace",
+        memberId: actor,
+      };
+    }
     if (name === "me.get")
       return { member: { id: actor }, workspace: { id: "workspace" } };
     assert.equal(name, "projects.get");
@@ -52,6 +64,37 @@ test("ordinary file commands use the current member's grant at publication and b
   });
   const command = (name, input) =>
     p.command("local.files." + name, { projectId, ...input });
+  calls.length = 0;
+  await command("read", { path: "note.md" });
+  assert.deepEqual(calls, [
+    "projects.files.verifyAccess",
+    "projects.files.verifyAccess",
+  ]);
+  const checkout = await p.command("local.getStatus", {
+    projectId,
+    checkoutOnly: true,
+  });
+  assert.deepEqual(checkout, {
+    connected: true,
+    folderPath: dir,
+    branch: "main",
+  });
+  let checks = 0;
+  onGet = async () => {
+    if (++checks === 2) await writeFile(note, "changed during authorization");
+  };
+  await assert.rejects(command("read", { path: "note.md" }), {
+    code: "file_changed",
+  });
+  await writeFile(note, "read only");
+  checks = 0;
+  onGet = async () => {
+    if (++checks === 2) await git(dir, "switch", "--orphan", "alternate");
+  };
+  await assert.rejects(command("read", { path: "note.md" }), {
+    code: "file_changed",
+  });
+  onGet = () => {};
   for (const access of ["failed", "pending", undefined]) {
     state.access = access;
     assert.equal(
@@ -92,8 +135,56 @@ test("ordinary file commands use the current member's grant at publication and b
   });
   onGet = () => {};
   actor = "other";
+  await assert.rejects(command("read", { path: "note.md" }), {
+    code: "wrong_account",
+  });
   await assert.rejects(command("move", { path: "note.md", to: "next.md" }), {
     code: "wrong_account",
   });
   assert.equal(await readFile(note, "utf8"), "read only");
+});
+
+test("combined local read authorization validates identity and falls back only for an unknown command", async () => {
+  const mapping = { projectId: "p", repository: "fixture/access" };
+  const response = {
+    id: "p",
+    memberId: "member",
+    workspaceId: "workspace",
+    repository: mapping.repository,
+  };
+  const check = (post) =>
+    verifyProjectFileAccess(post, "member", "workspace", mapping, false);
+  for (const [change, code] of [
+    [{ memberId: "other" }, "wrong_account"],
+    [{ workspaceId: "other" }, "wrong_account"],
+    [{ id: "other" }, "repository_mismatch"],
+    [{ repository: "fixture/other" }, "repository_mismatch"],
+  ]) {
+    await assert.rejects(
+      check(async () => ({ ...response, ...change })),
+      { code },
+    );
+  }
+  const calls = [];
+  const post = async (name) => {
+    calls.push(name);
+    if (name === "projects.files.verifyAccess")
+      throw new LocalError("not_found", "Command not found.", 404);
+    if (name === "me.get")
+      return { member: { id: "member" }, workspace: { id: "workspace" } };
+    return { ...response, role: null, archived: false, access: "pending" };
+  };
+  await check(post);
+  assert.deepEqual(calls, [
+    "projects.files.verifyAccess",
+    "me.get",
+    "projects.get",
+  ]);
+  await assert.rejects(
+    check(async (name) => {
+      assert.equal(name, "projects.files.verifyAccess");
+      throw new LocalError("not_found", "Project missing.", 404);
+    }),
+    { code: "not_found" },
+  );
 });

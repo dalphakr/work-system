@@ -11,8 +11,51 @@
   }
 }
 
-/* PdfFileView owns the live page number. Keep its existing node and use
-   the secondary Badge tokens here, outside the scrolling page stack. */
-[data-slot="file-pdf"] > p {
-  @apply pointer-events-none top-4 bottom-auto inline-flex h-5 items-center rounded-full border border-transparent bg-secondary px-2 py-0.5 text-xs font-medium whitespace-nowrap text-secondary-foreground shadow-none ring-0 select-none;
+.pdf-paper {
+  @apply absolute overflow-hidden bg-white outline outline-1 outline-border dark:outline-white/10;
+}
+
+.pdf-pages {
+  @apply min-w-0 flex-1 overflow-auto bg-muted outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset;
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
+}
+
+.pdf-thumbnails {
+  @apply w-38 shrink-0 overflow-y-auto border-r bg-background;
+  scrollbar-width: none;
+  overflow-anchor: none;
+}
+
+.pdf-thumbnails[data-overlay="true"] {
+  @apply absolute inset-y-0 left-0 z-10 border-transparent;
+  box-shadow:
+    6px 0 16px -6px rgb(0 0 0 / 18%),
+    1px 0 0 var(--border);
+}
+
+.dark .pdf-thumbnails[data-overlay="true"] {
+  box-shadow:
+    6px 0 16px -6px rgb(0 0 0 / 60%),
+    1px 0 0 var(--border);
+}
+
+.pdf-thumb {
+  @apply absolute left-1/2 flex -translate-x-1/2 flex-col items-center gap-1.5 rounded-lg px-3 pt-2 pb-1.5 text-xs text-muted-foreground tabular-nums hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+.pdf-thumb[aria-current] {
+  @apply bg-muted font-medium text-foreground dark:bg-card;
+}
+
+.pdf-controls {
+  left: 50%;
+  max-width: calc(100% - 16px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pdf-controls[data-beside="true"] {
+  left: calc(50% + 76px);
+  max-width: calc(100% - 168px);
 }

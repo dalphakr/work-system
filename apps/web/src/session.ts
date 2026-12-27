@@ -4,7 +4,7 @@ import { navigation } from "@work-system/protocol/account-settings";
 import { aiModelCommands } from "@work-system/protocol/ai-model";
 import { pluginFileType } from "@work-system/protocol/plugins";
 import { createToastManager } from "@work-system/ui/components/ui/toast";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { z } from "zod";
 import { callCommand } from "./api";
 import type { Session } from "./feature";
@@ -14,6 +14,10 @@ import {
 } from "./features/local/agent-activity-query";
 import { useLocalProjectEvents } from "./features/local/project-events";
 import { syncLocalSqliteExcludes } from "./features/local/sqlite-exclude";
+import {
+  bindEditorSession,
+  refreshHandlers,
+} from "./features/plugins/editor-session";
 import { savedWidgetReleaseChanged } from "./features/plugins/saved-widget";
 import { observeMerge } from "./features/projects/merged-branch";
 import { searchAccessChanged } from "./features/search/access";
@@ -60,6 +64,10 @@ export function useWorkspaceSession(
     queryFn: ({ signal }) => callCommand(aiModelCommands.list, {}, signal),
   });
   const { workspace, member } = initial;
+  useLayoutEffect(
+    () => bindEditorSession(client, workspace.id, member.id),
+    [client, workspace.id, member.id],
+  );
   useEffect(() => {
     const key = ["account", workspace.id, member.id, "me"];
     const lifetime = new AbortController();
@@ -346,6 +354,23 @@ export function useWorkspaceSession(
             event.type === "rdb.accessRevoked"
           )
             applyStructureEvent(event, client, workspace.id, member.id, window);
+          if (
+            [
+              "plugin.changed",
+              "plugin.removed",
+              "projects.membershipChanged",
+              "projects.visibilityChanged",
+              "projects.repositoryAccessChanged",
+              "projects.deleted",
+              "member.updated",
+            ].includes(event.type)
+          )
+            refreshHandlers(
+              client,
+              workspace.id,
+              member.id,
+              event.type.startsWith("plugin."),
+            );
           if (event.type === "plugin.changed") {
             const change = z
               .object({

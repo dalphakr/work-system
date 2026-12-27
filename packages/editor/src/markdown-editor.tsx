@@ -126,6 +126,9 @@ const nestedBlocks = {
 };
 
 const blockHandlePosition = { placement: "left" } as const;
+// The document selection extends 6px into the gutter. Keep a 4px gap
+// between it and the grip for both DragHandle and keyboard positioning.
+const documentHandleOffset = 10;
 
 function blockTextAnchor(editor: Editor, pos: number) {
   const { view } = editor;
@@ -143,13 +146,18 @@ function blockTextAnchor(editor: Editor, pos: number) {
     });
   }
   const anchor = textPos;
+  const documentLayout = view.dom.closest('[data-layout="document"]');
   return {
     contextElement: element,
     getBoundingClientRect() {
       const bounds = element.getBoundingClientRect();
       const line = anchor === undefined ? bounds : view.coordsAtPos(anchor);
+      const left =
+        documentLayout && element.matches("li") && element.parentElement
+          ? element.parentElement.getBoundingClientRect().left
+          : bounds.left;
       return new DOMRect(
-        bounds.left,
+        left - (documentLayout ? documentHandleOffset : 0),
         (line.top + line.bottom) / 2,
         bounds.width,
         0,

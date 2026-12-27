@@ -60,11 +60,19 @@ import {
   PluginDetailsScreen,
   type PluginDetailsSection,
   PluginDetailsTabHeader,
+  PluginDisplaySettings,
   type PluginEntryPoint,
   type PluginRemoteRelease,
 } from "@work-system/ui/screens/plugin/plugin-details-screen";
 import { RotateCwIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { CommandError } from "../../api";
 import { copyText } from "../../clipboard";
 import type { ScreenProps, SidebarProps } from "../../feature";
@@ -80,6 +88,7 @@ import { hasLocalRuntime, localCommand } from "../local/client";
 import { catalogKey, pluginKey, useCatalog } from "./catalog-data";
 import { DeviceDetailsPermission } from "./device-card";
 import { useDeviceHomes } from "./device-homes";
+import { displayOptions } from "./display-options";
 import type { PluginItem, Source } from "./gateway";
 import {
   type GlobalStatus,
@@ -88,7 +97,7 @@ import {
   opensGlobal,
 } from "./home-status";
 import { InstallPlugin } from "./install-dialog";
-import { InstalledAppIcon } from "./installed-app-icon";
+import { AppIcon, FileTypeIcon } from "./installed-app-icon";
 import { decodePlugin, decodePluginDetails, pluginLocation } from "./location";
 import {
   type PackageUpload,
@@ -221,8 +230,8 @@ export function CustomAppsMenu(p: SidebarProps) {
       name: item.name,
       displayName: item.displayName,
       icon:
-        source === "installed" && item.icon && !item.builtIn ? (
-          <InstalledAppIcon session={p.session} pluginId={item.id} />
+        source === "installed" ? (
+          <AppIcon session={p.session} plugin={item} />
         ) : undefined,
       description: item.description,
       status: item.status,
@@ -237,8 +246,11 @@ export function CustomAppsMenu(p: SidebarProps) {
       updateAvailable: item.updateAvailable,
     }),
   );
-  const active = decodePlugin(p.location),
-    selected = remove && byId.get(remove);
+  const detail = decodePluginDetails(p.location);
+  const active = detail
+    ? { source: detail[0], pluginId: detail[1] }
+    : decodePlugin(p.location);
+  const selected = remove && byId.get(remove);
   const action = useMutation({
     mutationFn: (work: () => Promise<unknown>) => work(),
     onSuccess: () =>
@@ -525,6 +537,45 @@ function formatTools(tools: Record<string, unknown>[]) {
     const readOnly = annotations?.readOnlyHint === true;
     return [{ title, name, description, readOnly }];
   });
+}
+
+function DeviceDisplaySettings({
+  workspaceId,
+  memberId,
+  pluginId,
+  options,
+}: {
+  workspaceId: string;
+  memberId: string;
+  pluginId: string;
+  options: NonNullable<PluginItem["displayOptions"]>;
+}) {
+  const store = useMemo(
+    () => displayOptions(workspaceId, memberId, pluginId, options),
+    [workspaceId, memberId, pluginId, options],
+  );
+  const snapshot = useSyncExternalStore(
+    store.subscribe,
+    store.snapshot,
+    store.snapshot,
+  );
+  const [failed, setFailed] = useState(false);
+  return (
+    <>
+      <PluginDisplaySettings
+        options={options}
+        values={JSON.parse(snapshot)}
+        onChange={(key, value) => setFailed(!store.set(key, value))}
+      />
+      {failed && (
+        <Alert variant="destructive">
+          <AlertDescription>
+            Couldn't save this setting on this device.
+          </AlertDescription>
+        </Alert>
+      )}
+    </>
+  );
 }
 
 export function PluginDetails(p: ScreenProps) {
@@ -850,10 +901,14 @@ export function PluginDetails(p: ScreenProps) {
           )
         : undefined;
     const remoteHistory = remoteReleaseHistory(installedRow);
+    const icon = <AppIcon session={p.session} plugin={installedRow} />;
     const overview = {
       entryPoints: formatEntryPoints(installedRow.entrypoints),
       homeWarning: missingHomeWarning(home, installedRow.fileTypes),
       fileTypes: installedRow.fileTypes.map((ft) => ({
+        icon: (
+          <FileTypeIcon session={p.session} plugin={installedRow} type={ft} />
+        ),
         extension: ft.extension,
         kind: ft.kind,
         name: ft.name,
@@ -873,6 +928,7 @@ export function PluginDetails(p: ScreenProps) {
 
     if (isBuiltIn("installed", installedRow)) {
       const builtInPlugin: BuiltInPluginDetails = {
+        icon,
         name: installedRow.name,
         displayName: installedRow.displayName,
         description: installedRow.description,
@@ -904,6 +960,7 @@ export function PluginDetails(p: ScreenProps) {
             ? { kind: "remote", url: installedRow.remoteUrl ?? "" }
             : { kind: "package", fileName: `${installedRow.name}.zip` };
       const addedPlugin: AddedPluginDetails = {
+        icon,
         name: installedRow.name,
         displayName: installedRow.displayName,
         description: installedRow.description,
@@ -954,6 +1011,7 @@ export function PluginDetails(p: ScreenProps) {
         <PluginDetailsTabHeader
           layout={layout.header}
           plugin={{
+            icon,
             name: installedRow.name,
             displayName: installedRow.displayName,
           }}
@@ -1011,6 +1069,17 @@ export function PluginDetails(p: ScreenProps) {
         header={header}
         content={content}
         section={section}
+        displaySettings={
+          installedRow?.displayOptions?.length ? (
+            <DeviceDisplaySettings
+              key={JSON.stringify([...catalogKey(p.session), id])}
+              workspaceId={p.session.workspace.id}
+              memberId={p.session.member.id}
+              pluginId={id}
+              options={installedRow.displayOptions}
+            />
+          ) : undefined
+        }
         onSectionChange={(next) => {
           setSection(next);
         }}

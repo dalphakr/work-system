@@ -1,0 +1,944 @@
+{
+  "name": "text-editor",
+  "version": "0.1.0",
+  "description": "Read and edit code and plain text with syntax highlighting, line numbers and a minimap.",
+  "interface": {
+    "displayName": "Text Editor",
+    "composerIcon": "assets/icon.svg"
+  },
+  "extensions": {
+    "work-system": {
+      "displayOptions": [
+        {
+          "key": "lineNumbers",
+          "label": "Line numbers",
+          "description": "Show the number of each line on the left.",
+          "default": true
+        },
+        {
+          "key": "minimap",
+          "label": "Minimap",
+          "description": "Show an outline of the whole file on the right. Hidden when the editor is narrower than 600 px.",
+          "default": true
+        }
+      ],
+      "fileTypes": [
+        {
+          "name": "ADOC file",
+          "kind": "file",
+          "extension": "adoc"
+        },
+        {
+          "name": "ASTRO file",
+          "kind": "file",
+          "extension": "astro"
+        },
+        {
+          "name": "ATOM file",
+          "kind": "file",
+          "extension": "atom"
+        },
+        {
+          "name": "AWK file",
+          "kind": "file",
+          "extension": "awk"
+        },
+        {
+          "name": "BASH file",
+          "kind": "file",
+          "extension": "bash"
+        },
+        {
+          "name": "BAT file",
+          "kind": "file",
+          "extension": "bat"
+        },
+        {
+          "name": "BIB file",
+          "kind": "file",
+          "extension": "bib"
+        },
+        {
+          "name": "C file",
+          "kind": "file",
+          "extension": "c"
+        },
+        {
+          "name": "CC file",
+          "kind": "file",
+          "extension": "cc"
+        },
+        {
+          "name": "CFG file",
+          "kind": "file",
+          "extension": "cfg"
+        },
+        {
+          "name": "CJS file",
+          "kind": "file",
+          "extension": "cjs"
+        },
+        {
+          "name": "CLJ file",
+          "kind": "file",
+          "extension": "clj"
+        },
+        {
+          "name": "CLJS file",
+          "kind": "file",
+          "extension": "cljs"
+        },
+        {
+          "name": "CMAKE file",
+          "kind": "file",
+          "extension": "cmake"
+        },
+        {
+          "name": "CMD file",
+          "kind": "file",
+          "extension": "cmd"
+        },
+        {
+          "name": "COFFEE file",
+          "kind": "file",
+          "extension": "coffee"
+        },
+        {
+          "name": "CONF file",
+          "kind": "file",
+          "extension": "conf"
+        },
+        {
+          "name": "CONFIG file",
+          "kind": "file",
+          "extension": "config"
+        },
+        {
+          "name": "CPP file",
+          "kind": "file",
+          "extension": "cpp"
+        },
+        {
+          "name": "CS file",
+          "kind": "file",
+          "extension": "cs"
+        },
+        {
+          "name": "CSS file",
+          "kind": "file",
+          "extension": "css"
+        },
+        {
+          "name": "CSV file",
+          "kind": "file",
+          "extension": "csv"
+        },
+        {
+          "name": "CTS file",
+          "kind": "file",
+          "extension": "cts"
+        },
+        {
+          "name": "CXX file",
+          "kind": "file",
+          "extension": "cxx"
+        },
+        {
+          "name": "DART file",
+          "kind": "file",
+          "extension": "dart"
+        },
+        {
+          "name": "DIFF file",
+          "kind": "file",
+          "extension": "diff"
+        },
+        {
+          "name": "DOCKERFILE file",
+          "kind": "file",
+          "extension": "dockerfile"
+        },
+        {
+          "name": "DOCKERIGNORE file",
+          "kind": "file",
+          "extension": "dockerignore"
+        },
+        {
+          "name": "EDITORCONFIG file",
+          "kind": "file",
+          "extension": "editorconfig"
+        },
+        {
+          "name": "EJS file",
+          "kind": "file",
+          "extension": "ejs"
+        },
+        {
+          "name": "ENV file",
+          "kind": "file",
+          "extension": "env"
+        },
+        {
+          "name": "ERB file",
+          "kind": "file",
+          "extension": "erb"
+        },
+        {
+          "name": "ERL file",
+          "kind": "file",
+          "extension": "erl"
+        },
+        {
+          "name": "EX file",
+          "kind": "file",
+          "extension": "ex"
+        },
+        {
+          "name": "EXS file",
+          "kind": "file",
+          "extension": "exs"
+        },
+        {
+          "name": "FISH file",
+          "kind": "file",
+          "extension": "fish"
+        },
+        {
+          "name": "FS file",
+          "kind": "file",
+          "extension": "fs"
+        },
+        {
+          "name": "FSX file",
+          "kind": "file",
+          "extension": "fsx"
+        },
+        {
+          "name": "GITATTRIBUTES file",
+          "kind": "file",
+          "extension": "gitattributes"
+        },
+        {
+          "name": "GITIGNORE file",
+          "kind": "file",
+          "extension": "gitignore"
+        },
+        {
+          "name": "GO file",
+          "kind": "file",
+          "extension": "go"
+        },
+        {
+          "name": "GQL file",
+          "kind": "file",
+          "extension": "gql"
+        },
+        {
+          "name": "GRADLE file",
+          "kind": "file",
+          "extension": "gradle"
+        },
+        {
+          "name": "GRAPHQL file",
+          "kind": "file",
+          "extension": "graphql"
+        },
+        {
+          "name": "GROOVY file",
+          "kind": "file",
+          "extension": "groovy"
+        },
+        {
+          "name": "H file",
+          "kind": "file",
+          "extension": "h"
+        },
+        {
+          "name": "HBS file",
+          "kind": "file",
+          "extension": "hbs"
+        },
+        {
+          "name": "HCL file",
+          "kind": "file",
+          "extension": "hcl"
+        },
+        {
+          "name": "HH file",
+          "kind": "file",
+          "extension": "hh"
+        },
+        {
+          "name": "HPP file",
+          "kind": "file",
+          "extension": "hpp"
+        },
+        {
+          "name": "HS file",
+          "kind": "file",
+          "extension": "hs"
+        },
+        {
+          "name": "HTM file",
+          "kind": "file",
+          "extension": "htm"
+        },
+        {
+          "name": "HTML file",
+          "kind": "file",
+          "extension": "html"
+        },
+        {
+          "name": "HXX file",
+          "kind": "file",
+          "extension": "hxx"
+        },
+        {
+          "name": "INI file",
+          "kind": "file",
+          "extension": "ini"
+        },
+        {
+          "name": "JAVA file",
+          "kind": "file",
+          "extension": "java"
+        },
+        {
+          "name": "JL file",
+          "kind": "file",
+          "extension": "jl"
+        },
+        {
+          "name": "JS file",
+          "kind": "file",
+          "extension": "js"
+        },
+        {
+          "name": "JSON file",
+          "kind": "file",
+          "extension": "json"
+        },
+        {
+          "name": "JSON5 file",
+          "kind": "file",
+          "extension": "json5"
+        },
+        {
+          "name": "JSONC file",
+          "kind": "file",
+          "extension": "jsonc"
+        },
+        {
+          "name": "JSONL file",
+          "kind": "file",
+          "extension": "jsonl"
+        },
+        {
+          "name": "JSX file",
+          "kind": "file",
+          "extension": "jsx"
+        },
+        {
+          "name": "KT file",
+          "kind": "file",
+          "extension": "kt"
+        },
+        {
+          "name": "KTS file",
+          "kind": "file",
+          "extension": "kts"
+        },
+        {
+          "name": "LESS file",
+          "kind": "file",
+          "extension": "less"
+        },
+        {
+          "name": "LOCK file",
+          "kind": "file",
+          "extension": "lock"
+        },
+        {
+          "name": "LOG file",
+          "kind": "file",
+          "extension": "log"
+        },
+        {
+          "name": "LUA file",
+          "kind": "file",
+          "extension": "lua"
+        },
+        {
+          "name": "M file",
+          "kind": "file",
+          "extension": "m"
+        },
+        {
+          "name": "MAKE file",
+          "kind": "file",
+          "extension": "make"
+        },
+        {
+          "name": "MDX file",
+          "kind": "file",
+          "extension": "mdx"
+        },
+        {
+          "name": "MJS file",
+          "kind": "file",
+          "extension": "mjs"
+        },
+        {
+          "name": "MK file",
+          "kind": "file",
+          "extension": "mk"
+        },
+        {
+          "name": "ML file",
+          "kind": "file",
+          "extension": "ml"
+        },
+        {
+          "name": "MM file",
+          "kind": "file",
+          "extension": "mm"
+        },
+        {
+          "name": "MTS file",
+          "kind": "file",
+          "extension": "mts"
+        },
+        {
+          "name": "NDJSON file",
+          "kind": "file",
+          "extension": "ndjson"
+        },
+        {
+          "name": "NIM file",
+          "kind": "file",
+          "extension": "nim"
+        },
+        {
+          "name": "NPMRC file",
+          "kind": "file",
+          "extension": "npmrc"
+        },
+        {
+          "name": "PATCH file",
+          "kind": "file",
+          "extension": "patch"
+        },
+        {
+          "name": "PHP file",
+          "kind": "file",
+          "extension": "php"
+        },
+        {
+          "name": "PL file",
+          "kind": "file",
+          "extension": "pl"
+        },
+        {
+          "name": "PLIST file",
+          "kind": "file",
+          "extension": "plist"
+        },
+        {
+          "name": "PM file",
+          "kind": "file",
+          "extension": "pm"
+        },
+        {
+          "name": "PROPERTIES file",
+          "kind": "file",
+          "extension": "properties"
+        },
+        {
+          "name": "PROTO file",
+          "kind": "file",
+          "extension": "proto"
+        },
+        {
+          "name": "PS1 file",
+          "kind": "file",
+          "extension": "ps1"
+        },
+        {
+          "name": "PSM1 file",
+          "kind": "file",
+          "extension": "psm1"
+        },
+        {
+          "name": "PUG file",
+          "kind": "file",
+          "extension": "pug"
+        },
+        {
+          "name": "PY file",
+          "kind": "file",
+          "extension": "py"
+        },
+        {
+          "name": "PYI file",
+          "kind": "file",
+          "extension": "pyi"
+        },
+        {
+          "name": "PYW file",
+          "kind": "file",
+          "extension": "pyw"
+        },
+        {
+          "name": "R file",
+          "kind": "file",
+          "extension": "r"
+        },
+        {
+          "name": "RB file",
+          "kind": "file",
+          "extension": "rb"
+        },
+        {
+          "name": "RS file",
+          "kind": "file",
+          "extension": "rs"
+        },
+        {
+          "name": "RSS file",
+          "kind": "file",
+          "extension": "rss"
+        },
+        {
+          "name": "RST file",
+          "kind": "file",
+          "extension": "rst"
+        },
+        {
+          "name": "SASS file",
+          "kind": "file",
+          "extension": "sass"
+        },
+        {
+          "name": "SCALA file",
+          "kind": "file",
+          "extension": "scala"
+        },
+        {
+          "name": "SCSS file",
+          "kind": "file",
+          "extension": "scss"
+        },
+        {
+          "name": "SH file",
+          "kind": "file",
+          "extension": "sh"
+        },
+        {
+          "name": "SOL file",
+          "kind": "file",
+          "extension": "sol"
+        },
+        {
+          "name": "SQL file",
+          "kind": "file",
+          "extension": "sql"
+        },
+        {
+          "name": "SRT file",
+          "kind": "file",
+          "extension": "srt"
+        },
+        {
+          "name": "SVELTE file",
+          "kind": "file",
+          "extension": "svelte"
+        },
+        {
+          "name": "SWIFT file",
+          "kind": "file",
+          "extension": "swift"
+        },
+        {
+          "name": "TEX file",
+          "kind": "file",
+          "extension": "tex"
+        },
+        {
+          "name": "TEXT file",
+          "kind": "file",
+          "extension": "text"
+        },
+        {
+          "name": "TF file",
+          "kind": "file",
+          "extension": "tf"
+        },
+        {
+          "name": "TOML file",
+          "kind": "file",
+          "extension": "toml"
+        },
+        {
+          "name": "TS file",
+          "kind": "file",
+          "extension": "ts"
+        },
+        {
+          "name": "TSV file",
+          "kind": "file",
+          "extension": "tsv"
+        },
+        {
+          "name": "TSX file",
+          "kind": "file",
+          "extension": "tsx"
+        },
+        {
+          "name": "TXT file",
+          "kind": "file",
+          "extension": "txt"
+        },
+        {
+          "name": "V file",
+          "kind": "file",
+          "extension": "v"
+        },
+        {
+          "name": "VB file",
+          "kind": "file",
+          "extension": "vb"
+        },
+        {
+          "name": "VTT file",
+          "kind": "file",
+          "extension": "vtt"
+        },
+        {
+          "name": "VUE file",
+          "kind": "file",
+          "extension": "vue"
+        },
+        {
+          "name": "XHTML file",
+          "kind": "file",
+          "extension": "xhtml"
+        },
+        {
+          "name": "XML file",
+          "kind": "file",
+          "extension": "xml"
+        },
+        {
+          "name": "XSD file",
+          "kind": "file",
+          "extension": "xsd"
+        },
+        {
+          "name": "XSL file",
+          "kind": "file",
+          "extension": "xsl"
+        },
+        {
+          "name": "XSLT file",
+          "kind": "file",
+          "extension": "xslt"
+        },
+        {
+          "name": "YAML file",
+          "kind": "file",
+          "extension": "yaml"
+        },
+        {
+          "name": "YML file",
+          "kind": "file",
+          "extension": "yml"
+        },
+        {
+          "name": "ZIG file",
+          "kind": "file",
+          "extension": "zig"
+        },
+        {
+          "name": "ZSH file",
+          "kind": "file",
+          "extension": "zsh"
+        }
+      ],
+      "screens": [
+        {
+          "type": "file",
+          "extensions": [
+            "adoc",
+            "astro",
+            "atom",
+            "awk",
+            "bash",
+            "bat",
+            "bib",
+            "c",
+            "cc",
+            "cfg",
+            "cjs",
+            "clj",
+            "cljs",
+            "cmake",
+            "cmd",
+            "coffee",
+            "conf",
+            "config",
+            "cpp",
+            "cs",
+            "css",
+            "csv",
+            "cts",
+            "cxx",
+            "dart",
+            "diff",
+            "dockerfile",
+            "dockerignore",
+            "editorconfig",
+            "ejs",
+            "env",
+            "erb",
+            "erl",
+            "ex",
+            "exs",
+            "fish",
+            "fs",
+            "fsx",
+            "gitattributes",
+            "gitignore",
+            "go",
+            "gql",
+            "gradle",
+            "graphql",
+            "groovy",
+            "h",
+            "hbs",
+            "hcl",
+            "hh",
+            "hpp",
+            "hs",
+            "htm",
+            "html",
+            "hxx",
+            "ini",
+            "java",
+            "jl",
+            "js",
+            "json",
+            "json5",
+            "jsonc",
+            "jsonl",
+            "jsx",
+            "kt",
+            "kts",
+            "less",
+            "lock",
+            "log",
+            "lua",
+            "m",
+            "make",
+            "mdx",
+            "mjs",
+            "mk",
+            "ml",
+            "mm",
+            "mts",
+            "ndjson",
+            "nim",
+            "npmrc",
+            "patch",
+            "php",
+            "pl",
+            "plist",
+            "pm",
+            "properties",
+            "proto",
+            "ps1",
+            "psm1",
+            "pug",
+            "py",
+            "pyi",
+            "pyw",
+            "r",
+            "rb",
+            "rs",
+            "rss",
+            "rst",
+            "sass",
+            "scala",
+            "scss",
+            "sh",
+            "sol",
+            "sql",
+            "srt",
+            "svelte",
+            "swift",
+            "tex",
+            "text",
+            "tf",
+            "toml",
+            "ts",
+            "tsv",
+            "tsx",
+            "txt",
+            "v",
+            "vb",
+            "vtt",
+            "vue",
+            "xhtml",
+            "xml",
+            "xsd",
+            "xsl",
+            "xslt",
+            "yaml",
+            "yml",
+            "zig",
+            "zsh"
+          ],
+          "resource": "file.html"
+        },
+        {
+          "type": "preview",
+          "extensions": [
+            "adoc",
+            "astro",
+            "atom",
+            "awk",
+            "bash",
+            "bat",
+            "bib",
+            "c",
+            "cc",
+            "cfg",
+            "cjs",
+            "clj",
+            "cljs",
+            "cmake",
+            "cmd",
+            "coffee",
+            "conf",
+            "config",
+            "cpp",
+            "cs",
+            "css",
+            "csv",
+            "cts",
+            "cxx",
+            "dart",
+            "diff",
+            "dockerfile",
+            "dockerignore",
+            "editorconfig",
+            "ejs",
+            "env",
+            "erb",
+            "erl",
+            "ex",
+            "exs",
+            "fish",
+            "fs",
+            "fsx",
+            "gitattributes",
+            "gitignore",
+            "go",
+            "gql",
+            "gradle",
+            "graphql",
+            "groovy",
+            "h",
+            "hbs",
+            "hcl",
+            "hh",
+            "hpp",
+            "hs",
+            "htm",
+            "html",
+            "hxx",
+            "ini",
+            "java",
+            "jl",
+            "js",
+            "json",
+            "json5",
+            "jsonc",
+            "jsonl",
+            "jsx",
+            "kt",
+            "kts",
+            "less",
+            "lock",
+            "log",
+            "lua",
+            "m",
+            "make",
+            "mdx",
+            "mjs",
+            "mk",
+            "ml",
+            "mm",
+            "mts",
+            "ndjson",
+            "nim",
+            "npmrc",
+            "patch",
+            "php",
+            "pl",
+            "plist",
+            "pm",
+            "properties",
+            "proto",
+            "ps1",
+            "psm1",
+            "pug",
+            "py",
+            "pyi",
+            "pyw",
+            "r",
+            "rb",
+            "rs",
+            "rss",
+            "rst",
+            "sass",
+            "scala",
+            "scss",
+            "sh",
+            "sol",
+            "sql",
+            "srt",
+            "svelte",
+            "swift",
+            "tex",
+            "text",
+            "tf",
+            "toml",
+            "ts",
+            "tsv",
+            "tsx",
+            "txt",
+            "v",
+            "vb",
+            "vtt",
+            "vue",
+            "xhtml",
+            "xml",
+            "xsd",
+            "xsl",
+            "xslt",
+            "yaml",
+            "yml",
+            "zig",
+            "zsh"
+          ],
+          "resource": "preview.html",
+          "header": true
+        },
+        {
+          "type": "global",
+          "resource": "global.html"
+        }
+      ]
+    }
+  }
+}

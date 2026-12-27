@@ -5649,6 +5649,18 @@
   },
   {
     "license": "MIT",
+    "lockDigest": "49c68f767d5d41cce06e5d101537933a65471542eddfde17260390368c95859eabdaf2e730b25f04f779dd2079d93ff71b7e95235fe0d8c65a5f47300ee5ec7f",
+    "name": "@types/trusted-types",
+    "notices": {
+      "LICENSE": "ff82c90f84945c60601e"
+    },
+    "scope": "optional",
+    "sha256": "28521d6d9bcb45f9527cf45b9346e9e2142e81b17c6518229973df04044941d3",
+    "source": "https://registry.npmjs.org/@types/trusted-types/-/trusted-types-2.0.7.tgz",
+    "version": "2.0.7"
+  },
+  {
+    "license": "MIT",
     "lockDigest": "0a604a88be8d368fceaa098c9fde4593d5a1969da6b6f22ff8a36940a3761784a3beb11eb2e6d34561984a0f819d664e9e509a493535b0ca6c04ece06d8867b0",
     "name": "@types/unist",
     "notices": {
@@ -6050,6 +6062,18 @@
     "sha256": "24b9d45a802d27c5a3206866219c9ffa4338d76f057b4b16b1714470028aa495",
     "source": "https://registry.npmjs.org/@vitest/utils/-/utils-3.2.4.tgz",
     "version": "3.2.4"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "6ad3dc98dac053807c3ac6eb9aa6251db65112dfff9bccf9da8e34d1803cbaebeadc17b9c2798884ba0baa132e9bb26fee4442d0513e9b758051b69917af35c2",
+    "name": "@vscode/diff",
+    "notices": {
+      "LICENSE": "ff82c90f84945c60601e"
+    },
+    "scope": "runtime",
+    "sha256": "a981687d484aa1b9503d4300d365ddd3c4e5a70b4cbf3097c4cd59484eb3ad67",
+    "source": "https://registry.npmjs.org/@vscode/diff/-/diff-0.0.2-145.tgz",
+    "version": "0.0.2-145"
   },
   {
     "license": "MIT",
@@ -7348,6 +7372,21 @@
     "sha256": "90bce27325f3cfedad2acd0dc83b39b69989d437d2342d7b5419b49768a99031",
     "source": "https://registry.npmjs.org/dom-accessibility-api/-/dom-accessibility-api-0.6.3.tgz",
     "version": "0.6.3"
+  },
+  {
+    "license": "(MPL-2.0 OR Apache-2.0)",
+    "lockDigest": "46fac9b82ebabeb8688fea97eca24233c6f8f37d566246afd0d6a4459867013dbcdc22016137e5f3bc0092a3baafd38f2890e868d70c7b13504480d6f786b33a",
+    "name": "dompurify",
+    "notices": {
+      "LICENSE": "283ea6cc2997a1a70da0",
+      "LICENSE-MPL": "4b89d4518bd135ab4ee1",
+      "SPDX/MPL-2.0.txt": "86cf9656479f1edb8224",
+      "src/license_header": "8cd07c535061d09cec0a"
+    },
+    "scope": "runtime",
+    "sha256": "a246b080ef20370b5700c0c6aa49290c31b16ac71fe4a5d4eac84db691d363a0",
+    "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.2.tgz",
+    "version": "3.5.2"
   },
   {
     "license": "MIT",
@@ -9742,6 +9781,18 @@
   },
   {
     "license": "MIT",
+    "lockDigest": "b888f8f9f690f8c807830516d65d8fb0f82564b38b393d6e12bb74e9d00fb71da48ed78b0246ec77fd0589883f3064be8bb64a2dbef0d960a5c4793338ebabc9",
+    "name": "marked",
+    "notices": {
+      "LICENSE.md": "dd923de9769808b2820f"
+    },
+    "scope": "runtime",
+    "sha256": "a37f8a84828ab422b236bfdc73db4f4349d02a003d38f3d94a71ede92093939d",
+    "source": "https://registry.npmjs.org/marked/-/marked-14.0.0.tgz",
+    "version": "14.0.0"
+  },
+  {
+    "license": "MIT",
     "lockDigest": "fc85ed6f0124e474cfc84c32297ea11a4617c4cf676e3eb807e8a55499c2fd1e81d291f91b85776f4a556cbec3063e2d921040a696d05257fa17a5e5f4b1eed6",
     "name": "math-intrinsics",
     "notices": {
@@ -10531,6 +10582,18 @@
     "sha256": "52ac61be743755e3fdc98e560086d0d4a1e2c7fd3643387792db38e322d27d12",
     "source": "https://registry.npmjs.org/minipass/-/minipass-7.1.3.tgz",
     "version": "7.1.3"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "2e3e6195f4f8cdd3391921bd5714c7b255a7c226c606f3ba77d32affef7399bd4291366789be3eb806542a5d7383eb4c1d1818d8e19ac7a847299341b65751d6",
+    "name": "monaco-editor",
+    "notices": {
+      "LICENSE": "806766baa9009e389d01"
+    },
+    "scope": "runtime",
+    "sha256": "253af1cef64c21ada6743ab7b6786116fa00e30a0a42107f860e7a745d0ebfde",
+    "source": "https://registry.npmjs.org/monaco-editor/-/monaco-editor-0.58.0.tgz",
+    "version": "0.58.0"
   },
   {
     "license": "MIT",

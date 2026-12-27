@@ -115,6 +115,12 @@ async function mount(t, layout = "message") {
   );
   grip().focus();
   assert.ok(grip().matches(":focus-visible"));
+  // The mock rectangles and handle width start at zero. Only a file
+  // document needs the extra selection inset and gap outside the block.
+  assert.equal(
+    handle.style.getPropertyValue("--block-keyboard-x"),
+    layout === "document" ? "-10px" : "0px",
+  );
   let preview;
   const data = {
     files: [],

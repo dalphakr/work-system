@@ -121,6 +121,7 @@ test("docker release script packages gitless plugin catalog matching server vali
     "markdown",
     "media",
     "pdf",
+    "text-editor",
   ]);
   for (const pkg of index.packages) {
     const source = await readIncluded(pkg.name, catalogDir, pkg.treeSha);

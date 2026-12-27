@@ -38,7 +38,11 @@ export type FileState = {
 type FileTransport = {
   read: () => Promise<FileSnapshot>;
   write: (file: FileWrite) => Promise<{ etag: string; revision: number }>;
-  readDraft: () => Promise<FileDraft | null>;
+  readDraft: () => Promise<{
+    draft: FileDraft | null;
+    /** null means the source is gone. Older hosts omit the snapshot. */
+    file?: FileSnapshot | null;
+  }>;
   keepDraft: (draft: FileDraft) => Promise<{ revision: number }>;
   discardDraft: (draft: FileDraft) => Promise<void>;
   editing: (
@@ -414,17 +418,26 @@ export class MarkdownFileSync {
     const stale = () => epoch !== this.epoch || this.disposed;
     let draft: FileDraft | null = null;
     try {
+      let snapshot: FileSnapshot | null | undefined;
       if (restore && this.writable) {
-        draft = await this.transport.readDraft().catch((error: unknown) => {
-          const code = errorCode(error);
-          if (code === "-32601" || code === "method_not_found") return null;
-          throw error;
-        });
+        const recovery = await this.transport
+          .readDraft()
+          .catch((error: unknown) => {
+            const code = errorCode(error);
+            if (code === "-32601" || code === "method_not_found") return null;
+            throw error;
+          });
+        draft = recovery?.draft ?? null;
+        snapshot = recovery?.file;
       }
       if (stale()) return false;
       if (resuming && (!draft || draft.ifMatch !== this.saved?.etag))
         return false;
-      const file = await this.transport.read();
+      if (snapshot === null)
+        throw Object.assign(new Error("The original file was deleted."), {
+          code: "not_found",
+        });
+      const file = snapshot ?? (await this.transport.read());
       if (stale()) return false;
       if (resuming) {
         // Save any input made during either read to the original source first.

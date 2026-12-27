@@ -682,6 +682,7 @@ function FileViewContent(p: FileViewProps & { read: UseQueryResult<Preview> }) {
         <FileTabHeader
           menuItems={
             <FileOpenWith
+              session={session}
               confirmSwitch={(open) => {
                 const frameId = host.current
                   ?.closest("[data-frame]")

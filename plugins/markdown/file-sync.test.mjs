@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { readMarkdownDraft, readMarkdownFile } from "./file-resource.ts";
 import { MarkdownFileSync } from "./file-sync.ts";
 
 function fixture(
@@ -32,7 +33,7 @@ function fixture(
       },
       readDraft: async () => {
         draftReads++;
-        return drafts.get(branch) ?? null;
+        return { draft: drafts.get(branch) ?? null };
       },
       keepDraft: async (draft) => {
         drafts.set(draft.ifMatch.split(":")[0], draft);
@@ -554,4 +555,73 @@ test("an intervening disk change invalidates a pending overwrite after undo", as
   assert.equal(f.states.at(-1).text, "File");
   assert.equal(await f.sync.flush(), false);
   assert.equal(f.writes.length, 1);
+});
+
+test("one recovery request restores unsaved Markdown without writing over changed or deleted files", async (t) => {
+  const uri = "ws-file://project/README.md";
+  const draft = { text: "unsaved", revision: 8, ifMatch: "original" };
+  const combined = "work-system/resources/readWithDraft";
+  for (const problem of [null, "conflict", "deleted", "load-failed"]) {
+    const calls = [];
+    const host = {
+      async request(method, params) {
+        calls.push([method, params]);
+        if (problem === "load-failed")
+          throw Object.assign(new Error("Revoked"), { code: "forbidden" });
+        if (problem === "deleted")
+          return { contents: [], draft, deleted: true };
+        return {
+          draft,
+          contents: [
+            {
+              uri,
+              text: "on disk",
+              _meta: { etag: problem ? "external" : "original", revision: 2 },
+            },
+          ],
+        };
+      },
+    };
+    let state;
+    const sync = new MarkdownFileSync(
+      {
+        readDraft: () => readMarkdownDraft(host, uri),
+        read: () => readMarkdownFile(host, uri),
+        editing() {},
+        write: () => assert.fail("unexpected write"),
+      },
+      true,
+      (next) => {
+        state = next;
+      },
+    );
+    t.after(() => sync.dispose());
+    assert.equal(await sync.load(), problem !== "load-failed");
+    assert.equal(state.problem, problem);
+    assert.equal(state.text, problem === "load-failed" ? "" : draft.text);
+    if (problem) assert.equal(state.editable && !state.dirty, false);
+    assert.deepEqual(calls, [[combined, { uri }]]);
+    sync.dispose();
+  }
+});
+
+test("only an unsupported recovery method falls back to the old draft request", async () => {
+  const uri = "ws-file://project/README.md";
+  const methods = [];
+  const draft = { text: "draft", revision: 3, ifMatch: "original" };
+  const host = {
+    async request(method) {
+      methods.push(method);
+      if (method === "work-system/resources/readDraft") return { draft };
+      throw Object.assign(new Error("Unsupported"), { code: "-32601" });
+    },
+  };
+  assert.deepEqual(await readMarkdownDraft(host, uri), {
+    draft,
+    file: undefined,
+  });
+  assert.deepEqual(methods, [
+    "work-system/resources/readWithDraft",
+    "work-system/resources/readDraft",
+  ]);
 });

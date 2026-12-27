@@ -398,6 +398,17 @@ const repositoryFile = z.object({
 });
 
 export const fileCommands = {
+  verifyAccess: {
+    name: "projects.files.verifyAccess",
+    description: "Verify the current account and project for a local file read",
+    input: projectRef.strict(),
+    output: z.object({
+      workspaceId: id,
+      memberId: id,
+      id,
+      repository: repositoryName,
+    }),
+  },
   listTree: {
     name: "projects.files.listTree",
     description: "List project files on the default branch",

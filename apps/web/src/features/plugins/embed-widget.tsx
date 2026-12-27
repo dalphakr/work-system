@@ -14,6 +14,7 @@ import type {
   WidgetAction,
   WidgetStart,
 } from "./embed-presentation";
+import { PluginImage } from "./plugin-image";
 import "./embed-widget.css";
 
 declare global {
@@ -200,7 +201,7 @@ export function bind(host: Window, proof: string) {
         plugin={{
           name,
           displayName: widget.displayName ?? name,
-          icon: icon && <img src={icon} alt="" />,
+          icon: icon && <PluginImage src={icon} className="size-full" />,
         }}
         header={header}
         frame={frame}

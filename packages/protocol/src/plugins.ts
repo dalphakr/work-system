@@ -69,7 +69,26 @@ export function observedGlobalStatus(
     : "absent";
 }
 const globalStatus = z.enum(["unverified", "present", "absent"]);
+const displayOptions = z
+  .array(
+    z.strictObject({
+      key: z
+        .string()
+        .regex(/^[a-z][a-zA-Z0-9]{0,47}$/)
+        .refine((k) => k !== "constructor" && k !== "prototype"),
+      label: z.string().trim().min(1).max(80),
+      description: z.string().trim().min(1).max(240),
+      default: z.boolean(),
+    }),
+  )
+  .max(24)
+  .refine(
+    (options) => new Set(options.map((o) => o.key)).size === options.length,
+    "Duplicate display option.",
+  )
+  .optional();
 export const pluginMetadata = z.object({
+  displayOptions,
   name: pluginName,
   displayName: z.string(),
   description: z.string(),
@@ -223,6 +242,14 @@ const remoteFileEmbed = remoteFolderEmbed.extend({
 });
 export const pluginOpenInput = z
   .object({
+    // Transport only. Never part of a signed grant or an entrypoint argument.
+    cachedEditor: z
+      .strictObject({
+        releaseId: id,
+        uri: z.string().startsWith("ui://").max(8192),
+        sha256: z.hash("sha256"),
+      })
+      .optional(),
     pluginId: id,
     entrypoint: pluginEntry,
     path: z.string().max(2048).default("/"),
@@ -245,6 +272,8 @@ export const pluginOpenInput = z
     remoteFileEmbed: remoteFileEmbed.optional(),
     projectId: id.optional(),
     filePath: relativeFilePath.optional(),
+    // The host disambiguates local registrations that share an extension.
+    fileKind: pluginFileType.shape.kind.optional(),
     ...filePosition,
     size: previewSize.optional(),
     ref: pluginCommitSha.optional(),
@@ -252,6 +281,10 @@ export const pluginOpenInput = z
   })
   .strict();
 export const pluginOpenResult = z.object({
+  displayOptions,
+  editor: z
+    .object({ sha256: z.hash("sha256"), reused: z.boolean() })
+    .optional(),
   viewId: z.string().min(1).max(65536),
   pluginId: id,
   releaseId: id,
@@ -288,6 +321,7 @@ export const pluginOpenResult = z.object({
         refOrigin: pluginRefOrigin.optional(),
         projectId: id,
         path: relativeFilePath,
+        kind: pluginFileType.shape.kind.optional(),
       })
       .or(
         z.object({
@@ -717,6 +751,7 @@ export const pluginBridgeResults = {
   }),
 };
 export const pluginDevView = pluginOpenInput
+  .omit({ cachedEditor: true })
   .extend({
     deviceId: id,
     releaseId: id,
@@ -877,6 +912,36 @@ export const pluginMentionItem = z.object({
   name: z.string().min(1),
   uri: z.string().startsWith("plugin://"),
 });
+const fileListByExtension = z.object({
+  extension: pluginFileType.shape.extension,
+  kind: pluginFileType.shape.kind.optional(),
+});
+// Only a Global view can ask for the union of its own regular file types.
+// The standalone, Agent-readable command still requires one extension.
+const declaredFiles = z.strictObject({
+  kind: z.literal("file"),
+  extensions: z.literal("declared"),
+});
+export const pluginGlobalFileListInput = z.union([
+  fileListByExtension,
+  declaredFiles,
+]);
+function localListInput<T extends Record<string, z.ZodType>>(fields: T) {
+  const scope = { ...view.shape, ...fields };
+  return z.union([
+    fileListByExtension.extend(scope).strict(),
+    declaredFiles.extend(scope),
+  ]);
+}
+export const pluginLocalFileListInput = localListInput({
+  expectedMemberId: id,
+});
+
+export function listedFileExtension(path: string) {
+  const dot = path.lastIndexOf(".");
+  return dot > path.lastIndexOf("/") ? path.slice(dot + 1).toLowerCase() : "";
+}
+
 export const pluginCommands = {
   getMentionSource: defineCommand({
     name: "plugin.getMentionSource",
@@ -995,14 +1060,8 @@ export const pluginCommands = {
   localFileScope: defineCommand({
     name: "plugin.localFileScope",
     description:
-      "Check the local projects and file type readable by this Global or bundled Markdown File view",
-    input: view
-      .extend({
-        extension: pluginFileType.shape.extension,
-        kind: pluginFileType.shape.kind.optional(),
-        projectIds: z.array(id),
-      })
-      .strict(),
+      "Check the local projects and file types readable by this Global or File view",
+    input: localListInput({ projectIds: z.array(id) }),
     output: z.object({
       workspaceId: id,
       memberId: id,
@@ -1478,7 +1537,7 @@ export const pluginCommands = {
     name: "plugin.bindDeviceView",
     description:
       "Authorize an installed device view for this session and release",
-    input: pluginOpenInput.extend({
+    input: pluginOpenInput.omit({ cachedEditor: true }).extend({
       ...deviceRuntimeInput.shape,
       releaseId: z.uuid(),
     }),
@@ -1554,10 +1613,7 @@ export const pluginCommands = {
   listFiles: defineCommand({
     name: "customFile.list",
     description: "List custom files across visible projects",
-    input: z.object({
-      extension: pluginFileType.shape.extension,
-      kind: pluginFileType.shape.kind.optional(),
-    }),
+    input: fileListByExtension,
     output: z.object({ items: z.array(pluginFileItem) }),
     agentReadable: true,
   }),

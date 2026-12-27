@@ -1271,7 +1271,7 @@ jobs:
                 assert.equal(list.status, 200, JSON.stringify(list.value));
                 assert.equal(list.value.serverPlugins?.available, false);
                 const builtIns = list.value.plugins.filter((p) => p.builtIn).map((p) => p.name).sort();
-                assert.deepEqual(builtIns, ["markdown", "media", "pdf"]);
+                assert.deepEqual(builtIns, ["markdown", "media", "pdf", "text-editor"]);
 
                 // Upload plugin ZIP and verify server-run install is rejected with 503 plugin_unavailable.
                 const zipBytes = Buffer.from(process.env.PLUGIN_ZIP_B64, "base64");

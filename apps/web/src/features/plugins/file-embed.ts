@@ -17,13 +17,14 @@ import {
 } from "./default-views.ts";
 import { readDeviceStatus } from "./device-permission.ts";
 import type { DocumentReference } from "./document-reference.ts";
+import { openView } from "./editor-open.ts";
 import type { DocumentEmbedTarget } from "./embed-document.ts";
 import type { PreparedEmbed } from "./embed-lease.ts";
 import type { EmbedPresentation } from "./embed-presentation.ts";
 import { embedReference } from "./embed-reference.ts";
 import { type FileResource, fileTargets } from "./entries.ts";
 import { readFileTabIcon } from "./file-tab-icon.ts";
-import { type EmbedDeclaration, openView, type PluginView } from "./gateway.ts";
+import type { EmbedDeclaration, PluginView } from "./gateway.ts";
 import { classify } from "./link-metadata.ts";
 import type { PluginTarget } from "./location.ts";
 import { ownView } from "./media.ts";
@@ -327,7 +328,11 @@ export async function prepareFileEmbed(
         parentId,
         size,
         device ? views.releaseId : undefined,
-        resolved.declaration,
+        preview.fileSource === "local" &&
+          "kind" in resolved.resource &&
+          resolved.resource.kind === "folder"
+          ? { ...resolved.declaration, fileKind: "folder" }
+          : resolved.declaration,
       ),
       device || preview.fileSource === "local" || preview.source === "dev"
         ? (input) => localCommand("local.plugin.closeView", input)

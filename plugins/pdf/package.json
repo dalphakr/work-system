@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "check": "tsc -p tsconfig.json && biome check *.ts *.tsx *.mjs *.json style.css"
+    "check": "tsc -p tsconfig.json && biome check *.ts *.tsx *.mjs *.json style.css && pnpm run test",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-transform-types --test --test-concurrency=1 *.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.7.5",

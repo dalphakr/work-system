@@ -1,0 +1,28 @@
+{
+  "name": "@work-system/text-editor-screen",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs && node copy-icon.mjs",
+    "check": "tsc -p tsconfig.json && biome check *.ts *.tsx *.mjs *.json style.css && node --disable-warning=ExperimentalWarning --experimental-transform-types --test --test-concurrency=1 *.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
+    "@modelcontextprotocol/sdk": "catalog:",
+    "@work-system/protocol": "workspace:*",
+    "@work-system/ui": "workspace:*",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "zod": "catalog:",
+    "monaco-editor": "0.58.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}
