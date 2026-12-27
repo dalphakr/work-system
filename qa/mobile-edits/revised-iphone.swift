@@ -5,6 +5,8 @@ final class PhoneFlow: XCTestCase {
         try p.launch()
         p.wait(p.app.tabBars.firstMatch, "Liquid Glass navigation")
         p.capture("03-home")
+        p.tab("mobile.tab.dm")
+        p.wait(p.button("Anna Park"),"DM after login")
         p.tab("mobile.tab.files")
         p.wait(p.button("Dashboard"),"Project with GitHub access")
         p.capture("51-files")
@@ -83,5 +85,10 @@ final class PhoneFlow: XCTestCase {
         p.back()
         p.wait(p.button("discussion"), "Dark home")
         p.capture("03-home-dark")
+        p.tab("mobile.tab.files")
+        p.wait(p.button("Dashboard"),"Files in dark mode")
+        p.capture("51-files-dark")
+        p.tab("mobile.tab.home")
+        p.wait(p.button("discussion"),"Restored dark mode")
     }
 }
