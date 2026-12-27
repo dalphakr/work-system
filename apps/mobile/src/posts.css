@@ -75,6 +75,8 @@
   flex: none;
 }
 .m-post-content {
+  /* The timestamp's extended target must never intercept the first line. */
+  position: relative;
   margin-inline-start: var(--indent);
   min-width: 0;
 }

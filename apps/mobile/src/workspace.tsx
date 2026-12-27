@@ -96,16 +96,20 @@ export const useProjects = () =>
   useRead(projectCommands.list, {}, true, "files");
 export const useSummary = () => useRead(c.summary, {}, true, "notes");
 export function usePeople() {
+  const { member } = useApp().me;
   const list = useRead(
     accountCommands.listMembers,
     { includeDeactivated: true },
     true,
     "members",
   );
-  const people = useMemo(
-    () => new Map(list.data?.members.map((m) => [m.id, m])),
-    [list.data],
-  );
+  const people = useMemo(() => {
+    // Don't mislabel the signed-in author as a former member while the
+    // workspace directory is still in flight.
+    const rows = new Map(list.data?.members.map((m) => [m.id, m]));
+    if (!list.data) rows.set(member.id, member);
+    return rows;
+  }, [list.data, member]);
   return { ...list, people };
 }
 
