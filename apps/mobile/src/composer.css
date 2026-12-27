@@ -8,13 +8,13 @@
   padding: 8px var(--m-gutter) calc(8px + var(--safe-bottom));
   background: var(--m-canvas);
 }
+.m-sheet-body > .m-compose {
+  padding-bottom: 0;
+}
 /* The native accessory already leaves space above its glass. Keep the
    reported safe inset, without adding a second gap in the resized view. */
 :root[data-apple][data-accessory] .m-page > .m-compose {
   padding-bottom: var(--safe-bottom);
-}
-.m-sheet-body > .m-compose {
-  padding-bottom: 0;
 }
 .m-compose-file-search {
   padding: 0 var(--m-gutter) 8px;
