@@ -237,7 +237,12 @@ function NewMessage(props: Props & { place: string }) {
   }, [edits?.editing]);
   return (
     <>
-      <Deliveries items={delivery.items} place={place} retry={delivery.retry} />
+      <Deliveries
+        items={delivery.items}
+        place={place}
+        retry={delivery.retry}
+        visibleIds={visibleIds}
+      />
       {!edits?.editing && (
         <WritingArea
           {...props}

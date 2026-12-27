@@ -18,11 +18,15 @@ export function uploadBlocker(jobs: readonly Transfer[]) {
   };
 }
 
-export function uploadFailure(reason: string) {
+export function failureReason(reason: string) {
   if (
     reason ===
     "Couldn't reach this workspace. Check your connection and try again."
   )
-    return "Couldn't upload. Can't reach the server.";
-  return `Couldn't upload. ${reason}`;
+    return "Can't reach the server.";
+  return reason;
+}
+
+export function uploadFailure(reason: string) {
+  return `Couldn't upload. ${failureReason(reason)}`;
 }

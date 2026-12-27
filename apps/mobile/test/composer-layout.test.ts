@@ -40,3 +40,12 @@ test("the formatting strip reserves Send and never shrinks the first two targets
     }
   }
 });
+
+test("a following draft gives the newest failure room without losing its last two lines", () => {
+  assert.equal(editorLines(280, 159, 24, false), 3);
+  assert.equal(editorLines(280, 159, 24, false, 94), 2);
+  assert.equal(editorLines(280, 159, 24, false, 44), 3);
+  assert.equal(editorLines(436, 319, 24, false, 94), 5);
+  assert.equal(editorLines(436, 176, 48, false, 118), 2);
+  assert.equal(editorLines(280, 96, 24, true, 94), 1);
+});

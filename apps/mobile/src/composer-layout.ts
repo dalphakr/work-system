@@ -7,10 +7,41 @@ export function editorLines(
   available: number,
   line: number,
   listOpen: boolean,
+  keep = 0,
 ) {
   const normal = Math.min(6, Math.max(3, Math.floor((space * 0.28) / line)));
   const floor = listOpen || (available >= line && available < 2 * line) ? 1 : 2;
-  return Math.max(floor, Math.min(normal, Math.floor(available / line)));
+  return Math.max(
+    floor,
+    Math.min(normal, Math.floor((available - keep) / line)),
+  );
+}
+
+// Only the last row can compete with the next draft. The timeline owns
+// scroll position and decides whether its reader is following the end.
+function recoverySpace(tail: Element | null | undefined) {
+  if (!tail || tail.hasAttribute("hidden")) return 0;
+  const last = tail.lastElementChild?.lastElementChild;
+  const recovery = last
+    ? last.matches(".m-delivery-undo")
+      ? last
+      : last.querySelector(".m-delivery-error")
+    : tail.previousElementSibling?.querySelector(".m-delete-feedback");
+  const stream = recovery?.closest(".m-stream");
+  if (!stream || !recovery) return 0;
+  return Math.max(
+    0,
+    Math.ceil(
+      stream.getBoundingClientRect().bottom -
+        recovery.getBoundingClientRect().top,
+    ),
+  );
+}
+
+export function uploadInset(card: HTMLElement) {
+  return card.hasAttribute("data-pin-upload")
+    ? (card.querySelector<HTMLElement>(".m-upload-pin")?.offsetHeight ?? 0)
+    : 0;
 }
 
 // Reserve the first group and a scroll cue, yielding the heading only
@@ -103,7 +134,7 @@ function revealCaret(editor: HTMLElement, card: HTMLElement) {
       : ".m-compose-actions",
   );
   if (!tools || card.scrollHeight <= card.clientHeight) return;
-  const top = card.getBoundingClientRect().top;
+  const top = card.getBoundingClientRect().top + uploadInset(card);
   const bottom = tools.getBoundingClientRect().top;
   if (caret.bottom > bottom) card.scrollTop += caret.bottom - bottom;
   else if (caret.top < top) card.scrollTop -= top - caret.top;
@@ -151,6 +182,7 @@ export function useComposerLayout(
       card.removeAttribute("data-more-above");
       card.removeAttribute("data-more-below");
       card.removeAttribute("data-wrap-fields");
+      card.removeAttribute("data-pin-upload");
       root.style.removeProperty("--compose-list");
       root.style.removeProperty("--compose-lines");
       const size = new ResizeObserver(measurePlaceholder);
@@ -161,6 +193,9 @@ export function useComposerLayout(
     const page = root.parentElement;
     const scroll = page?.querySelector<HTMLElement>(":scope > .m-scroll");
     const panel = page?.closest<HTMLElement>(".m-sheet-panel");
+    const tail = root.hasAttribute("data-edit")
+      ? null
+      : scroll?.querySelector(".m-stream-tail");
     const tools = card.querySelector<HTMLElement>(".m-compose-tools");
     const actions = card.querySelector<HTMLElement>(".m-compose-actions");
     const uploads = card.querySelector<HTMLElement>(".m-uploads");
@@ -227,7 +262,20 @@ export function useComposerLayout(
       );
       list?.toggleAttribute("data-tight", tight);
       const room = space - extra - rest - reserve;
-      const lines = editorLines(space, room, line, !!list);
+      const lines = editorLines(space, room, line, !!list, recoverySpace(tail));
+      // A sticky error must leave at least one caret line and the controls
+      // reachable. The inline edit card owns a separate upload scroller.
+      const pin = uploads?.querySelector<HTMLElement>(".m-upload-pin");
+      card.toggleAttribute(
+        "data-pin-upload",
+        !!pin &&
+          !root.hasAttribute("data-edit") &&
+          pin.offsetHeight +
+            (card.hasAttribute("data-pin-upload") ? 0 : 8) +
+            line +
+            (actions?.offsetHeight ?? 0) <=
+            space - extra - reserve,
+      );
       px(root, "--compose-space", space);
       px(root, "--compose-extras", extra);
       px(root, "--compose-list", reserve);
@@ -275,6 +323,8 @@ export function useComposerLayout(
     for (const el of [
       page,
       scroll,
+      tail,
+      tail?.closest(".m-stream"),
       root,
       card,
       editor,
@@ -299,6 +349,7 @@ export function useComposerLayout(
     contents.observe(card, { childList: true });
     if (list) contents.observe(list, { childList: true });
     if (actions) contents.observe(actions, { childList: true });
+    if (uploads) contents.observe(uploads, { childList: true });
     fields?.addEventListener("scroll", edges);
     editor.addEventListener("input", typing);
     card.addEventListener("scroll", edges);

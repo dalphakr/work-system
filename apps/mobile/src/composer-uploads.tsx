@@ -2,6 +2,7 @@ import { maxAttachmentBytes } from "@work-system/protocol/conversations";
 import { FileTextIcon, RotateCwIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { messageOf, type Workspace } from "./api";
+import { uploadInset } from "./composer-layout";
 import {
   uploadBlocker,
   uploadFailure,
@@ -14,12 +15,12 @@ import { IconButton } from "./ui";
 import { useApp } from "./workspace";
 
 type Attachment = Draft["files"][number];
+// A transfer can finish while another editor is mounted. Hold the local
+// preview only for the lifetime of its in-memory draft attachment.
+const previews = new WeakMap<Attachment, File>();
 function Thumbnail({ file, percent }: { file?: File; percent?: number }) {
-  // The completed tile keeps its key and its local thumbnail. The File
-  // never enters draft storage and is released when its tile leaves.
-  const [source] = useState(() =>
-    file && /^image\/(png|jpeg|webp|gif)$/.test(file.type) ? file : undefined,
-  );
+  const source =
+    file && /^image\/(png|jpeg|webp|gif)$/.test(file.type) ? file : undefined;
   const preview = useRef<HTMLImageElement>(null);
   useEffect(() => {
     if (!source || !preview.current) return;
@@ -62,7 +63,9 @@ function revealUpload(tile: HTMLElement) {
       strip.scrollLeft += item.right - box.right + 10;
   }
   if (!card || card.scrollHeight <= card.clientHeight) return;
-  const top = card.getBoundingClientRect().top;
+  if (card.hasAttribute("data-pin-upload") && tile.closest(".m-upload-pin"))
+    return;
+  const top = card.getBoundingClientRect().top + uploadInset(card);
   const bottom = card
     .querySelector(
       card.hasAttribute("data-wrap-fields")
@@ -93,13 +96,16 @@ export function UploadStrip({
   attention?: Attention;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const failed = jobs.filter((v) => v.error);
+  const [pinned, ...failed] = jobs.filter((v) => v.error);
   const strip = [...files, ...jobs.filter((v) => !v.error)];
   const last = strip.at(-1)?.id;
-  const firstError = failed[0]?.id;
+  const firstError = pinned?.id;
+  const previousError = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
+    const showError = firstError && previousError.current !== firstError;
+    previousError.current = firstError;
     const tile = root.current?.querySelector<HTMLElement>(
-      firstError ? ".m-upload-errors > li" : ".m-upload-list > li:last-child",
+      showError ? ".m-upload-pin > li" : ".m-upload-list > li:last-child",
     );
     if (tile) revealUpload(tile);
   }, [last, firstError]);
@@ -134,7 +140,10 @@ export function UploadStrip({
       job && !error ? uploadPercent(job.offset, job.file.size) : undefined;
     return (
       <li key={item.id} id={item.id} className="m-upload-tile">
-        <Thumbnail file={job?.file} percent={percent} />
+        <Thumbnail
+          file={"file" in item ? item.file : previews.get(item)}
+          percent={percent}
+        />
         <span className="m-upload-text">
           <span>{file.name}</span>
           <small role={error ? "alert" : undefined}>
@@ -169,9 +178,17 @@ export function UploadStrip({
       <div className="m-upload-announcement" role="status" aria-atomic="true">
         {attention && <span key={attention.press}>{attention.message}</span>}
       </div>
-      {!!failed.length && (
+      {pinned && (
         <ul
           aria-label="Attachments that need attention"
+          className="m-upload-errors m-upload-pin"
+        >
+          {tile(pinned)}
+        </ul>
+      )}
+      {!!failed.length && (
+        <ul
+          aria-label="More attachments that need attention"
           className="m-upload-errors"
         >
           {failed.map(tile)}
@@ -263,12 +280,14 @@ export function useUploads(
         change({ offset }),
       );
       if (abort.signal.aborted || ui.api.lifetime.signal.aborted) return;
-      complete({
+      const attachment = {
         id: job.id,
         name: job.file.name,
         size: job.file.size,
         image: /^image\/(png|jpeg|webp|gif)$/.test(job.file.type),
-      });
+      };
+      if (attachment.image) previews.set(attachment, job.file);
+      complete(attachment);
       replace(current.current.filter((v) => v.id !== job.id));
     } catch (error) {
       change({ error: messageOf(error) });
