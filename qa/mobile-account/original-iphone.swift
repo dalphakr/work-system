@@ -1,0 +1,89 @@
+final class PhoneFlow: XCTestCase {
+    @MainActor
+    func testResetInviteAndFirstMessage() throws {
+        let p=Phone(self)
+        let env=ProcessInfo.processInfo.environment
+        func sample(_ field:String) throws -> String {
+            try XCTUnwrap(env["MOBILE_LINK_"+field])
+        }
+        func pause(_ n:Double = 0.5) {
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:n))
+        }
+        p.app.launchArguments=["-AppleLanguages","(en)","-AppleLocale","en_US"]
+        p.app.launch()
+        p.wait(p.web,"Workspace app")
+        let keyboard=p.app.keyboards.firstMatch
+        func type(_ element:XCUIElement,_ text:String) {
+            let input=p.wait(element,"Input field")
+            input.coordinate(withNormalizedOffset:CGVector(dx:0.35,dy:0.5)).tap()
+            if !keyboard.waitForExistence(timeout:10) {input.tap()}
+            p.wait(keyboard,"Keyboard")
+            pause()
+            input.typeText(text)
+            pause()
+        }
+        func open(_ kind:String) throws {
+            let link=try sample(kind)
+            guard link.hasPrefix("http://127.0.0.1:") else { throw URLError(.badURL) }
+            p.wait(p.web.buttons["Continue"],"Address form")
+            let address=p.web.textFields.firstMatch
+            type(address,link)
+            let trust=p.web.descendants(matching:.any).matching(
+                NSPredicate(format:"label BEGINSWITH %@", "I trust this network")
+            ).firstMatch
+            p.wait(trust,"Test network confirmation")
+            if (trust.value as? String) != "1" {trust.tap()}
+            p.exact("Continue")
+            p.wait(p.web.buttons[kind=="RESET" ? "Set a new password":"Accept invitation"],"Account form")
+            _=keyboard.waitForNonExistence(timeout:4)
+        }
+        try open("RESET")
+        p.capture("141-reset")
+        let secret=p.web.secureTextFields.firstMatch
+        type(secret,try sample("PASS1"))
+        p.exact("Set a new password")
+        p.text("Password updated.")
+        p.capture("142-reset-done")
+        type(secret,"wrong")
+        p.exact("Sign in")
+        p.text("Incorrect email or password.")
+        p.capture("143-wrong-password")
+        secret.tap()
+        p.wait(keyboard,"Correct the test password")
+        pause()
+        for _ in 0..<5 {secret.typeText(XCUIKeyboardKey.delete.rawValue)}
+        type(secret,try sample("PASS1"))
+        p.exact("Sign in")
+        p.wait(p.button("discussion"),"Team channels")
+        p.waitUntilLoaded()
+        p.capture("144-team-home")
+        p.native("mobile.workspace")
+        p.native("Sign out")
+        p.exact("Sign out")
+        p.wait(p.web.buttons["Continue"].firstMatch,"Signed out")
+        try open("INVITE")
+        p.capture("145-invite")
+        type(p.web.textFields["Name"],try sample("NAME"))
+        p.capture("146-invite-focus")
+        type(secret,try sample("PASS2"))
+        p.exact("Accept invitation")
+        p.wait(p.button("Browse channels"),"New member home")
+        p.waitUntilLoaded()
+        p.capture("147-new-member")
+        p.tap("Browse channels")
+        p.tap("announcements")
+        p.wait(p.button("Join channel"),"Not joined")
+        p.capture("148-join")
+        p.tap("Join channel")
+        let input=p.wait(p.web.textViews.firstMatch,"Thread composer")
+        p.waitUntilLoaded()
+        p.capture("149-channel-empty")
+        let body=try sample("BODY")
+        type(input,body)
+        p.capture("150-channel-draft")
+        p.exact("Send")
+        p.text(body)
+        p.waitUntilLoaded()
+        p.capture("151-channel-first")
+    }
+}
