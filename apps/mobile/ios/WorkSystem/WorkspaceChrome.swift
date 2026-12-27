@@ -117,12 +117,9 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             let navigation = UINavigationController(rootViewController: child)
             navigation.setNavigationBarHidden(true, animated: false)
             let light = UIImage.SymbolConfiguration(weight: .light)
-            // Keep both states as symbols so UIKit controls the bounds of the
-            // selected image inside its glass lens in every size class.
-            let filled = UIImage(systemName: symbol + ".fill", withConfiguration: light)
-            let selected = key == "dm"
-                ? (UIImage(named: "dms.open", in: nil, with: light) ?? filled)
-                : filled
+            // UIKit lays out a separate selected layer under the glass.
+            // Both states must use the same system symbol family and weight.
+            let selected = UIImage(systemName: symbol + ".fill", withConfiguration: light)
             navigation.tabBarItem = UITabBarItem(title: name,
                 image: UIImage(systemName: symbol, withConfiguration: light), selectedImage: selected)
             if key == "dm" { navigation.tabBarItem.accessibilityUserInputLabels = [name, "Direct messages"] }
