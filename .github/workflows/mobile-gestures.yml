@@ -1,0 +1,30 @@
+name: iPhone tab interaction study
+on:
+  push:
+    branches: [test/mobile-system-controls]
+    paths: ["qa/mobile-gestures/**", ".github/workflows/mobile-gestures.yml"]
+permissions:
+  contents: read
+jobs:
+  controls:
+    runs-on: macos-26
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: study
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: template
+          ref: 74827663096dbd05540a79691bc92714bc8160fe
+          sparse-checkout: apps/mobile/ios
+          persist-credentials: false
+      - name: Test UIKit tabs with touch, Dynamic Type and Reduce Transparency
+        run: bash study/qa/mobile-gestures/capture.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: iPhone-tab-touch
+          retention-days: 7
+          path: ${{ runner.temp }}/gestures
