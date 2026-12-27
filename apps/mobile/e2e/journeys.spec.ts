@@ -1483,6 +1483,20 @@ test("returning Home restores only row counts and a sent file opens from overflo
   }
   await expect(text(page, "discussion")).toBeVisible();
   await button(page, "Sent").click();
+  await button(page, "Conversation: All conversations").click();
+  const project = page.getByRole("button", {
+    name: "discussion Dashboard",
+    exact: true,
+  });
+  await expect(project).toBeVisible();
+  const campaign = button(page, "campaign-files");
+  await expect(campaign).toBeVisible();
+  await page.getByRole("searchbox").fill("Dashboard");
+  await expect(project).toBeVisible();
+  await expect(campaign).toHaveCount(0);
+  await page.getByRole("searchbox").clear();
+  await campaign.click();
+  await expect(button(page, "Conversation: # campaign-files")).toBeVisible();
   const files = page.getByRole("button", {
     name: /3 files: Campaign\.pdf, Outline\.wav, Campaign notes\.md/,
   });
@@ -1647,6 +1661,55 @@ for (const kind of ["data", "mixed"] as const) {
     expect(scenario.issueResponses).toEqual([409, 200]);
   });
 }
+
+test("returning from a sorted record keeps the measured column and horizontal scroll position", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  await page.setViewportSize({ width: 412, height: 915 });
+  await signIn(page, scenario);
+  await page.getByRole("tab", { name: "Data" }).click();
+  for (const name of ["Warehouse", "sales", "orders"])
+    await text(page, name).click();
+  const table = page.getByRole("table", { name: "orders rows" });
+  const start = table.locator("tbody button").first();
+  const notes = table.locator("thead th").last();
+  const measure = () =>
+    notes.evaluate((el) => {
+      const { left, width } = el.getBoundingClientRect();
+      return [Math.round(left), Math.round(width)] as const;
+    });
+  await expect(start).toBeVisible();
+  // Only the initial page contains long notes. Descending puts nulls first.
+  await button(page, "Sort rows").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^notes(?: |$)/ })
+    .click();
+  await expect(notes).toHaveAttribute("aria-sort", "ascending");
+  await notes.getByRole("button").tap();
+  await expect(notes).toHaveAttribute("aria-sort", "descending");
+  await expect(notes.getByRole("button")).not.toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await expect(start).toBeEnabled();
+  const before = await measure();
+  expect(before[0] + before[1]).toBeLessThanOrEqual(413);
+  const key = await start.getAttribute("aria-label");
+  await start.tap();
+  await expect(button(page, "Copy id")).toBeVisible();
+  await button(page, "Back").click();
+  await expect(start).toHaveAttribute("aria-label", key ?? "");
+  await expect.poll(measure).toEqual(before);
+  await button(page, "Reset view").click();
+  await expect(start).toHaveAccessibleName("Row 1. id, 1001. Open details");
+  await expect
+    .poll(async () => (await measure())[0])
+    .toBeGreaterThan(before[0]);
+  expect(phone.commands).not.toContain(c.createThread.name);
+});
 
 test("a row has one details action across touch, keyboard navigation and paging", async ({
   page,

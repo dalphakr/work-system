@@ -342,7 +342,10 @@ export function TableScreen({ route }: { route: TableRoute }) {
   useCloseOnAccessLoss(failed);
   const [panel, edit] = useState<"columns" | "filter">();
   const scroll = useRef<HTMLDivElement>(null);
-  const measured = useRef(new Map<string, number>());
+  // Opening a record unmounts the table. Keep only measured sizes for the
+  // lifetime of this entry so a different first page after sorting cannot
+  // shrink a column and clamp the saved horizontal position on return.
+  const [measured] = useScreenState("grid-widths", new Map<string, number>());
   const reveal = useRef<((column: string) => void) | null>(null);
   const columns =
     info.isSuccess && !accessError ? info.data.columns : noColumns;
@@ -414,10 +417,10 @@ export function TableScreen({ route }: { route: TableRoute }) {
   }
   useLayoutEffect(() => {
     if (failed || !valid) {
-      measured.current.clear();
+      measured.clear();
       edit(undefined);
     }
-  }, [failed, valid]);
+  }, [failed, valid, measured]);
   if (panel && valid && !failed) {
     const close = () => edit(undefined);
     if (panel === "columns")

@@ -107,10 +107,22 @@ private final class Phone {
                 }
                 wait(keyboard, "Address keyboard")
                 address.typeText(origin)
-                wait(web.descendants(matching: .any).matching(
+                let consent = wait(web.switches.matching(
                     NSPredicate(format: "label BEGINSWITH %@", "I trust this network")
-                ).firstMatch, "Local network confirmation").tap()
-                exact("Continue")
+                ).firstMatch, "Local network confirmation")
+                let next = web.buttons["Continue"].firstMatch
+                let check = {
+                    consent.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.5)).tap()
+                }
+                check()
+                if !next.wait(for: \.isEnabled, toEqual: true, timeout: 3),
+                   consent.value as? String == "0" {
+                    // The simulator's first-use keyboard tip may take the first
+                    // tap and move the form. Reacquire the unchecked control.
+                    check()
+                }
+                XCTAssertTrue(next.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+                next.tap()
             }
             // The workspace lookup may outlive the keyboard animation. The
             // address input is still first until the sign-in form mounts.

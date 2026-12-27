@@ -21,12 +21,13 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     private var imports = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     private var foreground = true
     private enum Decision: String {
-        case signOut, resetContext
+        case signOut, resetContext, readAll
 
         var cancellation: String {
             switch self {
             case .signOut: return "cancelSignOut"
             case .resetContext: return "cancelContextReset"
+            case .readAll: return "cancelReadAll"
             }
         }
     }
@@ -194,10 +195,10 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
             self?.answerConfirmation(token: token, accepted: false)
         }
         alert.addAction(cancel)
-        alert.addAction(UIAlertAction(title: action, style: .destructive) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: action, style: decision == .readAll ? .default : .destructive) { [weak self] _ in
             self?.answerConfirmation(token: token, accepted: true)
         })
-        alert.preferredAction = cancel
+        if decision != .readAll { alert.preferredAction = cancel }
         confirmation = (token, decision, alert)
 
         // The workspace menu can still be finishing its dismissal animation.
@@ -254,6 +255,19 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
                     action: "Sign out")
             return
         }
+        if op == "confirmReadAll" {
+            guard let token = args["token"] as? String, UUID(uuidString: token) != nil,
+                  foreground, confirmation == nil, picker == nil,
+                  LocalAssets.allows(browser.url), browser.url?.path == LocalAssets.page.path else {
+                send(["id": id, "error": "Couldn’t show the read confirmation."])
+                return
+            }
+            send(["id": id, "value": true])
+            confirm(token: token, decision: .readAll, title: "Mark everything as read?",
+                    message: "This clears unread activity and unread conversations on all your devices.",
+                    action: "Mark all as read")
+            return
+        }
         if op == "confirmContextReset" {
             // Keep workspace text and source identifiers out of the system alert.
             let sections = ["preceding": ("Earlier", "its sources"), "body": ("Body", "the original post"),
@@ -272,8 +286,9 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
                     action: "Reset")
             return
         }
-        if op == "dismissSignOut" || op == "dismissContextReset" {
-            let decision: Decision = op == "dismissSignOut" ? .signOut : .resetContext
+        let dismissal: [String: Decision] = ["dismissSignOut": .signOut, "dismissContextReset": .resetContext,
+                                             "dismissReadAll": .readAll]
+        if let decision = dismissal[op] {
             if let token = args["token"] as? String, let prompt = confirmation,
                prompt.decision == decision, prompt.token == token { cancelConfirmation() }
             send(["id": id, "value": true])

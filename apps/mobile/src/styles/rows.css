@@ -358,8 +358,13 @@
 /* UIKit takes a snapshot during a long press. Keep the brief tap feedback
    without baking its tint into the raised row and the avatar background. */
 :root[data-platform="ios"]
-  :is(.f-note-row, .f-row, .f-row2, .f-post)[data-apple-menu]:active {
+  :is(.f-row, .f-row2, .f-post)[data-apple-menu]:active {
   animation: m-row-tap 180ms step-end forwards;
+}
+/* The system's hold animation can start while WebKit is still in :active.
+   The avatar already uses the press tint, so keep its background distinct. */
+:root[data-apple] .f-note-row[data-apple-menu]:active {
+  background-color: var(--m-canvas);
 }
 @keyframes m-row-tap {
   from {

@@ -79,7 +79,7 @@ function useWidths(
   ref: RefObject<HTMLTableElement | null>,
   columns: Column[],
   first: Row[],
-  cache: RefObject<Map<string, number>>,
+  cache: Map<string, number>,
 ) {
   const [widths, set] = useState<number[]>([]);
   useLayoutEffect(() => {
@@ -102,7 +102,7 @@ function useWidths(
           c.primary_key,
           i === 0,
         ]);
-        const saved = cache.current.get(key);
+        const saved = cache.get(key);
         if (saved !== undefined) return saved;
         context.font = `500 ${font}`;
         let size =
@@ -119,7 +119,7 @@ function useWidths(
               (refIcon(row.references?.[c.name]) ? 18 : 0),
           );
         }
-        if (first.length) cache.current.set(key, size);
+        if (first.length) cache.set(key, size);
         return size;
       });
       const next = fitColumns(columns, measured, wrap.clientWidth, gutter);
@@ -136,7 +136,7 @@ function useWidths(
     if (document.fonts?.status === "loading")
       void document.fonts.ready.then(() => {
         if (active) {
-          cache.current.clear();
+          cache.clear();
           update();
         }
       });
@@ -261,7 +261,7 @@ export function Grid({
   open: (index: number) => void;
   children?: ReactNode;
   scroller: RefObject<HTMLDivElement | null>;
-  measured: RefObject<Map<string, number>>;
+  measured: Map<string, number>;
   reveal: RefObject<((column: string) => void) | null>;
 }) {
   const table = useRef<HTMLTableElement>(null),

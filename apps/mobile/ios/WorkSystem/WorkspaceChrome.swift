@@ -27,7 +27,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let exclude: [[CGFloat]]
         let trigger: Bool?
         struct Post: Decodable {
-            let clippedTop, clippedBottom: Bool
+            let clippedTop, clippedBottom, fullGutter: Bool
         }
         let post: Post?
 
@@ -838,7 +838,11 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             let menuHeight: CGFloat = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 556 : 509
             let available = screen.safeAreaLayoutGuide.layoutFrame.height - menuHeight - 28
             let limit = min(screen.bounds.height * 0.42, max(70, available))
-            rect = rect.insetBy(dx: min(8, rect.width / 4), dy: 0)
+            // List rows reserve space for a trailing time or unread dot.
+            // Let UIKit size their preview without cropping the row's insets.
+            if region.post?.fullGutter != true {
+                rect = rect.insetBy(dx: min(8, rect.width / 4), dy: 0)
+            }
             rect.size.height = min(rect.height, limit)
         }
         guard !rect.isEmpty else { return nil }
@@ -852,6 +856,9 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let slice = browser.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero)
             ?? UIView(frame: bounds)
         slice.frame = bounds
+        // UIKit can give the preview less space than preferredContentSize.
+        // Keep both edges visible when it constrains the containing view.
+        slice.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         content.addSubview(slice)
         if let post = region.post {
             let fadeBottom = post.clippedBottom || rect.maxY < bottom

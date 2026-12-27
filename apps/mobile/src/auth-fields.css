@@ -71,7 +71,10 @@
   inset: 0;
 }
 
-:root[data-platform="android"] .auth-form .f-input.m-focus-field:focus-within {
+:root[data-platform="android"]
+  .auth-scroll[data-sign-in]
+  .auth-form
+  .f-input.m-focus-field:focus-within {
   border-color: var(--auth-focus, var(--m-ink));
   box-shadow: inset 0 0 0 1px var(--auth-focus, var(--m-ink));
 }

@@ -114,6 +114,7 @@ import {
   useRead,
   useScreenState,
   useSummary,
+  useWorkspaceConfirmation,
 } from "./workspace";
 import "./inbox.css";
 
@@ -122,7 +123,20 @@ const batch = 32;
 function unique<T extends { id: string }>(rows: T[]) {
   return Array.from(new Map(rows.map((row) => [row.id, row])).values());
 }
-export function MarkAll() {
+export function useMarkAll() {
+  const { api, show } = useApp();
+  const cache = useQueryClient();
+  return useWorkspaceConfirmation(
+    "readAll",
+    async () => {
+      await api.call(c.readAll, {});
+      void refreshChat(cache);
+    },
+    () => show("Mark everything as read?", <MarkAll />, { dialog: true }),
+  );
+}
+
+function MarkAll() {
   const task = useCommand();
   return (
     <Confirm
@@ -522,7 +536,7 @@ function ReplyTime({ post, visible }: { post: FeedPost; visible: boolean }) {
   const label = relativeTime(iso);
   return label ? (
     <time className="last" dateTime={iso}>
-      Last {label}
+      {label === "Now" ? "Just now" : `Last ${label}`}
     </time>
   ) : null;
 }
@@ -972,7 +986,7 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
               <button
                 type="button"
                 className="f-chip"
-                aria-label={`Conversation: ${place?.name || "All conversations"}`}
+                aria-label={`Conversation: ${place ? locationLabel(place.name) : "All conversations"}`}
                 aria-pressed={!!channel}
                 onClick={() =>
                   ui.go({
@@ -983,7 +997,9 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
                   })
                 }
               >
-                <span>{place?.name || "All conversations"}</span>
+                <span>
+                  {place ? locationLabel(place.name) : "All conversations"}
+                </span>
                 <ChevronDownIcon size={16} aria-hidden />
               </button>
             </div>
@@ -1467,7 +1483,10 @@ export function DirectoryPicker({
   const isFrom = pick === "from",
     sent = pick === "sent";
   const projects = useProjects(),
-    channels = useChannels(),
+    channels = useRead(
+      c.listChannels,
+      sent ? { archived: true } : { joinedOnly: true },
+    ),
     dm = useDirects(),
     people = usePeople(),
     posted = useRead(c.sentChannels, {}, sent);
@@ -1517,6 +1536,31 @@ export function DirectoryPicker({
       {selected === id && <CheckIcon size={20} aria-hidden />}
     </button>
   );
+  const directRow = (ch: Channel) => {
+    const person =
+      ch.participants.find((p) => p.id !== ui.me.member.id) ?? ui.me.member;
+    return row(
+      ch.id,
+      ch.type === "self" ? ui.me.member.name : nameOf(ch, ui.me.member.id),
+      ch.type === "group_dm" ? (
+        <span className="f-avatar group s24">
+          <UsersRoundIcon size={14} strokeWidth={1.75} aria-hidden />
+        </span>
+      ) : (
+        <Avatar size={24} name={person.name} url={person.avatar} />
+      ),
+      "channel",
+      ch.type === "self" ? "(you)" : undefined,
+    );
+  };
+  const rooms = useMemo(() => {
+    const index = new Map<string, Channel>();
+    if (sent) {
+      for (const ch of channels.data ?? []) index.set(ch.id, ch);
+      for (const ch of dm.data ?? []) index.set(ch.id, ch);
+    }
+    return index;
+  }, [sent, channels.data, dm.data]);
   const section = (name: string, items: ReactNode[]) =>
     items.length > 0 && (
       <>
@@ -1584,9 +1628,32 @@ export function DirectoryPicker({
               "Where you posted",
               (posted.data ?? [])
                 .filter((c) => match(c.name))
-                .map((c) =>
-                  row(c.id, c.name, <HashIcon size={20} aria-hidden />),
-                ),
+                .map((item) => {
+                  const room = rooms.get(item.id);
+                  // File and data comments have location labels, not channel names.
+                  if (!room)
+                    return row(
+                      item.id,
+                      locationLabel(item.name),
+                      <MessageCircleIcon size={20} aria-hidden />,
+                    );
+                  if (room.type !== "workspace" && room.type !== "project")
+                    return directRow(room);
+                  const project = projectNames.get(room.projectId ?? "");
+                  if (room.projectId && !project)
+                    return row(
+                      item.id,
+                      locationLabel(item.name),
+                      <MessageCircleIcon size={20} aria-hidden />,
+                    );
+                  return row(
+                    room.id,
+                    room.name,
+                    <HashIcon size={20} aria-hidden />,
+                    "channel",
+                    project,
+                  );
+                }),
             )}
           </State>
         </>
@@ -1651,34 +1718,7 @@ export function DirectoryPicker({
                     Number(a.type === "self") - Number(b.type === "self") ||
                     recentFirst(a, b),
                 )
-                .map((ch) => {
-                  const person =
-                    ch.participants.find((p) => p.id !== ui.me.member.id) ??
-                    ui.me.member;
-                  return row(
-                    ch.id,
-                    ch.type === "self"
-                      ? ui.me.member.name
-                      : nameOf(ch, ui.me.member.id),
-                    ch.type === "group_dm" ? (
-                      <span className="f-avatar group s24">
-                        <UsersRoundIcon
-                          size={14}
-                          strokeWidth={1.75}
-                          aria-hidden
-                        />
-                      </span>
-                    ) : (
-                      <Avatar
-                        size={24}
-                        name={person.name}
-                        url={person.avatar}
-                      />
-                    ),
-                    "channel",
-                    ch.type === "self" ? "(you)" : undefined,
-                  );
-                }),
+                .map(directRow),
             )}
           </State>
         </>

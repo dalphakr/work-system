@@ -332,7 +332,11 @@ function sourceRect(item: Element) {
     h: (bottom - top) * scale,
     post:
       item.matches(liftableRow) && item.hasAttribute("data-apple-menu")
-        ? { clippedTop: top > rect.top, clippedBottom: bottom < rect.bottom }
+        ? {
+            clippedTop: top > rect.top,
+            clippedBottom: bottom < rect.bottom,
+            fullGutter: !item.classList.contains("m-post"),
+          }
         : undefined,
   };
 }

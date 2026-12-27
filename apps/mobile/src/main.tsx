@@ -53,8 +53,8 @@ import {
   DirectoryPicker,
   Feed,
   Issues,
-  MarkAll,
   Search,
+  useMarkAll,
 } from "./inbox";
 import { useAppleBar } from "./ios";
 import { useLive } from "./live";
@@ -101,8 +101,7 @@ function RootHeader() {
   const profileImage = useAvatarData(appleUI ? me.member.avatar : undefined);
   const summary = useSummary().data;
   const newMessage = () => go({ kind: "newDM" });
-  const markRead = () =>
-    show("Mark everything as read?", <MarkAll />, { dialog: true });
+  const markRead = useMarkAll();
   const canRead = !!(
     summary?.notifications ||
     summary?.home ||

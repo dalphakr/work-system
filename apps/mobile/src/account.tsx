@@ -44,17 +44,9 @@ import { addressParts, fitAddress } from "./auth-layout";
 import { MenuRow } from "./foundation-list";
 import { activateHomeCounts, clearHomeCounts } from "./home-counts";
 import { useAppleContext } from "./ios";
-import {
-  appleUI,
-  isForeground,
-  native,
-  observe,
-  type Platform,
-  pickFiles,
-  randomId,
-} from "./native";
+import { appleUI, native, observe, type Platform, pickFiles } from "./native";
 import { Avatar, Confirm, Header, Page } from "./ui";
-import { useApp, useTask } from "./workspace";
+import { useApp, useTask, useWorkspaceConfirmation } from "./workspace";
 import "./auth-fields.css";
 
 export type OpenWorkspace = {
@@ -734,58 +726,10 @@ export function Opening({
   );
 }
 export function useSignOut() {
-  const { me, api, entryId, show, signOut, toast } = useApp();
-  const workspace = me.workspace.name;
-  const cancel = useRef<(() => void) | null>(null);
-
-  // Retire the prompt with its originating screen, including a tab switch
-  // that reuses RootHeader. Live updates to unread counts keep it open.
-  useLayoutEffect(() => {
-    if (!appleUI) return;
-    const retire = () => cancel.current?.();
-    const signal = api.lifetime.signal;
-    signal.addEventListener("abort", retire);
-    return () => {
-      signal.removeEventListener("abort", retire);
-      retire();
-    };
-  }, [api, entryId, workspace]);
-
-  return () => {
-    if (api.lifetime.signal.aborted || cancel.current) return;
-    if (!appleUI) {
-      show(`Sign out of ${workspace}?`, <SignOut />, { dialog: true });
-      return;
-    }
-
-    // Acknowledge presentation separately from the decision. Waiting for
-    // the user must never be subject to the bridge's network timeout.
-    const token = randomId();
-    const release = () => {
-      stop();
-      cancel.current = null;
-    };
-    const stop = observe((event) => {
-      if (event.event !== "control" || event.token !== token) return;
-      release();
-      if (
-        event.key === "signOut" &&
-        isForeground() &&
-        !api.lifetime.signal.aborted
-      )
-        void signOut().catch((error) => toast(messageOf(error)));
-    });
-    const dismiss = () => {
-      release();
-      void native("dismissSignOut", { token }).catch(() => {});
-    };
-    cancel.current = dismiss;
-    void native("confirmSignOut", { token, workspace }).catch((error) => {
-      if (cancel.current !== dismiss) return;
-      dismiss();
-      toast(messageOf(error));
-    });
-  };
+  const { me, show, signOut } = useApp();
+  return useWorkspaceConfirmation("signOut", signOut, () => {
+    show(`Sign out of ${me.workspace.name}?`, <SignOut />, { dialog: true });
+  });
 }
 
 export function WorkspaceMenu() {
