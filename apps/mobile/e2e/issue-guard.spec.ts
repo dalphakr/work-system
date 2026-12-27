@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
+import { conversationCommands as chat } from "@work-system/protocol/conversations";
 import { dataPullCommands } from "@work-system/protocol/data-pulls";
 import { issueCommands } from "@work-system/protocol/projects";
 import { rdbCommands } from "@work-system/protocol/rdb";
@@ -28,6 +30,15 @@ for (const kind of ["files", "data", "mixed"] as const) {
       "409 This status would also change a linked pull request.",
     );
     await race.verifyRefused(draft);
+    expect(
+      await owner(issueCommands.get.name, {
+        threadId,
+        excludePrivateThreads: true,
+      }),
+    ).toMatchObject({ canRemove: false });
+    await expect(
+      owner(issueCommands.remove.name, { threadId }),
+    ).rejects.toThrow("409 Close this issue instead.");
     const status = kind === "files" ? "in_progress" : "need_review";
     const edit = issueCommands.update.output.parse(
       await owner(issueCommands.update.name, {
@@ -59,3 +70,50 @@ for (const kind of ["files", "data", "mixed"] as const) {
     });
   });
 }
+
+test("removing issue properties retains the original message and its replies", async ({
+  scenario,
+}) => {
+  const { owner, guest, channelId, threadId, peerId } = scenario;
+  const target = { threadId, excludePrivateThreads: true };
+  const thread = async () =>
+    chat.getThread.output.parse(await owner(chat.getThread.name, target))
+      .thread;
+  const replies = async () =>
+    chat.listReplies.output
+      .parse(await owner(chat.listReplies.name, target))
+      .threads.map(({ id, body }) => ({ id, body }));
+  const post = await thread();
+  const original = await replies();
+  expect(post.authorId).toBe(peerId);
+  expect(original.length).toBeGreaterThan(0);
+  for (const member of [owner, guest])
+    expect(await member(issueCommands.get.name, target)).toMatchObject({
+      canRemove: true,
+    });
+  await owner(issueCommands.remove.name, { threadId });
+  expect(await thread()).toMatchObject({ authorId: peerId, body: post.body });
+  expect(await replies()).toEqual(original);
+  await expect(owner(issueCommands.get.name, target)).rejects.toThrow("404");
+
+  const next = chat.createThread.output.parse(
+    await owner(chat.createThread.name, {
+      id: randomUUID(),
+      channelId,
+      body: "Review a new proposal",
+      issue: {
+        title: "Review the proposal",
+        priority: "medium",
+        status: "todo",
+      },
+    }),
+  );
+  const other = { threadId: next.id };
+  expect(await guest(issueCommands.get.name, other)).toMatchObject({
+    canRemove: false,
+  });
+  await expect(guest(issueCommands.remove.name, other)).rejects.toThrow("403");
+  expect(await owner(issueCommands.get.name, other)).toMatchObject({
+    title: "Review the proposal",
+  });
+});

@@ -144,6 +144,9 @@ test("the mobile bridge requests matching list and badge filters without changin
   }
   await rejected(api.call(c.save, { threadId }));
   assert.deepEqual(messages.at(-1)?.body, { threadId });
+  await rejected(api.call(issues.remove, { threadId }));
+  assert.equal(messages.at(-1)?.name, "projects.issue.remove");
+  assert.deepEqual(messages.at(-1)?.body, { threadId });
   const count = messages.length;
   const table = { ...source, table: "orders" };
   assert.deepEqual(

@@ -85,6 +85,7 @@
   "projects.issue.createFromThread",
   "projects.issue.update",
   "projects.issue.regenerateTitle",
+  "projects.issue.remove",
   "projects.pull.get",
   "projects.pull.list",
   "pullRequest.getDataChanges",
