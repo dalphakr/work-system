@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: product
-          ref: 002fe426fbaec6d1a2c3fd02d35e63ba81691653
+          ref: e97b5ac6eeee4b314540cc2b2742d918b2ad6292
           persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:

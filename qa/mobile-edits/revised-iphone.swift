@@ -22,11 +22,7 @@ final class PhoneFlow: XCTestCase {
         p.tab("mobile.tab.home")
         p.thread()
         p.text("The latest review date is in progress.")
-        let fields = p.web.descendants(matching: .any).matching(NSPredicate(
-            format:"label BEGINSWITH %@", "Reply"
-        ))
-        var composer = p.web.textViews.firstMatch
-        if !composer.waitForExistence(timeout: 5) { composer = fields.firstMatch }
+        let composer = p.composer()
         p.wait(composer, "Reply field").tap()
         p.wait(p.app.keyboards.firstMatch, "Reply keyboard")
         let draft = "Keep this draft."
@@ -80,8 +76,7 @@ final class PhoneFlow: XCTestCase {
         p.wait(p.app.tabBars.firstMatch,"Tabs after leaving the thread")
         p.native("mobile.workspace")
         p.native("Settings")
-        let dark=p.web.switches["Dark"].firstMatch
-        if dark.waitForExistence(timeout:3) { dark.tap() } else { p.exact("Dark") }
+        p.control("Dark").tap()
         p.back()
         p.wait(p.button("discussion"), "Dark home")
         p.capture("03-home-dark")
