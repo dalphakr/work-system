@@ -1,3 +1,4 @@
+import { companionSources } from "@work-system/protocol/plugin-companions";
 import {
   observedGlobalStatus,
   type pluginCsp,
@@ -10,6 +11,7 @@ import {
 import { relativeFilePath } from "@work-system/protocol/projects";
 import { z } from "zod";
 import { PluginRuntimeError } from "./error.ts";
+import { validFileTemplate } from "./file-template.ts";
 export function invalid(reason: string): never {
   throw new PluginRuntimeError("invalid_plugin", reason);
 }
@@ -509,6 +511,11 @@ export function prepare(files: readonly { path: string; bytes: Uint8Array }[]) {
     }),
   );
   if (!server) checkFileEntrypoints(settings.fileTypes, entries);
+  if (
+    settings.fileTypes.some((type) => type.sidecarFor) &&
+    !companionSources(settings.fileTypes)
+  )
+    invalid("A sidecar requires an XMP file type and declared image files.");
   const kinds = new Set<string>();
   for (const f of settings.fileTypes) {
     const key = `${f.kind}:${f.extension}`;
@@ -524,6 +531,17 @@ export function prepare(files: readonly { path: string; bytes: Uint8Array }[]) {
       invalid(
         "Folder file types need a non-built-in extension and a template with all required files.",
       );
+    if (f.kind === "file" && f.template) {
+      const bytes = content.get(f.template);
+      if (
+        f.required.length ||
+        !bytes ||
+        !validFileTemplate(f.extension, f.template, bytes)
+      )
+        invalid(
+          "Use a single nonempty, passive document matching the file extension as a template.",
+        );
+    }
     if (f.icon && !content.has(f.icon.replace(/^\.\//, "")))
       invalid("File type icon is missing.");
   }

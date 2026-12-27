@@ -1,5 +1,6 @@
 export { editorResponse } from "./editor.ts";
 export { PluginRuntimeError } from "./error.ts";
+export { validFileTemplate } from "./file-template.ts";
 export {
   type InputTarget,
   inputWaitMs,

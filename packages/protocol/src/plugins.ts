@@ -8,6 +8,7 @@ import {
   gitRefOrigin as pluginRefOrigin,
 } from "./git-ref.ts";
 import { githubAuthor } from "./github-author.ts";
+import { companionGrant, sidecarFor } from "./plugin-companions.ts";
 import { pathsWithFolders, relativeFilePath } from "./projects.ts";
 
 export { pluginCommitSha, pluginRefOrigin };
@@ -20,7 +21,9 @@ export const pluginFileType = z.object({
   kind: z.enum(["file", "folder"]),
   name: z.string().min(1),
   icon: z.string().nullable().default(null),
+  sidecarFor: sidecarFor.optional(),
   template: relativeFilePath.nullable().default(null),
+  preferred: z.boolean().optional(),
   required: z.array(relativeFilePath).default([]),
 });
 /** Match the observed project tree before applying a workspace default. */
@@ -1119,7 +1122,7 @@ export const pluginCommands = {
       .extend({
         uri: z.string().min(1).max(32768),
         operation: z.enum(["read", "media", "write", "delete"]),
-        purpose: z.literal("saveImage").optional(),
+        purpose: z.enum(["saveImage", "companions"]).optional(),
         documentDevice: catalogDevice.optional(),
         asset: pluginAssetCheck.optional(),
         save: z
@@ -1141,6 +1144,7 @@ export const pluginCommands = {
       localHeadRepository: z.string().optional(),
       writable: z.boolean(),
       fileSource: z.literal("local"),
+      companions: companionGrant.optional(),
       writeRoot: z
         .object({
           uri: z.string().startsWith("ws-file://"),
@@ -1596,11 +1600,12 @@ export const pluginCommands = {
   }),
   getTemplate: defineCommand({
     name: "plugin.getTemplate",
-    description: "Read the active folder template for a writable project",
+    description:
+      "Read an active file or folder template for a writable project",
     input: z.strictObject({
       projectId: id,
       extension: pluginFileType.shape.extension,
-      kind: z.literal("folder"),
+      kind: pluginFileType.shape.kind,
       pluginId: z.uuid().optional(),
       releaseId: z.uuid().optional(),
     }),

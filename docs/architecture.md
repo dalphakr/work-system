@@ -121,6 +121,10 @@ Private 스레드는 작성자가 공개한 뒤에만 공유할 수 있다(T-45)
 
 ## 설치형 플러그인
 
+Project Files resolves active File handlers separately for each kind and extension. An enabled workspace choice takes precedence over a manifest's optional `preferred: true`. Among equally preferred handlers, the first registered type wins. Activating, disabling or removing a release recomputes the selection without rewriting the workspace choice. A Dev copy can shadow its own implicit installation on that device. Existing tabs retain their selected views.
+
+A `kind: "file"` declaration may set `template` to a complete, nonempty package file with the same extension. The creation policy accepts ordinary non-macro DOCX, XLSX and PPTX packages, passive PDF and PDF-compatible AI documents without object streams, PSD v1 and text DXF drawings. It does not run a generator. The package author supplies a blank that reopens in the editor. Folder templates still use a directory and `required` paths. The template menu, typed New file paths and the user-confirmed `work-system/customFile.create` dialog use the active release and the selected local checkout. The runtime checks write access and branch again before publishing a staged file with an exclusive hard link. A failed template request never retries as an empty file.
+
 Custom Apps의 설치 목록은 `plugin.browse`로 [커뮤니티 플러그인 저장소](https://github.com/dalphakr/work-system-plugin)의 최신 정식 릴리스에 있는 `catalog.json`을 조회한다. 서버는 목록을 1분간 캐시한다. `plugin.inspect`와 `plugin.add`는 선택한 이름과 SHA-256을 받아 해당 릴리스 태그의 ZIP을 확인한다. 다운로드 URL은 서버가 정한다. 서버 실행 프로그램이 포함된 패키지, 목록과 다른 해시·크기·이름·버전·확장자는 거절한다. 목록의 편집 지원 정보는 안내용이며 실제 쓰기 권한은 호스트가 결정한다. 설치한 패키지는 기존 ZIP 경로로 저장되고 업데이트도 기존 패키지 검토 절차를 따른다. 파일 형식이 없는 독립 화면도 등록할 수 있다. 검토한 사이에 패키지가 바뀌면 새 내용을 확인한 뒤 다시 Add를 눌러야 한다.
 
 설치한 플러그인이 현재 프로젝트의 File 화면으로 열리면 호스트가 `ui/initialize` 응답의 `hostContext["work-system/context"]`에 `fileWorkspace` 지원 여부를 알린다. 첨부, 과거 판, Preview, 본문 안의 내장 화면에는 다음 기능을 부여하지 않는다.

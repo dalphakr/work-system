@@ -2,11 +2,17 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
 } from "@work-system/ui/components/ui/context-menu";
 import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from "@work-system/ui/components/ui/dropdown-menu";
 import {
   Tooltip,
@@ -19,12 +25,14 @@ import {
 } from "@work-system/ui/shell/open-placement-menu";
 import {
   ArrowUpRightIcon,
+  ChevronRightIcon,
   CopyIcon,
   ExternalLinkIcon,
   FileDiffIcon,
   FilePlusIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  LayoutTemplateIcon,
   LinkIcon,
   type LucideIcon,
   MessageCircleIcon,
@@ -62,7 +70,10 @@ export type FileMenuProps = {
   documentItems?: ReactNode;
   /** The Open with item of a file with more than one view (07 CF-05), placed after Open comments. */
   openWith?: ReactNode;
-  /** Adds `New {name}…` to the folder and empty area menus (07 CF-13). */
+  /**
+   * Template types of the installed plugins (07 CF-13). The folder and empty
+   * area menus list them in one New from template submenu, by name.
+   */
   customFileTypes?: readonly CustomFileType[];
   onNewCustomFile?: (extension: string, target: FileTreeTarget) => void;
 };
@@ -200,31 +211,60 @@ function FileMenuItems({
     );
   }
 
-  const newCustomFiles = customFileTypes.map((type) =>
-    runtimeDisconnected ? (
-      <RuntimeDisconnected key={type.extension}>
-        <Item disabled>
-          <FilePlusIcon aria-hidden />
-          New {type.name}…
-        </Item>
-      </RuntimeDisconnected>
-    ) : (
-      <Item
-        key={type.extension}
-        onClick={() => onNewCustomFile?.(type.extension, target)}
-      >
-        <FilePlusIcon aria-hidden />
-        New {type.name}…
-      </Item>
-    ),
+  // One submenu keeps the folder and empty area menus the same length however
+  // many plugins add a template. Each row shows the extension it creates.
+  const dropdown = menu === "dropdown";
+  const Sub = dropdown ? DropdownMenuSub : ContextMenuSub;
+  const SubTrigger = dropdown ? DropdownMenuSubTrigger : ContextMenuSubTrigger;
+  const SubContent = dropdown ? DropdownMenuSubContent : ContextMenuSubContent;
+  const templates = [...customFileTypes].sort((a, b) =>
+    a.name.localeCompare(b.name),
   );
+  const templateLabel = (
+    <>
+      <LayoutTemplateIcon aria-hidden />
+      New from template
+    </>
+  );
+  // While file operations are unavailable the row is a disabled item, the same
+  // as New file… and New folder…, and keeps the chevron of the submenu.
+  const unavailableTemplates = (
+    <Item disabled>
+      {templateLabel}
+      <ChevronRightIcon aria-hidden className="ml-auto" />
+    </Item>
+  );
+  const newFromTemplate =
+    templates.length === 0 ? null : readOnlySnapshot ? (
+      unavailableTemplates
+    ) : runtimeDisconnected ? (
+      <RuntimeDisconnected>{unavailableTemplates}</RuntimeDisconnected>
+    ) : (
+      <Sub>
+        <SubTrigger>{templateLabel}</SubTrigger>
+        <SubContent className="w-60">
+          {templates.map((type) => (
+            <Item
+              key={type.extension}
+              onClick={() => onNewCustomFile?.(type.extension, target)}
+            >
+              {type.icon}
+              <span className="min-w-0 truncate">{type.name}…</span>
+              <span className="ml-auto pl-2 text-xs text-muted-foreground">
+                .{type.extension}
+              </span>
+            </Item>
+          ))}
+        </SubContent>
+      </Sub>
+    );
 
   if (target.kind === "root") {
     return (
       <>
         {fileOperation("new-file", "New file…")}
         {fileOperation("new-folder", "New folder…")}
-        {newCustomFiles}
+        {newFromTemplate}
         <Separator />
         {item("refresh", "Refresh")}
       </>
@@ -236,7 +276,7 @@ function FileMenuItems({
       <>
         {fileOperation("new-file", "New file…")}
         {fileOperation("new-folder", "New folder…")}
-        {newCustomFiles}
+        {newFromTemplate}
         <Separator />
         {item("copy-path", "Copy path")}
         {fileOperation("rename", "Rename")}

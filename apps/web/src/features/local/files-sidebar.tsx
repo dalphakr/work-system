@@ -45,7 +45,7 @@ import {
   msg,
 } from "./client";
 import { useCurrentFileIssue } from "./current-file-issue";
-import { folderTypeChoices, showNewCustomFile } from "./custom-file-dialog";
+import { showNewCustomFile } from "./custom-file-dialog";
 import type { FileTypeChoice } from "./dev-file-types";
 import { useFileActions } from "./file-actions";
 import {
@@ -63,6 +63,7 @@ import {
   newFileLocation,
   projectResource,
 } from "./file-opening";
+import { templateChoices } from "./file-templates";
 import { FileOpenWith, useFileTypes } from "./file-view-choice";
 
 const dialogActions = new Set<FileTreeAction>([
@@ -265,6 +266,7 @@ function Menu(
   const fileTypes = useFileTypes(p.session, id);
   const types = fileTypes.data?.types ?? [];
   const installed = new Map(fileTypes.installed.map((item) => [item.id, item]));
+  const templates = templateChoices(types);
   const defaultFile = defaultFileIcons(types);
   const typeIcon = (type: FileTypeChoice, path?: string) => {
     const plugin = type.dev ?? installed.get(type.pluginId);
@@ -438,7 +440,7 @@ function Menu(
           const type = foldersByPath.get(path) ?? defaultFile(path);
           return type && typeIcon(type, path);
         }}
-        customFileTypes={folderTypeChoices(types)
+        customFileTypes={templates
           .filter(() => !hasLocalRuntime() || canWriteProjectFiles(current))
           .map((t) => ({
             extension: t.extension,
@@ -446,7 +448,11 @@ function Menu(
             icon: typeIcon(t),
           }))}
         onNewCustomFile={(extension, target) => {
+          const template = templates.find((t) => t.extension === extension);
+          if (!template || !canWriteProjectFiles(current)) return;
           void showNewCustomFile({
+            template,
+            expectedBranch: local ? branch : undefined,
             session: p.session,
             navigate: p.navigate,
             extension,
