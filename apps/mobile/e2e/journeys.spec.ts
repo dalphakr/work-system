@@ -271,9 +271,23 @@ test("touch editing has no square outline and hardware navigation still shows fo
       )
         return false;
       const style = getComputedStyle(el);
+      // The mirror checkbox draws an inset keyboard ring inside its hit target.
+      const ring = getComputedStyle(el, "::before");
+      const insetRing =
+        ring.content !== "none" &&
+        ring.content !== "normal" &&
+        ring.visibility === "visible" &&
+        ring.display !== "none" &&
+        parseFloat(ring.opacity) > 0 &&
+        parseFloat(ring.width) > 0 &&
+        parseFloat(ring.height) > 0 &&
+        ring.boxShadow !== "none";
       return (
-        (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0) ||
-        style.boxShadow !== "none"
+        el.matches(":focus-visible") &&
+        ((style.outlineStyle !== "none" &&
+          parseFloat(style.outlineWidth) > 0) ||
+          style.boxShadow !== "none" ||
+          insetRing)
       );
     }),
     "Tab must leave a visible focus indicator",
@@ -503,6 +517,7 @@ test("only archived channels appear on the archived tab", async ({
   phone,
 }, info) => {
   await signIn(page, scenario);
+  await button(page, "Add a workspace channel").click();
   await text(page, "Browse channels").click();
   await expect(text(page, "discussion")).toBeVisible();
   await button(page, "Archived").click();
@@ -518,6 +533,7 @@ test("only archived channels appear on the archived tab", async ({
   const name = "past-releases";
   const old = await scenario.owner(c.createChannel.name, { name });
   await scenario.owner(c.archiveChannel.name, { channelId: old.id });
+  await button(page, "Add a workspace channel").click();
   await text(page, "Browse channels").click();
   await button(page, "Archived").click();
   await expect(text(page, name)).toBeVisible();

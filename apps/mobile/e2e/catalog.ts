@@ -127,7 +127,14 @@ export async function catalog(
     page.getByText(title, { exact: true }).first();
   const row = (title: string) => text(title).click({ timeout: 6000 });
   const back = async () => click("Back");
-  const close = async () => click("Close");
+  const close = async () => {
+    const sheet = page.getByRole("dialog").last();
+    await expect(sheet).toBeVisible();
+    const dismiss = sheet.getByRole("button", { name: "Close", exact: true });
+    if (await dismiss.isVisible()) await dismiss.click();
+    else await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+  };
   const reply = () =>
     page.locator("[contenteditable=true][role=textbox]").last();
   const focusReply = async () => {

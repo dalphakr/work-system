@@ -89,6 +89,33 @@ for (const kind of ["files", "data", "mixed"] as const) {
       }
       const form = page.getByRole("dialog").last();
       const status = form.getByRole("combobox", { name: /^Status/ });
+      const menu = form.getByRole("button", { name: /^Status:/ });
+      const labels = {
+        todo: "To-do",
+        need_review: "Need review",
+        closed: "Closed",
+        completed: "Completed",
+      };
+      // The linked-pull refresh may replace the simple menu with the native select.
+      const expectStatus = async (next: keyof typeof labels) => {
+        await expect(menu.or(status)).toBeVisible();
+        if (await menu.isVisible()) {
+          await expect(menu).toHaveAccessibleName(`Status: ${labels[next]}`);
+        } else {
+          await expect(status).toHaveValue(next);
+        }
+      };
+      const chooseStatus = async (next: keyof typeof labels) => {
+        if (await menu.isVisible()) {
+          await menu.click();
+          await form
+            .getByRole("button", { name: labels[next], exact: true })
+            .click();
+        } else {
+          await status.selectOption(next);
+        }
+        await expectStatus(next);
+      };
       const priority = form.getByRole("button", { name: /^Priority:/ });
       const priorityName = {
         none: "No priority",
@@ -111,7 +138,7 @@ for (const kind of ["files", "data", "mixed"] as const) {
         .filter({ hasText: /Jinsu Choi|Anna Park|No assignee/ });
       const date = form.getByLabel("Due date");
       const save = form.getByRole("button", { name: "Save", exact: true });
-      await expect(status).toHaveValue("todo");
+      await expectStatus("todo");
       const changes =
         kind === "files"
           ? {
@@ -158,7 +185,7 @@ for (const kind of ["files", "data", "mixed"] as const) {
       if (changes.priority) await choosePriority(changes.priority);
       // The original read and user edits must precede the link.
       const race = await startIssueRace(s, kind);
-      await status.selectOption(race.status);
+      await chooseStatus(race.status);
       await s.guest(c.addReaction.name, { threadId: s.replyId, emoji: "👍" });
       await press(device, save);
       await race.verifyRefused(changes);
@@ -211,7 +238,7 @@ for (const kind of ["files", "data", "mixed"] as const) {
       const alert = form.getByRole("alert");
       await expect(alert).toContainText("desktop");
       await expect(alert).toContainText("Nothing was saved.");
-      await expect(status).toHaveValue(race.status);
+      await expectStatus(race.status);
       await expect(save).toBeDisabled();
       if (changes.title) await expect(title).toHaveValue(changes.title);
       if (changes.dueDate) await expect(date).toHaveValue(changes.dueDate);
@@ -226,7 +253,7 @@ for (const kind of ["files", "data", "mixed"] as const) {
         await choosePriority("low");
         await expect(alert).toBeVisible();
       }
-      await status.selectOption("todo");
+      await chooseStatus("todo");
       await expect(alert).toHaveCount(0);
       expect(s.issueResponses).toEqual([409]);
       await press(device, save);
