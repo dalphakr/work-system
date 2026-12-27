@@ -44,7 +44,7 @@ import {
   NewDM,
 } from "./channels";
 import { DataScreen } from "./data/data";
-import { clearDrafts } from "./drafts";
+import { clearDrafts, prepareDrafts } from "./drafts";
 import { FileScreen } from "./files/files";
 import { DirectVisit, DiscussionScreen } from "./foundation-discussion";
 import { SystemTabs, TabBar } from "./foundation-tabs";
@@ -403,9 +403,11 @@ function Phone({
   const touch = useRef<{ x: number; y: number } | undefined>(undefined);
   const entry = active(nav);
   const isRoot = !nav.stacks[nav.tab].length;
-  const [imeVisible, setImeVisible] = useState(false);
+  // Only Android draws its tabs inside the resizing WebView. UIKit owns
+  // the iPhone tab bar and accounts for its safe area independently.
+  const [androidKeyboard, setAndroidKeyboard] = useState(false);
   const hasTabs =
-    !imeVisible &&
+    !androidKeyboard &&
     (isRoot ||
       ["channels", "feed", "issues", "folder"].includes(entry.route.kind));
   const back = useCallback(() => {
@@ -425,8 +427,8 @@ function Phone({
     () =>
       observe((e) => {
         if (e.event === "back") back();
-        if (e.event === "insets" && typeof e.keyboard === "number")
-          setImeVisible(e.keyboard > 0);
+        if (!appleUI && e.event === "insets" && typeof e.keyboard === "number")
+          setAndroidKeyboard(e.keyboard > 0);
       }),
     [back],
   );
@@ -619,7 +621,10 @@ function App() {
   const start = useCallback(async () => {
     try {
       setStage({ kind: "starting" });
-      const { origin, platform } = await native<StoredSession>("restore");
+      const [{ origin, platform }] = await Promise.all([
+        native<StoredSession>("restore"),
+        prepareDrafts(),
+      ]);
       document.documentElement.dataset.platform = platform;
       if (!origin) {
         setStage({ kind: "connect", platform });
@@ -671,7 +676,7 @@ function App() {
     } finally {
       api.dispose();
       stage.cache.clear();
-      clearDrafts();
+      await clearDrafts();
       await native("clear");
       setStage({ kind: "connect", platform: api.platform, origin: api.origin });
     }
@@ -714,6 +719,30 @@ class Boundary extends Component<
     return this.props.children;
   }
 }
+// During a tap Android WebView moves focus on mousedown, before click.
+// Blurring an editor can resize the viewport or scroll its sheet, moving
+// the button out from under the pointer. Let the action finish first.
+document.addEventListener(
+  "mousedown",
+  (event) => {
+    if (
+      appleUI ||
+      event.button !== 0 ||
+      event.defaultPrevented ||
+      !(event.target instanceof Element)
+    )
+      return;
+    if (!event.target.closest("button:not(:disabled),a[href]")) return;
+    if (
+      document.activeElement?.matches(
+        "input:not([type=checkbox]):not([type=radio]),textarea,[contenteditable=true]",
+      )
+    )
+      event.preventDefault();
+  },
+  true,
+);
+
 document.documentElement.dataset.input = "touch";
 window.addEventListener(
   "pointerdown",
