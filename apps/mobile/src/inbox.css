@@ -1,107 +1,4 @@
-.f-note-row {
-  position: relative;
-  display: flex;
-  gap: 12px;
-  width: 100%;
-  text-align: left;
-  padding: 12px var(--m-gutter);
-  color: var(--m-ink);
-}
-.f-note-row:active,
-.f-note-row.pressed {
-  background: var(--m-press);
-}
-.f-note-row + .f-note-row::before {
-  content: "";
-  position: absolute;
-  left: 68px;
-  right: 0;
-  top: 0;
-  border-top: 1px solid var(--m-line);
-}
-.f-note-row > .f-avatar {
-  margin-top: 2px;
-}
-.f-note-row > .txt {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.f-note-row .sentence {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-}
-
-.f-note-row .sentence > span {
-  flex: 1;
-  min-width: 0;
-  font: var(--t-secondary);
-  color: var(--m-ink-2);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.f-note-row .sentence b {
-  font-weight: 500;
-  color: var(--m-ink-nav);
-}
-.f-note-row.unread .sentence b {
-  font-weight: 600;
-  color: var(--m-ink);
-}
-.f-note-row .sentence time {
-  flex: none;
-  font: var(--t-caption);
-  font-weight: 400;
-  color: var(--m-ink-2);
-  margin-top: 2px;
-}
-.f-note-row .sentence .f-dot {
-  margin-top: 6px;
-}
-.f-note-row .excerpt {
-  font: var(--t-secondary);
-  color: var(--m-ink-2);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.f-note-row.unread .sentence > span {
-  color: var(--m-ink);
-}
-
-html[data-text="large"] .f-note-row .sentence > span {
-  -webkit-line-clamp: 4;
-}
-.f-note-row.unread .excerpt {
-  color: var(--m-ink-nav);
-}
-.f-note-row .issue-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font: var(--t-secondary);
-  color: var(--m-ink);
-  min-width: 0;
-}
-.f-note-row .issue-line .id {
-  color: var(--m-ink-2);
-  flex: none;
-}
-.f-note-row .issue-line .t {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.f-note-row .issue-line .lucide {
-  color: var(--m-ink-2);
-}
+@import "./styles/activity.css";
 
 .f-issue {
   position: relative;
@@ -475,9 +372,6 @@ html[data-text="large"] .f-note-row .sentence > span {
   color: var(--m-ink);
   border-radius: var(--m-radius);
 }
-.f-post .replies .reply-btn:active {
-  background: var(--m-press);
-}
 
 .f-post .reply-draft {
   display: flex;
@@ -492,9 +386,6 @@ html[data-text="large"] .f-note-row .sentence > span {
   font: var(--t-secondary);
   color: var(--m-ink-2);
   text-align: left;
-}
-.f-post .reply-draft:active {
-  background: var(--m-press);
 }
 .f-post .reply-draft > b {
   flex: none;
@@ -524,9 +415,6 @@ html[data-text="large"] .f-note-row .sentence > span {
   border-radius: 8px;
   flex: none;
 }
-.f-post .done-btn:active {
-  background: var(--m-press);
-}
 
 .f-post.sent .where > time {
   margin-left: auto;
@@ -534,14 +422,14 @@ html[data-text="large"] .f-note-row .sentence > span {
   font-weight: 400;
 }
 
-html[data-text="large"] .f-post.sent .where,
-html[data-text="large"] .f-result .where {
+html[data-text="large"] .f-result .where,
+html[data-text="large"] .f-post.sent .where {
   flex-wrap: wrap;
   justify-content: space-between;
   row-gap: 0;
 }
-html[data-text="large"] .f-post.sent .where > time,
-html[data-text="large"] .f-result .where > time {
+html[data-text="large"] .f-result .where > time,
+html[data-text="large"] .f-post.sent .where > time {
   margin-left: 0;
 }
 .f-post.sent .body {
@@ -567,6 +455,15 @@ html[data-text="large"] .f-result .where > time {
 .f-post .done-btn {
   position: relative;
   z-index: 1;
+}
+.f-post .replies .reply-btn:active {
+  background: var(--m-press);
+}
+.f-post .reply-draft:active {
+  background: var(--m-press);
+}
+.f-post .done-btn:active {
+  background: var(--m-press);
 }
 .f-post .reply-draft::after,
 .f-post .replies .reply-btn::after,

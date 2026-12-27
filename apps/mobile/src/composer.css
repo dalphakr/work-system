@@ -789,10 +789,6 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   width: var(--check-size);
   height: var(--check-size);
 }
-.m-mirror span:first-child svg {
-  width: min(0.875rem, 21px);
-  height: min(0.875rem, 21px);
-}
 .m-mirror span:last-child {
   overflow-wrap: anywhere;
   text-wrap: balance;
@@ -934,6 +930,10 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 }
 .m-suggestions .m-avatar svg {
   stroke-width: 1.75;
+}
+.m-mirror span:first-child svg {
+  width: min(0.875rem, 21px);
+  height: min(0.875rem, 21px);
 }
 .m-writing[data-short]::before {
   content: attr(data-short-placeholder);

@@ -1,0 +1,424 @@
+.f-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--m-control);
+  padding: 4px 16px;
+  border-radius: var(--m-radius);
+  font: var(--t-label);
+  color: var(--m-ink);
+  white-space: nowrap;
+  flex: none;
+  position: relative;
+}
+.f-btn.filled {
+  min-height: var(--m-control-lg);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+.f-btn.filled:active {
+  opacity: 0.82;
+}
+.f-btn.wide {
+  display: flex;
+  width: 100%;
+}
+.f-btn.outlined {
+  border: 1px solid var(--m-line-strong);
+  background: var(--m-canvas);
+}
+.f-btn.outlined:active,
+.f-btn.ghost:active {
+  background: var(--m-press);
+}
+.f-btn.ghost.dim {
+  color: var(--m-ink-2);
+}
+.f-btn.sm {
+  min-height: var(--m-control-sm);
+  padding: 4px 12px;
+  border-radius: var(--m-radius-sm);
+  gap: 6px;
+}
+
+.f-btn.sm::after,
+.f-chip::after,
+.f-btn:not(.sm):not(.filled)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(100%, var(--m-hit));
+  transform: translateY(-50%);
+}
+.f-btn.danger {
+  color: var(--destructive);
+}
+.f-btn.danger.tint {
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+}
+.f-btn[disabled] {
+  opacity: 0.4;
+}
+.f-btn .lucide {
+  margin-left: -2px;
+}
+.f-iconbtn {
+  flex: none;
+  width: var(--m-hit);
+  height: var(--m-hit);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--m-ink);
+  position: relative;
+}
+.f-iconbtn:active::before,
+.f-iconbtn.pressed::before {
+  content: "";
+  position: absolute;
+  inset: calc((var(--m-hit) - 40px) / 2);
+  border-radius: 50%;
+  background: var(--m-press);
+}
+.f-iconbtn > * {
+  position: relative;
+}
+.f-link {
+  position: relative;
+  font: inherit;
+  color: var(--m-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--m-line-strong);
+  text-underline-offset: 3px;
+}
+
+.f-link::after {
+  content: "";
+  position: absolute;
+  inset: calc((100% - var(--m-hit)) / 2) -6px;
+}
+
+.f-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--m-control-sm);
+  padding: 4px 10px 4px 12px;
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius-sm);
+  background: var(--m-canvas);
+  font: var(--t-label);
+  color: var(--m-ink-nav);
+  white-space: nowrap;
+  position: relative;
+  max-width: min(100%, 13.75rem);
+}
+.f-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.f-chip > .lucide {
+  color: var(--m-ink-2);
+}
+.f-chip:active,
+.f-chip.pressed {
+  background: var(--m-press);
+}
+.f-chip[aria-pressed="true"] {
+  background: var(--m-fill);
+  border-color: transparent;
+  color: var(--m-ink);
+}
+.f-chip.plain {
+  padding: 0 12px;
+}
+
+.f-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.f-field > label,
+.f-field > .lbl {
+  font: var(--t-label);
+  color: var(--m-ink);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+.f-field > label > span,
+.f-field > .lbl > span {
+  font-weight: 400;
+  color: var(--m-ink-2);
+}
+.f-input {
+  display: flex;
+  align-items: center;
+  min-height: var(--m-control-lg);
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius);
+  background: var(--input-surface);
+  padding: 0 12px;
+  gap: 8px;
+}
+.f-input > input,
+.f-input > textarea {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 11px 0;
+  font: var(--t-body);
+  color: var(--m-ink);
+  resize: none;
+}
+
+.f-input > input[type="password"] {
+  font-family: -apple-system, system-ui, Roboto, sans-serif;
+  letter-spacing: 0.08em;
+}
+.f-input > input::placeholder,
+.f-input > textarea::placeholder,
+.f-search > input::placeholder {
+  color: var(--m-ink-2);
+  opacity: 1;
+}
+.f-input > .affix {
+  color: var(--m-ink-2);
+  font: var(--t-body);
+  flex: none;
+}
+.f-input > .f-iconbtn {
+  margin-right: -10px;
+  color: var(--m-ink-2);
+}
+
+.f-value {
+  margin: 0;
+  font: var(--t-body);
+  color: var(--m-ink);
+  overflow-wrap: anywhere;
+}
+.f-input[data-invalid] {
+  border-color: var(--destructive);
+}
+.f-help {
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+  margin: 0;
+}
+.f-error {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font: var(--t-secondary);
+  color: var(--destructive);
+  margin: 0;
+}
+.f-error .lucide {
+  margin-top: 2px;
+}
+
+.f-searchrow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.f-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 0 0 10px;
+  border-radius: 18px;
+  background: var(--m-fill);
+  color: var(--m-ink-2);
+}
+.f-search {
+  cursor: text;
+}
+.f-searchrow > .f-search {
+  flex: 1;
+}
+:root[data-platform="android"] .f-search {
+  min-height: 48px;
+  padding-left: 16px;
+  gap: 12px;
+  border-radius: 24px;
+}
+.f-cancel {
+  display: none;
+  flex: none;
+  position: relative;
+  height: 36px;
+  padding: 0 4px 0 8px;
+  font:
+    400 17px / 22px -apple-system,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.02em;
+  color: var(--m-ink);
+}
+.f-cancel::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+:root[data-platform="ios"] .f-searchrow:focus-within > .f-cancel,
+:root[data-platform="ios"] .f-searchrow[data-active] > .f-cancel {
+  display: block;
+}
+.f-search > input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: none;
+  font: var(--t-body);
+  color: var(--m-ink);
+  padding: 0;
+}
+.f-search > input,
+.f-input > input {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.f-search > input::-webkit-search-cancel-button,
+.f-search > input::-webkit-search-decoration {
+  display: none;
+  -webkit-appearance: none;
+}
+.f-search > .f-iconbtn {
+  width: 40px;
+  height: auto;
+  align-self: stretch;
+  color: var(--m-ink-2);
+}
+:root[data-platform="android"] .f-search > .f-iconbtn {
+  width: 48px;
+}
+.f-search > .f-iconbtn::before {
+  display: none;
+}
+
+.f-search .xcirc {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--m-ink-2);
+  color: var(--m-canvas);
+  opacity: 0.75;
+}
+.f-search input {
+  align-self: stretch;
+  height: auto;
+}
+.f-search .f-iconbtn::after {
+  content: "";
+  position: absolute;
+  inset: -4px -2px;
+}
+.f-searchbar {
+  padding: 4px var(--m-gutter) 8px;
+}
+
+.f-seg {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 3px;
+  border-radius: var(--m-radius);
+  background: var(--m-fill);
+  flex: none;
+  position: relative;
+  max-width: 100%;
+}
+.f-seg.wide {
+  display: grid;
+}
+.f-seg > button {
+  min-height: 30px;
+  min-width: 64px;
+  padding: 4px 14px;
+  border-radius: 7px;
+  font: var(--t-label);
+  color: var(--m-ink-2);
+  white-space: nowrap;
+  position: relative;
+}
+.f-seg > button::after {
+  content: "";
+  position: absolute;
+  inset: -10px 0;
+}
+.f-seg > button[aria-pressed="true"] {
+  background: var(--m-canvas);
+  color: var(--m-ink);
+  box-shadow: var(--m-shadow);
+}
+.dark .f-seg > button[aria-pressed="true"] {
+  background: #3a3a3a;
+  box-shadow: none;
+}
+.f-tabs {
+  display: flex;
+  gap: 20px;
+  padding: 0 var(--m-gutter);
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--m-line);
+  flex: none;
+}
+.f-tabs::-webkit-scrollbar,
+.f-chips::-webkit-scrollbar {
+  display: none;
+}
+.f-tabs > button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  min-height: var(--m-hit);
+  font: var(--t-label);
+  color: var(--m-ink-2);
+  white-space: nowrap;
+  position: relative;
+}
+.f-tabs > button > small {
+  font: var(--t-caption);
+  font-variant-numeric: tabular-nums;
+}
+.f-tabs > button[aria-selected="true"] {
+  color: var(--m-ink);
+}
+.f-tabs > button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--primary);
+  border-radius: 1px;
+}
+.f-chips {
+  display: flex;
+  gap: 8px;
+  padding: 6px var(--m-gutter) 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: none;
+}

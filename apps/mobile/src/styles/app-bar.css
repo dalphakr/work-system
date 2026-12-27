@@ -1,0 +1,142 @@
+.f-appbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: var(--m-appbar);
+  padding: 0 4px;
+  background: var(--m-canvas);
+  position: relative;
+  z-index: 6;
+}
+.f-appbar::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  border-bottom: 1px solid var(--m-line);
+  opacity: 0;
+  transition: opacity var(--m-fast);
+}
+.scrolled .f-appbar::after {
+  opacity: 1;
+}
+.f-appbar .ab-btn {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--m-ink);
+  flex: none;
+  position: relative;
+}
+.f-appbar .ab-btn:active::before,
+.f-appbar .ab-btn.pressed::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--m-press);
+  z-index: -1;
+}
+.f-appbar .ab-text {
+  position: relative;
+  height: 40px;
+  padding: 0 12px;
+  margin-right: 4px;
+  border-radius: var(--m-radius-sm);
+  font: var(--t-label);
+  font-size: 1rem;
+  color: var(--m-ink);
+}
+.f-appbar .ab-text::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--m-hit);
+  transform: translateY(-50%);
+}
+.f-appbar .ab-text[disabled] {
+  opacity: 0.4;
+}
+.f-appbar .ab-text[data-busy] {
+  display: grid;
+  place-items: center;
+  min-width: 48px;
+  color: var(--m-ink-2);
+  opacity: 1;
+}
+.f-appbar .ab-ws {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 44px;
+  margin-left: 4px;
+  padding: 0 8px;
+  border-radius: var(--m-radius);
+  font: var(--t-heading);
+  color: var(--m-ink);
+}
+.f-appbar .ab-ws svg {
+  color: var(--m-ink-2);
+}
+.f-appbar .ab-title {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: left;
+  height: 48px;
+  border-radius: var(--m-radius-sm);
+}
+.f-appbar .ab-title b {
+  font: var(--t-heading);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.f-appbar .ab-title b > span,
+.f-appbar .ab-title small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.f-appbar .ab-title small {
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+  display: block;
+}
+
+.f-appbar .ab-title b,
+.f-appbar .ab-ws {
+  font-size: min(1.125rem, 24px);
+  line-height: min(1.5rem, 28px);
+}
+.f-appbar .ab-title small {
+  font-size: min(0.75rem, 14px);
+  line-height: min(1rem, 16px);
+}
+.f-appbar .ab-text {
+  font-size: min(1rem, 20px);
+}
+.f-appbar .ab-ws > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.f-appbar .ab-text:active {
+  background: var(--m-press);
+}
+.f-appbar .ab-ws:active,
+.f-appbar .ab-ws.pressed {
+  background: var(--m-press);
+}
+.f-appbar .ab-spacer {
+  flex: 1;
+}
