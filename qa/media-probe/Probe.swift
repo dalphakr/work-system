@@ -19,8 +19,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, WKNavigationDeleg
     private let folder = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
     private var records = [[String:Any]]()
 
+    private func step(_ label:String) {
+        try? label.write(to:folder.appendingPathComponent("step.txt"), atomically:true, encoding:.utf8)
+    }
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let ws = scene as? UIWindowScene else { return }
+        step("Window")
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
@@ -39,6 +43,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, WKNavigationDeleg
         Task {
             do {
                 for (ext,mime) in [("wav","audio/wav"),("m4a","audio/mp4"),("flac","audio/flac")] {
+                    step("Reading "+ext)
                     let src=Bundle.main.bundleURL.appendingPathComponent("silence."+ext)
                     guard FileManager.default.fileExists(atPath:src.path) else {continue}
                     let bytes = try Data(contentsOf:src)
@@ -56,10 +61,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, WKNavigationDeleg
                     }
                     try? FileManager.default.removeItem(at:tmp)
                     let script=try String(contentsOf:Bundle.main.bundleURL.appendingPathComponent("passive.js"),encoding:.utf8)
+                    step("Measuring "+ext)
                     let value = try await browser.callAsyncJavaScript(script,
-                         arguments:["payload":bytes.base64EncodedString(),"mime":mime],in:nil,in:.page)
-                    records.append(["kind":"webkit", "format":ext, "result":value])
+                         arguments:["payload":bytes.base64EncodedString(),"mime":mime],in:nil,contentWorld:.page)
+                    records.append(["kind":"webkit", "format":ext, "result":value ?? NSNull()])
                 }
+                step("Saving")
                 let data = try JSONSerialization.data(withJSONObject:records,options:[.prettyPrinted,.sortedKeys])
                 try data.write(to:folder.appendingPathComponent("observations.json"),options:.atomic)
             } catch {

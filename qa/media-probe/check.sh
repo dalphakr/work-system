@@ -26,7 +26,7 @@ afconvert -f m4af -d aac "$target/silence.wav" "$target/silence.m4a"
 afconvert -f flac -d flac "$target/silence.wav" "$target/silence.flac"
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$(uname -m)-apple-ios18.0-simulator" \
-    -swift-version 5 -sdk "$sdk" -o "$target/MediaCheck" Probe.swift
+    -swift-version 5 -warnings-as-errors -sdk "$sdk" -o "$target/MediaCheck" Probe.swift
 codesign --force --sign - "$target"
 runtime=$(xcrun simctl list runtimes available -j|python3 -c '
 import json,sys
@@ -46,6 +46,7 @@ data=$(xcrun simctl get_app_container "$phone" "$name" data)
 for _ in {1..95}; do
     if test -f "$data/Documents/failure.txt";then cat "$data/Documents/failure.txt";exit 1;fi
     if test -s "$data/Documents/observations.json";then break;fi
+    if test -f "$data/Documents/step.txt";then cp "$data/Documents/step.txt" "$out";fi
     sleep 2
 done
 cp "$data/Documents/observations.json" "$out"
