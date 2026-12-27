@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@work-system/ui/components/ui/dropdown-menu";
 import { Input } from "@work-system/ui/components/ui/input";
+import { Kbd } from "@work-system/ui/components/ui/kbd";
 import {
   Tooltip,
   TooltipContent,
@@ -59,7 +60,13 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from "lucide-react";
-import { Fragment, useLayoutEffect, useMemo, useState } from "react";
+import {
+  Fragment,
+  type KeyboardEvent,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import { z } from "zod";
 
 import * as commandIcons from "./file-command-icons";
@@ -116,6 +123,29 @@ const command = z.strictObject({
   icon: icon.optional(),
   menuIcon: icon.optional(),
   menuCaption: name.optional(),
+  menuPath: z
+    .array(
+      z.strictObject({
+        label: name.max(32),
+        icon,
+        separator: z.boolean().optional(),
+      }),
+    )
+    .min(1)
+    .max(2)
+    .optional(),
+  menuRow: z.literal("icons").optional(),
+  menuCell: z
+    .strictObject({
+      column: z.int().min(1).max(10),
+      row: z.int().min(1).max(8),
+    })
+    .optional(),
+  swatch: z
+    .string()
+    .regex(/^(?:#[\da-fA-F]{6}|none)$/)
+    .optional(),
+  swatchGroup: name.max(32).optional(),
   disabled: z.boolean().optional(),
   checked: z.boolean().optional(),
   separator: z.boolean().optional(),
@@ -146,10 +176,12 @@ export const fileMenuSchema = z
   })
   .refine(
     ({ items }) =>
+      items.length <= 256 &&
       new Set(items.map((i) => i.id)).size === items.length &&
       items.every(
         (i, index) =>
           !reserved.test(i.label) &&
+          validMenuDetail(i) &&
           (!i.menuIcon || !!i.menu) &&
           (!i.menuCaption ||
             (i.menu &&
@@ -168,7 +200,14 @@ export const fileMenuSchema = z
             (i.placement === "center" && i.menu && i.menuValue)) &&
           (!i.menuValue ||
             (i.menu && (i.counter || /^\d{1,5}%?$/.test(i.menuValue)))),
-      ),
+      ) &&
+      (!items.some(hasMenuDetail) ||
+        groupActions(items).every(
+          ({ items }) =>
+            !items.some(hasMenuDetail) ||
+            (!items.some((row) => row.counter || row.menuValue) &&
+              validSections(items, 0)),
+        )),
   );
 type Action = z.output<typeof command>;
 export type DocumentMenu = {
@@ -205,6 +244,114 @@ function groupActions(items: Action[]) {
     groups.set(key, group);
   }
   return [...groups.values()];
+}
+
+function hasMenuDetail(item: Action) {
+  return !!(
+    item.menuPath ||
+    item.menuRow ||
+    item.menuCell ||
+    item.swatch ||
+    item.swatchGroup
+  );
+}
+
+function validMenuDetail(item: Action) {
+  if (!hasMenuDetail(item)) return true;
+  if (!item.menu || item.group === "export" || item.counter || item.menuValue)
+    return false;
+  if (
+    item.menuPath &&
+    (item.menuPath.length > 2 ||
+      item.menuPath.some(({ label }) => reserved.test(label)))
+  )
+    return false;
+  if (item.menuCell)
+    return !(
+      item.menuRow ||
+      item.icon ||
+      item.shortcut ||
+      item.swatch ||
+      item.swatchGroup
+    );
+  if (item.menuRow && (!item.icon || item.swatch)) return false;
+  if (item.swatch && item.icon) return false;
+  return (
+    !item.swatchGroup ||
+    !!(
+      item.swatch &&
+      item.swatch !== "none" &&
+      !item.shortcut &&
+      !reserved.test(item.swatchGroup)
+    )
+  );
+}
+
+// A section contains consecutive leaves, never guest-supplied subtrees. The
+// schema limits the only descent (a path segment) to two levels.
+function sections(items: Action[], depth: number) {
+  const runs: { key?: string; first: Action; items: Action[] }[] = [];
+  for (const item of items) {
+    const part = item.menuPath?.[depth];
+    const key = part
+      ? `path:${part.label}`
+      : item.swatchGroup
+        ? `color:${item.swatchGroup}`
+        : item.menuCell
+          ? "cells"
+          : item.menuRow;
+    const previous = runs.at(-1);
+    if (key && previous?.key === key && !(key === "icons" && item.separator)) {
+      previous.items.push(item);
+    } else {
+      runs.push({ key, first: item, items: [item] });
+    }
+  }
+  return runs;
+}
+
+function dimensions(items: Action[]) {
+  return Math.max(...items.map((item) => item.menuCell?.column ?? 0));
+}
+
+function validSections(items: Action[], depth: number): boolean {
+  const seen = new Set<string>();
+  for (const run of sections(items, depth)) {
+    if (!run.key || run.key === "icons") continue;
+    if (seen.has(run.key)) return false;
+    seen.add(run.key);
+    const part = run.first.menuPath?.[depth];
+    if (part) {
+      if (
+        !run.items.every((row) => {
+          const other = row.menuPath?.[depth];
+          return (
+            other?.icon === part.icon && (!other.separator || part.separator)
+          );
+        }) ||
+        !validSections(run.items, depth + 1)
+      )
+        return false;
+    } else {
+      if (run.items.slice(1).some((row) => row.separator)) return false;
+      if (run.first.menuCell) {
+        const columns = dimensions(run.items);
+        if (
+          run.items.length % columns !== 0 ||
+          !run.items.every(
+            ({ menuCell }, index) =>
+              menuCell?.column === (index % columns) + 1 &&
+              menuCell.row === Math.floor(index / columns) + 1,
+          ) ||
+          items.some(
+            (item) => !item.menuPath?.[depth] && (item.menuRow || item.swatch),
+          )
+        )
+          return false;
+      }
+    }
+  }
+  return true;
 }
 
 function Counter({
@@ -257,6 +404,17 @@ function Counter({
   );
 }
 
+const standardMenu =
+  "w-max min-w-[min(14rem,calc(100vw-1rem))] max-w-[min(20rem,calc(100vw-1rem))] shadow-md [&_svg]:[stroke-width:1.75]";
+const heading =
+  "flex h-6 items-center px-1.5 py-0 text-xs font-normal text-muted-foreground";
+
+function menuWidth(items: Action[], depth: number) {
+  return items.some((item) => item.swatchGroup && !item.menuPath?.[depth])
+    ? "w-64 max-w-[calc(100vw-1rem)] shadow-md [&_svg]:[stroke-width:1.75]"
+    : standardMenu;
+}
+
 function commandItem(
   item: Action,
   invoke: DocumentMenu["invoke"],
@@ -274,6 +432,21 @@ function commandItem(
   const content = (
     <>
       {Icon && <Icon aria-hidden />}
+      {item.swatch && (
+        <span
+          aria-hidden
+          className={cn(
+            "size-4 shrink-0 rounded-[4px] ring-1 ring-input ring-inset",
+            item.swatch === "none" &&
+              "bg-[linear-gradient(to_top_right,#fff_calc(50%_-_0.75px),#dc2626_calc(50%_-_0.75px)_calc(50%_+_0.75px),#fff_calc(50%_+_0.75px))]",
+          )}
+          style={
+            item.swatch === "none"
+              ? undefined
+              : { backgroundColor: item.swatch }
+          }
+        />
+      )}
       {ordinal && (
         <span className="w-4 shrink-0 text-center text-xs text-muted-foreground tabular-nums">
           {ordinal}
@@ -291,7 +464,9 @@ function commandItem(
         </span>
       )}
       {item.shortcut && (
-        <DropdownMenuShortcut>{item.shortcut}</DropdownMenuShortcut>
+        <DropdownMenuShortcut className="shrink-0 pl-3">
+          {item.shortcut}
+        </DropdownMenuShortcut>
       )}
     </>
   );
@@ -312,6 +487,218 @@ function commandItem(
       )}
     </Fragment>
   );
+}
+
+// Keep the menu's normal entry, exit, activation and typeahead behavior. Move
+// spatially within a compact group, including between rows of a palette.
+function moveChoice(event: KeyboardEvent<HTMLElement>) {
+  const { target, key } = event;
+  if (!(target instanceof HTMLElement) || !key.startsWith("Arrow")) return;
+  const menu = target.closest('[role="menu"]');
+  const column = target.dataset.choiceColumn;
+  if (!menu || column === undefined) return;
+  const choices = [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+  const step = key === "ArrowUp" || key === "ArrowLeft" ? -1 : 1;
+  let index = choices.indexOf(target) + step;
+  if (key === "ArrowLeft" || key === "ArrowRight") {
+    // Leave the opening edge to the parent menu's native back navigation.
+    if (Number(choices[index]?.dataset.choiceColumn) !== Number(column) + step)
+      return;
+  } else {
+    // Cross the heading between two palettes in the same column. Above or
+    // below a grid, stop on the adjacent ordinary menu command.
+    while (
+      choices[index]?.dataset.choiceColumn !== undefined &&
+      choices[index]?.dataset.choiceColumn !== column
+    )
+      index += step;
+  }
+  const choice = choices[index];
+  if (!choice) return;
+  event.preventDefault();
+  event.stopPropagation();
+  choice.focus();
+}
+
+function iconChoice(
+  item: Action,
+  column: number,
+  invoke: DocumentMenu["invoke"],
+) {
+  const Icon = item.icon && icons[item.icon];
+  if (!Icon) return null;
+  const props = {
+    "aria-label": item.label,
+    "data-choice-column": column,
+    label: item.label,
+    disabled: item.disabled,
+    className:
+      "size-7 justify-center p-0 aria-checked:bg-accent [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden",
+    onClick: () => invoke(item.id),
+    children: <Icon aria-hidden />,
+  };
+  return (
+    <Tooltip key={item.id}>
+      <TooltipTrigger
+        render={
+          item.checked === undefined ? (
+            <DropdownMenuItem {...props} />
+          ) : (
+            <DropdownMenuCheckboxItem
+              {...props}
+              checked={item.checked}
+              closeOnClick
+            />
+          )
+        }
+      />
+      <TooltipContent sideOffset={6}>
+        {item.label}
+        {item.shortcut && <Kbd>{item.shortcut}</Kbd>}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function swatches(items: Action[], invoke: DocumentMenu["invoke"]) {
+  return (
+    <DropdownMenuGroup onKeyDownCapture={moveChoice}>
+      <DropdownMenuLabel className={heading}>
+        <span className="truncate">{items[0]?.swatchGroup}</span>
+      </DropdownMenuLabel>
+      <div className="grid grid-cols-[repeat(10,minmax(0,18px))] justify-between gap-x-1 gap-y-0.5 px-1.5 pt-0.5 pb-1.5">
+        {items.map((item, index) => (
+          <DropdownMenuCheckboxItem
+            key={item.id}
+            label={item.label}
+            aria-label={item.label}
+            data-choice-column={index % 10}
+            title={item.label}
+            checked={!!item.checked}
+            disabled={item.disabled}
+            closeOnClick
+            className={cn(
+              "h-[18px] rounded-[4px] p-0 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--foreground)_12%,transparent)] focus:z-10 focus:outline-1 focus:outline-offset-1 focus:outline-foreground [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden",
+              index < 10 && items.length > 10 && "mb-1",
+              item.checked &&
+                "z-10 shadow-[0_0_0_2px_var(--popover),0_0_0_3px_var(--foreground)]",
+            )}
+            style={{ backgroundColor: item.swatch }}
+            onClick={() => invoke(item.id)}
+          />
+        ))}
+      </div>
+    </DropdownMenuGroup>
+  );
+}
+
+function DimensionPicker({
+  items,
+  invoke,
+}: {
+  items: Action[];
+  invoke: DocumentMenu["invoke"];
+}) {
+  const [active, setActive] = useState<string>();
+  const selected = items.find((item) => item.id === active && !item.disabled);
+  const first = items[0];
+  const label = first?.menuPath?.at(-1)?.label ?? first?.menu;
+  const columns = dimensions(items);
+  return (
+    <DropdownMenuGroup
+      onKeyDownCapture={moveChoice}
+      onMouseLeave={() => setActive(undefined)}
+    >
+      <DropdownMenuLabel className={heading}>
+        <span className="truncate">{selected?.label ?? label}</span>
+      </DropdownMenuLabel>
+      <div
+        className="grid gap-0.5 px-1.5 pt-0.5 pb-1.5"
+        style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 18px))` }}
+      >
+        {items.map((item) => {
+          const cell = item.menuCell;
+          if (!cell) return null;
+          const inside =
+            selected?.menuCell &&
+            cell.column <= selected.menuCell.column &&
+            cell.row <= selected.menuCell.row;
+          const highlight = () => setActive(item.id);
+          return (
+            <DropdownMenuItem
+              key={item.id}
+              aria-label={item.label}
+              label={item.label}
+              data-choice-column={cell.column - 1}
+              disabled={item.disabled}
+              className={cn(
+                "h-[18px] rounded-[3px] p-0 ring-1 ring-input ring-inset",
+                inside && "ring-(--badge-blue)",
+              )}
+              style={{
+                backgroundColor: inside
+                  ? "color-mix(in srgb, var(--badge-blue) 16%, transparent)"
+                  : "transparent",
+              }}
+              onMouseEnter={highlight}
+              onFocus={highlight}
+              onBlur={() => setActive(undefined)}
+              onClick={() => invoke(item.id)}
+            />
+          );
+        })}
+      </div>
+    </DropdownMenuGroup>
+  );
+}
+
+function detailedRows(
+  items: Action[],
+  invoke: DocumentMenu["invoke"],
+  depth = 0,
+): React.ReactNode {
+  return sections(items, depth).map((run, index) => {
+    const { first, items } = run;
+    const part = first.menuPath?.[depth];
+    const Icon = part && icons[part.icon];
+    if (!part && !first.swatchGroup && !first.menuRow && !first.menuCell)
+      return commandItem(first, invoke, index === 0);
+    return (
+      <Fragment key={first.id}>
+        {index > 0 && (part ? part.separator : first.separator) && (
+          <DropdownMenuSeparator />
+        )}
+        {part && Icon ? (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Icon aria-hidden />
+              <span className="truncate" title={part.label}>
+                {part.label}
+              </span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent
+              sideOffset={4}
+              alignOffset={-4}
+              className={menuWidth(items, depth + 1)}
+            >
+              {detailedRows(items, invoke, depth + 1)}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ) : first.menuCell ? (
+          <DimensionPicker items={items} invoke={invoke} />
+        ) : first.swatchGroup ? (
+          swatches(items, invoke)
+        ) : (
+          <DropdownMenuGroup
+            className="flex flex-wrap gap-0.5 px-0.5"
+            onKeyDownCapture={moveChoice}
+          >
+            {items.map((item, column) => iconChoice(item, column, invoke))}
+          </DropdownMenuGroup>
+        )}
+      </Fragment>
+    );
+  });
 }
 
 function menuRows(group: Group, invoke: DocumentMenu["invoke"]) {
@@ -343,16 +730,20 @@ function menuRows(group: Group, invoke: DocumentMenu["invoke"]) {
       );
     })
   );
-  const rows = group.items.map((item, index) =>
-    commandItem(item, invoke, index === 0, numbered ? index + 1 : undefined),
-  );
+  const rows = group.items.some(hasMenuDetail)
+    ? detailedRows(group.items, invoke)
+    : group.items.map((item, index) =>
+        commandItem(
+          item,
+          invoke,
+          index === 0,
+          numbered ? index + 1 : undefined,
+        ),
+      );
   if (!caption) return rows;
   return (
     <DropdownMenuGroup>
-      <DropdownMenuLabel
-        title={caption}
-        className="flex h-6 items-center px-1.5 py-0 text-xs font-normal text-muted-foreground"
-      >
+      <DropdownMenuLabel title={caption} className={heading}>
         <span className="truncate">{caption}</span>
       </DropdownMenuLabel>
       {rows}
@@ -370,9 +761,15 @@ function subGroup(group: Group, invoke: DocumentMenu["invoke"]) {
     <DropdownMenuSub key={group.key}>
       <DropdownMenuSubTrigger>
         {Icon && <Icon aria-hidden />}
-        {group.label}
+        <span className="truncate" title={group.label}>
+          {group.label}
+        </span>
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="w-56 max-w-[calc(100vw-1rem)]">
+      <DropdownMenuSubContent
+        sideOffset={4}
+        alignOffset={-4}
+        className={menuWidth(group.items, 0)}
+      >
         {menuRows(group, invoke)}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
@@ -411,13 +808,16 @@ function actionButton(
     !item.menuValue &&
     layout !== "regular";
   const pressed = g.dropdown
-    ? grouped && g.items.some((row) => row.checked !== undefined)
+    ? grouped &&
+      !g.items.some(hasMenuDetail) &&
+      g.items.some((row) => row.checked !== undefined)
       ? g.items.some((row) => row.checked)
       : undefined
     : item.checked;
   const count = item.counter && `${item.counter.current}/${item.counter.total}`;
   const label = count ? `${g.label}, ${item.menuValue} ${count}` : g.label;
-  const tip = item.shortcut ? `${label} ${item.shortcut}` : label;
+  const tip =
+    !g.dropdown && item.shortcut ? `${label} ${item.shortcut}` : label;
   const button = (
     <Button
       key={g.key}
@@ -488,13 +888,15 @@ function actionButton(
             !picker && !grouped && item.checked !== undefined ? "end" : "start"
           }
           className={
-            grouped || picker
+            picker || (grouped && (g.center || item.menuValue))
               ? "w-56 max-w-[calc(100vw-1rem)]"
-              : item.menuValue && !count
-                ? "w-46"
-                : item.checked !== undefined
-                  ? "w-58"
-                  : "w-60 max-w-[calc(100vw-1rem)]"
+              : grouped || g.items.some(hasMenuDetail)
+                ? menuWidth(g.items, 0)
+                : item.menuValue && !count
+                  ? "w-46"
+                  : item.checked !== undefined
+                    ? "w-58"
+                    : "w-60 max-w-[calc(100vw-1rem)]"
           }
         >
           {menuRows(g, invoke)}
@@ -673,6 +1075,7 @@ export function useFileCommands(
           (first.separator ||
             first.menuCaption ||
             first.menuIcon ||
+            hasMenuDetail(first) ||
             (first.icon && Object.hasOwn(commandIcons, first.icon))),
       );
     const nav = frame.querySelector("nav");
@@ -773,7 +1176,11 @@ export function useFileCommands(
               <WrenchIcon aria-hidden />
               Tools
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-56 max-w-[calc(100vw-1rem)]">
+            <DropdownMenuSubContent
+              sideOffset={4}
+              alignOffset={-4}
+              className={standardMenu}
+            >
               {actions}
             </DropdownMenuSubContent>
           </DropdownMenuSub>

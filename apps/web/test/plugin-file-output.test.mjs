@@ -83,6 +83,81 @@ test("plugin file output", async (t) => {
   const { fileMenuSchema, useFileCommands } = await vite.ssrLoadModule(
     "/src/features/plugins/file-menu.tsx",
   );
+  const sizes = Array.from({ length: 80 }, (_, index) => {
+    const column = (index % 10) + 1;
+    const row = Math.floor(index / 10) + 1;
+    return {
+      id: `size.${column}.${row}`,
+      label: `${column}x${row} area`,
+      placement: "toolbar",
+      menu: "Create",
+      menuIcon: index === 0 ? "plus" : undefined,
+      menuPath: [{ label: "Area", icon: "grid3x3" }],
+      menuCell: { column, row },
+    };
+  });
+  await t.test(
+    "dimension menus require one complete bounded rectangle of fixed commands",
+    () => {
+      const valid = (items) =>
+        fileMenuSchema.safeParse({
+          revision: 3,
+          copy: true,
+          print: false,
+          printing: false,
+          items,
+        }).success;
+      assert.equal(valid(sizes), true);
+      assert.equal(
+        valid(
+          sizes.filter(
+            ({ menuCell }) => menuCell.column <= 3 && menuCell.row <= 4,
+          ),
+        ),
+        true,
+      );
+      assert.equal(valid(sizes.slice(1)), false);
+      assert.equal(valid(sizes.slice(0, -1)), false);
+      assert.equal(valid(sizes.toReversed()), false);
+      const first = sizes[0];
+      for (const change of [
+        { menuCell: { column: 2, row: 1 } },
+        { menuCell: { column: 0, row: 1 } },
+        { menuCell: { column: 1, row: 0 } },
+        { menuCell: { column: 1, row: 1.5 } },
+        { menuCell: { column: 1, row: 1, params: {} } },
+        { icon: "plus" },
+        { shortcut: "⌘P" },
+        { menuRow: "icons" },
+        { swatch: "none" },
+        { menu: undefined },
+      ])
+        assert.equal(
+          valid([{ ...first, ...change }, ...sizes.slice(1)]),
+          false,
+        );
+      assert.equal(
+        valid([
+          ...sizes,
+          { ...first, id: "nine", menuCell: { column: 1, row: 9 } },
+        ]),
+        false,
+      );
+      assert.equal(
+        valid([
+          ...sizes.slice(0, 10),
+          { ...first, id: "eleven", menuCell: { column: 11, row: 1 } },
+        ]),
+        false,
+      );
+      const split = { ...first, id: "other", menuCell: undefined };
+      assert.equal(
+        valid([...sizes.slice(0, 10), split, ...sizes.slice(10)]),
+        false,
+      );
+      assert.equal(valid([...sizes, { ...split, swatch: "none" }]), false);
+    },
+  );
   await t.test(
     "a view can only contribute unique, non-reserved document commands",
     () => {
@@ -115,6 +190,13 @@ test("plugin file output", async (t) => {
         "chevronRight",
         "penLine",
         "rotateCwSquare",
+        "archiveRestore",
+        "command",
+        "folderOpen",
+        "panelBottom",
+        "workflow",
+        "layoutPanelTop",
+        "unlinkChain",
       ])
         assert.equal(valid({ ...captioned, icon }), true);
       for (const change of [
@@ -144,6 +226,71 @@ test("plugin file output", async (t) => {
         ),
         false,
       );
+    },
+  );
+  await t.test(
+    "nested choices keep the flat limit and cannot supply commands, styles or ambiguous parents",
+    () => {
+      const part = { label: "Fill", icon: "paintBucket" };
+      const chip = {
+        id: "a",
+        menu: "Format",
+        menuPath: [part],
+        label: "Red",
+        swatch: "#FF0000",
+        swatchGroup: "Theme",
+      };
+      const plain = { id: "flat", menu: "Format", label: "Style" };
+      const valid = (...items) =>
+        fileMenuSchema.safeParse({
+          revision: 1,
+          copy: false,
+          print: false,
+          printing: false,
+          items,
+        }).success;
+      const other = { ...chip, id: "b" };
+      assert.equal(valid(chip, other, plain), true);
+      assert.equal(valid(chip, plain, other), false);
+      assert.equal(
+        valid(chip, { ...other, menuPath: [{ ...part, icon: "bold" }] }),
+        false,
+      );
+      assert.equal(valid(chip, { ...plain, menuValue: "44%" }), false);
+      assert.equal(valid({ ...plain, menuRow: "icons", icon: "bold" }), true);
+      assert.equal(valid({ ...plain, menuRow: "icons" }), false);
+      assert.equal(valid({ ...plain, menuPath: [part, part] }), true);
+      for (const change of [
+        { menu: undefined },
+        { group: "export" },
+        { menuPath: [] },
+        { menuPath: [part, part, part] },
+        { menuPath: [{ ...part, label: "Print…" }] },
+        { menuPath: [{ ...part, label: "x".repeat(33) }] },
+        { menuPath: [{ ...part, command: "write" }] },
+        { menuPath: [{ ...part, icon: "other" }] },
+        { menuPath: [{ ...part, label: "Hidden\nline" }] },
+        { swatchGroup: "Open with" },
+        { swatch: "none" },
+        { swatch: "#333" },
+        { swatch: undefined },
+        { swatch: "#fff00000" },
+        { swatch: "url(https://invalid)" },
+        { icon: "bold" },
+        { menuRow: "icons" },
+        { shortcut: "⌘S" },
+        { value: 1 },
+        { style: {} },
+        { children: [plain] },
+        { menuValue: "40%" },
+      ])
+        assert.equal(valid({ ...chip, ...change }), false);
+      const limit = Array.from({ length: 256 }, (_, i) => ({
+        ...chip,
+        id: `color.${i}`,
+      }));
+      assert.equal(valid(...limit), true);
+      assert.equal(valid(...limit, plain), false);
     },
   );
   await t.test(
@@ -189,6 +336,9 @@ test("plugin file output", async (t) => {
       const { createRoot } = await import("react-dom/client");
       const { FileTabHeader } = await vite.ssrLoadModule(
         "@work-system/ui/patterns/files/file-tab-header",
+      );
+      const { TooltipProvider } = await vite.ssrLoadModule(
+        "@work-system/ui/components/ui/tooltip",
       );
       const node = document.createElement("section");
       document.body.append(node);
@@ -248,7 +398,9 @@ test("plugin file output", async (t) => {
           printing: false,
           items,
         });
-        await act(async () => root.render(h(Screen, { data })));
+        await act(async () =>
+          root.render(h(TooltipProvider, { delay: 0 }, h(Screen, { data }))),
+        );
       }
       const center = () => node.querySelector('[data-slot="file-center"]');
       const bar = () => node.querySelector('[data-slot="file-tools"]');
@@ -339,6 +491,230 @@ test("plugin file output", async (t) => {
       assert.ok(rows[2].querySelector(".lucide-pen-line"));
       await act(async () => user.click(rows[1]));
       assert.deepEqual(calls.pop(), ["plain"]);
+      const key = async (value) => act(async () => user.keyboard(value));
+      const menus = () => [...document.querySelectorAll('[role="menu"]')];
+      const activeMenu = () => menus().at(-1);
+      const openButton = async (label) => {
+        await act(async () => {
+          node.querySelector(`button[aria-label="${label}"]`).focus();
+          await user.keyboard("{ArrowDown}");
+        });
+      };
+      const submenu = async (label) => {
+        const trigger = [
+          ...activeMenu().querySelectorAll(
+            '[data-slot="dropdown-menu-sub-trigger"]',
+          ),
+        ].find((entry) => entry.textContent === label);
+        assert.ok(trigger, `Missing submenu ${label}`);
+        const count = menus().length;
+        await act(async () => {
+          trigger.focus();
+          await user.keyboard("{ArrowRight}");
+        });
+        assert.equal(menus().length, count + 1);
+        return activeMenu();
+      };
+      const rootMenu = { placement: "toolbar", menu: "Styles" };
+      const fill = {
+        ...rootMenu,
+        menuPath: [{ label: "Tint", icon: "paintBucket", separator: true }],
+      };
+      const swatches = Array.from({ length: 70 }, (_, i) => ({
+        ...fill,
+        id: `tint.${i}`,
+        label: `Color ${i}`,
+        swatch: i % 2 ? "#0066ff" : "#111111",
+        swatchGroup: i < 60 ? "Theme" : "Standard",
+        separator: i === 0,
+        checked: i === 4,
+        disabled: i === 2,
+      }));
+      const nested = [
+        {
+          ...rootMenu,
+          id: "strong",
+          label: "Strong",
+          menuIcon: "letterText",
+          icon: "bold",
+          menuRow: "icons",
+          shortcut: "⌘B",
+          checked: true,
+        },
+        {
+          ...rootMenu,
+          id: "em",
+          label: "Emphasis",
+          icon: "italic",
+          menuRow: "icons",
+        },
+        {
+          ...fill,
+          id: "clear",
+          label: "Clear",
+          swatch: "none",
+          checked: false,
+        },
+        ...swatches,
+        {
+          ...fill,
+          id: "custom",
+          label: "Custom…",
+          icon: "palette",
+          separator: true,
+        },
+        {
+          ...rootMenu,
+          id: "extra",
+          label: "Diagram",
+          icon: "workflow",
+          menuPath: [
+            { label: "Shapes", icon: "layoutPanelTop" },
+            { label: "Recent", icon: "history" },
+          ],
+        },
+      ];
+      await render(nested);
+      assert.ok(bar().querySelector(".lucide-letter-text"));
+      assert.equal(
+        bar().querySelector("button").getAttribute("aria-pressed"),
+        null,
+      );
+      await openButton("Styles");
+      assert.equal(activeMenu().querySelectorAll("[role=separator]").length, 1);
+      const strong = activeMenu().querySelector('[aria-label="Strong"]');
+      assert.ok(strong.querySelector(".lucide-bold"));
+      assert.equal(strong.getAttribute("aria-checked"), "true");
+      await act(async () => user.hover(strong));
+      assert.equal(
+        document.getElementById(strong.getAttribute("aria-describedby"))
+          ?.textContent,
+        "Strong⌘B",
+      );
+      await key("{ArrowRight}");
+      assert.equal(
+        document.activeElement.getAttribute("aria-label"),
+        "Emphasis",
+      );
+      await key("{Enter}");
+      assert.deepEqual(calls.pop(), ["em"]);
+      await openButton("Styles");
+      const colors = await submenu("Tint");
+      assert.ok(colors.classList.contains("w-64"));
+      assert.deepEqual(
+        [...colors.querySelectorAll("[data-slot=dropdown-menu-label]")].map(
+          (x) => x.textContent,
+        ),
+        ["Theme", "Standard"],
+      );
+      assert.equal(colors.querySelectorAll("[role=separator]").length, 2);
+      const chips = colors.querySelectorAll("[title^=Color]");
+      assert.equal(chips.length, 70);
+      assert.equal(chips[4].getAttribute("aria-checked"), "true");
+      assert.equal(chips[6].getAttribute("aria-checked"), "false");
+      assert.equal(chips[2].getAttribute("aria-disabled"), "true");
+      assert.equal(chips[1].style.backgroundColor, "rgb(0, 102, 255)");
+      await act(async () => {
+        await user.hover(chips[4]);
+        chips[2].click();
+      });
+      assert.deepEqual(calls, [["n"]]);
+      await act(async () => chips[54].focus());
+      await key("{ArrowDown}");
+      assert.equal(document.activeElement.getAttribute("title"), "Color 64");
+      await key("{ArrowDown}");
+      assert.equal(document.activeElement.textContent, "Custom…");
+      await act(async () => chips[4].focus());
+      await key("{ArrowUp}");
+      assert.equal(document.activeElement.textContent, "Clear");
+      await act(async () => chips[4].focus());
+      await key("{ArrowDown}{ArrowRight}");
+      assert.equal(document.activeElement, chips[15]);
+      await key("{Enter}");
+      assert.deepEqual(calls.pop(), ["tint.15"]);
+      assert.equal(menus().length, 0);
+      await openButton("Styles");
+      await submenu("Shapes");
+      const child = await submenu("Recent");
+      assert.ok(child.querySelector(".lucide-workflow"));
+      await key("{Escape}");
+      assert.equal(menus().length, 2);
+      await key("{Escape}");
+      await key("{Escape}");
+      assert.equal(menus().length, 0);
+      assert.deepEqual(calls, [["n"]]);
+      const area = {
+        placement: "toolbar",
+        menu: "Create",
+        menuPath: sizes[0].menuPath,
+      };
+      await render([
+        ...sizes,
+        {
+          ...area,
+          id: "dialog",
+          label: "Custom size…",
+          separator: true,
+          icon: "table",
+        },
+        { ...area, id: "draw-area", label: "Draw area", icon: "penLine" },
+        {
+          ...area,
+          id: "preset",
+          label: "Preset",
+          menuPath: [
+            ...area.menuPath,
+            { label: "Presets", icon: "layoutTemplate" },
+          ],
+        },
+      ]);
+      await openButton("Create");
+      const grid = await submenu("Area");
+      const cells = grid.querySelectorAll("[data-choice-column]");
+      assert.equal(cells.length, 80);
+      const highlighted = () =>
+        [...cells]
+          .filter((cell) => cell.classList.contains("ring-(--badge-blue)"))
+          .map((cell) => cell.getAttribute("aria-label"));
+      await act(async () => user.hover(cells[12]));
+      assert.equal(
+        grid.querySelector("[data-slot=dropdown-menu-label]").textContent,
+        "3x2 area",
+      );
+      assert.deepEqual(highlighted(), [
+        "1x1 area",
+        "2x1 area",
+        "3x1 area",
+        "1x2 area",
+        "2x2 area",
+        "3x2 area",
+      ]);
+      await act(async () => cells[0].focus());
+      await key("{ArrowRight}{ArrowDown}");
+      assert.equal(highlighted().length, 4);
+      assert.deepEqual(calls, [["n"]]);
+      await key("{Enter}");
+      assert.deepEqual(calls.pop(), ["size.2.2"]);
+      await openButton("Create");
+      const latest = await submenu("Area");
+      const last = latest.querySelector('[aria-label="10x8 area"]');
+      await act(async () => last.focus());
+      await key("{ArrowDown}");
+      assert.equal(document.activeElement.textContent, "Custom size…");
+      assert.equal(
+        latest.querySelector("[data-slot=dropdown-menu-label]").textContent,
+        "Area",
+      );
+      await submenu("Presets");
+      await key("{Enter}");
+      assert.deepEqual(calls.pop(), ["preset"]);
+      await openButton("Create");
+      const again = await submenu("Area");
+      await act(async () =>
+        user.click(again.querySelector('[aria-label="10x8 area"]')),
+      );
+      assert.deepEqual(calls.pop(), ["size.10.8"]);
+      assert.deepEqual(calls, [["n"]]);
       async function openPicker(labels, value) {
         await render(
           labels.map((label, i) => ({
@@ -423,6 +799,30 @@ test("plugin file output", async (t) => {
       });
       assert.equal(center(), null);
       assert.ok(node.querySelector("button[aria-label=More]"));
+      // jsdom reports zero for both header regions without layout.
+      const right = t.mock.method(
+        node.querySelector('[data-slot="file-header-actions"]'),
+        "getBoundingClientRect",
+        () => ({ width: 160 }),
+      );
+      const crumb = t.mock.method(
+        node.querySelector("nav").firstElementChild,
+        "getBoundingClientRect",
+        () => ({ width: 300 }),
+      );
+      await render([undo, row, ...nested]);
+      assert.equal(bar().childElementCount, 0);
+      await openButton("More");
+      await submenu("Tools");
+      await submenu("Styles");
+      const compact = await submenu("Tint");
+      await act(async () =>
+        user.click(compact.querySelector('[title="Color 69"]')),
+      );
+      assert.deepEqual(calls.at(-1), ["tint.69"]);
+      assert.equal(menus().length, 0);
+      right.mock.restore();
+      crumb.mock.restore();
       await render([undo]);
       assert.equal(center(), null);
       assert.ok(bar().querySelector("[aria-label=Undo]"));
