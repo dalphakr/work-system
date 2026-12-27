@@ -78,6 +78,7 @@
   "file.listMentions",
   "fileChannel.get",
   "fileChannel.ensure",
+  "fileChannel.listActivity",
   "entity.list",
   "entity.get",
   "projects.issue.get",
@@ -102,6 +103,7 @@
   "dataChannel.get",
   "context.getChannel",
   "context.getThread",
+  "context.editChannel",
   "context.editThread",
   "context.refresh"
 ]

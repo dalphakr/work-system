@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
+import { contextCommands } from "@work-system/protocol/context";
 import { conversationCommands as chat } from "@work-system/protocol/conversations";
 import { dataChannelCommands } from "@work-system/protocol/data-channels";
 import { getEntity } from "@work-system/protocol/entities";
+import { listFileActivity } from "@work-system/protocol/file-activity";
 import { fileCommentCommands } from "@work-system/protocol/file-comments";
 import { fileCommands } from "@work-system/protocol/projects";
 import { tableCommands } from "@work-system/protocol/rdb-structure";
@@ -93,6 +95,30 @@ test("a discussion never edits the linked GitHub file or the original row", asyn
   await write("Private order note", { ...rowTarget, visibility: "private" });
   const a = await write("Can we review these notes?", fileTarget);
   const b = await write("Please confirm this order.", rowTarget);
+  const parents = chat.listChannels.output
+    .parse(await owner(chat.listChannels.name, {}))
+    .filter(
+      (row) =>
+        row.projectId === projectId &&
+        row.type === "project" &&
+        !row.folderPath,
+    );
+  const parent =
+    parents.find((row) => row.isMain) ?? parents.find((row) => row.isDefault);
+  if (!parent) throw Error("A root project channel is required");
+  const activity = async () =>
+    listFileActivity.output.parse(
+      await owner(listFileActivity.name, { channelId: parent.id }),
+    );
+  expect(
+    (await activity()).items.filter((row) => row.path === file.path),
+  ).toEqual([
+    expect.objectContaining({
+      threadId: a.id,
+      fileChannelId: a.channelId,
+      firstLine: "Can we review these notes?",
+    }),
+  ]);
   for (const [get, post] of [
     [countFile, a],
     [countData, b],
@@ -132,6 +158,9 @@ test("a discussion never edits the linked GitHub file or the original row", asyn
   // A deleted comment stays navigable while another member can read a reply.
   // It must never bring the deleted quote back into the document.
   await owner(chat.deleteThread.name, { threadId: a.id });
+  expect((await activity()).items.some((row) => row.threadId === a.id)).toBe(
+    false,
+  );
   const remaining = await countFile(true);
   expect(remaining.channelId).toBe(a.channelId);
   expect(remaining.threadCount).toBe(0);
@@ -159,6 +188,30 @@ test("a discussion never edits the linked GitHub file or the original row", asyn
   expect((await countFile(true)).channelId).toBeNull();
   expect(await peerFile()).toMatchObject({ channelId: null, threadCount: 0 });
   expect((await countFile(false)).threadCount).toBe(1);
+});
+
+test("a channel participant can edit the channel summary without changing the posts", async ({
+  scenario,
+}) => {
+  const { owner, guest, channelId } = scenario;
+  const summary = "Review June metrics and the launch date.";
+  const replies = async () =>
+    chat.listThreads.output
+      .parse(await owner(chat.listThreads.name, { channelId }))
+      .threads.map((post) => [post.id, post.body]);
+  const existing = await replies();
+  const result = contextCommands.editChannel.output.parse(
+    await guest(contextCommands.editChannel.name, { channelId, summary }),
+  );
+  expect(result).toMatchObject({
+    summary,
+    channelId,
+    editedBy: scenario.peerId,
+  });
+  expect(
+    await owner(contextCommands.getChannel.name, { channelId }),
+  ).toMatchObject({ summary, channelId, editedBy: scenario.peerId });
+  expect(await replies()).toEqual(existing);
 });
 
 test("the connector can jump to an unread Cloud Agent answer", async ({

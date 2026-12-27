@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { contextCommands } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { listFileActivity } from "@work-system/protocol/file-activity";
 import { issuePullEffect, issueStatus } from "@work-system/protocol/projects";
 import { isPostAfterReadCursor as desktopPosition } from "../../web/src/features/conversations/read-cursor.ts";
 import { parseWorkspaceLink } from "../src/address.ts";
@@ -130,6 +132,8 @@ test("mobile has no path to private threads, device agents, community installs o
     c.mentionableAgents,
     c.addReaction,
     c.shareThread,
+    contextCommands.editChannel,
+    listFileActivity,
   ])
     assert.ok(allow.includes(name.name));
   for (const name of allow) {
@@ -145,7 +149,8 @@ test("mobile has no path to private threads, device agents, community installs o
     );
     // Resolve a file's discussion at Send. No file content is written and
     // thread.create handles the actual comment under the member's authority.
-    if (name === "fileChannel.ensure") continue;
+    if (name === "fileChannel.ensure" || name === listFileActivity.name)
+      continue;
     if (
       /^(?:rdb|table|schema|entity|metric|metricView|dataChannel|fileChannel|projects\.files)\./.test(
         name,

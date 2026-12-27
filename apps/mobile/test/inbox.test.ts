@@ -10,6 +10,7 @@ import { fileCommentCommands } from "@work-system/protocol/file-comments";
 import { issueCommands as issues } from "@work-system/protocol/projects";
 import { tableCommands } from "@work-system/protocol/rdb-structure";
 import { searchCommands as search } from "@work-system/protocol/search";
+import { channelPages } from "../src/channel-pages.ts";
 import { commentDestination, readDiscussion } from "../src/discussion.ts";
 
 test("the mobile bridge requests matching list and badge filters without changing writes", async () => {
@@ -110,6 +111,46 @@ test("the mobile bridge requests matching list and badge filters without changin
   await rejected(api.call(dataPullCommands.get, { pullRequestId: threadId }));
   assert.equal(messages.at(-1)?.name, "pullRequest.getDataChanges");
   assert.deepEqual(messages.at(-1)?.body, { pullRequestId: threadId });
+  const summary = { channelId, summary: "Launch timeline and plans" };
+  await rejected(api.call(context.editChannel, summary));
+  assert.deepEqual(messages.at(-1)?.body, summary);
+  const at = "2026-12-20T19:00:05.000Z";
+  const sourceRoom = {
+    id: channelId,
+    projectId: "project",
+    type: "project",
+  } as const;
+  const signal = new AbortController().signal;
+  const plan = channelPages(api, sourceRoom, at, 20);
+  assert.ok(plan.files.enabled);
+  await rejected(
+    plan.files.queryFn({ pageParam: plan.files.initialPageParam, signal }),
+  );
+  assert.equal(messages.at(-1)?.name, "fileChannel.listActivity");
+  assert.deepEqual(messages.at(-1)?.body, { channelId, around: at, limit: 20 });
+  await rejected(
+    plan.posts.queryFn({
+      pageParam: { after: "file-change", eventCursor: true },
+      signal,
+    }),
+  );
+  assert.deepEqual(messages.at(-1)?.body, {
+    channelId,
+    after: "file-change",
+    limit: 20,
+    subChannels: "events",
+    excludePrivateThreads: true,
+  });
+  for (const subChannelDisplay of ["hidden", "threads"] as const)
+    assert.equal(
+      channelPages(api, { ...sourceRoom, subChannelDisplay }).files.enabled,
+      false,
+    );
+  assert.equal(
+    channelPages(api, { ...sourceRoom, type: "dm", projectId: null }).files
+      .enabled,
+    false,
+  );
   const start = messages.length;
   await rejected(api.call(issues.get, { threadId }));
   await rejected(api.call(issues.list, { mine: true, includeCounts: true }));
