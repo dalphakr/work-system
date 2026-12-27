@@ -63,3 +63,15 @@
 [data-minimap="true"] .monaco-editor .minimap {
   border-left: 1px solid transparent;
 }
+
+/* Monaco scrolls the text behind its fading scrollbar. Keep the track
+   opaque even when the thumb is hidden. Match verticalScrollbarSize. */
+.monaco-editor .editor-scrollable::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 10px;
+  z-index: 1;
+  background: var(--vscode-editor-background, var(--background));
+  pointer-events: none;
+}

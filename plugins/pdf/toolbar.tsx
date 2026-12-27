@@ -251,7 +251,7 @@ export function Toolbar({
     : tools.view;
   return (
     <div
-      className="pdf-controls absolute bottom-4 z-10 flex -translate-x-1/2 items-center gap-1 rounded-lg bg-popover p-1 shadow-md ring-1 ring-border"
+      className="pdf-controls absolute inset-x-0 bottom-4 z-10 mx-auto flex w-max items-center gap-1 rounded-lg bg-popover p-1 shadow-md ring-1 ring-border"
       data-beside={beside}
       role="toolbar"
       aria-label="Page and zoom"

@@ -49,13 +49,24 @@
 }
 
 .pdf-controls {
-  left: 50%;
   max-width: calc(100% - 16px);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 
 .pdf-controls[data-beside="true"] {
-  left: calc(50% + 76px);
+  left: 152px;
   max-width: calc(100% - 168px);
+}
+
+@media (width < 480px) {
+  .pdf-controls[data-beside="true"] {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
+
+@media (width < 340px) {
+  .pdf-controls {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
 }
