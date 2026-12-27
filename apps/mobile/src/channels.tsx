@@ -46,6 +46,7 @@ import {
 import {
   Fragment,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -58,6 +59,13 @@ import {
   RequestError,
   refreshChat,
 } from "./api";
+import {
+  canAdd,
+  canLeave,
+  canUnarchive,
+  onlyArchived,
+  ordinary,
+} from "./channel-details";
 import { Composer } from "./composer";
 import { draftKey, loadDraft } from "./drafts";
 import {
@@ -270,6 +278,7 @@ function ChannelRow({
 
 function ChannelOptions({ project }: { project?: Project }) {
   const { go, show } = useApp();
+  const source = useRef<HTMLButtonElement>(null);
   const projectId = project?.id;
   const title = project?.name ?? "Workspace channels";
   const groups = [
@@ -315,28 +324,36 @@ function ChannelOptions({ project }: { project?: Project }) {
   return (
     <button
       type="button"
-      className="f-iconbtn"
+      className={project ? "f-iconbtn" : "f-iconbtn workspace-add"}
+      ref={source}
       aria-label={
         project ? `More for ${project.name}` : "Add a workspace channel"
       }
       data-apple-trigger={menu.token}
       onClick={(event) => {
         if (menu.token) return menu.present(event.currentTarget);
+        const entries = groups.map((items, index) => (
+          <Fragment key={items[0]?.title}>
+            {index > 0 && <div className="f-menu-sep" />}
+            {items.map((item) => (
+              <MenuRow
+                key={item.title}
+                icon={item.icon}
+                label={item.title}
+                action={item.run}
+              />
+            ))}
+          </Fragment>
+        ));
         show(
           title,
-          groups.map((items, index) => (
-            <Fragment key={items[0]?.title}>
-              {index > 0 && <div className="f-menu-sep" />}
-              {items.map((item) => (
-                <MenuRow
-                  key={item.title}
-                  icon={item.icon}
-                  label={item.title}
-                  action={item.run}
-                />
-              ))}
-            </Fragment>
-          )),
+          project ? (
+            entries
+          ) : (
+            <HeldRow source={source} titled>
+              {entries}
+            </HeldRow>
+          ),
         );
       }}
     >
@@ -444,6 +461,31 @@ function HomePlaceholders({
         </div>
       ))}
     </div>
+  );
+}
+
+function DiscoverChannels() {
+  const { go, me } = useApp();
+  // Only fetch the directory for an empty membership list. Browse reuses it.
+  const directory = useRead(c.listChannels, { archived: true });
+  return (
+    <button
+      type="button"
+      className="f-row discover"
+      aria-labelledby="browse-name"
+      aria-describedby="ws-note"
+      onClick={() => go({ kind: "channels" })}
+    >
+      <span id="ws-note">
+        {directory.isSuccess && onlyArchived(directory.data, "workspace")
+          ? `No active channels in ${me.workspace.name}.`
+          : "No channels joined."}
+      </span>
+      <span className="next" id="browse-name">
+        Browse channels
+        <ChevronRightIcon size={16} strokeWidth={2} aria-hidden />
+      </span>
+    </button>
   );
 }
 
@@ -564,19 +606,7 @@ export function Home() {
         ) : checkingMembership ? (
           <Skeleton single widths={[64]} label="Loading channels" />
         ) : (
-          <button
-            type="button"
-            className="f-row discover"
-            aria-labelledby="browse-name"
-            aria-describedby="ws-note"
-            onClick={() => ui.go({ kind: "channels" })}
-          >
-            <span id="ws-note">No channels joined.</span>
-            <span className="next" id="browse-name">
-              Browse channels
-              <ChevronRightIcon size={16} strokeWidth={2} aria-hidden />
-            </span>
-          </button>
+          <DiscoverChannels />
         )}
       </section>
       {(!loading || known) && (
@@ -682,7 +712,7 @@ function BrowseRow({ channel }: { channel: Channel }) {
     ? "Archived"
     : [count, channel.description].filter(Boolean).join(" · ");
   return (
-    <div className="browse-row">
+    <div className={archived ? "browse-row archived" : "browse-row"}>
       <button
         type="button"
         className="f-row2"
@@ -728,7 +758,8 @@ function BrowseRow({ channel }: { channel: Channel }) {
         </button>
       )}
       {action.error && (
-        <JoinFailure
+        <ChannelFailure
+          action="join"
           channel={channel}
           retry={() =>
             action.send(c.joinChannel, { channelId: id }, () =>
@@ -741,12 +772,14 @@ function BrowseRow({ channel }: { channel: Channel }) {
     </div>
   );
 }
-function JoinFailure({
+function ChannelFailure({
   channel,
+  action,
   error,
   retry,
 }: {
   channel: Channel;
+  action: "join" | "archive" | "unarchive";
   error: unknown;
   retry: () => void;
 }) {
@@ -756,9 +789,14 @@ function JoinFailure({
     return () => clearTimeout(id);
   }, []);
   return visible ? (
-    <div className="f-toast in" role="alert">
+    <div
+      className={
+        action === "join" ? "f-toast in" : "f-toast in channel-failure"
+      }
+      role="alert"
+    >
       <span>
-        Couldn’t join # {channel.name}.<small>{messageOf(error)}</small>
+        Couldn’t {action} # {channel.name}.<small>{messageOf(error)}</small>
       </span>
       <button type="button" onClick={retry}>
         Try again
@@ -769,8 +807,8 @@ function JoinFailure({
 export function BrowseChannels({ projectId }: { projectId?: string }) {
   const [archived, archive] = useScreenState("archived", false);
   const [filter, set] = useScreenState("channel-filter", "");
-  const { go } = useApp();
-  const query = useRead(c.listChannels, { archived });
+  const { go, api } = useApp();
+  const query = useRead(c.listChannels, { archived: true });
   const projects = useProjects();
   const q = filter.trim().toLowerCase();
   const groups = useMemo(() => {
@@ -838,7 +876,7 @@ export function BrowseChannels({ projectId }: { projectId?: string }) {
               placeholder="Find a channel"
               onChange={set}
             />
-            <fieldset className="f-seg wide" aria-label="Show">
+            <fieldset className="f-seg wide browse-segments" aria-label="Show">
               {["Active", "Archived"].map((s, i) => (
                 <button
                   type="button"
@@ -846,6 +884,9 @@ export function BrowseChannels({ projectId }: { projectId?: string }) {
                   aria-pressed={archived === !!i}
                   onClick={() => archive(!!i)}
                 >
+                  {api.platform === "android" && archived === !!i && (
+                    <CheckIcon size={18} aria-hidden />
+                  )}
                   {s}
                 </button>
               ))}
@@ -869,11 +910,12 @@ export function BrowseChannels({ projectId }: { projectId?: string }) {
         ) : groups.length ? (
           groups.map((group) => (
             <section key={group.id ?? "workspace"} aria-label={group.name}>
-              {!projectId && (
-                <div className="f-section">
-                  <h2>{group.name}</h2>
-                </div>
-              )}
+              {!projectId &&
+                !(archived && groups.length === 1 && group.id === null) && (
+                  <div className="f-section">
+                    <h2>{group.name}</h2>
+                  </div>
+                )}
               {group.rows.map((row) => (
                 <BrowseRow key={row.id} channel={row} />
               ))}
@@ -891,6 +933,10 @@ export function BrowseChannels({ projectId }: { projectId?: string }) {
         ) : archived ? (
           <EmptyList icon={ArchiveIcon} title="No archived channels">
             Channels you archive stay readable here.
+          </EmptyList>
+        ) : onlyArchived(query.data, projectId ? { projectId } : "all") ? (
+          <EmptyList icon={ArchiveIcon} title="No active channels">
+            You can still read archived channels.
           </EmptyList>
         ) : (
           <EmptyList icon={HashIcon} title="No matching channels." />
@@ -1034,6 +1080,7 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
   const [name, setName] = useScreenState("group-name", "");
   const input = useRef<HTMLInputElement>(null);
   const nativeDM = appleUI && !channel;
+  const adding = !!channel && ordinary(channel);
   const [firstVisit] = useState(
     () => !screens.get(entryId)?.has("recipient-query"),
   );
@@ -1041,9 +1088,6 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
     if (nativeDM && firstVisit && input.current)
       return focusNewMessage(input.current);
   }, [nativeDM, firstVisit]);
-  useEffect(() => {
-    if (!nativeDM) input.current?.focus({ preventScroll: true });
-  }, [nativeDM]);
   const group = !channel && ids.length > 1;
   const self = me.member.id;
   const groups = useRead(c.listDirect, { memberIds: [...ids].sort() }, group);
@@ -1094,15 +1138,39 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
           a.name.localeCompare(b.name),
       );
   }, [people.people, channel, existing.data, self, project.data]);
-  const visible = available.filter(
-    (person) =>
-      !term ||
-      `${person.name} ${person.email}`
-        .toLowerCase()
-        .includes(term.toLowerCase()),
-  );
+  const canPick =
+    !adding || (ready && people.isSuccess && available.length > 0);
+  useEffect(() => {
+    if (
+      !nativeDM &&
+      canPick &&
+      (!adding || document.activeElement === document.body)
+    )
+      input.current?.focus({ preventScroll: true });
+  }, [nativeDM, adding, canPick]);
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!adding || !ids.length || !field || field !== document.activeElement)
+      return;
+    // Once chips wrap, move only the token strip. Keep the list in place.
+    const strip = field.parentElement;
+    if (strip) strip.scrollTop = strip.scrollHeight;
+  }, [adding, ids]);
+  function keepCaret(event: React.MouseEvent<HTMLButtonElement>) {
+    if (adding && input.current === document.activeElement)
+      event.preventDefault();
+  }
+  const needle = term.toLowerCase();
+  const visible = needle
+    ? available.filter((person) =>
+        `${person.name} ${person.email}`.toLowerCase().includes(needle),
+      )
+    : available;
   const selected = new Set(ids);
-  const availableIds = new Set(available.map((p) => p.id));
+  const availableIds = useMemo(
+    () => new Set(available.map((p) => p.id)),
+    [available],
+  );
   const unavailable = ids.some((id) => !availableIds.has(id));
   const checking = group && (!groups.isSuccess || groups.isFetching);
   const disabled =
@@ -1113,6 +1181,27 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
     !ready ||
     checking;
   const context = channel && roomName(channel, self);
+  const header = (
+    <Header title={channel ? "Add people" : "New message"} context={context} />
+  );
+  if (
+    adding &&
+    ready &&
+    people.isSuccess &&
+    !available.length &&
+    !task.pending &&
+    !task.error &&
+    !ids.length
+  ) {
+    return (
+      <Page header={header}>
+        <EmptyList
+          icon={UsersRoundIcon}
+          title={`Everyone in ${project.data?.name ?? me.workspace.name} is already in ${context}`}
+        />
+      </Page>
+    );
+  }
   const toggle = (id: string) => {
     if (task.pending) return;
     task.reset();
@@ -1147,14 +1236,10 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
   }
   return (
     <Page
-      header={
-        <Header
-          title={channel ? "Add people" : "New message"}
-          context={context}
-        />
-      }
+      className={adding ? "channel-people" : undefined}
+      header={header}
       footer={
-        matches.length > 1 ? null : (
+        matches.length > 1 || (adding && !ids.length) ? null : (
           <div className="dock-bar">
             <button
               type="button"
@@ -1166,7 +1251,9 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
               {channel
                 ? ids.length > 1
                   ? `Add ${ids.length} people`
-                  : "Add people"
+                  : adding
+                    ? "Add 1 person"
+                    : "Add people"
                 : matches.length
                   ? "Open conversation"
                   : group && groups.isSuccess
@@ -1179,7 +1266,11 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
     >
       <div className="f-sticky f-recipient-field">
         <div className="f-tokens m-focus-field flush">
-          {channel ? (
+          {adding ? (
+            <label className="to" htmlFor="channel-recipient">
+              Add:
+            </label>
+          ) : channel ? (
             <span className="to">Add:</span>
           ) : (
             <label className="to" htmlFor="dm-recipient">
@@ -1199,9 +1290,10 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
                     : "Remove unavailable recipient"
                 }
                 disabled={task.pending}
+                onMouseDown={adding ? keepCaret : undefined}
                 onClick={() => toggle(id)}
               >
-                {person && (
+                {person && !adding && (
                   <Avatar name={person.name} url={person.avatar} size={24} />
                 )}
                 <span className="m-ellipsis">
@@ -1215,7 +1307,13 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
           })}
           <input
             ref={input}
-            id={channel ? undefined : "dm-recipient"}
+            id={
+              adding
+                ? "channel-recipient"
+                : channel
+                  ? undefined
+                  : "dm-recipient"
+            }
             aria-label={channel ? "Add people" : "To"}
             value={filter}
             placeholder={ids.length ? "Add more" : "Name or email"}
@@ -1304,6 +1402,7 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
                     className="f-row2 a32"
                     type="button"
                     aria-pressed={chosen}
+                    onMouseDown={adding ? keepCaret : undefined}
                     disabled={
                       task.pending ||
                       (person.id === self && ids.length > 0 && !chosen) ||
@@ -1354,9 +1453,6 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
 }
 
 type Room = CommandOutput<typeof c.getChannel>;
-function ordinary(ch: Channel) {
-  return ch.type === "workspace" || ch.type === "project";
-}
 function roomName(ch: Channel, me: string) {
   return isDirect(ch) ? nameOf(ch, me) : `# ${ch.name}`;
 }
@@ -1392,6 +1488,9 @@ export function ChannelPage({
   if (view === "addPeople" && canAdd(ch)) return <PeoplePicker channel={ch} />;
   return (
     <Page
+      className={
+        view === "members" && ordinary(ch) ? "channel-people" : undefined
+      }
       header={
         <Header
           title={
@@ -1614,14 +1713,6 @@ export function ChannelForm({
   );
 }
 
-function canAdd(ch: Channel) {
-  return !ch.archived && ch.canPost && canLeave(ch);
-}
-function canLeave(ch: Channel) {
-  return (
-    ch.joined && (ordinary(ch) || (!ch.archived && ch.type === "group_dm"))
-  );
-}
 function Members({ channel }: { channel: Channel }) {
   const { show, me, go } = useApp();
   const query = useRead(c.listMembers, { channelId: channel.id });
@@ -1689,7 +1780,7 @@ function Members({ channel }: { channel: Channel }) {
               ) : (
                 <Avatar name={p.name} url={p.avatar} />
               )}
-              <span className="text">
+              <span className="text" data-deactivated={!p.active || undefined}>
                 <span className="l1">
                   <b>
                     {p.name}
@@ -1788,17 +1879,30 @@ const subModes = {
 function ChannelConfirmation({
   channel,
   mode,
+  onAccept,
+  onArchiveFailure,
+  priorError,
 }: {
   channel: Channel;
   mode: Mode;
+  onAccept?: () => void;
+  onArchiveFailure?: (error: Error) => void;
+  priorError?: Error;
 }) {
   const ui = useApp(),
     task = useCommand();
+  useLayoutEffect(() => {
+    if (task.error && onArchiveFailure) onArchiveFailure(task.error);
+  }, [task.error, onArchiveFailure]);
   const message = {
-    leave: "You’ll stop receiving messages from this channel.",
+    leave: !ordinary(channel)
+      ? "You’ll stop receiving messages from this channel."
+      : channel.archived
+        ? "You won’t be in it when it’s unarchived. You can join again then."
+        : "You’ll stop getting its messages. You can join again from Browse channels.",
     archive:
       "Members can still read it. Nobody can post or reply until it’s unarchived.",
-    unarchive: "Members will be able to post again.",
+    unarchive: "Members can post in it again.",
     hide: "This will hide the conversation until the next message.",
   };
   return (
@@ -1806,16 +1910,17 @@ function ChannelConfirmation({
       description={message[mode]}
       action={
         {
-          leave: "Leave",
+          leave: ordinary(channel) ? "Leave channel" : "Leave",
           archive: "Archive",
           unarchive: "Unarchive",
           hide: "Close conversation",
         }[mode]
       }
       danger={mode !== "unarchive"}
-      error={task.error}
+      error={task.error ?? priorError}
       pending={task.pending}
       onAccept={() => {
+        if (onAccept) return onAccept();
         const input = { channelId: channel.id };
         const done = () => ui.root(isDirect(channel) ? "dm" : "home");
         if (mode === "archive") task.send(c.archiveChannel, input, done);
@@ -1830,7 +1935,13 @@ function ChannelConfirmation({
     />
   );
 }
-type Choice = MenuEntry & { icon: LucideIcon; value?: string; page?: boolean };
+type Choice = MenuEntry & {
+  icon: LucideIcon;
+  value?: string;
+  page?: boolean;
+  mode?: Mode;
+  busy?: boolean;
+};
 function useChannelChoices(
   ch: Channel | Room,
   where: "quick" | "menu" | "details",
@@ -1958,6 +2069,7 @@ function useChannelChoices(
     if (regular)
       manage.push({
         title: ch.archived ? "Unarchive channel" : "Archive channel",
+        mode: ch.archived ? "unarchive" : "archive",
         icon: ArchiveIcon,
         image: "archivebox",
         destructive: !ch.archived,
@@ -1974,6 +2086,7 @@ function useChannelChoices(
   if (canLeave(ch))
     exit.push({
       title: direct ? "Leave conversation" : "Leave channel",
+      mode: "leave",
       icon: LogOutIcon,
       image: "rectangle.portrait.and.arrow.right",
       destructive: true,
@@ -2035,6 +2148,9 @@ function ChoiceRow({
     );
   };
   const Chevron = detail && children ? ChevronsUpDownIcon : ChevronRightIcon;
+  const activeChannel = detail && ordinary(channel) && !channel.archived;
+  const supporting = activeChannel && children && ui.api.platform === "android";
+  const archiveNote = activeChannel && item.mode === "archive";
   return (
     <button
       type="button"
@@ -2046,7 +2162,8 @@ function ChoiceRow({
             (destructive ? " danger" : "")
           : "f-menu-row"
       }
-      disabled={busy}
+      disabled={busy || item.busy}
+      aria-busy={item.busy || undefined}
       aria-haspopup={children ? (appleUI ? "menu" : "dialog") : undefined}
       data-danger={destructive || undefined}
       data-apple-trigger={apple.token}
@@ -2054,12 +2171,30 @@ function ChoiceRow({
     >
       {detail ? (
         <span className="slot">
-          <Icon aria-hidden size={20} strokeWidth={1.75} />
+          {item.busy ? (
+            <LoaderCircleIcon
+              className="spin"
+              aria-hidden
+              size={20}
+              strokeWidth={1.75}
+            />
+          ) : (
+            <Icon aria-hidden size={20} strokeWidth={1.75} />
+          )}
         </span>
       ) : (
         <Icon aria-hidden size={20} strokeWidth={1.75} />
       )}
-      {value && detail ? (
+      {supporting || archiveNote ? (
+        <span className="channel-support">
+          <span>{title}</span>
+          <span>
+            {archiveNote
+              ? "Read-only for everyone until it’s unarchived."
+              : value}
+          </span>
+        </span>
+      ) : value && detail ? (
         <span className="lv">
           <span className="label">{title}</span>
           <span className="value">{value}</span>
@@ -2068,7 +2203,7 @@ function ChoiceRow({
         <span className="label">{title}</span>
       )}
       {!detail && value && <em>{value}</em>}
-      {(children || (page && detail)) && (
+      {!supporting && (children || (page && detail)) && (
         <span className="chev">
           <Chevron aria-hidden size={16} />
         </span>
@@ -2110,6 +2245,81 @@ function ChannelOptionsList({
     </>
   );
 }
+
+function ActiveChannelAction({
+  channel,
+  item,
+  busy,
+}: {
+  channel: Channel;
+  item: Choice;
+  busy: boolean;
+}) {
+  const { show, close, root } = useApp();
+  const leave = useCommand();
+  const [archiveError, setArchiveError] = useState<Error>();
+  const archive = item.mode === "archive";
+  function confirm(priorError?: Error) {
+    setArchiveError(undefined);
+    show(
+      `${archive ? "Archive" : "Leave"} # ${channel.name}?`,
+      archive ? (
+        <ChannelConfirmation
+          channel={channel}
+          mode="archive"
+          onArchiveFailure={(error) => {
+            close();
+            setArchiveError(error);
+          }}
+        />
+      ) : (
+        <ChannelConfirmation
+          channel={channel}
+          mode="leave"
+          priorError={priorError}
+          onAccept={() => {
+            close();
+            leave.send(c.leaveChannel, { channelId: channel.id }, () =>
+              root("home"),
+            );
+          }}
+        />
+      ),
+      { dialog: true },
+    );
+  }
+  const restoreConfirmation = useEffectEvent((error: Error) => {
+    confirm(error);
+    leave.reset();
+  });
+  useEffect(() => {
+    if (leave.error) restoreConfirmation(leave.error);
+  }, [leave.error]);
+  return (
+    <>
+      <ChoiceRow
+        channel={channel}
+        item={{
+          ...item,
+          run: () => confirm(),
+          title: leave.pending ? "Leaving…" : item.title,
+          busy: leave.pending,
+        }}
+        detail
+        busy={busy}
+      />
+      {archiveError && (
+        <ChannelFailure
+          channel={channel}
+          action="archive"
+          error={archiveError}
+          retry={() => confirm()}
+        />
+      )}
+    </>
+  );
+}
+
 export function ChannelActions({
   channel,
   quick = false,
@@ -2132,15 +2342,27 @@ export function ChannelActions({
       {groups.map((group, index) => (
         <Fragment key={group[0]?.title}>
           {index > 0 && <div className={detail ? "f-sep" : "f-menu-sep"} />}
-          {group.map((item) => (
-            <ChoiceRow
-              key={item.title}
-              item={item}
-              detail={detail}
-              channel={channel}
-              busy={task.pending}
-            />
-          ))}
+          {group.map((item) =>
+            detail &&
+            ordinary(channel) &&
+            !channel.archived &&
+            (item.mode === "leave" || item.mode === "archive") ? (
+              <ActiveChannelAction
+                key={item.title}
+                item={item}
+                channel={channel}
+                busy={task.pending}
+              />
+            ) : (
+              <ChoiceRow
+                key={item.title}
+                item={item}
+                detail={detail}
+                channel={channel}
+                busy={task.pending}
+              />
+            ),
+          )}
         </Fragment>
       ))}
       <Problem error={task.error} />
@@ -2198,9 +2420,73 @@ function Details({ channel: ch }: { channel: Room }) {
     </>
   );
 }
+function ArchivedChannelBar({
+  channel,
+}: {
+  channel: Channel & Pick<Room, "canManage">;
+}) {
+  const ui = useApp();
+  const task = useCommand();
+  const manager = canUnarchive(channel);
+  function confirm() {
+    if (!manager || task.pending) return;
+    task.reset();
+    ui.show(
+      `Unarchive # ${channel.name}?`,
+      <ChannelConfirmation
+        channel={channel}
+        mode="unarchive"
+        onAccept={() => {
+          ui.close();
+          task.send(c.unarchiveChannel, { channelId: channel.id }, () =>
+            ui.toast("Channel unarchived"),
+          );
+        }}
+      />,
+      { dialog: true },
+    );
+  }
+  return (
+    <div className="dock-bar archived-channel">
+      <div>
+        <ArchiveIcon size={14} strokeWidth={1.75} aria-hidden /> This channel is
+        archived. You can still read it.
+      </div>
+      {manager && (
+        <button
+          type="button"
+          className="f-btn outlined wide"
+          aria-busy={task.pending}
+          disabled={task.pending}
+          onClick={confirm}
+        >
+          {task.pending ? (
+            <>
+              <LoaderCircleIcon size={18} className="spin" aria-hidden />
+              Unarchiving…
+            </>
+          ) : (
+            "Unarchive"
+          )}
+        </button>
+      )}
+      {manager && task.error && (
+        <ChannelFailure
+          channel={channel}
+          action="unarchive"
+          error={task.error}
+          retry={confirm}
+        />
+      )}
+    </div>
+  );
+}
+
 export function Join({ channel }: { channel: Channel }) {
   const ui = useApp();
   const task = useCommand();
+  if (ui.route.kind === "channel" && channel.archived && ordinary(channel))
+    return <ArchivedChannelBar channel={channel} />;
   if (ui.route.kind === "discussion" && channel.canPost && !channel.archived)
     return (
       <Composer

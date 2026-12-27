@@ -206,6 +206,22 @@
   overflow-y: auto;
   scroll-padding-block: 6px;
 }
+.channel-people .f-avatar:not(.agent) {
+  color: var(--m-ink-nav);
+}
+.channel-people .text[data-deactivated] .l1 {
+  color: var(--m-ink-2);
+  font-weight: 400;
+}
+.channel-people .f-token {
+  padding-left: 12px;
+}
+.channel-people .f-token::after {
+  inset-block: calc((32px - var(--m-hit)) / 2);
+}
+.channel-people .f-tokens > input {
+  caret-color: var(--m-ink);
+}
 .f-menu-row > .chev {
   display: grid;
   place-items: center;
@@ -217,6 +233,43 @@
   max-width: 45%;
   overflow-wrap: anywhere;
   text-align: right;
+}
+
+.archived-channel {
+  position: relative;
+  text-align: center;
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+.archived-channel > div:first-child svg {
+  display: inline;
+  vertical-align: baseline;
+}
+.archived-channel > .f-btn {
+  margin-top: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.archived-channel > .f-btn[aria-busy="true"],
+.f-row.ink.danger[aria-busy="true"] {
+  opacity: 1;
+}
+.archived-channel > .f-toast.in {
+  position: absolute;
+  bottom: calc(100% + var(--bottom) + 12px);
+  text-align: left;
+}
+.channel-failure > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.channel-failure > button {
+  position: relative;
+}
+.channel-failure > button::after {
+  content: "";
+  position: absolute;
+  inset: calc((100% - var(--m-hit)) / 2) -6px;
 }
 
 /* Clear the section's + target without moving the next divider. */
@@ -240,6 +293,70 @@
 .f-row.discover .next svg {
   flex: none;
   color: var(--m-ink-2);
+}
+.f-row.discover > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workspace-add:active {
+  background: none;
+}
+:root[data-platform="ios"] .workspace-add:active::before {
+  content: none;
+}
+:root[data-platform="android"] .workspace-add[data-held]::before {
+  content: "";
+  position: absolute;
+  inset: calc((var(--m-hit) - 40px) / 2);
+  border-radius: 50%;
+  background: var(--m-press);
+}
+
+.browse-row.archived > .f-row2 {
+  padding-right: var(--m-gutter);
+}
+.browse-segments {
+  min-width: 0;
+}
+:root[data-platform="android"] .browse-segments {
+  padding: 0;
+  border-radius: 999px;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--m-line-strong);
+}
+:root[data-platform="android"] .browse-segments > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--m-control);
+  padding-inline: 8px;
+  border-radius: 999px 0 0 999px;
+  color: var(--m-ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:root[data-platform="android"] .browse-segments > button:last-child {
+  border-radius: 0 999px 999px 0;
+}
+:root[data-platform="android"] .browse-segments > button::after {
+  inset: calc((var(--m-control) - var(--m-hit)) / 2) 0;
+}
+:root[data-platform="android"] .browse-segments > button[aria-pressed="true"] {
+  background: var(--m-tab-indicator);
+  box-shadow: none;
+}
+.channel-support {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+.channel-support > span:last-child {
+  color: var(--m-ink-2);
+  font: var(--t-secondary);
 }
 :root[data-text="large"] .f-row.discover {
   row-gap: 8px;
