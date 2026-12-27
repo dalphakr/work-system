@@ -293,6 +293,8 @@ Work System은 [ChatGPT 플러그인 패키지 형식](https://developers.openai
 
 **새로 시작할 때**는 소유자 계정을 만드세요. **초대받았다면** 초대 링크를 열고 내 계정을 설정하세요.
 
+**휴대폰에서 쓰려면** [iPhone 또는 Android 앱을 빌드](apps/mobile/README.md)하고 같은 워크스페이스 주소와 계정으로 로그인하세요. 이동 중에도 대화에 참여하고 이슈를 수정하거나 파일과 데이터베이스의 내용을 확인할 수 있습니다.
+
 <p align="center">
   <a href="docs/assets/readme/setup.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/setup-dark.png"><img width="396" src="docs/assets/readme/setup.png" alt="워크스페이스 이름과 소유자 정보를 입력하는 설정 화면입니다."></picture></a>
   <a href="docs/assets/readme/invitation.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/invitation-dark.png"><img width="396" src="docs/assets/readme/invitation.png" alt="초대받은 팀원이 이름과 비밀번호를 입력해 Studio에 참여합니다."></picture></a>

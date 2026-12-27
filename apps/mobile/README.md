@@ -1,0 +1,99 @@
+# Work System for iPhone and Android
+
+Open an existing Work System workspace from your phone. Read and reply to threads, follow conversations, share messages, react, save items for later and search across the workspace. You can follow a project link into a file or a database record and return to your conversation.
+
+## Connect
+
+1. Finish workspace setup on the server, including the first shared model.
+2. In the phone app, enter the workspace HTTPS address or paste an invitation link. For a local server on a trusted network, use its LAN address and confirm the HTTP warning.
+3. Use your workspace account. An invitation sets up a new account. To reset a password, paste the link from the recovery email in the workspace address field.
+
+Project files come from the workspace’s GitHub App. You can leave your computer off when the workspace server runs elsewhere. Push local changes to the linked repository to make them available on the phone. The file browser opens the default branch. A link to a specific revision stays on that revision. The file menu can save a separate copy to the device.
+
+| Area | Mobile behavior |
+| --- | --- |
+| Conversations | Workspace and project channels, direct and group messages, threads and nested replies, attachments, mentions, saved items, issues and activity |
+| Issues | Create an issue or update its title, assignee, due date, priority and status with your existing project permissions |
+| Files | Read Markdown, text, code, images, audio, video and PDF documents with the bundled readers |
+| Structured Data | Browse tables and views, check individual records and references, inspect schemas and query available metrics |
+| Access | The server checks the current member’s permissions. Cloud Agent mentions use workspace connections. Local Agents, Private Threads and community plugin installation are excluded. |
+
+File and database views are read-only. If you have permission to post, you can discuss a file, table or metric without changing it. You can send direct messages to people and groups. The Private Thread feature stays on desktop. The app receives workspace events while it is open and catches up after reconnecting. It does not register the phone for background push notifications.
+
+### When a status change affects a pull request
+
+You can update an issue on your phone even if it has a linked pull request. If setting **Need review** would publish a draft for review, **Closed** would close a pull request, or **Completed** would merge files or apply data, make that change on desktop. For example, you can still choose **Need review** on your phone when the pull request is already open for review.
+
+The server checks the links again when you save. If another person has just linked a pull request that requires one of these actions, the whole edit stays unsaved. Your draft remains available so you can keep the previous status and save your other edits.
+
+## Build
+
+The native targets package the mobile client and reader assets locally. From the repository root, install the pinned workspace dependencies and build those assets before running either target. Rebuild after changing a shared screen or reader.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter @work-system/mobile check
+```
+
+### iPhone
+
+Open [WorkSystem.xcodeproj](ios/WorkSystem.xcodeproj) in Xcode 26 or later. Select **WorkSystem** and an iPhone simulator. The deployment target is iOS 16.4. On iOS 26, the app uses the system’s Liquid Glass navigation, tab bar and menus. For a physical phone, configure signing with your development team and select that device. The simulator build cannot be installed on a phone.
+
+### Android
+
+Use JDK 21 and Android SDK platform 37. The minimum Android API level is 28. Set `ANDROID_HOME` and ensure the device has a current Android System WebView.
+
+```sh
+cd apps/mobile/android
+./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:bundleRelease
+```
+
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The release bundle in `app/build/outputs/bundle/release/` requires release signing for distribution. The debug application ID has a separate `.debug` suffix.
+
+## Integration tests
+
+Run these from the repository root after building. Local WebKit and Chromium runs exercise the bundled mobile interface with a test transport. Use the native suites to verify the platform session store, navigation, keyboard and system controls.
+
+```sh
+pnpm exec playwright install chromium webkit
+pnpm exec playwright test -c apps/mobile/playwright.config.ts chat.spec.ts journeys.spec.ts
+pnpm exec playwright test -c apps/mobile/playwright.config.ts issue-guard.spec.ts discussions.spec.ts --project=chromium
+MOBILE_CAPTURE=1 pnpm exec playwright test -c apps/mobile/playwright.config.ts baseline.spec.ts
+MOBILE_MEDIA_LIMITS=1 pnpm exec playwright test -c apps/mobile/playwright.config.ts limits.spec.ts --project=chromium
+```
+
+On a Mac with an installed iPhone simulator runtime, run `bash apps/mobile/scripts/simulator.sh`. It creates a temporary simulator, builds the simulator app and an unsigned device target, runs XCTest against a disposable workspace and removes the simulator. Set `MOBILE_ARTIFACTS` to save the simulator app and screen attachments in a specific folder.
+
+On a dedicated Android emulator, install and open a fresh debug app before starting the native suite. Replace the example serial with the emulator’s serial. Use a fresh installation for each flow.
+
+```sh
+MOBILE_ANDROID_SERIAL=emulator-5554 pnpm exec playwright test -c apps/mobile/playwright.config.ts android.spec.ts --project=chromium
+```
+
+The suites create temporary accounts, a Git repository, PostgreSQL data and test GitHub responses. Production servers, personal accounts and real GitHub App secrets are unnecessary. The [Mobile workflow](../../.github/workflows/mobile.yml) builds both targets and retains its test artifacts for seven days.
+
+To exercise named queries, dropdowns and metrics with the server's packaged readers, point `WORK_SYSTEM_REFERENCE_PACKAGES` at the included catalog built from this revision. The test reads the same report as a post and as a file. Run the following commands from a clean checkout with the dependencies installed.
+
+```sh
+pnpm --filter @work-system/server exec tsx "$PWD/ops/package-included-plugins.mjs" "$PWD" "$(command -v pnpm)"
+WORK_SYSTEM_REFERENCE_PACKAGES="$PWD/apps/server/dist/included-plugins" \
+  pnpm exec playwright test -c apps/mobile/playwright.config.ts reports.spec.ts --project=chromium
+```
+
+## Conversation scope
+
+For a current server, the client requests `excludePrivateThreads` and, for feeds that include notification state, `excludeRunEvents`. The server applies these optional filters before counting and paginating. Ordinary direct messages and replies from workspace Cloud Agents remain in the feed. The defaults for other clients are unchanged.
+
+The phone requests `includeDiscussionScope` in `me.get`. Servers that return `supportsDiscussionScope` filter file anchors, entity discussions, table and row counts with the same rule. On older servers the app can still read the tables without sending unknown fields. Entity discussion previews which lack visibility information are omitted. Use a matching server build for complete coverage.
+
+The client sends `issueOnly: true` for transitions that could affect a linked pull request. The server checks the current file, data and mixed pull states under the issue lock. A `409 linked_pull_change` response cancels the update before any part of the edit is stored. Never retry by removing the flag. Use the matching server revision when testing these flows.
+
+## Remote reader contract
+
+The app uses the existing project commands for directory listings, text and images. The [project media endpoint](../server/src/modules/projects/media.ts) handles PDF documents up to 50 MiB and built-in audio and video formats up to 100 MiB. Update the workspace server alongside the clients to use those project readers.
+
+The native transport sends the project ID, a project-relative path and any authorized commit context. Only the server resolves the repository and opens the GitHub blob. It rechecks project membership, installation status and session validity during transfer. Refreshing an open file checks the current revision so an unchanged video can keep playing. Native transfers close on cancellation and sign-out. Attachment reads continue to use the conversation commands.
+
+The [document reader](../server/src/modules/structured-data/reader-document.ts) accepts a document source, revision and declared query, dropdown or metric name. The server reads the stored text and checks access to both the source and the referenced data. A file must belong to the active bundled Markdown reader. The app never runs a downloaded plugin package.
+
+The [command allowlist](public/commands.json) is packaged in both apps. Changes to it need corresponding protocol, permission and native bridge tests. Keep project writes, arbitrary SQL and plugin installation out of the mobile reader.

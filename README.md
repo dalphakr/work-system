@@ -292,6 +292,8 @@ To try it on one Mac, install **Work System Server**. It includes the app, the s
 
 **Starting a workspace?** Create the owner account. **Joining a team?** Open your invite to set up your own account.
 
+**On your phone?** [Build the iPhone or Android app](apps/mobile/README.md) to join discussions, update issues, and read files and database records on the go. Use the workspace address and account you already have.
+
 <p align="center">
   <a href="docs/assets/readme/setup.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/setup-dark.png"><img width="396" src="docs/assets/readme/setup.png" alt="Set up your workspace asks for a workspace name and owner account."></picture></a>
   <a href="docs/assets/readme/invitation.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/invitation-dark.png"><img width="396" src="docs/assets/readme/invitation.png" alt="An invited member joins Studio with a name and password."></picture></a>
