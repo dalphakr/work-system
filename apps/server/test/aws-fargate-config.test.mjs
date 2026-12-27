@@ -495,12 +495,27 @@ print(json.dumps({
 test("openDatabase connects with credential-free DATABASE_URL + PGUSER/PGPASSWORD without starting embedded Postgres", async (t) => {
   const hostDir = await mkdtemp(join(tmpdir(), "ws-fargate-pg-host-"));
   const clientDir = await mkdtemp(join(tmpdir(), "ws-fargate-pg-client-"));
-  t.after(() => rm(hostDir, { recursive: true, force: true }));
-  t.after(() => rm(clientDir, { recursive: true, force: true }));
+  // Node runs after hooks in registration order. Disconnect the remote
+  // client before stopping its host and removing the live data directory.
+  let hostDb, remote;
+  t.after(async () => {
+    try {
+      await remote?.close();
+    } finally {
+      try {
+        await hostDb?.close();
+      } finally {
+        await Promise.all(
+          [clientDir, hostDir].map((dir) =>
+            rm(dir, { recursive: true, force: true }),
+          ),
+        );
+      }
+    }
+  });
 
   // Start an isolated temporary PostgreSQL server via openDatabase to simulate RDS.
-  const hostDb = await openDatabase(hostDir);
-  t.after(() => hostDb.close());
+  hostDb = await openDatabase(hostDir);
 
   const password = (
     await readFile(join(hostDir, "postgres.secret"), "utf8")
@@ -527,11 +542,10 @@ test("openDatabase connects with credential-free DATABASE_URL + PGUSER/PGPASSWOR
 
   // Connect using the exact Fargate pattern: no credentials in DATABASE_URL,
   // username/password supplied via PGUSER/PGPASSWORD (ECS Secrets Manager).
-  const remote = await openDatabase(
+  remote = await openDatabase(
     clientDir,
     `postgres://127.0.0.1:${port}/postgres`,
   );
-  t.after(() => remote.close());
 
   const [row] = await remote.db.execute(sql`select 1 as ok`);
   assert.equal(Number(row?.ok), 1);
