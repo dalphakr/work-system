@@ -79,18 +79,16 @@ test("installed local folder assets use exact active project grants", async (t) 
       ),
     );
   const otherId = randomUUID();
-  await db
-    .insert(projects)
-    .values({
-      id: otherId,
-      workspaceId,
-      name: "Other",
-      identifier: "EXT",
-      repositoryId: "other",
-      repository: "test/other",
-      defaultBranch: "main",
-      visibility: "public",
-    });
+  await db.insert(projects).values({
+    id: otherId,
+    workspaceId,
+    name: "Other",
+    identifier: "EXT",
+    repositoryId: "other",
+    repository: "test/other",
+    defaultBranch: "main",
+    visibility: "public",
+  });
   const extensions = ["canvas", "png"];
   const fileTypes = [
     {
@@ -184,7 +182,7 @@ test("installed local folder assets use exact active project grants", async (t) 
   await assert.rejects(verify("ws-file://EXT/other.png"));
   await assert.rejects(select("ws-file://EXT/other.png"));
   await assert.rejects(select("ws-file://IMG/.hidden.mp4"));
-  await assert.rejects(select(folderUri + "/project.json"));
+  await assert.rejects(select(`${folderUri}/project.json`));
   await assert.rejects(verify(paint), { code: "not_found" });
   await select(paint);
   await select(asset);
@@ -196,8 +194,8 @@ test("installed local folder assets use exact active project grants", async (t) 
     await assert.rejects(verify(item, "write"), denied);
     await assert.rejects(verify(item, "delete"), denied);
   }
-  await assert.rejects(verify(asset + "/part.mp4"));
-  const document = await verify(folderUri + "/project.json", "write");
+  await assert.rejects(verify(`${asset}/part.mp4`));
+  const document = await verify(`${folderUri}/project.json`, "write");
   assert.deepEqual(document.writeRoot, { kind: "folder", uri: folderUri });
   assert.equal(document.folderAsset, undefined);
   const preview = await open({ entrypoint: "preview" });

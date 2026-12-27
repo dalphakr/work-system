@@ -17,9 +17,9 @@ export type FolderAsset = NonNullable<
 
 export async function checkFolderDocument(root: string, folder: FolderAsset) {
   if (!folderAssetPath(folder.path, folder.extensions)) throw missing();
-  const required=folder.required.map(item=>`${folder.path}/${item}`);
-  verifyParents(root,required);
-  if ((await ignoredProjectPaths(root,required)).size) throw missing();
+  const required = folder.required.map((item) => `${folder.path}/${item}`);
+  verifyParents(root, required);
+  if ((await ignoredProjectPaths(root, required)).size) throw missing();
   const entries = await customFileTree(
     root,
     listedFileExtension(folder.path),
@@ -42,7 +42,7 @@ export async function visibleAssets(
   );
   const visible = new Set<string>();
   if (!candidates.length) return visible;
-  const ignored = await ignoredProjectPaths(root,candidates);
+  const ignored = await ignoredProjectPaths(root, candidates);
   for (const path of candidates) {
     if (ignored.has(path)) continue;
     try {

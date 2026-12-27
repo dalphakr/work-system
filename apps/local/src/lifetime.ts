@@ -142,7 +142,12 @@ export async function ignoredProjectPaths(root: string, paths: string[]) {
   return new Set(result.split("\0").filter(Boolean));
 }
 
-function run(cwd: string, args: string[], extraEnv: Record<string, string>, mode?:"ignore") {
+function run(
+  cwd: string,
+  args: string[],
+  extraEnv: Record<string, string>,
+  mode?: "ignore",
+) {
   checkSession();
   const scope = lifetime.getStore();
   return new Promise<string>((resolve, reject) => {
@@ -229,7 +234,11 @@ function run(cwd: string, args: string[], extraEnv: Record<string, string>, mode
         resolve("");
         return;
       }
-      if (code === 0 && clean && (mode !== "ignore" || (output.length && !errors.length))) {
+      if (
+        code === 0 &&
+        clean &&
+        (mode !== "ignore" || (output.length && !errors.length))
+      ) {
         resolve(Buffer.concat(output).toString());
         return;
       }
