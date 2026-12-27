@@ -122,23 +122,17 @@ test("a file and its posted copy show the applied market and keep independent fi
     // The chart can replace the first SVG as its font and container settle.
     // Sample only the live path, never a detached node's empty style.
     await expect(bar).toHaveCSS("fill", "rgb(245, 73, 0)");
-    // A solitary category stays centered in its full-width band.
-    await expect
-      .poll(async () => {
-        const shape = await bar.boundingBox();
-        // A previous press can leave the same city in the tooltip.
-        const label = await chart
-          .locator(".recharts-xAxis")
-          .getByText(city, { exact: true })
-          .first()
-          .boundingBox();
-        if (!shape || !label) return false;
-        return (
-          Math.abs(shape.width - 40) < 1 &&
-          Math.abs(shape.x + shape.width / 2 - label.x - label.width / 2) < 2
-        );
-      })
-      .toBe(true);
+    // Read the live axis label and mark together. Recharts puts its text
+    // in a separate SVG layer and repeats the category in the tooltip.
+    await expect.poll(() => chart.evaluate((root, name) => {
+      const shape = root.querySelector(".recharts-bar-rectangle path")?.getBoundingClientRect();
+      const tick = Array.from(root.querySelectorAll("svg text")).find((node)=>node.textContent===name)?.getBoundingClientRect();
+      if (!shape || !tick) return;
+      return {
+        width: Math.round(shape.width),
+        centered: Math.abs(shape.left + shape.width/2 - tick.left - tick.width/2)<2,
+      };
+    }, city)).toEqual({ width: 40, centered:true });
   };
   try {
     await login(page, scenario.origin, scenario.password, scenario.email);
