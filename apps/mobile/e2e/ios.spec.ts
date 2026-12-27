@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { startIssueRace } from "./issue-race";
 import { test } from "./samples";
 
 test.skip(
@@ -50,11 +51,39 @@ test("the native iPhone app talks to the same workspace as Android", async ({
   expect(await scenario.exerciseRecovery()).toBe("recovery-ready");
   // The test sends one reply from the other account only after the
   // simulator has opened the thread. A cached first page cannot pass.
-  const path = "/" + randomUUID();
+  const path = `/${randomUUID()}`;
+  const confirmation = randomUUID();
   let posted = false;
   let interrupted = false;
   let firstAttempt = 0;
+  let race: Awaited<ReturnType<typeof startIssueRace>> | undefined;
+  let verifiedRefusal = false;
+  const edit = { priority: "low" } as const;
   const peer = createServer(async (request, response) => {
+    if (request.method === "POST" && request.url === `${path}/mixed` && !race) {
+      try {
+        race = await startIssueRace(scenario, "mixed");
+        response.writeHead(204).end();
+      } catch {
+        response.writeHead(500).end();
+      }
+      return;
+    }
+    if (
+      request.method === "POST" &&
+      request.url === `${path}/rejected` &&
+      race &&
+      !verifiedRefusal
+    ) {
+      try {
+        await race.verifyRefused(edit);
+        verifiedRefusal = true;
+        response.writeHead(204).end();
+      } catch {
+        response.writeHead(500).end();
+      }
+      return;
+    }
     if (
       request.method === "POST" &&
       request.url === `${path}/interrupt` &&
@@ -77,7 +106,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     posted = true;
     try {
       await scenario.guest(c.createThread.name, {
-        id: randomUUID(),
+        id: confirmation,
         parentThreadId: scenario.threadId,
         body: "The schedule is confirmed.",
       });
@@ -133,6 +162,21 @@ test("the native iPhone app talks to the same workspace as Android", async ({
         v.authorId === scenario.peerId,
     ),
   ).toHaveLength(1);
+  // The simulator replies to the newly arrived message rather than the
+  // original thread. Verify the recipient and file from the peer account.
+  const nested = c.listReplies.output.parse(
+    await scenario.guest(c.listReplies.name, { threadId: confirmation }),
+  ).threads;
+  expect(nested).toHaveLength(1);
+  expect(nested[0]?.authorId).toBe(scenario.memberId);
+  expect(nested[0]?.body).toContain("Reference for");
+  expect(nested[0]?.body).toContain(`member://${scenario.peerId}`);
+  expect(nested[0]?.file_mentions?.map((file) => file.path)).toEqual([
+    "README.md",
+  ]);
+  expect(replies.threads.some((t) => t.body.includes("Reference for"))).toBe(
+    false,
+  );
   const received = c.listReplies.output.parse(
     await scenario.guest(c.listReplies.name, { threadId: scenario.timelineId }),
   );
@@ -156,4 +200,12 @@ test("the native iPhone app talks to the same workspace as Android", async ({
   const sample = "Sent from the iPhone simulator";
   expect(other.threads.filter((v) => v.body === sample)).toHaveLength(1);
   expect(replies.threads.some((v) => v.body === sample)).toBe(false);
+  expect(verifiedRefusal).toBe(true);
+  if (!race)
+    throw Error("The simulator did not exercise the late mixed pull request.");
+  await race.verifyExplicitSave(edit);
+  expect(scenario.issueAttempts[1]).toEqual({
+    threadId: scenario.threadId,
+    ...edit,
+  });
 });

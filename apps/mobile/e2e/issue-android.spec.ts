@@ -20,7 +20,7 @@ for (const kind of ["files", "data", "mixed"] as const) {
     if (!serial?.startsWith("emulator-"))
       throw Error("Use a dedicated emulator.");
     const app = "app.worksystem.mobile.debug";
-    const component = app + "/app.worksystem.mobile.MainActivity";
+    const component = `${app}/app.worksystem.mobile.MainActivity`;
     if (kind !== "files") {
       const shell = (...args: string[]) =>
         execFileSync("adb", ["-s", serial, "shell", ...args], {
@@ -87,7 +87,6 @@ for (const kind of ["files", "data", "mixed"] as const) {
           .click();
       }
       const form = page.getByRole("dialog").last();
-      const status = form.getByRole("combobox", { name: /^Status/ });
       const menu = form.getByRole("button", { name: /^Status:/ });
       const labels = {
         todo: "To-do",
@@ -95,24 +94,14 @@ for (const kind of ["files", "data", "mixed"] as const) {
         closed: "Closed",
         completed: "Completed",
       };
-      // The linked-pull refresh may replace the simple menu with the native select.
       const expectStatus = async (next: keyof typeof labels) => {
-        await expect(menu.or(status)).toBeVisible();
-        if (await menu.isVisible()) {
-          await expect(menu).toHaveAccessibleName(`Status: ${labels[next]}`);
-        } else {
-          await expect(status).toHaveValue(next);
-        }
+        await expect(menu).toHaveAccessibleName(`Status: ${labels[next]}`);
       };
       const chooseStatus = async (next: keyof typeof labels) => {
-        if (await menu.isVisible()) {
-          await menu.click();
-          await form
-            .getByRole("button", { name: labels[next], exact: true })
-            .click();
-        } else {
-          await status.selectOption(next);
-        }
+        await menu.click();
+        await form
+          .getByRole("button", { name: new RegExp(`^${labels[next]}`) })
+          .click();
         await expectStatus(next);
       };
       const priority = form.getByRole("button", { name: /^Priority:/ });
@@ -132,10 +121,24 @@ for (const kind of ["files", "data", "mixed"] as const) {
         );
       };
       const title = form.getByLabel("Title", { exact: true });
-      const assignee = form
-        .locator("button.m-issue-choice[aria-haspopup=dialog]")
-        .filter({ hasText: /Jinsu Choi|Anna Park|No assignee/ });
-      const date = form.getByLabel("Due date");
+      const assignee = form.getByRole("button", { name: /^Assignee: / });
+      const date = form.getByRole("button", {
+        name: /^(Set due date|Due date:)/,
+      });
+      const nextDate = await page.evaluate(() => {
+        const d = new Date();
+        d.setDate(19);
+        d.setMonth(d.getMonth() + 1);
+        const iso = [
+          d.getFullYear(),
+          String(d.getMonth() + 1).padStart(2, "0"),
+          19,
+        ].join("-");
+        return {
+          iso,
+          label: d.toLocaleDateString("en-US", { dateStyle: "long" }),
+        };
+      });
       const save = form.getByRole("button", { name: "Save", exact: true });
       await expectStatus("todo");
       const changes =
@@ -146,7 +149,7 @@ for (const kind of ["files", "data", "mixed"] as const) {
               priority: "low" as const,
             }
           : kind === "data"
-            ? { priority: "low" as const, dueDate: "2027-04-19" }
+            ? { priority: "low" as const, dueDate: nextDate.iso }
             : { assigneeId: null, priority: "medium" as const };
       if (kind === "mixed") await choosePriority("none");
       if (changes.title) {
@@ -171,7 +174,14 @@ for (const kind of ["files", "data", "mixed"] as const) {
         await title.press("End");
         await s.guest(c.save.name, { threadId: s.threadId });
       }
-      if (changes.dueDate) await date.fill(changes.dueDate);
+      if (changes.dueDate) {
+        await date.click();
+        await form.getByRole("button", { name: "Next month" }).click();
+        await form
+          .getByRole("button", { name: nextDate.label, exact: true })
+          .click();
+        await expect(date).toHaveAccessibleName(`Due date: ${nextDate.label}`);
+      }
       const assigneeName = changes.assigneeId ? "Anna Park" : "No assignee";
       if (changes.assigneeId !== undefined) {
         await assignee.click();
@@ -188,10 +198,11 @@ for (const kind of ["files", "data", "mixed"] as const) {
       await s.guest(c.addReaction.name, { threadId: s.replyId, emoji: "👍" });
       await press(device, save);
       await race.verifyRefused(changes);
-      if (kind === "mixed") {
-        await expect(form.getByRole("alert")).toContainText("pull request");
-        await form.getByRole("button", { name: "OK", exact: true }).click();
-      }
+      await expect(form.getByRole("alert")).toContainText(
+        "pull requests changed",
+      );
+      await expect(form.getByRole("alert")).toContainText("computer");
+      await form.getByRole("button", { name: "OK", exact: true }).click();
       if (kind === "data") {
         const running = () =>
           device
@@ -234,13 +245,15 @@ for (const kind of ["files", "data", "mixed"] as const) {
         await expect.poll(running).toBe(original);
         await s.owner(c.addReaction.name, { threadId: s.replyId, emoji: "🎉" });
       }
-      const alert = form.getByRole("alert");
-      await expect(alert).toContainText("desktop");
-      await expect(alert).toContainText("Nothing was saved.");
-      await expectStatus(race.status);
-      await expect(save).toBeDisabled();
+      const alert = form
+        .getByRole("status")
+        .filter({ hasText: "Finish this change on a computer." });
+      await expect(alert).toBeVisible();
+      await expectStatus("todo");
+      await expect(save).toBeEnabled();
       if (changes.title) await expect(title).toHaveValue(changes.title);
-      if (changes.dueDate) await expect(date).toHaveValue(changes.dueDate);
+      if (changes.dueDate)
+        await expect(date).toHaveAccessibleName(`Due date: ${nextDate.label}`);
       if (changes.assigneeId !== undefined)
         await expect(assignee).toContainText(assigneeName);
       if (changes.priority)
@@ -252,8 +265,6 @@ for (const kind of ["files", "data", "mixed"] as const) {
         await choosePriority("low");
         await expect(alert).toBeVisible();
       }
-      await chooseStatus("todo");
-      await expect(alert).toHaveCount(0);
       expect(s.issueResponses).toEqual([409]);
       await press(device, save);
       await race.verifyExplicitSave(changes);

@@ -810,6 +810,68 @@ final class PhoneFlow: XCTestCase {
         // Faster than the polling interval, without reopening the thread.
         p.text("The schedule is confirmed.")
         p.capture("160-live-reply")
+        // Keep the draft on the parent. The two references belong only
+        // to a reply to the newly arrived message.
+        let latest = p.web.buttons["New replies"].firstMatch
+        if latest.exists && latest.isHittable { latest.tap() }
+        p.text("The schedule is confirmed.").tap()
+        p.wait(p.button("Reply to Anna Park"), "Open the incoming reply as a thread")
+        let nested = p.composer()
+        nested.tap()
+        p.wait(p.app.keyboards.firstMatch, "Nested reply keyboard")
+        nested.typeText("Reference for @Anna")
+        let person = p.web.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH[c] %@", "Anna Park,"
+        )).firstMatch
+        p.wait(person, "Anna Park in mention results").tap()
+        p.exact("Attach")
+        p.menu("Link a project file")
+        p.tap("README.md")
+        p.exact("Send")
+        p.text("Reference for")
+        p.back()
+        p.waitForDraft("The first column should stay visible.")
+    }
+
+    @MainActor
+    func test14MetadataAfterLink() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.thread()
+        let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
+        func checkpoint(_ path: String) throws {
+            let url = try XCTUnwrap(URL(string: endpoint + "/" + path))
+            guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            let done = expectation(description: "Issue checkpoint: " + path)
+            URLSession.shared.dataTask(with: req) { _, response, error in
+                XCTAssertNil(error)
+                XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
+                done.fulfill()
+            }.resume()
+            wait(for: [done], timeout: 20)
+        }
+        p.tap("Edit issue, DSH-001")
+        p.tap("Priority: High")
+        p.menuAction("Low").tap()
+        p.wait(p.button("Priority: Low"), "Priority selection")
+        p.tap("Status: To-do")
+        p.menuAction("Completed").tap()
+        p.wait(p.button("Status: Completed"), "Pending status change")
+        try checkpoint("mixed")
+        p.exact("Save")
+        p.text("pull requests changed")
+        p.capture("171-mixed-refusal")
+        try checkpoint("rejected")
+        p.exact("OK")
+        p.wait(p.button("Status: To-do"), "Keep the stored status")
+        p.wait(p.button("Priority: Low"), "Keep the authorized edit")
+        p.text("Finish this change on a computer.")
+        p.capture("172-kept-fields")
+        p.exact("Save")
+        p.wait(p.button("Edit issue, DSH-001"), "Return to the issue")
+        p.waitForDraft("The first column should stay visible.")
     }
 
     @MainActor

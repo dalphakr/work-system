@@ -398,7 +398,12 @@ test("sharing, editing, nested replies and deliberate deletion update the other 
   await expect(dialog(page).locator("textarea")).toHaveValue(
     "Here is the original.",
   );
-  await dialog(page).getByRole("button", { name: "Try again" }).click();
+  await expect(dialog(page).getByRole("alert")).toContainText(
+    "Couldn't share this thread.",
+  );
+  await dialog(page)
+    .getByRole("button", { name: "Share", exact: true })
+    .click();
   await expect(dialog(page)).toHaveCount(0);
   expect((await shared()).map((row) => row.id)).toEqual(
     first.map((row) => row.id),
@@ -521,6 +526,84 @@ test("deleting the open topic returns to its channel without leaving a stale com
   expect(
     listed.threads.filter((t) => t.id === topic.id && !t.deletedAt),
   ).toHaveLength(0);
+});
+
+test("a failed delete stays with its message while the peer responds and the author keeps or retries it", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  const first = "Use the September brief.";
+  const other = "Archive the July brief.";
+  const incoming = "We still need both references.";
+  const make = async (body: string) =>
+    c.createThread.output.parse(
+      await scenario.owner(c.createThread.name, {
+        channelId: scenario.channelId,
+        id: randomUUID(),
+        body,
+      }),
+    );
+  const keep = await make(first);
+  const remove = await make(other);
+  await signIn(page, scenario);
+  await text(page, "discussion").click();
+  const article = (body: string) =>
+    page
+      .getByRole("article")
+      .filter({ has: page.getByText(body, { exact: true }) });
+  const failed = async (body: string) => {
+    const card = article(body);
+    await card
+      .getByRole("button", { name: "Message actions for Jinsu Choi" })
+      .click();
+    await button(page, "Delete").click();
+    const blocked = phone.delayNext(c.deleteThread.name, "request");
+    await dialog(page)
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
+    try {
+      await expect.poll(() => blocked.received).toBe(true);
+      await expect(card).toHaveAttribute("aria-busy", "true");
+    } finally {
+      blocked.reject = true;
+      blocked.release();
+    }
+    await expect(card.getByRole("alert")).toContainText(
+      "Couldn't delete this thread.",
+    );
+  };
+  await failed(first);
+  await failed(other);
+  await scenario.guest(c.createThread.name, {
+    id: randomUUID(),
+    channelId: scenario.channelId,
+    body: incoming,
+  });
+  await expect(article(incoming)).toBeAttached();
+  await expect(article(incoming).getByRole("alert")).toHaveCount(0);
+  await article(first).getByRole("button", { name: "Cancel" }).click();
+  await expect(article(first).getByRole("alert")).toHaveCount(0);
+  await expect(article(other).getByRole("alert")).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath("168-delete-after-peer-post.png"),
+  });
+  await article(other).getByRole("button", { name: "Try again" }).click();
+  await expect(article(other)).toHaveCount(0);
+  await expect(article(first)).toBeVisible();
+  const visible = c.listThreads.output
+    .parse(
+      await scenario.guest(c.listThreads.name, {
+        channelId: scenario.channelId,
+      }),
+    )
+    .threads.filter((item) => !item.deletedAt)
+    .map((item) => item.id);
+  expect(visible).toContain(keep.id);
+  expect(visible).not.toContain(remove.id);
+  expect(
+    phone.commands.filter((cmd) => cmd === c.deleteThread.name),
+  ).toHaveLength(3);
 });
 
 test("marking a thread unread survives the return to the channel", async ({
@@ -950,7 +1033,11 @@ test("a public database is readable on a phone without joining or acquiring writ
     el.scrollLeft = 96;
     return el.scrollLeft;
   });
-  await text(page, "1001").click();
+  expect(distance).toBeGreaterThan(0);
+  // Tap the pinned cell without scrolling the hidden columns back into view.
+  const key = await text(page, "1001").boundingBox();
+  if (!key) throw Error("The pinned row key was not visible");
+  await page.touchscreen.tap(key.x + key.width / 2, key.y + key.height / 2);
   await expect(
     page.locator(".dr-row").getByText("Anna Park", { exact: true }),
   ).toBeVisible();
