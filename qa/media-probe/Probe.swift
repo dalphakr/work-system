@@ -28,6 +28,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, WKNavigationDeleg
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
+        step("Creating browser")
         let browser = WKWebView(frame: .zero, configuration: config)
         let screen = UIViewController()
         screen.view = browser
@@ -35,11 +36,23 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, WKNavigationDeleg
         window?.rootViewController = screen
         window?.makeKeyAndVisible()
         browser.navigationDelegate = self
-        browser.loadHTMLString("<!doctype html><meta name='viewport' content='width=device-width'><body></body>",
-                               baseURL:URL(string:"work-system-local://bundle/"))
+        step("Loading bundle")
+        browser.loadFileURL(Bundle.main.bundleURL.appendingPathComponent("index.html"),
+                            allowingReadAccessTo:Bundle.main.bundleURL)
+    }
+
+    private func report(_ error: Error) {
+        try? String(describing:error).write(to:folder.appendingPathComponent("failure.txt"),atomically:true,encoding:.utf8)
+    }
+    func webView(_ webView:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error) {
+        report(error)
+    }
+    func webView(_ webView:WKWebView,didFail navigation:WKNavigation!,withError error:Error) {
+        report(error)
     }
 
     func webView(_ browser: WKWebView, didFinish navigation: WKNavigation!) {
+        step("Loaded")
         Task {
             do {
                 for (ext,mime) in [("wav","audio/wav"),("m4a","audio/mp4"),("flac","audio/flac")] {

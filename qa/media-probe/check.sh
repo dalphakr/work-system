@@ -21,6 +21,7 @@ with wave.open(str(root/'silence.wav'),'wb') as f:
     MinimumOSVersion='18.0', LSRequiresIPhoneOS=True,
 )))
 PY
+echo '<!doctype html><meta name="viewport" content="width=device-width"><body></body>' > "$target/index.html"
 cp passive.js "$target"
 afconvert -f m4af -d aac "$target/silence.wav" "$target/silence.m4a"
 afconvert -f flac -d flac "$target/silence.wav" "$target/silence.flac"
@@ -47,6 +48,7 @@ for _ in {1..95}; do
     if test -f "$data/Documents/failure.txt";then cat "$data/Documents/failure.txt";exit 1;fi
     if test -s "$data/Documents/observations.json";then break;fi
     if test -f "$data/Documents/step.txt";then cp "$data/Documents/step.txt" "$out";fi
+    if [ -e "$out/step.txt" ]; then cat "$out/step.txt";echo;fi
     sleep 2
 done
 cp "$data/Documents/observations.json" "$out"
