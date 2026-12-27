@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -296,6 +297,15 @@ final class WorkspaceSession {
                 registration = current
             }
             return true
+        case "homeRowsKey":
+            guard let current = registration, current.origin == origin, !current.cookie.isEmpty,
+                  let workspace = args["workspace"] as? String, !workspace.isEmpty,
+                  let member = args["member"] as? String, !member.isEmpty else {
+                throw MobileError.staleSession
+            }
+            let scope = try JSONSerialization.data(withJSONObject: [origin, workspace, member],
+                                                   options: [.withoutEscapingSlashes])
+            return SHA256.hash(data: scope).map { String(format: "%02x", $0) }.joined()
         case "clear": try clear(); return true
         case "stream":
             guard let streamId = args["stream"] as? String, let after = args["after"] as? Int else {

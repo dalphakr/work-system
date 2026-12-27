@@ -133,9 +133,10 @@ export async function activateHomeCounts(
     member: Pick<Session["member"], "id">;
     workspace: Pick<Session["workspace"], "id">;
   },
+  appleKey?: () => Promise<string>,
 ) {
   const { signal } = api.lifetime;
-  if (api.platform !== "android" || signal.aborted) return;
+  if (signal.aborted) return;
   const current: Owner = { signal };
   owner = current;
   signal.addEventListener(
@@ -146,17 +147,24 @@ export async function activateHomeCounts(
     { once: true },
   );
   try {
-    const scope = JSON.stringify([api.origin, me.workspace.id, me.member.id]);
-    const hash = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(scope),
-    );
-    if (owner !== current) return;
-    current.key =
-      prefix +
-      Array.from(new Uint8Array(hash), (byte) =>
-        byte.toString(16).padStart(2, "0"),
-      ).join("");
+    // WebKit can withhold SubtleCrypto on the app's custom URL scheme.
+    // Both paths derive only a storage namespace, never an access token.
+    const key =
+      api.platform === "ios" && appleKey
+        ? await appleKey()
+        : Array.from(
+            new Uint8Array(
+              await crypto.subtle.digest(
+                "SHA-256",
+                new TextEncoder().encode(
+                  JSON.stringify([api.origin, me.workspace.id, me.member.id]),
+                ),
+              ),
+            ),
+            (byte) => byte.toString(16).padStart(2, "0"),
+          ).join("");
+    if (owner !== current || !/^[a-f0-9]{64}$/.test(key)) return;
+    current.key = prefix + key;
     const counts = await restoreCounts(current, current.key);
     if (owner === current) current.counts = counts;
   } catch {

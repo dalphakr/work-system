@@ -64,7 +64,17 @@ type Credentials = {
 
 async function signedInSession(api: Workspace) {
   const session = await api.call(account.getSession, {});
-  await activateHomeCounts(api, session);
+  await activateHomeCounts(api, session, () =>
+    native<string>(
+      "homeRowsKey",
+      {
+        origin: api.origin,
+        workspace: session.workspace.id,
+        member: session.member.id,
+      },
+      api.lifetime.signal,
+    ),
+  );
   return session;
 }
 
@@ -75,7 +85,7 @@ export async function restore(
     return { api, session: await signedInSession(api) };
   } catch (error) {
     if (!(error instanceof RequestError && error.status === 401)) throw error;
-    if (api.platform === "android") clearHomeCounts();
+    clearHomeCounts();
     return { api, info: await api.call(account.getInfo, {}) };
   }
 }
@@ -150,8 +160,8 @@ export function Connect({
   const task = useTask();
   // Also clear the last shape if the device no longer has a workspace.
   useLayoutEffect(() => {
-    if (platform === "android" && !saved) clearHomeCounts();
-  }, [platform, saved]);
+    if (!saved) clearHomeCounts();
+  }, [saved]);
   const [pending, setPending] = useState(saved);
   const [address, setAddress] = useState(saved?.api.origin ?? origin ?? "");
   const [local, setLocal] = useState(false);

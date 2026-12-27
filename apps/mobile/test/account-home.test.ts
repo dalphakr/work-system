@@ -159,6 +159,19 @@ test("Only counts survive restart, and registration changes, expiry and removal 
   clearHomeCounts();
   assert.equal(homeCounts(next), undefined);
   assert.deepEqual([...data.entries()], [["appearance", "dark"]]);
+  // The iPhone app uses its registered native namespace, even if WebKit
+  // does not expose crypto.subtle on the bundled document scheme.
+  const iphone = () => ({ ...registration(), platform: "ios" as const });
+  const a = iphone(),
+    b = iphone(),
+    c = iphone();
+  await activateHomeCounts(a, me, async () => "a".repeat(64));
+  rememberHomeCounts(a, counts);
+  await activateHomeCounts(b, me, async () => "a".repeat(64));
+  assert.deepEqual(homeCounts(b), counts);
+  await activateHomeCounts(c, me, async () => "b".repeat(64));
+  assert.equal(homeCounts(c), undefined);
+  assert.deepEqual([...data.entries()], [["appearance", "dark"]]);
 });
 
 const first = "cccccccc-cccc-4ccc-accc-cccccccccccc";

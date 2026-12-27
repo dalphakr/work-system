@@ -457,11 +457,10 @@ export function Home() {
     new Set<string>(),
   );
   const { api } = ui;
-  const android = api.platform === "android";
   const pending = projects.isPending || channels.isPending;
   // Swap the two sections together even if one request returns early.
   // Failed reads keep their own recovery paths.
-  const loading = android && pending && !channels.isError && !projects.isError;
+  const loading = pending && !channels.isError && !projects.isError;
   const known = loading ? homeCounts(api) : undefined;
   const placeholders = useMemo(
     () => (loading ? placeholderRows(known) : undefined),
@@ -484,7 +483,7 @@ export function Home() {
     return { workspace, byProject, others };
   }, [channels.data]);
   useEffect(() => {
-    if (!android || !channels.isSuccess || !projects.isSuccess) return;
+    if (!channels.isSuccess || !projects.isSuccess) return;
     rememberHomeCounts(api, {
       workspace: workspace.length,
       projects: projects.data.projects.map(({ id }) =>
@@ -492,7 +491,6 @@ export function Home() {
       ),
     });
   }, [
-    android,
     api,
     channels.isSuccess,
     projects.isSuccess,

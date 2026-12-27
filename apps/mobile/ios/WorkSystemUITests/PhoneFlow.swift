@@ -346,6 +346,8 @@ final class PhoneFlow: XCTestCase {
                 p.exact("Try again")
                 p.text("Kicking off the mobile pass")
                 p.capture("82-feed-recovered")
+            } else if label == "Sent" {
+                p.wait(p.button("Campaign notes.md"), "Sent row includes filenames hidden in overflow")
             }
             p.waitUntilLoaded()
             p.capture(name)
