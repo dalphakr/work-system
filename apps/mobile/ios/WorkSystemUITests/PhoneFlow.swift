@@ -258,13 +258,10 @@ private final class Phone {
     }
 
     func firstOrder() -> XCUIElement {
-        // Read a stable row, not a snapshot between the skeleton and the grid.
-        // Both appearances still check the same visible record and its action.
-        _ = wait(app.navigationBars.buttons["mobile.action"].firstMatch, "Orders menu")
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.25))
-        return wait(web.buttons.matching(NSPredicate(
-            format: "label == %@", "Row 1. id, 1001. Open details"
-        )).firstMatch, "First order")
+        // Resolve the pinned row by its exact accessible label. A general
+        // predicate snapshots every cell while the first page is loading.
+        let row = web.buttons["Row 1. id, 1001. Open details"].firstMatch
+        return wait(row, "First order")
     }
 
     func assets() {
