@@ -42,6 +42,7 @@ type Sender = ReturnType<typeof sender>;
 export interface Scenario {
   origin: string;
   exerciseRecovery(): Promise<string>;
+  pauseDirectory(): Promise<{ busy: Promise<string>; release(): void }>;
   connectAgent(): Promise<string>;
   answerMention(): Promise<string>;
   linkOnEdit(
@@ -516,6 +517,16 @@ export const test = base.extend<{ scenario: Scenario }>({
           const result = receive();
           child.send("recovery");
           return result;
+        },
+        async pauseDirectory() {
+          const ready = receive();
+          child.send("pause-directory");
+          if ((await ready) !== "directory-ready")
+            throw Error("Failed to pause the directory");
+          return {
+            busy: receive(),
+            release: () => child.send("resume-directory"),
+          };
         },
         connectAgent() {
           const result = receive();

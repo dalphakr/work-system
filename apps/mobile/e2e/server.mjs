@@ -199,14 +199,31 @@ function linkOnEdit({ projectId, channelId, authorId, issueId, kind, state }) {
   });
   process.send?.("link-ready");
 }
+let resumeDirectory;
+function pauseDirectory() {
+  const gate = new Promise((release) => {
+    resumeDirectory = release;
+  });
+  let remaining = 5;
+  const hold = async () => {
+    if (--remaining > 0) server.beforeNextCommand("member.list", hold);
+    else process.send?.("workers-busy");
+    await gate;
+  };
+  server.beforeNextCommand("member.list", hold);
+  process.send?.("directory-ready");
+}
 process.on("message", (message) => {
   if (message === "seed") void run();
+  else if (message === "pause-directory") pauseDirectory();
+  else if (message === "resume-directory") resumeDirectory?.();
   else if (message === "recovery") exerciseRecovery();
   else if (message?.connectAgent) void connectAgent(message.connectAgent);
   else if (message === "answerMention") void answerMention();
   else if (message?.linkOnEdit) linkOnEdit(message.linkOnEdit);
 });
 process.once("disconnect", async () => {
+  resumeDirectory?.();
   await stop();
   server.server.closeAllConnections();
   for (const fn of cleanup.reverse()) await fn();

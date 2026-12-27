@@ -34,9 +34,58 @@ test("a cancelled GitHub read releases the handle and a full-size recording stay
     await button("Project Files");
     await tap("Dashboard");
     await tap("assets");
+    if (phone) {
+      // Occupy all five Android transport workers. Each rapid Back then
+      // cancels an operation before it has an HTTP call to close.
+      const held = await scenario.pauseDirectory();
+      try {
+        await view.evaluate((origin) => {
+          const { WorkSystemMobile } = window as Window & {
+            WorkSystemMobile?: { postMessage(data: string): void };
+          };
+          if (!WorkSystemMobile) throw Error("Missing Android transport");
+          for (let i = 0; i < 5; i++) {
+            WorkSystemMobile.postMessage(
+              JSON.stringify({
+                id: `test-directory-${i}`,
+                op: "command",
+                origin,
+                name: "member.list",
+                body: {},
+              }),
+            );
+          }
+        }, scenario.origin);
+        await expect(
+          Promise.race([
+            held.busy,
+            new Promise((resolve) =>
+              setTimeout(() => resolve("timeout"), 15000).unref(),
+            ),
+          ]),
+        ).resolves.toBe("workers-busy");
+        for (let i = 0; i < 4; i++) {
+          await tap("Campaign.pdf");
+          await view
+            .getByText(/Opening file/)
+            .first()
+            .waitFor();
+          await button("Back");
+        }
+      } finally {
+        held.release();
+      }
+    }
     await tap("Too large.pdf");
     await expect(view.getByRole("alert")).toContainText(/too large/i);
     await button("Back");
+    if (phone) {
+      // The closed documents did not occupy any of the four handles.
+      await tap("Campaign.pdf");
+      await view.getByRole("button", { name: "Next page" }).waitFor();
+      await expect.poll(() => scenario.mediaResponses).toEqual([413, 200]);
+      await button("Back");
+    }
     const opening = host?.delayNext("mediaOpen");
     await tap("Long recording.wav");
     await view
