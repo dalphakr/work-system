@@ -71,7 +71,7 @@ export async function listenToCommands(t, db, registry, secret) {
     setupCode: "",
   });
   registerCommandHttp(app, db, registry, requestState);
-  registerProjectMediaHttp(app, db, requestState);
+  registerProjectMediaHttp(app, db, registry, requestState);
   app.get("/api/avatars/:id", (c) => {
     const state = requestState(c.req.raw, c.env.incoming.socket.remoteAddress);
     return db.transaction((tx) => avatarResponse(tx, state, c.req.param("id")));

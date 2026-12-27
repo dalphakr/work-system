@@ -21,6 +21,7 @@ import {
   type CommandContext,
   CommandError,
   isAgentActor,
+  type Registry,
 } from "../../registry.ts";
 import { principal, type RequestState, unauthorized } from "../account/auth.ts";
 import { currentRequest, requests } from "../account/request.ts";
@@ -28,7 +29,7 @@ import { rangeOf, sliceStream } from "../plugins/media.ts";
 import { bindProjectRef } from "../plugins/ref-origin.ts";
 import { requireGithubRepository, requireProject } from "./access.ts";
 import type { Entry } from "./file-tree.ts";
-import { resolveProjectMedia } from "./files.ts";
+import { projectMediaIndex, resolveProjectMedia } from "./files.ts";
 import {
   GithubError,
   githubApp,
@@ -256,9 +257,10 @@ async function openMedia(
 export function registerProjectMediaHttp(
   app: Hono<{ Bindings: HttpBindings }>,
   db: Database,
+  registry: Registry,
   requestState: (request: Request, peer: string) => RequestState,
 ) {
-  const entries = new Map<string, Entry>();
+  const entries = projectMediaIndex(registry);
   app.post(
     projectMediaPath,
     bodyLimit({

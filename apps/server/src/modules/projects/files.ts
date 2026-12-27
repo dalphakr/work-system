@@ -1,5 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { matchingProjectFileTypes } from "@work-system/protocol/plugins";
+import { projectMediaFormat } from "@work-system/protocol/project-media";
 import {
   fileCommands as c,
   relativeFilePath,
@@ -211,25 +212,60 @@ export async function readProjectFileAtCommit(
 type MediaRange = { start: number; end: number };
 const blobSha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 
+const mediaIndexes = new WeakMap<Registry, Map<string, Entry>>();
+const entryLimit = 512;
+
+export function projectMediaIndex(registry: Registry) {
+  let index = mediaIndexes.get(registry);
+  if (!index) {
+    index = new Map();
+    mediaIndexes.set(registry, index);
+  }
+  return index;
+}
+
+function entryKey(project: Remote["project"], tree: string, path: string) {
+  return JSON.stringify([
+    project.workspaceId,
+    project.id,
+    project.repositoryId,
+    tree,
+    path,
+  ]);
+}
+
+function remember(entries: Map<string, Entry>, key: string, item: Entry) {
+  if (entries.size >= entryLimit && !entries.has(key)) {
+    const first = entries.keys().next();
+    if (!first.done) entries.delete(first.value);
+  }
+  entries.set(key, item);
+}
+
 // A refresh must ask the authorized repository for its current root. Once
 // that root supplies a directory SHA, a child of that Git tree is immutable.
 // Keep single entries, never entire directories, permissions, tokens or bytes.
 function mediaPath(repo: Remote, root: string, entries: Map<string, Entry>) {
   const { project, readTree } = repo;
   let top: ReturnType<typeof readTree> | undefined;
+  const listed = async (path: string) => {
+    const slash = path.indexOf("/");
+    if (slash < 0) return;
+    top ??= readTree(root);
+    const directory = await top;
+    const parent = directory.tree.find(
+      (item) => item.path === path.slice(0, slash),
+    );
+    if (parent?.type === "tree" && parent.mode === "040000")
+      return entries.get(entryKey(project, directory.sha, path));
+  };
   const readEntry = async (sha: string, name: string) => {
     if (sha === root) {
       // The folder-handler check and blob lookup must see the same branch.
       top ??= readTree(root);
       return (await top).tree.find((item) => item.path === name);
     }
-    const key = JSON.stringify([
-      project.workspaceId,
-      project.id,
-      project.repositoryId,
-      sha,
-      name,
-    ]);
+    const key = entryKey(project, sha, name);
     const cached = entries.get(key);
     if (cached) return cached;
     const directory = await readTree(sha);
@@ -240,15 +276,11 @@ function mediaPath(repo: Remote, root: string, entries: Map<string, Entry>) {
       !directory.truncated &&
       blobSha.safeParse(sha).success
     ) {
-      if (entries.size >= 512) {
-        const first = entries.keys().next();
-        if (!first.done) entries.delete(first.value);
-      }
-      entries.set(key, item);
+      remember(entries, key, item);
     }
     return item;
   };
-  return { ...repo, root, readEntry };
+  return { ...repo, root, readEntry, listed };
 }
 
 // The host verifies the session, signed view, PR ref and size limit on each
@@ -262,10 +294,11 @@ export async function resolveProjectMedia(
   const repo = await remote(ctx, projectId);
   const root =
     ref === undefined ? repo.root : await resolveCommitTree(repo.get, ref);
-  const source = entries ? mediaPath(repo, root, entries) : { ...repo, root };
+  const media = entries && mediaPath(repo, root, entries);
+  const source = media ?? { ...repo, root };
   if (await insideCustomFile(ctx, source, path))
     throw localFolderRequiredError();
-  const item = await findBlob(source, path);
+  const item = (await media?.listed(path)) ?? (await findBlob(source, path));
   const sha = blobSha.parse(item.sha);
   if (item.size === undefined)
     throw new CommandError(
@@ -353,6 +386,25 @@ export function registerFiles(registry: Registry) {
     if (!commit) return { paths: [], revision: "" };
     const root = await resolveCommitTree(repo.get, commit);
     const { sha, entries } = await listRepositoryTree(repo.readTree, root);
+    // A file opened from the list need not pay for every directory level
+    // again. A branch lookup can report the commit ID, while a lookup by
+    // tree ID reports that tree. Both IDs name the same verified contents.
+    const index = mediaIndexes.get(registry);
+    if (index && root === sha) {
+      let slots = entryLimit / 2;
+      for (const item of entries) {
+        if (
+          !regular(item) ||
+          item.size === undefined ||
+          !item.path.includes("/") ||
+          !projectMediaFormat(item.path)
+        )
+          continue;
+        remember(index, entryKey(repo.project, sha, item.path), item);
+        remember(index, entryKey(repo.project, commit, item.path), item);
+        if (--slots === 0) break;
+      }
+    }
     return {
       revision: sha,
       paths: entries

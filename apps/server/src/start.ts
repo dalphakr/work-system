@@ -313,7 +313,7 @@ function requestState(request: Request, peer: string): RequestState {
   };
 }
 registerCommandHttp(app, database.db, registry, requestState, attachWorkspace);
-registerProjectMediaHttp(app, database.db, requestState);
+registerProjectMediaHttp(app, database.db, registry, requestState);
 app.post("/mcp", (c) =>
   mcpResponse(
     c.req.raw,

@@ -50,6 +50,7 @@ function githubFixture(t, origin) {
   const repo = "/repos/example/project";
   const upstream = {
     head: tip,
+    root: tree,
     folder: "e".repeat(40),
     sha: revision,
     size: sample.length,
@@ -108,10 +109,24 @@ function githubFixture(t, origin) {
       });
       return Response.json({
         truncated: false,
-        sha: path.endsWith(upstream.folder) ? upstream.folder : tree,
+        sha: path.endsWith(upstream.folder) ? upstream.folder : upstream.root,
         tree: [
           ...Object.keys(formats).map((suffix) => file(`sample.${suffix}`)),
           file("sample.PDF"),
+          ...([tree, tip].includes(upstream.root) && path.endsWith("/main")
+            ? [
+                {
+                  path: "archive",
+                  type: "tree",
+                  mode: "040000",
+                  sha: upstream.folder,
+                },
+              ]
+            : []),
+          ...(target.searchParams.get("recursive") === "1" &&
+          [tree, tip].includes(upstream.root)
+            ? [file("archive/sample.pdf")]
+            : []),
           { ...file("linked.pdf"), mode: "120000" },
           { ...file("module.pdf"), type: "commit", mode: "160000" },
           {
@@ -437,6 +452,36 @@ test("host project media over authenticated HTTP", {
         upstream.open = ordinary;
         upstream.folder = "e".repeat(40);
         upstream.sha = revision;
+      }
+    },
+  );
+
+  await t.test(
+    "opening a listed preview requires a fresh root but no second walk of an unchanged tree",
+    async () => {
+      const nested = { projectId, path: "archive/sample.pdf" };
+      const listing = await invoke(reader, "projects.files.listTree", {
+        projectId,
+      });
+      assert.ok(listing.paths.includes(nested.path));
+      const before = upstream.requests.length;
+      await bytes(post(nested), 200, sample);
+      // GitHub also returns the resolved commit ID for /git/trees/main.
+      upstream.root = tip;
+      await bytes(post(nested), 200, sample);
+      assert.deepEqual(
+        upstream.requests.slice(before).filter((p) => p.includes("/trees/")),
+        Array(4).fill("/repos/example/project/git/trees/main"),
+      );
+      const transferred = upstream.blobs.length;
+      await refusal(post(nested, {}, other), 404, "not_found");
+      // The default branch no longer has the archive folder.
+      upstream.root = "4".repeat(40);
+      try {
+        await refusal(post(nested), 404, "not_found");
+        assert.equal(upstream.blobs.length, transferred);
+      } finally {
+        upstream.root = tree;
       }
     },
   );
