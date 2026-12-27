@@ -114,25 +114,10 @@ export function UploadStrip({
   }, [last, firstError]);
   useLayoutEffect(() => {
     if (!attention || !root.current) return;
-    let first = true;
-    for (const tile of root.current.querySelectorAll<HTMLElement>(
-      ".m-upload-tile",
-    )) {
-      if (!attention.ids.includes(tile.id)) continue;
-      if (first) revealUpload(tile);
-      first = false;
-      const ring =
-        "0 0 0 3px color-mix(in srgb, var(--upload-flash) 40%, transparent)";
-      tile.animate(
-        [
-          { boxShadow: "none" },
-          { boxShadow: ring, offset: 0.15 },
-          { boxShadow: ring, offset: 0.6 },
-          { boxShadow: "0 0 0 3px transparent" },
-        ],
-        { duration: 1000, easing: "ease-out" },
-      );
-    }
+    const tile = Array.from(
+      root.current.querySelectorAll<HTMLElement>(".m-upload-tile"),
+    ).find((item) => attention.ids.includes(item.id));
+    if (tile) revealUpload(tile);
   }, [attention]);
 
   function tile(item: Attachment | Upload) {
@@ -141,6 +126,10 @@ export function UploadStrip({
     const error = job?.error;
     const percent =
       job && !error ? uploadPercent(job.offset, job.file.size) : undefined;
+    const hint =
+      job && attention?.ids.includes(job.id) ? (
+        <strong className="m-upload-next">{attention.hint}</strong>
+      ) : null;
     const removeButton = (
       <IconButton
         className="m-upload-remove"
@@ -166,6 +155,7 @@ export function UploadStrip({
             >
               {uploadFailure(error)}
             </small>
+            {hint}
             <div className="m-upload-actions">
               <button
                 type="button"
@@ -190,6 +180,7 @@ export function UploadStrip({
                   ? `Uploading… ${percent}%`
                   : file.size !== undefined && fileSize(file.size)}
               </small>
+              {hint}
             </span>
             {removeButton}
           </>
@@ -254,7 +245,13 @@ export function useUploads(
           job.id !== previous[i]?.id || job.error !== previous[i]?.error,
       )
     ) {
-      notify(undefined);
+      // A completed sibling or a retry must not erase the reason why
+      // an earlier Send was refused while another upload still blocks it.
+      notify((previous) => {
+        if (!previous) return;
+        const blocker = uploadBlocker(next);
+        return blocker ? { ...blocker, press: previous.press } : undefined;
+      });
     } else if (
       next.every(
         (job, i) =>

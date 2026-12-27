@@ -17,11 +17,13 @@ test("a failed upload takes precedence over a transfer still running", () => {
   const next = { ...failed, id: "third" };
   assert.deepEqual(uploadBlocker([uploading, failed, next]), {
     ids: ["second", "third"],
-    message: "Retry or remove Agenda.pdf to send.",
+    message: "Not sent. Try again or remove Agenda.pdf, then tap Send.",
+    hint: "Not sent. Try again or remove, then tap Send.",
   });
   assert.deepEqual(uploadBlocker([uploading]), {
     ids: ["first"],
-    message: "Wait for uploads to finish",
+    message: "Not sent. Tap Send after Photo.png finishes uploading.",
+    hint: "Not sent. Tap Send after the upload.",
   });
   assert.equal(uploadBlocker([]), undefined);
 });

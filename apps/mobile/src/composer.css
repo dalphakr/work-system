@@ -297,7 +297,6 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
   margin-bottom: -8px;
 }
 .m-upload-tile {
-  --upload-flash: var(--m-ink);
   display: flex;
   align-items: center;
   flex: none;
@@ -310,7 +309,6 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
   background: var(--m-canvas);
 }
 .m-upload-errors .m-upload-tile {
-  --upload-flash: var(--destructive);
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) auto;
   row-gap: 4px;
@@ -380,6 +378,17 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
   font-weight: 400;
   overflow-wrap: anywhere;
 }
+.m-upload-next {
+  color: var(--m-ink);
+  font: var(--t-caption);
+  font-size: min(0.75rem, 18px);
+  line-height: min(1rem, 24px);
+  overflow-wrap: anywhere;
+}
+.m-upload-errors .m-upload-next {
+  grid-column: 1 / -1;
+  padding-inline-end: 8px;
+}
 .m-upload-name {
   font: var(--t-label);
   overflow-wrap: anywhere;
@@ -443,42 +452,41 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
   height: min(0.875rem, 21px);
   stroke-width: 2.4;
 }
-/* At large text the name and reason use the full row. Keep both actions
-   together below them at their platform touch size. */
-@container upload-errors (width < 16rem) {
-  :where(:root[data-platform="android"]) .m-upload-errors .m-upload-tile {
+/* Leave room for separate retry and remove controls when the full label
+   fits or when the actions would crowd out a large type file name. */
+@container upload-errors (width >= 308px) or (width < 16rem) {
+  .m-upload-errors .m-upload-tile {
     grid-template-columns: 40px minmax(0, 1fr);
     padding: 8px 8px 4px;
     row-gap: 2px;
   }
-  :root[data-platform="android"] .m-upload-reason {
+  .m-upload-errors .m-upload-reason {
     margin-inline-end: 0;
   }
-  :root[data-platform="android"] .m-upload-actions {
-    grid-area: 3 / 1 / auto / -1;
-    justify-content: flex-end;
+  .m-upload-errors .m-upload-actions {
+    grid-area: auto / 1 / auto / -1;
+    align-items: center;
+    justify-content: space-between;
     gap: 8px;
   }
-  :root[data-platform="android"] .m-upload-retry {
+  .m-upload-tile .m-upload-retry {
     width: auto;
-    height: auto;
-    min-height: var(--m-hit);
-    min-width: 0;
-    padding: 4px 12px;
+    min-width: var(--m-hit);
+    padding-inline: 12px 14px;
     gap: 6px;
-    border: 1px solid var(--m-line-strong);
-    border-radius: 999px;
     font: var(--t-label);
-    overflow-wrap: anywhere;
-    flex-shrink: 1;
   }
-  :root[data-platform="android"] .m-upload-retry::before {
-    display: none;
-  }
-  :root[data-platform="android"] .m-upload-retry svg {
+  .m-upload-retry::before {
+    width: auto;
+    inset-inline: 0;
+    border-radius: 999px;
     translate: none;
   }
-  :root[data-platform="android"] .m-upload-retry span {
+  .m-upload-retry svg {
+    translate: none;
+  }
+  .m-upload-retry span {
+    position: relative;
     display: inline;
   }
 }
@@ -782,7 +790,7 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   opacity: 0.85;
 }
 .m-mirror {
-  --check-size: min(1.125rem, 27px);
+  --check-size: min(1.125rem, 22px);
   display: grid;
   grid-template-columns: var(--check-size) minmax(0, 1fr);
   width: 100%;
@@ -792,6 +800,8 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   gap: 10px;
   text-align: left;
   font: var(--t-secondary);
+  font-size: min(0.875rem, 18px);
+  line-height: min(1.25rem, 24px);
   color: var(--m-ink-nav);
 }
 .m-mirror span:first-child {
@@ -799,7 +809,7 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   place-items: center;
   border: 1.5px solid var(--m-ink-2);
   border-radius: 5px;
-  margin-top: calc((1.25rem - var(--check-size)) / 2);
+  margin-top: calc((1lh - var(--check-size)) / 2);
   width: var(--check-size);
   height: var(--check-size);
 }

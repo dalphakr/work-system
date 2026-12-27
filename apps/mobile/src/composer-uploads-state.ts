@@ -8,14 +8,18 @@ export function uploadPercent(offset: number, size: number) {
 }
 
 export function uploadBlocker(jobs: readonly Transfer[]) {
-  if (!jobs.length) return;
+  const current = jobs[0];
+  if (!current) return;
   const failed = jobs.filter((job) => job.error);
   const first = failed[0];
   return {
     ids: (first ? failed : jobs).map((job) => job.id),
     message: first
-      ? `Retry or remove ${first.file.name} to send.`
-      : "Wait for uploads to finish",
+      ? `Not sent. Try again or remove ${first.file.name}, then tap Send.`
+      : `Not sent. Tap Send after ${current.file.name} finishes uploading.`,
+    hint: first
+      ? "Not sent. Try again or remove, then tap Send."
+      : "Not sent. Tap Send after the upload.",
   };
 }
 

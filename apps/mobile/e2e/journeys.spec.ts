@@ -2064,3 +2064,78 @@ test("a member leaves and rejoins the project default channel without joining th
     phone.commands.filter((name) => name === c.joinChannel.name),
   ).toHaveLength(1);
 });
+
+test("a blocked Send never queues a reply and an unrelated upload cannot hide a failed attachment", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  await thread(page, scenario);
+  const note = "두 개의 자료를 첨부합니다.";
+  const failedName = "Campaign brief.pdf";
+  const uploadInput = page.locator('input[type="file"]').last();
+  const send = button(page, "Send");
+  const posts = () =>
+    phone.commands.filter((n) => n === c.createThread.name).length;
+  async function pressBlocked() {
+    await expect(send).toHaveAttribute("aria-disabled", "true");
+    const rect = await send.boundingBox();
+    if (!rect) throw Error("The send action is offscreen.");
+    await page.touchscreen.tap(
+      rect.x + rect.width / 2,
+      rect.y + rect.height / 2,
+    );
+  }
+  await field(page).fill(note);
+  const first = phone.delayNext(c.upload.name, "request");
+  try {
+    await uploadInput.setInputFiles({
+      name: failedName,
+      mimeType: "application/pdf",
+      buffer: Buffer.from("First draft"),
+    });
+    await expect.poll(() => first.received).toBe(true);
+    await pressBlocked();
+    await expect(
+      text(page, "Not sent. Tap Send after the upload."),
+    ).toBeVisible();
+    await expect(page.locator(".m-upload-text")).toContainText("Uploading");
+    await page.screenshot({ path: info.outputPath("upload-pressed.png") });
+    first.reject = true;
+  } finally {
+    first.release();
+  }
+  const error = page.locator(".m-upload-reason");
+  const advice = text(page, "Not sent. Try again or remove, then tap Send.");
+  await expect(error).toContainText("Couldn't upload");
+  await expect(advice).toBeVisible();
+  await uploadInput.setInputFiles({
+    name: "Notes.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Ready"),
+  });
+  await expect(page.locator(".m-upload-list")).toContainText("7 B");
+  await expect(advice).toBeVisible();
+  await expect(error).toBeVisible();
+  await expect(send).toHaveAccessibleDescription(/Campaign brief\.pdf/);
+  await page.screenshot({ path: info.outputPath("one-failed.png") });
+  expect(posts()).toBe(0);
+  await button(page, "Try again, Campaign brief.pdf").click();
+  await expect(error).toHaveCount(0);
+  await expect(advice).toHaveCount(0);
+  await expect(send).toBeEnabled();
+  await expect(field(page)).toHaveJSProperty("innerText", note);
+  expect(posts()).toBe(0);
+  await send.tap();
+  const get = async () =>
+    c.listReplies.output
+      .parse(
+        await scenario.guest(c.listReplies.name, {
+          threadId: scenario.threadId,
+        }),
+      )
+      .threads.filter((post) => post.body.includes(note));
+  await expect.poll(async () => (await get()).length).toBe(1);
+  expect(posts()).toBe(1);
+  expect((await get())[0]?.body.match(/attachment:\/\//g)).toHaveLength(2);
+});

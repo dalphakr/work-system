@@ -444,7 +444,9 @@ export function useComposerLayout(
       });
     if (list) contents.observe(list, { childList: true });
     if (actions) contents.observe(actions, { childList: true });
-    if (uploads) contents.observe(uploads, { childList: true });
+    // Pinned uploads use display: contents. Their own box does not resize
+    // when a blocked send adds a line inside the attachment tile.
+    if (uploads) contents.observe(uploads, { childList: true, subtree: true });
     fields?.addEventListener("scroll", edges);
     const moveCaret = () => {
       if (
