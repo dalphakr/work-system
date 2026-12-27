@@ -324,51 +324,132 @@ export function AudioPlayer({
   );
 }
 
-// Observe geometry, not the playback clock. The frame keeps its picture
-// height even when a caption below it takes up space in the surrounding flex row.
-function observeVideoLayout(box: HTMLElement, ios: boolean, full: boolean) {
+function cueText(cue: TextTrackCue) {
+  return cue instanceof VTTCue ? (cue.getCueAsHTML().textContent ?? "") : "";
+}
+
+// Measure the chosen track using the reader's actual font and line breaks.
+// Don't add every cue to the page or force layout on each playback tick.
+function measureTrack(
+  frame: HTMLElement,
+  track: TextTrack,
+  receive: (height: number) => void,
+) {
+  const cues = track.cues;
+  if (!cues?.length) return;
+  const probe = document.createElement("div");
+  probe.className = "fr-vcap fr-cue-probe";
+  probe.ariaHidden = "true";
+  probe.inert = true;
+  frame.append(probe);
+  let index = 0;
+  let largest = 0;
+  let request = 0;
+  function group() {
+    if (!cues || !probe.isConnected) return;
+    const limit = Math.min(index + 64, cues.length);
+    const fragment = document.createDocumentFragment();
+    for (; index < limit; index++) {
+      const cue = cues[index];
+      if (!cue) continue;
+      const item = document.createElement("span");
+      item.textContent = cueText(cue);
+      fragment.append(item);
+    }
+    probe.replaceChildren(fragment);
+    const style = getComputedStyle(probe);
+    const padding =
+      parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    let max = largest;
+    for (const child of probe.children)
+      max = Math.max(
+        max,
+        Math.ceil(child.getBoundingClientRect().height + padding),
+      );
+    if (max > largest) {
+      largest = max;
+      receive(max);
+    }
+    if (index < cues.length) request = requestAnimationFrame(group);
+    else probe.remove();
+  }
+  group();
+  return () => {
+    cancelAnimationFrame(request);
+    probe.remove();
+  };
+}
+
+function observeVideoLayout(
+  box: HTMLElement,
+  ios: boolean,
+  full: boolean,
+  track?: TextTrack,
+) {
   const bar = box.querySelector<HTMLElement>(".fr-vbar");
   const cue = box.querySelector<HTMLElement>(".fr-vcap");
   const times = Array.from(box.querySelectorAll("small"));
   const buttons = bar?.querySelectorAll("button").length ?? 0;
-  function measure() {
-    if (!box.isConnected || !box.clientHeight) return;
+  let cancel: (() => void) | undefined;
+  let measured = "";
+  let reserve = 0;
+  function position() {
     const labels = times.reduce((sum, label) => sum + label.offsetWidth, 0);
     const stacked =
       !!bar && splitTimeline(bar.clientWidth, labels, buttons, full);
-    const caption = cue?.offsetHeight ?? 0;
-    const large = !!cue && parseFloat(getComputedStyle(cue).fontSize) > 15;
-    // Normal-size long captions on the compact Android player retain the
-    // existing inline controls until the separate band has been reviewed.
-    const inline =
-      !ios &&
-      !full &&
-      !large &&
-      stacked &&
-      caption > 0 &&
-      box.clientHeight - 84 - caption - 10 < 56;
-    bar?.toggleAttribute("data-stacked", stacked && !inline);
+    bar?.toggleAttribute("data-stacked", stacked);
     const bottom = ios ? 42 : (bar?.offsetHeight ?? 0) + (full ? 8 : 0);
+    const height = Math.max(cue?.offsetHeight ?? 0, reserve);
     const layout = videoLayout({
       height: box.clientHeight,
       top: ios ? 42 : full ? 56 : 0,
       bottom,
-      caption,
+      caption: height,
       full,
-      allowBand: ios || large,
+      allowBand: true,
     });
     box.style.setProperty("--bar-height", `${bottom}px`);
-    box.style.setProperty("--center-y", inline ? "50%" : `${layout.center}px`);
-    box.style.setProperty("--caption-height", `${caption}px`);
-    box.toggleAttribute("data-compact", !inline && layout.compact);
+    box.style.setProperty("--center-y", `${layout.center}px`);
+    box.style.setProperty("--caption-height", `${height}px`);
+    box.toggleAttribute("data-compact", layout.compact);
     box.toggleAttribute("data-band", layout.band);
+  }
+  function measure() {
+    if (!box.isConnected || !box.clientHeight) return;
+    if (track && cue && !full) {
+      const style = getComputedStyle(cue);
+      const key = [
+        box.clientWidth,
+        style.fontSize,
+        style.fontFamily,
+        style.lineHeight,
+        track.cues?.length,
+      ].join("/");
+      if (measured !== key) {
+        measured = key;
+        cancel?.();
+        reserve = 0;
+        cancel = measureTrack(box, track, (height) => {
+          reserve = height;
+          position();
+        });
+      }
+    }
+    position();
   }
   const observer = new ResizeObserver(measure);
   for (const el of [box, bar, cue, ...times]) {
     if (el) observer.observe(el);
   }
+  const fonts = () => {
+    measured = "";
+    measure();
+  };
+  document.fonts?.addEventListener("loadingdone", fonts);
   measure();
   return () => {
+    document.fonts?.removeEventListener("loadingdone", fonts);
+    cancel?.();
     observer.disconnect();
     box.removeAttribute("data-band");
     box.removeAttribute("data-compact");
@@ -395,6 +476,7 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
   const [full, expand] = useState(false);
   const [cc, captions] = useState(false);
   const [cue, caption] = useState("");
+  const [inlineTrack, setInlineTrack] = useState<TextTrack>();
   const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const playing = status === "playing";
   const ended = status === "ended";
@@ -425,8 +507,10 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
   }, [full]);
   useLayoutEffect(() => {
     const media = video.current;
-    const subtitles = captionsTrack.current?.track;
+    const source = captionsTrack.current;
+    const subtitles = source?.track;
     if (!media || !track || !subtitles || (!ios && !cc)) {
+      setInlineTrack(undefined);
       caption("");
       return;
     }
@@ -442,15 +526,14 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
               media.webkitPresentationMode !== "inline") ||
             document.fullscreenElement === media))
       ) {
+        setInlineTrack(undefined);
         caption("");
         return;
       }
-      caption(
-        Array.from(subtitles.activeCues ?? [])
-          .map((c) => (c instanceof VTTCue ? c.getCueAsHTML().textContent : ""))
-          .join("\n"),
-      );
+      setInlineTrack(subtitles.cues?.length ? subtitles : undefined);
+      caption(Array.from(subtitles.activeCues ?? [], cueText).join("\n"));
     }
+    source.addEventListener("load", sync);
     subtitles.addEventListener("cuechange", sync);
     if (ios) {
       media.textTracks.addEventListener("change", sync);
@@ -459,6 +542,7 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
     } else subtitles.mode = "hidden";
     sync();
     return () => {
+      source.removeEventListener("load", sync);
       subtitles.removeEventListener("cuechange", sync);
       media.textTracks.removeEventListener("change", sync);
       media.removeEventListener("webkitpresentationmodechanged", sync);
@@ -466,12 +550,12 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
       if (!ios) subtitles.mode = "disabled";
     };
   }, [cc, ios, track, problem]);
-  const hasCue = !!(track && cue && (ios || cc));
+  const inline = track && (ios || cc) ? inlineTrack : undefined;
   useLayoutEffect(() => {
     const box = frame.current;
-    if (!box || problem || (ios && !hasCue)) return;
-    return observeVideoLayout(box, ios, full);
-  }, [ios, full, hasCue, problem, track]);
+    if (!box || problem || (ios && !inline)) return;
+    return observeVideoLayout(box, ios, full, inline);
+  }, [ios, full, inline, problem, track]);
   function toggle() {
     const media = video.current;
     if (!media) return;
@@ -566,8 +650,8 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
             />
           )}
         </video>
-        {hasCue && (
-          <p className="fr-vcap" aria-hidden={ios} aria-live="off">
+        {inline && (
+          <p className="fr-vcap" aria-hidden={ios || !cue} aria-live="off">
             {cue}
           </p>
         )}

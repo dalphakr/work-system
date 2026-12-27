@@ -1,3 +1,4 @@
+import MediaAccessibility
 import UIKit
 import WebKit
 
@@ -356,7 +357,8 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         previousInsets = insets
         previousKeyboard = keyboard
         send?(["event": "insets", "top": insets.top, "bottom": insets.bottom,
-               "left": insets.left, "right": insets.right, "keyboard": keyboard])
+               "left": insets.left, "right": insets.right, "keyboard": keyboard,
+               "captionScale": MACaptionAppearanceGetRelativeCharacterSize(.user, nil)])
     }
 
     private func showTabs(_ show: Bool) {

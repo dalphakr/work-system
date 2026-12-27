@@ -243,8 +243,9 @@ public final class MainActivity extends Activity {
         if (bridge == null || keyboard == reportedKeyboard) return;
         reportedKeyboard = keyboard;
         float density = getResources().getDisplayMetrics().density;
+        var captions = getSystemService(android.view.accessibility.CaptioningManager.class);
         send(WorkspaceClient.object("event","insets","top",0,"bottom",0,"left",0,"right",0,
-                "keyboard", keyboard / density));
+                "keyboard", keyboard / density, "captionScale", captions == null ? 1f : captions.getFontScale()));
     }
 
     private void showFailure(String text) {

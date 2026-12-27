@@ -237,6 +237,17 @@ test("a mention, an uploaded note and a GitHub link survive a reply and can be r
   await button(page, "Attach").tap();
   const attach = page.getByRole("dialog").last();
   await expect(attach).toBeVisible();
+  await expect(attach).toHaveAccessibleName("Attach");
+  await expect(attach.locator("header")).toHaveCSS("clip-path", "inset(50%)");
+  await expect(attach.getByRole("button")).toHaveText([
+    "Photo library",
+    "Take photo",
+    "Choose files",
+    "Link a project file",
+  ]);
+  await expect(attach.locator(".f-menu-sep + button")).toHaveText(
+    "Link a project file",
+  );
   await expect(attach.locator("button:focus-visible")).toHaveCount(0);
   await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
   await expect(attach.locator("button:focus-visible")).toHaveCount(1);
@@ -1490,6 +1501,83 @@ test("a delayed caption read follows its project video, never a different file",
     (await fetch(el.src)).text(),
   );
   expect(content).toBe(track.content);
+});
+
+test("captions hold the picture steady across gaps, wrapping and a system size change", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await signIn(page, scenario);
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await text(page, "Dashboard").click();
+  await text(page, "assets").click();
+  await page.locator('[title="intro.mp4"]').first().click();
+  const frame = page.locator(".fr-vframe");
+  const video = frame.locator("video");
+  const caption = frame.locator("p.fr-vcap");
+  const toggle = button(page, "Captions");
+  await expect(frame.locator("track")).toHaveCount(1);
+  await button(page, "Play intro.mp4").click();
+  await button(page, "Pause intro.mp4").click();
+  const seek = async (seconds: number) => {
+    await video.evaluate((el: HTMLVideoElement, seconds) => {
+      el.currentTime = seconds;
+    }, seconds);
+  };
+  await seek(0.25);
+  await toggle.click();
+  await expect(caption).toHaveText("Northwind launch");
+  const geometry = () =>
+    frame.evaluate((el) => {
+      const picture = el.getBoundingClientRect();
+      const controls = el.querySelector(".fr-vbar")?.getBoundingClientRect();
+      return {
+        top: picture.top,
+        height: picture.height,
+        controls: controls?.bottom,
+        band: el.hasAttribute("data-band"),
+        bottom: picture.bottom + parseFloat(getComputedStyle(el).marginBottom),
+      };
+    });
+  await expect.poll(async () => (await geometry()).band).toBe(true);
+  const short = await geometry();
+  const firstSize = await caption.evaluate((el) =>
+    parseFloat(getComputedStyle(el).fontSize),
+  );
+  await seek(1.05);
+  await expect(caption).toHaveText("");
+  await expect(caption).toBeHidden();
+  expect(await geometry()).toEqual(short);
+  await seek(1.7);
+  await expect(caption).toContainText("서울 캠페인");
+  await expect(caption).toBeVisible();
+  expect(await geometry()).toEqual(short);
+  async function checkBounds() {
+    const picture = await geometry();
+    const box = await caption.boundingBox();
+    if (!box) throw new Error("No subtitle on the paused frame");
+    expect(box.y).toBeGreaterThan(picture.top + picture.height);
+    expect(box.y + box.height).toBeLessThanOrEqual(picture.bottom);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+    return box.height;
+  }
+  const regular = await checkBounds();
+  await phone.captionScale(1.5);
+  await expect
+    .poll(() =>
+      caption.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+    )
+    .toBeCloseTo(firstSize * 1.5);
+  await expect
+    .poll(async () => (await geometry()).bottom)
+    .toBeGreaterThan(short.bottom);
+  expect(await checkBounds()).toBeGreaterThan(regular);
+  await toggle.click();
+  await expect(caption).toHaveCount(0);
+  await expect.poll(async () => (await geometry()).band).toBe(false);
 });
 
 test("returning Home restores only row counts and a sent file opens from overflow", async ({

@@ -434,8 +434,23 @@ html[data-input="keyboard"] .fr-vrange:focus-visible {
   line-height: 1.34;
 }
 .fr-video .fr-vcap {
-  font-size: min(0.9375rem, 22px);
+  font-size: calc(min(0.9375rem, 22px) * var(--caption-scale, 1));
   line-height: 1.34;
+}
+.fr-video .fr-vcap:empty,
+.fr-video .fr-cue-probe {
+  visibility: hidden;
+}
+.fr-video .fr-vcap:empty {
+  min-height: 1lh;
+}
+.fr-video .fr-cue-probe {
+  width: calc(100% - 32px);
+  contain: layout paint;
+  height: 0;
+}
+.fr-cue-probe span {
+  display: block;
 }
 .fr-video[data-full] {
   position: fixed;

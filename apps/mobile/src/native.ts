@@ -29,6 +29,7 @@ export type NativeEvent = {
   token?: string;
   dark?: boolean;
   keyboard?: number;
+  captionScale?: number;
   left?: number;
   right?: number;
   top?: number;
@@ -146,6 +147,17 @@ function receive(text: string) {
       document.documentElement.toggleAttribute(
         "data-keyboard",
         packet.keyboard > 0,
+      );
+    if (
+      packet.event === "insets" &&
+      typeof document !== "undefined" &&
+      typeof packet.captionScale === "number" &&
+      Number.isFinite(packet.captionScale) &&
+      packet.captionScale > 0
+    )
+      document.documentElement.style.setProperty(
+        "--caption-scale",
+        String(packet.captionScale),
       );
     if (packet.event === "insets" && appleUI) {
       const root = document.documentElement;

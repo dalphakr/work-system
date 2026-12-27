@@ -10,15 +10,16 @@ import {
   CheckIcon,
   CircleAlertIcon,
   CodeIcon,
+  FileTextIcon,
   FolderClosedIcon,
-  ImageIcon,
+  FolderIcon,
+  ImagesIcon,
   ItalicIcon,
   LinkIcon,
   ListChecksIcon,
   ListIcon,
   ListOrderedIcon,
   ListTodoIcon,
-  PaperclipIcon,
   PencilIcon,
   PlusIcon,
   QuoteIcon,
@@ -72,12 +73,13 @@ import {
   saveDraft,
 } from "./drafts";
 import { withFailureTitle } from "./failure-text";
+import { MenuRow } from "./foundation-list";
 import { useAppleContext } from "./ios";
 import { type MessageEdits, useEditSave } from "./message-edit";
 import { canEdit } from "./message-menu";
 import { appleUI, pickFiles, randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
-import { Group, IconButton, Row, State } from "./ui";
+import { IconButton, Row, State } from "./ui";
 import { useApp, useProjects, useRead } from "./workspace";
 import "./composer.css";
 
@@ -740,8 +742,8 @@ function WritingArea({
   const choices = [
     {
       title: "Photo library",
-      image: "photo",
-      icon: ImageIcon,
+      image: "photo.on.rectangle",
+      icon: ImagesIcon,
       run: () => choose("photos"),
     },
     {
@@ -752,18 +754,18 @@ function WritingArea({
     },
     {
       title: "Choose files",
-      image: "paperclip",
-      icon: PaperclipIcon,
+      image: "folder",
+      icon: FolderIcon,
       run: () => choose("files"),
     },
-    {
-      title: "Link a project file",
-      image: "folder",
-      icon: FolderClosedIcon,
-      run: () => showFiles(),
-    },
   ];
-  const menu = useAppleContext("Attach", [choices]);
+  const projectLink = {
+    title: "Link a project file",
+    image: "doc.text",
+    icon: FileTextIcon,
+    run: () => showFiles(),
+  };
+  const menu = useAppleContext("Attach", [choices, [projectLink]]);
   function toggleIssue() {
     // The checkbox belongs to this reply. Issue mode suspends the choice
     // until the author switches back or submits a new, independent attempt.
@@ -1275,16 +1277,22 @@ function WritingArea({
                 else
                   show(
                     "Attach",
-                    <Group>
+                    <div className={edit ? undefined : "f-context-actions"}>
                       {choices.map((v) => (
-                        <Row
+                        <MenuRow
                           key={v.title}
                           icon={v.icon}
                           label={v.title}
-                          onClick={v.run}
+                          action={v.run}
                         />
                       ))}
-                    </Group>,
+                      <div className="f-menu-sep" />
+                      <MenuRow
+                        icon={projectLink.icon}
+                        label={projectLink.title}
+                        action={projectLink.run}
+                      />
+                    </div>,
                   );
               }}
             />

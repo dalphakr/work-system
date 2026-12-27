@@ -200,7 +200,7 @@ async function files(cwd: string, bare: string) {
   );
   await writeFile(
     join(cwd, "assets/intro.vtt"),
-    "WEBVTT\n\n00:00.000 --> 00:03.000\nNorthwind launch\n",
+    "WEBVTT\n\n00:00.000 --> 00:00.850\nNorthwind launch\n\n00:01.300 --> 00:03.000\n서울 캠페인 · Budget and schedule for this week's launch in the city centre.\nConfirm the updated copy before the final review.\n",
   );
   await writeFile(
     join(cwd, "assets/Cover.svg"),
