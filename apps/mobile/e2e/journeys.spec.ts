@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 import { accountCommands } from "@work-system/protocol/account";
+import { contextCommands } from "@work-system/protocol/context";
 import {
   attachmentChunkBytes,
   conversationCommands as c,
 } from "@work-system/protocol/conversations";
+import { dataPullCommands } from "@work-system/protocol/data-pulls";
 import { fileCommands, issueCommands } from "@work-system/protocol/projects";
+import { rdbCommands } from "@work-system/protocol/rdb";
 import { browserHost } from "./host";
+import { startIssueRace } from "./issue-race";
 import { checkDestinations, mirrored, replyOnly } from "./mirror";
 import { publicReader } from "./public-database";
 import { test as base, type Scenario, sender, silentAudio } from "./samples";
@@ -1542,4 +1546,224 @@ test("a reader can type after returning from context and keep an earlier reply i
     "Please check the caption.\nI’ll add another source.",
   );
   expect(phone.commands).not.toContain(c.createThread.name);
+});
+
+for (const kind of ["data", "mixed"] as const) {
+  test(`a ${kind} pull drops a database while the reviewer is writing`, async ({
+    page,
+    scenario,
+    phone,
+  }) => {
+    const { owner, guest, database, threadId } = scenario;
+    const db = { rdbId: database };
+    const current = rdbCommands.list.output
+      .parse(await guest(rdbCommands.list.name, {}))
+      .rdbs.find((v) => v.id === database);
+    if (current?.my_role) await guest(rdbCommands.leave.name, db);
+    await owner(rdbCommands.update.name, { ...db, visibility: "public" });
+    const race = await startIssueRace(scenario, kind);
+    const priority = "low";
+    await expect(
+      owner(issueCommands.update.name, {
+        threadId,
+        status: race.status,
+        priority,
+        issueOnly: true,
+      }),
+    ).rejects.toThrow(/409/);
+    await race.verifyRefused({ priority });
+    await owner(issueCommands.update.name, {
+      threadId,
+      priority,
+      issueOnly: true,
+    });
+    const pullRequestId = await race.verifyExplicitSave({ priority });
+    if (!pullRequestId) throw Error("Missing linked discussion");
+    await signIn(page, {
+      ...scenario,
+      email: scenario.peerEmail,
+      password: scenario.peerPassword,
+    });
+    await text(page, "discussion").click();
+    await page
+      .getByText("Kicking off the mobile pass", { exact: false })
+      .first()
+      .click();
+    const title = "Update the June campaign";
+    await posted(page, title).click();
+    const changes = page.locator('[data-slot="data-changes"]');
+    await expect(changes).toContainText("Warehouse");
+    await expect(changes.locator(".pd-card .pd-name")).toHaveText("orders");
+    await expect(page.locator(".m-pr-lines")).toHaveCount(1);
+    await expect(page.locator(".m-pr-title")).toHaveText(title);
+    expect(phone.commands).toContain(dataPullCommands.get.name);
+    const note = "I need to check the source first.";
+    await field(page).fill(note);
+    const prior = phone.delayNext(dataPullCommands.get.name);
+    try {
+      await owner(c.addReaction.name, { threadId: pullRequestId, emoji: "👍" });
+      await phone.lifecycle("pause");
+      await phone.lifecycle("resume");
+      await expect.poll(() => prior.received).toBe(true);
+      await owner(rdbCommands.update.name, { ...db, visibility: "private" });
+      await expect(changes).not.toContainText("Warehouse");
+    } finally {
+      prior.release();
+    }
+    await expect(changes).toContainText(
+      "Changes in a database you can't access",
+    );
+    await expect(changes).not.toContainText(/Warehouse|orders|sales/);
+    await expect(field(page)).toHaveText(note);
+    const hidden = dataPullCommands.get.output.parse(
+      await guest(dataPullCommands.get.name, {
+        pullRequestId,
+        includeReviewState: true,
+      }),
+    );
+    expect(hidden.databases).toEqual([{ access: "restricted" }]);
+    await owner(rdbCommands.update.name, { ...db, visibility: "public" });
+    await expect(changes).toContainText("Warehouse");
+    await expect(field(page)).toHaveText(note);
+    expect(phone.commands).not.toContain(c.createThread.name);
+    expect(scenario.issueResponses).toEqual([409, 200]);
+  });
+}
+
+test("a row has one details action across touch, keyboard navigation and paging", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  await signIn(page, scenario);
+  await page.getByRole("tab", { name: "Data" }).click();
+  for (const name of ["Warehouse", "sales", "orders"])
+    await text(page, name).click();
+  const table = page.getByRole("table", { name: "orders rows" });
+  const actions = table.locator("tbody button");
+  await expect(actions).toHaveCount(50);
+  const first = button(page, "Row 1. id, 1001. Open details");
+  await expect(first).toBeVisible();
+  await expect(first).toHaveAttribute("tabindex", "0");
+  await expect(
+    table.getByRole("columnheader", { name: /customer/ }),
+  ).toHaveCount(1);
+  const customer = table.getByRole("cell", { name: "Mina Kim", exact: true });
+  await customer.tap();
+  await expect(
+    text(
+      page,
+      "Confirm delivery details and the full address before dispatch.",
+    ),
+  ).toBeVisible();
+  await button(page, "Back").click();
+  await first.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(actions.nth(1)).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(actions.last()).toBeFocused();
+  await expect(actions.last()).toHaveAccessibleName(/Row 50\..*1050/);
+  await button(page, "Show 12 more").click();
+  await expect(actions).toHaveCount(62);
+  await actions.last().focus();
+  await page.keyboard.press("Home");
+  await expect(first).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(button(page, "Customers")).toBeVisible();
+  await expect(text(page, "1001")).toBeVisible();
+  expect(phone.commands).not.toContain(c.createThread.name);
+});
+
+test("editing a summary keeps the links and the reply draft across a missed save and a new reply", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  const { guest, threadId, peerId, memberId, projectId, channelId } = scenario;
+  const part = "preceding";
+  const initial = `[@Alex](member://${memberId}) [@Alex](member://${peerId}) checked [README.md](/projects/${projectId}/files/README.md).`;
+  const later = "The campaign is ready.";
+  const original = async () =>
+    c.getThread.output.parse(await guest(c.getThread.name, { threadId })).thread
+      .body;
+  const read = async () =>
+    contextCommands.getThread.output.parse(
+      await guest(contextCommands.getThread.name, {
+        threadId,
+        parts: [part],
+        summariesOnly: true,
+        excludePrivateThreads: true,
+      }),
+    ).summaries.preceding;
+  const body = await original();
+  await guest(contextCommands.editThread.name, {
+    threadId,
+    part,
+    summary: initial,
+  });
+  await thread(page, scenario);
+  await field(page).fill(later);
+  await button(page, "Thread menu").click();
+  await button(page, "View context").click();
+  await expect(text(page, "README.md")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("member://");
+  await page.getByRole("tab", { name: "Body", exact: true }).click();
+  await expect(
+    page.getByText("Kicking off the mobile pass", { exact: false }).first(),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "Earlier", exact: true }).click();
+  await button(page, "Edit").click();
+  const editor = page.getByRole("textbox", { name: "Edit Earlier" });
+  await expect(editor).toBeVisible();
+  await expect(editor).not.toContainText("member://");
+  await expect(editor.locator('[data-kind="person"]')).toHaveCount(2);
+  await expect(editor.locator('[data-kind="file"]')).toHaveCount(1);
+  await button(page, "Cancel").click();
+  await expect(editor).toHaveCount(0);
+  await button(page, "Edit").click();
+  await expect(editor).toBeFocused();
+  const sentence = " Verified both destinations.";
+
+  await page.keyboard.insertText(sentence);
+  const save = phone.delayNext(contextCommands.editThread.name, "request");
+  try {
+    await button(page, "Save").click();
+    await expect.poll(() => save.received).toBe(true);
+    await guest(c.createThread.name, {
+      id: randomUUID(),
+      channelId,
+      parentThreadId: threadId,
+      body: "One more line arrived during the save.",
+    });
+    expect((await read())?.summary).toBe(initial);
+  } finally {
+    save.reject = true;
+    save.release();
+  }
+  await expect(
+    page
+      .locator('[role="status"]')
+      .filter({ hasText: "Couldn't save changes." })
+      .first(),
+  ).toBeAttached();
+  await expect(editor).toContainText(sentence.trim());
+  await button(page, "Save").click();
+  await expect
+    .poll(read)
+    .toMatchObject({ summary: initial + sentence, editedBy: memberId });
+  await button(page, "Reset").click();
+  await expect(text(page, "Discard edits to this context?")).toBeVisible();
+  await dialog(page)
+    .getByRole("button", { name: "Reset", exact: true })
+    .click();
+  await expect.poll(async () => (await read())?.editedBy).toBeNull();
+  expect(await original()).toBe(body);
+  expect(
+    phone.commands.filter((n) => n === contextCommands.editThread.name),
+  ).toHaveLength(3);
+  await button(page, "Back").click();
+  await expect(field(page)).toHaveJSProperty("innerText", later);
+  await expect(
+    text(page, "One more line arrived during the save."),
+  ).toBeVisible();
 });
