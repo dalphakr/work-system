@@ -54,6 +54,18 @@ export class Registrations {
     if (state.count !== undefined) this.changed();
   }
 
+  applyMemberEmail(state, member) {
+    if (
+      member?.id !== state.record.memberId ||
+      typeof member.email !== "string" ||
+      !member.email.trim() ||
+      member.email === state.record.memberEmail
+    )
+      return;
+    state.record = { ...state.record, memberEmail: member.email };
+    this.changed();
+  }
+
   watch(record) {
     const key = keyOf(record);
     const existing = this.rows.get(key);
@@ -104,18 +116,19 @@ export class Registrations {
       }));
   }
 
-  drop(key) {
+  drop(key, notify = true) {
     const state = this.rows.get(key);
     if (!state) return;
     this.rows.delete(key);
     state.abort.abort();
     clearTimeout(state.timer);
     state.ws?.terminate();
-    this.changed();
+    if (notify) this.changed();
   }
 
   close() {
-    for (const key of this.rows.keys()) this.drop(key);
+    // The window may already belong to the next gateway during shutdown.
+    for (const key of this.rows.keys()) this.drop(key, false);
   }
 
   schedule(state, delay) {
@@ -146,6 +159,7 @@ export class Registrations {
           return;
         }
         this.applyWorkspaceName(state, me.workspace?.name);
+        this.applyMemberEmail(state, me.member);
         state.verified = true;
         if (
           !validServerIdentity(state.record.serverIdentity) &&
@@ -222,6 +236,7 @@ export class Registrations {
       this.schedule(state, 100);
     });
     ws.on("message", (data) => {
+      if (state.abort.signal.aborted || state.ws !== ws) return;
       try {
         const message = JSON.parse(data.toString());
         if (Number.isSafeInteger(message.sequence))
@@ -232,6 +247,8 @@ export class Registrations {
         ) {
           this.applyWorkspaceName(state, message.payload?.name);
         }
+        if (message.type === "member.updated")
+          this.applyMemberEmail(state, message.payload);
         this.schedule(state, 150);
       } catch {
         /* A reconnect refreshes the authoritative count. */

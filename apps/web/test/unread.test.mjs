@@ -96,3 +96,60 @@ test("registration snapshots and unread cache keys are isolated by origin, works
     summaryKey(a.origin, "other", "one"),
   );
 });
+
+test("the first menu render accepts only the current desktop registration and preserves shortcut order", async (t) => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { useRegistrations } = await import("../src/registered-workspaces.ts");
+  const previous = globalThis.window;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const active = {
+    origin: "https://one.example",
+    workspaceId: "w",
+    memberId: "m",
+  };
+  const rows = [
+    {
+      ...active,
+      origin: "https://two.example",
+      workspaceName: "Other",
+      notifications: 0,
+    },
+    { ...active, memberId: "signed-out", signedIn: false, notifications: 0 },
+    { ...active, notifications: 0 },
+  ];
+  const bridge = {
+    origin: active.origin,
+    initialRegistrations: () => ({ active, registrations: rows }),
+  };
+  globalThis.window = { workSystemWorkspaces: bridge };
+  function Menu({ workspaceId, memberId }) {
+    const known = useRegistrations({
+      workspace: { id: workspaceId },
+      member: { id: memberId },
+    });
+    return registrationsInOrder(
+      {
+        origin: bridge.origin,
+        workspaceId,
+        memberId,
+        workspaceName: "Current",
+        notifications: 0,
+      },
+      known,
+    )
+      .filter((row) => row.signedIn !== false)
+      .map((row) => row.workspaceName)
+      .join(",");
+  }
+  const show = (overrides = {}) =>
+    renderToStaticMarkup(createElement(Menu, { ...active, ...overrides }));
+  assert.equal(show(), "Other,Current");
+  assert.equal(show({ memberId: "else" }), "Current");
+  assert.equal(show({ workspaceId: "different" }), "Current");
+  bridge.origin = "https://different.example";
+  assert.equal(show(), "Current");
+});

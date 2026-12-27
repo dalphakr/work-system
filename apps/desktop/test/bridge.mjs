@@ -283,3 +283,82 @@ test("menu and shortcuts cannot overlap workspace switches, and failures allow a
   await select({ memberId: "owner" });
   assert.deepEqual(calls, ["owner", "member", "owner"]);
 });
+
+test("the initial menu is scoped and obsolete responses cannot repopulate it", async () => {
+  const window = new EventTarget(),
+    document = new EventTarget();
+  window.top = window;
+  const requests = [],
+    delivered = [];
+  window.__TAURI__ = {
+    core: {
+      invoke(name, { ready }) {
+        assert.equal(name, "unread_snapshot");
+        const pending = Promise.withResolvers();
+        requests.push({ ready, ...pending });
+        return pending.promise;
+      },
+    },
+  };
+  vm.runInNewContext(
+    await readFile(
+      new URL("../src-tauri/src/bridge.js", import.meta.url),
+      "utf8",
+    ),
+    { window, document, CustomEvent },
+  );
+  window.addEventListener("work-system:workspace-unread", (event) =>
+    delivered.push(event.detail),
+  );
+  const a = { origin: "https://a.example", workspaceId: "w", memberId: "a" };
+  const b = { ...a, memberId: "b" };
+  const initial = { active: a, registrations: [a, b] };
+  const next = { active: b, registrations: [b] };
+  const start = (detail) =>
+    window.dispatchEvent(
+      new CustomEvent("work-system:workspace-unread-ready", { detail }),
+    );
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  document.readyState = "interactive";
+  document.dispatchEvent(new Event("readystatechange"));
+  assert.equal(requests[0].ready, false);
+  requests[0].resolve(initial);
+  await settle();
+  const read = window.workSystemWorkspaces.initialRegistrations;
+  assert.equal(read(a), initial);
+  assert.equal(read(b), undefined);
+  assert.equal(read({ ...a, origin: "https://b.example" }), undefined);
+  assert.equal(read({ ...a, workspaceId: "different" }), undefined);
+  assert.deepEqual(delivered, []);
+  start(a);
+  assert.deepEqual(delivered, [initial]);
+  assert.equal(read(a), undefined);
+  assert.equal(requests[1].ready, true);
+  window.dispatchEvent(new Event("work-system:workspace-unread-stop"));
+  start(b);
+  requests[1].resolve(initial);
+  await settle();
+  assert.equal(requests[2].ready, true);
+  assert.deepEqual(delivered, [initial]);
+  requests[2].resolve(next);
+  await settle();
+  assert.deepEqual(delivered, [initial, next]);
+  const changed = () =>
+    window.dispatchEvent(new Event("work-system:desktop-unread-changed"));
+  changed();
+  changed();
+  requests[3].resolve({ active: b, registrations: [a, b] });
+  await settle();
+  assert.equal(requests[4].ready, false);
+  assert.deepEqual(delivered, [initial, next]);
+  requests[4].resolve(null);
+  await settle();
+  assert.equal(delivered.at(-1), null);
+  changed();
+  window.dispatchEvent(new Event("work-system:unauthenticated"));
+  changed();
+  requests[5].resolve(next);
+  await settle();
+  assert.equal(delivered.length, 3);
+  assert.equal(requests.length, 6);
+});

@@ -357,8 +357,14 @@ fn open_workspace(
         return Err("Choose a saved workspace.".into());
     }
     let mut host = restored_host(app, remote, slot, false)?;
-    let known = registrations::document_devices(&host.remote);
-    host.send(json!({"type":"initializeRegistration", "record":record, "known":known, "verifySession":verify_session}))?;
+    let (known, menu) = registrations::registration_bootstrap(&host.remote);
+    host.send(json!({
+        "type": "initializeRegistration",
+        "record": record,
+        "known": known,
+        "menu": menu,
+        "verifySession": verify_session,
+    }))?;
     save_departing_shell(app)?;
     let local = host.origin.clone();
     let prefix = host.cookie_prefix.clone();

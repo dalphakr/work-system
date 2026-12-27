@@ -1,17 +1,19 @@
 import { useEffect, useState } from "react";
 import type { Session } from "./feature";
 import type { RegistrationRemovalBridge } from "./registration-removal";
-import { type Registration, snapshotRegistrations } from "./unread.ts";
+import { snapshotRegistrations } from "./unread.ts";
 /** Desktop registrations in stored order, including the current one when the snapshot lists it. */
 export function useRegistrations(session: Session) {
   const { id: workspaceId } = session.workspace,
     { id: memberId } = session.member;
-  const [snapshot, setSnapshot] = useState<{
-    scope: string;
-    rows: Registration[];
-  }>();
   const origin = workspaceOrigin();
   const scope = JSON.stringify([origin, workspaceId, memberId]);
+  const [snapshot, setSnapshot] = useState(() => {
+    const active = { origin, workspaceId, memberId };
+    const initial = window.workSystemWorkspaces?.initialRegistrations?.(active);
+    const rows = snapshotRegistrations(initial, active);
+    return rows ? { scope, rows } : undefined;
+  });
   useEffect(() => {
     if (
       !window.workSystemWorkspaces &&
@@ -22,6 +24,10 @@ export function useRegistrations(session: Session) {
     const active = { origin, workspaceId, memberId };
     const receive = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
+      if (event.detail === null) {
+        setSnapshot(undefined);
+        return;
+      }
       const rows = snapshotRegistrations(event.detail, active);
       if (rows) setSnapshot({ scope, rows });
     };
@@ -29,8 +35,10 @@ export function useRegistrations(session: Session) {
     window.dispatchEvent(
       new CustomEvent("work-system:workspace-unread-ready", { detail: active }),
     );
-    return () =>
+    return () => {
       window.removeEventListener("work-system:workspace-unread", receive);
+      window.dispatchEvent(new Event("work-system:workspace-unread-stop"));
+    };
   }, [scope, origin, workspaceId, memberId]);
   return snapshot?.scope === scope ? snapshot.rows : [];
 }
@@ -49,6 +57,7 @@ declare global {
   interface Window {
     workSystemWorkspaces?: RegistrationRemovalBridge & {
       origin: string;
+      initialRegistrations?(active: RegistrationIdentity): unknown;
       verifiedOrigins?: readonly string[];
       isIntegratedServer?: boolean;
       hostRequestHeaders?(command: string): Promise<Record<string, string>>;

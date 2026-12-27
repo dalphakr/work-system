@@ -100,10 +100,39 @@ let activeKey;
 const registrationDevice = new RegistrationDevice();
 let approval;
 const reportedNames = new Map();
-const signedOutRows = new Map();
-const knownDisplayByKey = new Map();
-const verifiedOriginsByKey = new Map();
-const hasIdentityByKey = new Map();
+// The device roster has its own lifetime and order. Only verified watchers
+// supply badges. Never transfer a session, device key or count to a new host.
+const menu = new Map();
+let opening;
+function rememberRow(record) {
+  const key = keyOf(record);
+  const previous = menu.get(key);
+  const workspaceName = validWorkspaceName(record.workspaceName);
+  if (workspaceName) reportedNames.set(key, workspaceName);
+  menu.set(key, {
+    origin: record.origin,
+    workspaceId: record.workspaceId,
+    memberId: record.memberId,
+    workspaceName: workspaceName ?? previous?.workspaceName ?? record.origin,
+    memberEmail: record.memberEmail || previous?.memberEmail || record.memberId,
+    signedIn: record.signedIn ?? Boolean(record.cookie),
+    verifiedOrigins: record.verifiedOrigins ?? previous?.verifiedOrigins ?? [],
+    hasServerIdentity: Boolean(
+      record.hasServerIdentity ??
+        (record.serverIdentity || previous?.hasServerIdentity),
+    ),
+  });
+}
+function forgetRow(identity) {
+  const key = keyOf(identity);
+  registrationDevice.remove(identity);
+  if (opening?.key === key) opening = undefined;
+  if (activeKey === key) activeKey = undefined;
+  reportedNames.delete(key);
+  const removed = menu.delete(key);
+  if (registrations.rows.has(key)) registrations.drop(key);
+  else if (removed) write({ event: "unread-changed" });
+}
 const initialVerifiedOrigins = (() => {
   try {
     const parsed = JSON.parse(process.env.WORK_SYSTEM_VERIFIED_ORIGINS || "[]");
@@ -116,14 +145,12 @@ function noteWorkspaceName(identity) {
   const workspaceName = validWorkspaceName(identity?.workspaceName);
   if (!workspaceName) return;
   const key = keyOf(identity);
-  const state = registrations.rows.get(key);
-  if (state && state.record.workspaceName !== workspaceName) {
-    state.record = { ...state.record, workspaceName };
-    if (state.count !== undefined) write({ event: "unread-changed" });
-  }
-  const signedOut = signedOutRows.get(key);
-  if (signedOut && signedOut.workspaceName !== workspaceName) {
-    signedOutRows.set(key, { ...signedOut, workspaceName });
+  const watcher = registrations.rows.get(key);
+  if (watcher && watcher.record.workspaceName !== workspaceName)
+    watcher.record = { ...watcher.record, workspaceName };
+  const row = menu.get(key);
+  if (row && row.workspaceName !== workspaceName) {
+    row.workspaceName = workspaceName;
     write({ event: "unread-changed" });
   }
   if (reportedNames.get(key) === workspaceName) return;
@@ -142,7 +169,11 @@ function noteServerIdentity(record) {
   const identity = validServerIdentity(record?.serverIdentity);
   if (!identity) return;
   const key = keyOf(record);
-  hasIdentityByKey.set(key, true);
+  const row = menu.get(key);
+  if (row && !row.hasServerIdentity) {
+    row.hasServerIdentity = true;
+    write({ event: "unread-changed" });
+  }
   write({
     event: "server-identity-pinned",
     record: {
@@ -158,15 +189,8 @@ const registrations = new Registrations(
   (record) => {
     const key = keyOf(record);
     if (activeKey === key) activeKey = undefined;
-    const display = knownDisplayByKey.get(key);
-    signedOutRows.set(key, {
-      origin: record.origin,
-      workspaceId: record.workspaceId,
-      memberId: record.memberId,
-      workspaceName:
-        reportedNames.get(key) || display?.workspaceName || record.origin,
-      memberEmail: display?.memberEmail || record.memberId,
-    });
+    const row = menu.get(key);
+    if (row) row.signedIn = false;
     write({ event: "ended", record });
     write({ event: "unread-changed" });
   },
@@ -179,25 +203,33 @@ const gatewayServer = await gateway(
   authorizeMedia,
   (kind) => {
     forget();
+    opening = undefined;
     if (kind === "auth.signOut") registrationDevice.signOut();
     if (kind === "auth.signOut" && activeKey) {
       const state = registrations.rows.get(activeKey);
       if (state) registrations.expire(state);
-      activeKey = undefined;
     }
+    activeKey = undefined;
   },
   slot,
   () => write({ event: "github-connected" }),
   (url, cookie) => {
     approval = { url, cookie, until: Date.now() + 60000 };
   },
-  (cookie) =>
-    restoreShell(
+  async (cookie) => {
+    const selected = opening;
+    const saved = await restoreShell(
       upstream.origin,
       slot,
       cookie,
       process.env.WORK_SYSTEM_DESKTOP_LEGACY_STORAGE,
-    ),
+    );
+    // restoreShell has already checked me.get for this exact cookie and
+    // account. A missing or mismatched layout takes the ordinary bind path.
+    if (selected && opening === selected && selected.cookie === cookie)
+      selected.confirmed = saved?.key === selected.shellKey;
+    return saved;
+  },
   () => void checkSession(),
   Boolean(bootProof),
   tickets.headers,
@@ -505,13 +537,7 @@ async function registrationWork({
     }
   }
   await removeShell(origin, record.slot);
-  registrationDevice.remove(key);
-  registrations.drop(keyOf(key));
-  signedOutRows.delete(keyOf(key));
-  reportedNames.delete(keyOf(key));
-  verifiedOriginsByKey.delete(keyOf(key));
-  hasIdentityByKey.delete(keyOf(key));
-  if (activeKey === keyOf(key)) activeKey = undefined;
+  forgetRow(key);
   return { removed: true, prefix: cookiePrefix(new URL(origin), record.slot) };
 }
 
@@ -584,13 +610,7 @@ async function finalizeAddressMigration({
     await worker.close();
   }
   await removeShell(key.origin, targetSlot);
-  registrationDevice.remove(key);
-  registrations.drop(keyOf(key));
-  signedOutRows.delete(keyOf(key));
-  reportedNames.delete(keyOf(key));
-  verifiedOriginsByKey.delete(keyOf(key));
-  hasIdentityByKey.delete(keyOf(key));
-  if (activeKey === keyOf(key)) activeKey = undefined;
+  forgetRow(key);
   return {
     ok: true,
     oldPrefix: cookiePrefix(new URL(key.origin), targetSlot),
@@ -657,11 +677,12 @@ async function handle(message) {
     throw Error("Expected a registration management request.");
   if (message.type === "updateVerifiedOrigins") {
     gatewayServer.setVerifiedOrigins(message.origins);
-    if (message.key) {
-      verifiedOriginsByKey.set(
-        keyOf(message.key),
-        Array.isArray(message.origins) ? message.origins : [],
-      );
+    const row = message.key && menu.get(keyOf(message.key));
+    if (row) {
+      row.verifiedOrigins = Array.isArray(message.origins)
+        ? message.origins
+        : [];
+      write({ event: "unread-changed" });
     }
     return {};
   }
@@ -708,69 +729,56 @@ async function handle(message) {
   }
   if (message.type === "restore") {
     for (const record of message.records) {
-      const key = keyOf(record);
-      const storedName = validWorkspaceName(record?.workspaceName);
-      if (storedName) reportedNames.set(key, storedName);
-      knownDisplayByKey.set(key, {
-        workspaceName: storedName || record.origin,
-        memberEmail: record.memberEmail || record.memberId,
-      });
-      if (Array.isArray(record?.verifiedOrigins)) {
-        verifiedOriginsByKey.set(key, record.verifiedOrigins);
+      rememberRow(record);
+      if (record.cookie) registrations.watch(record);
+      else registrations.drop(keyOf(record), false);
+    }
+    // Only a full restore specifies order. Address moves send a single row.
+    if (message.order) {
+      const ordered = message.order.map(keyOf);
+      const keep = new Set(ordered);
+      for (const key of menu.keys()) {
+        if (keep.has(key)) continue;
+        menu.delete(key);
+        reportedNames.delete(key);
+        registrations.drop(key, false);
       }
-      if (validServerIdentity(record?.serverIdentity)) {
-        hasIdentityByKey.set(key, true);
-      }
-      if (record?.cookie) {
-        signedOutRows.delete(key);
-        registrations.watch(record);
-      } else {
-        registrations.drop(key);
-        signedOutRows.set(key, {
-          origin: record.origin,
-          workspaceId: record.workspaceId,
-          memberId: record.memberId,
-          workspaceName: storedName || record.origin,
-          memberEmail: record.memberEmail || record.memberId,
-        });
+      for (const key of ordered) {
+        const row = menu.get(key);
+        if (!row) continue;
+        menu.delete(key);
+        menu.set(key, row);
       }
     }
-    if (signedOutRows.size > 0) write({ event: "unread-changed" });
+    write({ event: "unread-changed" });
     return {};
   }
   if (message.type === "snapshot") {
-    const active = registrations.rows.get(activeKey)?.record;
-    const live = registrations.snapshot().map((row) => {
-      const key = keyOf(row);
-      return {
-        ...row,
-        signedIn: true,
-        verifiedOrigins: verifiedOriginsByKey.get(key) ?? [],
-        hasServerIdentity: hasIdentityByKey.get(key) ?? false,
-      };
-    });
-    const signedOut = [...signedOutRows.values()]
-      .filter((row) => !registrations.rows.has(keyOf(row)))
-      .map((row) => {
-        const key = keyOf(row);
+    const cookie = gatewayServer.cookies(message.cookie);
+    const record = registrations.rows.get(activeKey)?.record;
+    const current =
+      record?.cookie === cookie
+        ? activeKey
+        : opening?.confirmed && opening.cookie === cookie
+          ? opening.key
+          : undefined;
+    const active = menu.get(current);
+    if (!active?.signedIn) return null;
+    return {
+      active: {
+        origin: active.origin,
+        workspaceId: active.workspaceId,
+        memberId: active.memberId,
+      },
+      registrations: [...menu].map(([key, row]) => {
+        const watcher = registrations.rows.get(key);
         return {
           ...row,
-          notifications: 0,
-          signedIn: false,
-          verifiedOrigins: verifiedOriginsByKey.get(key) ?? [],
-          hasServerIdentity: hasIdentityByKey.get(key) ?? false,
+          memberEmail: watcher?.record.memberEmail || row.memberEmail,
+          notifications: watcher?.count ?? 0,
         };
-      });
-    return active
-      ? {
-          active: {
-            origin: active.origin,
-            workspaceId: active.workspaceId,
-            memberId: active.memberId,
-          },
-          registrations: [...live, ...signedOut],
-        }
-      : null;
+      }),
+    };
   }
   if (message.type === "initializeRegistration") {
     const selected =
@@ -789,6 +797,17 @@ async function handle(message) {
         me.workspace?.id !== selected.workspaceId
       )
         throw Error("Saved session does not match the registration.");
+    }
+    if (selected?.cookie && message.menu) {
+      for (const row of message.menu) rememberRow(row);
+      opening = {
+        key: keyOf(selected),
+        cookie: selected.cookie,
+        shellKey:
+          "work-system:shell:v1:" +
+          JSON.stringify([selected.workspaceId, selected.memberId]),
+        confirmed: false,
+      };
     }
     registrationDevice.initialize(
       selected,
@@ -833,15 +852,9 @@ async function handle(message) {
       )
         registrations.expire(state);
     }
+    opening = undefined;
     activeKey = keyOf(row);
-    signedOutRows.delete(activeKey);
-    if (row.serverIdentity) hasIdentityByKey.set(activeKey, true);
-    const currentName = validWorkspaceName(row.workspaceName);
-    if (currentName) reportedNames.set(activeKey, currentName);
-    knownDisplayByKey.set(activeKey, {
-      workspaceName: currentName || row.origin,
-      memberEmail: row.memberEmail || row.memberId,
-    });
+    rememberRow(row);
     registrations.watch({ ...identity, slot, cookie });
     return row;
   }
