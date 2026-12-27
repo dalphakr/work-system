@@ -38,7 +38,7 @@ import {
 } from "@work-system/ui/screens/notifications/notification-settings";
 import { useState } from "react";
 import { expect, userEvent, within } from "storybook/test";
-import { AboutSettings, type AppUpdateStatus } from "./about-settings";
+import { AboutSettings, type AboutSettingsProps } from "./about-settings";
 import {
   ChangeEmailDialogContent,
   ChangePasswordDialogContent,
@@ -264,13 +264,19 @@ function NavigationSection({ example }: { example: NavigationExample }) {
   );
 }
 
+const aboutRelease = { version: "0.1.1681", build: "7e4aa0fdcc81" };
+const appIconUrl = new URL(
+  "../../../../../apps/web/public/work-system-mark.svg",
+  import.meta.url,
+).href;
+
 function Section({
   navigation,
   section,
   canManageWorkspace,
   sessions,
   archivedDatabases,
-  update,
+  about,
   server,
 }: {
   section: SettingsSection;
@@ -278,7 +284,7 @@ function Section({
   canManageWorkspace: boolean;
   sessions: SessionsContent;
   archivedDatabases: ArchivedDatabasesSettingsProps;
-  update?: AppUpdateStatus;
+  about?: Partial<AboutSettingsProps>;
   server?: ServerExample;
 }) {
   const [name, setName] = useState("Jinsu Choi");
@@ -319,9 +325,10 @@ function Section({
     case "about":
       return (
         <AboutSettings
-          app={{ version: "0.1.0", build: "3f2a9c1b7d4e" }}
-          server={{ version: "0.1.1", build: "8b04e5d27a61" }}
-          update={update}
+          appIconUrl={appIconUrl}
+          app={aboutRelease}
+          server={aboutRelease}
+          {...about}
         />
       );
     case "notifications":
@@ -361,7 +368,7 @@ function Settings({
   canManageWorkspace = true,
   sessions = { state: "ready", sessions: exampleSessions },
   initialArchivedDatabases = archivedDatabasesReady,
-  update,
+  about,
   server,
 }: {
   initialSection?: SettingsSection;
@@ -369,8 +376,7 @@ function Settings({
   canManageWorkspace?: boolean;
   sessions?: SessionsContent;
   initialArchivedDatabases?: ArchivedDatabasesContent;
-  /** The installed app's Check for updates. Leave it out for the browser. */
-  update?: AppUpdateStatus;
+  about?: Partial<AboutSettingsProps>;
   /** Shows Workspace › Server, as on the Mac that runs the integrated server. */
   server?: ServerExample;
 }) {
@@ -410,7 +416,7 @@ function Settings({
               onRetry: () => setArchivedDatabases(archivedDatabasesReady),
               onReconnect: reconnect,
             }}
-            update={update}
+            about={about}
             server={server}
           />
         </SettingsDialogContent>
@@ -590,40 +596,95 @@ export const ArchivedDatabasesRetryAndReconnect: Story = {
     await expect(dialog.getByRole("button", warehouse)).toBeEnabled();
   },
 };
-/** About in the installed app (R-09). */
-export const About: Story = {
-  render: () => <Settings initialSection="about" update="idle" />,
-};
+/** About in the installed app and the browser (R-08, R-09, R-11). */
+function renderAbout(about: Partial<AboutSettingsProps>) {
+  return () => <Settings initialSection="about" about={about} server={{}} />;
+}
+
+const backupFailure = {
+  update: "backup-failed",
+  failureStage: "backup",
+  failureReason: "There isn’t enough disk space to save a workspace backup.",
+} satisfies Partial<AboutSettingsProps>;
+const checkFailure = {
+  update: "up-to-date",
+  error: "Couldn't check for updates.",
+} satisfies Partial<AboutSettingsProps>;
+
+export const About: Story = { render: renderAbout({ update: "idle" }) };
+export const AboutBrowser: Story = { render: renderAbout({}) };
 export const AboutChecking: Story = {
-  render: () => <Settings initialSection="about" update="checking" />,
+  render: renderAbout({ update: "checking" }),
 };
 export const AboutUpToDate: Story = {
-  render: () => <Settings initialSection="about" update="up-to-date" />,
+  render: renderAbout({ update: "up-to-date" }),
 };
 export const AboutDownloading: Story = {
-  render: () => <Settings initialSection="about" update="downloading" />,
+  render: renderAbout({ update: "downloading" }),
 };
 export const AboutUpdateReady: Story = {
-  render: () => <Settings initialSection="about" update="ready" />,
+  render: renderAbout({ update: "ready" }),
 };
 export const AboutDownloadFailed: Story = {
-  render: () => <Settings initialSection="about" update="download-failed" />,
+  render: renderAbout({ update: "download-failed" }),
+};
+export const AboutRetryPending: Story = {
+  render: renderAbout({ update: "download-failed", retrying: true }),
+};
+export const AboutRetryChecking: Story = {
+  render: renderAbout({ update: "checking", retrying: true }),
+};
+export const AboutRetryDownloading: Story = {
+  render: renderAbout({ update: "downloading", retrying: true }),
 };
 export const AboutBackingUp: Story = {
-  render: () => <Settings initialSection="about" update="backing-up" />,
+  render: renderAbout({ update: "backing-up" }),
 };
 export const AboutCheckingUpdate: Story = {
-  render: () => <Settings initialSection="about" update="checking-update" />,
+  render: renderAbout({ update: "checking-update" }),
 };
 export const AboutBackupFailed: Story = {
-  render: () => <Settings initialSection="about" update="backup-failed" />,
+  render: renderAbout(backupFailure),
+};
+export const AboutPreflightFailed: Story = {
+  render: renderAbout({
+    update: "backup-failed",
+    failureStage: "preflight",
+    failureReason:
+      "The updated server couldn’t start with a copy of your workspace.",
+  }),
+};
+export const AboutBackupRetryPending: Story = {
+  render: renderAbout({ ...backupFailure, retrying: true }),
+};
+export const AboutRetryBackingUp: Story = {
+  render: renderAbout({ update: "backing-up", retrying: true }),
 };
 export const AboutInstallFailed: Story = {
-  render: () => <Settings initialSection="about" update="install-failed" />,
+  render: renderAbout({ update: "install-failed" }),
+};
+export const AboutReadFailed: Story = {
+  render: renderAbout({
+    app: { version: "Unavailable", build: "Unavailable" },
+    error: "Couldn't read the installed app's update status.",
+  }),
+};
+export const AboutCheckFailed: Story = { render: renderAbout(checkFailure) };
+export const AboutCheckRetryPending: Story = {
+  render: renderAbout({ ...checkFailure, retrying: true }),
+};
+export const AboutRestartFailed: Story = {
+  render: renderAbout({ update: "ready", error: "Couldn't restart the app." }),
+};
+export const AboutInstallerFailed: Story = {
+  render: renderAbout({
+    update: "install-failed",
+    error: "Couldn't download the installer.",
+  }),
 };
 export const AboutNarrow: Story = {
   globals: { viewport: { value: "narrow", isRotated: false } },
-  render: () => <Settings initialSection="about" update="install-failed" />,
+  render: renderAbout({ update: "install-failed" }),
 };
 export const Narrow: Story = {
   globals: { viewport: { value: "narrow", isRotated: false } },

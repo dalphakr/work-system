@@ -4,11 +4,11 @@ import {
   type AppUpdateStatus,
   type ReleaseInfo,
 } from "@work-system/ui/screens/settings/about-settings";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { nativeUpdateFields } from "../../native-release";
 import { loadedWebRelease, serverInfoQuery } from "../../web-release";
-import { Failure, ReadFailure, retryingRead } from "./fields";
+import { ReadFailure, retryingRead } from "./fields";
 
 const release = z.object({ version: z.string(), build: z.string() });
 const updateSnapshot = nativeUpdateFields.extend({
@@ -32,79 +32,78 @@ const unavailable: ReleaseInfo = {
   build: "Unavailable",
 };
 
+const requestErrors = {
+  getState: "Couldn't read the installed app's update status.",
+  check: "Couldn't check for updates.",
+  restart: "Couldn't restart the app.",
+  downloadInstaller: "Couldn't download the installer.",
+};
+type UpdateRequest = keyof typeof requestErrors;
+
 export function WorkspaceAbout() {
   const info = useQuery(serverInfoQuery());
   // The installed app injects this bridge at document start (#411).
   const bridge = window.workSystemUpdates;
   const [state, setState] = useState<UpdateState>();
-  const [error, setError] = useState<Error>();
-  const [busy, setBusy] = useState(false);
-  const [retrying, setRetrying] = useState(false);
-  const revision = useRef(0);
-  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState<UpdateRequest>();
+  const [pending, setPending] = useState<UpdateRequest>();
+  const active = useRef<symbol | null>(null);
+
+  const request = useCallback(
+    async (operation: UpdateRequest) => {
+      if (!bridge || active.current) return;
+      const id = Symbol(operation);
+      active.current = id;
+      setPending(operation);
+      let snapshot: UpdateState | undefined;
+      let failure: UpdateRequest | undefined;
+      try {
+        if (operation === "getState" || operation === "check") {
+          snapshot = updateSnapshot.parse(await bridge[operation]());
+        } else {
+          // Both commands require the original click's user activation.
+          await bridge[operation]();
+        }
+      } catch {
+        failure = operation;
+      }
+      // A native event may already have moved on or enabled another request.
+      if (active.current !== id) return;
+      active.current = null;
+      if (snapshot) setState(snapshot);
+      setFailed(failure);
+      setPending(undefined);
+    },
+    [bridge],
+  );
+
   useEffect(() => {
     if (!bridge) return;
-    let current = true;
-    const started = revision.current;
     function onUpdate(event: Event) {
-      if (!(event instanceof CustomEvent) || !event.detail) return;
+      if (!(event instanceof CustomEvent)) return;
       const result = updateSnapshot.safeParse(event.detail);
       if (!result.success) return;
-      revision.current++;
-      setBusy(false);
+      active.current = null;
+      setPending(undefined);
+      setFailed(undefined);
       setState(result.data);
-      setError(undefined);
     }
     window.addEventListener("work-system:update-state", onUpdate);
-    void bridge.getState().then(
-      (snapshot) => {
-        if (current && revision.current === started) {
-          setState(snapshot);
-          setError(undefined);
-        }
-      },
-      () => {
-        if (current && revision.current === started)
-          setError(
-            new Error("Couldn't read the installed app's update status."),
-          );
-      },
-    );
+    void request("getState");
     return () => {
-      current = false;
+      active.current = null;
       window.removeEventListener("work-system:update-state", onUpdate);
     };
-  }, [bridge, attempt]);
+  }, [bridge, request]);
 
-  async function check() {
-    if (!bridge || busy) return;
-    setError(undefined);
-    setBusy(true);
-    const started = ++revision.current;
-    try {
-      const snapshot = await bridge.check();
-      if (revision.current === started) setState(snapshot);
-    } catch {
-      if (revision.current === started)
-        setError(new Error("Couldn't check for updates."));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function restart() {
-    if (!bridge) return;
-    const started = revision.current;
-    setError(undefined);
-    try {
-      await bridge.restart();
-    } catch {
-      // A refused restart is not evidence that installation failed. The
-      // native event reports install-error only if replacement really fails.
-      if (revision.current === started && state?.status !== "backup-error")
-        setError(new Error("Couldn't restart the app."));
-    }
-  }
   const server = info.data;
+  const retry =
+    failed ?? (state?.status === "backup-error" ? "restart" : "check");
+  // Keep the verified backup or preflight reason if the restart was refused.
+  const error =
+    failed && !(failed === "restart" && state?.status === "backup-error")
+      ? requestErrors[failed]
+      : undefined;
   return (
     <>
       <AboutSettings
@@ -116,48 +115,20 @@ export function WorkspaceAbout() {
         }}
         update={
           bridge &&
-          (busy ? "checking" : state ? updateStatus[state.status] : undefined)
+          (pending === "check"
+            ? "checking"
+            : state && updateStatus[state.status])
         }
         failureStage={state?.failureStage ?? undefined}
         failureReason={state?.failureReason ?? undefined}
-        onCheckForUpdates={() => void check()}
-        retrying={retrying}
-        onRetry={async () => {
-          if (retrying) return;
-          setRetrying(true);
-          try {
-            if (state?.status === "backup-error") await restart();
-            else await check();
-          } finally {
-            setRetrying(false);
-          }
-        }}
-        onRestart={() => void restart()}
-        onDownloadInstaller={async () => {
-          if (!bridge) return;
-          setError(undefined);
-          // Open the verified release's installer in the system browser.
-          // The webview refuses download windows.
-          try {
-            await bridge.downloadInstaller();
-          } catch {
-            setError(new Error("Couldn't download the installer."));
-          }
-        }}
+        error={bridge && error}
+        retrying={pending !== undefined}
+        onCheckForUpdates={() => void request("check")}
+        onRetry={() => void request(retry)}
+        onRestart={() => void request("restart")}
+        onDownloadInstaller={() => void request("downloadInstaller")}
       />
       {(info.isError || retryingRead(info)) && <ReadFailure query={info} />}
-      {error && (
-        <Failure
-          error={error}
-          retry={
-            state?.status === "ready"
-              ? () => void restart()
-              : state
-                ? () => void check()
-                : () => setAttempt((n) => n + 1)
-          }
-        />
-      )}
     </>
   );
 }
