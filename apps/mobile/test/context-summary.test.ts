@@ -13,7 +13,7 @@ const first = "[@Alex](member://alpha)";
 const second = "[@Alex](member://beta)";
 
 test("a visible name keeps its own destination when its twin is deleted", () => {
-  const both = summaryDraft(first + " " + second, origin);
+  const both = summaryDraft(`${first} ${second}`, origin);
   assert.equal(both.text, "@Alex @Alex");
   assert.equal(
     summaryMarkdown(changeSummary(both, "@Alex", { start: 0, end: 6 })),
@@ -24,24 +24,18 @@ test("a visible name keeps its own destination when its twin is deleted", () => 
     first,
   );
   const edited = changeSummary(both, "@Alexa @Alex", { start: 4, end: 5 });
-  assert.equal(summaryMarkdown(edited), "@Alexa " + second);
+  assert.equal(summaryMarkdown(edited), `@Alexa ${second}`);
   assert.equal(
     summaryMarkdown(changeSummary(edited, "@Alex @Alex")),
-    "@Alex " + second,
+    `@Alex ${second}`,
   );
 });
 
 test("Korean input does not move a mention into a different file link", () => {
   const link = "[Budget.xlsx](/projects/plan/files/drafts/Budget.xlsx#L20)";
-  const draft = summaryDraft(
-    "📄 " + link + "\r\n" + first + " and " + second,
-    origin,
-  );
+  const draft = summaryDraft(`📄 ${link}\r\n${first} and ${second}`, origin);
   assert.equal(draft.text, "📄 Budget.xlsx\n@Alex and @Alex");
-  assert.equal(
-    summaryMarkdown(draft),
-    "📄 " + link + "\n" + first + " and " + second,
-  );
+  assert.equal(summaryMarkdown(draft), `📄 ${link}\n${first} and ${second}`);
   const insert = "다음 주 ";
   const local = changeSummary(draft, insert + draft.text, { start: 0, end: 0 });
   assert.equal(summaryMarkdown(local), insert + summaryMarkdown(draft));
@@ -51,7 +45,7 @@ test("Korean input does not move a mention into a different file link", () => {
   );
   assert.equal(
     summaryMarkdown(changed),
-    insert + "📄 Proposal.xlsx\n" + first + " and " + second,
+    `${insert}📄 Proposal.xlsx\n${first} and ${second}`,
   );
   const erased = changeSummary(changed, "");
   assert.equal(summaryMarkdown(changeSummary(erased, draft.text)), draft.text);

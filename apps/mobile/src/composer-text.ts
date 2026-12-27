@@ -163,7 +163,7 @@ export function toggleInline(
   const selected = body.slice(start, end);
   const remove = before.endsWith(mark) && after.startsWith(mark);
   if (remove) {
-    const text = selected.replaceAll(mark + "\n" + mark, "\n");
+    const text = selected.replaceAll(`${mark}\n${mark}`, "\n");
     const left = start - mark.length;
     return {
       body: before.slice(0, left) + text + after.slice(mark.length),

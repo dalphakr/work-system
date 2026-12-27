@@ -145,7 +145,7 @@ test("Android resumes a live conversation and recovers a draft after the process
     });
     const shell = device.shell;
     const next = "I will add the sources after reconnection.";
-    const socket = "tcp:" + new URL(scenario.origin).port;
+    const socket = `tcp:${new URL(scenario.origin).port}`;
     // Suspend the installed app before disconnecting the emulator's private
     // loopback binding. The other account retains normal server access.
     device.shell("input", "keyevent", "KEYCODE_HOME");
