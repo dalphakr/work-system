@@ -27,6 +27,7 @@ import { useApp } from "../workspace";
 import { ReaderState } from "./browser";
 import { NoPreview } from "./file-states";
 import { splitTimeline, videoLayout } from "./video-layout";
+import { waveDuration } from "./wave-duration";
 import "./player.css";
 
 type MediaProps = {
@@ -154,8 +155,8 @@ function clock(value: number) {
     .join(":");
 }
 
-function useMetadata(name: string, size: number) {
-  const [duration, set] = useState(0);
+function useMetadata(name: string, size: number, audio?: Uint8Array) {
+  const [duration, set] = useState(() => (audio && waveDuration(audio)) ?? 0);
   const [problem, fail] = useState<number>();
   const measure = useCallback((media: HTMLMediaElement | null) => {
     if (media && Number.isFinite(media.duration) && media.duration > 0)
@@ -179,9 +180,20 @@ function useMetadata(name: string, size: number) {
   return { meta, duration, measure, props, problem, fail };
 }
 
-export function AudioPlayer({ url, name, track, size }: MediaProps) {
+export function AudioPlayer({
+  url,
+  name,
+  track,
+  size,
+  bytes,
+}: MediaProps & { bytes: Uint8Array }) {
   const ui = useApp();
-  const { meta, duration, measure, props, problem } = useMetadata(name, size);
+  const { meta, duration, measure, props, problem } = useMetadata(
+    name,
+    size,
+    bytes,
+  );
+  const seek = useRef<number | null>(null);
   const player = useRef<HTMLAudioElement>(null);
   const [time, update] = useState(0);
   const [playing, play] = useState(false);
@@ -221,6 +233,15 @@ export function AudioPlayer({ url, name, track, size }: MediaProps) {
         aria-label={name}
         preload="metadata"
         {...props}
+        onLoadedMetadata={(event) => {
+          const media = event.currentTarget;
+          measure(media);
+          if (seek.current !== null && Number.isFinite(media.duration)) {
+            media.currentTime = Math.min(media.duration, seek.current);
+            seek.current = null;
+            update(media.currentTime);
+          }
+        }}
         onPlay={(e) => {
           play(true);
           wait(e.currentTarget.readyState < 3);
@@ -273,8 +294,15 @@ export function AudioPlayer({ url, name, track, size }: MediaProps) {
             value={duration ? at : 0}
             onChange={(e) => {
               if (!player.current || !duration) return;
-              player.current.currentTime = e.currentTarget.valueAsNumber;
-              update(player.current.currentTime);
+              const value = e.currentTarget.valueAsNumber;
+              if (!player.current.readyState) {
+                // Preserve a scrub made before WebKit starts the decoder.
+                seek.current = value;
+                update(value);
+              } else {
+                player.current.currentTime = value;
+                update(player.current.currentTime);
+              }
             }}
           />
           <div>

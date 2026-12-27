@@ -348,7 +348,7 @@ function Viewer({
           save={save}
           pending={saveTask.pending}
           retry={refresh}
-          size={bytes.length}
+          bytes={bytes}
           url={url}
           kind={file.kind}
           name={name}
@@ -401,7 +401,7 @@ function Media({
   save,
   pending,
   url,
-  size,
+  bytes,
   retry,
   kind,
   name,
@@ -410,12 +410,13 @@ function Media({
   save: () => void;
   pending: boolean;
   url: string;
-  size: number;
+  bytes: Uint8Array;
   retry: () => void;
   kind: "image" | "video" | "audio";
   name: string;
   origin: Origin;
 }) {
+  const size = bytes.length;
   const projectId = origin.kind === "file" ? origin.projectId : "";
   const ref = origin.kind === "file" ? origin.ref : undefined;
   const path =
@@ -469,8 +470,10 @@ function Media({
         retry={retry}
       />
     );
-  const Player = kind === "audio" ? AudioPlayer : VideoPlayer;
-  return (
-    <Player name={name} size={size} url={url} track={track} retry={retry} />
+  const props = { name, size, url, track, retry };
+  return kind === "audio" ? (
+    <AudioPlayer {...props} bytes={bytes} />
+  ) : (
+    <VideoPlayer {...props} />
   );
 }
