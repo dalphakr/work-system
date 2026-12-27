@@ -354,3 +354,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* UIKit takes a snapshot during a long press. Keep the brief tap feedback
+   without baking its tint into the raised row and the avatar background. */
+:root[data-platform="ios"]
+  :is(.f-note-row, .f-row, .f-row2, .f-post)[data-apple-menu]:active {
+  animation: m-row-tap 180ms step-end forwards;
+}
+@keyframes m-row-tap {
+  from {
+    background-color: var(--m-press);
+  }
+  to {
+    background-color: var(--m-canvas);
+  }
+}

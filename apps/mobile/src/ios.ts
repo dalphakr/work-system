@@ -155,6 +155,10 @@ let covered = false;
 let attached = false;
 let lifted: { token: string; row: HTMLElement; visibility: string } | undefined;
 
+// Lift one self-contained row. Menu triggers and chart regions inside a row
+// keep their own hit targets, without lifting or hiding the surrounding post.
+const liftableRow = ":is(.m-post, .f-note-row, .f-row, .f-row2, .f-post)";
+
 // UIKit lifts a snapshot. Its source is a DOM row, so preserve that row's
 // layout and scroll anchor until the native dismissal animation completes.
 function setMessageLift(token: string, hidden: boolean) {
@@ -164,7 +168,7 @@ function setMessageLift(token: string, hidden: boolean) {
   }
   if (!hidden || !menus.has(token) || !canInvoke(token)) return;
   const row = document.querySelector<HTMLElement>(
-    `.m-post[data-apple-menu="${CSS.escape(token)}"]`,
+    `${liftableRow}[data-apple-menu="${CSS.escape(token)}"]`,
   );
   if (!row) return;
   lifted = { token, row, visibility: row.style.visibility };
@@ -326,9 +330,10 @@ function sourceRect(item: Element) {
     y: (top - oy) * scale,
     w: (right - left) * scale,
     h: (bottom - top) * scale,
-    post: item.classList.contains("m-post")
-      ? { clippedTop: top > rect.top, clippedBottom: bottom < rect.bottom }
-      : undefined,
+    post:
+      item.matches(liftableRow) && item.hasAttribute("data-apple-menu")
+        ? { clippedTop: top > rect.top, clippedBottom: bottom < rect.bottom }
+        : undefined,
   };
 }
 

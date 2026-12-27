@@ -331,7 +331,10 @@ final class PhoneFlow: XCTestCase {
         let notice = p.activity()
         p.capture("15-activity")
         notice.press(forDuration: 0.8)
+        _ = p.menuAction("Open thread")
         p.capture("16-activity-actions")
+        p.app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.84)).tap()
+        p.wait(notice, "Activity row after menu dismissal")
     }
 
     @MainActor

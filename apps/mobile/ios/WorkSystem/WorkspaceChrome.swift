@@ -594,16 +594,17 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         style.titleLineBreakMode = .byTruncatingTail
         style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { input in
             var output = input
-            output.font = UIFont.preferredFont(forTextStyle: .headline)
+            let weight: UIFont.Weight = UIAccessibility.isBoldTextEnabled ? .semibold : .medium
+            output.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 17, weight: weight))
             return output
         }
         style.baseForegroundColor = .label
-        style.image = UIImage(systemName: "chevron.down",
-                              withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))?
+        style.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        style.image = UIImage(systemName: "chevron.down")?
             .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
         style.imagePlacement = .trailing
         style.imagePadding = 6
-        style.contentInsets = .init(top: 0, leading: 14, bottom: 0, trailing: 14)
+        style.contentInsets = .init(top: 0, leading: 16, bottom: 0, trailing: 14)
         let button = UIButton(configuration: style)
         button.titleLabel?.numberOfLines = 1
         button.titleLabel?.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
