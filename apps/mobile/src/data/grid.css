@@ -73,6 +73,18 @@
   overflow: hidden;
   color: var(--m-ink);
 }
+.dr-grid :where(tbody:not([aria-busy])) td:where(:not(:first-child)) {
+  padding-inline: 12px;
+  text-overflow: ellipsis;
+}
+.dr-grid
+  :where(tbody:not([aria-busy]))
+  td:where(:not(:first-child)):last-child {
+  padding-right: var(--m-gutter);
+}
+.dr-grid tbody:not([aria-busy]) tr {
+  cursor: pointer;
+}
 .dr-grid td[data-number] {
   text-align: right;
   font-variant-numeric: tabular-nums;

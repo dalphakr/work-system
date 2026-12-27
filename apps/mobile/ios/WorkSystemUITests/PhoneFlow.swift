@@ -384,13 +384,14 @@ final class PhoneFlow: XCTestCase {
         p.discussion()
         p.capture("25-channel")
         p.more()
-        p.wait(p.app.buttons["Members"].firstMatch, "Members")
+        let members = p.menuAction("Members")
         p.capture("26-channel-menu")
-        p.native("Members")
+        members.tap()
+        p.wait(p.button("Anna Park"), "Channel member")
         p.capture("27-members")
         p.back()
         p.more()
-        p.native("Notifications")
+        p.menuAction("Notifications").tap()
         p.capture("28-notifications")
         p.app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.8)).tap()
         p.more()
@@ -567,8 +568,7 @@ final class PhoneFlow: XCTestCase {
         p.wait(p.button("orders"), "Available tables")
         p.capture("66-schema")
         p.tap("orders")
-        // Query the key cell by its complete accessible name. Repeated substring
-        // searches force WebKit to snapshot all 300 cells during initial layout.
+        // Each row has one action, named by its position and pinned key.
         let firstOrder = p.web.buttons["Row 1. id, 1001. Open details"].firstMatch
         p.wait(firstOrder, "Orders")
         p.capture("67-table")

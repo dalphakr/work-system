@@ -183,7 +183,9 @@ const GridRow = memo(function GridRow({
   open: (index: number) => void;
 }) {
   return (
-    <tr>
+    // The first cell owns the keyboard action. A tap anywhere in this row
+    // opens the same record, including when the key column is pinned.
+    <tr onClick={() => open(index)}>
       {columns.map((column, i) => {
         const ref = row.references?.[column.name],
           raw = row.values[column.name];
@@ -206,19 +208,18 @@ const GridRow = memo(function GridRow({
             data-muted={muted || undefined}
             data-ref={ref?.state === "visible" || undefined}
           >
-            <button
-              type="button"
-              aria-label={
-                i
-                  ? `${column.name}, ${val}`
-                  : `Row ${index + 1}. ${column.name}, ${val}. Open details`
-              }
-              tabIndex={i || index ? -1 : 0}
-              onKeyDown={!i ? move : undefined}
-              onClick={() => open(index)}
-            >
-              {content}
-            </button>
+            {i ? (
+              content
+            ) : (
+              <button
+                type="button"
+                aria-label={`Row ${index + 1}. ${column.name}, ${val}. Open details`}
+                tabIndex={index ? -1 : 0}
+                onKeyDown={move}
+              >
+                {content}
+              </button>
+            )}
           </td>
         );
       })}
