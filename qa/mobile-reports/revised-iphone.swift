@@ -3,6 +3,29 @@ final class PhoneFlow: XCTestCase {
     func testVisibleReport() throws {
         let p = Phone(self)
         try p.launch()
+        func inspectOrders(_ key: String, _ city: String, posted: Bool) {
+            let area = p.wait(p.web.buttons["orders actions"].firstMatch, "Orders chart")
+            let frame = area.frame.intersection(p.web.frame.insetBy(dx: 12, dy: 95))
+            guard !frame.isEmpty && frame.height > 18 else {
+                p.capture(key + "-offscreen")
+                XCTFail("No part of the chart can be held")
+                return
+            }
+            let point = p.app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+                .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+            point.press(forDuration: 1.0)
+            let show = p.menuAction("View query")
+            _ = p.menuAction("Refresh")
+            p.capture(key + "-menu")
+            show.tap()
+            p.text("SQL")
+            p.text("1 row")
+            p.text(city)
+            p.capture(key + "-result")
+            if posted { p.close() } else { p.back() }
+            _ = p.control("market, " + city)
+            p.waitUntilLoaded()
+        }
         p.tab("Files")
         p.tap("Dashboard")
         p.tap("reports")
@@ -16,6 +39,7 @@ final class PhoneFlow: XCTestCase {
         p.control("market, Busan")
         p.waitUntilLoaded()
         p.capture("161-markdown-filtered")
+        inspectOrders("file-orders", "Busan", posted: false)
         p.back()
         p.back()
         p.back()
@@ -38,5 +62,7 @@ final class PhoneFlow: XCTestCase {
         p.capture("162-posted-report")
         XCTAssertTrue(visible(title), "The report title is in view")
         XCTAssertTrue(visible(selector), "The conversation has its own Seoul selection")
+        inspectOrders("thread-orders", "Seoul", posted: true)
+        XCTAssertTrue(visible(selector), "Closing query details preserves the discussion position")
     }
 }

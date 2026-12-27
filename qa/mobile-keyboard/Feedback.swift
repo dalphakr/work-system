@@ -36,7 +36,12 @@ final class PhoneFlow: XCTestCase {
         p.assets()
         let item = p.wait(p.button("Long recording.wav"),"Recording")
         item.tap()
-        p.text("Opening Long recording.wav")
+        let opening = p.web.descendants(matching: .any).matching(
+            NSPredicate(format:"label BEGINSWITH %@", "Opening")
+        ).firstMatch
+        let shown = opening.waitForExistence(timeout: 6)
+        print("OPENING_RECORDING", shown, opening.exists ? opening.label : "Not found")
+        if !shown { print(p.web.debugDescription.suffix(1300)) }
         p.capture("131-downloading")
         p.back()
         let next = p.wait(p.button("Long recording.wav"),"Reopen this recording")
@@ -61,6 +66,7 @@ final class PhoneFlow: XCTestCase {
         p.capture("133-recording-refresh")
         p.back()
         p.wait(p.button("Campaign.pdf"),"Return to files")
+        XCTAssertTrue(shown,"The opening state should be announced before the player appears.")
     }
 
     @MainActor

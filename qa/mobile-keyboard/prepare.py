@@ -7,12 +7,20 @@ target = root / "ios/WorkSystemUITests/PhoneFlow.swift"
 s = "import UIKit\n" + target.read_text()
 s = s.replace("                address.typeText(origin)", """                address.typeText(origin)
                 wait(web.textFields.matching(NSPredicate(format: "value == %@", origin)).firstMatch, "Workspace address entered")
+                let trust = wait(web.switches.matching(
+                    NSPredicate(format:"label BEGINSWITH %@", "I trust this network")
+                ).firstMatch, "Consent for HTTP")
+                XCTAssertNotEqual(trust.value as? String, "1")
+                XCTAssertFalse(wait(web.buttons["Continue"].firstMatch, "Continue").isEnabled)
                 capture("88-local-confirm")""")
 reading = os.environ.get("MOBILE_STUDY", "reading") == "reading"
-feedback = os.environ.get("MOBILE_STUDY") == "feedback"
+recording = os.environ.get("MOBILE_STUDY") == "recording"
+feedback = recording or os.environ.get("MOBILE_STUDY") == "feedback"
 playback = os.environ.get("MOBILE_STUDY") == "playback"
 tests = Path(__file__).with_name("Playback.swift" if playback else "Feedback.swift" if feedback else "Reading.swift" if reading else "Keyboard.swift").read_text()
 extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ.get("EXTRA_SCREENS") else ""
+if recording:
+    tests = "final class PhoneFlow: XCTestCase {\n" + tests[tests.index("    @MainActor\n    func testBSizeLimit"):tests.index("    @MainActor\n    func testDEditContext")] + "}\n"
 if reading and os.environ.get("STUDY_RETAKES"):
     for name in ["BDirect", "CDirectDraft", "DEmoji", "FShare", "ILongPress"]:
         tests = tests.replace("func test" + name + "(", "func prior" + name + "(")
@@ -123,6 +131,10 @@ if feedback:
   const after = contextCommands.getThread.output.parse(await scenario.guest(contextCommands.getThread.name, {threadId,parts:[part],summariesOnly:true,excludePrivateThreads:true}));
   expect(after.summaries.preceding).toMatchObject({summary:initial+" Review it.", editedBy:scenario.memberId});
   console.log("Media response codes", scenario.mediaResponses);
+  expect(scenario.mediaResponses).toEqual(expect.arrayContaining([413,200,204]));"""
+if recording:
+    setup = ""
+    checks = """  console.log("Media response codes", scenario.mediaResponses);
   expect(scenario.mediaResponses).toEqual(expect.arrayContaining([413,200,204]));"""
 probe.write_text(begin + "}) => {\n  test.setTimeout(1_650_000);\n" + setup + "\n"
                  + process + replies + checks + "\n});\n")
