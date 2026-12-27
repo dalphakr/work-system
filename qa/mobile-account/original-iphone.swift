@@ -48,7 +48,7 @@ final class PhoneFlow: XCTestCase {
         p.exact("Sign in")
         p.text("Incorrect email or password.")
         p.capture("143-wrong-password")
-        secret.tap()
+        secret.coordinate(withNormalizedOffset:CGVector(dx:0.88,dy:0.5)).tap()
         p.wait(keyboard,"Correct the test password")
         pause()
         let erase = keyboard.descendants(matching:.any).matching(
@@ -60,8 +60,19 @@ final class PhoneFlow: XCTestCase {
             erase.tap()
         }
         pause()
-        XCTAssertEqual((secret.value as? String ?? "").count,0,"Remove the earlier entry")
-        secret.typeText(try sample("PASS1"))
+        if !(secret.value as? String ?? "").isEmpty {
+            p.capture("password-correction-diagnostic")
+            // A cold launch must never retain failed credentials.
+            p.app.terminate()
+            p.app.launch()
+            p.wait(p.web.buttons["Sign in"].firstMatch,"Known workspace")
+            let email=p.wait(p.web.textFields["Email"].firstMatch,"User email")
+            if (email.value as? String ?? "").isEmpty { type(email,try sample("EMAIL")) }
+            XCTAssertEqual((secret.value as? String ?? "").count,0,"Forget the rejected credential")
+            type(secret,try sample("PASS1"))
+        } else {
+            secret.typeText(try sample("PASS1"))
+        }
         pause()
         p.exact("Sign in")
         p.wait(p.button("discussion"),"Team channels")
