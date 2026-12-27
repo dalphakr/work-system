@@ -1,0 +1,23 @@
+name: iPhone local audio metadata study
+on:
+  push:
+    branches: [test/mobile-system-controls]
+    paths: ["qa/media-probe/**", ".github/workflows/mobile-metadata.yml"]
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: macos-26
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Measure silent file duration without requesting playback
+        run: bash qa/media-probe/check.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: iPhone-metadata
+          path: ${{ runner.temp }}/metadata
+          retention-days: 7
