@@ -791,7 +791,7 @@ export async function catalog(
       await close();
       await click("Filter rows");
       await show("71-filter");
-      await back();
+      await click("Cancel");
       await click("Visible columns");
       await show("72-columns");
       await back();

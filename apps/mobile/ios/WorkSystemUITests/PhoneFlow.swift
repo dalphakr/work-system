@@ -617,7 +617,9 @@ final class PhoneFlow: XCTestCase {
         p.app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.8)).tap()
         p.exact("Filter rows")
         p.capture("71-filter")
-        p.back()
+        let cancel = p.app.navigationBars.buttons["mobile.back"].firstMatch
+        XCTAssertEqual(p.wait(cancel, "Filter close control").label, "Cancel")
+        cancel.tap()
         p.exact("Visible columns")
         p.capture("72-columns")
         p.back()
