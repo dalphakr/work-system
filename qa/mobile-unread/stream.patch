@@ -1,0 +1,35 @@
+diff --git a/apps/mobile/ios/WorkSystem/WorkspaceSession.swift b/apps/mobile/ios/WorkSystem/WorkspaceSession.swift
+index 52cf680..6870e7c 100644
+--- a/apps/mobile/ios/WorkSystem/WorkspaceSession.swift
++++ b/apps/mobile/ios/WorkSystem/WorkspaceSession.swift
+@@ -207,17 +207,22 @@ final class WorkspaceSession {
+         let ws = transport.webSocketTask(with: try request(origin, path: path, socket: true))
+         socket = ws
+         ws.resume()
++        // Reading must start before waiting for the pong. A workspace can
++        // send events.ready immediately after upgrading the connection.
++        ws.sendPing { [weak self, weak ws] error in
++            Task { @MainActor in
++                guard let self, let ws, self.socket === ws else { return }
++                if error == nil {
++                    self.emit?(["event": "online", "stream": id])
++                } else {
++                    self.stop()
++                    self.emit?(["event": "offline", "stream": id])
++                }
++            }
++        }
+         Task { [weak self, weak ws] in
+             guard let ws else { return }
+             do {
+-                try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
+-                    ws.sendPing { error in
+-                        if let error { reply.resume(throwing: error) }
+-                        else { reply.resume() }
+-                    }
+-                }
+-                guard self?.socket === ws else { return }
+-                self?.emit?(["event": "online", "stream": id])
+                 while self?.socket === ws {
+                     let message = try await ws.receive()
+                     guard self?.socket === ws else { break }
