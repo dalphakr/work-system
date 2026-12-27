@@ -8,6 +8,7 @@ final class PhoneFlow: XCTestCase {
         func settle(_ seconds:Double = 0.4) {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds))
         }
+        var missed = [String]()
         let labels = ["Home","DMs","Activity","Files","Data"]
         func mark(_ key:String, _ current:String, _ state:String) {
             let entries = labels.map { name -> [String:Any] in
@@ -44,7 +45,11 @@ final class PhoneFlow: XCTestCase {
                     XCTFail("Cannot tap "+name)
                     return
                 }
-                tab.tap()
+                let center=tab.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5))
+                center.tap()
+                if !tab.wait(for:\.isSelected,toEqual:true,timeout:6) {
+                    missed.append(state+"/"+name)
+                }
                 settle()
                 guard app.state == .runningForeground else {
                     XCTFail("The study left the foreground on " + name)
@@ -64,6 +69,19 @@ final class PhoneFlow: XCTestCase {
                 print("TAB_HOLD:",Date().timeIntervalSince1970)
                 tab.press(forDuration:2.4)
                 mark("busy-after-hold","Home",state)
+                for j in 0..<4 {
+                    for label in ["Files","Data"] {
+                        let target=app.tabBars.buttons[label].firstMatch
+                        if j%2==0 {target.tap()}
+                        else { target.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap() }
+                        let ok=target.wait(for:\.isSelected,toEqual:true,timeout:6)
+                        print("TAB_AGAIN",j,label,ok)
+                        if !ok {
+                            mark("busy-repeat-"+String(j)+"-"+label,label,state)
+                            missed.append("repeat/"+String(j)+"/"+label)
+                        }
+                    }
+                }
             }
             app.terminate()
         }
@@ -186,5 +204,6 @@ final class PhoneFlow: XCTestCase {
             mark(state,"Files",state)
             app.terminate()
         }
+        XCTAssertTrue(missed.isEmpty, "Unselected taps: "+String(describing:missed))
     }
 }

@@ -45,8 +45,8 @@ for model in iPhone-SE-3rd-generation iPhone-13-mini; do
     fi
     xcrun simctl bootstatus "$device"
     xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3 || true
-    if [[ "$model" == "iPhone-16-Pro" || "$model" == "iPhone-SE-3rd-generation" ]]; then
-        xcrun simctl ui "$device" content_size accessibility-extra-large
+    if [[ "$model" == "iPhone-13-mini" || "$model" == "iPhone-SE-3rd-generation" ]]; then
+        xcrun simctl ui "$device" content_size large
         date +%s > "$dest/recording-start.txt"
         xcrun simctl io "$device" recordVideo "$dest/active.mov" > "$dest/recording.log" 2>&1 &
         rec=$!
@@ -66,7 +66,7 @@ for model in iPhone-SE-3rd-generation iPhone-13-mini; do
         xcrun xcresulttool export attachments --path "$result" --output-path "$dest/attachments" || true
     fi
     if docs=$(xcrun simctl get_app_container "$device" app.work-system.studies.touches data); then
-        find "$docs/Documents/" -type f -name '*-traits.json' -exec cp {} "$dest/" \;
+        find "$docs/Documents/" -type f \( -name '*-traits.json' -o -name '*-events.json' \) -exec cp {} "$dest/" \;
     fi
     dispose
     if ! [[ -f "$dest/busy-traits.json" ]]; then

@@ -11,6 +11,28 @@ final class TouchApp: UIResponder, UIApplicationDelegate {
     }
 }
 
+// This isolated fixture has synthetic tab buttons and a read-only table.
+// Keep input delivery separate from the selected-state readout.
+final class StudyWindow: UIWindow {
+    private var log = [[String:Any]]()
+    override func sendEvent(_ event: UIEvent) {
+        super.sendEvent(event)
+        guard event.type == .touches, let touch = event.allTouches?.first,
+              touch.phase == .began || touch.phase == .ended || touch.phase == .cancelled else { return }
+        let location=touch.location(in:self)
+        guard let controller=rootViewController as? UITabBarController else { return }
+        let now=Date().timeIntervalSince1970
+        let row:[String:Any] = ["time":now,"phase":touch.phase.rawValue,"x":location.x,"y":location.y,"selected":controller.selectedIndex]
+        log.append(row)
+        let snapshot=log
+        let run=ProcessInfo.processInfo.environment["TOUCH_CASE"] ?? "none"
+        DispatchQueue.main.async {
+            let output=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent(run+"-events.json")
+            try? JSONSerialization.data(withJSONObject:snapshot,options:.sortedKeys).write(to:output,options:.atomic)
+        }
+    }
+}
+
 final class TouchScene: UIResponder, UIWindowSceneDelegate, UITabBarControllerDelegate {
     func tabBarController(_ controller: UITabBarController, didSelect viewController: UIViewController) {
         (controller as? TabStudy)?.applyBadges()
@@ -29,7 +51,7 @@ final class TouchScene: UIResponder, UIWindowSceneDelegate, UITabBarControllerDe
         } else if settings {
             screen.traitOverrides.preferredContentSizeCategory = .large
         }
-        let window = UIWindow(windowScene: scene)
+        let window = StudyWindow(windowScene: scene)
         self.window = window
         window.overrideUserInterfaceStyle = run == "F3" || run == "dark" ? .dark : .light
         window.rootViewController = screen
