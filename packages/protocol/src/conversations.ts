@@ -719,6 +719,7 @@ export const conversationCommands = {
     "thread.markRead",
     "Mark a thread read through its last visible direct reply",
     threadId.extend({
+      ...inboxFilter,
       lastVisibleReplyId: id.nullable().optional(),
       detailNoticeKeys: z.array(z.string().regex(/^[0-9a-f]{32}$/)).optional(),
     }),
@@ -960,7 +961,7 @@ export const conversationCommands = {
   getThread: command(
     "thread.get",
     "Read a thread and its ancestors",
-    threadId.extend(sharedPosts),
+    threadId.extend(inboxFilter),
     z.object({
       thread: conversationThread,
       ancestors: z.array(conversationThread),

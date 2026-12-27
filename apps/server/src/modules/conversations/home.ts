@@ -391,8 +391,14 @@ export function registerHome(registry: Registry) {
     });
   registry.register(
     c.readThread,
-    ({ threadId, lastVisibleReplyId, detailNoticeKeys }, ctx) =>
-      markThreadRead(ctx, threadId, lastVisibleReplyId, detailNoticeKeys),
+    ({ threadId, lastVisibleReplyId, detailNoticeKeys, ...filter }, ctx) =>
+      markThreadRead(
+        ctx,
+        threadId,
+        lastVisibleReplyId,
+        detailNoticeKeys,
+        filter,
+      ),
   );
   registry.register(c.readAll, async (_, ctx) => {
     const ids = (await accessibleChannels(ctx)).map((c) => c.id);

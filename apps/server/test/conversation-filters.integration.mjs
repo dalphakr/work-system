@@ -172,6 +172,42 @@ test("conversation exclusions apply before cursors and counters without changing
   );
   assert.equal((await call("unread.getSummary")).notifications, 2);
 
+  // A thread visit on a device with no run history acknowledges the visible
+  // reply, without consuming a run notice that only the desktop shows.
+  const rootInput = { threadId: visible.id };
+  const unfilteredDetail = await call("thread.get", rootInput);
+  assert.equal(unfilteredDetail.detailNoticeKeys.length, 1);
+  const scoped = await call("thread.get", { ...rootInput, ...filter });
+  assert.deepEqual(scoped.detailNoticeKeys, []);
+  await invoke(peer, "reaction.add", { ...rootInput, emoji: "👍" });
+  const withReaction = await call("thread.get", { ...rootInput, ...filter });
+  assert.equal(withReaction.detailNoticeKeys.length, 1);
+  assert.notDeepEqual(
+    withReaction.detailNoticeKeys,
+    unfilteredDetail.detailNoticeKeys,
+  );
+  await call("thread.markRead", {
+    ...rootInput,
+    ...filter,
+    lastVisibleReplyId: ordinary.id,
+    detailNoticeKeys: withReaction.detailNoticeKeys,
+  });
+  assert.equal((await call("unread.getSummary", filter)).notifications, 0);
+  // Even a delayed receipt with a stale, broader selection must stay scoped.
+  const fullReceipt = {
+    ...rootInput,
+    lastVisibleReplyId: null,
+    detailNoticeKeys: unfilteredDetail.detailNoticeKeys,
+  };
+  await call("thread.markRead", { ...fullReceipt, ...filter });
+  assert.equal((await call("unread.getSummary")).notifications, 1);
+  assert.deepEqual(
+    (await call("thread.get", rootInput)).detailNoticeKeys,
+    unfilteredDetail.detailNoticeKeys,
+  );
+  await call("thread.markRead", fullReceipt);
+  assert.equal((await call("unread.getSummary")).notifications, 0);
+
   // A search hit can sit well above the newest page of replies. Center
   // the view inside this parent, not inside the rest of the channel.
   const root = await post("Launch notes");

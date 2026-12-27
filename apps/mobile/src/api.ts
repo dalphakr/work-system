@@ -69,7 +69,17 @@ function mobileInput(name: string, input: unknown, scopedDiscussions: boolean) {
     case "thread.listFollowed":
     case "thread.listSent":
     case "later.list":
+    case "thread.get":
       return { ...input, excludePrivateThreads: true, excludeRunEvents: true };
+    case "thread.markRead":
+      // An old server cannot distinguish hidden run notices in its opaque
+      // receipt list. Advance the reply cursor but never acknowledge those keys.
+      return {
+        ...input,
+        excludePrivateThreads: true,
+        excludeRunEvents: true,
+        ...(!scopedDiscussions && { detailNoticeKeys: [] }),
+      };
     // Older servers reject unknown keys on these strict read commands.
     // Discover support when signing in, before opening any table. Never
     // strip a flag after a failed command or downgrade an issue update.
@@ -85,7 +95,6 @@ function mobileInput(name: string, input: unknown, scopedDiscussions: boolean) {
     case "projects.issue.list":
     case "projects.issue.get":
     case "thread.listReplies":
-    case "thread.get":
     case "thread.listShares":
     case "thread.listFiles":
     case "file.listMentions":

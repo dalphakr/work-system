@@ -803,7 +803,7 @@ export function registerThreads(
   );
   registry.register(c.getThread, async (input, ctx) => {
     const { threadId, excludePrivateThreads } = input;
-    const observed = await detailNoticeKeys(ctx, threadId);
+    const observed = await detailNoticeKeys(ctx, threadId, input);
     const t = await readThread(ctx, threadId, excludePrivateThreads);
     const ancestors = t.path.length
       ? await ctx.db

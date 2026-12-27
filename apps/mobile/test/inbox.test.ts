@@ -66,6 +66,13 @@ test("the mobile bridge requests matching list and badge filters without changin
   assert.equal("excludePrivateThreads" in (messages.at(-1)?.body ?? {}), false);
   await rejected(api.call(issues.update, { threadId, status: "closed" }));
   assert.equal(messages.at(-1)?.body.issueOnly, true);
+  const receipt = {
+    threadId,
+    lastVisibleReplyId: null,
+    detailNoticeKeys: ["a".repeat(32)],
+  };
+  await rejected(api.call(c.readThread, receipt));
+  assert.deepEqual(messages.at(-1)?.body.detailNoticeKeys, []);
   current = true;
   await api.call(accountCommands.getSession, {});
   assert.equal(api.scopedDiscussions, true);
@@ -81,6 +88,17 @@ test("the mobile bridge requests matching list and badge filters without changin
     assert.equal(messages.at(-1)?.body.excludePrivateThreads, true);
     assert.equal(messages.at(-1)?.body.excludeRunEvents, true);
   }
+  for (const request of [c.getThread, c.readThread]) {
+    await rejected(
+      api.call(request, request === c.getThread ? { threadId } : receipt),
+    );
+    assert.equal(messages.at(-1)?.body.excludePrivateThreads, true);
+    assert.equal(messages.at(-1)?.body.excludeRunEvents, true);
+  }
+  assert.deepEqual(
+    messages.at(-1)?.body.detailNoticeKeys,
+    receipt.detailNoticeKeys,
+  );
   const start = messages.length;
   await rejected(api.call(issues.get, { threadId }));
   await rejected(api.call(issues.list, { mine: true, includeCounts: true }));
@@ -89,7 +107,6 @@ test("the mobile bridge requests matching list and badge filters without changin
   await rejected(api.call(c.listThreads, { channelId }));
   await rejected(api.call(c.listReplies, { threadId }));
   await rejected(api.call(search.threads, { query: "review" }));
-  await rejected(api.call(c.getThread, { threadId }));
   await rejected(api.call(c.listShares, { threadId }));
   await rejected(api.call(c.listFiles, { threadId }));
   await rejected(
