@@ -929,8 +929,38 @@ export const pluginGlobalFileListInput = z.union([
   fileListByExtension,
   declaredFiles,
 ]);
+// Additional constraints on regular project files outside a folder document.
+// The bound folder and its members keep their original resource contract.
+const folderUri = z.string().startsWith("ws-file://").max(32768);
+const folderAsset = z.object({
+  uri: folderUri,
+  path: relativeFilePath,
+  projectId: id,
+  repository: z.string().min(1),
+  required: z.array(relativeFilePath).min(1),
+  extensions: z.array(pluginFileType.shape.extension).min(1),
+});
+export function folderAssetPath(path: string, folders: readonly string[]) {
+  if (!relativeFilePath.safeParse(path).success) return false;
+  const parts = path.normalize("NFKC").toLowerCase().split("/");
+  return parts.every(
+    (part, index) =>
+      !!part &&
+      !part.startsWith(".") &&
+      !part.endsWith(".") &&
+      part.trim() === part &&
+      !/[:\\\p{Cf}\p{Cc}\p{Cs}]/u.test(part) &&
+      part !== "node_modules" &&
+      !/\.(?:app|bundle|plugin|kext|framework|xpc|workflow|action|appex)$/.test(
+        part,
+      ) &&
+      (index === parts.length - 1 ||
+        !folders.includes(listedFileExtension(part))),
+  );
+}
+
 function localListInput<T extends Record<string, z.ZodType>>(fields: T) {
-  const scope = { ...view.shape, ...fields };
+  const scope = { ...view.shape, folderUri: folderUri.optional(), ...fields };
   return z.union([
     fileListByExtension.extend(scope).strict(),
     declaredFiles.extend(scope),
@@ -1069,6 +1099,7 @@ export const pluginCommands = {
       workspaceId: id,
       memberId: id,
       documentUri: z.string().optional(),
+      folderAsset: folderAsset.optional(),
       types: z.array(
         pluginFileType.pick({ extension: true, kind: true, required: true }),
       ),
@@ -1122,7 +1153,7 @@ export const pluginCommands = {
       .extend({
         uri: z.string().min(1).max(32768),
         operation: z.enum(["read", "media", "write", "delete"]),
-        purpose: z.enum(["saveImage", "companions"]).optional(),
+        purpose: z.enum(["saveImage", "companions", "folderAssets"]).optional(),
         documentDevice: catalogDevice.optional(),
         asset: pluginAssetCheck.optional(),
         save: z
@@ -1145,6 +1176,7 @@ export const pluginCommands = {
       writable: z.boolean(),
       fileSource: z.literal("local"),
       companions: companionGrant.optional(),
+      folderAsset: folderAsset.optional(),
       writeRoot: z
         .object({
           uri: z.string().startsWith("ws-file://"),

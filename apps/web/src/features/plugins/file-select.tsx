@@ -1,4 +1,4 @@
-import { pluginCommands } from "@work-system/protocol/plugins";
+import { folderAssetPath, pluginCommands } from "@work-system/protocol/plugins";
 import {
   fileCommands,
   groupProjectChanges,
@@ -19,6 +19,11 @@ import {
 } from "../local/client.ts";
 import { readFileTypes } from "../local/dev-file-types.ts";
 import { readFileTabIcon } from "./file-tab-icon.ts";
+import {
+  confirmFolderAssets,
+  eligibleFolderAssets,
+  localFolderDocument,
+} from "./folder-assets.ts";
 import type { PluginView } from "./gateway.ts";
 import type { PluginTarget } from "./location.ts";
 import { canRetryPicker } from "./picker-data.ts";
@@ -101,9 +106,22 @@ async function projectFiles(
         [],
         paths,
       );
+      const folders = types
+        .filter((t) => t.kind === "folder")
+        .map((t) => t.extension);
+      const assets =
+        bound?.kind === "folder" && fileSource === "local"
+          ? groups.filter(
+              ({ path, type }) =>
+                !type &&
+                path !== bound.path &&
+                !path.startsWith(`${bound.path}/`) &&
+                folderAssetPath(path, folders),
+            )
+          : groups;
       const icons = new Map<string, Promise<string | undefined>>();
       return Promise.all(
-        groups.map(async ({ path, type }) => {
+        assets.map(async ({ path, type }) => {
           let icon: ReactNode;
           if (type) {
             const source = types.find(
@@ -210,6 +228,7 @@ export async function chooseProjectFiles(
   context: PickerContext,
   fileSource: PluginTarget["fileSource"],
   signal: AbortSignal,
+  folderView?: PluginView,
 ) {
   signal.throwIfAborted();
   const container = document.createElement("div");
@@ -227,7 +246,16 @@ export async function chooseProjectFiles(
     });
     root.render(
       <PluginFileSelect
-        load={() => projectFiles(context, fileSource, lifetime.signal)}
+        load={async () => {
+          const rows = await projectFiles(context, fileSource, lifetime.signal);
+          if (!folderView) return rows;
+          const visible = await eligibleFolderAssets(
+            folderView,
+            rows.map((item) => item.uri),
+            lifetime.signal,
+          );
+          return rows.filter((item) => visible.has(item.uri));
+        }}
         onDone={finish}
       />,
     );
@@ -284,7 +312,19 @@ export async function selectProjectFiles(
   bundles: Map<string, ProjectFile>,
 ) {
   const fileSource = target.fileSource ?? "remote";
-  const chosen = await chooseProjectFiles(view.hostContext, fileSource, signal);
+  const folder = localFolderDocument(view, target);
+  const chosen = await chooseProjectFiles(
+    view.hostContext,
+    fileSource,
+    signal,
+    folder ? view : undefined,
+  );
+  if (folder)
+    await confirmFolderAssets(
+      view,
+      chosen.map((file) => file.uri),
+      signal,
+    );
   return Promise.all(
     chosen.map(async (file) => {
       const { mimeType } = await callCommand(

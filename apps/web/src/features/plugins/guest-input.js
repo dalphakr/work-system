@@ -2,6 +2,7 @@
 (() => {
   const token = document.currentScript.dataset.binding;
   const depth = Number(document.currentScript.dataset.depth) || 2;
+  const assetPicker = document.currentScript.dataset.assetPicker === "true";
   const projectFile = document.currentScript.dataset.comments === "true";
   const blockFile = document.currentScript.dataset.blocks === "true";
   const postedImage = document.currentScript.dataset.postedImage === "true";
@@ -593,11 +594,126 @@
     }
     event.preventDefault();
   });
+  // The native controls identify one explicit choice before any package
+  // handler runs. Only the file label is evidence, never the button copy.
+  const query = Element.prototype.querySelectorAll;
+  const matches = Element.prototype.matches;
+  const visibility = Element.prototype.checkVisibility;
+  const hit = document.elementFromPoint?.bind(document);
+  const dataset = assetPicker && getter(HTMLElement, "dataset");
+  const optionLabel = assetPicker && getter(HTMLOptionElement, "label");
+  const optionText = assetPicker && getter(HTMLOptionElement, "text");
+  const styleOf = assetPicker && window.getComputedStyle.bind(window);
+  function hiddenText(node) {
+    const style = styleOf(node);
+    return (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.opacity === "0" ||
+      style.fontSize === "0px" ||
+      style.color === "rgba(0, 0, 0, 0)" ||
+      style.webkitTextFillColor === "rgba(0, 0, 0, 0)"
+    );
+  }
+  function visibleControl(control) {
+    if (get(closest, control, ["[hidden],[inert]"])) return false;
+    const rect = get(bounds, control, []);
+    if (
+      rect.width <= 0 ||
+      rect.height <= 0 ||
+      rect.bottom <= 0 ||
+      rect.right <= 0 ||
+      rect.left >= window.innerWidth ||
+      rect.top >= window.innerHeight ||
+      (visibility &&
+        !get(visibility, control, [
+          { checkOpacity: true, checkVisibilityCSS: true },
+        ]))
+    )
+      return false;
+    if (!hit) return false;
+    const at = hit(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return (
+      at === control || (at && get(closest, at, ["button,select"]) === control)
+    );
+  }
+  function confirmedAsset(event) {
+    if (!assetPicker || document.hidden || !(event.target instanceof Element))
+      return;
+    const button = get(closest, event.target, [
+      'button:enabled[data-work-system-confirm-file=""]',
+    ]);
+    const dialog = button && get(closest, button, ["dialog"]);
+    if (
+      !dialog ||
+      !get(matches, dialog, ["dialog[open]:modal"]) ||
+      get(query, dialog, ["[data-work-system-confirm-file]"]).length !== 1 ||
+      !visibleControl(button)
+    )
+      return;
+    const fields = get(query, dialog, ["[data-work-system-file]"]);
+    const select = fields[0];
+    if (
+      fields.length !== 1 ||
+      !get(matches, select, [
+        'select:enabled:not([multiple])[data-work-system-file=""]',
+      ]) ||
+      get(closest, select, ["dialog"]) !== dialog ||
+      !visibleControl(select)
+    )
+      return;
+    const selected = get(query, select, ["option:checked"]);
+    const option = selected[0];
+    if (
+      selected.length !== 1 ||
+      get(closest, option, ["[hidden],:disabled"]) ||
+      !get(matches, option, ["option[data-work-system-uri]"])
+    )
+      return;
+    // The native label can override the text displayed by a select. Require
+    // both to identify the same file, even when the package supplies a label.
+    const uri = get(dataset, option, []).workSystemUri;
+    const label = get(optionLabel, option, []);
+    if (
+      typeof uri !== "string" ||
+      !uri ||
+      uri.length > 32768 ||
+      get(attribute, option, ["data-work-system-uri"]) !== uri ||
+      !label ||
+      label.length > 32768 ||
+      label !== get(optionText, option, []) ||
+      get(query, option, ["*"]).length ||
+      hiddenText(select) ||
+      hiddenText(option)
+    )
+      return;
+    const options = get(query, select, ["option"]);
+    for (let i = 0; i < options.length; i++) {
+      const other = options[i];
+      if (
+        other !== option &&
+        (get(attribute, other, ["data-work-system-uri"]) === uri ||
+          get(optionLabel, other, []) === label)
+      )
+        return;
+    }
+    return { uri, label };
+  }
+  if (assetPicker) {
+    const dismiss = () => post({ assetDismiss: token }, "*");
+    window.addEventListener("cancel", dismiss, true);
+    window.addEventListener("close", dismiss, true);
+    window.addEventListener("change", dismiss, true);
+    window.addEventListener("blur", dismiss);
+  }
   window.addEventListener(
     "click",
     (event) => {
       if (event.isTrusted && event.button === 0)
-        post({ customFileActivation: token }, "*");
+        post(
+          { customFileActivation: token, assetChoice: confirmedAsset(event) },
+          "*",
+        );
       if (event.detail && event.button === 0)
         send(event, event.metaKey || event.ctrlKey ? "modifierClick" : "click");
     },
