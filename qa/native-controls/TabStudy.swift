@@ -1,17 +1,17 @@
 import UIKit
 
-/// Root tab bar study v10 for the Work System iPhone app. Design code only. Nothing here is linked into the app.
+/// Root tab bar study v11 for the Work System iPhone app. Design code only. Nothing here is linked into the app.
 /// UIKit draws the bar, its Liquid Glass, the selection lens and every mark in every variant.
 ///
-/// v9 replaced v8's count discs with one dot per tab and kept the dot on the open tab. Its real frames (renders/v9,
-/// 512 frames on four phones, and the tap run on the same four) are clean in portrait and leave two findings open.
-/// - N-01. In landscape UIKit hangs the mark above the end of the title, and on the open tab that is the corner of the lens.
-/// - N-03. List text behind the glass competes with symbols, titles and dots, most of all at the accessibility text sizes.
-/// v10 keeps v9's bar and v9's mark rule and changes two things in the proposal.
-/// - In landscape the dot is 6 pt across and sits on the middle line of the title, 3.4 pt after its last letter. It covers
-///   no letter and stays inside the lens of the open tab. Portrait keeps UIKit's own position.
+/// v10 kept v9's one dot per tab and added two things. Its real frames (renders/v10, 512 frames on four phones) and its
+/// tap run (216 frames and three screen recordings on the same phones) confirm both.
+/// - In landscape the dot is 6 pt across and sits on the middle line of the title, about 3 pt after its last letter.
 /// - Every list under the bar draws the hard scroll edge effect at its bottom edge, so no text reads through the bar.
-/// The other variants are comparisons for the review's open questions. TabMarks.variants describes each one.
+/// They leave one finding, N-06. When a bar that is on screen in portrait turns to landscape, UIKit lays its five items
+/// out over about 428 pt instead of the 388 pt of a bar created in landscape, and re-spaces the whole bar at the first
+/// tap, under the finger. v11 changes one thing. The variants that draw through a bar appearance assign it again once the
+/// item layout has changed, on the next turn of the main loop and again when the rotation ends.
+/// The other variants are comparisons. TabMarks.variants describes each one.
 final class TabStudy: UITabBarController, UITabBarControllerDelegate {
     /// The variant names. TabMarks.variants describes each one.
     static let variants: [String] = TabMarks.variants
@@ -27,6 +27,12 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
     private var styledInline: Bool?
     /// See bindEdgeEffect().
     private var edgeElement: UIInteraction?
+    /// N-06. The item layout the bar appearance was last assigned for. nil until the first assignment.
+    private var appearanceInline: Bool?
+    /// N-06. True while a rebuild waits for the next turn of the main loop.
+    private var rebuildPending = false
+    /// N-06. How often the bar appearance was assigned again after a change of item layout. The report reads it.
+    private(set) var appearanceRebuilds = 0
 
     private var control: Bool { variant == "count-9" }
 
@@ -45,14 +51,11 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
     /// Landscape. UIKit's own position is 4.2 pt after the end of the title and 11.5 pt above its middle line.
     private var inline: DotLayout {
         switch variant {
-        case "dots", "dots-glass":
+        case "dots", "dots-glass", "dots-norebuild":
             // 2.2 pt right and 11.5 pt down put a 6 pt dot on the middle line, 3.4 pt after the last letter and 3.6 pt
             // before the end of the lens. A badge shrinks with its font, by an expected 0.5 pt and 0.8 pt here, and
             // half of that is added. L1 to L8 against L9 to L12 show the real shift.
             return DotLayout(font: 7.6, offset: UIOffset(horizontal: -2.5, vertical: 11.9))
-        case "dots-inline-7":
-            // The 7 pt dot of portrait on the same line, 3.0 pt after the last letter. No font change, so no shift.
-            return DotLayout(font: 9, offset: UIOffset(horizontal: -2.4, vertical: 11.5))
         default:
             return DotLayout(font: 9, offset: .zero)
         }
@@ -62,6 +65,9 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
     /// renders/v9 E3 to E5 show that this appearance leaves every other pixel of the bar as it was.
     /// digits and the control need two badge styles in one bar, so they style each item and set no appearance.
     private var usesAppearance: Bool { variant.hasPrefix("dots") }
+
+    /// N-06. Every appearance variant but dots-norebuild, which keeps v10's behaviour for comparison.
+    private var rebuildsAfterRotation: Bool { usesAppearance && variant != "dots-norebuild" }
 
     /// Unknown variant names fall back to dots.
     init(variant: String, section: Int, unread: Bool) {
@@ -99,6 +105,7 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
         view.tintColor = .label
         if usesAppearance {
             assign(dotAppearance())
+            appearanceInline = inlineLayout
         }
         // Theme, rotation, Bold Text, Increase Contrast and text size changes restyle the marks.
         let traits: [UITrait] = [
@@ -122,8 +129,14 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
+        let layoutBefore = inlineLayout
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-            self?.applyBadges()
+            guard let self else { return }
+            // N-06. A rotation that changed the item layout always ends with one more rebuild, at the final size.
+            if self.inlineLayout != layoutBefore {
+                self.rebuildAppearance(force: true)
+            }
+            self.applyBadges()
         }
     }
 
@@ -251,6 +264,35 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
             style(item, for: destination)
         }
         bindEdgeEffect()
+        scheduleAppearanceRebuild()
+    }
+
+    /// N-06. UIKit keeps the item layout a bar had before it turned until something assigns its appearance or changes the
+    /// selection. The rebuild waits for the next turn of the main loop, so the trait changes of one rotation cause one
+    /// rebuild, and the transition's completion adds the last one.
+    private func scheduleAppearanceRebuild() {
+        guard rebuildsAfterRotation, isViewLoaded, !rebuildPending,
+              let assigned = appearanceInline, assigned != inlineLayout else { return }
+        rebuildPending = true
+        DispatchQueue.main.async { [weak self] in
+            self?.rebuildAppearance(force: false)
+        }
+    }
+
+    /// Assigns the bar appearance again for the item layout on screen, then lays the bar out and restyles every mark.
+    private func rebuildAppearance(force: Bool) {
+        rebuildPending = false
+        guard rebuildsAfterRotation, isViewLoaded else { return }
+        guard force || appearanceInline != inlineLayout else { return }
+        appearanceInline = inlineLayout
+        appearanceRebuilds += 1
+        // UIKit may skip an appearance equal to the current one, so a plain one goes first. Both are set in the same turn
+        // of the main loop, so no frame draws the plain one.
+        assign(UITabBarAppearance())
+        assign(dotAppearance())
+        tabBar.setNeedsLayout()
+        tabBar.layoutIfNeeded()
+        applyBadges()
     }
 
     /// UIKit draws a scroll edge effect behind navigation bars by itself. renders/v9 show that the hard effect also
@@ -361,13 +403,14 @@ final class TabStudy: UITabBarController, UITabBarControllerDelegate {
 enum TabMarks {
     /// dots           Proposal. A dot on every tab with unread items, open or not, whatever the count. In landscape the dot
     ///                is 6 pt on the middle line of the title. The lists draw the hard scroll edge effect behind the bar.
+    ///                The bar appearance is assigned again after every change of item layout (N-06).
     /// dots-glass     Comparison for N-03. dots over lists that keep UIKit's default scroll edge effect, as v9 drew them.
-    /// dots-inline-7  Comparison for N-01. dots with portrait's 7 pt dot on the middle line of the title in landscape.
+    /// dots-norebuild Comparison for N-06. dots exactly as v10 drew it, without the rebuild after a change of item layout.
     /// dots-hide-open Comparison for Q-01 and the landscape fallback. The open tab hides its dot, as v8 did for Home,
     ///                and in landscape the dots keep UIKit's own place above the end of the title.
     /// digits         Comparison for N-02. Home keeps the dot. DMs and Activity show a bare numeral, 1 to 9, then 9+.
     /// count-9        Control. v8's final bar, unchanged, so its frames can be compared with renders/v8 and renders/v9.
-    static let variants: [String] = ["dots", "dots-glass", "dots-inline-7", "dots-hide-open", "digits", "count-9"]
+    static let variants: [String] = ["dots", "dots-glass", "dots-norebuild", "dots-hide-open", "digits", "count-9"]
 
     /// Named unread sets. Each is (channels, messages, activity).
     static let countSets: [String: (channels: Bool, messages: Int, activity: Int)] = [

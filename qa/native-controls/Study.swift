@@ -11,7 +11,7 @@ final class StudyApp: UIResponder, UIApplicationDelegate {
     }
 }
 
-/// This disposable simulator target collects real UIKit design comparisons for tab bar study v10.
+/// This disposable simulator target collects real UIKit design comparisons for tab bar study v11.
 /// Nothing in this target is linked into Work System.
 final class StudyScene: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -22,6 +22,9 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
     private var run = "main"
     private var interaction = ""
     private var landscapeError = ""
+    /// N-06. Set while a frame that turns from portrait waits upright for its bar.
+    private var portraitSettled = false
+    private var portraitError = ""
     private var behindNatural: Bool?
     private let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
@@ -66,15 +69,32 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             return
         }
         let item = entries[index]
+        // N-06. A frame that turns from portrait first puts the screen upright and waits, so its bar is created and laid
+        // out in portrait before it turns, the way a person turns the phone.
+        if item.fromPortrait && !portraitSettled && ProcessInfo.processInfo.arguments.contains("-CollectSamples") {
+            portraitSettled = true
+            portraitError = ""
+            window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { [weak self] error in
+                self?.portraitError = "portrait: " + error.localizedDescription
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.present() }
+            return
+        }
+        portraitSettled = false
+        if !item.fromPortrait {
+            portraitError = ""
+        }
         interaction = ""
         landscapeError = ""
         behindNatural = nil
         if item.select, let controller {
+            // A selection that continues a turned bar is reported as landscape, so the checker reads it as one.
+            let prefix = controller.layoutName == "inline" ? "landscape-" : ""
             if item.counts.isEmpty {
-                interaction = "select-from-" + String(controller.selectedIndex)
+                interaction = prefix + "select-from-" + String(controller.selectedIndex)
                 controller.selectedIndex = item.section
             } else {
-                interaction = "counts-" + item.counts
+                interaction = prefix + "counts-" + item.counts
                 controller.setCounts(named: item.counts)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.markFrame() }
@@ -93,10 +113,20 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
         var settle = 0.85
         if item.rotate {
             interaction = "landscape"
-            window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { [weak self] error in
-                self?.landscapeError = error.localizedDescription
+            let rotate: () -> Void = { [weak self] in
+                self?.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { [weak self] error in
+                    self?.landscapeError = error.localizedDescription
+                }
             }
-            settle = 1.7
+            if item.fromPortrait {
+                // The new bar stays upright on screen for a moment before it turns.
+                interaction = "landscape-from-portrait"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: rotate)
+                settle = 2.5
+            } else {
+                rotate()
+                settle = 1.7
+            }
         }
         if !item.counts.isEmpty {
             interaction = "counts-start-" + item.counts
@@ -162,7 +192,10 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             "extended": item.scroll || item.behind || !interaction.isEmpty,
             "contrast": controller.tabBar.traitCollection.accessibilityContrast == .high,
             "interaction": interaction,
-            "landscapeError": landscapeError,
+            "landscapeError": [portraitError, landscapeError].filter { !$0.isEmpty }.joined(separator: "; "),
+            "fromPortrait": item.fromPortrait,
+            "appearanceRebuilds": controller.appearanceRebuilds,
+            "itemFrames": Self.itemFrames(of: controller.tabBar, in: window),
             "scrolled": item.scroll,
             "selectedImages": controller.tabBar.items?.map { String(describing: $0.selectedImage?.size) } ?? [],
             "items": controller.tabBar.items?.map { $0.accessibilityLabel ?? $0.title ?? "" } ?? [],
@@ -173,6 +206,21 @@ final class StudyScene: UIResponder, UIWindowSceneDelegate {
             try Data(name.utf8).write(to: base.appendingPathComponent("ready"), options: .atomic)
         } catch { return }
         advance()
+    }
+
+    /// N-06. Every visible control inside the tab bar, left to right, in window points: "label x y width height".
+    /// UIKit's item views are private, so the report takes the controls it finds. The list is empty when there are none.
+    private static func itemFrames(of bar: UITabBar, in window: UIWindow) -> [String] {
+        var found: [(x: CGFloat, text: String)] = []
+        var pending: [UIView] = bar.subviews
+        while let view = pending.popLast() {
+            pending += view.subviews
+            guard view is UIControl, !view.isHidden, view.alpha > 0.01, view.bounds.width > 1 else { continue }
+            let frame = view.convert(view.bounds, to: window)
+            let numbers = [frame.minX, frame.minY, frame.width, frame.height].map { String(format: "%.1f", Double($0)) }
+            found.append((frame.minX, ([view.accessibilityLabel ?? "?"] + numbers).joined(separator: " ")))
+        }
+        return found.sorted { $0.x < $1.x }.map { $0.text }
     }
 
     private func advance() {
@@ -212,6 +260,8 @@ struct StudyFrame {
     var counts = ""
     /// Leaves the text size to the simulator's own setting.
     var useSystemSize = false
+    /// With rotate. Puts the screen upright first and creates the bar there, then turns it to landscape (N-06).
+    var fromPortrait = false
 }
 
 enum StudyMatrix {
@@ -331,7 +381,8 @@ enum StudyMatrix {
             StudyFrame(code: "H18", section: 1, size: "AX5", bold: true, behind: true),
         ]
 
-        // L. Landscape. L1 to L4 repeat v9's L1 to L4 with the proposal's dot. L9 to L12 are the same states with the 7 pt dot.
+        // L. Landscape. L1 to L8, L14 and L16 to L20 keep v10's frames. L1 is the first frame to turn a bar that is on
+        // screen in portrait, without a pause. L9 to L13 and L15 test N-06 with the bar upright on screen first.
         frames += [
             StudyFrame(code: "L1", section: 3, rotate: true),
             StudyFrame(code: "L2", section: 2, rotate: true),
@@ -342,14 +393,17 @@ enum StudyMatrix {
             // The hard edge effect in landscape, where the bar is narrower than the screen.
             StudyFrame(code: "L7", section: 2, behind: true, rotate: true),
             StudyFrame(code: "L8", section: 0, dark: true, behind: true, rotate: true),
-            StudyFrame(code: "L9", variant: "dots-inline-7", section: 3, rotate: true),
-            StudyFrame(code: "L10", variant: "dots-inline-7", section: 2, rotate: true),
-            StudyFrame(code: "L11", variant: "dots-inline-7", section: 0, rotate: true),
-            StudyFrame(code: "L12", variant: "dots-inline-7", section: 3, dark: true, rotate: true),
+            // N-06. The proposal turned from portrait with a marked tab open in both themes, then a selection after the turn.
+            StudyFrame(code: "L9", section: 1, rotate: true, fromPortrait: true),
+            StudyFrame(code: "L10", section: 2, dark: true, rotate: true, fromPortrait: true),
+            StudyFrame(code: "L11", section: 0, rotate: true, fromPortrait: true),
+            StudyFrame(code: "L12", section: 1, select: true),
+            // v10's behaviour in the state of L9.
+            StudyFrame(code: "L13", variant: "dots-norebuild", section: 1, rotate: true, fromPortrait: true),
             // The fallback. The system's own place for the dot, and the open tab hides its dot.
-            StudyFrame(code: "L13", variant: "dots-hide-open", section: 2, rotate: true),
             StudyFrame(code: "L14", variant: "dots-hide-open", section: 1, rotate: true),
-            StudyFrame(code: "L15", variant: "digits", section: 3, rotate: true),
+            // N-06. digits sets no bar appearance and keeps the scroll edge interaction, so it tells the two causes apart.
+            StudyFrame(code: "L15", variant: "digits", section: 3, rotate: true, fromPortrait: true),
             StudyFrame(code: "L16", variant: "digits", section: 2, rotate: true),
             StudyFrame(code: "L17", variant: "dots-glass", section: 2, behind: true, rotate: true),
             // Bold Text widens the titles and the item widths stay as they are.

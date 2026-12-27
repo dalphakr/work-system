@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build tab bar study v10 and capture real system controls in the simulator.
+# Build tab bar study v11 and capture real system controls in the simulator.
 # Design study only. Nothing here is linked into Work System.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -116,7 +116,7 @@ TABS = ["Home", "DMs", "Activity", "Files", "Data"]
 SETS = {"read": [0, 0, 0], "few": [1, 3, 5], "one": [1, 1, 1], "nine": [1, 9, 9], "ten": [1, 10, 10],
         "mixed-low": [1, 9, 12], "mixed-high": [1, 12, 3], "busy": [1, 24, 128], "edge": [1, 99, 100],
         "no-channels": [0, 2, 0], "dm-only": [0, 5, 0]}
-VARIANTS = {"dots", "dots-glass", "dots-inline-7", "dots-hide-open", "digits", "count-9"}
+VARIANTS = {"dots", "dots-glass", "dots-norebuild", "dots-hide-open", "digits", "count-9"}
 # The lists of these two keep UIKit's default scroll edge effect. Every other variant draws the hard one.
 GLASS = {"dots-glass", "count-9"}
 PLANNED = {"main": 110, "reduced": 5, "contrast": 6, "contrast-landscape": 2,
@@ -150,6 +150,19 @@ def spoken(count, one, many):
         return "More than 99 " + many
     return "1 " + one if count == 1 else str(count) + " " + many
 
+def item_span(s):
+    # N-06. Left edge of Home to right edge of Data, from the controls the study found inside the bar.
+    found = {}
+    for entry in s.get("itemFrames", []):
+        parts = entry.split()
+        label, numbers = " ".join(parts[:-4]), [float(v) for v in parts[-4:]]
+        if label in TABS and label not in found:
+            found[label] = numbers
+    if len(found) != len(TABS):
+        return None
+    return round(max(x + w for x, _, w, _ in found.values()) - min(x for x, _, _, _ in found.values()), 1)
+
+spans = collections.defaultdict(list)
 for s in screens:
     variant, opened = s["variant"], s["selected"]
     assert variant in VARIANTS, s
@@ -195,15 +208,22 @@ for s in screens:
     if s["run"] in SIZES:
         state = "" if s["systemSize"].endswith(SIZES[s["run"]]) else "WARNING: not the requested system size"
         print(s["code"], s["systemSize"], s["rootSize"], s["sizeCategory"], state)
-    if s["interaction"] == "landscape":
+    if s["interaction"].startswith("landscape"):
         state = "" if s["layout"] == "inline" and not s["landscapeError"] else "WARNING: not a landscape frame"
-        print(s["id"], s["screen"], s["layout"], s["landscapeError"], state)
+        span = item_span(s)
+        print(s["id"], s["screen"], s["layout"], s["interaction"], "items", span, "rebuilds", s.get("appearanceRebuilds"), s["landscapeError"], state)
+        if span is not None and s["requestedSize"].endswith("L") and not s["bold"] and s["run"] == "main":
+            spans[span].append(s["code"] + " " + variant)
     elif s["layout"] != "stacked":
         print("WARNING: portrait frame in the inline layout", s["id"], s["screen"])
     if s["behind"]:
         print(s["id"], "text behind the marks:", "rests there" if s["behindNatural"] == "yes" else "held past the list's end", "offset", round(s["offset"], 1))
     if "nil" in s["images"] or "nil" in s["selectedImages"]:
         print("Missing symbol:", s["id"], s["images"], s["selectedImages"])
+# N-06. One line per width the five items took in landscape at the default text size. One width means no frame kept
+# the wider layout of a bar that turned from portrait.
+for span, codes in sorted(spans.items()):
+    print("Landscape items over", span, "pt:", ", ".join(sorted(codes)))
 print("Cases", dict(sorted(collections.Counter(s["code"][0] for s in screens).items())))
 PY
 done
