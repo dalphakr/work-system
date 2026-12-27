@@ -11,7 +11,7 @@ private final class ScriptReceiver: NSObject, WKScriptMessageHandler {
     }
 }
 
-final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDelegate, UIAdaptivePresentationControllerDelegate {
+final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private let session = WorkspaceSession()
     private let chrome = WorkspaceChrome()
     private var pending: [String: Task<Void, Never>] = [:]
@@ -216,14 +216,9 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
             cancelConfirmation()
             return
         }
+        // UIKit owns an alert’s presentation delegate. Its actions resolve
+        // user decisions. cancelConfirmation handles host-driven dismissal.
         present(prompt.alert, animated: true)
-        prompt.alert.presentationController?.delegate = self
-    }
-
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        if let prompt = confirmation, presentationController.presentedViewController === prompt.alert {
-            answerConfirmation(token: prompt.token, accepted: false)
-        }
     }
 
     private func answerConfirmation(token: String, accepted: Bool) {
