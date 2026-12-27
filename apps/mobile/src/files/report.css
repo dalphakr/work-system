@@ -253,9 +253,6 @@
   align-items: center;
   margin-bottom: 6px;
 }
-figure.fr-result-chart {
-  --chart-1: var(--m-ink-2);
-}
 .fr-result-chart [data-slot="chart"] {
   height: 200px;
   font: var(--t-caption);

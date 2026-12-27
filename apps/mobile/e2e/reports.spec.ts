@@ -3,6 +3,8 @@ import { expect } from "@playwright/test";
 import { conversationCommands } from "@work-system/protocol/conversations";
 import { fileCommands } from "@work-system/protocol/projects";
 import { readDocumentData } from "@work-system/protocol/reader-document";
+import { browserHost } from "./host";
+import { login } from "./login";
 import { reportPath, reportText, test } from "./samples";
 
 test.skip(
@@ -63,5 +65,65 @@ test("the same named report reads from a GitHub file and its posted counterpart"
     await expect(
       read({ kind: "query", block: "unpublished" }),
     ).rejects.toThrow();
+  }
+});
+
+test("a file and its posted copy show the applied market and keep independent filters", async ({
+  page,
+  playwright,
+  scenario,
+}) => {
+  const { projectId, channelId, guest, owner } = scenario;
+  const read = async () =>
+    fileCommands.read.output.parse(
+      await owner(fileCommands.read.name, { projectId, path: reportPath }),
+    );
+  const source = await read();
+  const post = conversationCommands.createThread.output.parse(
+    await guest(conversationCommands.createThread.name, {
+      id: randomUUID(),
+      channelId,
+      body: reportText,
+    }),
+  );
+  const client = await playwright.request.newContext();
+  const host = await browserHost(page, client, scenario.origin);
+  const tab = (name: string) =>
+    page.getByRole("tab", { name, exact: true }).click();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true }).first();
+  const row = (name: string) =>
+    page.getByText(name, { exact: true }).first().click();
+  const selected = async (city: string) => {
+    await expect(button(`market, ${city}`)).toBeVisible();
+    const chart = page.locator(".recharts-wrapper").last();
+    await expect(chart).toContainText(city);
+    const bar = chart.locator(".recharts-bar-rectangle path").first();
+    await expect(bar).toBeVisible();
+    return bar.evaluate((el) => getComputedStyle(el).fill);
+  };
+  try {
+    await login(page, scenario.origin, scenario.password, scenario.email);
+    await tab("Files");
+    await row("Dashboard");
+    await row("reports");
+    await row("Sales by region.md");
+    const color = await selected("Seoul");
+    await button("market, Seoul").click();
+    await page.getByText("Busan", { exact: true }).last().click();
+    expect(await selected("Busan")).toBe(color);
+    for (let i = 0; i < 3; i++) await button("Back").click();
+    await tab("Home");
+    await row("discussion");
+    expect(await selected("Seoul")).toBe(color);
+    expect((await read()).revision).toBe(source.revision);
+    const mirror = await guest(conversationCommands.getThread.name, {
+      threadId: post.id,
+    });
+    expect(mirror.thread.body).toBe(reportText);
+    expect(host.errors).toEqual([]);
+  } finally {
+    host.close();
+    await client.dispose();
   }
 });
