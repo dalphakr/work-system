@@ -45,7 +45,7 @@ Your files stay in Git. Your data stays in PostgreSQL. Your workspace runs on in
 
 Five days before the Spring Sale ends, Anna asks the marketing team where to spend the remaining budget. James suggests moving **$1,000 from YouTube to Meta**. Mina wants to know when the change takes effect.
 
-In a [project channel](https://work-system.dalpha.so/docs/threads/channels/), any reply can start its own thread. The team can discuss timing under Mina’s question while Anna checks the numbers under James’s proposal.
+In a [project channel](https://work-system.dalpha.so/docs/threads/channels/), **any reply can start its own thread**. The team can settle the timing under Mina’s question while Anna checks the numbers under James’s proposal.
 
 ### AI Models and Agents
 
@@ -63,7 +63,7 @@ Anna starts a [private session](https://work-system.dalpha.so/docs/agents/run/) 
 
 The team agrees to move the money. Anna turns the reply into [issue MKT-001](https://work-system.dalpha.so/docs/projects/issues/). The original question, the budget calculation she shared, and the decision stay together.
 
-Each project connects to a GitHub repository. [Link a folder you already use](https://work-system.dalpha.so/docs/projects/setup/) or clone the repository from Work System. Select the issue to work on its branch with your agent.
+Each project connects to a GitHub repository. [Link your working folder](https://work-system.dalpha.so/docs/projects/setup/) or clone the repository in Work System. Choose **Set as current issue** and Work System creates or switches to the branch you and your agent will use.
 
 ### Project Files
 
@@ -81,9 +81,13 @@ Four apps come [built in](plugins). Open a screenshot to see it at full size.
 
 #### From a comment to a pull request
 
-Anna [opens a pull request (PR)](https://work-system.dalpha.so/docs/projects/changes/) as a reply to MKT-001. She selects the updated brief and leaves an unfinished draft on her Mac. Reviewers can [compare the changes](https://work-system.dalpha.so/docs/projects/reviews/) with the decision just above them.
+Anna [opens a pull request (PR)](https://work-system.dalpha.so/docs/projects/changes/) as a reply to **MKT-001**. She includes only the brief. Reviewers can [check the diff](https://work-system.dalpha.so/docs/projects/reviews/) right below the decision and verify that both columns still add up to $30,000.
 
-[See the changes to the brief](docs/assets/readme/spring-sale-review-en.webp) · [Follow the Spring Sale walkthrough →](https://work-system.dalpha.so/docs/start/first-change/)
+<p align="center">
+  <a href="docs/assets/readme/spring-sale-review-en.webp"><img width="480" src="docs/assets/readme/spring-sale-review-en.webp" alt="The pull request under MKT-001 shows the exact lines in brief.md that move $1,000 from YouTube to Meta while keeping the total at $30,000."></a>
+</p>
+
+[Follow the Spring Sale walkthrough →](https://work-system.dalpha.so/docs/start/first-change/)
 
 ### Structured Data
 
@@ -91,7 +95,7 @@ The team tracks daily budgets in a PostgreSQL table called `ad_sets`. Pausing on
 
 #### Database pull requests
 
-[Review the changed rows](https://work-system.dalpha.so/docs/data/changes/) alongside the brief in one PR. Comment on a specific cell, compare schema changes, and resolve conflicts before merging. For a data-only PR, you don’t need a GitHub account or repository.
+[Review the changed rows](https://work-system.dalpha.so/docs/data/changes/) alongside the brief in one PR. [Comment on a row](docs/assets/readme/row-review.png) or a single cell, compare schema changes, and resolve conflicts before merging. For a data-only PR, you don’t need a GitHub account or repository.
 
 #### SQL in Markdown
 
@@ -120,15 +124,17 @@ Open **Custom Apps → Add plugin → Browse plugins**. Search by name or extens
 
 The marketing team could build a **Campaigns** editor for `spring-sale.campaign`. A [custom file type](https://work-system.dalpha.so/docs/plugins/custom-files/) lets Work System display a folder as one file. People can adjust budgets visually, an agent can edit the underlying `campaign.json` and `brief.md`, and Git tracks both.
 
+![The team’s Campaigns plugin opens spring-sale.campaign as a dashboard. It highlights the revised Meta and YouTube budgets alongside spending and return on ad spend.](docs/assets/readme/spring-sale-campaign-en.webp)
+
 [Explore the Campaigns example](https://work-system.dalpha.so/#/s/campaign) · [Build it with an agent](https://work-system.dalpha.so/docs/plugins/build/) · [Contribute a plugin](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
 
 ### Direct messages
 
-Share a post in a [direct message](https://work-system.dalpha.so/docs/threads/messages/) to check a detail with a teammate. The link takes you back to the original discussion and respects its permissions.
+Share a post in a [direct message](https://work-system.dalpha.so/docs/threads/messages/) to check a detail with a teammate, or send it to yourself to explore alternatives with a local agent. The link preserves the original channel’s permissions.
 
 ### Search and tabs
 
-[Search for a decision](https://work-system.dalpha.so/docs/navigation/search/) and open it beside the file it affects. Keep the issue in a [floating tab](https://work-system.dalpha.so/docs/navigation/tabs/) as you move between the brief, the budget and the review.
+[Search for `MKT-001`](https://work-system.dalpha.so/docs/navigation/search/) to find the issue and replies that mention it. Open the decision beside `brief.md` in split view, or keep it in a [floating tab](https://work-system.dalpha.so/docs/navigation/tabs/) as you switch files.
 
 ## Where your work lives
 
