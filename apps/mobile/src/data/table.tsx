@@ -35,7 +35,13 @@ import { useApp, useCopy, useRead, useScreenState } from "../workspace";
 import { useCloseOnAccessLoss } from "./access";
 import { Grid } from "./grid";
 import { Columns, Filters } from "./options";
-import { describeCount, displayCell, entityKey, type RowValues } from "./read";
+import {
+  describeCount,
+  displayCell,
+  entityKey,
+  type RowValues,
+  recordFields,
+} from "./read";
 import {
   DataFailure,
   DataState,
@@ -70,8 +76,10 @@ export function useOpenRecord(records: Values[]) {
 export function Properties({
   row,
   columns,
+  keys,
   record,
 }: {
+  keys?: readonly string[];
   record?: RefObject<Values | null>;
   row: Values;
   columns?: Column[];
@@ -85,7 +93,9 @@ export function Properties({
       if (record.current === row) record.current = null;
     };
   }, [record, row]);
-  const names = columns?.map((c) => c.name) ?? Object.keys(row.values);
+  const names = keys
+    ? recordFields(row.values, keys, columns)
+    : (columns?.map((c) => c.name) ?? Object.keys(row.values));
   return (
     <dl className="m-fields">
       {names.map((key) => {

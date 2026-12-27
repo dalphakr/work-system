@@ -1,4 +1,5 @@
 import { getEntity } from "@work-system/protocol/entities";
+import { tableCommands } from "@work-system/protocol/rdb-structure";
 
 import { NetworkIcon, Table2Icon } from "lucide-react";
 
@@ -36,6 +37,17 @@ export function EntityPage({
   useCloseOnAccessLoss(state.isError);
   const detail = state.isSuccess ? state.data : undefined,
     entity = detail?.entity;
+  const description = useRead(
+    tableCommands.describe,
+    {
+      rdb: route.rdbId,
+      schema: entity?.key_schema ?? "",
+      table: entity?.key_table ?? "",
+      branch: route.branch,
+    },
+    detail?.state === "ready" && !!entity,
+    "data",
+  );
   const record = useOpenRecord(
     detail?.state === "ready" ? detail.linked.flatMap((link) => link.rows) : [],
   );
@@ -90,6 +102,7 @@ export function EntityPage({
   }
   return (
     <Page
+      className="dr-entity"
       header={
         <Header
           title={label || entity?.display_name || route.name}
@@ -101,7 +114,13 @@ export function EntityPage({
         query={state}
         empty={detail?.state !== "ready" && "This row is no longer available."}
       >
-        {detail?.row && <Properties row={detail.row} />}
+        {detail?.row && (
+          <Properties
+            row={detail.row}
+            columns={description.data?.columns}
+            keys={detail.entity.key_columns}
+          />
+        )}
         {detail && (
           <LinkedRecords detail={detail} route={route} record={record} />
         )}

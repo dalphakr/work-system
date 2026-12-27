@@ -45,6 +45,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     }
 
     private struct Button: Decodable {
+        let menuTitle: String?
         let count: Int?
         let aliases: [String]?
         let title: String
@@ -530,7 +531,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             let icon = spec.image.flatMap { UIImage(systemName: $0) }
             let button: UIBarButtonItem
             if let groups = spec.menu {
-                let choices = menu(groups, token: token)
+                let choices = menu(groups, token: token, title: spec.menuTitle ?? "")
                 if let icon {
                     button = UIBarButtonItem(image: icon, menu: choices)
                 } else {

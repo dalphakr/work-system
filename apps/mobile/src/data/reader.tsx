@@ -109,7 +109,14 @@ export function ReaderBar({
           ]
         : []),
       ...(menu
-        ? [{ title: menu.label, image: "ellipsis", menu: menu.groups }]
+        ? [
+            {
+              title: menu.label,
+              menuTitle: title,
+              image: "ellipsis",
+              menu: menu.groups,
+            },
+          ]
         : []),
     ],
   });

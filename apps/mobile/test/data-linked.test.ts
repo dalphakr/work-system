@@ -1,6 +1,40 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterSummary, linkedPreview } from "../src/data/read.ts";
+import {
+  filterSummary,
+  linkedPreview,
+  recordFields,
+} from "../src/data/read.ts";
+
+test("record fields keep the same order across native JSON serializers", () => {
+  const left = { total: "32", line: "5", owner: "Kim", order: "3", note: null };
+  const right = {
+    note: null,
+    owner: "Kim",
+    order: "3",
+    total: "32",
+    line: "5",
+  };
+  const columns = ["owner", "order", "hidden", "total", "line"].map((name) => ({
+    name,
+  }));
+  for (const values of [left, right]) {
+    assert.deepEqual(recordFields(values, ["order", "line"], columns), [
+      "order",
+      "line",
+      "owner",
+      "total",
+      "note",
+    ]);
+    assert.deepEqual(recordFields(values, ["order", "line"]), [
+      "order",
+      "line",
+      "note",
+      "owner",
+      "total",
+    ]);
+  }
+});
 
 test("a sorted table keeps the complete conditions available when the visible label shortens", () => {
   assert.deepEqual(

@@ -63,6 +63,7 @@ export type MenuEntry = {
   children?: MenuEntry[][];
 };
 type Display = {
+  menuTitle?: string;
   count?: number;
   aliases?: readonly string[];
   title: string;
@@ -115,6 +116,7 @@ function encoded(
   function control(action: Display, key: string) {
     return {
       title: action.title,
+      menuTitle: action.menuTitle,
       count: action.count && action.count > 0 ? action.count : undefined,
       image: action.image,
       aliases: action.aliases,

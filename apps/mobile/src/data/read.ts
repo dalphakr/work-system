@@ -50,6 +50,21 @@ export function displayCell(
   if (text === null) return "NULL";
   return text === "" ? "Empty" : (text ?? "");
 }
+// Native JSON dictionaries are unordered. Preserve the declared order of
+// a compound key, then use the schema order for the fields we actually read.
+export function recordFields(
+  values: RowValues,
+  keys: readonly string[],
+  columns?: readonly { name: string }[],
+) {
+  const names = new Set<string>();
+  for (const name of keys) if (Object.hasOwn(values, name)) names.add(name);
+  for (const { name } of columns ?? [])
+    if (Object.hasOwn(values, name)) names.add(name);
+  for (const name of Object.keys(values).sort()) names.add(name);
+  return Array.from(names);
+}
+
 export function entityKey(
   columns: string[],
   values: RowValues,

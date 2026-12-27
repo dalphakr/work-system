@@ -3,6 +3,13 @@
 @import "./grid.css";
 @import "./toolbar.css";
 @import "./metric.css";
+/* Root lists already extend to the native glass. Align subordinate
+   readers with them, leaving connection banners and web toolbars intact. */
+:root[data-apple]
+  .m-shell:not([data-root], :has(> .f-net))
+  > :is(.dr-catalog, .dr-metric, .dr-table, .dr-settings, .dr-row, .dr-entity) {
+  margin-top: clamp(-10px, var(--m-hit) - var(--top), 0px);
+}
 .dr-state > svg {
   margin-bottom: 6px;
 }
