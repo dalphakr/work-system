@@ -115,6 +115,24 @@ final class PhoneFlow: XCTestCase {
         p.capture("145-invite")
         type(p.web.textFields["Name"],try sample("NAME"))
         p.capture("146-invite-focus")
+        // The software keyboard obscures the entire password field.
+        let done=p.app.buttons["Done"].firstMatch
+        if done.waitForExistence(timeout:3) && done.isHittable {
+            done.tap()
+        } else {
+            // Tap the top-right confirmation tick of the system input assistant.
+            let bottomOfWebInput=keyboard.frame.minY
+            let tick=p.app.coordinate(withNormalizedOffset:.zero).withOffset(
+                CGVector(dx:p.app.frame.width - 42,dy:bottomOfWebInput - 29)
+            )
+            tick.tap()
+        }
+        if !keyboard.waitForNonExistence(timeout:5) {
+            p.capture("invitation-keyboard-diagnostic")
+            p.web.staticTexts["Email"].firstMatch.tap()
+        }
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout:5))
+        pause()
         type(secret,try sample("PASS2"))
         p.exact("Accept invitation")
         XCTAssertTrue(p.button("Browse channels").waitForExistence(timeout: 72))
