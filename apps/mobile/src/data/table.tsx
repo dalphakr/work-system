@@ -1,5 +1,4 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { listEntities } from "@work-system/protocol/entities";
 import { rdbCommands } from "@work-system/protocol/rdb";
 import {
   type OriginalRowsPage,
@@ -12,8 +11,6 @@ import {
   CopyIcon,
   KeyRoundIcon,
   LockIcon,
-  MessageCircleIcon,
-  NetworkIcon,
   RefreshCwIcon,
   RotateCwIcon,
   Table2Icon,
@@ -29,8 +26,7 @@ import {
 } from "react";
 import { unavailable } from "../api";
 import type { Route } from "../navigation";
-import { useReaderDiscussion } from "../reader-discussion";
-import { Empty, Group, IconButton, Page, Row } from "../ui";
+import { Empty, IconButton, Page } from "../ui";
 import { useApp, useCopy, useRead, useScreenState } from "../workspace";
 import { useCloseOnAccessLoss } from "./access";
 import { Grid } from "./grid";
@@ -38,9 +34,9 @@ import { Columns, Filters } from "./options";
 import {
   describeCount,
   displayCell,
-  entityKey,
   type RowValues,
   recordFields,
+  rowAddress,
 } from "./read";
 import {
   DataFailure,
@@ -49,6 +45,7 @@ import {
   Skeleton,
   useDataDiscussion,
 } from "./reader";
+import { RecordPage } from "./record";
 import { type Options, TableTabs, Toolbar } from "./toolbar";
 
 import { holdRows, includesRecord } from "./values";
@@ -140,81 +137,6 @@ export function Properties({
     </dl>
   );
 }
-function RowSheet({
-  row,
-  route,
-  columns,
-  record,
-}: {
-  record: RefObject<Values | null>;
-  row: RecordRow;
-  route: TableRoute;
-  columns: Column[];
-}) {
-  const ui = useApp();
-  const discussion = useReaderDiscussion(
-    row.row_anchor
-      ? {
-          kind: "data",
-          data: { rdb: route.rdbId, schema: route.schema, table: route.table },
-          anchor: row.row_anchor,
-        }
-      : undefined,
-  );
-  const entities = useRead(
-    listEntities,
-    { rdb: route.rdbId, branch: route.branch, includeManualLinks: true },
-    true,
-    "data",
-  );
-  return (
-    <>
-      {discussion && (
-        <Row
-          label="Comments"
-          icon={MessageCircleIcon}
-          onClick={discussion.open}
-        />
-      )}
-      {entities.isSuccess &&
-        entities.data.entities
-          .filter(
-            (v) =>
-              v.key_table === route.table &&
-              v.key_schema === route.schema &&
-              !v.broken,
-          )
-          .map((entity) => {
-            const key = entityKey(
-              entity.key_columns,
-              row.values,
-              row.references,
-            );
-            return key ? (
-              <Group key={entity.id}>
-                <Row
-                  label={entity.display_name}
-                  arrow
-                  icon={NetworkIcon}
-                  onClick={() =>
-                    ui.go({
-                      kind: "entity",
-                      name: entity.name,
-                      entityId: entity.id,
-                      rdbId: route.rdbId,
-                      branch: route.branch,
-                      key,
-                    })
-                  }
-                />
-              </Group>
-            ) : null;
-          })}
-      <Properties row={row} columns={columns} record={record} />
-    </>
-  );
-}
-
 function SectionTitle({ title, count }: { title: string; count?: number }) {
   return (
     <h2 className="dr-section">
@@ -410,7 +332,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
   });
   const copy = useCopy();
   const db = useRead(rdbCommands.get, { rdbId: route.rdbId }, true, "data");
-  const { discussion, refreshDiscussion } = useDataDiscussion(source);
+  const { discussion, refreshDiscussion } = useDataDiscussion(source, !target);
   const accessError = [info.error, rows.error, db.error].find(unavailable);
   const failed =
     !!accessError || info.isError || (tab === "rows" && rows.isError);
@@ -457,19 +379,23 @@ export function TableScreen({ route }: { route: TableRoute }) {
         if (updated.isSuccess) result.accept(updated.data.pages);
       });
   };
-  const record = useOpenRecord(list);
+  const [local, setLocal] = useState<{ row: RecordRow; index: number }>();
   const open = useCallback(
     (index: number) => {
       const row = list[index];
       if (!row) return;
-      ui.show(
-        `Row ${index + 1}`,
-        <RowSheet row={row} columns={columns} route={route} record={record} />,
-        { large: true },
-      );
+      const key = rowAddress(row, pk);
+      if (key) ui.go({ ...route, row: key });
+      else setLocal({ row, index });
     },
-    [ui, columns, route, list, record],
+    [ui, route, list, pk],
   );
+  // Tables without a stable key have no row address. Do not reopen by
+  // index if refreshing the page removes or redacts the chosen row.
+  const active = local && valid && !failed && includesRecord(list, local.row);
+  useLayoutEffect(() => {
+    if (local && !active) setLocal(undefined);
+  }, [local, active]);
   function apply(patch: Partial<Options>) {
     set((prev) => ({ ...prev, ...patch }));
     // Applying a filter happens on a separate page after the table unmounts.
@@ -565,6 +491,33 @@ export function TableScreen({ route }: { route: TableRoute }) {
           />
         )}
       </Page>
+    );
+  }
+  const current =
+    target && valid && tab === "rows" && rows.isSuccess
+      ? rows.data.pages[0]?.rows[0]
+      : undefined;
+  if (current) {
+    return (
+      <RecordPage
+        route={route}
+        columns={columns}
+        keys={pk}
+        row={current}
+        index={0}
+      />
+    );
+  }
+  if (active && local) {
+    return (
+      <RecordPage
+        route={route}
+        columns={columns}
+        keys={pk}
+        row={local.row}
+        index={local.index}
+        back={() => setLocal(undefined)}
+      />
     );
   }
   const dbName = db.isSuccess ? db.data.display_name : undefined;

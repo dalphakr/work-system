@@ -9,7 +9,7 @@ import type { Route } from "../navigation";
 import { firstLine, postDate } from "../navigation";
 import { Avatar } from "../ui";
 import { useApp, usePeople, useRead } from "../workspace";
-import { describeCount, linkedPreview } from "./read";
+import { describeCount, linkedPreview, rowAddress } from "./read";
 import { Properties, type useOpenRecord } from "./table";
 import "./linked.css";
 
@@ -132,6 +132,18 @@ export function LinkedRecords({
           schema_name: schema,
           row_count: count,
         } = link;
+        const address = {
+          kind: "table" as const,
+          rdbId: route.rdbId,
+          branch: route.branch,
+          entityLink: {
+            entity: detail.entity.name,
+            entityId: detail.entity.id,
+            key: route.key,
+          },
+          schema,
+          table,
+        };
         return (
           <section className="dr-linked" key={JSON.stringify([schema, table])}>
             <h2 className="dr-section">
@@ -149,9 +161,12 @@ export function LinkedRecords({
                   aria-label={[title, summary].filter(Boolean).join(" · ")}
                   type="button"
                   key={i}
-                  onClick={() =>
-                    ui.show(table, <Properties row={item} record={record} />)
-                  }
+                  onClick={() => {
+                    const key = rowAddress(item);
+                    if (key) ui.go({ ...address, row: key });
+                    else
+                      ui.show(table, <Properties row={item} record={record} />);
+                  }}
                 >
                   <span>{title}</span>
                   {summary && <small>{summary}</small>}
@@ -161,20 +176,7 @@ export function LinkedRecords({
             <button
               type="button"
               className="dr-show-all"
-              onClick={() =>
-                ui.go({
-                  kind: "table",
-                  rdbId: route.rdbId,
-                  branch: route.branch,
-                  entityLink: {
-                    entity: detail.entity.name,
-                    entityId: detail.entity.id,
-                    key: route.key,
-                  },
-                  schema,
-                  table,
-                })
-              }
+              onClick={() => ui.go(address)}
             >
               <Table2Icon size={20} strokeWidth={1.75} aria-hidden />
               <span>

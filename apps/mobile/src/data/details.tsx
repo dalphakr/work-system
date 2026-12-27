@@ -11,7 +11,8 @@ import { useCloseOnAccessLoss } from "./access";
 import { LinkedRecords } from "./linked";
 import { displayCell } from "./read";
 import { DataState } from "./reader";
-import { Properties, useOpenRecord } from "./table";
+import { RecordFields } from "./record";
+import { useOpenRecord } from "./table";
 
 export { MetricPage } from "./metric";
 
@@ -115,9 +116,12 @@ export function EntityPage({
         empty={detail?.state !== "ready" && "This row is no longer available."}
       >
         {detail?.row && (
-          <Properties
+          <RecordFields
+            showTypes={false}
             row={detail.row}
-            columns={description.data?.columns}
+            columns={
+              description.isSuccess ? description.data.columns : undefined
+            }
             keys={detail.entity.key_columns}
           />
         )}

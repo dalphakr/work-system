@@ -1,0 +1,91 @@
+.dr-related-entities {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  position: relative;
+}
+.dr-related-entities::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  inset-inline: var(--m-gutter);
+  border-bottom: 1px solid var(--m-line);
+}
+.dr-record-fields {
+  margin: 0;
+}
+.dr-record-fields > div {
+  padding: 10px var(--m-gutter);
+  position: relative;
+}
+.dr-record-fields > div:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 var(--m-gutter);
+  border-bottom: 1px solid var(--m-line);
+}
+.dr-record-fields dt,
+.dr-record-fields dd,
+.dr-field-value,
+.dr-field-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dr-record-fields dt {
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+.dr-record-fields dt code {
+  margin-inline-start: auto;
+  text-align: end;
+  padding-inline-start: 8px;
+  font: 400 0.75rem / 1rem var(--m-mono, monospace);
+}
+.dr-record-fields dd {
+  margin: 2px 0 0;
+  justify-content: space-between;
+  font: var(--t-body);
+  white-space: pre-wrap;
+}
+.dr-record-fields dd[data-numeric] {
+  font-variant-numeric: tabular-nums;
+}
+.dr-record-fields :is(dd[data-dim], svg) {
+  color: var(--m-ink-2);
+}
+.dr-field-value {
+  flex: 1;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.dr-field-link {
+  text-align: start;
+  min-height: 32px;
+  margin-block: -4px;
+  position: relative;
+}
+.dr-field-link::after {
+  content: "";
+  position: absolute;
+  inset: calc((100% - var(--m-hit)) / 2) 0;
+}
+.dr-field-link span {
+  text-decoration: underline;
+  text-decoration-color: var(--m-ink-2);
+  text-underline-offset: 3px;
+}
+.dr-record-fields .dr-copy {
+  margin: -12px -12px -12px 0;
+}
+.dr-record-fields .dr-copy svg {
+  width: 18px;
+  height: 18px;
+}
+.dr-copy.on-focus:not(:focus-visible) {
+  position: absolute;
+  opacity: 0;
+  inset-inline-end: var(--m-gutter);
+  pointer-events: none;
+}

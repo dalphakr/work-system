@@ -4,7 +4,43 @@ import {
   filterSummary,
   linkedPreview,
   recordFields,
+  rowAddress,
 } from "../src/data/read.ts";
+
+test("row navigation uses a complete unmasked key in constraint order", () => {
+  const values = { a: "00003", b: "2,4", c: null };
+  const keys = ["b", "a"];
+  assert.deepEqual(rowAddress({ values }, keys), ["2,4", "00003"]);
+  assert.equal(rowAddress({ values }, []), undefined);
+  assert.equal(rowAddress({ values }, ["a", "c"]), undefined);
+  assert.equal(rowAddress({ values }, ["a", "missing"]), undefined);
+  assert.equal(
+    rowAddress({ values, references: { b: { state: "restricted" } } }, keys),
+    undefined,
+  );
+  assert.equal(
+    rowAddress(
+      {
+        values,
+        references: {
+          a: { state: "visible", kind: "member", id: "00003", label: "Rae" },
+        },
+      },
+      keys,
+    ),
+    undefined,
+  );
+  assert.deepEqual(
+    rowAddress({
+      values,
+      row_anchor: {
+        columns: keys.map((name) => ({ name, type: "text" })),
+        values: ["2,4", "00003"],
+      },
+    }),
+    ["2,4", "00003"],
+  );
+});
 
 test("record fields keep the same order across native JSON serializers", () => {
   const left = { total: "32", line: "5", owner: "Kim", order: "3", note: null };

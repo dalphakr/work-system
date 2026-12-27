@@ -771,12 +771,22 @@ export async function catalog(
       await expect(text("1001")).toBeVisible();
       await show("67-table");
       await row("1001");
+      await expect(
+        page.locator(".dr-row").getByText("Anna Park", { exact: true }),
+      ).toBeVisible();
+      const customers = page.getByRole("button", {
+        name: "Customers",
+        exact: true,
+      });
+      await expect(customers).toBeVisible();
       await show("68-row");
-      await page
-        .getByRole("dialog")
-        .getByText("Customers", { exact: true })
-        .click();
+      await customers.click();
+      await expect(
+        page.locator(".dr-entity").getByText("1001", { exact: true }),
+      ).toBeVisible();
       await show("69-entity");
+      await back();
+      await expect(customers).toBeVisible();
       await back();
       await click("Table options");
       await show("70-table-menu");

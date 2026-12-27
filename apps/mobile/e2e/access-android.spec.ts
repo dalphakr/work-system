@@ -76,9 +76,9 @@ test("a member loses repository access while reading and database access with a 
       await expect(item).toBeVisible();
       await press(device, item);
     }
-    const sheet = page.getByRole("dialog");
+    const record = page.locator(".dr-row");
     await expect(
-      sheet.getByText("Anna Park", { exact: true }).first(),
+      record.getByText("Anna Park", { exact: true }).first(),
     ).toBeVisible();
     expect((await membership())?.my_role).toBeNull();
     await s.owner(rdb.update.name, {
@@ -86,7 +86,8 @@ test("a member loses repository access while reading and database access with a 
       visibility: "private",
     });
     await expect.poll(membership).toBeUndefined();
-    await expect(sheet).toHaveCount(0);
+    await expect(record).toHaveCount(0);
+    await expect(page.getByText("Anna Park", { exact: true })).toHaveCount(0);
     await expect(page.getByText("1001", { exact: true })).toHaveCount(0);
   } finally {
     await device.close();

@@ -470,10 +470,10 @@ test("opening a reply notification preserves the parent and sends at the intende
   await phone.lifecycle("pause");
   await guest(c.editThread.name, {
     threadId: target.id,
-    body: needle + " is noon in Seoul.",
+    body: `${needle} is noon in Seoul.`,
   });
   await phone.lifecycle("resume");
-  await expect(posted(page, needle + " is noon in Seoul.")).toBeVisible();
+  await expect(posted(page, `${needle} is noon in Seoul.`)).toBeVisible();
   await expect(field(page)).toHaveText(answer);
   await button(page, "Send").click();
   await expect(posted(page, answer)).toBeVisible();
@@ -941,11 +941,33 @@ test("a public database is readable on a phone without joining or acquiring writ
   await warehouse.click();
   await text(page, "sales").click();
   await text(page, "orders").click();
+  const grid = page.locator(".dr-table .m-scroll");
+  await expect(text(page, "1001")).toBeVisible();
+  await expect
+    .poll(() => grid.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBeGreaterThan(0);
+  const distance = await grid.evaluate((el) => {
+    el.scrollLeft = 96;
+    return el.scrollLeft;
+  });
   await text(page, "1001").click();
   await expect(
-    dialog(page).getByText("Anna Park", { exact: true }),
+    page.locator(".dr-row").getByText("Anna Park", { exact: true }),
   ).toBeVisible();
   await page.screenshot({ path: info.outputPath("135-public-row.png") });
+  await expect(button(page, "Copy id")).toBeVisible();
+  await button(page, "Back").click();
+  await expect(text(page, "1001")).toBeVisible();
+  await expect.poll(() => grid.evaluate((el) => el.scrollLeft)).toBe(distance);
+  await text(page, "1002").click();
+  const detail = page.locator(".dr-row");
+  await expect(detail.getByText("Mina Kim", { exact: true })).toBeVisible();
+  await expect(detail.getByText("Anna Park", { exact: true })).toHaveCount(0);
+  await expect(
+    detail.getByText(
+      "Confirm delivery details and the full address before dispatch.",
+    ),
+  ).toBeVisible();
   expect((await membership())?.my_role).toBeNull();
   expect(phone.commands).not.toContain("rdb.join");
   expect(phone.commands).not.toContain("channel.join");

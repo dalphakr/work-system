@@ -80,6 +80,19 @@ export function entityKey(
   return keys;
 }
 
+// Only navigate with actual primary keys. A product reference can become
+// restricted on the next read, so keep its raw value out of the back stack.
+export function rowAddress(
+  row: Pick<
+    OriginalRowsPage["rows"][number],
+    "values" | "references" | "row_anchor"
+  >,
+  keys = row.row_anchor?.columns.map((column) => column.name),
+) {
+  if (!keys?.length || keys.some((name) => row.references?.[name])) return;
+  return entityKey(keys, row.values);
+}
+
 // Linked rows have no type catalog. Keep keys literal, and only group
 // decimal amounts when the serialized value carries an explicit scale.
 export function linkedPreview(

@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useApp } from "../workspace";
 import { cycleSort, displayCell, type Sort } from "./read";
 import { fitColumns, groupDigits, numeric } from "./values";
 
@@ -255,6 +256,25 @@ export function Grid({
   const table = useRef<HTMLTableElement>(null),
     ring = useRef<HTMLDivElement>(null);
   const widths = useWidths(table, columns, first, measured);
+  const { screens, entryId } = useApp();
+  const columnNames = JSON.stringify(columns.map((column) => column.name));
+  const measuredGrid =
+    !loading && widths.length > 0 && widths.length === columns.length;
+  // Page restores the row position. Restore the visible columns as well
+  // when returning from a record, after the grid has measured its cells.
+  useLayoutEffect(() => {
+    const wrap = scroller.current;
+    if (!wrap || !measuredGrid) return;
+    const saved = screens.get(entryId);
+    const left = saved?.get("grid-left");
+    if (saved?.get("grid-columns") === columnNames && typeof left === "number")
+      wrap.scrollLeft = left;
+    return () => {
+      const entry = screens.get(entryId);
+      entry?.set("grid-columns", columnNames);
+      entry?.set("grid-left", wrap.scrollLeft);
+    };
+  }, [entryId, screens, scroller, measuredGrid, columnNames]);
   useLayoutEffect(() => {
     const wrap = scroller.current,
       el = table.current,
