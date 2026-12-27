@@ -3,6 +3,7 @@ import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { CircleAlertIcon, RotateCwIcon } from "lucide-react";
 import {
   createContext,
+  Fragment,
   type MouseEvent,
   memo,
   useContext,
@@ -25,6 +26,7 @@ import {
   subscribeOutbox,
 } from "./drafts";
 import { withFailureTitle } from "./failure-text";
+import { ReplyDay } from "./reply-day";
 import { Avatar } from "./ui";
 import { useApp } from "./workspace";
 
@@ -116,7 +118,11 @@ export function useDelivery(
       result = await api.call(c.createThread, { ...request, ...destination });
     } catch (error) {
       if (!api.lifetime.signal.aborted)
-        settle(key, item, { request, error: messageOf(error) });
+        settle(key, item, {
+          request,
+          queuedAt: item.queuedAt,
+          error: messageOf(error),
+        });
       return;
     }
     if (api.lifetime.signal.aborted) return;
@@ -136,7 +142,7 @@ export function useDelivery(
     return persisted;
   }
   function retry(item: Attempt) {
-    const next = { request: item.request };
+    const next = { request: item.request, queuedAt: item.queuedAt };
     if (item.error && settle(key, item, next)) void send(next);
   }
   return {
@@ -207,7 +213,7 @@ export function restoreDelivery(place: string, row: Discard) {
     return false;
   // Restore the failed request without clearing the following draft or
   // submitting anything. Only the explicit retry may start another send.
-  enqueue(place, item.request, false);
+  enqueue(place, item.request, false, item.queuedAt);
   const restored = outbox(place).find((v) => v.request === item.request);
   return !!restored && settle(place, restored, item);
 }
@@ -236,8 +242,10 @@ export function Deliveries({
   items,
   retry,
   place,
+  previousReplyAt,
   visibleIds,
 }: {
+  previousReplyAt?: string;
   items: readonly Attempt[];
   retry: (item: Attempt) => void;
   place: string;
@@ -303,66 +311,90 @@ export function Deliveries({
           <span key={announcement.id}>{announcement.message}</span>
         )}
       </span>
-      {rows.map(({ item, until }) => {
+      {rows.map(({ item, until }, index) => {
         const { id, body } = item.request;
-        return until !== undefined ? (
-          <div className="m-delivery-undo" data-discarded-id={id} key={id}>
-            <span>Unsent message deleted</span>
-            <button
-              type="button"
-              onPointerDown={keepDraftFocus}
-              onMouseDown={keepDraftFocus}
-              onClick={() => undo({ item, until })}
-            >
-              Undo
-            </button>
-          </div>
-        ) : (
-          <div key={id} data-pending-id={id}>
-            <Avatar name={me.member.name} url={me.member.avatar} size={40} />
-            <div>
-              <div className="m-delivery-head">
-                <strong>{me.member.name}</strong>
-                {!item.error && <small role="status">Sending…</small>}
+        return (
+          <Fragment key={id}>
+            {previousReplyAt && (
+              <ReplyDay
+                previous={
+                  index === 0 ? previousReplyAt : rows[index - 1]?.item.queuedAt
+                }
+                current={item.queuedAt}
+              />
+            )}
+            {until !== undefined ? (
+              <div className="m-delivery-undo" data-discarded-id={id}>
+                <span>Unsent message deleted</span>
+                <button
+                  type="button"
+                  onPointerDown={keepDraftFocus}
+                  onMouseDown={keepDraftFocus}
+                  onClick={() => undo({ item, until })}
+                >
+                  Undo
+                </button>
               </div>
-              <PendingBody body={body} origin={api.origin} />
-              {item.error && (
-                <div className="m-delivery-error">
-                  <div role="status" id={`delivery-error-${id}`}>
-                    <CircleAlertIcon aria-hidden size={14} strokeWidth={2} />
-                    <span>
-                      {withFailureTitle(
-                        "Couldn't send.",
-                        failureReason(item.error),
-                      )}
-                    </span>
+            ) : (
+              <div data-pending-id={id}>
+                <Avatar
+                  name={me.member.name}
+                  url={me.member.avatar}
+                  size={40}
+                />
+                <div>
+                  <div className="m-delivery-head">
+                    <strong>{me.member.name}</strong>
+                    {!item.error && <small role="status">Sending…</small>}
                   </div>
-                  <div className="m-delivery-actions">
-                    <button
-                      type="button"
-                      className="m-outline"
-                      aria-describedby={`delivery-error-${id}`}
-                      onPointerDown={keepDraftFocus}
-                      onMouseDown={keepDraftFocus}
-                      onClick={() => retry(item)}
-                    >
-                      <RotateCwIcon aria-hidden size={16} strokeWidth={1.75} />
-                      Try again
-                    </button>
-                    <button
-                      type="button"
-                      className="m-ghost"
-                      onPointerDown={keepDraftFocus}
-                      onMouseDown={keepDraftFocus}
-                      onClick={() => discard(item)}
-                    >
-                      Delete
-                    </button>
-                  </div>
+                  <PendingBody body={body} origin={api.origin} />
+                  {item.error && (
+                    <div className="m-delivery-error">
+                      <div role="status" id={`delivery-error-${id}`}>
+                        <CircleAlertIcon
+                          aria-hidden
+                          size={14}
+                          strokeWidth={2}
+                        />
+                        <span>
+                          {withFailureTitle(
+                            "Couldn't send.",
+                            failureReason(item.error),
+                          )}
+                        </span>
+                      </div>
+                      <div className="m-delivery-actions">
+                        <button
+                          type="button"
+                          className="m-outline"
+                          aria-describedby={`delivery-error-${id}`}
+                          onPointerDown={keepDraftFocus}
+                          onMouseDown={keepDraftFocus}
+                          onClick={() => retry(item)}
+                        >
+                          <RotateCwIcon
+                            aria-hidden
+                            size={16}
+                            strokeWidth={1.75}
+                          />
+                          Try again
+                        </button>
+                        <button
+                          type="button"
+                          className="m-ghost"
+                          onPointerDown={keepDraftFocus}
+                          onMouseDown={keepDraftFocus}
+                          onClick={() => discard(item)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          </div>
+              </div>
+            )}
+          </Fragment>
         );
       })}
     </div>

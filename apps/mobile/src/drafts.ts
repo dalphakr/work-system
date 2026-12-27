@@ -72,8 +72,16 @@ const delivery = z.object({
   visibility: z.literal("public"),
 });
 export type Delivery = z.output<typeof delivery>;
-export type Attempt = { request: Delivery; error?: string };
-const stored = draft.extend({ outbox: z.array(delivery).optional() });
+export type Attempt = { request: Delivery; error?: string; queuedAt?: number };
+// Local display metadata is never part of the thread.create payload. Older
+// saved drafts have no timestamp and must not be labelled as today's sends.
+const stored = draft.extend({
+  outbox: z
+    .array(
+      delivery.extend({ queuedAt: z.number().optional().catch(undefined) }),
+    )
+    .optional(),
+});
 const memory = new Map<string, Draft>();
 const outboxes = new Map<string, readonly Attempt[]>();
 const emptyBox: readonly Attempt[] = [];
@@ -87,8 +95,9 @@ export function prepareDrafts() {
       if (outbox?.length) {
         outboxes.set(
           key,
-          outbox.map((request) => ({
+          outbox.map(({ queuedAt, ...request }) => ({
             request,
+            queuedAt,
             error: "Delivery wasn’t confirmed.",
           })),
         );
@@ -125,14 +134,25 @@ export function saveDraft(key: string, state: Draft) {
     key,
     empty
       ? null
-      : JSON.stringify({ ...state, outbox: pending.map((v) => v.request) }),
+      : JSON.stringify({
+          ...state,
+          outbox: pending.map(({ request, queuedAt }) => ({
+            ...request,
+            queuedAt,
+          })),
+        }),
   );
 }
 
-export function enqueue(key: string, request: Delivery, clear = true) {
+export function enqueue(
+  key: string,
+  request: Delivery,
+  clear = true,
+  queuedAt = Date.now(),
+) {
   const entries = outbox(key);
   if (entries.some((item) => item.request.id === request.id)) return false;
-  outboxes.set(key, [...entries, { request }]);
+  outboxes.set(key, [...entries, { request, queuedAt }]);
   const persisted = saveDraft(key, clear ? draft.parse({}) : loadDraft(key));
   for (const listener of listeners) listener();
   return persisted;

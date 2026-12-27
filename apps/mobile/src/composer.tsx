@@ -94,6 +94,7 @@ type Props = {
   discussion?: Discussion;
   canPost?: boolean;
   visibleIds?: readonly string[];
+  previousReplyAt?: string;
   onPending?: () => void;
   underPullRequest?: boolean;
 };
@@ -242,6 +243,7 @@ function NewMessage(props: Props & { place: string }) {
         items={delivery.items}
         place={place}
         retry={delivery.retry}
+        previousReplyAt={props.previousReplyAt}
         visibleIds={visibleIds}
       />
       {!edits?.editing && (

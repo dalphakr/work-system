@@ -87,7 +87,11 @@
   align-items: center;
   color: var(--m-ink-nav);
 }
-.m-day button .m-date-label {
+.m-day > .m-date-label {
+  font: var(--t-caption);
+  color: var(--m-ink-nav);
+}
+.m-day .m-date-label {
   display: flex;
   align-items: center;
   justify-content: center;

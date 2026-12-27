@@ -61,6 +61,7 @@ import { ParentIssue } from "./post-issue-panel";
 import { IssueRow, ParentPost, Post, SharePost, usePostMenu } from "./posts";
 import { channelReadCursorOf, isPostAfterReadCursor } from "./read-cursor";
 import { useReadingPosition, useVisibleRead } from "./reading";
+import { postedAt, ReplyDay } from "./reply-day";
 import { replyPages, visibleReplies } from "./reply-pages";
 import {
   discussionFile,
@@ -1239,6 +1240,7 @@ function Replies({
       edits={edits}
       focus={route.reply}
       visibleIds={visibleIds}
+      previousReplyAt={postedAt(list.at(-1) ?? post)}
       underPullRequest={
         post.type === "pr" || detail.ancestors.some((a) => a.type === "pr")
       }
@@ -1387,8 +1389,12 @@ function Replies({
                   </div>
                 )}
               {!unavailable(replies.error) &&
-                list.map((row) => (
+                list.map((row, index) => (
                   <Fragment key={row.id}>
+                    <ReplyDay
+                      previous={postedAt(list[index - 1] ?? post)}
+                      current={postedAt(row)}
+                    />
                     {row.id === entry && <NewDivider />}
                     <div
                       data-target={
