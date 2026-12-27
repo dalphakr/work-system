@@ -13,6 +13,16 @@ test=base/"scripts/run-xctest.py"
 s=test.read_text()
 test.write_text(s[:s.index("fixture = {")]+'''fixture = {key: os.environ.pop(key) for key in list(os.environ) if key in ("MOBILE_TEST_ORIGIN","MOBILE_TEST_PASSWORD","MOBILE_EDIT_URL")}
 '''+s[s.index("for target in targets:"):])
+# The archived test fixture calls intercept() with no argument. Supply
+# the raw request to this one-use test hook, as on the revised branch.
+mock=Path("apps/server/test/command-http.fixture.mjs")
+if mock.exists():
+    raw=mock.read_text()
+    if version=="original":
+        assert raw.count("await intercept();")==1
+        mock.write_text(raw.replace("await intercept();","await intercept(c.req.raw);"))
+    else:
+        assert "await intercept(c.req.raw);" in raw
 fixture=base/"e2e/server.mjs"
 code=fixture.read_text()
 start=code.index("function exerciseRecovery() {")
@@ -41,4 +51,4 @@ script=base/"scripts/simulator.sh"
 s=script.read_text()
 cut=s.index("ditto -c -k")
 script.write_text(s[:cut]+s[s.index("xcrun simctl bootstatus",cut):])
-subprocess.run(["git","diff","--exit-code","--","apps/mobile/src","apps/mobile/ios/WorkSystem","apps/mobile/public","apps/server","packages"],check=True)
+subprocess.run(["git","diff","--exit-code","--","apps/mobile/src","apps/mobile/ios/WorkSystem","apps/mobile/public","apps/server/src","packages"],check=True)
