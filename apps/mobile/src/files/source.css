@@ -132,10 +132,12 @@
   border: 1.5px solid currentColor;
   border-radius: 3px;
 }
-.m-file-document .work-markdown-body li.task-list-item input:checked {
-  border: none;
+.m-file-document .work-markdown-body li.task-list-item input:checked::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
   background: currentColor;
-  clip-path: polygon(6% 52%, 15% 43%, 39% 66%, 86% 18%, 95% 27%, 39% 84%);
+  clip-path: polygon(4% 51%, 18% 37%, 39% 58%, 82% 15%, 96% 29%, 39% 86%);
 }
 .m-file-document .work-markdown-body li.task-list-item:has(> input:checked) {
   color: var(--m-ink-2);

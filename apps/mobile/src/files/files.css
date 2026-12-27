@@ -5,6 +5,16 @@
   display: flex;
   flex-direction: column;
 }
+/* Native navigation reserves 10pt beyond the glass buttons. Keep the
+   reader's own page gutter and leave intervening notices in normal flow. */
+:root[data-apple]
+  .m-shell:not(:has(> .f-net))
+  :is(.m-file-markdown, .m-file-pdf)
+  > .m-scroll:first-child:has(
+    > :is(.m-file-document, .m-pdf-port):first-child
+  ) {
+  margin-top: clamp(-10px, var(--m-hit) - var(--top), 0px);
+}
 .m-file-document .m-markdown {
   font-size: 1rem;
 }

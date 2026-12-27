@@ -210,7 +210,7 @@ export function Projects() {
   const term = filterable ? filter.trim().toLowerCase() : "";
   const list = all.filter((p) => p.name.toLowerCase().includes(term));
   return (
-    <Page className="fr-browser">
+    <Page className="fr-browser fr-file-list">
       <h1>Files</h1>
       {filterable && (
         <CatalogFilter
@@ -309,7 +309,7 @@ export function Folder({
   const disabled = files.isError || (!files.isPending && !paths?.length);
   return (
     <Page
-      className="fr-browser"
+      className="fr-browser fr-file-list"
       header={
         <Header
           title={folder.split("/").at(-1) || name}

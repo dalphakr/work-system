@@ -146,6 +146,12 @@ export function FindDock({
   const [empty, setEmpty] = useState(true);
   const waiting = pending || (!empty && composing && !count);
   const none = !empty && !waiting && !count && !failed;
+  function step(by: number) {
+    // Wait for the tap to land before the dock moves. Return and Shift+Return
+    // use move directly so the field stays focused for further typing.
+    move(by);
+    field.current?.blur();
+  }
   function edit(input: HTMLInputElement) {
     setEmpty(!input.value.trim());
     change(input.value);
@@ -211,14 +217,14 @@ export function FindDock({
         label="Previous result"
         disabled={!count}
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => move(-1)}
+        onClick={() => step(-1)}
       />
       <IconButton
         icon={ArrowDownIcon}
         label="Next result"
         disabled={!count}
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => move(1)}
+        onClick={() => step(1)}
       />
       <IconButton icon={XIcon} label="Close find" onClick={close} />
     </form>
