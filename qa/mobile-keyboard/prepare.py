@@ -74,6 +74,29 @@ if reading:
   const channel=c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:scenario.channelId}));
   expect(selected(channel.threads)).toEqual([[first,true]]);"""
 if feedback:
+    # Keep the first large transfer pending until XCTest can exercise Back.
+    # The installed client, bytes, identity check and real media handler stay intact.
+    fixture = Path("apps/server/test/command-http.fixture.mjs")
+    listener = fixture.read_text()
+    anchor = "  registerProjectMediaHttp(app, db, registry, requestState);"
+    assert listener.count(anchor) == 1
+    listener = listener.replace(anchor, """  let delayFirstAudio = true;
+  app.use("/api/project-media", async (c, next) => {
+    if (delayFirstAudio && c.req.method === "POST" &&
+        (await c.req.raw.clone().json()).path === "assets/Long recording.wav") {
+      delayFirstAudio = false;
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 17000);
+        c.req.raw.signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      });
+    }
+    return next();
+  });
+""" + anchor)
+    fixture.write_text(listener)
     mock = root / "e2e/server.mjs"
     samples = mock.read_text()
     start = samples.index("function exerciseRecovery() {")
@@ -87,8 +110,18 @@ if feedback:
     );
   });
 """+samples[end:])
-    setup = '  expect(await scenario.exerciseRecovery()).toBe("recovery-ready");'
+    begin = 'import { contextCommands } from "@work-system/protocol/context";\n' + begin
+    setup = """  const threadId = scenario.threadId;
+  const initial = "Ask [@Anna Park](member://" + scenario.peerId + ") about [README.md](/projects/" + scenario.projectId + "/files/README.md).";
+  const original = async () => c.getThread.output.parse(await scenario.guest(c.getThread.name, {threadId})).thread.body;
+  const sourceBody = await original();
+  const part = "preceding";
+  await scenario.guest(contextCommands.editThread.name,{threadId,part,summary:initial});
+  expect(await scenario.exerciseRecovery()).toBe("recovery-ready");"""
     checks = """  expect(replies.threads.filter((v)=>v.body==="I will check the June numbers.")).toHaveLength(1);
+  expect(await original()).toBe(sourceBody);
+  const after = contextCommands.getThread.output.parse(await scenario.guest(contextCommands.getThread.name, {threadId,parts:[part],summariesOnly:true,excludePrivateThreads:true}));
+  expect(after.summaries.preceding).toMatchObject({summary:initial+" Review it.", editedBy:scenario.memberId});
   console.log("Media response codes", scenario.mediaResponses);
   expect(scenario.mediaResponses).toEqual(expect.arrayContaining([413,200,204]));"""
 probe.write_text(begin + "}) => {\n  test.setTimeout(1_650_000);\n" + setup + "\n"

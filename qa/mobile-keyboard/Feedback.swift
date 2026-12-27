@@ -62,4 +62,50 @@ final class PhoneFlow: XCTestCase {
         p.back()
         p.wait(p.button("Campaign.pdf"),"Return to files")
     }
+
+    @MainActor
+    func testDEditContext() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.thread()
+        let draft = "Draft for the team."
+        let field = p.composer()
+        field.tap()
+        p.wait(p.app.keyboards.firstMatch, "Reply keyboard")
+        field.typeText(draft)
+        p.waitForDraft(draft)
+        p.more()
+        p.menuAction("View context").tap()
+        p.text("Edited by")
+        p.capture("context-with-source")
+        let edit = p.app.navigationBars.buttons["mobile.action"].firstMatch
+        p.wait(edit, "Edit summary").tap()
+        let editor = p.web.textViews.firstMatch
+        let keyboard = p.app.keyboards.firstMatch
+        let automatic = keyboard.waitForExistence(timeout: 4)
+        print("SUMMARY_KEYBOARD_ON_EDIT", automatic)
+        if !automatic {
+            p.capture("context-keyboard-missing")
+            p.wait(editor, "Summary field").tap()
+        }
+        p.wait(keyboard, "Context keyboard")
+        p.capture("context-focused")
+        let cancel = p.app.navigationBars.buttons["mobile.back"].firstMatch
+        XCTAssertEqual(cancel.label, "Cancel")
+        p.app.typeText(" Not saved.")
+        cancel.tap()
+        p.text("Edited by")
+        p.wait(edit, "Reopen editor").tap()
+        if !keyboard.waitForExistence(timeout: 4) { p.wait(editor, "Summary field").tap() }
+        p.wait(keyboard, "Edit keyboard")
+        p.app.typeText(" Review it.")
+        p.capture("context-draft")
+        p.wait(edit, "Save summary").tap()
+        p.text("Review it.")
+        p.capture("context-saved")
+        p.back()
+        p.waitForDraft(draft)
+        p.capture("context-reply-return")
+        XCTAssertTrue(automatic,"Edit must open the keyboard without an extra tap.")
+    }
 }
