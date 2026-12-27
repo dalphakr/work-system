@@ -54,24 +54,28 @@ html[data-input="keyboard"] .m-issue-field:has(input:focus) {
   align-items: center;
   text-align: left;
   width: 100%;
-  gap: 12px;
+  gap: var(--m-gap);
+  overflow-wrap: anywhere;
 }
 .m-issue-choices > button {
-  padding: 4px var(--m-gutter);
+  padding: 6px var(--m-gutter);
   min-height: 52px;
   font: var(--t-row);
   color: var(--m-ink);
 }
-.m-issue-choices > button > span:not(.f-avatar, .m-no-assignee) {
-  min-width: 0;
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-.m-issue-choices small {
+.m-issue-choices small,
+.m-issue-editor .m-issue-guidance,
+.m-issue-empty {
   display: block;
-  margin-top: 2px;
   color: var(--m-ink-2);
   font: var(--t-secondary);
+}
+.m-issue-choices small {
+  text-wrap: balance;
+}
+.m-issue-status > button > svg:first-child {
+  width: min(1.25rem, 30px);
+  height: min(1.25rem, 30px);
 }
 .m-issue-choices .m-no-assignee {
   flex: none;
@@ -83,11 +87,105 @@ html[data-input="keyboard"] .m-issue-field:has(input:focus) {
   border-radius: 50%;
   color: var(--m-ink-nav);
 }
-.m-issue-choices .f-searchrow {
-  margin: 0 var(--m-gutter) 8px;
+.m-issue-empty {
+  padding: 12px var(--m-gutter);
+}
+.m-issue-people .f-searchrow {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding: 0 var(--m-gutter) 8px;
+  background: var(--m-raised);
+}
+.m-issue-people > button {
+  scroll-margin-block-start: calc(var(--m-hit) + 8px);
+}
+.m-sheet:not(.f-dialog):has(
+  .m-sheet-body:not([hidden]) > .m-issue-people .f-searchrow:focus-within
+),
+.m-sheet-panel:has(
+  .m-sheet-body:not([hidden]) > .m-issue-people .f-searchrow:focus-within
+) {
+  max-height: calc(100dvh - var(--top) - 10px);
+  height: calc(100dvh - var(--top) - 10px);
+}
+.m-sheet-body.fade-end:has(
+  > :is(.m-issue-choices, .m-issue-calendar, .m-issue-entry)
+) {
+  mask-image: none;
 }
 .m-sheet-panel:has(
-  .m-sheet-body:not([hidden]) .m-issue-choices .f-searchrow:focus-within
-) {
-  height: calc(100dvh - var(--top) - 10px);
+    > .m-sheet-body:not([hidden]) > :is(.m-issue-choices, .m-issue-calendar)
+  )
+  > header
+  h2 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.m-issue-calendar {
+  padding-inline: 12px;
+}
+.m-issue-month {
+  display: flex;
+  align-items: center;
+  padding-left: 4px;
+}
+.m-issue-month b {
+  flex: 1;
+  font: var(--t-row);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.m-issue-days {
+  min-inline-size: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  row-gap: 2px;
+}
+.m-issue-days > span {
+  min-height: 28px;
+  display: grid;
+  place-items: center;
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+.m-issue-days button {
+  min-height: 44px;
+  width: min(44px, 100%);
+  justify-self: center;
+  border-radius: 50%;
+  font: var(--t-row);
+  color: var(--m-ink);
+}
+.m-issue-choices > button:active {
+  background: var(--m-press-raised);
+}
+.m-issue-choices > button > span:not(.f-avatar, .m-no-assignee) {
+  min-width: 0;
+  flex: 1;
+}
+.m-issue-days button[aria-current="date"] {
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--m-ink-2);
+}
+.m-issue-days button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: none;
+}
+.m-issue-clear {
+  min-height: var(--m-hit);
+  padding: 0 var(--m-gutter);
+  margin: 4px 0 0 -12px;
+  font: var(--t-label);
+}
+:root[data-platform="ios"] .m-sheet.f-dialog .m-issue-notice .dlg-actions {
+  flex-direction: column;
+}
+:root[data-platform="ios"] .m-issue-notice .dlg-actions button {
+  flex: none;
+  width: 100%;
+}
+:root[data-platform="ios"] .m-issue-notice .dlg-actions .m-issue-view {
+  font-weight: 600;
 }

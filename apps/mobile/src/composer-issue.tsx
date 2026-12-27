@@ -115,6 +115,11 @@ export function PriorityPicker({
   const menu = useAppleContext("Priority", [
     priorities.map((priority) => ({
       title: priorityNames[priority],
+      image: composer
+        ? undefined
+        : priority === "none"
+          ? "ellipsis"
+          : "cellularbars",
       selected: priority === value,
       run: () => change(priority),
     })),
