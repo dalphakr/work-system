@@ -88,6 +88,7 @@ test("a file and its posted copy show the applied market and keep independent fi
   );
   const client = await playwright.request.newContext();
   const host = await browserHost(page, client, scenario.origin);
+  page.setDefaultTimeout(9000);
   const tab = (name: string) =>
     page.getByRole("tab", { name, exact: true }).click();
   const button = (name: string) =>
@@ -151,7 +152,9 @@ test("a file and its posted copy show the applied market and keep independent fi
     expect(
       host.commands.filter((name) => name === readDocumentData.name),
     ).toHaveLength(before);
-    await button("Close").click();
+    // The Android sheet returns through system Back or Escape.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await selected("Seoul");
     expect((await read()).revision).toBe(source.revision);
     const mirror = await guest(conversationCommands.getThread.name, {
