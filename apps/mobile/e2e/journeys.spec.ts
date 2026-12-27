@@ -74,17 +74,35 @@ test("an invited member can sign in from an invitation and leave without leaking
     email,
   });
   const link = new URL(invite.link);
-  await address(page, scenario.origin + link.pathname);
+  const workspace = page.getByPlaceholder("team.example.com");
+  const trust = page.getByRole("checkbox", { name: "I trust this network" });
+  const next = button(page, "Continue");
+  await workspace.fill(scenario.origin);
+  await expect(trust).not.toBeChecked();
+  await expect(trust).toHaveAccessibleDescription(
+    /Passwords and messages travel without encryption/,
+  );
+  await expect(next).toBeDisabled();
+  await trust.check();
+  await expect(next).toBeEnabled();
+  await workspace.fill("https://workspace.example.test");
+  await expect(trust).toHaveCount(0);
+  await workspace.fill(scenario.origin + link.pathname);
+  await expect(trust).not.toBeChecked();
+  await expect(next).toBeDisabled();
+  await trust.check();
+  await next.click();
   await expect(text(page, email)).toBeVisible();
   await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("80-accept.png") });
   await page.getByLabel("Name", { exact: true }).fill("Sofia Tan");
   await page.getByLabel("Password", { exact: true }).fill(randomUUID());
   await page.getByRole("button", { name: /^Join Northwind/ }).click();
-  await button(page, "Add a workspace channel").click();
-  await expect(text(page, "Browse channels")).toBeVisible();
+  const browse = button(page, "Browse channels");
+  await expect(browse).toHaveAccessibleDescription("No channels joined.");
+  await expect(button(page, "Add a workspace channel")).toBeEnabled();
   await page.screenshot({ path: info.outputPath("81-new-member.png") });
-  await text(page, "Browse channels").click();
+  await browse.click();
   await text(page, "announcements").click();
   await button(page, "Join channel").click();
   const privateDraft = "Waiting to send";
