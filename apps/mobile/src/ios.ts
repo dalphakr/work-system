@@ -81,6 +81,7 @@ type NavigationBar = {
   subtitle?: string;
   root?: boolean;
   back?: () => void;
+  cancel?: boolean;
   tap?: () => void;
   action?: Display;
   menu?: MenuEntry[][];
@@ -135,6 +136,7 @@ function encoded(
     subtitle: bar.subtitle,
     root: bar.root,
     back: register("back", bar.back),
+    cancel: bar.cancel,
     tap: register("tap", bar.tap),
     menu: bar.menu ? group(bar.menu) : undefined,
     aliases: bar.aliases,

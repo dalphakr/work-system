@@ -1,4 +1,3 @@
-import { XIcon } from "lucide-react";
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import {
   type SummaryDraft,
@@ -6,9 +5,8 @@ import {
   summaryMarkdown,
   validSummary,
 } from "./context-summary";
-import { appleUI } from "./native";
 import { revealSummaryCaret, summaryField } from "./thread-context-field";
-import { Header, IconButton } from "./ui";
+import { Header } from "./ui";
 
 export function ContextEditorBar({
   cancel,
@@ -30,23 +28,8 @@ export function ContextEditorBar({
       Save
     </button>
   );
-  if (appleUI)
-    return <Header title="Thread context" onBack={cancel} action={action} />;
   return (
-    <header className="f-appbar">
-      <IconButton
-        className="ab-btn"
-        icon={XIcon}
-        label="Cancel"
-        onClick={cancel}
-      />
-      <h1 className="ab-title">
-        <b>
-          <span>Thread context</span>
-        </b>
-      </h1>
-      {action}
-    </header>
+    <Header title="Thread context" onBack={cancel} cancel action={action} />
   );
 }
 

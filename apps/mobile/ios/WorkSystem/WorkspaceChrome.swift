@@ -66,6 +66,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let subtitle: String?
         let root: Bool?
         let back: String?
+        let cancel: Bool?
         let tap: String?
         let aliases: [String]?
         let actions: [Button]?
@@ -633,11 +634,13 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         if let groups = bar.menu, bar.root == true {
             item.leftBarButtonItem = workspaceButton(bar, groups: groups)
         } else if let back = bar.back {
-            let action = UIAction(title: "Back", image: UIImage(systemName: "chevron.backward")) { [weak self] _ in
+            let title = bar.cancel == true ? "Cancel" : "Back"
+            let image = UIImage(systemName: bar.cancel == true ? "xmark" : "chevron.backward")
+            let action = UIAction(title: title, image: image) { [weak self] _ in
                 self?.fire(token, back)
             }
             let button = UIBarButtonItem(image: action.image, primaryAction: action)
-            button.accessibilityLabel = "Back"
+            button.accessibilityLabel = title
             button.accessibilityIdentifier = "mobile.back"
             item.leftBarButtonItem = button
         }

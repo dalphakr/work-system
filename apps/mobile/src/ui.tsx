@@ -355,6 +355,7 @@ export function Header({
   icon: Icon,
   action,
   onBack,
+  cancel,
   onTitle,
   menu,
 }: {
@@ -363,6 +364,7 @@ export function Header({
   icon?: LucideIcon;
   action?: ReactNode;
   onBack?: () => void;
+  cancel?: boolean;
   onTitle?: () => void;
   menu?: MenuEntry[][];
 }) {
@@ -384,6 +386,7 @@ export function Header({
     title,
     subtitle: context,
     back: onBack ?? back,
+    cancel,
     tap: onTitle,
     action: control
       ? {
@@ -411,8 +414,8 @@ export function Header({
     <header className="f-appbar">
       <IconButton
         className="ab-btn"
-        label="Back"
-        icon={ArrowLeftIcon}
+        label={cancel ? "Cancel" : "Back"}
+        icon={cancel ? XIcon : ArrowLeftIcon}
         onClick={onBack ?? back}
       />
       {onTitle ? (
