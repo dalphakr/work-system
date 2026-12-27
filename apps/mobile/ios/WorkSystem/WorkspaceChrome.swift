@@ -16,6 +16,13 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let x, y, w, h: CGFloat
         let exclude: [[CGFloat]]
         let trigger: Bool?
+        let excerpt: [CGFloat]?
+
+        var previewFrame: CGRect? {
+            guard let excerpt else { return rect }
+            guard excerpt.count == 2, excerpt[1] > 0 else { return nil }
+            return rect.intersection(CGRect(x: x, y: excerpt[0], width: w, height: excerpt[1]))
+        }
         var rect: CGRect { CGRect(x: x, y: y, width: w, height: h) }
         func contains(_ point: CGPoint) -> Bool {
             guard trigger != true, rect.contains(point) else { return false }
@@ -93,6 +100,38 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         (selectedViewController as? UINavigationController)?.topViewController
     }
 
+    // Draw from the system symbols on this device. Retain the rear
+    // bubble's outline and fill only the front bubble on selection.
+    // A template asset keeps UIKit's tint and size-class handling. Changing
+    // selectedImage after the tab bar has laid out can truncate its labels.
+    private func selectedMessagesIcon() -> UIImage? {
+        let symbol = "bubble.left.and.bubble.right"
+        let asset = UIImageAsset()
+        for (vertical, points) in [(UIUserInterfaceSizeClass.regular, CGFloat(23)), (.compact, 17)] {
+            for legibility in [UILegibilityWeight.regular, .bold] {
+                let size = UIImage.SymbolConfiguration(pointSize: points,
+                    weight: legibility == .bold ? .regular : .light)
+                let front = size.applying(UIImage.SymbolConfiguration(paletteColors: [.black, .clear]))
+                guard let rings = UIImage(systemName: symbol, withConfiguration: size),
+                      let face = UIImage(systemName: symbol + ".fill", withConfiguration: front) else {
+                    return UIImage(systemName: symbol + ".fill")
+                }
+                let image = UIGraphicsImageRenderer(size: rings.size).image { _ in
+                    rings.withTintColor(.black, renderingMode: .alwaysOriginal).draw(at: .zero)
+                    face.withRenderingMode(.alwaysOriginal).draw(
+                        at: CGPoint(x: (rings.size.width - face.size.width) / 2,
+                                    y: (rings.size.height - face.size.height) / 2))
+                }
+                let traits = UITraitCollection(traitsFrom: [
+                    UITraitCollection(verticalSizeClass: vertical),
+                    UITraitCollection(legibilityWeight: legibility)
+                ])
+                asset.register(image.withRenderingMode(.alwaysTemplate), with: traits)
+            }
+        }
+        return asset.image(with: traitCollection)
+    }
+
     func mount(in parent: UIViewController, browser: WKWebView, send: @escaping ([String: Any]) -> Void) {
         self.browser = browser
         self.send = send
@@ -107,7 +146,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             let navigation = UINavigationController(rootViewController: child)
             navigation.setNavigationBarHidden(true, animated: false)
             let light = UIImage.SymbolConfiguration(weight: .light)
-            let selected = key == "dm" ? UIImage(systemName: "paperplane.fill")
+            let selected = key == "dm" ? self.selectedMessagesIcon()
                 : UIImage(systemName: symbol + ".fill", withConfiguration: light)
             navigation.tabBarItem = UITabBarItem(title: name,
                 image: UIImage(systemName: symbol, withConfiguration: light), selectedImage: selected)
@@ -146,6 +185,13 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     private func configureTabs() {
         let appearance = UITabBarAppearance()
         appearance.configureWithDefaultBackground()
+        for inline in [appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
+            for state in [inline.normal, inline.selected, inline.focused, inline.disabled] {
+                state.badgeBackgroundColor = .clear
+                state.badgeTextAttributes = [.foregroundColor: UIColor.label, .font: UIFont.systemFont(ofSize: 6.9)]
+                state.badgePositionAdjustment = UIOffset(horizontal: 1.9, vertical: 5.6)
+            }
+        }
         let layout = appearance.stackedLayoutAppearance
         layout.normal.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 10, weight: .regular)]
         layout.selected.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 10, weight: .medium)]
@@ -167,12 +213,14 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             guard force || previous[key] != marks[key], let controllers = viewControllers,
                   controllers.indices.contains(index), let item = controllers[index].tabBarItem else { continue }
             let shown = marks[key]?.shown == true
-            let attributes: [NSAttributedString.Key: Any]? = stacked
-                ? [.foregroundColor: UIColor.label, .font: UIFont.systemFont(ofSize: 9)] : nil
-            item.badgeColor = stacked ? .clear : nil
+            let attributes: [NSAttributedString.Key: Any] = [
+                .foregroundColor: UIColor.label,
+                .font: UIFont.systemFont(ofSize: stacked ? 9 : 6.9)
+            ]
+            item.badgeColor = .clear
             item.setBadgeTextAttributes(attributes, for: .normal)
             item.setBadgeTextAttributes(attributes, for: .selected)
-            item.badgeValue = shown ? (stacked ? "●" : "") : nil
+            item.badgeValue = shown ? "●" : nil
             item.accessibilityValue = shown ? marks[key]?.spoken : nil
         }
     }
@@ -598,16 +646,38 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                                 configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
         guard active, !overlay, let area = areas.first(where: { $0.contains(location) }) else { return nil }
         source = area
-        return UIContextMenuConfiguration(identifier: area.token as NSString, previewProvider: nil) { [weak self] _ in
+        let preview: UIContextMenuContentPreviewProvider? = area.excerpt == nil ? nil : { [weak self] in
+            self?.messagePreview(for: area.token)
+        }
+        return UIContextMenuConfiguration(identifier: area.token as NSString, previewProvider: preview) { [weak self] _ in
             self?.deferredMenu(area.token)
         }
+    }
+
+    // Keep the native menu independent of the height and position of the
+    // original message. Only snapshot the on-screen author and excerpt.
+    private func messagePreview(for token: String) -> UIViewController? {
+        guard active, !overlay, let current = areas.first(where: { $0.trigger != true && $0.token == token }),
+              let frame = current.previewFrame else { return nil }
+        let visible = frame.intersection(browser.bounds)
+        guard !visible.isEmpty,
+              let content = browser.resizableSnapshotView(from: visible, afterScreenUpdates: false, withCapInsets: .zero)
+        else { return nil }
+        let controller = UIViewController()
+        controller.preferredContentSize = CGSize(width: visible.width, height: visible.height + 8)
+        controller.view.frame = CGRect(origin: .zero, size: controller.preferredContentSize)
+        controller.view.backgroundColor = Self.canvas
+        content.frame = CGRect(origin: .zero, size: visible.size)
+        content.autoresizingMask = [.flexibleWidth]
+        controller.view.addSubview(content)
+        return controller
     }
 
     private func preview(_ configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
         guard let token = configuration.identifier as? String,
               let region = areas.first(where: { $0.trigger != true && $0.token == token }) ?? source,
-              region.token == token else { return nil }
-        let rect = region.rect.intersection(browser.bounds)
+              region.token == token, let frame = region.previewFrame else { return nil }
+        let rect = frame.intersection(browser.bounds)
         guard !rect.isEmpty else { return nil }
         // Snapshot only the visible portion of this row. Never use the web view as the preview.
         let slice = browser.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero)

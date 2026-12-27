@@ -263,8 +263,14 @@ function sourceRect(item: Element) {
     port?.right ?? Infinity,
     ox + (viewport?.width ?? innerWidth),
   );
+  // The visible body owns taps below the author line, including first-line
+  // links. Keep the native menu hit area in sync with the web hit test.
+  const byline = item.classList.contains("m-when")
+    ? item.closest(".m-byline")?.getBoundingClientRect()
+    : undefined;
   const bottom = Math.min(
     rect.bottom,
+    byline?.bottom ?? Infinity,
     port?.bottom ?? Infinity,
     oy + (viewport?.height ?? innerHeight),
   );
@@ -278,6 +284,34 @@ function sourceRect(item: Element) {
     w: (right - left) * scale,
     h: (bottom - top) * scale,
   };
+}
+
+// The hit area covers the complete post, including its footer. Only lift
+// the visible byline and up to two lines of text in the system preview.
+// No message text or attachment data is sent across the bridge.
+function postExcerpt(item: HTMLElement, rect: { y: number; h: number }) {
+  if (!item.matches(".m-post")) return;
+  const author = item.querySelector(":scope > .m-byline");
+  if (!author) return;
+  const viewport = window.visualViewport;
+  const scale = viewport?.scale ?? 1;
+  const shift = viewport?.offsetTop ?? 0;
+  const header = author.getBoundingClientRect();
+  const first = item.querySelector(
+    ":scope > .m-post-content .work-markdown-body > :first-child",
+  );
+  const body = first?.getBoundingClientRect();
+  let end = header.bottom;
+  if (body && first) {
+    const line = Number.parseFloat(getComputedStyle(first).lineHeight);
+    if (Number.isFinite(line) && body.top - header.bottom < line)
+      end = Math.min(body.bottom, body.top + 2 * line);
+  }
+  const top = Math.max(rect.y, (header.top - 8 - shift) * scale);
+  const bottom = Math.min(rect.y + rect.h, (end - shift) * scale);
+  // For a post taller than the screen the author may already be offscreen.
+  if (bottom <= top || top > (header.bottom - shift) * scale) return [];
+  return [top, bottom - top];
 }
 
 function syncRects() {
@@ -314,7 +348,13 @@ function syncRects() {
             if (r) exclude.push([r.x, r.y, r.w, r.h]);
           }
         }
-        areas.push({ token, ...rect, exclude, trigger });
+        areas.push({
+          token,
+          ...rect,
+          exclude,
+          trigger,
+          excerpt: trigger ? undefined : postExcerpt(item, rect),
+        });
       }
     }
     const current = JSON.stringify(areas);
