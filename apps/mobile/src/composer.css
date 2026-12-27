@@ -230,12 +230,17 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   width: 18px;
   height: 18px;
 }
-.m-mirror span:last-child,
 .m-upload-list > div > span:nth-child(2) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.m-mirror span:last-child {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 .m-mirror[aria-checked="true"] {
   color: var(--m-ink);

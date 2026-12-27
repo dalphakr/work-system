@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { dataPullCommands } from "@work-system/protocol/data-pulls";
 import {
   issueCommands,
-  type IssueStatus,
+  issuePullEffect,
   issueStatus,
   projectCommands,
   pullCommands,
@@ -15,9 +15,7 @@ import {
   refreshChat,
   unavailable,
 } from "./api";
-import { PriorityPicker, statusIcons, statusNames } from "./composer-issue";
-import { activePull, desktopEffect } from "./composer-issue-impact";
-import { useAppleContext } from "./ios";
+import { PriorityPicker, statusNames } from "./composer-issue";
 import { issueChanges, issueValues, saveIssueChanges } from "./issue-changes";
 import { consequences } from "./post-effects";
 import { Avatar, Confirm, Filter, Problem, State } from "./ui";
@@ -102,22 +100,6 @@ export function PullSummary({
 
 function RemoveIssue({ threadId }: { threadId: string }) {
   const task = useCommand();
-  const ui = useApp();
-  if (ui.api.platform === "android") {
-    return (
-      <div className="f-confirm">
-        <p>The thread stays. The issue ID won't be reused.</p>
-        <Problem error={task.error} />
-        <div className="dlg-actions">
-          <button type="button" disabled={task.pending} onClick={ui.back}>Cancel</button>
-          <button type="button" data-danger disabled={task.pending}
-            onClick={() => task.send(issueCommands.remove, { threadId })}>
-            Remove
-          </button>
-        </div>
-      </div>
-    );
-  }
   return (
     <Confirm
       action="Remove issue"
@@ -198,7 +180,6 @@ function AssigneePicker({
 type Recovery = {
   original: ReturnType<typeof issueValues> & { threadId: string };
   draft: ReturnType<typeof issueValues>;
-  refused: boolean;
 };
 
 export function EditIssue({ threadId }: { threadId: string }) {
@@ -238,10 +219,9 @@ function IssueForm({
       },
   );
   const [draft, set] = useState(() => saved?.draft ?? issueValues(original));
-  const [restoredRefusal, setRestoredRefusal] = useState(saved?.refused ?? false);
+  const [restoredRefusal, setRestoredRefusal] = useState(!!saved);
   const form = useRef<HTMLFormElement>(null);
   const priorityId = useId();
-  const statusId = useId();
   useLayoutEffect(() => {
     if (saved) clearSaved(null);
   }, [saved, clearSaved]);
@@ -279,44 +259,12 @@ function IssueForm({
   const current = draft.assigneeId;
   const selected = current && members.people.get(current);
   const android = ui.api.platform === "android";
-  function presentNotice(title: string, message: string, threadId?: string, refusal = false) {
-    if (!form.current?.isConnected || ui.api.lifetime.signal.aborted) return;
-    ui.show(title,
-      <>
-        <p role="alert">{message}</p>
-        <div className="dlg-actions">
-          <button type="button" onClick={ui.back}>{refusal ? "OK" : "Cancel"}</button>
-          {threadId && <button type="button" onClick={() => {
-            if (!form.current?.isConnected || ui.api.lifetime.signal.aborted) return;
-            const entry = ui.screens.get(ui.entryId);
-            if (!entry) return;
-            entry.set(recoveryKey, { original, draft, refused: refusal || refused } satisfies Recovery);
-            ui.go({kind:"thread", id:threadId});
-          }}>View pull request</button>}
-        </div>
-      </>, {nested:true, dialog:true});
-  }
-  function selectStatus(status: IssueStatus) {
-    if (status === draft.status || task.pending) return;
-    const effect = status !== original.status && links.isSuccess && desktopEffect(status, links.data);
-    if (android && effect && effect.kind !== "mixed") {
-      const name = status === "need_review" ? `Move ${issue.identifier} to Need review`
-        : status === "closed" ? `Close ${issue.identifier}` : `Complete ${issue.identifier}`;
-      presentNotice(`${name} on desktop`, `${effect.message} To finish, open this thread in Work System on a computer.`, effect.threadId);
-      return;
-    }
-    setRestoredRefusal(false);
-    task.reset();
-    set((previous) => ({...previous, status}));
-  }
-  async function refreshRefusal(unsupportedServer: boolean) {
-    const [fresh, detail] = await Promise.all([
-      unsupportedServer ? undefined : links.refetch(),
-      reload(),
-    ]);
+  async function refreshRefusal() {
+    const [fresh, detail] = await Promise.all([links.refetch(), reload()]);
     if (
       !android ||
       change?.status !== "completed" ||
+      !fresh.isSuccess ||
       !detail.isSuccess ||
       !detail.data ||
       detail.data.isPrivate ||
@@ -324,21 +272,54 @@ function IssueForm({
       !form.current?.isConnected ||
       form.current.closest("[hidden]") ||
       ui.api.lifetime.signal.aborted
-    ) return;
-    const latest = detail.data;
-    const title = `Couldn't complete ${latest.identifier}`;
-    const stored = `${latest.identifier} is still ${statusNames[latest.status]}.`;
-    if (unsupportedServer) {
-      presentNotice(title,
-        `This workspace's server needs an update before the mobile app can change this status. ${stored} To finish now, open this thread in Work System on a computer.`,
-        undefined, true);
+    )
       return;
-    }
-    const effect = fresh?.isSuccess && desktopEffect("completed", fresh.data);
-    if (!effect || effect.kind !== "mixed") return;
-    presentNotice(title,
-      `This issue's pull requests changed after you opened it. ${effect.message} ${stored} To finish, open this thread in Work System on a computer.`,
-      effect.threadId, true);
+    const pulls = fresh.data.pulls.filter(
+      (pull) =>
+        issuePullEffect("completed", pull.state) === "merge" &&
+        (pull.dataVersion ?? 0) > 0,
+    );
+    const pull = pulls[0];
+    // The reviewed dialog describes a single, confirmed mixed pull only.
+    // Keep the inline explanation for other effects or incomplete reads.
+    if (
+      !pull ||
+      pulls.length !== 1 ||
+      consequences("completed", fresh.data).length !== 1
+    )
+      return;
+    const latest = detail.data;
+    ui.show(
+      `Couldn't complete ${latest.identifier}`,
+      <>
+        <p role="alert">
+          This issue's pull requests changed after you opened it. Completing
+          this issue also merges pull request #{pull.number} and applies its
+          data changes. The mobile app can't change pull requests or apply data
+          changes. {latest.identifier} is still {statusNames[latest.status]}. To
+          finish, open this thread in Work System on a computer.
+        </p>
+        <div className="dlg-actions">
+          <button type="button" onClick={ui.back}>
+            OK
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!form.current?.isConnected || ui.api.lifetime.signal.aborted)
+                return;
+              const entry = ui.screens.get(ui.entryId);
+              if (!entry) return;
+              entry.set(recoveryKey, { original, draft } satisfies Recovery);
+              ui.go({ kind: "thread", id: pull.threadId });
+            }}
+          >
+            View pull request
+          </button>
+        </div>
+      </>,
+      { nested: true, dialog: true },
+    );
   }
   return (
     <form
@@ -353,9 +334,9 @@ function IssueForm({
           } catch (error) {
             if (
               error instanceof RequestError &&
-              (error.code === "linked_pull_change" || error.code === "issue_guard_unsupported")
+              error.code === "linked_pull_change"
             ) {
-              await refreshRefusal(error.code === "issue_guard_unsupported");
+              await refreshRefusal();
             }
             throw error;
           }
@@ -383,13 +364,23 @@ function IssueForm({
           change={(priority) => set((previous) => ({ ...previous, priority }))}
         />
       </label>
-      <label htmlFor={statusId}>
+      <label>
         Status
-        <IssueStatusPicker id={statusId} value={draft.status}
-          initial={original.status}
+        <select
           disabled={task.pending}
-          links={links.isSuccess ? links.data : undefined}
-          select={selectStatus} />
+          value={draft.status}
+          onChange={(e) => {
+            setRestoredRefusal(false);
+            task.reset();
+            set({ ...draft, status: issueStatus.parse(e.target.value) });
+          }}
+        >
+          {issueStatus.options.map((value) => (
+            <option key={value} value={value}>
+              {statusNames[value]}
+            </option>
+          ))}
+        </select>
       </label>
       {blocked && (
         <p role="alert">
@@ -475,9 +466,9 @@ function IssueForm({
             disabled={task.pending}
             onClick={() =>
               ui.show(
-                android ? `Remove issue ${issue.identifier}?` : "Remove issue?",
+                "Remove issue?",
                 <RemoveIssue threadId={issue.threadId} />,
-                { nested: true, dialog: android },
+                { nested: true },
               )
             }
           >
