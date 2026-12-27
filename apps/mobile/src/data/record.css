@@ -4,7 +4,12 @@
   position: relative;
 }
 .dr-related-entities .fr-row {
-  padding-inline: var(--m-gutter);
+  padding: 6px var(--m-gutter);
+  min-height: var(--m-row-2);
+  gap: var(--m-gap);
+  color: var(--m-ink);
+  font: var(--t-row);
+  border-radius: 0;
 }
 .dr-related-entities::after {
   content: "";

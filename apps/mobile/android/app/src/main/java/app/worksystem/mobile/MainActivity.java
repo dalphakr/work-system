@@ -290,7 +290,9 @@ public final class MainActivity extends Activity {
             case "copy":
                 ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(
                         ClipData.newPlainText("Work System",request.getString("text")));
-                resolve(id,true); return;
+                // Android 13 and later already show the system clipboard overlay.
+                resolve(id, WorkspaceClient.object("systemFeedback", Build.VERSION.SDK_INT >= 33));
+                return;
             case "share":
                 try {
                     startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND)

@@ -239,7 +239,10 @@ export function useCommand() {
 export function useCopy() {
   const { toast } = useApp();
   return (text: string) =>
-    void native("copy", { text })
-      .then(() => toast("Copied"))
+    void native<{ systemFeedback?: boolean } | boolean>("copy", { text })
+      .then((result) => {
+        if (result === true || !result || !result.systemFeedback)
+          toast("Copied");
+      })
       .catch((error) => toast(messageOf(error)));
 }
