@@ -1,4 +1,4 @@
-import { pluginCommands } from "@work-system/protocol/plugins";
+import { folderAssetPath, pluginCommands } from "@work-system/protocol/plugins";
 import {
   fileCommands,
   groupProjectChanges,
@@ -101,9 +101,22 @@ async function projectFiles(
         [],
         paths,
       );
+      const folders = types
+        .filter((t) => t.kind === "folder")
+        .map((t) => t.extension);
+      const assets =
+        bound?.kind === "folder" && fileSource === "local"
+          ? groups.filter(
+              ({ path, type }) =>
+                !type &&
+                path !== bound.path &&
+                !path.startsWith(`${bound.path}/`) &&
+                folderAssetPath(path, folders),
+            )
+          : groups;
       const icons = new Map<string, Promise<string | undefined>>();
       return Promise.all(
-        groups.map(async ({ path, type }) => {
+        assets.map(async ({ path, type }) => {
           let icon: ReactNode;
           if (type) {
             const source = types.find(

@@ -138,6 +138,7 @@ export async function schedule(
       grant.releaseId !== view.releaseId ||
       grant.hostContext.file?.resourceUri !== file.resourceUri ||
       !grant.hostContext.file?.writable ||
+      grant.hostContext.file.kind !== file.kind ||
       grant.hostContext.workspace.id !== view.hostContext.workspace.id ||
       grant.hostContext.member.id !== view.hostContext.member.id
     )
@@ -203,7 +204,7 @@ export async function schedule(
         view: grant,
         file: result,
         signal: lifetime,
-        project: target.fileSource === "local",
+        project: target.fileSource === "local" && file.kind !== "folder",
         check,
         verify,
         download: saveAttachment,

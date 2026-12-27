@@ -2,6 +2,7 @@ import { pluginCommands } from "@work-system/protocol/plugins";
 import { z } from "zod";
 import { CommandError, callCommand, parseCommandInput } from "../../api.ts";
 import { readStorageJson, removeStorage, writeStorage } from "../../storage.ts";
+import { localFolderDocument } from "./folder-assets.ts";
 import type { PluginView } from "./gateway.ts";
 import type { PluginTarget } from "./location.ts";
 
@@ -33,6 +34,9 @@ export function fileWorkspace(view: PluginView, target: PluginTarget) {
     target.source !== "installed" ||
     !file.resourceUri.startsWith("ws-file://")
   )
+    return;
+  const folder = localFolderDocument(view, target);
+  if (file.kind === "folder" && target.fileSource === "local" && !folder)
     return;
   const prefix = [workspace.id, member.id, view.pluginId];
   const identity = [
@@ -96,16 +100,22 @@ export function fileWorkspace(view: PluginView, target: PluginTarget) {
       for (const uri of uris)
         if (
           uri.startsWith("ws-file://") &&
+          (!folder ||
+            (uri !== folder.resourceUri &&
+              !uri.startsWith(`${folder.resourceUri}/`) &&
+              !/[?#]/.test(uri))) &&
           new URL(uri).host === new URL(file.resourceUri).host
         )
           links[uri] = "selected";
       remember("selected", links);
     },
-    async restore(uri: string, signal: AbortSignal) {
+    async restore(uri: string, signal: AbortSignal, picked = false) {
       if (
         uri === file.resourceUri ||
         !uri.startsWith("ws-file://") ||
-        get("selected")[uri] !== "selected"
+        (folder &&
+          (uri.startsWith(`${folder.resourceUri}/`) || /[?#]/.test(uri))) ||
+        (!(folder && picked) && get("selected")[uri] !== "selected")
       )
         return;
       if (new URL(uri).host !== new URL(file.resourceUri).host) return;

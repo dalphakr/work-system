@@ -2,6 +2,7 @@
 (() => {
   const token = document.currentScript.dataset.binding;
   const depth = Number(document.currentScript.dataset.depth) || 2;
+  const assetPicker = document.currentScript.dataset.assetPicker === "true";
   const projectFile = document.currentScript.dataset.comments === "true";
   const blockFile = document.currentScript.dataset.blocks === "true";
   const postedImage = document.currentScript.dataset.postedImage === "true";
@@ -593,11 +594,36 @@
     }
     event.preventDefault();
   });
+  // Capture the displayed choices before plugin handlers alter the dialog.
+  // Only the selected label of a rendered control is eligible for matching.
+  const query = Element.prototype.querySelectorAll;
+  const optionLabel = assetPicker && getter(HTMLOptionElement, "label");
+  function assetOptions(event) {
+    if (!assetPicker || !(event.target instanceof Element)) return;
+    const button = get(closest, event.target, ["button:enabled"]);
+    const dialog = button && get(closest, button, ["dialog[open]"]);
+    if (!dialog) return;
+    const selected = get(query, dialog, ["select:enabled option:checked"]);
+    if (selected.length > 16) return;
+    const labels = [];
+    for (let i = 0; i < selected.length; i++) {
+      const option = selected[i];
+      const control = get(closest, option, ["select"]);
+      if (!control) continue;
+      const rect = get(bounds, control, []);
+      if (rect.width > 0 && rect.height > 0)
+        labels[labels.length] = get(optionLabel, option, []);
+    }
+    return labels;
+  }
   window.addEventListener(
     "click",
     (event) => {
       if (event.isTrusted && event.button === 0)
-        post({ customFileActivation: token }, "*");
+        post(
+          { customFileActivation: token, assetOptions: assetOptions(event) },
+          "*",
+        );
       if (event.detail && event.button === 0)
         send(event, event.metaKey || event.ctrlKey ? "modifierClick" : "click");
     },

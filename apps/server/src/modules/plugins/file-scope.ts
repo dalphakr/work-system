@@ -56,6 +56,19 @@ export async function readableFile(
       project.id,
       source,
     );
+    // A declared extension is enough to populate a folder editor's picker.
+    // Its external assets still require an exact selection for this instance.
+    if (
+      t.file?.folder &&
+      input.fileSource === "local" &&
+      !("deviceSession" in input) &&
+      input.entrypoint === "file" &&
+      access === "resource" &&
+      (!sameSource ||
+        t.file.projectId !== project.id ||
+        !selected.includes(dest.path))
+    )
+      throw missing();
     if (!selected.includes(dest.path)) {
       const regular = fileTypes.some(
         (t) =>

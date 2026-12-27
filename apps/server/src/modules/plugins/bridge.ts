@@ -78,6 +78,7 @@ import {
   readBoundMarkdown,
   registered,
 } from "./files.ts";
+import { folderAssetScope } from "./folder-assets.ts";
 import { isBuiltin } from "./included.ts";
 import { askMember, cancelViewInputs } from "./input-requests.ts";
 import { requireLocalEmbed } from "./local-references.ts";
@@ -355,14 +356,25 @@ export async function localFileScope(
 
   let types: Dev["fileTypes"];
   let documentUri: string | undefined;
+  let folderAsset: Awaited<ReturnType<typeof folderAssetScope>> | undefined;
+  if (request.folderUri && !localFile) throw forbidden();
   if ("deviceSession" in input) {
     if (localFile) throw forbidden();
     types = input.fileTypes;
   } else {
     const { p, r, t } = await view(registry, ctx, input);
     if (localFile) {
-      if (p.activeReleaseId !== r.id || !t.file || t.file.folder)
-        throw forbidden();
+      if (p.activeReleaseId !== r.id || !t.file) throw forbidden();
+      if (t.file.folder) {
+        if (request.folderUri !== t.file.resourceUri || request.kind !== "file")
+          throw forbidden();
+        folderAsset = await folderAssetScope(ctx, {
+          input,
+          t,
+          activeReleaseId: p.activeReleaseId,
+          fileTypes: r.catalog.metadata.fileTypes,
+        });
+      } else if (request.folderUri) throw forbidden();
       // Keep the open file on its original grant. Listed siblings are read-only.
       documentUri = t.file.resourceUri;
     }
@@ -412,6 +424,7 @@ export async function localFileScope(
     types: selected,
     projects,
     ...(documentUri && { documentUri }),
+    ...(folderAsset && { folderAsset }),
   };
 }
 
@@ -490,6 +503,17 @@ export async function verifyFileView(
     throw error;
   }
   if (write && !file.writable) throw forbidden();
+  const folderAsset =
+    scope.t.file?.folder &&
+    !("deviceSession" in input) &&
+    !file.writable &&
+    input.entrypoint === "file" &&
+    !input.ref &&
+    file.path !== scope.t.file.path &&
+    !file.path.startsWith(`${scope.t.file.path}/`)
+      ? await folderAssetScope(ctx, scope, file.path)
+      : undefined;
+  if (folderAsset && request.uri !== file.resourceUri) throw forbidden();
   const companions =
     request.purpose === "companions"
       ? companionPolicy(ctx, scope, request, file.project)
@@ -531,6 +555,7 @@ export async function verifyFileView(
     await verifyAssets(ctx, input.instanceId, file.resourceUri, request.asset);
   }
   return {
+    ...(folderAsset && { folderAsset }),
     ...(companions && { companions }),
     ...(scope.referenceChecks.length && {
       referenceChecks: scope.referenceChecks,
@@ -560,7 +585,8 @@ export async function selectFile(
   ctx: CommandContext,
   request: z.output<typeof pluginCommands.selectFile.input>,
 ) {
-  const { input, t } = await verifiedView(registry, ctx, request.viewId);
+  const scope = await verifiedView(registry, ctx, request.viewId);
+  const { input, t } = scope;
   if (
     !input.instanceId ||
     !input.originSession ||
@@ -578,6 +604,18 @@ export async function selectFile(
       (input.fileSource ?? "remote") !== request.fileSource)
   )
     throw missing();
+  if (
+    t.file?.folder &&
+    input.fileSource === "local" &&
+    !("deviceSession" in input)
+  ) {
+    if (
+      request.uri !== fileUri(project.identifier, dest.path) ||
+      dest.path === t.file.path
+    )
+      throw forbidden();
+    await folderAssetScope(ctx, scope, dest.path);
+  }
   if (request.fileSource === "remote") {
     const { paths } = await projectTree(registry, ctx, project.id);
     if (
