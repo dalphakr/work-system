@@ -1,0 +1,287 @@
+.pd {
+  max-width: 420px;
+  margin-top: 12px;
+  font: var(--t-secondary);
+  color: var(--m-ink);
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.pd h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 28px;
+  margin: 0;
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+
+.pd-empty {
+  color: var(--m-ink-2);
+}
+
+.pd-card {
+  margin-top: 4px;
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius);
+  overflow: hidden;
+}
+
+.pd-card ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.pd-row,
+.pd-skeleton,
+.pd-restricted,
+.pd-error,
+.pd-more,
+.pd-state {
+  display: grid;
+  grid-template-columns: var(--m-icon) minmax(0, 1fr);
+  column-gap: var(--m-gap);
+  align-items: start;
+  padding: 8px var(--m-gap);
+}
+
+.pd-row {
+  position: relative;
+  min-height: 56px;
+  font: var(--t-label);
+}
+
+.pd-row + .pd-row::before,
+.pd-card > * + *::before {
+  position: absolute;
+  content: "";
+  inset: 0 0 auto;
+  height: 1px;
+  background: var(--m-line);
+}
+
+.pd-row + .pd-row::before {
+  left: calc(var(--m-icon) + 2 * var(--m-gap));
+}
+
+.pd-card > * {
+  position: relative;
+}
+
+.pd-row > svg,
+.pd-state > svg,
+.pd-restricted > svg,
+.pd-more > svg {
+  justify-self: center;
+  margin-top: 2px;
+  color: var(--m-ink-nav);
+}
+
+.pd-details {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  min-width: 0;
+  align-items: flex-start;
+}
+
+.pd-name {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.pd-counts,
+.pd-meta,
+.pd-path {
+  display: flex;
+  align-items: center;
+  min-height: 1.25rem;
+  min-width: 0;
+  gap: 6px;
+  font: var(--t-caption);
+}
+
+.pd-counts {
+  flex: none;
+  flex-wrap: wrap;
+  width: max-content;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.pd-counts [data-change="added"] {
+  color: var(--success-foreground);
+}
+
+.pd-counts [data-change="changed"] {
+  color: var(--badge-amber-foreground);
+}
+
+.pd-counts [data-change="removed"],
+.pd-error > svg {
+  color: var(--destructive);
+}
+
+.pd-meta {
+  flex-basis: 100%;
+}
+
+.pd-path {
+  flex: 0 1 auto;
+  max-width: 100%;
+  gap: 3px;
+  color: var(--m-ink-2);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.pd-path > span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.pd-path > span:where(:first-child:not(:only-child)) {
+  flex-shrink: 999;
+  min-width: min(4ch, 40%);
+}
+
+.pd-meta:has(.f-badge + .f-badge) {
+  flex-wrap: wrap;
+}
+
+.pd-details[data-wide] .pd-name,
+.pd [data-large] .pd-name {
+  flex-basis: 100%;
+}
+
+.pd [data-large] .pd-name {
+  -webkit-line-clamp: 5;
+}
+
+.pd-details[data-wide] .pd-meta,
+.pd [data-large] .pd-meta {
+  display: contents;
+}
+
+.pd-details[data-wide] .pd-path,
+.pd [data-large] .pd-path {
+  order: 1;
+  flex-basis: 100%;
+}
+
+.pd-more,
+.pd-restricted {
+  padding-block: 12px;
+  min-height: 44px;
+  color: var(--m-ink-2);
+}
+
+.pd-more {
+  width: 100%;
+  min-height: var(--m-hit);
+  text-align: start;
+  font: var(--t-label);
+  color: var(--m-ink);
+  align-items: center;
+}
+
+.pd-more > svg,
+.pd-restricted > svg {
+  color: var(--m-ink-2);
+}
+
+.pd-more > svg {
+  margin-top: 0;
+}
+
+.pd-error {
+  padding-block: 12px;
+}
+
+.pd-error [role="alert"] > div {
+  color: var(--m-ink-2);
+}
+
+.pd-error button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--m-control);
+  max-width: 100%;
+  padding: 4px 14px;
+  margin-top: 8px;
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius);
+  font: var(--t-label);
+}
+
+.pd-error button::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--m-control) - var(--m-hit)) / 2 - 1px);
+}
+
+.pd-error button:focus-visible {
+  outline-offset: 2px;
+}
+
+.pd-state {
+  padding-block: 0;
+  margin-top: 8px;
+  color: var(--m-ink-2);
+}
+
+.pd-state + .pd-state {
+  margin-top: 4px;
+}
+
+.pd-state.pd-conflicts {
+  color: var(--destructive);
+}
+
+.pd-failed {
+  color: var(--m-ink);
+}
+
+.pd-failed .f-badge {
+  margin-inline-start: 4px;
+  background: transparent;
+  color: var(--m-ink);
+  box-shadow: inset 0 0 0 1px var(--m-line-strong);
+  vertical-align: middle;
+}
+
+.pd-skeleton {
+  grid-template-rows: repeat(2, 20px);
+  align-items: center;
+}
+
+.pd-skeleton > span {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--m-skel);
+}
+
+.pd-skeleton > span:first-child {
+  width: var(--m-icon-sm);
+  height: var(--m-icon-sm);
+  border-radius: 4px;
+  justify-self: center;
+}
+
+.pd-skeleton > span:nth-child(2) {
+  width: 42%;
+}
+
+.pd-skeleton > span:last-child {
+  grid-column: 2;
+  width: 64%;
+}
