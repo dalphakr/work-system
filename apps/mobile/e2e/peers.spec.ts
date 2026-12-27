@@ -152,14 +152,15 @@ test("an attachment reaches a suspended second phone once even if the first phon
     await input(a).click();
     await input(a).fill(prefix + " @Anna");
     await expect.poll(() => value(a)).toContain("@Anna");
-    const person = await mentionCandidate(a, /Anna Park/);
+    await mentionCandidate(a, /Anna Park/);
     await writeFile(info.outputPath("45-mentions.png"), phone.grab());
     await s.guest(c.editThread.name, {
       threadId: offlineEdit.id,
       body: "I just updated the mobile table.",
     });
     await expect(text(a, "I just updated the mobile table.")).toBeVisible();
-    await press(phone, person);
+    await expect.poll(() => value(a)).toBe(prefix + " @Anna");
+    await press(phone, await mentionCandidate(a, /Anna Park/));
     await expect.poll(() => value(a)).toContain("Anna Park");
     await a
       .locator("input[type=file]")

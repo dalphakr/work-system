@@ -151,7 +151,27 @@ test("a mention, an uploaded note and a GitHub link survive a reply and can be r
   phone,
 }, info) => {
   await thread(page, scenario);
+  const original = c.createThread.output.parse(
+    await scenario.guest(c.createThread.name, {
+      id: randomUUID(),
+      parentThreadId: scenario.threadId,
+      body: "Could you share the latest report?",
+    }),
+  );
+  await expect(posted(page, original.body)).toBeVisible();
   await field(page).fill("Notes for @Anna");
+  const candidate = page
+    .getByRole("region", { name: "Mentions" })
+    .getByRole("button", { name: /Anna Park/ });
+  await expect(candidate).toBeVisible();
+  await scenario.guest(c.editThread.name, {
+    threadId: original.id,
+    body: "Please include a link as well.",
+  });
+  await expect(posted(page, "Please include a link as well.")).toBeVisible();
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveText("Notes for @Anna");
+  await expect(candidate).toBeVisible();
   await page
     .getByRole("region", { name: "Mentions" })
     .getByRole("button", { name: /Anna Park/ })
@@ -349,21 +369,40 @@ test("sharing, editing, nested replies and deliberate deletion update the other 
 }, info) => {
   await thread(page, scenario);
   await button(page, "Thread menu").click();
-  await button(page, "Share").click();
+  await button(page, "Share to a channel or DM").click();
   await dialog(page).getByRole("searchbox").fill("Anna");
   await dialog(page)
     .getByRole("button", { name: /Anna Park/ })
     .last()
     .click();
   await dialog(page).locator("textarea").fill("Here is the original.");
+  // The recipient can read the share before the sender receives a reply.
+  // A user retry after losing that reply must preserve its server identity.
+  const receipt = phone.delayNext(c.shareThread.name);
+  const shared = async () =>
+    c.listShares.output
+      .parse(
+        await scenario.guest(c.listShares.name, {
+          threadId: scenario.threadId,
+        }),
+      )
+      .filter((v) => v.body === "Here is the original.");
   await dialog(page)
     .getByRole("button", { name: "Share", exact: true })
     .click();
-  await expect(dialog(page)).toHaveCount(0);
-  const shared = c.listShares.output.parse(
-    await scenario.guest(c.listShares.name, { threadId: scenario.threadId }),
+  await expect.poll(() => receipt.received).toBe(true);
+  const first = await shared();
+  expect(first).toHaveLength(1);
+  receipt.reject = true;
+  receipt.release();
+  await expect(dialog(page).locator("textarea")).toHaveValue(
+    "Here is the original.",
   );
-  expect(shared.some((v) => v.body === "Here is the original.")).toBe(true);
+  await dialog(page).getByRole("button", { name: "Try again" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await shared()).map((row) => row.id)).toEqual(
+    first.map((row) => row.id),
+  );
   const actions = () => button(page, "Message actions for Jinsu Choi").click();
   await actions();
   await button(page, "Edit").click();

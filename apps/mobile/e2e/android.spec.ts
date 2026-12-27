@@ -97,7 +97,9 @@ test("installed Android app signs in, reads and writes using native transport", 
     ).toEqual("모바일 답글 · June 2026 👍");
     await appPage.getByRole("button", { name: "Thread menu" }).click();
     await expect(
-      appPage.getByRole("button", { name: "Share", exact: true }),
+      appPage.getByRole("dialog").getByRole("button", {
+        name: /^Share(?: to a channel or DM)?$/,
+      }),
     ).toBeVisible();
     await screenshot("actions");
     await appPage.keyboard.press("Escape");

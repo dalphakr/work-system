@@ -448,7 +448,7 @@ final class PhoneFlow: XCTestCase {
         p.text("I’ll check the numbers.").press(forDuration: 1)
         p.native("Delete")
         p.capture("42-delete")
-        p.close()
+        p.exact("Cancel")
     }
 
     @MainActor

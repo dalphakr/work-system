@@ -600,6 +600,8 @@ export async function catalog(
       await expect(button("Send as issue")).toBeAttached();
       await show("50-issue-settings");
       await click("Issue");
+      const alsoSend = page.getByRole("checkbox", { name: /Also send/ });
+      await expect(alsoSend).toBeChecked();
       await reply().fill("");
       await reply().dispatchEvent("compositionstart", { data: "ㅎ" });
       await expect(reply()).toHaveText("");
@@ -607,12 +609,14 @@ export async function catalog(
       await reply().fill("한");
       await show("51-hangul");
       await reply().fill("Please confirm the changes.");
-      await click("Send");
+      await expect(alsoSend).toBeChecked();
+      await click("Send to thread and # discussion");
       await expect(
         page
           .getByRole("article")
           .getByText("Please confirm the changes.", { exact: true }),
       ).toBeVisible();
+      await expect(text("Also sent to # discussion")).toBeVisible();
       await show("52-reply-sent");
       await back();
       await back();
