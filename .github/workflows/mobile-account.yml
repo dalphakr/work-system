@@ -37,6 +37,22 @@ jobs:
         env:
           MOBILE_ARTIFACTS: ${{ runner.temp }}/screens
         run: bash apps/mobile/scripts/simulator.sh
+      - name: Identify an unexpected simulator exit
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          for path in (Path.home()/"Library/Logs/DiagnosticReports").rglob("*.ips"):
+              try:
+                  report = json.loads(path.read_text().split("\n",1)[1])
+              except (ValueError,IndexError):
+                  continue
+              if report.get("bundleInfo",{}).get("CFBundleIdentifier")!="app.work-system.mobile": continue
+              print("Signal",report.get("exception",{}).get("signal"),report.get("termination",{}).get("indicator"))
+              for trace in [report.get("lastExceptionBacktrace",[]),*(t.get("frames",[]) for t in report.get("threads",[]) if t.get("triggered"))]:
+                  print("Stack",[frame.get("symbol","?") for frame in trace[:38]])
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
