@@ -1,9 +1,11 @@
 import { expect } from "@playwright/test";
+import { dataPullCommands } from "@work-system/protocol/data-pulls";
 import {
   issueCommands,
   issuePullEffect,
   pullCommands,
 } from "@work-system/protocol/projects";
+import { tableCommands } from "@work-system/protocol/rdb-structure";
 import type { Scenario } from "./samples";
 
 const transitions = {
@@ -52,6 +54,42 @@ export async function startIssueRace(
       operation,
     ]);
     if (kind === "mixed") expect(linked[0]?.dataVersion).toBe(1);
+    const pull = linked[0];
+    if (kind !== "files" && pull) {
+      const summary = dataPullCommands.get.output.parse(
+        await owner(dataPullCommands.get.name, {
+          pullRequestId: pull.threadId,
+        }),
+      );
+      expect(summary).toMatchObject({
+        dataVersion: 1,
+        databases: [
+          {
+            access: "visible",
+            displayName: "Warehouse",
+            state: "pending",
+            targets: [
+              {
+                schemaName: "sales",
+                name: "orders",
+                rowCounts: { added: 1, modified: 0, deleted: 0 },
+              },
+            ],
+          },
+        ],
+      });
+      expect(JSON.stringify(summary)).not.toContain("Proposed order");
+      const orders = tableCommands.rows.output.parse(
+        await owner(tableCommands.rows.name, {
+          rdb: scenario.database,
+          schema: "sales",
+          table: "orders",
+          filters: [{ column: "id", operator: "=", value: "9009" }],
+        }),
+      );
+      expect(orders.rows).toHaveLength(0);
+    }
+    return pull?.threadId;
   };
   return {
     status,
@@ -108,8 +146,9 @@ export async function startIssueRace(
         dueDate: prior.dueDate,
         ...changes,
       });
-      await assertPullUnchanged();
+      const pullRequestId = await assertPullUnchanged();
       expect(scenario.issueResponses).toEqual([409, 200]);
+      return pullRequestId;
     },
   };
 }

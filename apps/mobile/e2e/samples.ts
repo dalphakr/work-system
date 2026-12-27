@@ -546,6 +546,8 @@ export const test = base.extend<{ scenario: Scenario }>({
           child.send({
             linkOnEdit: {
               projectId,
+              database,
+              targetId: id(),
               channelId,
               issueId: threadId,
               authorId: peerId,

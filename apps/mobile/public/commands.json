@@ -87,6 +87,7 @@
   "projects.issue.regenerateTitle",
   "projects.pull.get",
   "projects.pull.list",
+  "pullRequest.getDataChanges",
   "rdb.list",
   "rdb.get",
   "schema.list",

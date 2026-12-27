@@ -4,6 +4,7 @@ import test from "node:test";
 import { accountCommands } from "@work-system/protocol/account";
 import { contextCommands as context } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { dataPullCommands } from "@work-system/protocol/data-pulls";
 import { getEntity } from "@work-system/protocol/entities";
 import { fileCommentCommands } from "@work-system/protocol/file-comments";
 import { issueCommands as issues } from "@work-system/protocol/projects";
@@ -104,6 +105,9 @@ test("the mobile bridge requests matching list and badge filters without changin
     messages.at(-1)?.body.detailNoticeKeys,
     receipt.detailNoticeKeys,
   );
+  await rejected(api.call(dataPullCommands.get, { pullRequestId: threadId }));
+  assert.equal(messages.at(-1)?.name, "pullRequest.getDataChanges");
+  assert.deepEqual(messages.at(-1)?.body, { pullRequestId: threadId });
   const start = messages.length;
   await rejected(api.call(issues.get, { threadId }));
   await rejected(api.call(issues.list, { mine: true, includeCounts: true }));

@@ -143,7 +143,16 @@ function exerciseRecovery() {
 // Another member links a pull after the client has read its issue but before
 // the server processes the next edit. The normal command handler must decide
 // whether that edit would also change the files or data.
-function linkOnEdit({ projectId, channelId, authorId, issueId, kind, state }) {
+function linkOnEdit({
+  projectId,
+  channelId,
+  authorId,
+  issueId,
+  kind,
+  state,
+  database,
+  targetId,
+}) {
   const command = "projects.issue.update";
   // Observe any explicit correction, or an unexpected automatic retry,
   // without installing the link a second time.
@@ -170,17 +179,37 @@ function linkOnEdit({ projectId, channelId, authorId, issueId, kind, state }) {
         isPrivate: false,
         publishedAt: new Date().toISOString(),
       });
-      if (kind === "data") {
+      // In a mixed pull, both records belong to the same discussion.
+      // Keep the insert in the review only. It must never reach the table.
+      if (kind !== "files") {
         await db.insert(dataOnlyPulls).values({
           threadId,
           issueId,
           title,
           state,
           version: 1,
-          changes: [],
+          changes: [
+            {
+              id: randomUUID(),
+              seq: 1,
+              version: 1,
+              recordedBy: authorId,
+              recordedAgent: null,
+              recordedAt: new Date().toISOString(),
+              rdbId: database,
+              op: "insert",
+              targetId,
+              targetKind: "table",
+              schemaName: "sales",
+              tableName: "orders",
+              primaryKey: { id: "9009" },
+              after: { id: "9009", customer: "Proposed order", total: 500 },
+            },
+          ],
           requestHash: "mobile-fixture",
         });
-      } else {
+      }
+      if (kind !== "data") {
         await db.insert(projectPulls).values({
           threadId,
           issueId,
