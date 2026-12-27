@@ -260,26 +260,27 @@ export function Grid({
   const columnNames = JSON.stringify(columns.map((column) => column.name));
   const measuredGrid =
     !loading && widths.length > 0 && widths.length === columns.length;
-  // Page restores the row position. Restore the visible columns as well
-  // when returning from a record, after the grid has measured its cells.
-  useLayoutEffect(() => {
-    const wrap = scroller.current;
-    if (!wrap || !measuredGrid) return;
-    const saved = screens.get(entryId);
-    const left = saved?.get("grid-left");
-    if (saved?.get("grid-columns") === columnNames && typeof left === "number")
-      wrap.scrollLeft = left;
-    return () => {
-      const entry = screens.get(entryId);
-      entry?.set("grid-columns", columnNames);
-      entry?.set("grid-left", wrap.scrollLeft);
-    };
-  }, [entryId, screens, scroller, measuredGrid, columnNames]);
   useLayoutEffect(() => {
     const wrap = scroller.current,
       el = table.current,
       mark = ring.current;
     if (!wrap || !el || !mark) return;
+    // The first column stays pinned. Its measured width changes the
+    // horizontal snap targets, so set it before restoring the scroll offset.
+    wrap.style.scrollPaddingLeft = `${widths[0] ?? 0}px`;
+    const entry = screens.get(entryId) ?? new Map<string, unknown>();
+    if (measuredGrid) {
+      screens.set(entryId, entry);
+      const left = entry.get("grid-left");
+      if (entry.get("grid-columns") === columnNames && typeof left === "number")
+        wrap.scrollLeft = left;
+    }
+    function remember() {
+      if (!wrap || !measuredGrid || wrap.scrollWidth <= wrap.clientWidth)
+        return;
+      entry.set("grid-columns", columnNames);
+      entry.set("grid-left", wrap.scrollLeft);
+    }
     const position = () => {
       wrap.toggleAttribute("data-x", wrap.scrollLeft > 1);
       wrap.toggleAttribute(
@@ -308,13 +309,15 @@ export function Grid({
     const observer = new ResizeObserver(position);
     observer.observe(el);
     observer.observe(wrap);
-    wrap.style.scrollPaddingLeft = `${widths[0] ?? 0}px`;
+    wrap.addEventListener("scroll", remember, { passive: true });
     wrap.addEventListener("scroll", position, { passive: true });
     wrap.addEventListener("focusin", position);
     wrap.addEventListener("focusout", position);
     position();
     return () => {
+      remember();
       observer.disconnect();
+      wrap.removeEventListener("scroll", remember);
       wrap.style.removeProperty("scroll-padding-left");
       wrap.removeAttribute("data-x");
       wrap.removeAttribute("data-more");
@@ -322,7 +325,7 @@ export function Grid({
       wrap.removeEventListener("focusin", position);
       wrap.removeEventListener("focusout", position);
     };
-  }, [scroller, widths]);
+  }, [scroller, widths, measuredGrid, columnNames, entryId, screens]);
   return (
     <>
       <table
