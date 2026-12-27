@@ -902,9 +902,25 @@ final class PhoneFlow: XCTestCase {
         p.native("Settings")
         p.control("Use device setting").tap()
         p.back()
+        let workspace = p.app.navigationBars.buttons["mobile.workspace"].firstMatch
+        let home = p.app.tabBars.buttons["mobile.tab.home"].firstMatch
+        p.wait(home, "Home tab")
+        let listOrigin = p.wait(p.button("Threads"), "Threads on Home").frame.minY
+        let signOut = p.app.alerts["Sign out of Northwind?"].firstMatch
         p.native("mobile.workspace")
         p.native("Sign out")
+        p.wait(signOut, "Confirm the selected workspace")
+        p.capture("89-sign-out")
+        signOut.buttons["Cancel"].tap()
+        XCTAssertTrue(signOut.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(p.wait(workspace, "Workspace after cancelling").isHittable)
+        XCTAssertTrue(p.wait(home, "Tabs after cancelling").isSelected)
+        XCTAssertEqual(p.wait(p.button("Threads"), "Still on Home").frame.minY,
+                       listOrigin, accuracy: 1)
+        p.native("mobile.workspace")
+        p.native("Settings")
         p.exact("Sign out")
+        p.wait(signOut.buttons["Sign out"], "Confirm sign-out from Settings").tap()
         p.wait(p.web.buttons["Continue"].firstMatch, "Disconnected")
         p.app.terminate()
 
