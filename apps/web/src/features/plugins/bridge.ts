@@ -118,6 +118,7 @@ import { mediaUrl } from "./media";
 import { mediaSurface } from "./media-surface";
 import { observedPaste } from "./observed-paste";
 import { openaiCompatScript } from "./openai-compat-script";
+import { withOpenaiFallback } from "./openai-compat-transport";
 import { watchFilePage } from "./page-position";
 import { documentPickerData } from "./picker-data";
 import {
@@ -3548,9 +3549,11 @@ export function mountBridge(
   });
   void bridge
     .connect(
-      embedded
-        ? embedTransport(embedded.port)
-        : new PostMessageTransport(peer, peer),
+      withOpenaiFallback(
+        embedded
+          ? embedTransport(embedded.port)
+          : new PostMessageTransport(peer, peer),
+      ),
     )
     .then(() => {
       if (controller.signal.aborted) return;
