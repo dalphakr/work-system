@@ -339,7 +339,21 @@ final class WorkspaceSession {
             message.setValue("application/json", forHTTPHeaderField: "Content-Type")
             message.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, result) = try await transport.data(for: message)
+        let data: Data
+        let result: URLResponse
+        do {
+            (data, result) = try await transport.data(for: message)
+        } catch let error as URLError {
+            // A socket pooled before suspension can be stale when opening
+            // a table. Repeat only a read whose connection failed before a
+            // response. Never retry HTTP errors, edits or session changes.
+            guard op == "command", let name = args["name"] as? String,
+                  ["table.rows", "table.describe", "table.list", "schema.list"].contains(name),
+                  error.code == .networkConnectionLost || error.code == .timedOut,
+                  generation == start, registration?.origin == origin,
+                  !Task.isCancelled else { throw error }
+            (data, result) = try await transport.data(for: message)
+        }
         try Task.checkCancellation()
         guard generation == start, let response = result as? HTTPURLResponse else {
             throw MobileError.staleSession
