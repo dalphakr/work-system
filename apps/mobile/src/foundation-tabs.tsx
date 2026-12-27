@@ -57,26 +57,31 @@ export function SystemTabs({
   const { tab, choose, entryId } = useApp();
   const [searchEntry, setSearchEntry] = useState<number>();
   // Only an active catalog filter takes over compact iPhone navigation.
-  // Use the screen size, since the WebView itself shrinks with the keyboard.
   useLayoutEffect(() => {
-    function sync() {
-      const focused = document.activeElement?.closest(
-        ".fr-browser .f-searchrow",
-      );
-      const landscape =
-        window.screen.orientation?.type.startsWith("landscape") ??
-        innerWidth > innerHeight;
-      const compact = landscape || window.screen.height <= 667;
-      setSearchEntry(focused && compact ? entryId : undefined);
+    const catalog = document.querySelector(".m-shell .fr-browser");
+    if (!catalog) {
+      setSearchEntry(undefined);
+      return;
     }
+    function sync() {
+      const filtering = catalog?.querySelector(
+        ".dr-find[data-compact] .f-searchrow:is(:focus-within, [data-active])",
+      );
+      setSearchEntry(filtering ? entryId : undefined);
+    }
+    const activeFilter = new MutationObserver(sync);
+    activeFilter.observe(catalog, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-active", "data-compact"],
+    });
     sync();
     document.addEventListener("focusin", sync);
     document.addEventListener("focusout", sync);
-    window.addEventListener("resize", sync);
     return () => {
+      activeFilter.disconnect();
       document.removeEventListener("focusin", sync);
       document.removeEventListener("focusout", sync);
-      window.removeEventListener("resize", sync);
     };
   }, [entryId]);
   useAppleTabs(

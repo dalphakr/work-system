@@ -23,8 +23,9 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RequestError } from "../api";
+import { CatalogFilter } from "../catalog-filter";
 import type { Route } from "../navigation";
-import { Filter, Header, IconButton, Page, Row } from "../ui";
+import { Header, IconButton, Page, Row } from "../ui";
 import { useApp, useProjects, useRead, useScreenState } from "../workspace";
 import { children, inspect } from "./kinds";
 import "./browser.css";
@@ -212,10 +213,12 @@ export function Projects() {
     <Page className="fr-browser">
       <h1>Files</h1>
       {filterable && (
-        <div className="fr-filter">
-          <ListFilterIcon size={17} strokeWidth={1.75} aria-hidden />
-          <Filter placeholder="Find a project" value={filter} onChange={set} />
-        </div>
+        <CatalogFilter
+          root
+          placeholder="Find a project"
+          value={filter}
+          onChange={set}
+        />
       )}
       {(projects.isPending || list.length > 0) && <h2>Projects</h2>}
       {projects.isPending ? (
@@ -316,16 +319,15 @@ export function Folder({
         />
       }
     >
-      <fieldset disabled={disabled}>
-        <Filter
-          value={filter}
-          onChange={(value) => {
-            set(value);
-            increase(120);
-          }}
-          placeholder="Search this project"
-        />
-      </fieldset>
+      <CatalogFilter
+        disabled={disabled}
+        value={filter}
+        onChange={(value) => {
+          set(value);
+          increase(120);
+        }}
+        placeholder="Search this project"
+      />
       {files.isPending ? (
         <Skeleton />
       ) : files.isError ? (
