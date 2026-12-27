@@ -13,7 +13,7 @@ export type JobSpec = {
 export async function runJobFrame(
   html: string,
   spec: JobSpec,
-  progress: (label: string) => void,
+  progress: (label: string, fraction?: number) => void,
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
@@ -56,7 +56,14 @@ export async function runJobFrame(
         reject(Error("Couldn’t read the job result."));
       port1.onmessage = ({ data }) => {
         if (data?.type === "progress" && typeof data.message === "string")
-          progress(data.message.slice(0, 144));
+          progress(
+            data.message.slice(0, 144),
+            typeof data.fraction === "number" &&
+              data.fraction >= 0 &&
+              data.fraction <= 1
+              ? data.fraction
+              : undefined,
+          );
         if (data?.type === "failed")
           reject(
             Error(
