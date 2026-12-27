@@ -561,8 +561,11 @@ export async function catalog(
       await click("Message actions for Jinsu Choi");
       await show("40-own-menu");
       await row("Edit");
+      await expect(
+        page.getByRole("textbox", { name: "Edit message", exact: true }),
+      ).toBeVisible();
       await show("41-edit");
-      await close();
+      await click("Cancel");
       await click("Message actions for Jinsu Choi");
       await row("Delete");
       await show("42-delete");
@@ -639,35 +642,27 @@ export async function catalog(
       await expect(page.getByRole("img", { name: "Cover.svg" })).toBeVisible();
       await show("57-image");
       await back();
-      const firstStudy =
-        !!process.env.MOBILE_TEST_APK || !!process.env.MOBILE_CAPTURE_DIST;
       await row("Outline.wav");
       await page
-        .locator(
-          firstStudy ? "[role=alert]" : 'button[aria-label="Play Outline.wav"]',
-        )
+        .locator('button[aria-label="Play Outline.wav"]')
         .first()
         .waitFor({ timeout: 6000 });
-      if (!firstStudy)
-        await expect
-          .poll(() =>
-            page
-              .locator("audio")
-              .evaluate((el: HTMLAudioElement) => el.duration),
-          )
-          .toBe(2);
+      await expect
+        .poll(() =>
+          page.locator("audio").evaluate((el: HTMLAudioElement) => el.duration),
+        )
+        .toBe(2);
       await show("58-project-audio");
       await back();
       await row("Campaign.pdf");
       await page
-        .locator(firstStudy ? "[role=alert]" : ".m-pdf-paper canvas")
+        .locator(".m-pdf-paper canvas")
         .first()
         .waitFor({ timeout: 10000 });
       await show("58-project-pdf");
       await back();
       await row("intro.mp4");
-      if (firstStudy) await page.locator("[role=alert]").first().waitFor();
-      else {
+      {
         const video = page.locator("video");
         await video.waitFor({ timeout: 9000 });
         await expect(video.locator("track")).toHaveCount(1);
@@ -690,11 +685,11 @@ export async function catalog(
       await back();
       await row("안내서.pdf");
       await page
-        .locator(firstStudy ? "[role=alert]" : ".m-pdf-paper canvas")
+        .locator(".m-pdf-paper canvas")
         .first()
         .waitFor({ timeout: 12000 });
       await show("58-project-guide");
-      if (!firstStudy) {
+      {
         const previous = sample.mediaResponses.length;
         await click("File menu");
         await row("Refresh");
@@ -703,7 +698,7 @@ export async function catalog(
           .toContain(204);
         await page.locator(".m-pdf-paper canvas").first().waitFor();
       }
-      if (!firstStudy && !phone) {
+      if (!phone) {
         await click("File menu");
         await row("Save a copy");
         await page.getByRole("dialog").waitFor({ state: "hidden" });
