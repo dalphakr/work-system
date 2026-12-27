@@ -196,7 +196,10 @@
   color: var(--m-ink-2);
   border-bottom-color: var(--m-line-strong);
 }
-.m-file-document .work-markdown-table [align="right"] {
+/* GFM alignment is emitted as inline text-align by the Markdown renderer. */
+.m-file-document
+  .work-markdown-table
+  :is(th, td):is([align="right"], [style*="text-align: right"]) {
   text-align: right;
   padding-right: 0;
   padding-left: 16px;

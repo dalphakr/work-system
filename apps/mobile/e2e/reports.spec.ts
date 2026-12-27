@@ -122,11 +122,37 @@ test("a file and its posted copy show the applied market and keep independent fi
     // The chart can replace the first SVG as its font and container settle.
     // Sample only the live path, never a detached node's empty style.
     await expect(bar).toHaveCSS("fill", "rgb(245, 73, 0)");
+    // A solitary category stays centered in its full-width band.
+    await expect
+      .poll(async () => {
+        const shape = await bar.boundingBox();
+        const label = await chart
+          .getByText(city, { exact: true })
+          .first()
+          .boundingBox();
+        if (!shape || !label) return false;
+        return (
+          Math.abs(shape.width - 40) < 1 &&
+          Math.abs(shape.x + shape.width / 2 - label.x - label.width / 2) < 2
+        );
+      })
+      .toBe(true);
   };
   try {
     await login(page, scenario.origin, scenario.password, scenario.email);
     await tab("Files");
     await row("Dashboard");
+    await row("README.md");
+    const budget = page.locator(".work-markdown-table").first();
+    await expect(budget).toContainText("$6,400");
+    const totals = budget.locator("tr > :last-child");
+    await expect(totals).toHaveCount(3);
+    for (const cell of await totals.all()) {
+      await expect(cell).toHaveCSS("text-align", "right");
+      await expect(cell).toHaveCSS("padding-right", "0px");
+      await expect(cell).toHaveCSS("padding-left", "16px");
+    }
+    await button("Back").click();
     await row("reports");
     await row("Sales by region.md");
     await selected("Seoul");

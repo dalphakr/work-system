@@ -30,7 +30,7 @@ import {
   EllipsisIcon,
   RotateCwIcon,
 } from "lucide-react";
-import { type ReactNode, useId } from "react";
+import { type ComponentProps, type ReactNode, useId } from "react";
 import {
   Area,
   AreaChart,
@@ -277,7 +277,13 @@ export function EvidenceChartPlot({
   data,
   x,
   series,
-}: Omit<EvidenceChartProps, "status" | "onMenuAction">) {
+  barLayout,
+}: Omit<EvidenceChartProps, "status" | "onMenuAction"> & {
+  barLayout?: Pick<
+    ComponentProps<typeof BarChart>,
+    "barCategoryGap" | "maxBarSize"
+  >;
+}) {
   const config: ChartConfig = Object.fromEntries(
     series.map((item, index) => [
       item.key,
@@ -321,7 +327,11 @@ export function EvidenceChartPlot({
     );
   } else if (type === "bar") {
     chart = (
-      <BarChart data={data} margin={{ left: 0, right: 8, top: 8 }}>
+      <BarChart
+        data={data}
+        margin={{ left: 0, right: 8, top: 8 }}
+        {...barLayout}
+      >
         {axes}
         {series.map((item) => (
           <Bar

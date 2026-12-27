@@ -226,6 +226,7 @@ export function ReportDisplay({
             <EvidenceChartPlot
               {...chart}
               type={display.chart.type}
+              barLayout={{ barCategoryGap: "21%", maxBarSize: 40 }}
               title={report ? undefined : display.chart.title}
             />
           </div>
