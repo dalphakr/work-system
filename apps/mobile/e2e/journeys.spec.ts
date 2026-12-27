@@ -2044,9 +2044,18 @@ test("editing a summary keeps the links and the reply draft across a missed save
   }
   const error = page
     .getByRole("alert")
-    .filter({ hasText: "Couldn't save changes." });
+    .filter({ hasText: "Couldn't save the summary." });
   await expect(error).toBeInViewport({ ratio: 1 });
-  await expect(error).toContainText("Tap Save to try again.");
+  await expect(error).toContainText(
+    "Your text is kept. Tap Save to try again.",
+  );
+  const switchNote = "Save or cancel to switch sections.";
+  await expect(
+    page.getByRole("tablist", { name: "Thread context" }),
+  ).toHaveAccessibleDescription(switchNote);
+  const otherTab = page.getByRole("tab", { name: "Body", exact: true });
+  await expect(otherTab).toBeDisabled();
+  await expect(otherTab).toHaveAccessibleDescription(switchNote);
   await expect(editor).toBeFocused();
   await expect(editor).toContainText(sentence.trim());
   await button(page, "Save").click();

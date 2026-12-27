@@ -63,6 +63,10 @@
   padding: 2px var(--m-gutter) 12px;
   border-bottom: 1px solid var(--m-line);
 }
+:root[data-text="large"] .m-message-excerpt > :first-child {
+  align-self: flex-start;
+  margin-top: max(0px, calc((1.25rem - 32px) / 2));
+}
 .m-message-excerpt > div {
   min-width: 0;
   display: flex;
@@ -77,6 +81,10 @@
   font: var(--t-caption);
   font-weight: 400;
   color: var(--m-ink-2);
+}
+:root[data-text="large"] .m-message-excerpt time {
+  display: block;
+  margin-inline-start: 0;
 }
 .m-message-excerpt > div > span {
   font: var(--t-secondary);

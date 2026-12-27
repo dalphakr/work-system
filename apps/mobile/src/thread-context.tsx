@@ -192,19 +192,13 @@ function ContextProblem({
   error: unknown;
   retry?: string;
 }) {
-  const { api } = useApp();
   const reason = failureReason(error);
-  const offlineSave =
-    retry && api.platform === "ios" && reason === "Can't reach the server.";
   return (
     <div className="ctx-problem" role="alert">
       <CircleAlertIcon size={16} strokeWidth={2} aria-hidden />
       <span>
-        {offlineSave
-          ? "Can't connect. Tap Save to retry."
-          : [message, reason !== message && reason, retry]
-              .filter(Boolean)
-              .join(" ")}
+        {[message, reason !== message && reason].filter(Boolean).join(" ")}
+        {retry && <span className="ctx-next">{retry}</span>}
       </span>
     </div>
   );
@@ -351,6 +345,7 @@ export function ThreadContext({ id }: { id: string }) {
     >
       <LineTabs
         label="Thread context"
+        disabledDescription={editing ? "context-edit-note" : undefined}
         current={part}
         options={
           editing
@@ -373,11 +368,14 @@ export function ThreadContext({ id }: { id: string }) {
       >
         {editing ? (
           <>
+            <p id="context-edit-note" className="ctx-edit-note">
+              Save or cancel to switch sections.
+            </p>
             {saveFailure && (
               <ContextProblem
-                message="Couldn't save changes."
+                message="Couldn't save the summary."
                 error={saveFailure.error}
-                retry="Tap Save to try again."
+                retry="Your text is kept. Tap Save to try again."
               />
             )}
             <ContextEditor

@@ -88,7 +88,7 @@
 }
 .ctx-editing .ctx-problem {
   flex: none;
-  max-height: max(1lh, calc(100% - 1.5rem - 28px));
+  max-height: max(1lh, calc(100% - 3rem - 28px));
   overflow-y: auto;
   padding: 8px var(--ctx-gutter);
   border-bottom: 1px solid var(--m-line);
@@ -220,7 +220,27 @@
 }
 
 .ctx-editing .m-line-tabs button:disabled {
-  opacity: 0.38;
+  color: color-mix(in srgb, var(--m-ink-2) 64%, var(--m-canvas));
+  opacity: 1;
+  -webkit-text-fill-color: currentColor;
+  cursor: default;
+}
+.ctx-edit-note {
+  flex: none;
+  margin: 0;
+  padding: 8px var(--ctx-gutter) 0;
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+:root[data-text="large"] .ctx-edit-note {
+  font-size: min(0.75rem, 18px);
+  line-height: 1.35;
+}
+.ctx-next {
+  display: block;
+  margin-top: 2px;
+  color: var(--m-ink);
+  font-weight: 500;
 }
 .ctx-editing > .m-scroll,
 .ctx-editing [role="tabpanel"] {
@@ -288,4 +308,19 @@
 }
 .f-dialog .ctx-reset-confirm .dlg-actions button::after {
   content: none;
+}
+
+@media (max-width: 359px) {
+  :root[data-text="large"] .ctx-editing:has(.ctx-problem) .ctx-edit-note,
+  :root[data-text="large"] .ctx-editing .ctx-problem {
+    padding-top: 4px;
+    font-size: min(0.75rem, 17px);
+    line-height: 21px;
+  }
+  :root[data-text="large"] .ctx-editing .ctx-problem {
+    padding-bottom: 4px;
+  }
+  :root[data-text="large"] .ctx-editing .ctx-problem + .ctx-editor {
+    padding-block: 5px;
+  }
 }

@@ -127,7 +127,7 @@ export function useContextActions(
           if (!saved)
             throw new RequestError(
               "summary_unavailable",
-              "Couldn't save changes.",
+              "Couldn't save the summary.",
               0,
             );
           cache.setQueryData<ThreadSummary>(key, (record) => {

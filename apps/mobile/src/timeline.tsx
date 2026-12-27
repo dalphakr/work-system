@@ -133,6 +133,7 @@ export function LineTabs<T extends string>({
   current,
   select,
   label,
+  disabledDescription,
   showZero = false,
 }: {
   options: readonly {
@@ -144,6 +145,7 @@ export function LineTabs<T extends string>({
   current: T;
   select: (next: T) => void;
   label: string;
+  disabledDescription?: string;
   showZero?: boolean;
 }) {
   const strip = useRef<HTMLDivElement>(null);
@@ -206,13 +208,20 @@ export function LineTabs<T extends string>({
     };
   }, [current, options.length]);
   return (
-    <div className="m-line-tabs" aria-label={label} role="tablist" ref={strip}>
+    <div
+      className="m-line-tabs"
+      aria-label={label}
+      aria-describedby={disabledDescription}
+      role="tablist"
+      ref={strip}
+    >
       {options.map((tab) => (
         <button
           key={tab.value}
           type="button"
           role="tab"
           disabled={tab.disabled}
+          aria-describedby={tab.disabled ? disabledDescription : undefined}
           aria-selected={tab.value === current}
           aria-controls="m-thread-panel"
           id={`m-thread-tab-${tab.value}`}
