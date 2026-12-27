@@ -29,6 +29,7 @@ import { type Match, pageMatches, pdfSearchTerm } from "./find";
 import { FindDock, GoToPage, PagePill, Password } from "./pdf-controls";
 import { pageLayout } from "./pdf-layout";
 import { content, PdfPage } from "./pdf-page";
+import { useReaderSurface } from "./reader-surface";
 import "./pdf.css";
 
 type Challenge = { resume: (password: string) => void; wrong: boolean };
@@ -118,6 +119,7 @@ function Reader({
   const [turn, rotate] = useScreenState("pdf.rotate", 0);
   const [zoom, scale] = useScreenState("pdf.zoom", 1);
   const [dock, setDock] = useState<"find" | "go">();
+  useReaderSurface(dock ? undefined : "media");
   const port = useRef<HTMLDivElement>(null);
   const [width, size] = useState(0);
   const [ratios, setRatios] = useState(() => new Map<number, number>());

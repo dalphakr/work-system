@@ -3,6 +3,9 @@
   padding-bottom: 8px;
   position: relative;
 }
+.dr-related-entities .fr-row {
+  padding-inline: var(--m-gutter);
+}
 .dr-related-entities::after {
   content: "";
   position: absolute;

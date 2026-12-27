@@ -26,6 +26,7 @@ import { Empty, Row } from "../ui";
 import { useApp } from "../workspace";
 import { ReaderState } from "./browser";
 import { NoPreview } from "./file-states";
+import { useReaderSurface } from "./reader-surface";
 import { splitTimeline, videoLayout } from "./video-layout";
 import { waveDuration } from "./wave-duration";
 import "./player.css";
@@ -65,6 +66,7 @@ export function Picture({
 }: MediaProps & { save: () => void; pending: boolean }) {
   const [zoom, set] = useState(false);
   const [broken, fail] = useState(false);
+  useReaderSurface(broken ? undefined : "media");
   const box = useRef<HTMLButtonElement>(null);
   const tap = useRef<{ at: number; x: number; y: number } | undefined>(
     undefined,
@@ -500,6 +502,7 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
         ? RotateCcwIcon
         : PlayIcon;
   const Full = full ? MinimizeIcon : MaximizeIcon;
+  useReaderSurface(problem ? undefined : full ? "video" : "media");
   const verb = playing ? "Pause" : ended ? "Replay" : "Play";
   if (problem === 2)
     return (

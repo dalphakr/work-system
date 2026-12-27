@@ -11,6 +11,16 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         return UIColor(red: level, green: level, blue: level, alpha: 1)
     }
 
+    private static let readerCanvas = UIColor { traits in
+        UIColor(white: (traits.userInterfaceStyle == .dark ? 31.0 : 245.0) / 255.0, alpha: 1)
+    }
+
+    func setReaderSurface(_ kind: String) {
+        // The exposed strip below a dismissing keyboard belongs to the
+        // controller, even when WebKit is already drawing the document.
+        page?.viewIfLoaded?.backgroundColor = kind == "media" ? Self.readerCanvas : Self.canvas
+    }
+
     private struct Region: Decodable {
         let token: String
         let x, y, w, h: CGFloat
@@ -149,7 +159,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         self.hold = hold
         let center = NotificationCenter.default
         for event in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardDidChangeFrameNotification,
-                      UIResponder.keyboardWillHideNotification] {
+                      UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification] {
             center.addObserver(self, selector: #selector(keyboardChanged(_:)), name: event, object: nil)
         }
         center.addObserver(self, selector: #selector(refreshAppearance),
@@ -223,6 +233,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     private func installBrowser() {
         guard let page, let browser, browser.superview !== page.view else { return }
         NSLayoutConstraint.deactivate(constraints)
+        browser.superview?.backgroundColor = Self.canvas
         browser.removeFromSuperview()
         browser.translatesAutoresizingMaskIntoConstraints = false
         page.view.addSubview(browser)
@@ -265,7 +276,9 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     @objc private func keyboardChanged(_ notification: Notification) {
         guard let surface = page?.view, let window = surface.window else { return }
         if let screen = notification.object as? UIScreen, screen !== window.screen { return }
-        keyboardFrame = notification.name == UIResponder.keyboardWillHideNotification ? nil :
+        let hidden = notification.name == UIResponder.keyboardWillHideNotification ||
+            notification.name == UIResponder.keyboardDidHideNotification
+        keyboardFrame = hidden ? nil :
             (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
         let overlap = keyboardOverlap(in: surface)
         keyboardLimit?.constant = -overlap
@@ -345,6 +358,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     }
 
     func reset() {
+        setReaderSurface("page")
         active = false
         updateMarks([:])
         clearMenus()

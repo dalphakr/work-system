@@ -261,6 +261,11 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
             pending.removeValue(forKey:id)?.cancel()
             return
         }
+        if op == "appearance", let kind = args["reader"] as? String {
+            chrome.setReaderSurface(kind)
+            send(["id": id, "value": true])
+            return
+        }
         if ["tabs", "bar", "hideBars", "hitAreas", "presentMenu"].contains(op) {
             do {
                 try chrome.update(op, arguments: args)

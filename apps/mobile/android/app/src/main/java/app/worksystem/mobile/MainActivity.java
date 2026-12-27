@@ -50,6 +50,7 @@ public final class MainActivity extends Activity {
     private WebView web;
     private FrameLayout container;
     private String cover = "none";
+    private String reader = "page";
     private WorkspaceClient workspace;
     private JavaScriptReplyProxy bridge;
     private AttachmentPicker picker;
@@ -181,11 +182,18 @@ public final class MainActivity extends Activity {
 
     private int statusBackground() {
         // --m-scrim over --m-canvas (32% in light mode, 60% in dark mode).
-        if ("none".equals(cover)) return canvasColor();
+        if ("none".equals(cover)) return fullVideo() ? Color.BLACK : canvasColor();
         return dark ? 0xff040404 : 0xffadadad;
     }
 
+    private boolean fullVideo() {
+        return "video".equals(reader) && "none".equals(cover);
+    }
+
     private int navigationBackground() {
+        // Keep the system inset continuous with the visible media, behind
+        // the system controls only. A modal still owns its own backdrop.
+        if ("media".equals(reader) && "none".equals(cover)) return dark ? 0xff1f1f1f : 0xfff5f5f5;
         if ("sheet".equals(cover)) return dark ? 0xff171717 : Color.WHITE;
         return statusBackground();
     }
@@ -203,17 +211,22 @@ public final class MainActivity extends Activity {
         int background = canvasColor();
         getWindow().getDecorView().setBackgroundColor(background);
         web.setBackgroundColor(background);
+        applySystemBars();
+        if (useDeviceTheme) send(WorkspaceClient.object("event","appearance","dark",dark));
+    }
+
+    private void applySystemBars() {
+        boolean dim = dark || fullVideo();
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = getWindow().getInsetsController();
             int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            if (controller != null) controller.setSystemBarsAppearance(dark ? 0 : flags, flags);
+            if (controller != null) controller.setSystemBarsAppearance(dim ? 0 : flags, flags);
         } else {
-            getWindow().getDecorView().setSystemUiVisibility(dark ? 0 :
+            getWindow().getDecorView().setSystemUiVisibility(dim ? 0 :
                     View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
         paintBars();
-        if (useDeviceTheme) send(WorkspaceClient.object("event","appearance","dark",dark));
     }
 
     @Override public void onConfigurationChanged(Configuration config) {
@@ -257,9 +270,14 @@ public final class MainActivity extends Activity {
             case "cancel": workspace.cancel(id); return;
             case "minimize": moveTaskToBack(true); resolve(id,true); return;
             case "appearance":
+                if (request.has("reader")) {
+                    reader = request.optString("reader", "page");
+                    applySystemBars();
+                    resolve(id, true); return;
+                }
                 if (request.has("cover")) {
                     cover = request.optString("cover", "none");
-                    paintBars();
+                    applySystemBars();
                     resolve(id, true); return;
                 }
                 useDeviceTheme = request.optBoolean("system",false);
