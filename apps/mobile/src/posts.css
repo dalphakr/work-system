@@ -93,7 +93,6 @@
 .m-when,
 .m-action-list,
 .m-reply-faces,
-.m-menu-byline,
 .m-related,
 .m-location,
 .m-activity,
@@ -428,10 +427,6 @@
   align-items: center;
   justify-items: center;
 }
-.m-emoji-grid[data-short] {
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  padding-inline: 8px;
-}
 .m-emoji-grid > button {
   min-height: var(--target);
   width: 100%;
@@ -523,12 +518,6 @@
 }
 .m-emoji {
   font-size: 16px;
-}
-.m-menu-byline {
-  flex-wrap: wrap;
-  padding: 14px var(--page-padding) 4px;
-  gap: 4px 12px;
-  overflow-wrap: anywhere;
 }
 .m-inline-error {
   color: var(--destructive);
@@ -661,11 +650,35 @@
   margin-inline-start: 44px;
 }
 .m-deleted-thread {
-  display: flex;
-  gap: 12px;
-  align-items: center;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  column-gap: var(--m-gap);
+  align-items: start;
   color: var(--m-ink-2);
   font: var(--t-secondary);
+}
+.m-deleted-thread .m-location {
+  grid-column: 1 / -1;
+}
+.m-deleted-thread > div > :where(p),
+.m-deleted-link {
+  display: block;
+  text-align: start;
+  margin-top: 9px;
+  font: var(--t-secondary);
+}
+.m-deleted-link {
+  position: relative;
+  width: 100%;
+}
+.m-deleted-link::before {
+  content: "";
+  position: absolute;
+  inset: -9px 0 -5px calc(-1 * var(--indent));
+}
+.m-deleted-thread .m-post-links {
+  margin-block: calc(6px + (32px - var(--m-hit)) / 2)
+    calc((32px - var(--m-hit)) / 2);
 }
 .m-deleted-thread > :where(span) {
   border: 1px dashed var(--m-line-strong);
@@ -713,8 +726,24 @@
 .m-post[data-deleting] {
   background: color-mix(in srgb, var(--destructive) 9%, transparent);
 }
-.m-post[data-removing] :is(.m-byline, .m-body) {
+.m-removing-time,
+.m-post[data-removing] .m-when time {
+  display: none;
+}
+.m-post[data-removing] .m-removing-time {
+  display: inline;
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+.m-post[data-removing] :is(.m-author strong, .m-when small, .m-body) {
   opacity: 0.45;
+}
+.m-delete-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .m-delete-feedback {
   height: 0;

@@ -8,9 +8,46 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
-.m-sheet-body:has(> .m-message-menu) {
+/* Use the natural content height until the menu needs to scroll. Only
+   the live panel controls the size. Nested actions keep their own Back row. */
+.m-sheet:not(.f-dialog):has(
+  > .m-sheet-panel > .m-sheet-body:not([hidden]) > .m-message-menu
+) {
+  max-height: min(90dvh, calc(100dvh - var(--safe-top) - 24px));
+  transition: max-height var(--m-sheet) var(--m-ease);
+}
+.m-sheet:not(.f-dialog):has(
+  > .m-sheet-panel
+    > .m-sheet-body:not([hidden])
+    > .m-message-menu[data-expanded]
+) {
+  max-height: calc(100dvh - var(--safe-top) - 24px);
+}
+.m-sheet-body:not([hidden]):has(> .m-message-menu),
+.m-message-menu {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  mask-image: none;
+}
+.m-message-options {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: none;
-  scroll-padding-top: calc(15px + 2.5rem);
+}
+.m-message-menu .m-message-tiles svg,
+.m-message-menu .m-emoji-grid svg {
+  width: min(1.375rem, 33px);
+  height: min(1.375rem, 33px);
+}
+.m-message-menu .f-menu-row > svg:first-child {
+  width: max(var(--m-slot), min(1.25rem, 30px));
+  height: clamp(20px, 1.25rem, 30px);
+}
+.m-message-menu .f-menu-row small {
+  text-wrap: balance;
 }
 .m-message-menu .f-menu-row {
   min-height: var(--m-hit);
@@ -18,9 +55,7 @@
   overflow-wrap: anywhere;
 }
 .m-message-excerpt {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  flex: none;
   background: var(--m-raised);
   display: flex;
   gap: var(--m-gap);
@@ -71,7 +106,8 @@
   place-items: center;
   background: var(--m-press-raised);
   color: var(--m-ink-nav);
-  font-size: 22px;
+  font-size: min(1.375rem, 33px);
+  line-height: 1;
 }
 .m-message-menu .m-emoji-grid button[aria-pressed="true"] {
   box-shadow: inset 0 0 0 2px var(--m-ink-2);
@@ -95,6 +131,8 @@
   justify-content: center;
   gap: 4px;
   min-height: 64px;
+  padding: 8px 4px;
+  text-align: center;
   border-radius: var(--m-radius-lg);
   background: var(--m-press-raised);
   font: var(--t-caption);
@@ -103,4 +141,89 @@
 }
 .m-message-menu .m-message-tiles button:active {
   opacity: 0.75;
+}
+
+/* The iPhone confirmation uses the platform alert spacing. Keep the
+   existing modal focus, Back and one-shot command handling. */
+:root[data-platform="ios"] .m-sheet.f-dialog:has(.m-delete-confirm) {
+  --alert-fill: rgb(120 120 128 / 14%);
+  --alert-red: #ff3b30;
+  --alert-label: #000;
+  width: min(300px, calc(100% - 48px));
+  padding: 22px 16px 16px;
+  border-radius: 30px;
+  background: rgb(250 250 250);
+  color: var(--alert-label);
+  font-family: -apple-system, "SF Pro Text", system-ui, sans-serif;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 7%),
+    0 6px 22px rgb(0 0 0 / 10%);
+}
+:root[data-platform="ios"] .m-sheet.f-dialog:has(.m-delete-confirm)::backdrop {
+  background: rgb(0 0 0 / 22%);
+}
+:root[data-platform="ios"].dark .m-sheet.f-dialog:has(.m-delete-confirm) {
+  --alert-fill: rgb(120 120 128 / 28%);
+  --alert-red: #ff453a;
+  --alert-label: #fff;
+  background: rgb(38 38 40);
+  box-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 14%),
+    0 8px 26px rgb(0 0 0 / 50%);
+}
+:root[data-platform="ios"].dark
+  .m-sheet.f-dialog:has(.m-delete-confirm)::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+:root[data-platform="ios"] .m-sheet.f-dialog:has(.m-delete-confirm) header h2 {
+  margin: 0 8px 4px;
+  font:
+    600 1.0625rem / 1.375rem -apple-system,
+    "SF Pro Text",
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.02em;
+}
+:root[data-platform="ios"]
+  .m-sheet.f-dialog
+  .m-sheet-body:has(> .m-delete-confirm) {
+  margin: 0;
+  padding: 0;
+}
+:root[data-platform="ios"] .m-delete-confirm .f-confirm p {
+  margin: 0 8px;
+  font:
+    400 0.9375rem / 1.25rem -apple-system,
+    "SF Pro Text",
+    system-ui,
+    sans-serif;
+  color: var(--alert-label);
+  letter-spacing: -0.01em;
+}
+:root[data-platform="ios"] .m-sheet.f-dialog .m-delete-confirm .dlg-actions {
+  margin: 18px 0 0;
+  gap: 8px;
+  flex-wrap: wrap-reverse;
+}
+:root[data-platform="ios"] .m-delete-confirm .dlg-actions button {
+  flex: 1 1 0;
+  min-width: min(100%, 4.75em);
+  min-height: 48px;
+  padding: 0 8px;
+  border-radius: 24px;
+  background: var(--alert-fill);
+  color: var(--alert-label);
+  font:
+    500 1.0625rem / 1.375rem -apple-system,
+    "SF Pro Text",
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.02em;
+}
+:root[data-platform="ios"] .m-delete-confirm .dlg-actions button::after {
+  content: none;
+}
+:root[data-platform="ios"] .m-delete-confirm .dlg-actions button[data-danger] {
+  color: var(--alert-red);
+  font-weight: 600;
 }

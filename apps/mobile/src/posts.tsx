@@ -116,7 +116,7 @@ export function usePostMenu(
   const author = byline(post, people).name;
   return () =>
     show(
-      "Message",
+      `Message from ${author}`,
       <PostActions
         post={post}
         author={author}
@@ -651,7 +651,7 @@ function Message({
   const { name } = byline(post, people);
   const menu = () =>
     ui.show(
-      "Message",
+      `Message from ${name}`,
       <PostActions
         post={post}
         author={name}
@@ -673,18 +673,39 @@ function Message({
   };
   const author = post.authorId;
   const active = !post.deletedAt;
-  if (!active && root) {
+  if (!active) {
     return (
       <article
         className="m-post m-deleted-thread"
         data-post={post.id}
         data-skip-read=""
-        data-root=""
+        data-root={root || undefined}
+        data-apple-menu={system?.token}
+        {...(root || appleUI ? {} : hold)}
       >
-        <span>
+        {location && <div className="m-location">{location}</div>}
+        <span aria-hidden>
           <Trash2Icon size={18} />
         </span>
-        This thread was deleted.
+        <div>
+          {root ? (
+            <p>This thread was deleted.</p>
+          ) : (
+            <>
+              <button type="button" className="m-deleted-link" onClick={open}>
+                This thread was deleted.
+              </button>
+              <Actions
+                post={post}
+                root={false}
+                unread={unread}
+                writable={false}
+                people={people}
+                open={open}
+              />
+            </>
+          )}
+        </div>
       </article>
     );
   }
@@ -729,7 +750,7 @@ function Message({
     </button>
   );
   const source = post.source;
-  const content = active ? (
+  const content = (
     <div
       className="m-body"
       data-folded={(!root && !expanded && post.body.length > 900) || undefined}
@@ -786,15 +807,12 @@ function Message({
         </small>
       )}
     </div>
-  ) : (
-    <span className="dim">Message deleted</span>
   );
   return (
     <article
       data-post={post.id}
       className="m-post"
       data-root={root || undefined}
-      data-skip-read={post.deletedAt ? "" : undefined}
       data-apple-menu={system?.token}
       {...(appleUI ? {} : hold)}
     >
@@ -837,12 +855,18 @@ function Message({
           >
             <CornerDownRightIcon size={14} />
             <span className="m-ellipsis">
-              Replied to a thread:{" "}
-              <strong>
-                {post.parentFirstLine
-                  ? firstLine(post.parentFirstLine)
-                  : "Original message"}
-              </strong>
+              {post.parentFirstLine === "This thread was deleted." ? (
+                "Replied to a deleted thread"
+              ) : (
+                <>
+                  Replied to a thread:{" "}
+                  <strong>
+                    {post.parentFirstLine
+                      ? firstLine(post.parentFirstLine)
+                      : "Original message"}
+                  </strong>
+                </>
+              )}
             </span>
           </button>
         )}
@@ -887,7 +911,10 @@ function Message({
               })} at `}
             {timeFormat.format(new Date(when))}
           </time>
-          {post.editedAt && active && <small>(edited)</small>}
+          <span className="m-removing-time" aria-hidden>
+            Deleting…
+          </span>
+          {post.editedAt && <small>(edited)</small>}
         </button>
         {!root && (
           <IconButton
@@ -919,9 +946,7 @@ function Message({
         ) : (
           content
         )}
-        {post.isIssue && active && (
-          <PostIssue post={post} root={root} open={open} />
-        )}
+        {post.isIssue && <PostIssue post={post} root={root} open={open} />}
         <Actions
           post={post}
           root={root}
