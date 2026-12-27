@@ -6,42 +6,67 @@ import {
   BellIcon,
   BellOffIcon,
   BookmarkIcon,
-  CheckCheckIcon,
+  BotIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CirclePlusIcon,
+  ChevronsUpDownIcon,
+  CircleAlertIcon,
+  CopyIcon,
+  EllipsisVerticalIcon,
+  FileTextIcon,
   FolderClosedIcon,
   HashIcon,
-  InboxIcon,
+  InfoIcon,
   LinkIcon,
+  ListIcon,
   ListTodoIcon,
+  ListTreeIcon,
+  LoaderCircleIcon,
   LockKeyholeIcon,
   LogOutIcon,
-  MailIcon,
+  type LucideIcon,
+  MailOpenIcon,
+  MessageSquareShareIcon,
   MessageSquareTextIcon,
+  MessagesSquareIcon,
   MoreHorizontalIcon,
   PencilIcon,
+  PencilLineIcon,
   PlusIcon,
   SearchIcon,
   SendIcon,
+  SquarePenIcon,
+  Table2Icon,
   UserPlusIcon,
+  UserRoundXIcon,
   UsersRoundIcon,
+  XIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Channel,
   type CommandOutput,
   messageOf,
+  RequestError,
   refreshChat,
 } from "./api";
+import { Composer } from "./composer";
+import { draftKey, loadDraft } from "./drafts";
+import {
+  EmptyList,
+  LoadError,
+  MenuRow,
+  Skeleton,
+  Unread,
+} from "./foundation-list";
 import { type MenuEntry, useAppleContext } from "./ios";
 import { appleUI } from "./native";
-import { isDirect, nameOf, postDate } from "./navigation";
+import { firstLine, isDirect, nameOf, relativeTime } from "./navigation";
 import { useHold } from "./press";
 import {
   Avatar,
   Confirm,
-  Count,
   Filter,
   Group,
   Header,
@@ -60,6 +85,7 @@ import {
   usePeople,
   useProjects,
   useRead,
+  useScreenState,
   useSummary,
   useTask,
 } from "./workspace";
@@ -74,86 +100,209 @@ function channelContext(channel: Channel, projects: Project[] | undefined) {
     .join(" / ");
 }
 
-export function ChannelRow({
+function ChannelRow({
   channel,
+  child = false,
   preview = false,
-  detail = false,
 }: {
   channel: Channel;
+  child?: boolean;
   preview?: boolean;
-  detail?: boolean;
 }) {
-  const ui = useApp(),
-    projects = useProjects().data?.projects;
-  const label = nameOf(channel, ui.me.member.id);
-  const open = () => ui.go({ kind: "channel", id: channel.id });
-  const hold = useHold(() =>
-    ui.show(label, <ChannelActions channel={channel} />),
-  );
-  const menu = useChannelMenu(channel);
-  const context = useAppleContext(label, menu);
-  const person =
+  const ui = useApp();
+  const label =
     channel.type === "self"
-      ? ui.me.member
-      : channel.participants.find((p) => p.id !== ui.me.member.id);
-  const latest = channel.latestPost;
-  const unread =
-    channel.unread ||
-    channel.unreadCount > 0 ||
-    channel.unreadNotifications > 0;
+      ? ui.me.member.name
+      : nameOf(channel, ui.me.member.id);
+  const menu = useChannelMenu(channel, true);
+  const context = useAppleContext(label, menu);
+  const hold = useHold(() =>
+    ui.show(label, <ChannelActions channel={channel} quick />),
+  );
   const muted = channel.notificationLevel === "muted";
-  const message = latest
-    ? (latest.mine
+  const mentions = channel.unreadNotifications;
+  const count = mentions || channel.unreadCount;
+  const unread = channel.joined && !muted && (channel.unread || count > 0);
+  const props = {
+    ...(appleUI ? {} : hold),
+    "data-apple-menu": context.token,
+    onClick: () => ui.go({ kind: "channel", id: channel.id }),
+  };
+  const status = muted ? " muted" : unread ? " unread" : "";
+  const spoken = muted
+    ? ", muted"
+    : unread
+      ? `, ${count || ""} ${mentions ? (mentions === 1 ? "mention" : "mentions") : "unread"}`
+      : "";
+  const draft = useMemo(
+    () =>
+      preview ? loadDraft(draftKey(ui.api.origin, ui.me, channel.id)) : null,
+    [preview, ui.api.origin, ui.me, channel.id],
+  );
+  if (preview) {
+    const latest = channel.latestPost;
+    const person =
+      channel.type === "self"
+        ? ui.me.member
+        : channel.participants.find((p) => p.id !== ui.me.member.id);
+    const author = latest?.authorCloudAgent
+      ? `@${latest.authorAgent}: `
+      : latest?.mine
         ? "You: "
-        : latest.authorCloudAgent
-          ? `@${latest.authorAgent}: `
-          : "") + latest.preview
-    : channel.description || "No messages yet";
-  const classes =
-    (unread && !muted ? "m-unread " : "") +
-    (channel.unreadNotifications ? "mentions " : "") +
-    (preview ? "m-preview" : "");
-  return (
-    <Row
-      {...(appleUI ? {} : hold)}
-      data-apple-menu={context.token}
-      className={classes}
-      label={label}
-      detail={
-        preview
-          ? message
-          : detail
-            ? channelContext(channel, projects) ||
-              channel.description ||
-              undefined
-            : undefined
-      }
-      prefix={
-        preview ? (
-          <Avatar
-            size={34}
-            name={label}
-            url={channel.type === "group_dm" ? null : person?.avatar}
-          />
+        : channel.type === "group_dm" && latest?.authorName
+          ? `${latest.authorName}: `
+          : "";
+    const saved =
+      !unread && draft && (draft.body.trim() || draft.files.length)
+        ? firstLine(draft.body)
+        : "";
+    const message = latest ? author + latest.preview : channel.description;
+    const time = latest ? relativeTime(latest.postedAt) : "";
+    return (
+      <button
+        type="button"
+        className={`f-row2${status}`}
+        {...props}
+        aria-label={`${label}${channel.type === "self" ? ", you" : ""}${spoken}, ${saved ? `Draft: ${saved}` : message} ${time}`}
+      >
+        {channel.type === "group_dm" ? (
+          <span className="f-avatar group">
+            <UsersRoundIcon size={20} strokeWidth={1.75} aria-hidden />
+          </span>
         ) : (
-          <HashIcon size={17} />
-        )
-      }
-      trail={
-        <>
-          {preview && latest ? (
-            <small>{postDate(latest.postedAt)}</small>
-          ) : null}
-          {muted ? <BellOffIcon size={14} className="dim" /> : null}
-          <Count value={channel.unreadNotifications || channel.unreadCount} />
-          {channel.archived && <ArchiveIcon className="dim" size={15} />}
-        </>
-      }
-      onClick={open}
-    />
+          <Avatar name={label} size={40} url={person?.avatar} />
+        )}
+        <span className="text">
+          <span className="l1">
+            <b>
+              {label}
+              {channel.type === "self" && <span className="you"> (you)</span>}
+            </b>
+            {muted && <BellOffIcon size={14} aria-hidden />}
+            <time>{time}</time>
+          </span>
+          <span className="l2">
+            <span>
+              {saved ? (
+                <>
+                  <em className="draft">
+                    <PencilLineIcon size={14} aria-hidden /> Draft
+                  </em>{" "}
+                  {saved}
+                </>
+              ) : (
+                message
+              )}
+            </span>
+            {unread && <Unread value={count} badge />}
+          </span>
+        </span>
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`f-row${child ? " child" : ""}${status}`}
+      {...props}
+      aria-label={`# ${channel.folderPath ? `${channel.folderPath} / ` : ""}${label}${spoken}`}
+    >
+      <span className="slot">
+        <HashIcon size={20} strokeWidth={1.75} aria-hidden />
+      </span>
+      <span className="label">
+        {channel.folderPath && (
+          <span className="dim">{channel.folderPath} / </span>
+        )}
+        {label}
+      </span>
+      {muted ? (
+        <span className="trail">
+          <BellOffIcon size={16} strokeWidth={1.75} aria-hidden />
+        </span>
+      ) : (
+        unread && <Unread value={count} badge={mentions > 0} />
+      )}
+    </button>
   );
 }
 
+function ChannelOptions({ project }: { project?: Project }) {
+  const { go, show } = useApp();
+  const projectId = project?.id;
+  const title = project?.name ?? "Workspace channels";
+  const groups = [
+    [
+      {
+        title: "Create a channel",
+        icon: PlusIcon,
+        image: "plus",
+        run: () => go({ kind: "newChannel", projectId }),
+      },
+      {
+        title: "Browse channels",
+        icon: ListIcon,
+        image: "list.bullet",
+        run: () => go({ kind: "channels", projectId }),
+      },
+    ],
+    ...(projectId
+      ? [
+          [
+            {
+              title: "Issues",
+              icon: ListTodoIcon,
+              image: "checklist",
+              run: () => go({ kind: "issues", projectId }),
+            },
+            {
+              title: "Project files",
+              icon: FolderClosedIcon,
+              image: "folder",
+              run: () => go({ kind: "folder", projectId, folder: "" }),
+            },
+          ],
+        ]
+      : []),
+  ];
+  const menu = useAppleContext(title, groups);
+  const Icon = !project
+    ? PlusIcon
+    : appleUI
+      ? MoreHorizontalIcon
+      : EllipsisVerticalIcon;
+  return (
+    <button
+      type="button"
+      className="f-iconbtn"
+      aria-label={
+        project ? `More for ${project.name}` : "Add a workspace channel"
+      }
+      data-apple-trigger={menu.token}
+      onClick={(event) => {
+        if (menu.token) return menu.present(event.currentTarget);
+        show(
+          title,
+          groups.map((items, index) => (
+            <Fragment key={items[0]?.title}>
+              {index > 0 && <div className="f-menu-sep" />}
+              {items.map((item) => (
+                <MenuRow
+                  key={item.title}
+                  icon={item.icon}
+                  label={item.title}
+                  action={item.run}
+                />
+              ))}
+            </Fragment>
+          )),
+        );
+      }}
+    >
+      <Icon size={20} strokeWidth={1.75} aria-hidden />
+    </button>
+  );
+}
 function ProjectGroup({
   project,
   rows,
@@ -161,257 +310,434 @@ function ProjectGroup({
   project: Project;
   rows: Channel[];
 }) {
-  const { go, show } = useApp();
-  const [collapsed, setCollapsed] = useState(false);
-  const folders = Array.from(new Set(rows.map((ch) => ch.folderPath))).sort(
-    (a, b) => a.localeCompare(b),
-  );
+  const { go } = useApp();
+  const [collapsed, toggle] = useScreenState(`collapsed:${project.id}`, false);
+  const active = rows.filter((ch) => ch.notificationLevel !== "muted");
+  const mentions = active.reduce((sum, ch) => sum + ch.unreadNotifications, 0);
+  const count = mentions || active.reduce((sum, ch) => sum + ch.unreadCount, 0);
+  const Expand = collapsed ? ChevronRightIcon : ChevronDownIcon;
+  const ordered = [
+    ...rows.filter((c) => !c.folderPath),
+    ...rows
+      .filter((c) => c.folderPath)
+      .sort((a, b) =>
+        (a.folderPath + a.name).localeCompare(b.folderPath + b.name),
+      ),
+  ];
   return (
-    <section className="m-project-menu">
-      <div className="m-project-head">
+    <section className="proj" aria-label={project.name}>
+      <div className="proj-head">
         <button
           type="button"
+          className="f-row"
           aria-expanded={!collapsed}
-          onClick={() => setCollapsed(!collapsed)}
+          onClick={() => toggle(!collapsed)}
         >
-          {collapsed ? (
-            <ChevronRightIcon size={16} />
-          ) : (
-            <ChevronDownIcon size={16} />
-          )}
-          <span className="m-ellipsis">{project.name}</span>
-          {project.visibility === "private" && (
-            <LockKeyholeIcon className="dim" size={14} />
-          )}
-          {collapsed && (
-            <Count value={rows.reduce((n, ch) => n + ch.unreadCount, 0)} />
-          )}
+          <span className="slot">
+            <Expand size={20} aria-hidden />
+          </span>
+          <span className="label f-flex">
+            <span>{project.name}</span>
+            {project.visibility === "private" && (
+              <LockKeyholeIcon aria-label="Private project" size={14} />
+            )}
+          </span>
+          {collapsed && <Unread value={count} badge={mentions > 0} />}
         </button>
-        <IconButton
-          icon={MoreHorizontalIcon}
-          label={`More for ${project.name}`}
-          onClick={() =>
-            show(
-              project.name,
-              <Group>
-                <Row
-                  icon={FolderClosedIcon}
-                  label="Project files"
-                  onClick={() =>
-                    go({ kind: "folder", projectId: project.id, folder: "" })
-                  }
-                />
-                <Row
-                  icon={CirclePlusIcon}
-                  label="Create a channel"
-                  onClick={() =>
-                    show(
-                      "Create a channel",
-                      <ChannelForm projectId={project.id} />,
-                      { nested: true },
-                    )
-                  }
-                />
-                <Row
-                  icon={HashIcon}
-                  label="Browse channels"
-                  onClick={() => go({ kind: "channels" })}
-                />
-              </Group>,
-            )
-          }
-        />
+        <ChannelOptions project={project} />
       </div>
       {!collapsed && (
         <>
-          <Row
-            label="Issues"
-            icon={ListTodoIcon}
+          <button
+            className="f-row child"
+            type="button"
             onClick={() => go({ kind: "issues", projectId: project.id })}
-          />
-          {folders.map((folder) => (
-            <div key={folder} className={folder ? "m-subchannels" : ""}>
-              {folder && <div className="m-folder-label">{folder}</div>}
-              {rows
-                .filter((ch) => ch.folderPath === folder)
-                .map((ch) => (
-                  <ChannelRow key={ch.id} channel={ch} />
-                ))}
-            </div>
+          >
+            <span className="slot">
+              <ListTodoIcon size={20} aria-hidden strokeWidth={1.75} />
+            </span>
+            <span className="label">Issues</span>
+          </button>
+          {ordered.map((channel) => (
+            <ChannelRow channel={channel} child key={channel.id} />
           ))}
         </>
       )}
     </section>
   );
 }
-
+const views = [
+  ["Threads", MessageSquareTextIcon],
+  ["Sent", MessageSquareShareIcon],
+  ["Later", BookmarkIcon],
+  ["My issues", ListTodoIcon],
+] as const;
 export function Home() {
   const ui = useApp(),
     channels = useChannels(),
     projects = useProjects(),
     summary = useSummary();
-  const rows = channels.data ?? [];
+  const rows = channels.data?.filter((ch) => ch.joined && !ch.archived) ?? [];
+  const others = rows.filter(
+    (ch) => !isDirect(ch) && ch.type !== "workspace" && ch.type !== "project",
+  );
+  const byProject = new Map<string, Channel[]>();
+  for (const row of rows)
+    if (row.type === "project" && row.projectId) {
+      const list = byProject.get(row.projectId) ?? [];
+      list.push(row);
+      byProject.set(row.projectId, list);
+    }
   return (
-    <Page className="menu">
-      <Group>
-        <Row
-          icon={MessageSquareTextIcon}
-          label="Threads"
-          trail={<Count value={summary.data?.threads ?? 0} />}
-          onClick={() => ui.go({ kind: "feed", feed: "Threads" })}
-        />
-        <Row
-          icon={SendIcon}
-          label="Sent"
-          onClick={() => ui.go({ kind: "feed", feed: "Sent" })}
-        />
-        <Row
-          icon={BookmarkIcon}
-          label="Later"
-          onClick={() => ui.go({ kind: "feed", feed: "Later" })}
-        />
-        <Row
-          icon={ListTodoIcon}
-          label="My issues"
-          onClick={() => ui.go({ kind: "issues" })}
-        />
-      </Group>
-      <Group
-        title="Workspace"
-        action={
-          <IconButton
-            label="Create a channel"
-            icon={PlusIcon}
-            onClick={() => ui.show("Create a channel", <ChannelForm />)}
+    <Page>
+      <nav className="home-views" aria-label="Views">
+        {views.map(([name, Icon]) => {
+          const n = name === "Threads" ? (summary.data?.threads ?? 0) : 0;
+          return (
+            <button
+              type="button"
+              className={`f-row${n ? " unread" : ""}`}
+              aria-label={n ? `${name}, ${n} unread` : name}
+              key={name}
+              onClick={() =>
+                ui.go(
+                  name === "My issues"
+                    ? { kind: "issues" }
+                    : { kind: "feed", feed: name },
+                )
+              }
+            >
+              <span className="slot">
+                <Icon size={20} strokeWidth={1.75} aria-hidden />
+              </span>
+              <span className="label">{name}</span>
+              <Unread value={n} />
+            </button>
+          );
+        })}
+      </nav>
+      <div className="f-sep" />
+      <section aria-label="Workspace channels" aria-busy={channels.isPending}>
+        <div className="f-section">
+          <h2>Workspace</h2>
+          <ChannelOptions />
+        </div>
+        {channels.isPending ? (
+          <Skeleton single widths={[64, 118, 56]} label="Loading channels" />
+        ) : channels.isError && !channels.data ? (
+          <Problem
+            error={channels.error}
+            retry={() => void channels.refetch()}
           />
-        }
-      >
-        <State query={channels}>
-          {rows
+        ) : (
+          rows
             .filter((ch) => ch.type === "workspace")
-            .map((ch) => (
-              <ChannelRow channel={ch} key={ch.id} />
-            ))}
-        </State>
-        <Row
-          icon={SearchIcon}
-          label="Browse channels"
-          muted
-          onClick={() => ui.go({ kind: "channels" })}
-        />
-      </Group>
-      <Group
-        title="Projects"
-        action={
-          <IconButton
-            label="Browse project files"
-            icon={FolderClosedIcon}
-            onClick={() => ui.choose("files")}
-          />
-        }
+            .map((ch) => <ChannelRow key={ch.id} channel={ch} />)
+        )}
+      </section>
+      <div className="f-sep" />
+      <section
+        aria-label="Projects"
+        aria-busy={projects.isPending || channels.isPending}
       >
-        <State
-          query={projects}
-          empty={!projects.data?.projects.length && "No joined projects yet."}
-        >
-          {projects.data?.projects.map((p) => (
+        <div className="f-section">
+          <h2>Projects</h2>
+        </div>
+        {projects.isPending || channels.isPending ? (
+          <Skeleton
+            single
+            child
+            label="Loading projects"
+            widths={[92, 52, 64, 86]}
+          />
+        ) : projects.isError && !projects.data ? (
+          <Problem
+            error={projects.error}
+            retry={() => void projects.refetch()}
+          />
+        ) : !projects.data?.projects.length ? (
+          <p className="f-note project">
+            Projects you’re added to show up here.
+          </p>
+        ) : (
+          projects.data.projects.map((project) => (
             <ProjectGroup
-              key={p.id}
-              project={p}
-              rows={rows.filter(
-                (ch) => ch.projectId === p.id && ch.type === "project",
-              )}
+              key={project.id}
+              project={project}
+              rows={byProject.get(project.id) ?? []}
             />
-          ))}
-        </State>
-      </Group>
-      {rows.some(
-        (ch) =>
-          ch.type === "file" ||
-          ["table", "schema", "rdb", "metric_view"].includes(ch.type),
-      ) && (
-        <Group title="Discussions">
-          {rows
-            .filter((ch) =>
-              ["table", "schema", "rdb", "metric_view", "file"].includes(
-                ch.type,
-              ),
-            )
-            .map((ch) => (
-              <ChannelRow channel={ch} key={ch.id} detail />
-            ))}
-        </Group>
+          ))
+        )}
+      </section>
+      {others.length > 0 && (
+        <>
+          <div className="f-sep" />
+          <section aria-label="Discussions">
+            <div className="f-section">
+              <h2>Discussions</h2>
+            </div>
+            {others.map((ch) => {
+              const Icon = ch.type === "file" ? FileTextIcon : Table2Icon;
+              return (
+                <button
+                  className={ch.unread ? "f-row2 unread" : "f-row2"}
+                  key={ch.id}
+                  type="button"
+                  onClick={() => ui.go({ kind: "channel", id: ch.id })}
+                >
+                  <span className="slot">
+                    <Icon size={20} aria-hidden strokeWidth={1.75} />
+                  </span>
+                  <span className="text">
+                    <span className="l1">
+                      <b>{ch.name}</b>
+                    </span>
+                    <span className="l2">
+                      <span>
+                        {channelContext(ch, projects.data?.projects) ||
+                          ch.description}
+                      </span>
+                    </span>
+                  </span>
+                  <Unread value={ch.unreadCount} />
+                </button>
+              );
+            })}
+          </section>
+        </>
       )}
     </Page>
   );
 }
 
-export function BrowseChannels() {
-  const [archived, archive] = useState(false);
-  const [filter, set] = useState("");
-  const { show, go } = useApp();
-  const query = useRead(c.listChannels, { archived });
-  const projects = useProjects().data?.projects;
-  const rows = query.data?.filter(
-    (ch) =>
-      ["workspace", "project"].includes(ch.type) &&
-      [ch.name, channelContext(ch, projects), ch.description]
-        .join(" ")
-        .toLowerCase()
-        .includes(filter.toLowerCase()),
+function memberCount(count: number) {
+  return `${count} ${count === 1 ? "member" : "members"}`;
+}
+function BrowseRow({ channel }: { channel: Channel }) {
+  const ui = useApp(),
+    action = useCommand();
+  const { id, joined, name, archived } = channel;
+  const Icon = archived ? ArchiveIcon : HashIcon;
+  const open = () => ui.go({ kind: "channel", id });
+  const count = memberCount(channel.memberCount);
+  const detail = archived
+    ? "Archived"
+    : [count, channel.description].filter(Boolean).join(" · ");
+  return (
+    <div className="browse-row">
+      <button
+        type="button"
+        className="f-row2"
+        aria-label={`# ${name}, ${archived ? "archived" : joined ? "joined" : "not joined"}, ${count}`}
+        onClick={open}
+      >
+        <span className="slot">
+          <Icon size={20} aria-hidden strokeWidth={1.75} />
+        </span>
+        <span className="text">
+          <span className="l1">
+            <b>{name}</b>
+          </span>
+          <span className="l2">
+            <span>{detail}</span>
+          </span>
+        </span>
+        {joined && !archived && (
+          <span className="trail joined">
+            <CheckIcon size={16} aria-hidden />
+            Joined
+          </span>
+        )}
+      </button>
+      {!joined && !archived && (
+        <button
+          type="button"
+          className="f-btn outlined sm join"
+          disabled={action.pending}
+          aria-busy={action.pending}
+          aria-label={`Join # ${name}`}
+          onClick={() =>
+            action.send(c.joinChannel, { channelId: id }, () =>
+              ui.toast(`Joined # ${name}`),
+            )
+          }
+        >
+          {action.pending ? (
+            <LoaderCircleIcon className="spin" size={16} aria-hidden />
+          ) : (
+            "Join"
+          )}
+        </button>
+      )}
+      {action.error && (
+        <JoinFailure
+          channel={channel}
+          retry={() =>
+            action.send(c.joinChannel, { channelId: id }, () =>
+              ui.toast(`Joined # ${name}`),
+            )
+          }
+          error={action.error}
+        />
+      )}
+    </div>
   );
+}
+function JoinFailure({
+  channel,
+  error,
+  retry,
+}: {
+  channel: Channel;
+  error: unknown;
+  retry: () => void;
+}) {
+  const [visible, set] = useState(true);
+  useEffect(() => {
+    const id = setTimeout(() => set(false), 6000);
+    return () => clearTimeout(id);
+  }, []);
+  return visible ? (
+    <div className="f-toast in" role="alert">
+      <span>
+        Couldn’t join # {channel.name}.<small>{messageOf(error)}</small>
+      </span>
+      <button type="button" onClick={retry}>
+        Try again
+      </button>
+    </div>
+  ) : null;
+}
+export function BrowseChannels({ projectId }: { projectId?: string }) {
+  const [archived, archive] = useScreenState("archived", false);
+  const [filter, set] = useScreenState("channel-filter", "");
+  const { go } = useApp();
+  const query = useRead(c.listChannels, { archived });
+  const projects = useProjects();
+  const q = filter.trim().toLowerCase();
+  const groups = useMemo(() => {
+    const byScope = new Map<string | null, Channel[]>();
+    for (const row of query.data ?? []) {
+      // The server's archived flag expands the active set.
+      if (
+        row.archived !== archived ||
+        (row.type !== "workspace" && row.type !== "project") ||
+        (projectId && row.projectId !== projectId)
+      )
+        continue;
+      if (
+        q &&
+        ![row.name, row.description].some((text) =>
+          text.toLowerCase().includes(q),
+        )
+      )
+        continue;
+      const list = byScope.get(row.projectId) ?? [];
+      list.push(row);
+      byScope.set(row.projectId, list);
+    }
+    const scopes = [
+      { id: null, name: "Workspace" },
+      ...(projects.data?.projects ?? []),
+    ];
+    return scopes.flatMap((scope) => {
+      const rows = byScope.get(scope.id);
+      return rows
+        ? [
+            {
+              ...scope,
+              rows: rows.sort(
+                (a, b) =>
+                  Number(b.joined) - Number(a.joined) ||
+                  a.name.localeCompare(b.name),
+              ),
+            },
+          ]
+        : [];
+    });
+  }, [query.data, projects.data, archived, q, projectId]);
+  const loading = query.isPending || projects.isPending;
   return (
     <Page
       header={
-        <Header
-          title="Browse channels"
-          action={
-            <IconButton
-              label="Create a channel"
-              icon={PlusIcon}
-              onClick={() => show("Create a channel", <ChannelForm />)}
+        <>
+          <Header
+            title="Browse channels"
+            context={
+              projects.data?.projects.find((p) => p.id === projectId)?.name
+            }
+            action={
+              <IconButton
+                label="Create a channel"
+                icon={PlusIcon}
+                onClick={() => go({ kind: "newChannel", projectId })}
+              />
+            }
+          />
+          <div className="page-head tight">
+            <Filter
+              value={filter}
+              placeholder="Find a channel"
+              onChange={set}
             />
-          }
-        />
+            <fieldset className="f-seg wide" aria-label="Show">
+              {["Active", "Archived"].map((s, i) => (
+                <button
+                  type="button"
+                  key={s}
+                  aria-pressed={archived === !!i}
+                  onClick={() => archive(!!i)}
+                >
+                  {s}
+                </button>
+              ))}
+            </fieldset>
+          </div>
+        </>
       }
     >
-      <Filter value={filter} placeholder="Find a channel" onChange={set} />
-      <div className="m-line-tabs">
-        {["Active", "Archived"].map((s, i) => (
-          <button
-            type="button"
-            key={s}
-            aria-pressed={archived === !!i}
-            onClick={() => archive(!!i)}
+      <section aria-label="Channels">
+        {loading ? (
+          <Skeleton label="Loading channels" widths={[130, 90, 160, 110]} />
+        ) : query.isError || projects.isError ? (
+          <LoadError
+            title="Couldn’t load channels."
+            error={query.error ?? projects.error}
+            retry={() => {
+              if (query.isError) void query.refetch();
+              if (projects.isError) void projects.refetch();
+            }}
+          />
+        ) : groups.length ? (
+          groups.map((group) => (
+            <section key={group.id ?? "workspace"} aria-label={group.name}>
+              {!projectId && (
+                <div className="f-section">
+                  <h2>{group.name}</h2>
+                </div>
+              )}
+              {group.rows.map((row) => (
+                <BrowseRow key={row.id} channel={row} />
+              ))}
+            </section>
+          ))
+        ) : q ? (
+          <EmptyList
+            title={`No channels match “${filter.trim()}”`}
+            icon={SearchIcon}
           >
-            {s}
-          </button>
-        ))}
-      </div>
-      <State query={query} empty={!rows?.length && "No matching channels."}>
-        <Group>
-          {rows?.map((ch) => (
-            <Row
-              key={ch.id}
-              label={ch.name}
-              icon={HashIcon}
-              detail={
-                channelContext(ch, projects) ||
-                ch.description ||
-                `${ch.memberCount} members`
-              }
-              trail={
-                ch.joined ? (
-                  <CheckCheckIcon aria-label="Joined" size={16} />
-                ) : (
-                  <ChevronRightIcon className="dim" size={16} />
-                )
-              }
-              onClick={() => go({ kind: "channel", id: ch.id })}
-            />
-          ))}
-        </Group>
-      </State>
+            {archived
+              ? "Archived channels only. Switch to Active to search the rest."
+              : "Try another word from the name or description."}
+          </EmptyList>
+        ) : archived ? (
+          <EmptyList icon={ArchiveIcon} title="No archived channels">
+            Channels you archive stay readable here.
+          </EmptyList>
+        ) : (
+          <EmptyList icon={HashIcon} title="No matching channels." />
+        )}
+      </section>
     </Page>
   );
 }
@@ -419,62 +745,80 @@ export function BrowseChannels() {
 export function Directs() {
   const { go, me } = useApp(),
     directs = useDirects();
-  const [filter, set] = useState("");
-  const rows = directs.data?.filter((d) =>
-    nameOf(d, me.member.id).toLowerCase().includes(filter.trim().toLowerCase()),
+  const [filter, set] = useScreenState("dm-filter", "");
+  const list = directs.data ?? [];
+  const people = usePeople();
+  const term = filter.trim().toLowerCase();
+  const rows = list.filter(
+    (d) =>
+      !term ||
+      nameOf(d, me.member.id).toLowerCase().includes(term) ||
+      d.participants.some(
+        (p) =>
+          (p.id !== me.member.id || d.type === "self") &&
+          [p.name, people.people.get(p.id)?.email].some((v) =>
+            v?.toLowerCase().includes(term),
+          ),
+      ),
   );
   return (
-    <Page className="menu">
-      <Group
-        title="Direct messages"
-        action={
-          <IconButton
-            icon={PlusIcon}
-            label="New message"
-            onClick={() => go({ kind: "newDM" })}
-          />
-        }
-      >
-        {(directs.data?.length ?? 0) > 6 && (
+    <Page>
+      <div className="f-title">
+        <h1>Direct messages</h1>
+      </div>
+      {(list.length > 6 || filter) && (
+        <div className="f-searchbar">
           <Filter
             value={filter}
             placeholder="Find a conversation"
             onChange={set}
           />
-        )}
-        <State
-          query={directs}
-          empty={
-            !rows?.length &&
-            (filter ? "No matching conversations." : "No direct messages yet.")
-          }
-        >
-          {rows?.map((d) => (
+        </div>
+      )}
+      <section aria-label="Conversations">
+        <State query={directs}>
+          {rows.map((d) => (
             <ChannelRow key={d.id} channel={d} preview />
           ))}
+          {!rows.length &&
+            (term ? (
+              <EmptyList
+                icon={SearchIcon}
+                title={`No conversations match “${filter.trim()}”`}
+              >
+                Try a first name or an email address.
+              </EmptyList>
+            ) : (
+              <EmptyList
+                icon={MessagesSquareIcon}
+                title="No direct messages yet"
+                action={
+                  <button
+                    type="button"
+                    className="f-btn outlined"
+                    onClick={() => go({ kind: "newDM" })}
+                  >
+                    <SquarePenIcon size={16} aria-hidden />
+                    New message
+                  </button>
+                }
+              >
+                Message anyone in {me.workspace.name}. Only the people in a
+                conversation can see it.
+              </EmptyList>
+            ))}
         </State>
-        {!filter && !rows?.length && (
-          <Row
-            icon={PencilIcon}
-            label="Start a conversation"
-            onClick={() => go({ kind: "newDM" })}
-          />
-        )}
-      </Group>
+      </section>
     </Page>
   );
 }
 
 export function NewDM() {
-  return (
-    <Page header={<Header title="New message" />}>
-      <PeoplePicker />
-    </Page>
-  );
+  return <PeoplePicker />;
 }
 
-export function PeoplePicker({ channel }: { channel?: Channel }) {
-  const { me, api, root, close, go } = useApp();
+function PeoplePicker({ channel }: { channel?: Channel }) {
+  const { me, api, root, popRoute, go, toast } = useApp();
   const task = useTask(),
     cache = useQueryClient(),
     people = usePeople();
@@ -483,31 +827,63 @@ export function PeoplePicker({ channel }: { channel?: Channel }) {
     { channelId: channel?.id ?? "" },
     !!channel,
   );
-  const [ids, setIds] = useState<string[]>([]);
-  const [filter, set] = useState("");
-  const [name, setName] = useState("");
+  const [ids, setIds] = useScreenState<string[]>("recipients", []);
+  const [filter, set] = useScreenState("recipient-query", "");
+  const [name, setName] = useScreenState("group-name", "");
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    input.current?.focus({ preventScroll: true });
+  }, []);
   const groups = useRead(
     c.listDirect,
     { memberIds: ids },
     !channel && ids.length > 1,
   );
-  const visible = useMemo(
-    () =>
-      Array.from(people.people.values()).filter(
+  const group = !channel && ids.length > 1;
+  const term = filter.trim();
+  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(term);
+  const self = me.member.id;
+  const available = useMemo(() => {
+    const members = new Set(existing.data?.map((person) => person.id));
+    return Array.from(people.people.values())
+      .filter(
         (member) =>
           member.active &&
-          (!channel || !existing.data?.some((m) => m.id === member.id)) &&
-          `${member.name} ${member.email}`
-            .toLowerCase()
-            .includes(filter.toLowerCase()),
-      ),
-    [people.people, channel, existing.data, filter],
+          (!channel || (member.id !== self && !members.has(member.id))),
+      )
+      .sort(
+        (a, b) =>
+          Number(a.id === self) - Number(b.id === self) ||
+          a.name.localeCompare(b.name),
+      );
+  }, [people.people, channel, existing.data, self]);
+  const visible = available.filter(
+    (person) =>
+      !term ||
+      `${person.name} ${person.email}`
+        .toLowerCase()
+        .includes(term.toLowerCase()),
   );
+  const unavailable = ids.some((id) => !available.some((p) => p.id === id));
+  const context = channel && roomName(channel, self);
+  const toggle = (id: string) => {
+    if (task.pending) return;
+    setIds((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id],
+    );
+    set("");
+    input.current?.focus({ preventScroll: true });
+  };
   async function start() {
     if (channel) {
       await api.call(c.addMembers, { channelId: channel.id, memberIds: ids });
       void refreshChat(cache);
-      close();
+      popRoute();
+      toast(
+        `Added ${ids.length > 1 ? `${ids.length} people` : people.people.get(ids[0] ?? "")?.name} to ${context}`,
+      );
       return;
     }
     const direct =
@@ -518,51 +894,99 @@ export function PeoplePicker({ channel }: { channel?: Channel }) {
     root("dm", { kind: "channel", id: direct.id });
   }
   return (
-    <div>
-      <Filter value={filter} placeholder="Name or email" onChange={set} />
-      {ids.length > 0 && (
-        <div className="m-selected">
-          {ids.map((id) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setIds(ids.filter((i) => i !== id))}
-            >
-              {people.people.get(id)?.name} ×
-            </button>
-          ))}
+    <Page
+      header={
+        <Header
+          title={channel ? "Add people" : "New message"}
+          context={context}
+        />
+      }
+      footer={
+        <div className="dock-bar">
+          <button
+            type="button"
+            className="f-btn filled wide"
+            disabled={
+              task.pending ||
+              !ids.length ||
+              unavailable ||
+              !people.isSuccess ||
+              (!!channel && !existing.isSuccess)
+            }
+            onClick={() => task.run(start)}
+          >
+            {channel
+              ? ids.length > 1
+                ? `Add ${ids.length} people`
+                : "Add people"
+              : group
+                ? "Create group"
+                : "Message"}
+          </button>
         </div>
+      }
+    >
+      <div className="f-sticky">
+        <div className="f-tokens m-focus-field flush">
+          <span className="to">{channel ? "Add:" : "To:"}</span>
+          {ids.map((id) => {
+            const person = people.people.get(id);
+            if (!person) return null;
+            return (
+              <button
+                key={id}
+                type="button"
+                className="f-token"
+                aria-label={`Remove ${person.name}`}
+                disabled={task.pending}
+                onClick={() => toggle(id)}
+              >
+                <Avatar name={person.name} url={person.avatar} size={24} />
+                <span className="m-ellipsis">{person.name.split(" ")[0]}</span>
+                <span className="x">
+                  <XIcon size={14} strokeWidth={2.2} aria-hidden />
+                </span>
+              </button>
+            );
+          })}
+          <input
+            ref={input}
+            aria-label={channel ? "Add people" : "To"}
+            value={filter}
+            placeholder={ids.length ? "Add more" : "Name or email"}
+            autoComplete="off"
+            autoCapitalize="none"
+            enterKeyHint="done"
+            autoCorrect="off"
+            disabled={task.pending}
+            onChange={(event) => set(event.target.value)}
+          />
+        </div>
+      </div>
+      <Problem error={task.error} />
+      {channel && (
+        <Problem error={existing.error} retry={() => void existing.refetch()} />
       )}
-      {ids.length > 1 && !channel && (
+      {group && (
         <div className="m-form">
           <label>
             Group name (optional)
             <input
               value={name}
+              disabled={task.pending}
               maxLength={80}
               onChange={(e) => setName(e.target.value)}
             />
           </label>
         </div>
       )}
-      <div className="m-picker-action">
-        <button
-          type="button"
-          className="m-primary"
-          disabled={task.pending || !ids.length}
-          onClick={() => task.run(start)}
-        >
-          {channel ? "Add people" : ids.length > 1 ? "Create group" : "Message"}
-        </button>
-      </div>
-      <Problem error={task.error ?? existing.error} />
-      {!!groups.data?.length && ids.length > 1 && (
+      {group && !!groups.data?.length && (
         <Group title="Existing conversations">
           {groups.data.map((d) => (
             <Row
               key={d.id}
               icon={UsersRoundIcon}
-              label={nameOf(d, me.member.id)}
+              label={nameOf(d, self)}
               onClick={() =>
                 task.run(async () => {
                   const opened = await api.call(c.openDirect, {
@@ -576,393 +1000,941 @@ export function PeoplePicker({ channel }: { channel?: Channel }) {
           ))}
         </Group>
       )}
-      <Group title="People">
-        <State query={people} empty={!visible.length && "No matches."}>
-          {visible.map((p) => (
-            <Row
-              key={p.id}
-              label={p.name + (p.id === me.member.id ? " (you)" : "")}
-              detail={p.email}
-              prefix={<Avatar name={p.name} url={p.avatar} />}
-              selected={ids.includes(p.id)}
-              disabled={
-                (channel && (!existing.data || p.id === me.member.id)) ||
-                (p.id === me.member.id &&
-                  ids.length > 0 &&
-                  !ids.includes(p.id)) ||
-                (ids.includes(me.member.id) && p.id !== me.member.id)
-              }
-              onClick={() => {
-                setIds(
-                  ids.includes(p.id)
-                    ? ids.filter((k) => k !== p.id)
-                    : [...ids, p.id],
+      <State query={people}>
+        {(!channel || existing.isSuccess) &&
+          (visible.length ? (
+            <>
+              <div className="f-section">
+                <h2>
+                  {term
+                    ? "Matches"
+                    : channel
+                      ? "People not in this channel"
+                      : "People"}
+                </h2>
+              </div>
+              {visible.map((person) => {
+                const selected = ids.includes(person.id);
+                return (
+                  <button
+                    key={person.id}
+                    className="f-row2 a32"
+                    type="button"
+                    aria-pressed={selected}
+                    disabled={
+                      task.pending ||
+                      (person.id === self && ids.length > 0 && !selected) ||
+                      (ids.includes(self) && person.id !== self)
+                    }
+                    onClick={() => toggle(person.id)}
+                  >
+                    <Avatar name={person.name} url={person.avatar} />
+                    <span className="text">
+                      <span className="l1">
+                        <b>
+                          {person.name}
+                          {person.id === self && (
+                            <span className="you"> (you)</span>
+                          )}
+                        </b>
+                      </span>
+                      <span className="l2">
+                        <span>{person.email}</span>
+                      </span>
+                    </span>
+                    {selected && (
+                      <span className="f-pick">
+                        <CheckIcon size={14} strokeWidth={3} aria-hidden />
+                      </span>
+                    )}
+                  </button>
                 );
-                set("");
-              }}
-            />
+              })}
+            </>
+          ) : term && !channel ? (
+            isEmail ? (
+              <EmptyList
+                icon={UserRoundXIcon}
+                title={`No one in ${me.workspace.name} uses ${term}`}
+              >
+                Direct messages are for people in {me.workspace.name}.
+              </EmptyList>
+            ) : (
+              <EmptyList icon={SearchIcon} title={`No one matches “${term}”`}>
+                Check the spelling or try an email address.
+              </EmptyList>
+            )
+          ) : (
+            <Group title="People">No matches.</Group>
           ))}
-        </State>
-      </Group>
-    </div>
+      </State>
+    </Page>
   );
 }
 
-function ChannelForm({
+type Room = CommandOutput<typeof c.getChannel>;
+function ordinary(ch: Channel) {
+  return ch.type === "workspace" || ch.type === "project";
+}
+function roomName(ch: Channel, me: string) {
+  return isDirect(ch) ? nameOf(ch, me) : `# ${ch.name}`;
+}
+
+export function ChannelPage({
+  id,
+  view,
+}: {
+  id: string;
+  view: "channelDetails" | "editChannel" | "members" | "addPeople";
+}) {
+  const query = useRead(c.getChannel, { channelId: id });
+  const { me } = useApp();
+  const ch = query.data;
+  const title =
+    view === "members"
+      ? "Members"
+      : view === "addPeople"
+        ? "Add people"
+        : view === "editChannel"
+          ? "Edit details"
+          : ch && isDirect(ch)
+            ? "Details"
+            : "Channel details";
+  if (!ch || query.isError)
+    return (
+      <Page header={<Header title={title} />}>
+        <State query={query} />
+      </Page>
+    );
+  if (view === "editChannel" && ch.canManage && !ch.archived)
+    return <ChannelForm channel={ch} />;
+  if (view === "addPeople" && canAdd(ch)) return <PeoplePicker channel={ch} />;
+  return (
+    <Page
+      header={
+        <Header
+          title={
+            view === "members"
+              ? title
+              : isDirect(ch)
+                ? "Details"
+                : "Channel details"
+          }
+          context={view === "members" ? roomName(ch, me.member.id) : undefined}
+        />
+      }
+    >
+      {view === "members" ? <Members channel={ch} /> : <Details channel={ch} />}
+    </Page>
+  );
+}
+
+export function ChannelForm({
   projectId,
   channel,
 }: {
   projectId?: string;
   channel?: Channel;
 }) {
-  const { api, go, close } = useApp(),
+  const ui = useApp(),
     cache = useQueryClient(),
     task = useTask();
-  const [name, setName] = useState(channel?.groupName ?? channel?.name ?? "");
-  const [description, setDescription] = useState(channel?.description ?? "");
-  const [folder, setFolder] = useState("");
+  const project = useProjects().data?.projects.find(
+    (p) => p.id === (channel?.projectId ?? projectId),
+  );
+  const group = channel?.type === "group_dm";
+  const existing = group ? (channel.groupName ?? "") : (channel?.name ?? "");
+  // An untouched field follows live updates and is never sent back as an edit.
+  const [editedName, setName] = useScreenState<string | undefined>(
+    "name",
+    undefined,
+  );
+  const [editedDescription, setDescription] = useScreenState<
+    string | undefined
+  >("description", undefined);
+  const name = editedName ?? existing;
+  const description = editedDescription ?? channel?.description ?? "";
+  const [folder, setFolder] = useScreenState("folder", "");
+  const where =
+    channel?.projectId || projectId ? project?.name : ui.me.workspace.name;
+  const invalid = (!group && !name.trim()) || name.includes("#");
+  const disabled =
+    task.pending ||
+    invalid ||
+    !!(
+      channel &&
+      name.trim() === existing &&
+      description.trim() === channel.description
+    );
+  const fieldError =
+    task.error instanceof RequestError && task.error.code === "name_taken";
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!channel) ref.current?.focus();
+  }, [channel]);
   async function save() {
+    if (disabled) return;
     if (channel) {
-      await api.call(c.updateChannel, {
+      await ui.api.call(c.updateChannel, {
         channelId: channel.id,
-        name,
-        description,
+        ...(editedName !== undefined && name.trim() !== existing
+          ? { name }
+          : {}),
+        ...(!group &&
+        editedDescription !== undefined &&
+        description.trim() !== channel.description
+          ? { description }
+          : {}),
       });
-      close();
+      ui.popRoute();
     } else {
-      const result = await api.call(c.createChannel, {
+      const result = await ui.api.call(c.createChannel, {
         name,
         description,
         projectId,
-        folderPath: folder,
+        folderPath: folder.trim(),
       });
-      go({ kind: "channel", id: result.id });
+      ui.go({ kind: "channel", id: result.id }, true);
     }
     void refreshChat(cache);
   }
   return (
-    <form
-      className="m-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        task.run(save);
-      }}
-    >
-      <label>
-        Name
-        <input
-          value={name}
-          maxLength={80}
-          placeholder="e.g. announcements"
-          onChange={(e) => setName(e.target.value)}
-        />
-      </label>
-      <label>
-        Description (optional)
-        <textarea
-          rows={3}
-          value={description}
-          maxLength={250}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-      </label>
-      {projectId && !channel && (
-        <label>
-          Project folder (optional)
-          <input
-            placeholder="docs"
-            value={folder}
-            onChange={(e) => setFolder(e.target.value)}
-          />
-        </label>
-      )}
-      <Problem error={task.error} />
-      <button
-        type="submit"
-        className="m-primary"
-        disabled={
-          task.pending || (!name.trim() && channel?.type !== "group_dm")
-        }
-      >
-        {channel ? "Save" : "Create channel"}
-      </button>
-    </form>
-  );
-}
-
-const levels = {
-  all: "All messages",
-  mentions: "Mentions",
-  muted: "Mute",
-} as const;
-function Notifications({ channel }: { channel: Channel }) {
-  const action = useCommand();
-  return (
-    <Group>
-      {(Object.keys(levels) as (keyof typeof levels)[]).map((level) => (
-        <Row
-          key={level}
-          label={levels[level]}
-          selected={channel.notificationLevel === level}
-          onClick={() =>
-            action.send(c.setLevel, { channelId: channel.id, level })
+    <Page
+      header={
+        <Header
+          title={channel ? "Edit details" : "New channel"}
+          context={channel ? roomName(channel, ui.me.member.id) : where}
+          action={
+            <button
+              className="ab-text"
+              type="button"
+              disabled={disabled}
+              data-busy={task.pending || undefined}
+              aria-busy={task.pending}
+              onClick={() => task.run(save)}
+            >
+              {channel ? "Save" : "Create"}
+            </button>
           }
-          disabled={action.pending}
         />
-      ))}
-      <Problem error={action.error} />
-    </Group>
+      }
+    >
+      <form
+        className="form-page"
+        onSubmit={(e) => {
+          e.preventDefault();
+          task.run(save);
+        }}
+      >
+        {task.error && !fieldError && (
+          <p className="auth-note bad" role="alert">
+            <CircleAlertIcon size={16} aria-hidden />
+            {messageOf(task.error)}
+          </p>
+        )}
+        {!channel && where && (
+          <p className="f-help">
+            {projectId ? "Members of" : "Everyone in"} {where} can find and join
+            it.
+          </p>
+        )}
+        <div className="f-field">
+          <label htmlFor="room-name">
+            {group ? "Group name" : "Name"}
+            {group && <span>Optional</span>}
+          </label>
+          <div
+            className="f-input m-focus-field"
+            data-invalid={fieldError || undefined}
+          >
+            {!group && <span className="prefix">#</span>}
+            <input
+              id="room-name"
+              ref={ref}
+              maxLength={80}
+              autoCapitalize="none"
+              autoCorrect="off"
+              value={name}
+              aria-label={group ? "Group name" : "Channel name"}
+              aria-invalid={fieldError}
+              aria-describedby={fieldError ? "name-error" : undefined}
+              disabled={task.pending}
+              onChange={(e) => {
+                setName(
+                  e.target.value === existing ? undefined : e.target.value,
+                );
+                if (task.error) task.reset();
+              }}
+              placeholder={
+                group
+                  ? nameOf({ ...channel, groupName: "" }, ui.me.member.id)
+                  : "e.g. launch-plan"
+              }
+              enterKeyHint={group ? "done" : "next"}
+            />
+          </div>
+          {fieldError && (
+            <p className="f-error" id="name-error" role="alert">
+              <CircleAlertIcon size={16} aria-hidden />
+              Couldn’t {channel ? "rename" : "create"} the channel. # {name}{" "}
+              already exists{where ? ` in ${where}` : ""}.
+            </p>
+          )}
+        </div>
+        {!group && (
+          <div className="f-field">
+            <label htmlFor="room-description">
+              Description<span aria-hidden>{description.length}/250</span>
+            </label>
+            <div className="f-input area m-focus-field">
+              <textarea
+                id="room-description"
+                rows={3}
+                disabled={task.pending}
+                maxLength={250}
+                value={description}
+                onChange={(e) =>
+                  setDescription(
+                    e.target.value === channel?.description
+                      ? undefined
+                      : e.target.value,
+                  )
+                }
+                placeholder="What is this channel for?"
+              />
+            </div>
+          </div>
+        )}
+        {!channel && projectId && (
+          <div className="f-field">
+            <label htmlFor="room-folder">
+              Folder<span>Optional</span>
+            </label>
+            <div className="f-input m-focus-field">
+              <input
+                id="room-folder"
+                value={folder}
+                disabled={task.pending}
+                autoCapitalize="none"
+                placeholder="e.g. docs"
+                onChange={(e) => setFolder(e.target.value)}
+              />
+            </div>
+            <p className="f-help">
+              Groups the channel under a folder in {where}.
+            </p>
+          </div>
+        )}
+        <button type="submit" hidden tabIndex={-1} disabled={disabled}>
+          {channel ? "Save" : "Create"}
+        </button>
+      </form>
+    </Page>
   );
 }
 
-function Members({ channel }: { channel: Channel }) {
-  const { show, me } = useApp();
-  const query = useRead(c.listMembers, { channelId: channel.id });
+function canAdd(ch: Channel) {
   return (
-    <Group>
-      {channel.joined &&
-        !channel.archived &&
-        channel.type !== "dm" &&
-        channel.type !== "self" && (
-          <Row
-            label="Add people"
-            icon={UserPlusIcon}
-            onClick={() =>
-              show("Add people", <PeoplePicker channel={channel} />, {
-                large: true,
-                nested: true,
-              })
-            }
+    ch.joined &&
+    !ch.archived &&
+    !ch.isDefault &&
+    (ordinary(ch) || ch.type === "group_dm")
+  );
+}
+function Members({ channel }: { channel: Channel }) {
+  const { show, me, go } = useApp();
+  const query = useRead(c.listMembers, { channelId: channel.id });
+  const agents = useRead(
+    c.listAgents,
+    { channelId: channel.id },
+    ordinary(channel),
+  );
+  const [filter, set] = useScreenState("member-filter", "");
+  const q = filter.trim().toLowerCase();
+  const rows = [
+    ...(query.data ?? []).map((person) => ({ ...person, agent: false })),
+    ...(agents.data ?? []).map((agent) => ({
+      id: agent.id,
+      name: `@${agent.alias}`,
+      active: true,
+      avatar: null,
+      email: "Cloud agent",
+      agent: true,
+    })),
+  ].sort(
+    (a, b) =>
+      Number(b.active) - Number(a.active) || a.name.localeCompare(b.name),
+  );
+  const matches = rows.filter((p) =>
+    `${p.name} ${p.email}`.toLowerCase().includes(q),
+  );
+  return (
+    <>
+      {(rows.length > 8 || filter) && (
+        <div className="f-searchbar f-sticky">
+          <Filter value={filter} onChange={set} placeholder="Find a member" />
+        </div>
+      )}
+      {canAdd(channel) && !q && (
+        <>
+          <button
+            className="f-row ink"
+            type="button"
+            onClick={() => go({ kind: "addPeople", id: channel.id })}
+          >
+            <span className="slot">
+              <UserPlusIcon size={20} aria-hidden strokeWidth={1.75} />
+            </span>
+            <span className="label">Add people</span>
+          </button>
+          <div className="f-sep" />
+        </>
+      )}
+      <State query={query}>
+        <div className="f-section">
+          <h2>
+            {q
+              ? `${matches.length} of ${rows.length}`
+              : memberCount(channel.memberCount)}
+          </h2>
+        </div>
+        {matches.map((p) => {
+          const body = (
+            <>
+              {p.agent ? (
+                <span className="f-avatar agent s32">
+                  <BotIcon size={16} aria-hidden />
+                </span>
+              ) : (
+                <Avatar name={p.name} url={p.avatar} />
+              )}
+              <span className="text">
+                <span className="l1">
+                  <b>
+                    {p.name}
+                    {p.id === me.member.id && (
+                      <span className="you"> (you)</span>
+                    )}
+                  </b>
+                </span>
+                <span className="l2">
+                  <span>{p.active ? p.email : "Deactivated"}</span>
+                </span>
+              </span>
+            </>
+          );
+          return p.agent || !p.active ? (
+            <div className="f-row2 a32" key={p.id}>
+              {body}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="f-row2 a32"
+              key={p.id}
+              onClick={() =>
+                p.id === me.member.id
+                  ? go({ kind: "profile" })
+                  : show(p.name, <MessagePerson id={p.id} />, {
+                      subtitle: p.email,
+                    })
+              }
+            >
+              {body}
+            </button>
+          );
+        })}
+        {q && !matches.length && (
+          <EmptyList
+            icon={SearchIcon}
+            title={`No members match “${filter.trim()}”`}
           />
         )}
-      <State query={query}>
-        {query.data?.map((p) => (
-          <Row
-            key={p.id}
-            disabled={!p.active}
-            label={p.name + (p.id === me.member.id ? " (you)" : "")}
-            detail={p.email}
-            prefix={<Avatar name={p.name} url={p.avatar} />}
-            onClick={() =>
-              show(p.name, <MessagePerson id={p.id} />, { nested: true })
-            }
-          />
-        ))}
       </State>
-    </Group>
+    </>
   );
 }
-
 export function MessagePerson({ id }: { id: string }) {
   const action = useCommand(),
-    { root } = useApp();
-  return (
-    <Group>
-      <Row
-        label="Send a message"
-        icon={SendIcon}
-        disabled={action.pending}
-        onClick={() =>
-          action.send(c.openDirect, { memberId: id }, (direct) =>
-            root("dm", { kind: "channel", id: direct.id }),
-          )
-        }
+    copy = useCopy(),
+    { root, close, me, go } = useApp();
+  const member = usePeople().people.get(id);
+  if (id === me.member.id)
+    return (
+      <MenuRow
+        label="Edit profile"
+        icon={PencilIcon}
+        action={() => go({ kind: "profile" })}
       />
+    );
+  return (
+    <>
+      {member?.active !== false && (
+        <MenuRow
+          label="Send a message"
+          icon={SendIcon}
+          disabled={action.pending}
+          action={() =>
+            action.send(c.openDirect, { memberId: id }, (direct) =>
+              root("dm", { kind: "channel", id: direct.id }),
+            )
+          }
+        />
+      )}
+      {member?.active && member.email && (
+        <MenuRow
+          label="Copy email"
+          icon={CopyIcon}
+          action={() => {
+            copy(member.email);
+            close();
+          }}
+        />
+      )}
       <Problem error={action.error} />
-    </Group>
+    </>
   );
 }
+type Mode = "leave" | "archive" | "unarchive" | "hide";
+const levels = { all: "All messages", mentions: "Mentions", muted: "Mute" };
+const subModes = {
+  events: "Show as events",
+  threads: "Show threads",
+  hidden: "Hide",
+};
 function ChannelConfirmation({
   channel,
   mode,
 }: {
   channel: Channel;
-  mode: "leave" | "archive" | "unarchive" | "hide";
+  mode: Mode;
 }) {
   const ui = useApp(),
-    action = useCommand();
-  const title = {
-    leave: "Leave channel",
-    archive: "Archive channel",
-    unarchive: "Unarchive channel",
-    hide: "Close conversation",
-  }[mode];
-  const description = {
+    task = useCommand();
+  const message = {
     leave: "You’ll stop receiving messages from this channel.",
     archive:
-      "Members will still see previous messages. New posts and replies will be unavailable.",
+      "Members can still read it. Nobody can post or reply until it’s unarchived.",
     unarchive: "Members will be able to post again.",
     hide: "This will hide the conversation until the next message.",
-  }[mode];
+  };
   return (
     <Confirm
-      description={description}
-      action={title}
+      description={message[mode]}
+      action={
+        {
+          leave: "Leave",
+          archive: "Archive",
+          unarchive: "Unarchive",
+          hide: "Close conversation",
+        }[mode]
+      }
       danger={mode !== "unarchive"}
-      pending={action.pending}
-      error={action.error}
+      error={task.error}
+      pending={task.pending}
       onAccept={() => {
         const input = { channelId: channel.id };
         const done = () => ui.root(isDirect(channel) ? "dm" : "home");
-        if (mode === "leave") action.send(c.leaveChannel, input, done);
-        if (mode === "archive") action.send(c.archiveChannel, input, done);
-        if (mode === "unarchive") action.send(c.unarchiveChannel, input, done);
-        if (mode === "hide") action.send(c.closeDirect, input, done);
+        if (mode === "archive") task.send(c.archiveChannel, input, done);
+        if (mode === "unarchive")
+          task.send(c.unarchiveChannel, input, () => {
+            ui.close();
+            ui.toast("Channel unarchived");
+          });
+        if (mode === "leave") task.send(c.leaveChannel, input, done);
+        if (mode === "hide") task.send(c.closeDirect, input, done);
       }}
     />
   );
 }
-export function ChannelActions({ channel }: { channel: Channel }) {
+type Choice = MenuEntry & { icon: LucideIcon; value?: string; page?: boolean };
+function useChannelChoices(
+  ch: Channel | Room,
+  where: "quick" | "menu" | "details",
+) {
   const ui = useApp(),
     copy = useCopy(),
-    action = useCommand();
-  const { data } = useRead(c.getChannel, { channelId: channel.id });
-  const channelId = channel.id,
-    dm = isDirect(channel);
-  const confirm = (
-    mode: "leave" | "archive" | "unarchive" | "hide",
-    title: string,
-  ) =>
-    ui.show(title, <ChannelConfirmation channel={channel} mode={mode} />, {
-      nested: true,
+    task = useCommand();
+  const id = ch.id,
+    direct = isDirect(ch),
+    quick = where === "quick",
+    detail = where === "details",
+    regular = ordinary(ch);
+  const canManage = "canManage" in ch && ch.canManage;
+  const room = roomName(ch, ui.me.member.id);
+  const confirm = (mode: Mode) =>
+    ui.show(
+      {
+        leave: "Leave",
+        archive: "Archive",
+        unarchive: "Unarchive",
+        hide: "Close",
+      }[mode] +
+        " " +
+        room +
+        "?",
+      <ChannelConfirmation channel={ch} mode={mode} />,
+      { dialog: true },
+    );
+  const go = (kind: "members" | "editChannel" | "channelDetails") => () =>
+    ui.go({ kind, id });
+  const nav: Choice[] = [],
+    settings: Choice[] = [],
+    manage: Choice[] = [],
+    exit: Choice[] = [];
+  const unread: Choice = {
+    title: "Mark as read",
+    image: "envelope.open",
+    icon: MailOpenIcon,
+    run: () => task.send(c.markRead, { channelId: id }),
+  };
+  const copyLink: Choice = {
+    title: "Copy link",
+    image: "link",
+    icon: LinkIcon,
+    run: () => {
+      copy(`${ui.api.origin}/#/channel/${id}`);
+      ui.close();
+    },
+  };
+  const open: Choice = {
+    title: direct ? "Conversation details" : "Channel details",
+    image: "info.circle",
+    icon: InfoIcon,
+    run: go("channelDetails"),
+    page: true,
+  };
+  if (!quick) {
+    if (!detail && (direct || regular)) nav.push(open);
+    if (regular || ch.type === "group_dm")
+      nav.push({
+        title: "Members",
+        image: "person.2",
+        icon: UsersRoundIcon,
+        value: detail ? String(ch.memberCount) : memberCount(ch.memberCount),
+        run: go("members"),
+        page: true,
+      });
+    nav.push({
+      title: direct ? "Search in conversation" : "Search in channel",
+      image: "magnifyingglass",
+      icon: SearchIcon,
+      run: () => ui.go({ kind: "search", channel: id }),
     });
+    if (detail) nav.push(copyLink);
+  }
+  const hasUnread =
+    ch.joined &&
+    (ch.unread || ch.unreadCount > 0 || ch.unreadNotifications > 0);
+  if (quick && hasUnread) nav.push(unread);
+  if (ch.joined && ch.type !== "self" && (regular || direct)) {
+    const options = direct
+      ? (["all", "muted"] as const)
+      : (["all", "mentions", "muted"] as const);
+    (quick ? nav : settings).push({
+      title: "Notifications",
+      image: "bell",
+      icon: BellIcon,
+      value: levels[ch.notificationLevel],
+      children: [
+        options.map((level) => ({
+          title: levels[level],
+          selected: level === ch.notificationLevel,
+          run: () => task.send(c.setLevel, { channelId: id, level }),
+        })),
+      ],
+    });
+  }
+  if (
+    !quick &&
+    ch.joined &&
+    ch.type === "project" &&
+    "projectFamily" in ch &&
+    ch.projectFamily?.children.length
+  ) {
+    settings.push({
+      title: "Sub-channel activity",
+      image: "list.bullet.indent",
+      icon: ListTreeIcon,
+      value: subModes[ch.subChannelDisplay ?? "events"],
+      children: [
+        (["events", "threads", "hidden"] as const).map((mode) => ({
+          title: subModes[mode],
+          selected: mode === (ch.subChannelDisplay ?? "events"),
+          run: () => task.send(c.setSubChannelDisplay, { channelId: id, mode }),
+        })),
+      ],
+    });
+  }
+  if (!quick && hasUnread) settings.push(unread);
+  if (quick) {
+    nav.push(copyLink);
+    settings.push(open);
+  } else if (!detail) settings.push(copyLink);
+  if (!quick && canManage && (regular || ch.type === "group_dm")) {
+    if (!ch.archived)
+      manage.push({
+        title: "Edit details",
+        icon: PencilIcon,
+        image: "pencil",
+        run: go("editChannel"),
+        page: true,
+      });
+    if (regular && !ch.isDefault)
+      manage.push({
+        title: ch.archived ? "Unarchive channel" : "Archive channel",
+        icon: ArchiveIcon,
+        image: "archivebox",
+        destructive: !ch.archived,
+        run: () => confirm(ch.archived ? "unarchive" : "archive"),
+      });
+  }
+  if (direct && ch.type !== "self")
+    exit.push({
+      title: "Close conversation",
+      icon: XIcon,
+      image: "xmark",
+      run: () => confirm("hide"),
+    });
+  if (canAdd(ch))
+    exit.push({
+      title: direct ? "Leave conversation" : "Leave channel",
+      icon: LogOutIcon,
+      image: "rectangle.portrait.and.arrow.right",
+      destructive: true,
+      run: () => confirm("leave"),
+    });
+  return {
+    groups: [nav, settings, manage, exit].filter((group) => group.length),
+    task,
+  };
+}
+export function useChannelMenu(channel: Channel | Room, quick = false) {
+  const { groups, task } = useChannelChoices(channel, quick ? "quick" : "menu");
+  const { toast } = useApp();
+  useEffect(() => {
+    if (appleUI && task.error) toast(messageOf(task.error));
+  }, [toast, task.error]);
+  return groups;
+}
+function ChoiceRow({
+  item,
+  detail,
+  channel,
+  busy,
+}: {
+  item: Choice;
+  detail: boolean;
+  channel: Channel;
+  busy: boolean;
+}) {
+  const ui = useApp();
+  const { title, icon: Icon, value, children, run, page, destructive } = item;
+  const apple = useAppleContext(title, children);
+  const open = (button: HTMLButtonElement) => {
+    if (!children) {
+      run?.();
+      return;
+    }
+    if (appleUI) {
+      apple.present(button);
+      return;
+    }
+    ui.show(
+      title,
+      <ChannelOptionsList
+        channel={channel}
+        sub={title === "Sub-channel activity"}
+      />,
+      { nested: true, subtitle: roomName(channel, ui.me.member.id) },
+    );
+  };
+  const Chevron = children ? ChevronsUpDownIcon : ChevronRightIcon;
+  return (
+    <button
+      type="button"
+      className={
+        detail
+          ? "f-row ink" +
+            (value ? " setting" : "") +
+            (destructive ? " danger" : "")
+          : "f-menu-row"
+      }
+      disabled={busy}
+      data-danger={destructive || undefined}
+      data-apple-trigger={apple.token}
+      onClick={(event) => open(event.currentTarget)}
+    >
+      {detail ? (
+        <span className="slot">
+          <Icon aria-hidden size={20} strokeWidth={1.75} />
+        </span>
+      ) : (
+        <Icon aria-hidden size={20} strokeWidth={1.75} />
+      )}
+      {value && detail ? (
+        <span className="lv">
+          <span className="label">{title}</span>
+          <span className="value">{value}</span>
+        </span>
+      ) : (
+        <span className="label">{title}</span>
+      )}
+      {!detail && value && <em>{value}</em>}
+      {(children || (page && detail)) && (
+        <span className="chev">
+          <Chevron aria-hidden size={16} />
+        </span>
+      )}
+    </button>
+  );
+}
+function ChannelOptionsList({
+  channel,
+  sub,
+}: {
+  channel: Channel;
+  sub: boolean;
+}) {
+  const { groups, task } = useChannelChoices(channel, "menu");
+  const rows = groups
+    .flat()
+    .find(
+      (item) => item.title === (sub ? "Sub-channel activity" : "Notifications"),
+    )?.children?.[0];
   return (
     <>
-      {channel.description && (
-        <p className="m-description">{channel.description}</p>
-      )}
-      <Problem error={action.error} />
-      <Group>
+      {rows?.map((item) => (
         <Row
-          label="Members"
-          icon={UsersRoundIcon}
-          trail={<Count value={channel.memberCount} />}
-          arrow
-          onClick={() =>
-            ui.show("Members", <Members channel={channel} />, { nested: true })
-          }
+          key={item.title}
+          label={item.title}
+          selected={item.selected}
+          disabled={task.pending}
+          onClick={item.run}
         />
-        {channel.joined && (
-          <Row
-            label="Notifications"
-            icon={BellIcon}
-            arrow
-            trail={<small>{levels[channel.notificationLevel]}</small>}
-            onClick={() =>
-              ui.show("Notifications", <Notifications channel={channel} />, {
-                nested: true,
-              })
-            }
-          />
-        )}
-        <Row
-          label="Search this conversation"
-          icon={SearchIcon}
-          onClick={() => ui.go({ kind: "search", channel: channel.id })}
-        />
-        <Row
-          label="Copy link"
-          icon={LinkIcon}
-          onClick={() => {
-            copy(`${ui.api.origin}/#/channel/${channel.id}`);
-            ui.close();
-          }}
-        />
-        {channel.joined && channel.unread && (
-          <Row
-            label="Mark as read"
-            icon={MailIcon}
-            onClick={() => action.send(c.markRead, { channelId })}
-          />
-        )}
-      </Group>
-      {channel.type === "project" && channel.joined && (
-        <Group title="Sub-channel activity">
-          {(["events", "threads", "hidden"] as const).map((mode) => (
-            <Row
-              key={mode}
-              label={
-                {
-                  events: "Show activity",
-                  threads: "Show threads",
-                  hidden: "Hide",
-                }[mode]
-              }
-              selected={(channel.subChannelDisplay ?? "events") === mode}
-              onClick={() =>
-                action.send(c.setSubChannelDisplay, { channelId, mode })
-              }
-            />
-          ))}
-        </Group>
-      )}
-      {data?.canManage && !channel.archived && (
-        <Group>
-          <Row
-            label="Edit details"
-            icon={PencilIcon}
-            onClick={() =>
-              ui.show("Edit details", <ChannelForm channel={channel} />, {
-                nested: true,
-              })
-            }
-          />
-        </Group>
-      )}
-      <Group>
-        {!dm && data?.canManage && !channel.isDefault && (
-          <Row
-            icon={ArchiveIcon}
-            label={channel.archived ? "Unarchive channel" : "Archive channel"}
-            onClick={() =>
-              channel.archived
-                ? confirm("unarchive", "Unarchive channel?")
-                : confirm("archive", "Archive channel?")
-            }
-          />
-        )}
-        {dm && channel.type !== "self" && (
-          <Row
-            label="Close conversation"
-            icon={InboxIcon}
-            onClick={() => confirm("hide", "Close conversation?")}
-          />
-        )}
-        {channel.joined &&
-          (!dm || channel.type === "group_dm") &&
-          !channel.isDefault &&
-          !channel.archived && (
-            <Row
-              danger
-              icon={LogOutIcon}
-              label={dm ? "Leave conversation" : "Leave channel"}
-              onClick={() =>
-                confirm("leave", dm ? "Leave conversation?" : "Leave channel?")
-              }
-            />
-          )}
-      </Group>
+      ))}
+      <Problem error={task.error} />
     </>
   );
 }
-
-export function Join({ channel }: { channel: Channel }) {
-  const action = useCommand();
+export function ChannelActions({
+  channel,
+  quick = false,
+  detail = false,
+}: {
+  channel: Channel | Room;
+  quick?: boolean;
+  detail?: boolean;
+}) {
+  const { groups, task } = useChannelChoices(
+    channel,
+    quick ? "quick" : detail ? "details" : "menu",
+  );
   return (
-    <div className="m-join">
-      {!channel.joined && !channel.archived && !isDirect(channel) ? (
+    <>
+      {groups.map((group, index) => (
+        <Fragment key={group[0]?.title}>
+          {index > 0 && <div className={detail ? "f-sep" : "f-menu-sep"} />}
+          {group.map((item) => (
+            <ChoiceRow
+              key={item.title}
+              item={item}
+              detail={detail}
+              channel={channel}
+              busy={task.pending}
+            />
+          ))}
+        </Fragment>
+      ))}
+      <Problem error={task.error} />
+    </>
+  );
+}
+function Details({ channel: ch }: { channel: Room }) {
+  const { me } = useApp(),
+    project = useProjects().data?.projects.find((p) => p.id === ch.projectId);
+  const person =
+    ch.participants.find((p) => p.id !== me.member.id) ?? me.member;
+  const people = usePeople();
+  return (
+    <>
+      <div className="details-head">
+        {isDirect(ch) ? (
+          <>
+            {ch.type === "group_dm" ? (
+              <span className="f-avatar group">
+                <UsersRoundIcon size={20} aria-hidden />
+              </span>
+            ) : (
+              <Avatar name={person.name} url={person.avatar} size={72} />
+            )}
+            <h1>{nameOf(ch, me.member.id)}</h1>
+            {ch.type !== "group_dm" && (
+              <div className="ctx">
+                {ch.type === "self"
+                  ? "Notes only you can see"
+                  : people.people.get(person.id)?.email}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <h1>
+              <HashIcon size={22} aria-hidden />
+              <span>{ch.name}</span>
+            </h1>
+            <div className="ctx">
+              {project ? channelContext(ch, [project]) : "Workspace channel"}
+              {project?.visibility === "private" && (
+                <>
+                  {" "}
+                  · <LockKeyholeIcon size={14} aria-hidden /> Private project
+                </>
+              )}
+              {ch.archived && " · Archived"}
+            </div>
+            {ch.description && <p>{ch.description}</p>}
+          </>
+        )}
+      </div>
+      <ChannelActions channel={ch} detail />
+      {ch.isDefault && !isDirect(ch) && (
+        <p className="f-note">
+          Everyone in {project?.name ?? me.workspace.name} is in # {ch.name}. It
+          can’t be left or archived.
+        </p>
+      )}
+    </>
+  );
+}
+export function Join({ channel }: { channel: Channel }) {
+  const ui = useApp();
+  const task = useCommand();
+  if (ui.route.kind === "discussion" && channel.canPost && !channel.archived)
+    return (
+      <Composer
+        channel={channel}
+        discussion={ui.route.discussion}
+        canPost={channel.canPost}
+        onSent={() => {}}
+      />
+    );
+  return (
+    <div className="dock-bar m-join">
+      {!channel.joined && !channel.archived && ordinary(channel) ? (
         <>
+          <p>
+            You’re reading # {channel.name}. Join to post and get notifications.
+          </p>
           <button
             type="button"
-            className="m-outline"
-            disabled={action.pending}
-            onClick={() =>
-              action.send(c.joinChannel, { channelId: channel.id })
-            }
+            className="f-btn filled wide"
+            disabled={task.pending}
+            onClick={() => task.send(c.joinChannel, { channelId: channel.id })}
           >
             Join channel
           </button>
-          <Problem error={action.error} />
+          <Problem error={task.error} />
         </>
       ) : (
         <small>
@@ -973,113 +1945,4 @@ export function Join({ channel }: { channel: Channel }) {
       )}
     </div>
   );
-}
-
-export function useChannelMenu(
-  channel: Channel | CommandOutput<typeof c.getChannel>,
-) {
-  const ui = useApp(),
-    copy = useCopy(),
-    action = useCommand();
-  const channelId = channel.id,
-    dm = isDirect(channel);
-  const toast = ui.toast;
-  useEffect(() => {
-    if (action.error && appleUI) toast(messageOf(action.error));
-  }, [action.error, toast]);
-  const menu: MenuEntry[] = [
-    {
-      title: "Members",
-      image: "person.2",
-      run: () => ui.show("Members", <Members channel={channel} />),
-    },
-    {
-      title: "Search this conversation",
-      image: "magnifyingglass",
-      run: () => ui.go({ kind: "search", channel: channelId }),
-    },
-    {
-      title: "Copy link",
-      image: "link",
-      run: () => copy(`${ui.api.origin}/#/channel/${channelId}`),
-    },
-  ];
-  const settings: MenuEntry[] = [],
-    leave: MenuEntry[] = [];
-  if (channel.joined) {
-    if (channel.unread)
-      menu.push({
-        title: "Mark as read",
-        image: "envelope.open",
-        run: () => action.send(c.markRead, { channelId }),
-      });
-    settings.push({
-      title: "Notifications",
-      image: "bell",
-      children: [
-        (Object.keys(levels) as (keyof typeof levels)[]).map((level) => ({
-          title: levels[level],
-          selected: channel.notificationLevel === level,
-          run: () => action.send(c.setLevel, { channelId, level }),
-        })),
-      ],
-    });
-    if (channel.type === "project")
-      settings.push({
-        title: "Sub-channel activity",
-        image: "rectangle.3.group.bubble.left",
-        children: [
-          (["events", "threads", "hidden"] as const).map((mode) => ({
-            title: {
-              events: "Show activity",
-              threads: "Show threads",
-              hidden: "Hide",
-            }[mode],
-            selected: (channel.subChannelDisplay ?? "events") === mode,
-            run: () => action.send(c.setSubChannelDisplay, { channelId, mode }),
-          })),
-        ],
-      });
-  }
-  const confirm = (
-    mode: "leave" | "archive" | "unarchive" | "hide",
-    title: string,
-  ) => ui.show(title, <ChannelConfirmation channel={channel} mode={mode} />);
-  if ("canManage" in channel && channel.canManage) {
-    if (!channel.archived)
-      settings.push({
-        title: "Edit details",
-        image: "pencil",
-        run: () => ui.show("Edit details", <ChannelForm channel={channel} />),
-      });
-    if (!dm && !channel.isDefault)
-      leave.push({
-        title: channel.archived ? "Unarchive channel" : "Archive channel",
-        image: "archivebox",
-        run: () =>
-          channel.archived
-            ? confirm("unarchive", "Unarchive channel?")
-            : confirm("archive", "Archive channel?"),
-      });
-  }
-  if (dm && channel.type !== "self")
-    leave.push({
-      title: "Close conversation",
-      image: "xmark",
-      run: () => confirm("hide", "Close conversation?"),
-    });
-  if (
-    channel.joined &&
-    (!dm || channel.type === "group_dm") &&
-    !channel.isDefault &&
-    !channel.archived
-  )
-    leave.push({
-      title: dm ? "Leave conversation" : "Leave channel",
-      image: "rectangle.portrait.and.arrow.right",
-      destructive: true,
-      run: () =>
-        confirm("leave", dm ? "Leave conversation?" : "Leave channel?"),
-    });
-  return [menu, settings, leave];
 }

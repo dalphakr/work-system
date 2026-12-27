@@ -1,4 +1,5 @@
 import type { Channel, Thread } from "./api";
+import type { Discussion } from "./discussion";
 
 export type Tab = "home" | "dm" | "notes" | "files" | "data";
 export type Route =
@@ -7,11 +8,19 @@ export type Route =
         | "home"
         | "dm"
         | "notes"
-        | "channels"
         | "settings"
+        | "profile"
+        | "notices"
         | "about"
         | "newDM";
     }
+  | {
+      kind: "channelDetails" | "editChannel" | "members" | "addPeople";
+      id: string;
+    }
+  | { kind: "newChannel"; projectId?: string }
+  | { kind: "channels"; projectId?: string }
+  | { kind: "discussion"; discussion: Discussion; title: string }
   | { kind: "files" }
   | { kind: "data" }
   | { kind: "feed"; feed: "Threads" | "Sent" | "Later" }
@@ -19,8 +28,15 @@ export type Route =
   | {
       kind: "thread";
       id: string;
+      target?: string;
       reply?: boolean;
       section?: "Replies" | "Shares" | "Issues" | "Files";
+    }
+  | {
+      kind: "pick";
+      pick: "from" | "in" | "sent";
+      origin: number;
+      selected?: string;
     }
   | { kind: "search"; channel?: string; query?: string }
   | { kind: "folder"; projectId: string; folder: string }
@@ -29,22 +45,28 @@ export type Route =
       projectId: string;
       path: string;
       line?: number;
+      endLine?: number;
+      refOrigin?: { kind: "project" } | { kind: "pull"; pullId: string };
       ref?: string;
       page?: number;
     }
   | { kind: "attachment"; id: string; name: string; page?: number }
-  | { kind: "database"; rdbId: string; schema?: string }
+  | { kind: "database"; rdbId: string; branch?: string; schema?: string }
   | {
       kind: "table";
       rdbId: string;
+      branch?: string;
       schema: string;
       table: string;
       entity?: string;
+      row?: string[];
+      entityLink?: { entity: string; entityId: string; key: string[] };
     }
-  | { kind: "metric"; rdbId: string; name: string }
+  | { kind: "metric"; rdbId: string; branch?: string; name: string }
   | {
       kind: "entity";
       rdbId: string;
+      branch?: string;
       name: string;
       entityId: string;
       key: string[];
@@ -154,4 +176,31 @@ export function displayTime(iso: string) {
     dateStyle: "medium",
     timeStyle: "short",
   });
+}
+
+/** Read a reply at its position in the conversation. Opening its own thread is an explicit separate action. */
+export function threadEntry(
+  id: string,
+  parent?: string | null,
+): Extract<Route, { kind: "thread" }> {
+  return parent && parent !== id
+    ? { kind: "thread", id: parent, target: id }
+    : { kind: "thread", id };
+}
+
+export function relativeTime(iso: string, now = new Date()) {
+  const date = new Date(iso);
+  const minutes = Math.floor((now.getTime() - date.getTime()) / 60000);
+  if (!Number.isFinite(minutes)) return "";
+  if (minutes < 1) return "Now";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
+  const day = new Date(now);
+  day.setHours(0, 0, 0, 0);
+  day.setDate(day.getDate() - 1);
+  if (date >= day) return "Yesterday";
+  day.setDate(day.getDate() - 5);
+  return date >= day
+    ? date.toLocaleDateString("en-US", { weekday: "short" })
+    : postDate(iso, now);
 }

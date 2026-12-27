@@ -1,0 +1,150 @@
+import { CircleAlertIcon, type LucideIcon, RotateCwIcon } from "lucide-react";
+import type { ReactNode } from "react";
+import { messageOf } from "./api";
+
+export function EmptyList({
+  icon: Icon,
+  title,
+  children,
+  action,
+}: {
+  icon: LucideIcon;
+  title: string;
+  children?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="f-empty" role="status">
+      <Icon size={24} aria-hidden strokeWidth={1.75} />
+      <b>{title}</b>
+      {children && <p>{children}</p>}
+      {action}
+    </div>
+  );
+}
+export function LoadError({
+  title,
+  error,
+  retry,
+}: {
+  title: string;
+  error: unknown;
+  retry: () => unknown;
+}) {
+  return (
+    <div className="f-problem" role="alert">
+      <span className="slot">
+        <CircleAlertIcon aria-hidden size={20} strokeWidth={1.75} />
+      </span>
+      <span>
+        {title} {messageOf(error)}
+      </span>
+      <button
+        className="f-btn outlined"
+        type="button"
+        onClick={() => void retry()}
+      >
+        <RotateCwIcon size={16} aria-hidden />
+        Try again
+      </button>
+    </div>
+  );
+}
+export function Skeleton({
+  widths,
+  label,
+  lead = "icon",
+  child = false,
+  single = false,
+}: {
+  widths: number[];
+  label: string;
+  lead?: "icon" | "avatar";
+  child?: boolean;
+  single?: boolean;
+}) {
+  return (
+    <div role="status" aria-busy="true">
+      <span className="f-sr">{label}</span>
+      {widths.map((width, i) => (
+        <div
+          key={width}
+          aria-hidden
+          className={
+            single
+              ? `f-row${child && i > 0 ? " child" : ""}`
+              : `f-row2${lead === "avatar" ? " line" : ""}`
+          }
+        >
+          {lead === "icon" ? (
+            <span className="slot">
+              <i className="f-skel icon" />
+            </span>
+          ) : (
+            <i
+              className="f-skel circle"
+              style={{ width: 40, height: 40, flex: "none" }}
+            />
+          )}
+          {single ? (
+            <i className="f-skel" style={{ width }} />
+          ) : (
+            <span className="text" style={{ gap: 10 }}>
+              <i className="f-skel" style={{ width }} />
+              <i
+                className="f-skel"
+                style={{
+                  width: lead === "icon" ? "70%" : `${60 + ((i * 13) % 30)}%`,
+                }}
+              />
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Unread({
+  value,
+  badge = false,
+}: {
+  value: number;
+  badge?: boolean;
+}) {
+  return value > 0 ? (
+    <span className={badge ? "f-count" : "f-num"}>
+      {value > 99 ? "99+" : value}
+    </span>
+  ) : null;
+}
+
+export function MenuRow({
+  icon: Icon,
+  label,
+  action,
+  danger,
+  detail,
+  disabled,
+}: {
+  icon: LucideIcon;
+  label: string;
+  action: () => void;
+  danger?: boolean;
+  detail?: ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className="f-menu-row"
+      data-danger={danger || undefined}
+      disabled={disabled}
+      onClick={action}
+    >
+      <Icon size={20} aria-hidden strokeWidth={1.75} />
+      <span>{label}</span>
+      {detail && <em>{detail}</em>}
+    </button>
+  );
+}

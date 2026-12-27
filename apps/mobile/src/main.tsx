@@ -2,17 +2,17 @@ import {
   QueryClient,
   QueryClientProvider,
   useQuery,
-  useQueryClient,
 } from "@tanstack/react-query";
 import { accountCommands } from "@work-system/protocol/account";
 import {
-  BellIcon,
+  CheckCheckIcon,
   ChevronDownIcon,
-  DatabaseIcon,
-  FolderClosedIcon,
-  HouseIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  LoaderCircleIcon,
+  ScrollTextIcon,
   SearchIcon,
-  SendIcon,
+  SquarePenIcon,
 } from "lucide-react";
 import {
   Component,
@@ -26,19 +26,37 @@ import {
 import { createRoot } from "react-dom/client";
 import {
   Connect,
+  Opening,
   type OpenWorkspace,
+  Profile,
   restore,
   Settings,
   SignOut,
   WorkspaceMenu,
 } from "./account";
 import { Workspace } from "./api";
-import { BrowseChannels, Directs, Home, NewDM } from "./channels";
+import {
+  BrowseChannels,
+  ChannelForm,
+  ChannelPage,
+  Directs,
+  Home,
+  NewDM,
+} from "./channels";
 import { DataScreen } from "./data/data";
 import { clearDrafts } from "./drafts";
 import { FileScreen } from "./files/files";
-import { Activity, Feed, Issues, Search } from "./inbox";
-import { useAppleBar, useAppleTabs } from "./ios";
+import { DirectVisit, DiscussionScreen } from "./foundation-discussion";
+import { SystemTabs, TabBar } from "./foundation-tabs";
+import {
+  Activity,
+  DirectoryPicker,
+  Feed,
+  Issues,
+  MarkAll,
+  Search,
+} from "./inbox";
+import { useAppleBar } from "./ios";
 import { useLive } from "./live";
 import {
   appleUI,
@@ -54,119 +72,45 @@ import {
   type Route,
   rootNavigation,
   type Tab,
-  tabs,
 } from "./navigation";
 import { ChannelScreen, ThreadDetail } from "./timeline";
-import {
-  Avatar,
-  Header,
-  IconButton,
-  Loading,
-  Page,
-  Problem,
-  Sheet,
-  type SheetContent,
-} from "./ui";
+import { Header, IconButton, Page, Sheet, type SheetContent } from "./ui";
 import {
   useApp,
+  useCopy,
+  useRead,
   useSummary,
   WorkspaceContext,
   type WorkspaceUI,
 } from "./workspace";
 import "./mobile.css";
 
-const tabIcons = {
-  home: HouseIcon,
-  dm: SendIcon,
-  notes: BellIcon,
-  files: FolderClosedIcon,
-  data: DatabaseIcon,
-};
-const labels = {
-  home: "Home",
-  dm: "Direct messages",
-  notes: "Notifications",
-  files: "Project Files",
-  data: "Structured Data",
-};
-
-function TabBar() {
-  const { tab, choose } = useApp();
-  const summary = useSummary().data;
-  return (
-    <nav className="m-tabs" aria-label="Navigation">
-      {tabs.map((key) => {
-        const Icon = tabIcons[key];
-        const unread =
-          key === "dm"
-            ? summary?.dm
-            : key === "home"
-              ? summary?.home
-              : key === "notes"
-                ? summary?.notifications
-                : 0;
-        const dot =
-          key === "home" && summary?.unreadChannelIds.length && !unread;
-        return (
-          <button
-            key={key}
-            type="button"
-            aria-current={key === tab ? "page" : undefined}
-            aria-label={labels[key]}
-            aria-description={
-              unread ? `${unread} unread` : dot ? "Unread" : undefined
-            }
-            onClick={() => choose(key)}
-          >
-            <span>
-              <Icon
-                aria-hidden
-                size={21}
-                strokeWidth={key === tab ? 2 : 1.75}
-              />
-              {unread || dot ? (
-                <span
-                  className={
-                    key === "notes" || !unread ? "m-tab-dot" : "m-tab-count"
-                  }
-                  aria-hidden
-                >
-                  {key === "notes" || !unread
-                    ? null
-                    : unread > 99
-                      ? "99+"
-                      : unread}
-                </span>
-              ) : null}
-            </span>
-          </button>
-        );
-      })}
-    </nav>
-  );
-}
-
-function SystemTabs({ root, overlay }: { root: boolean; overlay: boolean }) {
-  const { tab, choose } = useApp();
-  const summary = useSummary().data;
-  useAppleTabs(
-    tab,
-    root,
-    {
-      home:
-        summary?.home || ((summary?.unreadChannelIds.length ?? 0) > 0 ? -1 : 0),
-      dm: summary?.dm ?? 0,
-      notes: summary?.notifications ? -1 : 0,
-      files: 0,
-      data: 0,
-    },
-    choose,
-    overlay,
-  );
-  return null;
-}
 function RootHeader() {
-  const { me, show, go } = useApp();
+  const { me, show, go, tab } = useApp();
+  const summary = useSummary().data;
+  const newMessage = () => go({ kind: "newDM" });
+  const markRead = () =>
+    show("Mark everything as read?", <MarkAll />, { dialog: true });
+  const canRead = !!(
+    summary?.notifications ||
+    summary?.home ||
+    summary?.threads ||
+    summary?.dm ||
+    summary?.unreadChannelIds.length
+  );
+  const search = () => go({ kind: "search" });
+  const contextual =
+    tab === "dm"
+      ? { title: "New message", image: "square.and.pencil", run: newMessage }
+      : tab === "notes"
+        ? {
+            title: "Mark all as read",
+            image: "checkmark.circle",
+            run: markRead,
+            disabled: !canRead,
+          }
+        : null;
+
   useAppleBar({
     root: true,
     title: me.workspace.name,
@@ -175,7 +119,7 @@ function RootHeader() {
         {
           title: me.member.name,
           image: "person.crop.circle",
-          run: () => go({ kind: "settings" }),
+          run: () => go({ kind: "profile" }),
         },
       ],
       [
@@ -195,32 +139,59 @@ function RootHeader() {
           title: "Sign out",
           image: "rectangle.portrait.and.arrow.right",
           destructive: true,
-          run: () => show("Sign out?", <SignOut />),
+          run: () =>
+            show(`Sign out of ${me.workspace.name}?`, <SignOut />, {
+              dialog: true,
+            }),
         },
       ],
     ],
-    action: {
-      title: "Search",
-      image: "magnifyingglass",
-      run: () => go({ kind: "search" }),
-    },
+    actions: [
+      ...(contextual ? [contextual] : []),
+      { title: "Search", image: "magnifyingglass", run: search },
+    ],
   });
   if (appleUI) return null;
   return (
-    <header className="m-header m-root-header">
+    <header className="f-appbar">
       <button
+        className="ab-ws"
         type="button"
-        className="m-workspace"
-        onClick={() => show("Workspace", <WorkspaceMenu />)}
+        onClick={() => show(me.workspace.name, <WorkspaceMenu />)}
       >
-        <Avatar name={me.workspace.name.slice(0, 1)} size={24} />
+        <span
+          className="f-mark"
+          aria-hidden
+          style={{ width: 28, height: 28, fontSize: 14 }}
+        >
+          {Array.from(me.workspace.name)[0]?.toUpperCase()}
+        </span>
         <span>{me.workspace.name}</span>
-        <ChevronDownIcon size={17} />
+        <ChevronDownIcon size={16} aria-hidden />
       </button>
+      <span className="ab-spacer" />
+      {tab === "dm" && (
+        <IconButton
+          icon={SquarePenIcon}
+          className="ab-btn"
+          label="New message"
+          onClick={newMessage}
+        />
+      )}
+      {tab === "notes" && (
+        <IconButton
+          icon={CheckCheckIcon}
+          className="ab-btn"
+          label="Mark all as read"
+          disabled={!canRead}
+          onClick={markRead}
+        />
+      )}
       <IconButton
+        className="ab-btn"
         label="Search"
         icon={SearchIcon}
-        onClick={() => go({ kind: "search" })}
+        onClick={search}
       />
     </header>
   );
@@ -230,24 +201,45 @@ function Screen({ route }: { route: Route }) {
   switch (route.kind) {
     case "home":
       return <Home />;
+    case "newChannel":
+      return <ChannelForm projectId={route.projectId} />;
+    case "channelDetails":
+    case "members":
+    case "editChannel":
+    case "addPeople":
+      return <ChannelPage id={route.id} view={route.kind} />;
     case "channels":
-      return <BrowseChannels />;
+      return <BrowseChannels projectId={route.projectId} />;
     case "dm":
       return <Directs />;
     case "newDM":
       return <NewDM />;
     case "notes":
       return <Activity />;
+    case "pick":
+      return <DirectoryPicker route={route} />;
     case "search":
       return <Search route={route} />;
     case "issues":
       return <Issues projectId={route.projectId} />;
     case "feed":
       return <Feed feed={route.feed} />;
+    case "discussion":
+      return <DiscussionScreen route={route} />;
     case "channel":
-      return <ChannelScreen route={route} />;
+      return (
+        <>
+          <DirectVisit route={route} />
+          <ChannelScreen route={route} />
+        </>
+      );
     case "thread":
-      return <ThreadDetail route={route} />;
+      return (
+        <>
+          <DirectVisit route={route} />
+          <ThreadDetail route={route} />
+        </>
+      );
     case "data":
     case "database":
     case "table":
@@ -259,6 +251,10 @@ function Screen({ route }: { route: Route }) {
     case "file":
     case "attachment":
       return <FileScreen route={route} />;
+    case "profile":
+      return <Profile />;
+    case "notices":
+      return <Notices />;
     case "settings":
       return <Settings />;
     case "about":
@@ -267,23 +263,58 @@ function Screen({ route }: { route: Route }) {
 }
 
 function About() {
+  const { go } = useApp(),
+    copy = useCopy();
+  const server = useRead(accountCommands.getInfo, {}, true, "identity");
+  const version = `Version 0.1.0${server.data ? ` · Server ${server.data.version}` : ""}`;
+  return (
+    <Page header={<Header title="About" />}>
+      <div className="about-head">
+        <img src="./icon.png" width={64} height={64} alt="" />
+        <b>Work System</b>
+        <small>{version}</small>
+      </div>
+      <div className="f-sep" />
+      <button
+        className="f-row ink"
+        type="button"
+        onClick={() => go({ kind: "notices" })}
+      >
+        <span className="slot">
+          <ScrollTextIcon aria-hidden strokeWidth={1.75} size={20} />
+        </span>
+        <span className="label">Third-party notices</span>
+        <span className="chev">
+          <ChevronRightIcon size={16} aria-hidden />
+        </span>
+      </button>
+      <button
+        className="f-row ink"
+        type="button"
+        onClick={() => copy(`Work System ${version}`)}
+      >
+        <span className="slot">
+          <CopyIcon size={20} strokeWidth={1.75} aria-hidden />
+        </span>
+        <span className="label">Copy version details</span>
+      </button>
+    </Page>
+  );
+}
+function Notices() {
   const [notices, setNotices] = useState("");
   useEffect(() => {
     void fetch("./notices.txt")
-      .then((r) => r.text())
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return r.text();
+      })
       .then(setNotices)
       .catch(() => setNotices("Couldn't load license information."));
   }, []);
   return (
-    <Page header={<Header title="About Work System" />}>
-      <div className="m-form">
-        <h2>Work System</h2>
-        <p>Mobile · 0.1.0</p>
-        <details>
-          <summary>License and third-party notices</summary>
-          <pre className="m-notices">{notices || "Loading…"}</pre>
-        </details>
-      </div>
+    <Page header={<Header title="Third-party notices" />}>
+      <pre className="notices">{notices || "Loading…"}</pre>
     </Page>
   );
 }
@@ -308,7 +339,10 @@ function useAppearance() {
       try {
         localStorage.setItem("appearance", appearance);
       } catch {}
-      void native("appearance", { dark }).catch(() => {});
+      void native("appearance", {
+        dark,
+        system: appearance === "system",
+      }).catch(() => {});
     }
     apply();
     query.addEventListener("change", apply);
@@ -320,9 +354,11 @@ function useAppearance() {
 function Phone({
   registration,
   leave,
+  appearance,
 }: {
   registration: OpenWorkspace;
   leave: () => Promise<void>;
+  appearance: ReturnType<typeof useAppearance>;
 }) {
   const { api, session, link } = registration;
   const identity = useQuery({
@@ -341,7 +377,6 @@ function Phone({
     initialData: session,
   });
   const me = identity.data;
-  const cache = useQueryClient();
   const connection = useLive(api);
   const [nav, navigate] = useState(() =>
     link?.destination
@@ -350,7 +385,8 @@ function Phone({
   );
   const [sheets, setSheets] = useState<SheetContent[]>([]);
   const [notice, notify] = useState("");
-  const appearance = useAppearance();
+
+  const recent = useRef<string[]>([]);
   const scroll = useRef(new Map<number, number>());
   const screens = useRef(new Map<number, Map<string, unknown>>());
   useLayoutEffect(() => {
@@ -367,11 +403,18 @@ function Phone({
   const touch = useRef<{ x: number; y: number } | undefined>(undefined);
   const entry = active(nav);
   const isRoot = !nav.stacks[nav.tab].length;
+  const [imeVisible, setImeVisible] = useState(false);
+  const hasTabs =
+    !imeVisible &&
+    (isRoot ||
+      ["channels", "feed", "issues", "folder"].includes(entry.route.kind));
   const back = useCallback(() => {
     if (sheets.length) {
       setSheets((v) => v.slice(0, -1));
       return;
     }
+    if (!window.dispatchEvent(new Event("reader-back", { cancelable: true })))
+      return;
     if (isRoot && nav.tab === "home") {
       if (api.platform === "android") void native("minimize").catch(() => {});
       return;
@@ -382,6 +425,8 @@ function Phone({
     () =>
       observe((e) => {
         if (e.event === "back") back();
+        if (e.event === "insets" && typeof e.keyboard === "number")
+          setImeVisible(e.keyboard > 0);
       }),
     [back],
   );
@@ -406,10 +451,14 @@ function Phone({
   function choose(tab: Tab) {
     setSheets([]);
     if (nav.tab === tab) {
+      if (!isRoot) {
+        navigate((v) => ({ ...v, stacks: { ...v.stacks, [tab]: [] } }));
+        return;
+      }
       document
         .querySelector(".m-page .m-scroll")
         ?.scrollTo({ top: 0, behavior: "smooth" });
-      void cache.invalidateQueries({ type: "active" });
+      return;
     }
     navigate((v) => ({ ...v, tab }));
   }
@@ -422,21 +471,40 @@ function Phone({
     entryId: entry.id,
     tab: nav.tab,
     scroll: scroll.current,
+    recent: recent.current,
     screens: screens.current,
     close: () => setSheets([]),
     back,
+    popRoute: () => {
+      setSheets([]);
+      navigate((v) => (active(v).id === entry.id && entry.id > 0 ? pop(v) : v));
+    },
     toast: notify,
     signOut: leave,
     choose,
     show(title, body, options) {
       setSheets((s) => [
         ...(options?.nested ? s : []),
-        { title, body, large: options?.large },
+        {
+          title,
+          body,
+          large: options?.large,
+          dialog: options?.dialog,
+          subtitle: options?.subtitle,
+        },
       ]);
     },
     go(route, replace) {
       setSheets([]);
-      navigate((v) => push(v, route, replace));
+      navigate((v) => {
+        const jump =
+          route.kind === "channelDetails" && active(v).route.kind !== "channel";
+        return push(
+          jump ? push(v, { kind: "channel", id: route.id }) : v,
+          route,
+          replace,
+        );
+      });
     },
     root(tab, route) {
       setSheets([]);
@@ -448,10 +516,10 @@ function Phone({
   };
   return (
     <WorkspaceContext.Provider value={ui}>
-      {appleUI && <SystemTabs root={isRoot} overlay={sheets.length > 0} />}
+      {appleUI && <SystemTabs root={hasTabs} overlay={sheets.length > 0} />}
       <main
         className="m-shell"
-        data-root={isRoot || undefined}
+        data-root={hasTabs || undefined}
         onTouchStart={(e) => {
           const point = e.touches[0];
           touch.current =
@@ -478,22 +546,26 @@ function Phone({
       >
         {isRoot && <RootHeader />}
         {connection === "offline" && (
-          <div className="m-status" role="status">
+          <div className="f-net" role="status">
+            <LoaderCircleIcon size={16} aria-hidden className="spin" />
             Reconnecting…
           </div>
         )}
-        <Boundary key={entry.id} onReset={back}>
+        <Boundary
+          key={entry.id}
+          onReset={isRoot && nav.tab === "home" ? undefined : back}
+        >
           <Screen route={entry.route} />
         </Boundary>
-        {isRoot && !appleUI && <TabBar />}
+        {hasTabs && !appleUI && <TabBar />}
+        {notice && (
+          <div className="f-toast in" role="status">
+            {notice}
+          </div>
+        )}
       </main>
       {sheets.length > 0 && (
         <Sheet sheets={sheets} close={ui.close} back={back} />
-      )}
-      {notice && (
-        <div role="status" className="m-toast">
-          {notice}
-        </div>
       )}
     </WorkspaceContext.Provider>
   );
@@ -515,7 +587,7 @@ const makeCache = () =>
 
 type Stage =
   | { kind: "starting" }
-  | { kind: "failed"; error: unknown }
+  | { kind: "failed"; error: unknown; platform?: Platform }
   | {
       kind: "connect";
       platform: Platform;
@@ -525,6 +597,7 @@ type Stage =
     }
   | { kind: "open"; registration: OpenWorkspace; cache: QueryClient };
 function App() {
+  const appearance = useAppearance();
   const [bootstrap] = useState(makeCache);
   const [stage, setStage] = useState<Stage>({ kind: "starting" });
   const open = useCallback((registration: OpenWorkspace) => {
@@ -558,7 +631,8 @@ function App() {
         if ("session" in current) open(current);
         else setStage({ kind: "connect", saved: current, platform });
       } catch (problem) {
-        setStage({ kind: "connect", origin, platform, problem });
+        api.dispose();
+        setStage({ kind: "failed", error: problem, platform });
       }
     } catch (error) {
       setStage({ kind: "failed", error });
@@ -567,10 +641,19 @@ function App() {
   useEffect(() => {
     void start();
   }, [start]);
-  if (stage.kind === "starting")
-    return <Loading label="Opening Work System…" />;
-  if (stage.kind === "failed")
-    return <Problem error={stage.error} retry={start} />;
+  if (stage.kind === "starting") return <Opening />;
+  if (stage.kind === "failed") {
+    const platform = stage.platform;
+    return (
+      <Opening
+        error={stage.error}
+        retry={start}
+        change={
+          platform ? () => setStage({ kind: "connect", platform }) : undefined
+        }
+      />
+    );
+  }
   if (stage.kind === "connect")
     return (
       <QueryClientProvider client={bootstrap}>
@@ -595,7 +678,11 @@ function App() {
   }
   return (
     <QueryClientProvider client={stage.cache}>
-      <Phone registration={stage.registration} leave={leave} />
+      <Phone
+        registration={stage.registration}
+        leave={leave}
+        appearance={appearance}
+      />
     </QueryClientProvider>
   );
 }
@@ -620,13 +707,45 @@ class Boundary extends Component<
               this.props.onReset ? this.props.onReset() : location.reload()
             }
           >
-            Go back
+            {this.props.onReset ? "Go back" : "Try again"}
           </button>
         </div>
       );
     return this.props.children;
   }
 }
+document.documentElement.dataset.input = "touch";
+window.addEventListener(
+  "pointerdown",
+  () => {
+    document.documentElement.dataset.input = "touch";
+  },
+  true,
+);
+window.addEventListener(
+  "keydown",
+  (event) => {
+    if (
+      !event.isComposing &&
+      (event.key === "Tab" ||
+        (!document.activeElement?.matches(
+          "input,textarea,[contenteditable=true]",
+        ) &&
+          [
+            "ArrowUp",
+            "ArrowDown",
+            "ArrowLeft",
+            "ArrowRight",
+            "Home",
+            "End",
+            "Enter",
+            " ",
+          ].includes(event.key)))
+    )
+      document.documentElement.dataset.input = "keyboard";
+  },
+  true,
+);
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing mobile root.");
 createRoot(root).render(

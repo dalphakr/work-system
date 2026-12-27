@@ -31,12 +31,18 @@ export interface WorkspaceUI {
   entryId: number;
   go: (route: Route, replace?: boolean) => void;
   back: () => void;
+  popRoute: () => void;
   choose: (tab: Tab) => void;
   root: (tab: Tab, route?: Route) => void;
   show: (
     title: string,
     body: ReactNode,
-    options?: { nested?: boolean; large?: boolean },
+    options?: {
+      nested?: boolean;
+      large?: boolean;
+      dialog?: boolean;
+      subtitle?: string;
+    },
   ) => void;
   close: () => void;
   toast: (message: string) => void;
@@ -44,6 +50,7 @@ export interface WorkspaceUI {
   appearance: "system" | "light" | "dark";
   setAppearance: (value: "system" | "light" | "dark") => void;
   scroll: Map<number, number>;
+  recent: string[];
   screens: Map<number, Map<string, unknown>>;
   connection: "online" | "offline" | "connecting";
 }
