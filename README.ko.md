@@ -43,33 +43,107 @@ Work System은 이 두 대화를 하나로 연결합니다. **팀의 스레드�
 
 ### 스레드와 채널
 
-봄 세일 종료를 닷새 앞두고 Anna가 마케팅팀과 남은 예산을 어디에 쓸지 논의합니다. James는 **유튜브 광고비 1,000달러를 메타로 옮기자**고 제안합니다. Mina는 언제부터 새 예산을 적용할지 묻습니다.
+**어떤 답글에서든 새 스레드를 열 수 있습니다.** 봄 세일이 닷새 남았을 때 James가 유튜브 광고비 1,000달러를 메타로 옮기자고 제안합니다. Mina는 언제부터 적용할지 묻습니다. 동료들은 Mina의 질문에 답하며 적용일을 정하고, Anna는 James의 제안에서 예산을 확인합니다.
 
-[프로젝트 채널](https://work-system.dalpha.so/ko/docs/threads/channels/)에서는 **답글마다 새 스레드를 열 수 있습니다.** 동료들이 Mina의 질문 아래에서 적용 시점을 정하는 동안 Anna는 James의 제안 아래에서 계산을 확인합니다.
+필요한 답글만 팔로우해 [Home → Threads](https://work-system.dalpha.so/ko/docs/navigation/inbox/)에서 모아 보세요. 결론이 나면 [Send to channel](https://work-system.dalpha.so/ko/docs/threads/writing/)로 답글을 보낼 수 있습니다. 같은 답글이 원래 질문 아래와 [프로젝트 채널](https://work-system.dalpha.so/ko/docs/threads/channels/)에 함께 표시됩니다.
 
 ### AI 모델과 Agent
 
-Anna는 제안이 올라온 자리에서 [비공개 AI 대화](https://work-system.dalpha.so/ko/docs/agents/run/)를 시작합니다. 파일을 고치기 전에 예산부터 계산해 달라고 요청합니다. Agent가 기획서를 읽고 채널별 금액을 변경 전후로 나란히 보여줍니다. 총예산은 **30,000달러** 그대로입니다.
+Anna가 James의 제안에서 **Write with AI**를 선택합니다. [Codex나 Claude Code](https://work-system.dalpha.so/ko/docs/agents/local/)가 앞서 나눈 대화와 Mac에 있는 기획서를 바탕으로 채널별 예산을 계산합니다. Anna는 변경 전후 금액을 나란히 놓고 총액이 **30,000달러**로 유지되는지 확인합니다.
 
 <p align="center">
   <a href="docs/assets/readme/spring-sale-thread-ko.webp"><img width="396" src="docs/assets/readme/spring-sale-thread-ko.webp" alt="마케팅 채널에서 Anna의 질문과 James의 제안이 팀의 결정으로 이어진 모습입니다."></a>
   <a href="docs/assets/readme/spring-sale-agent-ko.webp"><img width="396" src="docs/assets/readme/spring-sale-agent-ko.webp" alt="비공개 스레드에 Agent의 작업 기록과 채널별 예산 비교표가 보입니다."></a>
 </p>
 
-- **혼자 검토할 때**는 내 Mac에서 [Codex나 Claude Code](https://work-system.dalpha.so/ko/docs/agents/local/)를 실행하세요. [Agent가 참고한 내용](https://work-system.dalpha.so/ko/docs/agents/context/)을 확인하고, 사이드 대화에서 다른 방법도 시도한 뒤 [결과를 공유](https://work-system.dalpha.so/ko/docs/threads/private/)할 수 있습니다.
-- **팀이 함께 일할 때**는 공개 스레드에서 [클라우드 Agent](https://work-system.dalpha.so/ko/docs/agents/cloud/)를 멘션하세요. 작업에 승인이 필요하면 같은 자리에서 검토할 수 있습니다. [공용 모델](https://work-system.dalpha.so/ko/docs/agents/models/)은 채널을 요약하고 변경 제안의 설명을 작성합니다.
+- **답변의 근거를 확인하세요.** [Context](https://work-system.dalpha.so/ko/docs/agents/context/)를 열면 Agent가 어떤 글을 받았는지 알 수 있습니다. 작업 기록에는 읽은 파일과 실행한 명령이 남습니다.
+- **다른 선택지도 시험해 보세요.** 첫 작업이 진행되는 동안 [비공개 사이드 대화](https://work-system.dalpha.so/ko/docs/agents/run/)를 열어 더 적은 금액을 옮기는 안을 검토할 수 있습니다. 두 대화는 같은 작업 폴더를 씁니다.
+- **팀에 보여줄 범위를 정하세요.** 원래 논의에서 [공개할 답글을 선택](https://work-system.dalpha.so/ko/docs/threads/private/)하고 작업 기록을 포함할지 따로 정할 수 있습니다.
+
+처음부터 팀과 함께 작업하려면 공개 스레드에서 [클라우드 Agent](https://work-system.dalpha.so/ko/docs/agents/cloud/)를 멘션하세요. 승인 요청도 그 자리에서 확인할 수 있습니다. [공용 모델](https://work-system.dalpha.so/ko/docs/agents/models/)은 채널을 요약하고 변경 제안의 초안을 씁니다.
 
 ### 프로젝트와 Git
 
-팀이 예산을 옮기기로 결정하면 Anna가 합의한 답글을 [이슈 MKT-001](https://work-system.dalpha.so/ko/docs/projects/issues/)로 만듭니다. 처음 던진 질문과 Anna가 공유한 계산 결과, 팀의 결정이 한곳에 남습니다.
+**팀의 결정을 기록한 답글을 그대로 [이슈 MKT-001](https://work-system.dalpha.so/ko/docs/projects/issues/)로 만듭니다.** Anna가 담당자와 기한을 지정합니다. 나중에 합류한 동료는 이슈 바로 위에서 결정 과정을 읽을 수 있습니다.
 
-프로젝트마다 GitHub 저장소 하나를 연결합니다. [기존 작업 폴더를 연결](https://work-system.dalpha.so/ko/docs/projects/setup/)하거나 저장소를 복제하세요. MKT-001에서 **Set as current issue**를 선택하면 Work System이 해당 브랜치를 만들거나 그 브랜치로 전환합니다.
+[GitHub 저장소와 작업 폴더를 연결](https://work-system.dalpha.so/ko/docs/projects/setup/)하고 **Set as current issue**를 선택하면 해당 이슈의 브랜치에서 작업을 시작합니다. 다른 이슈로 전환할 때 수정 사항을 가져갈 수도 있고, 현재 브랜치에 남겨 뒀다가 돌아와서 이어갈 수도 있습니다.
+
+#### 댓글에서 변경 제안까지
+
+Anna는 **MKT-001에 답글로** [변경 제안(PR)](https://work-system.dalpha.so/ko/docs/projects/changes/)을 올립니다. Git에 있는 기획서 `brief.md`와 PostgreSQL의 `ad_sets` 테이블을 한 번에 검토할 수 있습니다.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/spring-sale-decision-ko-dark.png">
+  <img width="100%" src="docs/assets/readme/spring-sale-decision-ko.png" alt="Anna의 첫 질문과 예산을 옮기기로 한 결정이 이슈 MKT-001로 이어집니다. 답글로 올린 PR에 기획서와 광고 세트 테이블이 함께 보입니다.">
+</picture>
+
+#### PR Summary
+
+기획서에서 1,000달러를 옮기는 데 왜 테이블의 세 행이 바뀌었을까요? 공용 모델이 변경 사항을 목적별로 묶어 설명하고 관련 파일과 줄 번호를 표시합니다. 파일을 펼치면 [해당 부분의 변경 내역](https://work-system.dalpha.so/ko/docs/projects/reviews/)이 보입니다. 열람 권한이 있는 데이터베이스는 각각 따로 요약됩니다.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/spring-sale-summary-ko-dark.png">
+  <img width="100%" src="docs/assets/readme/spring-sale-summary-ko.png" alt="PR Summary에 기획서의 7~10번째 줄과 하루 200달러를 메타 광고 두 건에 나누는 이유가 표시됩니다.">
+</picture>
+
+[봄 세일 예제로 첫 변경 제안하기 →](https://work-system.dalpha.so/ko/docs/start/first-change/)
+
+### Structured Data
+
+워크스페이스에 내장된 PostgreSQL을 사용하거나 [기존 데이터베이스를 연결](https://work-system.dalpha.so/ko/docs/data/databases/)하세요. 이슈 브랜치에서 [테이블](https://work-system.dalpha.so/ko/docs/data/tables/)의 셀을 수정하거나 SQL을 실행하고, 원본에 적용하기 전에 팀의 검토를 받을 수 있습니다.
+
+#### 데이터베이스 변경 PR
+
+유튜브 광고 중 Prospecting만 중지하고, 리타기팅은 하루 80달러를 유지해야 합니다. Mina는 [변경된 행에 직접 댓글](https://work-system.dalpha.so/ko/docs/data/changes/)을 남깁니다. 다음 검토자는 그 자리에서 새 메타 광고 두 건에 하루 100달러씩 배정된 것도 확인할 수 있습니다.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/spring-sale-rows-ko-dark.png">
+  <img width="100%" src="docs/assets/readme/spring-sale-rows-ko.png" alt="유튜브 광고의 상태가 active에서 paused로 바뀐 행에 Mina가 댓글을 남겼습니다. 새 메타 광고 두 건의 하루 예산은 각각 100달러입니다.">
+</picture>
+
+셀 하나에도 댓글을 달 수 있고, 테이블 구조가 바뀌면 변경 전후를 비교할 수 있습니다. **데이터만 바꾸는 PR**은 GitHub 계정이나 Git 저장소 없이도 만들고 병합할 수 있습니다.
+
+#### Markdown에서 실행하는 SQL
+
+중지한 광고에도 하루 예산 200달러가 남아 있습니다. 모든 행을 더하면 이 금액을 두 번 세게 됩니다. Anna는 [집행 중인 광고만 합산하는 쿼리](https://work-system.dalpha.so/ko/docs/data/queries/)를 씁니다. 같은 쿼리가 일반 스레드에서는 원본 데이터를, PR 설명에서는 **변경안을 적용했을 때의 예산**을 차트로 보여줍니다.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/spring-sale-query-ko-dark.png">
+  <img width="100%" src="docs/assets/readme/spring-sale-query-ko.png" alt="MKT-001에서 집행 중인 광고만 합산하는 쿼리와 차트입니다. 구글은 564달러, 메타는 1,152달러, 틱톡은 520달러, 유튜브는 80달러입니다.">
+</picture>
+
+유튜브의 하루 예산이 200달러 줄고 메타는 그만큼 늘어납니다. 닷새 동안 1,000달러를 옮겨도 하루 합계는 **2,316달러**로 유지됩니다.
+
+<details>
+<summary>내 워크스페이스의 이슈로 차트 만들어 보기</summary>
+
+아래 내용을 Markdown 파일이나 스레드에 붙여 넣으세요. 내장 뷰 `work_system.issues`에서 내가 볼 수 있는 이슈를 상태별로 집계합니다.
+
+````markdown
+```sql issues_by_status
+SELECT status, count(*) AS total
+FROM work_system.issues
+GROUP BY status
+ORDER BY total DESC, status
+```
+
+{% bar_chart data="issues_by_status" x="status" y="total" title="상태별 이슈 수" /%}
+````
+
+</details>
+
+[Entity](https://work-system.dalpha.so/ko/docs/data/entities/)에 광고 세트 ID를 지정하면 광고 설정과 지출 내역, 관련 대화를 한곳에서 볼 수 있습니다. 하루 예산의 계산 기준은 [Metric](https://work-system.dalpha.so/ko/docs/data/metrics/)에 한 번 정의해 여러 보고서에서 재사용할 수 있습니다.
 
 ### 프로젝트 파일
 
-Anna가 Mac에서 `brief.md`의 예산표를 고칩니다. 동료는 [새 예산의 적용일을 적은 문장에 댓글](https://work-system.dalpha.so/ko/docs/files/comments/)을 달 수 있습니다. 댓글은 Work System에 남고, 파일은 일반 Markdown으로 유지됩니다.
+**평소 쓰는 편집기와 Work System, 로컬 Agent가 같은 파일을 편집합니다.** [작업 폴더를 연결](https://work-system.dalpha.so/ko/docs/files/browse/)하고 여기서 `brief.md`를 저장하면 기존 편집기와 `git diff`에서도 변경 사항을 볼 수 있습니다.
 
-[기본 앱 네 가지](plugins)가 함께 설치됩니다. 각 화면을 누르면 크게 볼 수 있습니다.
+문장이나 코드 한 줄을 선택해 [댓글을 남기세요](https://work-system.dalpha.so/ko/docs/files/comments/). 동료가 댓글의 인용문을 누르면 해당 위치로 이동합니다. 댓글은 Work System에 남고 원본 파일에는 표시가 추가되지 않습니다.
+
+[기본 앱 네 가지](plugins)로 문서와 코드를 편집하고 PDF, 이미지, 오디오, 동영상을 열 수 있습니다.
+
+<details>
+<summary>Markdown, Text Editor, PDF, Media 화면 보기</summary>
 
 | [Markdown](https://work-system.dalpha.so/ko/docs/files/markdown/) | [Text Editor](plugins/text-editor) |
 | --- | --- |
@@ -79,38 +153,11 @@ Anna가 Mac에서 `brief.md`의 예산표를 고칩니다. 동료는 [새 예산
 | 본문 검색, 페이지 이동, 확대·축소, 회전을 지원합니다. 연속 스크롤, 한 쪽 보기, 두 쪽 보기 중에서 선택하세요. | 캠페인 이미지를 확대하거나 대화 옆에 음성·영상 파일을 열어 재생합니다. |
 | [![페이지 목록과 탐색 도구가 있는 PDF 뷰어](docs/assets/readme/pdf-viewer.png)](docs/assets/readme/pdf-viewer.png) | [![Media에서 확인하는 봄 세일 배너](docs/assets/readme/spring-sale-banner.webp)](docs/assets/readme/spring-sale-banner.webp) |
 
-#### 댓글에서 변경 제안까지
-
-Anna는 수정한 기획서만 골라 [변경 제안(PR)](https://work-system.dalpha.so/ko/docs/projects/changes/)을 **MKT-001**의 답글로 올립니다. 동료들은 팀이 합의한 내용 바로 아래에서 [기획서의 변경 내역](https://work-system.dalpha.so/ko/docs/projects/reviews/)을 열어 조정 전후 예산 합계가 모두 30,000달러인지 확인합니다.
-
-<p align="center">
-  <a href="docs/assets/readme/spring-sale-review-ko.webp"><img width="480" src="docs/assets/readme/spring-sale-review-ko.webp" alt="MKT-001 이슈 아래에 달린 PR에서 brief.md의 변경 내용을 확인합니다. 유튜브 예산 1,000달러가 메타로 옮겨가고 총액은 30,000달러로 유지됩니다."></a>
-</p>
-
-[봄 세일 예제로 첫 변경 제안하기 →](https://work-system.dalpha.so/ko/docs/start/first-change/)
-
-### Structured Data
-
-마케팅팀은 PostgreSQL의 `ad_sets` 테이블에서 일별 예산을 관리합니다. 유튜브 광고 세트 하나를 멈추면 하루에 200달러가 남습니다. 이 금액을 닷새 동안 새 메타 광고 세트 두 개에 반씩 나눠 배정하면 기획서대로 1,000달러를 옮길 수 있습니다.
-
-#### 데이터베이스 변경 PR
-
-기획서와 데이터 변경 사항을 [하나의 PR에서 검토](https://work-system.dalpha.so/ko/docs/data/changes/)하세요. [특정 행](docs/assets/readme/row-review.png)이나 셀에 댓글을 달고, 테이블 구조를 비교하고, 충돌을 해결한 뒤 병합할 수 있습니다. 데이터만 변경하는 PR에는 GitHub 계정이나 저장소가 필요 없습니다.
-
-#### Markdown에서 실행하는 SQL
-
-[기획서에 예산 쿼리](https://work-system.dalpha.so/ko/docs/data/queries/)를 넣으면 채널별 하루 예산을 볼 수 있습니다. 같은 쿼리를 PR 설명에 넣으면 승인 전에 변경안이 적용된 수치를 차트로 확인할 수 있습니다.
-
-<p align="center">
-  <a href="docs/assets/readme/mixed-review.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/mixed-review-dark.png"><img width="396" src="docs/assets/readme/mixed-review.png" alt="병합 준비가 끝난 PR에 Markdown 보고서와 테이블 두 개가 함께 있습니다."></picture></a>
-  <a href="docs/assets/readme/monthly-report.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/monthly-report-dark.png"><img width="396" src="docs/assets/readme/monthly-report.png" alt="Markdown 보고서에서 매출과 주문 수, 여섯 달의 추이를 비교합니다."></picture></a>
-</p>
-
-내장 데이터베이스를 쓰거나 [기존 PostgreSQL에 연결](https://work-system.dalpha.so/ko/docs/data/databases/)하세요. [Entity](https://work-system.dalpha.so/ko/docs/data/entities/)는 관련 레코드와 대화를 연결합니다. [Metric](https://work-system.dalpha.so/ko/docs/data/metrics/)으로 광고비 대비 매출 같은 지표를 정의해 팀이 함께 쓸 수 있습니다.
+</details>
 
 ### Custom Apps와 플러그인
 
-**Custom Apps → Add plugin → Browse plugins**에서 이름이나 확장자로 검색하세요. **Install**을 눌러 권한을 확인하고 **Add**를 선택합니다. 예를 들어 `.xlsx`를 검색해 **Sheet**를 설치하면 프로젝트의 Excel 파일을 편집할 수 있습니다. 메시지에 첨부된 파일은 읽기 전용으로 열립니다.
+[플러그인](https://work-system.dalpha.so/ko/docs/plugins/overview/)으로 익숙한 파일을 편집하거나, Agent가 호출할 도구를 추가하거나, 스레드 안에서 직접 조작할 수 있는 카드를 보여줄 수 있습니다. **Custom Apps → Add plugin → Browse plugins**에서 `.xlsx`를 검색해 **Sheet**를 설치해 보세요. 프로젝트의 Excel 파일은 편집할 수 있고, 메시지에 첨부된 사본은 읽기 전용으로 열립니다.
 
 | [Docs](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/wordcraft) · Word 문서 | [Sheet](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/gridcraft) · Excel 통합 문서 |
 | --- | --- |
@@ -122,19 +169,25 @@ Anna는 수정한 기획서만 골라 [변경 제안(PR)](https://work-system.da
 
 #### Agent와 플러그인 만들기
 
-마케팅팀은 `spring-sale.campaign`을 편집하는 **Campaigns** 앱을 직접 만들 수도 있습니다. [커스텀 파일 확장자](https://work-system.dalpha.so/ko/docs/plugins/custom-files/)를 등록하면 Work System이 폴더 하나를 파일처럼 보여줍니다. 사람은 화면에서 예산을 조정하고, Agent는 폴더 안의 `campaign.json`과 `brief.md`를 편집합니다. 두 파일의 변경 이력은 Git에 남습니다.
+마케팅팀은 `spring-sale.campaign`을 위한 [전용 편집기](https://work-system.dalpha.so/ko/docs/plugins/build/)를 직접 만들 수 있습니다. **Campaigns** 앱을 열면 조정한 예산 옆에 채널별 지출과 광고비 대비 매출이 표시됩니다.
 
 ![마케팅팀이 만든 Campaigns 앱에서 spring-sale.campaign을 연 모습입니다. 조정한 메타와 유튜브 예산이 강조되고 채널별 지출과 광고비 대비 매출이 표시됩니다.](docs/assets/readme/spring-sale-campaign-ko.webp)
 
-[Campaigns 예시 열기](https://work-system.dalpha.so/ko/#/s/campaign) · [Agent와 함께 만들기](https://work-system.dalpha.so/ko/docs/plugins/build/) · [플러그인 기여 가이드](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
+이 [커스텀 파일](https://work-system.dalpha.so/ko/docs/plugins/custom-files/)은 디스크에서 `campaign.json`과 `brief.md`가 들어 있는 폴더입니다. 팀원은 화면에서 예산을 조정합니다. Agent는 같은 파일을 직접 고치거나 스레드에서 플러그인의 예산 계산기를 호출할 수 있습니다. 두 파일의 변경 이력은 Git에 남습니다. 이 저장소에는 실행해 볼 수 있는 [CRM](apps/local/skills/work-system-plugin/examples/crm)과 [작업 보드](apps/local/skills/work-system-plugin/examples/board) 예제도 있습니다.
+
+[Campaigns 예시 열기](https://work-system.dalpha.so/ko/#/s/campaign) · [플러그인 기여 가이드](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
 
 ### DM
 
-게시물을 [DM](https://work-system.dalpha.so/ko/docs/threads/messages/)으로 보내 동료와 상의하거나, 나에게 보내 로컬 Agent와 다른 방법을 검토하세요. 원문 링크를 열려면 해당 채널을 볼 권한이 있어야 합니다.
+채널 게시물을 [개인 또는 그룹 DM](https://work-system.dalpha.so/ko/docs/threads/messages/)으로 공유해 동료와 따로 상의하세요. 원문을 열려면 해당 채널을 볼 권한이 있어야 합니다.
+
+**나와의 DM은 개인 작업 공간으로 쓰세요.** 제안을 나에게 보내고, 로컬 Agent와 다른 예산 배분안을 계산해 본 뒤 원래 채널에는 추천하는 안만 답글로 남길 수 있습니다.
 
 ### 검색과 탭
 
-[`MKT-001`을 검색](https://work-system.dalpha.so/ko/docs/navigation/search/)하면 이슈와 그 번호를 언급한 답글이 함께 나옵니다. 화면을 분할해 `brief.md` 옆에 이슈를 열거나, 여러 파일을 오갈 때는 [플로팅 탭](https://work-system.dalpha.so/ko/docs/navigation/tabs/)에 두세요.
+[`MKT-001`을 검색](https://work-system.dalpha.so/ko/docs/navigation/search/)하면 이슈와 그 번호를 언급한 답글이 함께 나옵니다. 작성자와 프로젝트, 날짜, 게시물 유형으로 범위를 좁혀 처음 제안까지 찾아갈 수 있습니다.
+
+[화면을 분할](https://work-system.dalpha.so/ko/docs/navigation/tabs/)하면 `brief.md` 옆에 팀의 결정을 열어 두고 각 화면에서 따로 앞뒤로 이동할 수 있습니다. 여러 파일을 오갈 때는 이슈를 플로팅 탭에 두고 `⌘J`로 다시 꺼내 보세요.
 
 ## 업무 기록이 저장되는 곳
 
