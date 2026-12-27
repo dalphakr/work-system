@@ -6,16 +6,15 @@ import {
   ChevronDownIcon,
   Columns3Icon,
   FunnelIcon,
+  RotateCcwIcon,
 } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { useAppleContext } from "../ios";
 import { useApp } from "../workspace";
-import type { Filter, Sort } from "./read";
+import { type Filter, filterSummary, type Sort } from "./read";
 import { type MenuItem, MenuRows } from "./reader";
 
 export type Options = { filters: Filter[]; sort?: Sort; hidden: string[] };
-const filterLabel = (f: Filter) =>
-  [f.column, f.operator, ...("value" in f ? [f.value] : [])].join(" ");
 
 export function TableTabs({
   current,
@@ -83,19 +82,24 @@ export function Toolbar({
   options,
   columns,
   disabled,
-  empty,
+  hasRows,
   apply,
   edit,
 }: {
   options: Options;
   columns: OriginalTableDescription["columns"];
   disabled: boolean;
-  empty: boolean;
+  hasRows: boolean;
   apply: (patch: Partial<Options>) => void;
   edit: (view: "filter" | "columns") => void;
 }) {
   const ui = useApp();
   const { sort, filters, hidden } = options;
+  const empty = !hasRows && !filters.length;
+  const condition = filterSummary(filters);
+  const shownCount = columns.length - hidden.length;
+  const shown = `${shownCount} of ${columns.length}`;
+  const sorted = sort && hasRows ? sort.column : undefined;
   const configured = !!(sort || filters.length || hidden.length);
   const chips = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -105,6 +109,15 @@ export function Toolbar({
     const fit = () => {
       if (!active) return;
       bar.removeAttribute("data-icon-only");
+      // Reserve the trailing Reset slot only if every active chip fits.
+      // Otherwise retain the single scrollable row, including Reset.
+      if (sorted !== undefined) {
+        for (const layout of ["full", "short", "compact"]) {
+          bar.dataset.fit = layout;
+          if (bar.scrollWidth <= bar.clientWidth) return;
+        }
+      }
+      bar.removeAttribute("data-fit");
       if (!configured && bar.scrollWidth > bar.clientWidth) {
         bar.setAttribute("data-icon-only", "");
       }
@@ -119,7 +132,7 @@ export function Toolbar({
       active = false;
       observer.disconnect();
     };
-  }, [configured]);
+  }, [configured, sorted, condition.full, shown]);
   const items: MenuItem[][] = [
     [
       {
@@ -152,8 +165,6 @@ export function Toolbar({
   ];
   const menu = useAppleContext("Sort rows", items);
   const Direction = sort?.direction === "asc" ? ArrowUpIcon : ArrowDownIcon;
-  const condition = filters.map(filterLabel).join(", ");
-  const shown = `${columns.length - hidden.length} of ${columns.length} columns`;
   return (
     <div className="dr-tools" role="toolbar" aria-label="Table view">
       <div className="dr-chips" ref={chips}>
@@ -161,15 +172,29 @@ export function Toolbar({
           className="dr-chip"
           type="button"
           disabled={disabled || empty}
-          aria-label={condition ? `Filters: ${condition}` : "Filter rows"}
+          data-active={!!filters.length || undefined}
+          aria-label={
+            condition.full ? `Filters: ${condition.full}` : "Filter rows"
+          }
           onClick={() => edit("filter")}
         >
           <FunnelIcon size={16} aria-hidden />
-          <span>{condition || "Filter"}</span>
+          {condition.full ? (
+            <>
+              <span className="dr-unabridged">{condition.full}</span>
+              <span className="dr-condition">{condition.first}</span>
+              {condition.extra && (
+                <span className="dr-extra">{condition.extra}</span>
+              )}
+            </>
+          ) : (
+            <span>Filter</span>
+          )}
         </button>
         <button
           type="button"
-          className="dr-chip"
+          className="dr-chip dr-sort"
+          data-active={!!sort || undefined}
           aria-label={
             sort
               ? `Sorted by ${sort.column}, ${sort.direction === "asc" ? "ascending" : "descending"}`
@@ -192,19 +217,38 @@ export function Toolbar({
           className="dr-chip"
           type="button"
           disabled={disabled}
-          aria-label={hidden.length ? `${shown} shown` : "Visible columns"}
+          data-active={!!hidden.length || undefined}
+          aria-label={
+            hidden.length ? `${shown} columns shown` : "Visible columns"
+          }
           onClick={() => edit("columns")}
         >
           <Columns3Icon size={16} aria-hidden />
-          <span>{hidden.length ? shown : "Columns"}</span>
+          {hidden.length ? (
+            <>
+              <span className="dr-column-count">
+                {shown}
+                <span> columns</span>
+              </span>
+              <span className="dr-fraction">
+                {shownCount}/{columns.length}
+              </span>
+            </>
+          ) : (
+            <span>Columns</span>
+          )}
         </button>
         {configured && (
           <button
             type="button"
-            className="dr-button small"
+            className="dr-button small dr-reset"
+            aria-label="Reset view"
             onClick={() => apply({ sort: undefined, hidden: [], filters: [] })}
           >
-            Reset view
+            <RotateCcwIcon size={16} aria-hidden />
+            <span>
+              Reset<span> view</span>
+            </span>
           </button>
         )}
       </div>

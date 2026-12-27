@@ -8,6 +8,10 @@
 .dr-settings .dr-description {
   padding-top: 4px;
 }
+.dr-columns .f-appbar .ab-text {
+  margin-right: 0;
+  white-space: nowrap;
+}
 .dr-settings fieldset {
   min-width: 0;
   border: 0;

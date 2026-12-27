@@ -1,13 +1,14 @@
 import { getEntity } from "@work-system/protocol/entities";
 
-import { MessageCircleIcon, NetworkIcon, Table2Icon } from "lucide-react";
+import { NetworkIcon, Table2Icon } from "lucide-react";
 
 import type { Route } from "../navigation";
-import { Group, Header, Page, Row, State } from "../ui";
+import { Header, Page, State } from "../ui";
 import { useApp, useRead } from "../workspace";
 import { useCloseOnAccessLoss } from "./access";
 
-import { describeCount, displayCell } from "./read";
+import { LinkedRecords } from "./linked";
+import { displayCell } from "./read";
 import { DataState } from "./reader";
 import { Properties, useOpenRecord } from "./table";
 
@@ -36,7 +37,7 @@ export function EntityPage({
   const detail = state.isSuccess ? state.data : undefined,
     entity = detail?.entity;
   const record = useOpenRecord(
-    detail?.linked.flatMap((link) => link.rows) ?? [],
+    detail?.state === "ready" ? detail.linked.flatMap((link) => link.rows) : [],
   );
   const label =
     entity?.label_column && detail?.row
@@ -45,6 +46,18 @@ export function EntityPage({
           detail.row.references?.[entity.label_column],
         )
       : undefined;
+  if (entity && detail?.state === "broken" && ui.api.platform === "android") {
+    return (
+      <Page header={<Header title={entity.display_name} context="Entity" />}>
+        <DataState
+          center
+          icon={NetworkIcon}
+          title="The key of this entity no longer exists."
+          text="Its key table or key column was deleted. Ask a database admin to fix it on desktop."
+        />
+      </Page>
+    );
+  }
   if (entity && detail?.state === "missing_row") {
     return (
       <Page header={<Header title={entity.display_name} context="Entity" />}>
@@ -89,62 +102,9 @@ export function EntityPage({
         empty={detail?.state !== "ready" && "This row is no longer available."}
       >
         {detail?.row && <Properties row={detail.row} />}
-        {!!detail?.threads.length && (
-          <Group title="Discussions">
-            {detail.threads.map((v) => (
-              <Row
-                key={v.id}
-                label={v.firstLine}
-                icon={MessageCircleIcon}
-                arrow
-                onClick={() => ui.go({ kind: "thread", id: v.id })}
-              />
-            ))}
-          </Group>
+        {detail && (
+          <LinkedRecords detail={detail} route={route} record={record} />
         )}
-        {detail?.linked.map((link) => (
-          <Group
-            key={`${link.schema_name}.${link.table_name}`}
-            title={link.table_name}
-            action={
-              <small>{describeCount(link.row_count, link.count_kind)}</small>
-            }
-          >
-            {link.rows.map((item, i) => (
-              <Row
-                key={i}
-                label={Object.keys(item.values)
-                  .slice(0, 4)
-                  .map((k) => displayCell(item.values[k], item.references?.[k]))
-                  .join(" · ")}
-                onClick={() =>
-                  ui.show(
-                    link.table_name,
-                    <Properties row={item} record={record} />,
-                  )
-                }
-              />
-            ))}
-            <Row
-              label="Open table"
-              icon={Table2Icon}
-              onClick={() =>
-                ui.go({
-                  kind: "table",
-                  rdbId: route.rdbId,
-                  branch: route.branch,
-                  entityLink: {
-                    entity: route.name,
-                    entityId: route.entityId,
-                    key: route.key,
-                  },
-                  schema: link.schema_name,
-                  table: link.table_name,
-                })
-              }
-            />
-          </Group>
-        ))}
       </State>
     </Page>
   );

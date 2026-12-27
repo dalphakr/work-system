@@ -46,7 +46,7 @@ export function Columns({
   const visible = columns.filter((c) => !hidden.includes(c.name)).length;
   return (
     <Page
-      className="dr-settings"
+      className="dr-settings dr-columns"
       customScroll
       header={
         <Header

@@ -152,3 +152,42 @@
   width: var(--m-hit);
   transform: translate(-50%, -50%);
 }
+
+.dr-condition,
+.dr-extra,
+.dr-fraction,
+.dr-chips .dr-reset > svg,
+.dr-chips[data-fit] .dr-unabridged,
+.dr-chips[data-fit="short"] .dr-column-count span,
+.dr-chips[data-fit] .dr-reset span span,
+.dr-chips[data-fit] .dr-sort[data-active] > svg:last-child,
+.dr-chips[data-fit]:not([data-fit="compact"])
+  .dr-sort[data-active]
+  > svg:first-child,
+.dr-chips[data-fit="compact"]
+  :is(.dr-column-count, .dr-sort[data-active] > span) {
+  display: none;
+}
+.dr-chips[data-fit] :is(.dr-condition, .dr-extra, .dr-reset > svg),
+.dr-chips[data-fit="compact"] .dr-fraction {
+  display: block;
+}
+.dr-chips[data-fit] .dr-reset {
+  margin-left: auto;
+}
+.dr-chips[data-fit="compact"] .dr-sort[data-active] {
+  gap: 0;
+  min-width: var(--m-hit);
+}
+.dr-chips[data-fit] .dr-extra {
+  flex: none;
+}
+.dr-metric .dr-chip[data-active],
+.dr-chips[data-fit] .dr-chip[data-active] {
+  background: var(--m-fill);
+  border-color: transparent;
+}
+.dr-metric .dr-chip[data-active]:active,
+.dr-chips[data-fit] .dr-chip[data-active]:active {
+  background: var(--m-press);
+}

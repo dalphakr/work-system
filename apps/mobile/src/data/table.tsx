@@ -11,9 +11,11 @@ import {
   ChevronRightIcon,
   CopyIcon,
   KeyRoundIcon,
+  LockIcon,
   MessageCircleIcon,
   NetworkIcon,
   RefreshCwIcon,
+  RotateCwIcon,
   Table2Icon,
 } from "lucide-react";
 import {
@@ -611,7 +613,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
             options={{ ...options, hidden: restoredHidden }}
             columns={columns}
             disabled={!columns.length || !rows.isSuccess}
-            empty={!list.length && !filters.length}
+            hasRows={!!list.length}
             apply={apply}
             edit={edit}
           />
@@ -638,7 +640,20 @@ export function TableScreen({ route }: { route: TableRoute }) {
       className={grid ? "dr-table has-grid" : "dr-table"}
       scrollRef={scroll}
     >
-      {accessError || info.isError ? (
+      {accessError && !target && !route.entityLink ? (
+        <DataState
+          alert
+          icon={LockIcon}
+          title="You don't have access to this table"
+          text="Ask a database admin for access, then try again."
+          action={
+            <button className="dr-button" type="button" onClick={refresh}>
+              <RotateCwIcon size={16} aria-hidden />
+              Try again
+            </button>
+          }
+        />
+      ) : accessError || info.isError ? (
         <DataFailure
           noun="this table"
           error={accessError ?? info.error}
@@ -673,7 +688,10 @@ export function TableScreen({ route }: { route: TableRoute }) {
           ) : (
             rows.isSuccess &&
             (list.length ? (
-              <div className="dr-gridfoot">
+              <div
+                className="dr-gridfoot"
+                data-complete={!rows.hasNextPage || undefined}
+              >
                 <span role="status">
                   {rows.hasNextPage
                     ? `${list.length} of ${count}`

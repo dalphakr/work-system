@@ -163,3 +163,17 @@
   font: var(--t-secondary);
   color: var(--m-ink-2);
 }
+
+.dr-gridfoot[data-complete] {
+  padding-block: 0 calc(var(--bottom) + 12px);
+}
+.dr-gridfoot[data-complete] > [role="status"] {
+  display: none;
+}
+.dr-head:has(.dr-tabs[data-tight])
+  + .m-scroll
+  .dr-gridfoot[data-complete]
+  > [role="status"] {
+  display: block;
+  padding-top: 12px;
+}

@@ -4,6 +4,9 @@
 .dr-metric .dr-chips {
   min-height: 52px;
 }
+.dr-metric .dr-chips[data-more]:not(:has(:focus-visible)) {
+  mask-image: linear-gradient(to left, transparent, black 32px);
+}
 .dr-metric .dr-chip {
   gap: 4px;
   padding-left: 10px;

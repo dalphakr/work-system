@@ -1,12 +1,29 @@
 import type {
   OriginalRowsInput,
+  OriginalRowsPage,
   ProductCellReference,
 } from "@work-system/protocol/rdb-structure";
+
+import { groupDigits } from "./values";
 
 export type Filter = NonNullable<OriginalRowsInput["filters"]>[number];
 export type Sort = OriginalRowsInput["sort"];
 export type Value = string | null;
 export type RowValues = Record<string, Value>;
+export function filterSummary(filters: Filter[]) {
+  const describe = (f: Filter, compact = false) =>
+    [
+      f.column,
+      compact && f.operator === "contains" ? "~" : f.operator,
+      ...("value" in f ? [f.value] : []),
+    ].join(" ");
+  return {
+    full: filters.map((f) => describe(f)).join(", "),
+    first: filters[0] ? describe(filters[0], true) : "",
+    extra: filters.length > 1 ? `+${filters.length - 1}` : "",
+  };
+}
+
 export function cycleSort(current: Sort, column: string): Sort {
   if (current?.column !== column) return { column, direction: "asc" };
   return current.direction === "asc"
@@ -46,4 +63,36 @@ export function entityKey(
     keys.push(value);
   }
   return keys;
+}
+
+// Linked rows have no type catalog. Keep keys literal, and only group
+// decimal amounts when the serialized value carries an explicit scale.
+export function linkedPreview(
+  row: Pick<
+    OriginalRowsPage["rows"][number],
+    "values" | "references" | "row_anchor"
+  >,
+  groups: string[][] = [],
+) {
+  const names = Object.keys(row.values);
+  const keys = row.row_anchor?.columns.map((c) => c.name) ?? names.slice(0, 1);
+  const omit = new Set([...keys, ...groups.flat()]);
+  function cell(name: string) {
+    return displayCell(row.values[name], row.references?.[name]);
+  }
+  return {
+    title: keys.map(cell).join(", "),
+    summary: names
+      .filter((name) => !omit.has(name))
+      .slice(0, 3)
+      .map((name) => {
+        const text = cell(name);
+        return !row.references?.[name] &&
+          !/(^|_)id$/i.test(name) &&
+          text.includes(".")
+          ? groupDigits(text)
+          : text;
+      })
+      .join(" · "),
+  };
 }
