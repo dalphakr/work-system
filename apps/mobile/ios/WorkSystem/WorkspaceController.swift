@@ -110,9 +110,16 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
         discardExport()
     }
 
-    private func send(_ object: [String: Any]) {
-        guard let browser, LocalAssets.allows(browser.url),
-              let data = try? JSONSerialization.data(withJSONObject: object),
+    private func send(_ object: [String: Any], mediaPart: Bool = false) {
+        guard let browser, LocalAssets.allows(browser.url) else { return }
+        if mediaPart {
+            // File chunks carry only the request ID, offset and base64 bytes.
+            // Avoid building a second large JSON string on the main actor.
+            browser.callAsyncJavaScript("window.workSystemReceive?.(JSON.stringify(message))",
+                                        arguments: ["message":object], in: nil, in: .page, completionHandler: nil)
+            return
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: object),
               let text = String(data: data, encoding: .utf8) else { return }
         browser.callAsyncJavaScript("window.workSystemReceive?.(message)", arguments: ["message":text],
                                     in: nil, in: .page, completionHandler: nil)
@@ -178,7 +185,9 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
                     if op == "stream" && !foreground { throw MobileError.unavailable }
                     result = try await session.perform(op, args: args)
                 }
-                if !Task.isCancelled { send(["id":id,"value":result]) }
+                if !Task.isCancelled {
+                    send(["id":id,"value":result], mediaPart: op == "mediaRead")
+                }
             } catch {
                 if !Task.isCancelled {
                     let message = op.hasPrefix("export") ? "Couldn't save this file." :

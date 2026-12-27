@@ -39,7 +39,17 @@ Object.defineProperty(globalThis, "window", {
 });
 const { Workspace } = await import("../src/api.ts");
 const { readProjectMedia } = await import("../src/files/project-media.ts");
-const { download } = await import("../src/transfer.ts");
+const { download, toBase64, fromBase64 } = await import("../src/transfer.ts");
+test("the binary bridge preserves byte offsets and final partial groups", () => {
+  for (const length of [0, 1, 2, 3, 16_385, attachmentChunkBytes, 192 * 1024]) {
+    const buffer = Uint8Array.from({ length: length + 13 }, (_, i) => i % 256);
+    const view = buffer.subarray(7, 7 + length);
+    const encoded = Buffer.from(view).toString("base64");
+    assert.equal(toBase64(view), encoded);
+    assert.deepEqual(fromBase64(encoded), view);
+  }
+  assert.throws(() => fromBase64("ab!c"));
+});
 function setup() {
   seen.splice(0);
   handler = (m) =>

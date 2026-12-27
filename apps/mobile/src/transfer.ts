@@ -7,13 +7,23 @@ import type { Session, Workspace } from "./api";
 import { native } from "./native";
 import { readSlots } from "./read-slots";
 
+// Prefer the WebView's byte codecs on newer phones. The ES2023 fallback
+// remains necessary on older iOS versions and Android WebViews.
+const byteCodec = Uint8Array as typeof Uint8Array & {
+  fromBase64?: (text: string) => Uint8Array<ArrayBuffer>;
+};
+
 export function toBase64(bytes: Uint8Array) {
+  const view = bytes as Uint8Array & { toBase64?: () => string };
+  if (typeof view.toBase64 === "function") return view.toBase64();
   let value = "";
   for (let i = 0; i < bytes.byteLength; i += 0x4000)
     value += String.fromCharCode(...bytes.subarray(i, i + 0x4000));
   return btoa(value);
 }
 export function fromBase64(text: string) {
+  if (typeof byteCodec.fromBase64 === "function")
+    return byteCodec.fromBase64(text);
   const binary = atob(text);
   const data = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) data[i] = binary.charCodeAt(i);
