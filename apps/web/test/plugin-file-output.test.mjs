@@ -105,7 +105,24 @@ test("plugin file output", async (t) => {
         true,
       );
       assert.equal(valid(item, item), false);
+      const captioned = { ...item, menuCaption: "Saved here" };
+      const second = { ...item, id: "other" };
+      assert.equal(valid(captioned, second), true);
+      assert.equal(valid(second, captioned), false);
+      for (const icon of [
+        "square",
+        "chevronLeft",
+        "chevronRight",
+        "penLine",
+        "rotateCwSquare",
+      ])
+        assert.equal(valid({ ...captioned, icon }), true);
       for (const change of [
+        { menuCaption: "Broken\nline" },
+        { menuCaption: "x".repeat(81) },
+        { menuCaption: "Copy link" },
+        { menuCaption: "Orphan", menu: undefined },
+        { menuCaption: "Export", group: "export" },
         { menu: "Open in" },
         { label: "Split right" },
         { label: "New tab" },
@@ -282,6 +299,46 @@ test("plugin file output", async (t) => {
       assert.deepEqual(calls, [["n"]]);
       assert.equal(bar().querySelectorAll("span.border-l").length, 2);
       assert.ok(bar().querySelector("button[aria-label=Insert] .lucide-plus"));
+      const { userEvent } = await import("@testing-library/user-event");
+      const user = userEvent.setup({ document });
+      await render([
+        { ...row, menuCaption: "Saved here" },
+        {
+          ...row,
+          id: "plain",
+          label: "No icon",
+          icon: undefined,
+          menuIcon: undefined,
+          shortcut: "⌘K",
+        },
+        {
+          ...row,
+          id: "draw",
+          label: "Draw",
+          icon: "penLine",
+          menuIcon: undefined,
+          separator: false,
+        },
+      ]);
+      await act(async () => {
+        bar().querySelector("button[aria-label=Insert]").focus();
+        await user.keyboard("{ArrowDown}");
+      });
+      const openMenu = document.querySelector('[role="menu"]');
+      assert.ok(openMenu);
+      assert.equal(
+        openMenu.querySelector("[data-slot=dropdown-menu-label]")?.textContent,
+        "Saved here",
+      );
+      const rows = [...openMenu.querySelectorAll('[role="menuitem"]')];
+      assert.equal(rows.length, 3);
+      assert.equal(openMenu.querySelectorAll("[role=separator]").length, 1);
+      assert.ok(rows[0].querySelector(".lucide-between-horizontal-start"));
+      assert.equal(rows[1].querySelector("svg"), null);
+      assert.equal(rows[1].textContent, "No icon⌘K");
+      assert.ok(rows[2].querySelector(".lucide-pen-line"));
+      await act(async () => user.click(rows[1]));
+      assert.deepEqual(calls.pop(), ["plain"]);
       await render([
         { ...picker, menuValue: "Harbor", counter: { current: 2, total: 2 } },
         next,

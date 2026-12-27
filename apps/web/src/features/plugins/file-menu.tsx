@@ -115,6 +115,7 @@ const command = z.strictObject({
   menu: name.max(32).optional(),
   icon: icon.optional(),
   menuIcon: icon.optional(),
+  menuCaption: name.optional(),
   disabled: z.boolean().optional(),
   checked: z.boolean().optional(),
   separator: z.boolean().optional(),
@@ -147,9 +148,19 @@ export const fileMenuSchema = z
     ({ items }) =>
       new Set(items.map((i) => i.id)).size === items.length &&
       items.every(
-        (i) =>
+        (i, index) =>
           !reserved.test(i.label) &&
           (!i.menuIcon || !!i.menu) &&
+          (!i.menuCaption ||
+            (i.menu &&
+              i.group !== "export" &&
+              !reserved.test(i.menuCaption) &&
+              items.findIndex(
+                (row) =>
+                  row.group !== "export" &&
+                  row.menu === i.menu &&
+                  (row.placement === "center") === (i.placement === "center"),
+              ) === index)) &&
           (!i.menu || !reserved.test(i.menu)) &&
           !(i.placement === "center" && i.group === "export") &&
           (!i.counter ||
@@ -253,16 +264,23 @@ function commandItem(
 ) {
   if (item.counter && !item.menu)
     return <Counter key={item.id} item={item} invoke={invoke} />;
-  const Icon =
-    icons[item.icon ?? (item.group === "export" ? "download" : "file")];
+  const Icon = item.icon && icons[item.icon];
   const parts = item.label.match(/^(.+?) (\(\*?\.[a-z0-9.]+\))$/i);
+  const extension = item.group === "export" && parts?.[2]?.slice(1, -1);
   const content = (
     <>
-      {(item.icon || item.checked === undefined) && <Icon aria-hidden />}
+      {Icon && <Icon aria-hidden />}
       <span className="min-w-0 truncate" title={item.label}>
         {parts?.[1] ?? item.label}
-        {parts && <span className="text-muted-foreground"> {parts[2]}</span>}
+        {parts && !extension && (
+          <span className="text-muted-foreground"> {parts[2]}</span>
+        )}
       </span>
+      {extension && (
+        <span className="ml-auto shrink-0 pl-3 text-xs text-muted-foreground">
+          {extension}
+        </span>
+      )}
       {item.shortcut && (
         <DropdownMenuShortcut>{item.shortcut}</DropdownMenuShortcut>
       )}
@@ -286,27 +304,47 @@ function commandItem(
     </Fragment>
   );
 }
+
+function menuRows(group: Group, invoke: DocumentMenu["invoke"]) {
+  const caption = group.items[0]?.menuCaption;
+  const rows = group.items.map((item, index) =>
+    commandItem(item, invoke, index === 0),
+  );
+  if (!caption) return rows;
+  return (
+    <DropdownMenuGroup>
+      <DropdownMenuLabel
+        title={caption}
+        className="flex h-6 items-center px-1.5 py-0 text-xs font-normal text-muted-foreground"
+      >
+        <span className="truncate">{caption}</span>
+      </DropdownMenuLabel>
+      {rows}
+    </DropdownMenuGroup>
+  );
+}
+
 function subGroup(group: Group, invoke: DocumentMenu["invoke"]) {
   const first = group.items[0];
   if (!first) return null;
   if (!group.dropdown) return commandItem(first, invoke);
-  const Icon = icons[first.menuIcon ?? first.icon ?? "file"];
+  const glyph = first.menuIcon ?? first.icon;
+  const Icon = glyph && icons[glyph];
   return (
     <DropdownMenuSub key={group.key}>
       <DropdownMenuSubTrigger>
-        <Icon aria-hidden />
+        {Icon && <Icon aria-hidden />}
         {group.label}
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="w-60 max-w-[calc(100vw-1rem)]">
-        {group.items.map((item, index) =>
-          commandItem(item, invoke, index === 0),
-        )}
+      <DropdownMenuSubContent className="w-56 max-w-[calc(100vw-1rem)]">
+        {menuRows(group, invoke)}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
   );
 }
 
 function iconOnly(item: Action, compact: boolean) {
+  if (!item.icon && !item.menuIcon) return false;
   if (item.presentation) return item.presentation === "icon";
   return (
     compact ||
@@ -324,7 +362,8 @@ function actionButton(
 ) {
   const item = g.items[0];
   if (!item) return null;
-  const Icon = icons[item.menuIcon ?? item.icon ?? "file"];
+  const glyph = item.menuIcon ?? item.icon;
+  const Icon = glyph && icons[glyph];
   if (item.counter && !g.dropdown)
     return <Counter key={g.key} item={item} invoke={invoke} />;
   const onlyIcon = iconOnly(item, compact);
@@ -370,7 +409,7 @@ function actionButton(
       disabled={!g.dropdown && item.disabled}
       onClick={g.dropdown ? undefined : () => invoke(item.id)}
     >
-      {!item.menuValue && (
+      {Icon && !item.menuValue && (
         <Icon
           aria-hidden
           className={
@@ -419,7 +458,7 @@ function actionButton(
                   : "w-60 max-w-[calc(100vw-1rem)]"
           }
         >
-          {g.items.map((i, index) => commandItem(i, invoke, index === 0))}
+          {menuRows(g, invoke)}
         </DropdownMenuContent>
       </DropdownMenu>
     );
@@ -593,6 +632,7 @@ export function useFileCommands(
         ({ items: [first] }) =>
           first &&
           (first.separator ||
+            first.menuCaption ||
             first.menuIcon ||
             (first.icon && Object.hasOwn(commandIcons, first.icon))),
       );
@@ -694,7 +734,7 @@ export function useFileCommands(
               <WrenchIcon aria-hidden />
               Tools
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-60 max-w-[calc(100vw-1rem)]">
+            <DropdownMenuSubContent className="w-56 max-w-[calc(100vw-1rem)]">
               {actions}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
@@ -725,10 +765,10 @@ export function useFileCommands(
         {exports.length > 0 && (
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>
-              <DownloadIcon aria-hidden />
+              <commandIcons.fileOutput aria-hidden />
               Export
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-64 max-w-[calc(100vw-1rem)]">
+            <DropdownMenuSubContent className="w-56 max-w-[calc(100vw-1rem)]">
               {exports.map((i) => commandItem(i, invoke))}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
