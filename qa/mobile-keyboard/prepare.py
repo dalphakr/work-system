@@ -15,12 +15,16 @@ s = s.replace("                address.typeText(origin)", """                add
                 capture("88-local-confirm")""")
 reading = os.environ.get("MOBILE_STUDY", "reading") == "reading"
 recording = os.environ.get("MOBILE_STUDY") == "recording"
+context = os.environ.get("MOBILE_STUDY") == "context"
 feedback = recording or os.environ.get("MOBILE_STUDY") == "feedback"
 playback = os.environ.get("MOBILE_STUDY") == "playback"
-tests = Path(__file__).with_name("Playback.swift" if playback else "Feedback.swift" if feedback else "Reading.swift" if reading else "Keyboard.swift").read_text()
+tests = Path(__file__).with_name("Playback.swift" if playback else "Feedback.swift" if feedback or context else "Reading.swift" if reading else "Keyboard.swift").read_text()
 extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ.get("EXTRA_SCREENS") else ""
 if recording:
     tests = "final class PhoneFlow: XCTestCase {\n" + tests[tests.index("    @MainActor\n    func testBSizeLimit"):tests.index("    @MainActor\n    func testDEditContext")] + "}\n"
+if context:
+    tests = "final class PhoneFlow: XCTestCase {\n" + tests[tests.index("    @MainActor\n    func testDEditContext"):]
+    tests = tests.replace('if ProcessInfo.processInfo.environment["MOBILE_CONTEXT_RESET"] == "1" {', 'do {')
 if reading and os.environ.get("STUDY_RETAKES"):
     for name in ["BDirect", "CDirectDraft", "DEmoji", "FShare", "ILongPress"]:
         tests = tests.replace("func test" + name + "(", "func prior" + name + "(")
@@ -136,6 +140,18 @@ if recording:
     setup = ""
     checks = """  console.log("Media response codes", scenario.mediaResponses);
   expect(scenario.mediaResponses).toEqual(expect.arrayContaining([413,200,204]));"""
+if context:
+    begin = 'import { contextCommands } from "@work-system/protocol/context";\n' + begin
+    setup = """  const threadId = scenario.threadId;
+  const initial = "Ask [@Anna Park](member://" + scenario.peerId + ") about [README.md](/projects/" + scenario.projectId + "/files/README.md).";
+  const original = async () => c.getThread.output.parse(await scenario.guest(c.getThread.name, {threadId})).thread.body;
+  const sourceBody = await original();
+  const part = "preceding";
+  await scenario.guest(contextCommands.editThread.name,{threadId,part,summary:initial});"""
+    checks = """  expect(await original()).toBe(sourceBody);
+  const after = contextCommands.getThread.output.parse(await scenario.guest(contextCommands.getThread.name, {threadId,parts:[part],summariesOnly:true,excludePrivateThreads:true}));
+  expect(after.summaries.preceding?.editedBy).toBeNull();
+  expect(replies.threads.some((v)=>v.body==="Draft for the team.")).toBe(false);"""
 probe.write_text(begin + "}) => {\n  test.setTimeout(1_650_000);\n" + setup + "\n"
                  + process + replies + checks + "\n});\n")
 subprocess.run(["git", "diff", "--exit-code", "--", "apps/mobile/src", "apps/mobile/ios/WorkSystem", "apps/mobile/public"],check=True)

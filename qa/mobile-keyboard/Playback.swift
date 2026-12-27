@@ -31,6 +31,11 @@ final class PhoneFlow: XCTestCase {
         p.text("Anna Park")
         p.wait(p.button("Copy id"), "Public order details")
         p.capture("135-public-row")
+        p.tap("Customers")
+        p.text("1001")
+        p.capture("public-customer")
+        p.back()
+        p.wait(p.button("Copy id"), "Return to the public order")
     }
 
     @MainActor
@@ -40,7 +45,7 @@ final class PhoneFlow: XCTestCase {
         defer { try? record("stop") }
         print("PLAYER_READY",label,p.web.debugDescription.suffix(4500))
         play.tap()
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: movie ? 0.35 : 2.30))
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: movie ? 1.15 : 2.30))
         p.capture(movie ? "138-video-play" : "136-audio-play")
         print("PLAYER_ACTIVE",label,p.web.debugDescription.suffix(4500))
         if movie {
@@ -49,7 +54,7 @@ final class PhoneFlow: XCTestCase {
         } else {
             p.more()
             p.menu("Refresh")
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 2.1))
+            p.text("Already up to date")
             p.capture("137-audio-play-refresh")
             print("PLAYER_RELOAD",p.web.debugDescription.suffix(4200))
         }
