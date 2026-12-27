@@ -70,6 +70,7 @@ import {
   reconcileFiles,
   saveDraft,
 } from "./drafts";
+import { withFailureTitle } from "./failure-text";
 import { useAppleContext } from "./ios";
 import { type MessageEdits, useEditSave } from "./message-edit";
 import { canEdit } from "./message-menu";
@@ -1047,7 +1048,9 @@ function WritingArea({
       {task?.error && (
         <div className="m-edit-notice">
           <CircleAlertIcon size={16} aria-hidden />
-          <span role="alert">Couldn't save changes. {task.error}</span>
+          <span role="alert">
+            {withFailureTitle("Couldn't save changes.", task.error)}
+          </span>
           <button type="button" disabled={disabled} onClick={confirm}>
             Try again
           </button>

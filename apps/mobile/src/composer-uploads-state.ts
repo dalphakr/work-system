@@ -1,3 +1,4 @@
+import { withFailureTitle } from "./failure-text";
 import type { Upload } from "./transfer";
 
 type Transfer = Pick<Upload, "id" | "error"> & { file: Pick<File, "name"> };
@@ -28,5 +29,5 @@ export function failureReason(reason: string) {
 }
 
 export function uploadFailure(reason: string) {
-  return `Couldn't upload. ${failureReason(reason)}`;
+  return withFailureTitle("Couldn't upload.", failureReason(reason));
 }

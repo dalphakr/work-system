@@ -23,6 +23,7 @@ import {
   settle,
   subscribeOutbox,
 } from "./drafts";
+import { withFailureTitle } from "./failure-text";
 import { Avatar } from "./ui";
 import { useApp } from "./workspace";
 
@@ -310,7 +311,12 @@ export function Deliveries({
                 <div className="m-delivery-error">
                   <div role="status" id={`delivery-error-${id}`}>
                     <CircleAlertIcon aria-hidden size={14} strokeWidth={2} />
-                    <span>Couldn't send. {failureReason(item.error)}</span>
+                    <span>
+                      {withFailureTitle(
+                        "Couldn't send.",
+                        failureReason(item.error),
+                      )}
+                    </span>
                   </div>
                   <div className="m-delivery-actions">
                     <button

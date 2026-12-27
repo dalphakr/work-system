@@ -431,6 +431,7 @@ final class PhoneFlow: XCTestCase {
         }
         p.control("Replies").tap()
         p.text("I’ll check the numbers.").tap()
+        p.text("No replies yet")
         p.capture("39-subthread")
     }
 
@@ -810,7 +811,7 @@ final class PhoneFlow: XCTestCase {
         wait(for: [reply], timeout: 15)
         // Faster than the polling interval, without reopening the thread.
         p.text("The schedule is confirmed.")
-        p.capture("160-live-reply")
+        p.capture("live-reply-with-parent-draft-dark")
         // Keep the draft on the parent. The two references belong only
         // to a reply to the newly arrived message.
         let latest = p.web.buttons["New replies"].firstMatch

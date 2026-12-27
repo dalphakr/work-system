@@ -17,6 +17,7 @@ import {
 } from "./api";
 import { IssueSettings } from "./composer";
 import type { Draft } from "./drafts";
+import { withFailureTitle } from "./failure-text";
 import { messageExcerpt } from "./message-menu";
 import { randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
@@ -242,10 +243,12 @@ export function MessageShareDialog({ post }: { post: Thread }) {
         <p className="m-share-error" role="alert">
           <CircleAlertIcon aria-hidden size={14} strokeWidth={2} />
           <span>
-            Couldn't share this thread.{" "}
-            {action.error instanceof RequestError && action.error.status > 0
-              ? messageOf(action.error)
-              : "Can't reach the server."}
+            {withFailureTitle(
+              "Couldn't share this thread.",
+              action.error instanceof RequestError && action.error.status > 0
+                ? messageOf(action.error)
+                : "Can't reach the server.",
+            )}
           </span>
         </p>
       )}

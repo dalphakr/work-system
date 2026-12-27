@@ -1,6 +1,7 @@
 import { CircleAlertIcon, type LucideIcon, RotateCwIcon } from "lucide-react";
 import { type ReactNode, type RefObject, useLayoutEffect } from "react";
 import { messageOf } from "./api";
+import { withFailureTitle } from "./failure-text";
 
 /** Tie the pressed tint to the lifetime of the sheet, including system Back. */
 export function HeldRow({
@@ -56,9 +57,7 @@ export function LoadError({
       <span className="slot">
         <CircleAlertIcon aria-hidden size={20} strokeWidth={1.75} />
       </span>
-      <span>
-        {title} {messageOf(error)}
-      </span>
+      <span>{withFailureTitle(title, messageOf(error))}</span>
       <button
         className="f-btn outlined"
         type="button"

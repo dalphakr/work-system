@@ -313,6 +313,9 @@ export async function catalog(
       };
       await row("Threads");
       await expect(button("Try again")).toBeVisible();
+      await expect(page.getByRole("alert")).toContainText(
+        /^Couldn['’]t load threads\. Check your connection and try again\./,
+      );
       await show("81-feed-failed");
       await click("Try again");
       await expect(
@@ -556,6 +559,7 @@ export async function catalog(
         .first()
         .click();
       await row("I’ll check the numbers.");
+      await expect(text("No replies yet")).toBeVisible();
       await show("39-subthread");
       await back();
       await click("Message actions for Jinsu Choi");

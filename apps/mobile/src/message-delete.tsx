@@ -7,6 +7,7 @@ import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { CircleAlertIcon, RotateCwIcon } from "lucide-react";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { messageOf, RequestError, refreshChat } from "./api";
+import { withFailureTitle } from "./failure-text";
 import { useApp, useScreenState } from "./workspace";
 
 export function useDeleteThread() {
@@ -105,7 +106,7 @@ export function DeleteFailure({
     <div className="m-delete-feedback">
       <div role="alert">
         <CircleAlertIcon aria-hidden size={14} strokeWidth={2} />
-        <span>Couldn't delete this thread. {reason}</span>
+        <span>{withFailureTitle("Couldn't delete this thread.", reason)}</span>
       </div>
       <div className="m-delete-choices">
         <button
