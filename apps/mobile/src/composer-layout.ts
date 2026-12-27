@@ -29,13 +29,36 @@ function recoverySpace(tail: Element | null | undefined) {
     : tail.previousElementSibling?.querySelector(".m-delete-feedback");
   const stream = recovery?.closest(".m-stream");
   if (!stream || !recovery) return 0;
-  return Math.max(
-    0,
-    Math.ceil(
-      stream.getBoundingClientRect().bottom -
-        recovery.getBoundingClientRect().top,
-    ),
-  );
+  let top = recovery.getBoundingClientRect().top;
+  // A failed reply needs enough context to identify what is being retried.
+  // Keep just its last line, even for a long message or an attachment.
+  const body = stream.classList.contains("m-thread-stream")
+    ? recovery.previousElementSibling
+    : null;
+  if (body?.classList.contains("m-pending-body")) {
+    const box = body.getBoundingClientRect();
+    top = Math.max(
+      box.top,
+      box.bottom - Number.parseFloat(getComputedStyle(body).lineHeight),
+    );
+  }
+  return Math.max(0, Math.ceil(stream.getBoundingClientRect().bottom - top));
+}
+
+// A pinned failure, one complete draft line and the actions take priority.
+// Let finished files scroll behind the failure before hiding the conversation.
+export function uploadRoom(
+  available: number,
+  pinned: number,
+  line: number,
+  actions: number,
+) {
+  const minimum = pinned + line + actions;
+  if (!pinned || minimum > available) return { pin: false, reserve: 0 };
+  return {
+    pin: true,
+    reserve: Math.min(available - minimum, Math.max(line + 32, 2 * line)),
+  };
 }
 
 export function uploadInset(card: HTMLElement) {
@@ -103,7 +126,22 @@ export function revealTool(button: HTMLElement) {
   }
 }
 
-function revealCaret(editor: HTMLElement, card: HTMLElement) {
+// A collapsed range can be shorter than its line box. Scrolling by the
+// glyph overflow alone leaves the next visible line partially clipped.
+export function caretOffset(
+  top: number,
+  height: number,
+  viewport: number,
+  line: number,
+) {
+  const inset = Math.max(0, (line - height) / 2);
+  const bottom = top + height + inset;
+  if (bottom > viewport + 0.5) return Math.round(bottom - viewport);
+  if (top < inset - 0.5) return Math.round(top - inset);
+  return 0;
+}
+
+function revealCaret(editor: HTMLElement, card: HTMLElement, line: number) {
   const selection = editor.ownerDocument.getSelection();
   if (
     !selection?.rangeCount ||
@@ -116,28 +154,35 @@ function revealCaret(editor: HTMLElement, card: HTMLElement) {
   const text = editor.getBoundingClientRect();
   let caret = range.getBoundingClientRect();
   if (caret.height) {
-    if (caret.bottom > text.bottom)
-      editor.scrollTop += caret.bottom - text.bottom;
-    else if (caret.top < text.top) editor.scrollTop -= text.top - caret.top;
-    caret = range.getBoundingClientRect();
+    const shift = caretOffset(
+      caret.top - text.top,
+      caret.height,
+      text.height,
+      line,
+    );
+    if (shift) {
+      editor.scrollTop += shift;
+      caret = range.getBoundingClientRect();
+    }
   } else {
     // WebKit can report no rectangle after an atomic mention or a final break.
     const tail = range.cloneRange();
     tail.setEnd(editor, editor.childNodes.length);
     if (tail.toString().trim()) return;
     editor.scrollTop = editor.scrollHeight;
-    caret = text;
+    caret = new DOMRect(text.left, text.bottom - line, 0, line);
   }
+  if (card.scrollHeight <= card.clientHeight) return;
   const tools = card.querySelector(
     card.hasAttribute("data-wrap-fields")
       ? ".m-compose-tools"
       : ".m-compose-actions",
   );
-  if (!tools || card.scrollHeight <= card.clientHeight) return;
+  if (!tools) return;
   const top = card.getBoundingClientRect().top + uploadInset(card);
   const bottom = tools.getBoundingClientRect().top;
-  if (caret.bottom > bottom) card.scrollTop += caret.bottom - bottom;
-  else if (caret.top < top) card.scrollTop -= top - caret.top;
+  const shift = caretOffset(caret.top - top, caret.height, bottom - top, line);
+  if (shift) card.scrollTop += shift;
 }
 
 function px(element: HTMLElement, name: string, size: number) {
@@ -183,6 +228,7 @@ export function useComposerLayout(
       card.removeAttribute("data-more-below");
       card.removeAttribute("data-wrap-fields");
       card.removeAttribute("data-pin-upload");
+      root.removeAttribute("data-recovery");
       root.style.removeProperty("--compose-list");
       root.style.removeProperty("--compose-lines");
       const size = new ResizeObserver(measurePlaceholder);
@@ -215,6 +261,7 @@ export function useComposerLayout(
       if (strip) stripEdges(strip);
       if (fields) stripEdges(fields);
     };
+    let line = 0;
     const fit = () => {
       if (!root.clientWidth) return;
       measurePlaceholder();
@@ -231,7 +278,7 @@ export function useComposerLayout(
         const padding = Number.parseFloat(getComputedStyle(page).paddingBottom);
         space = Math.min(space, limit || space) - chrome - padding;
       }
-      const line = Number.parseFloat(getComputedStyle(editor).lineHeight);
+      line = Number.parseFloat(getComputedStyle(editor).lineHeight);
       if (!line || space <= 0) return;
       // A wrapped fallback must not cover the entire editing viewport.
       const firstField = fields?.firstElementChild;
@@ -261,23 +308,30 @@ export function useComposerLayout(
             : 0,
       );
       list?.toggleAttribute("data-tight", tight);
-      const room = space - extra - rest - reserve;
-      const lines = editorLines(space, room, line, !!list, recoverySpace(tail));
-      // A sticky error must leave at least one caret line and the controls
-      // reachable. The inline edit card owns a separate upload scroller.
-      const pin = uploads?.querySelector<HTMLElement>(".m-upload-pin");
-      card.toggleAttribute(
-        "data-pin-upload",
-        !!pin &&
-          !root.hasAttribute("data-edit") &&
-          pin.offsetHeight +
-            (card.hasAttribute("data-pin-upload") ? 0 : 8) +
-            line +
-            (actions?.offsetHeight ?? 0) <=
-            space - extra - reserve,
+      const available = space - extra - reserve;
+      const pin = root.hasAttribute("data-edit")
+        ? null
+        : uploads?.querySelector<HTMLElement>(".m-upload-pin");
+      const upload = uploadRoom(
+        available,
+        pin
+          ? pin.offsetHeight + (card.hasAttribute("data-pin-upload") ? 0 : 8)
+          : 0,
+        line,
+        actions?.offsetHeight ?? 0,
       );
+      const keep = recoverySpace(tail);
+      const lines = editorLines(
+        space,
+        available - rest - upload.reserve,
+        line,
+        !!list,
+        keep,
+      );
+      root.toggleAttribute("data-recovery", keep > 0);
+      card.toggleAttribute("data-pin-upload", upload.pin);
       px(root, "--compose-space", space);
-      px(root, "--compose-extras", extra);
+      px(root, "--compose-extras", extra + upload.reserve);
       px(root, "--compose-list", reserve);
       px(root, "--compose-lines", line * lines);
       if (list) {
@@ -317,7 +371,7 @@ export function useComposerLayout(
         }
       }
       edges();
-      revealCaret(editor, card);
+      revealCaret(editor, card, line);
     };
     const resize = new ResizeObserver(fit);
     for (const el of [
@@ -341,7 +395,13 @@ export function useComposerLayout(
       for (const field of fields.children) resize.observe(field);
     }
     const typing = () => {
-      if (card.scrollHeight > card.clientHeight) revealCaret(editor, card);
+      if (
+        line &&
+        (card.scrollHeight > card.clientHeight ||
+          (root.hasAttribute("data-recovery") &&
+            editor.scrollHeight > editor.clientHeight))
+      )
+        revealCaret(editor, card, line);
     };
     // Fields or results can change without resizing a clipped card or list.
     // Do not watch the browser's composing text nodes.

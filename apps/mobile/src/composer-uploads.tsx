@@ -63,8 +63,11 @@ function revealUpload(tile: HTMLElement) {
       strip.scrollLeft += item.right - box.right + 10;
   }
   if (!card || card.scrollHeight <= card.clientHeight) return;
-  if (card.hasAttribute("data-pin-upload") && tile.closest(".m-upload-pin"))
+  if (card.hasAttribute("data-pin-upload") && tile.closest(".m-upload-pin")) {
+    if (card.hasAttribute("data-more-below"))
+      card.scrollTop = card.scrollHeight;
     return;
+  }
   const top = card.getBoundingClientRect().top + uploadInset(card);
   const bottom = card
     .querySelector(
@@ -138,38 +141,59 @@ export function UploadStrip({
     const error = job?.error;
     const percent =
       job && !error ? uploadPercent(job.offset, job.file.size) : undefined;
+    const removeButton = (
+      <IconButton
+        className="m-upload-remove"
+        icon={XIcon}
+        label={`Remove ${file.name}`}
+        disabled={disabled}
+        onClick={() => remove(item.id)}
+      />
+    );
     return (
       <li key={item.id} id={item.id} className="m-upload-tile">
         <Thumbnail
           file={"file" in item ? item.file : previews.get(item)}
           percent={percent}
         />
-        <span className="m-upload-text">
-          <span>{file.name}</span>
-          <small role={error ? "alert" : undefined}>
-            {error
-              ? uploadFailure(error)
-              : percent !== undefined
-                ? `Uploading… ${percent}%`
-                : file.size !== undefined && fileSize(file.size)}
-          </small>
-        </span>
-        {job && error && (
-          <IconButton
-            className="m-upload-retry"
-            icon={RotateCwIcon}
-            label={`Try again, ${file.name}`}
-            disabled={disabled}
-            onClick={() => retry(job)}
-          />
+        {job && error ? (
+          <>
+            <span className="m-upload-name">{file.name}</span>
+            <small
+              className="m-upload-reason"
+              id={`upload-error-${item.id}`}
+              role="alert"
+            >
+              {uploadFailure(error)}
+            </small>
+            <div className="m-upload-actions">
+              <button
+                type="button"
+                className="m-icon m-upload-retry"
+                aria-label={`Try again, ${file.name}`}
+                aria-describedby={`upload-error-${item.id}`}
+                disabled={disabled}
+                onClick={() => retry(job)}
+              >
+                <RotateCwIcon aria-hidden size={18} />
+                <span>Try again</span>
+              </button>
+              {removeButton}
+            </div>
+          </>
+        ) : (
+          <>
+            <span className="m-upload-text">
+              <span>{file.name}</span>
+              <small>
+                {percent !== undefined
+                  ? `Uploading… ${percent}%`
+                  : file.size !== undefined && fileSize(file.size)}
+              </small>
+            </span>
+            {removeButton}
+          </>
         )}
-        <IconButton
-          className="m-upload-remove"
-          icon={XIcon}
-          label={`Remove ${file.name}`}
-          disabled={disabled}
-          onClick={() => remove(item.id)}
-        />
       </li>
     );
   }

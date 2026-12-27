@@ -3,6 +3,7 @@ import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { CircleAlertIcon, RotateCwIcon } from "lucide-react";
 import {
   createContext,
+  type MouseEvent,
   memo,
   useContext,
   useEffect,
@@ -218,6 +219,19 @@ export const DeliveryHost = createContext<HTMLDivElement | null | undefined>(
   undefined,
 );
 
+// The outbox is portalled outside the writing area. Keep a tap on its
+// controls from blurring the next draft before the click reaches its target.
+function keepDraftFocus(event: MouseEvent<HTMLButtonElement>) {
+  const button = event.currentTarget;
+  const active = button.ownerDocument.activeElement;
+  if (
+    event.button === 0 &&
+    active?.matches(".m-writing[contenteditable=true]") &&
+    active.closest(".m-page") === button.closest(".m-page")
+  )
+    event.preventDefault();
+}
+
 export function Deliveries({
   items,
   retry,
@@ -294,7 +308,12 @@ export function Deliveries({
         return until !== undefined ? (
           <div className="m-delivery-undo" data-discarded-id={id} key={id}>
             <span>Unsent message deleted</span>
-            <button type="button" onClick={() => undo({ item, until })}>
+            <button
+              type="button"
+              onPointerDown={keepDraftFocus}
+              onMouseDown={keepDraftFocus}
+              onClick={() => undo({ item, until })}
+            >
               Undo
             </button>
           </div>
@@ -323,6 +342,8 @@ export function Deliveries({
                       type="button"
                       className="m-outline"
                       aria-describedby={`delivery-error-${id}`}
+                      onPointerDown={keepDraftFocus}
+                      onMouseDown={keepDraftFocus}
                       onClick={() => retry(item)}
                     >
                       <RotateCwIcon aria-hidden size={16} strokeWidth={1.75} />
@@ -331,6 +352,8 @@ export function Deliveries({
                     <button
                       type="button"
                       className="m-ghost"
+                      onPointerDown={keepDraftFocus}
+                      onMouseDown={keepDraftFocus}
                       onClick={() => discard(item)}
                     >
                       Delete

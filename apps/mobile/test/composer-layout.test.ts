@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  caretOffset,
   editorLines,
   stripPitch,
   suggestionRoom,
+  uploadRoom,
 } from "../src/composer-layout.ts";
 
 test("a reply cedes whole lines to the mention list above an open keyboard", () => {
@@ -48,4 +50,27 @@ test("a following draft gives the newest failure room without losing its last tw
   assert.equal(editorLines(436, 319, 24, false, 94), 5);
   assert.equal(editorLines(436, 176, 48, false, 118), 2);
   assert.equal(editorLines(280, 96, 24, true, 94), 1);
+});
+
+test("the last failed reply line fits above two complete draft lines", () => {
+  const reply = 24 + 6 + 16 + 8 + 40 + 8 + 8;
+  assert.equal(editorLines(285, 168, 24, false, reply), 2);
+  assert.equal(editorLines(278, 151, 24, false, reply), 2);
+  assert.equal(editorLines(434, 317, 24, false, reply), 5);
+});
+
+test("caret scrolling restores line boxes without moving a visible insertion point", () => {
+  assert.equal(caretOffset(50, 20, 48, 24), 24);
+  assert.equal(caretOffset(-22, 20, 48, 24), -24);
+  assert.equal(caretOffset(26, 20, 48, 24), 0);
+  assert.equal(caretOffset(2, 20, 48, 24), 0);
+  assert.equal(caretOffset(52, 40, 48, 48), 48);
+});
+
+test("a pinned upload keeps the caret and controls above a short keyboard", () => {
+  assert.deepEqual(uploadRoom(269, 96, 24, 90), { pin: true, reserve: 56 });
+  assert.deepEqual(uploadRoom(262, 100, 24, 98), { pin: true, reserve: 40 });
+  assert.deepEqual(uploadRoom(473, 190, 48, 142), { pin: true, reserve: 93 });
+  assert.deepEqual(uploadRoom(221, 100, 24, 98), { pin: false, reserve: 0 });
+  assert.deepEqual(uploadRoom(262, 0, 24, 98), { pin: false, reserve: 0 });
 });

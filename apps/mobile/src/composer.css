@@ -63,7 +63,7 @@
   user-select: text;
   -webkit-user-select: text;
 }
-.m-writing[data-scroll] {
+.m-compose:where(:not([data-recovery])) .m-writing[data-scroll] {
   mask-image: linear-gradient(rgb(0 0 0 / 25%), black 12px);
 }
 .m-writing[data-placeholder]::before {
@@ -157,6 +157,76 @@
 .m-edit-notice button {
   padding-inline-start: 0;
 }
+/* The edit alert is a sibling of the card. Share the card's tracks so the
+   alert follows the header without moving the live editing host. */
+@supports (grid-template-rows: subgrid) {
+  :where(.m-timeline) > .m-compose[data-edit]:has(> .m-edit-notice) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, auto) auto auto;
+    max-height: var(--compose-space);
+  }
+  :where(.m-timeline)
+    > .m-compose[data-edit]
+    > .m-edit-notice
+    ~ .m-compose-card {
+    display: grid;
+    grid-area: 2 / 1 / 7;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: subgrid;
+  }
+  :where(.m-timeline > .m-compose)
+    > .m-edit-notice
+    ~ .m-compose-card
+    > .m-uploads {
+    grid-row: 3;
+  }
+  :where(.m-timeline > .m-compose)
+    > .m-edit-notice
+    ~ .m-compose-card
+    > .m-compose-main {
+    grid-row: 4;
+  }
+  :where(.m-timeline > .m-compose)
+    > .m-edit-notice
+    ~ .m-compose-card
+    > .m-compose-actions {
+    grid-row: 5;
+  }
+  :where(.m-timeline) > .m-compose[data-edit] > .m-edit-notice {
+    grid-area: 3 / 1;
+    z-index: 1;
+    align-items: flex-start;
+    min-height: 0;
+    margin: -4px 0 0;
+    padding: 0 14px 6px;
+    gap: 6px;
+    background: transparent;
+    color: var(--destructive);
+    font: var(--t-caption);
+    font-weight: 400;
+  }
+  :where(.m-timeline) > .m-compose[data-edit] .m-edit-notice [role="alert"] {
+    padding: 0;
+  }
+  /* The existing Save action submits the current edit again. */
+  :where(.m-timeline) > .m-compose[data-edit] .m-edit-notice button {
+    display: none;
+  }
+  :where(.m-timeline > .m-compose)
+    > .m-edit-notice
+    ~ .m-compose-card
+    .m-compose-info
+    svg {
+    width: min(0.875rem, 21px);
+    height: min(0.875rem, 21px);
+  }
+  :where(.m-timeline) > .m-compose[data-edit] .m-edit-notice svg {
+    width: min(1rem, 24px);
+    height: min(1rem, 24px);
+    margin-top: max(0px, (1rem - 24px) / 2);
+  }
+}
 .m-compose .m-writing:focus,
 .m-compose .m-writing:focus-visible,
 html[data-input="keyboard"] .m-compose .m-compose-main .m-writing:focus,
@@ -190,6 +260,7 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
 }
 .m-upload-errors {
   flex-direction: column;
+  container: upload-errors / inline-size;
 }
 /* The card is the scrolling ancestor. A wrapper with its own box would
    release the pinned error as soon as the last thumbnail scrolled past. */
@@ -204,8 +275,10 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
   padding-bottom: 8px;
   margin-bottom: -8px;
 }
-.m-compose-card[data-pin-upload][data-more-above] .m-upload-pin {
-  box-shadow: 0 1px 0 var(--m-line);
+/* When a short card is scrolled back to the other attachments, let
+   their full controls pass through the space under the first error. */
+.m-compose-card[data-pin-upload][data-more-below] .m-upload-pin {
+  position: static;
 }
 .m-compose-card[data-pin-upload][data-more-above]::before {
   display: none;
@@ -235,6 +308,9 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
 }
 .m-upload-errors .m-upload-tile {
   --upload-flash: var(--destructive);
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  row-gap: 4px;
   width: auto;
   padding: 6px 0 6px 8px;
   border-color: color-mix(in srgb, var(--destructive) 55%, transparent);
@@ -301,6 +377,24 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
   font-weight: 400;
   overflow-wrap: anywhere;
 }
+.m-upload-name {
+  font: var(--t-label);
+  overflow-wrap: anywhere;
+}
+.m-upload-reason {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  margin-inline-end: 8px;
+  color: var(--destructive);
+  font: var(--t-caption);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.m-upload-actions {
+  display: flex;
+  align-items: center;
+  grid-area: 1 / 3;
+}
 .m-upload-tile .m-icon {
   width: var(--m-hit);
   height: var(--m-hit);
@@ -308,8 +402,15 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
 }
 .m-upload-tile .m-upload-retry {
   position: relative;
-  margin-right: -6px;
   color: var(--m-ink);
+}
+.m-upload-retry span {
+  display: none;
+}
+/* Offset the visible circle without overlapping the two touch targets. */
+.m-upload-retry::before,
+.m-upload-retry svg {
+  translate: 6px 0;
 }
 .m-upload-retry::before {
   content: "";
@@ -338,6 +439,45 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
   width: min(0.875rem, 21px);
   height: min(0.875rem, 21px);
   stroke-width: 2.4;
+}
+/* At large text the name and reason use the full row. Keep both actions
+   together below them at their platform touch size. */
+@container upload-errors (width < 16rem) {
+  :where(:root[data-platform="android"]) .m-upload-errors .m-upload-tile {
+    grid-template-columns: 40px minmax(0, 1fr);
+    padding: 8px 8px 4px;
+    row-gap: 2px;
+  }
+  :root[data-platform="android"] .m-upload-reason {
+    margin-inline-end: 0;
+  }
+  :root[data-platform="android"] .m-upload-actions {
+    grid-area: 3 / 1 / auto / -1;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  :root[data-platform="android"] .m-upload-retry {
+    width: auto;
+    height: auto;
+    min-height: var(--m-hit);
+    min-width: 0;
+    padding: 4px 12px;
+    gap: 6px;
+    border: 1px solid var(--m-line-strong);
+    border-radius: 999px;
+    font: var(--t-label);
+    overflow-wrap: anywhere;
+    flex-shrink: 1;
+  }
+  :root[data-platform="android"] .m-upload-retry::before {
+    display: none;
+  }
+  :root[data-platform="android"] .m-upload-retry svg {
+    translate: none;
+  }
+  :root[data-platform="android"] .m-upload-retry span {
+    display: inline;
+  }
 }
 .m-thread-panel:has(> .m-stream-tail:not([hidden]) [data-discarded-id])
   > .m-chat-state {
@@ -379,6 +519,14 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
   font: var(--t-caption);
   font-weight: 400;
   color: var(--m-ink-2);
+}
+.m-thread-panel .m-compose-outbox > [data-pending-id]:last-child {
+  padding-bottom: 20px;
+}
+.m-thread-stream:has(.m-line-tabs[data-keyboard])
+  .m-compose-outbox
+  > [data-pending-id]:last-child {
+  padding-bottom: 12px;
 }
 .m-pending-body {
   margin-top: 2px;
@@ -620,11 +768,13 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   opacity: 0.85;
 }
 .m-mirror {
-  display: flex;
+  --check-size: min(1.125rem, 27px);
+  display: grid;
+  grid-template-columns: var(--check-size) minmax(0, 1fr);
   width: 100%;
   min-height: var(--m-hit);
-  align-items: center;
-  padding: 0 16px;
+  align-content: center;
+  padding: 6px 16px;
   gap: 10px;
   text-align: left;
   font: var(--t-secondary);
@@ -635,19 +785,20 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   place-items: center;
   border: 1.5px solid var(--m-ink-2);
   border-radius: 5px;
-  flex: none;
-  width: 18px;
-  height: 18px;
+  margin-top: calc((1.25rem - var(--check-size)) / 2);
+  width: var(--check-size);
+  height: var(--check-size);
+}
+.m-mirror span:first-child svg {
+  width: min(0.875rem, 21px);
+  height: min(0.875rem, 21px);
 }
 .m-mirror span:last-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .m-mirror[aria-checked="true"] {
   color: var(--m-ink);
-  font-weight: 500;
 }
 .m-mirror[aria-checked="true"] span:first-child {
   color: var(--primary-foreground);
@@ -865,9 +1016,6 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   overscroll-behavior-x: contain;
   scrollbar-width: none;
   scroll-padding-inline: 24px;
-}
-.m-upload-errors small {
-  color: var(--destructive);
 }
 html[data-input="keyboard"] .m-compose-tools .m-icon:focus-visible {
   outline: none;
