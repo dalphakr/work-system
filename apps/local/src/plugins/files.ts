@@ -35,6 +35,7 @@ import {
   snapshot,
   type Target,
 } from "./file-transaction.ts";
+import { filterFolderAssets } from "./folder-assets.ts";
 import { mediaTypes } from "./media.ts";
 import { pinnedFolder, readPinned } from "./pinned-view.ts";
 
@@ -671,6 +672,8 @@ export class PluginFiles {
   }
 
   async command(name: string, input: unknown) {
+    if (name === "local.plugin.filterFolderAssets")
+      return filterFolderAssets(this.scope, input);
     if (
       name === "local.plugin.companions" ||
       name === "local.plugin.writeCompanion"

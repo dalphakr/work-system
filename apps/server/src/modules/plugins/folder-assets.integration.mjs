@@ -153,6 +153,16 @@ test("installed local folder assets use exact active project grants", async (t) 
     paint = "ws-file://IMG/image.png";
   const denied = { code: "forbidden" };
   assert.equal(view.hostContext.file.kind, "folder");
+  const checkPicker = (uri, operation = "read") =>
+    call("plugin.verifyView", {
+      viewId,
+      uri,
+      operation,
+      purpose: "folderAssets",
+    });
+  assert.equal((await checkPicker(folderUri)).folderAsset.uri, folderUri);
+  await assert.rejects(checkPicker(folderUri, "write"), denied);
+  await assert.rejects(checkPicker(paint));
   const rows = await list();
   assert.deepEqual(
     rows.projects.map((row) => row.id),

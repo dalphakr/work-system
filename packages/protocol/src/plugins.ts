@@ -1153,7 +1153,7 @@ export const pluginCommands = {
       .extend({
         uri: z.string().min(1).max(32768),
         operation: z.enum(["read", "media", "write", "delete"]),
-        purpose: z.enum(["saveImage", "companions"]).optional(),
+        purpose: z.enum(["saveImage", "companions", "folderAssets"]).optional(),
         documentDevice: catalogDevice.optional(),
         asset: pluginAssetCheck.optional(),
         save: z

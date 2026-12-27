@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
-import { ignoredProjectPaths, lifetime } from "../src/lifetime.ts";
+import { git, ignoredProjectPaths, lifetime } from "../src/lifetime.ts";
 import { PluginFileScope } from "../src/plugins/file-scope.ts";
 import { PluginFiles } from "../src/plugins/files.ts";
 import { Projects } from "../src/projects.ts";
@@ -120,6 +120,8 @@ test("a folder query returns metadata only and selected reads recheck the exact 
     await put(path, path);
   await link(join(root, "twin.png"), join(root, "alias.png"));
   await symlink(join(root, "Photo.png"), join(root, "link.png"));
+  await put("media/Take 1", "extensionless");
+  await git(root, "add", "--", "ignored.png");
   await put(".gitignore", "ignored.png\n");
   const identity = { memberId: "m", workspaceId: "w" };
   const folderAsset = {
@@ -153,7 +155,9 @@ test("a folder query returns metadata only and selected reads recheck the exact 
       const inside = input.uri === uri || input.uri.startsWith(`${uri}/`);
       if (
         !inside &&
-        (!selected || input.uri !== asset || input.operation === "write")
+        (!selected ||
+          ![asset, "ws-file://IMG/media/Take%201"].includes(input.uri) ||
+          input.operation === "write")
       )
         throw new Error("Not selected");
       if (!inside) await duringRead?.();
@@ -161,10 +165,11 @@ test("a folder query returns metadata only and selected reads recheck the exact 
         ...identity,
         projectId: "p",
         resourceUri: input.uri,
-        filePath: input.uri.slice("ws-file://IMG/".length),
+        filePath: decodeURIComponent(input.uri.slice("ws-file://IMG/".length)),
         fileSource: "local",
         ref: null,
         writable: inside,
+        ...(input.purpose === "folderAssets" && { folderAsset }),
         ...(inside ? { writeRoot: { kind: "folder", uri } } : { folderAsset }),
       };
     },
@@ -181,8 +186,36 @@ test("a folder query returns metadata only and selected reads recheck the exact 
       expectedMemberId: "m",
       ...extra,
     });
+  const take = "ws-file://IMG/media/Take%201";
+  const preflight = (uris, extra = {}) =>
+    files.command("local.plugin.filterFolderAssets", {
+      viewId: id,
+      uri,
+      expectedMemberId: "m",
+      expectedWorkspaceId: "w",
+      uris,
+      ...extra,
+    });
+  await assert.rejects(preflight([take]));
   await assert.rejects(list());
   await read(uri);
+  await assert.rejects(preflight([take], { expectedMemberId: "stranger" }));
+  await assert.rejects(preflight(["ws-file://OTHER/media/Take%201"]));
+  assert.deepEqual(
+    await preflight([
+      asset,
+      take,
+      "ws-file://IMG/ignored.png",
+      "ws-file://IMG/alias.png",
+      "ws-file://IMG/twin.png",
+      "ws-file://IMG/link.png",
+      uri,
+    ]),
+    { uris: [asset, take] },
+  );
+  await link(join(root, "Photo.png"), join(root, "double"));
+  assert.deepEqual(await preflight([asset]), { uris: [] });
+  await rm(join(root, "double"));
   await assert.rejects(list({ folderUri: "ws-file://IMG/Other.canvas" }));
   assert.deepEqual(
     (await list()).items.map((i) => i.path),
@@ -194,6 +227,7 @@ test("a folder query returns metadata only and selected reads recheck the exact 
   );
   await assert.rejects(read(asset), /Not selected/);
   selected = true;
+  assert.equal((await read(take)).contents[0].text, "extensionless");
   assert.equal((await read(asset)).contents[0].text, "Photo.png");
   await assert.rejects(read(`${asset}/child`));
   await assert.rejects(

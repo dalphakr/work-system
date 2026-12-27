@@ -503,14 +503,23 @@ export async function verifyFileView(
     throw error;
   }
   if (write && !file.writable) throw forbidden();
-  const folderAsset =
-    scope.t.file?.folder &&
-    !("deviceSession" in input) &&
-    !file.writable &&
-    input.entrypoint === "file" &&
-    !input.ref &&
-    file.path !== scope.t.file.path &&
-    !file.path.startsWith(`${scope.t.file.path}/`)
+  const picker = request.purpose === "folderAssets";
+  if (
+    picker &&
+    (request.operation !== "read" ||
+      request.documentDevice ||
+      request.uri !== scope.t.file?.resourceUri)
+  )
+    throw forbidden();
+  const folderAsset = picker
+    ? await folderAssetScope(ctx, scope)
+    : scope.t.file?.folder &&
+        !("deviceSession" in input) &&
+        !file.writable &&
+        input.entrypoint === "file" &&
+        !input.ref &&
+        file.path !== scope.t.file.path &&
+        !file.path.startsWith(`${scope.t.file.path}/`)
       ? await folderAssetScope(ctx, scope, file.path)
       : undefined;
   if (folderAsset && request.uri !== file.resourceUri) throw forbidden();

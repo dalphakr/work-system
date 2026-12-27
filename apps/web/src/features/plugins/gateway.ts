@@ -228,6 +228,7 @@ export function viewGateway(
         "This file isn't part of this view.",
         403,
       );
+    const complete = assets?.begin();
     const result = commands.listFiles.output.parse(await listLocalFiles(query));
     check();
     for (const row of result.items) {
@@ -250,7 +251,7 @@ export function viewGateway(
       )
         throw new Error("The device returned a mismatched file location.");
     }
-    assets?.list(result.items);
+    complete?.(result.items);
     return result;
   }
   return {

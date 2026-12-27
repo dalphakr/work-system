@@ -154,6 +154,7 @@ export class PluginFileScope {
     proof?:
       | "saveImage"
       | "companions"
+      | "folderAssets"
       | ReceivedSave
       | { documentDevice: DocumentDevice },
     asset?: AssetCheck,

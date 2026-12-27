@@ -361,15 +361,18 @@ export function mountBridge(
   function observeInput(message: MessageEvent) {
     if (
       message.origin !== "null" ||
-      (message.data?.customFileActivation !== token &&
+      (message.data?.assetDismiss !== token &&
+        message.data?.customFileActivation !== token &&
         message.data?.rowBinding !== token &&
         message.data?.inputActivation !== token) ||
       message.source !== guestWindow()
     )
       return;
+    if (message.data?.assetDismiss === token) host.assets?.click(undefined);
     if (message.data?.customFileActivation === token) {
-      creation.observeClick();
-      host.assets?.click(message.data.assetOptions);
+      const choice = message.data.assetChoice;
+      host.assets?.click(choice?.uri, choice?.label);
+      if (!choice) creation.observeClick();
     }
     if (message.data?.inputActivation === token) {
       inputTimes = [...recentInputs(), performance.now()];
@@ -1262,12 +1265,10 @@ export function mountBridge(
     }
     if (result.contents.some((item) => item.uri === uri)) {
       access.recordRead(uri);
-      if (picked) {
-        try {
-          workspaceFiles.selected([uri]);
-        } catch {
-          events.actionFailed?.("Choose the file again after reopening.");
-        }
+      try {
+        workspaceFiles?.readSelected(uri, picked);
+      } catch {
+        events.actionFailed?.("Choose the file again after reopening.");
       }
     }
     return withDraft ? { ...result, ...recovery } : result;
@@ -1855,11 +1856,10 @@ export function mountBridge(
       );
       ready();
       try {
-        workspaceFiles?.selected(
-          files
-            .filter((file) => !selectedBundles.has(file.fileId))
-            .map((file) => file.fileId),
-        );
+        const choices = files
+          .filter((file) => !selectedBundles.has(file.fileId))
+          .map((file) => file.fileId);
+        workspaceFiles?.selected(choices);
       } catch {
         events.actionFailed?.(
           "The files are available this time. Choose them again after reopening.",
