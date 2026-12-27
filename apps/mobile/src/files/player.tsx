@@ -465,7 +465,7 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
   );
   const video = useRef<HTMLVideoElement>(null);
   const captionsTrack = useRef<HTMLTrackElement>(null);
-  const frame = useRef<HTMLFieldSetElement>(null);
+  const frame = useRef<HTMLElement>(null);
   const [status, change] = useState<"rest" | "playing" | "paused" | "ended">(
     "rest",
   );
@@ -606,7 +606,7 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
       data-show={visible || undefined}
       data-rest={status === "rest" || undefined}
     >
-      <fieldset
+      <section
         className="fr-vframe"
         ref={frame}
         aria-label={`Video player, ${name}`}
@@ -823,7 +823,7 @@ export function VideoPlayer({ url, name, track, size, retry }: MediaProps) {
             </div>
           </div>
         )}
-      </fieldset>
+      </section>
       {!full && <small className="fr-vmeta">{meta}</small>}
     </div>
   );
