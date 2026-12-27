@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import {
+  escapeText,
+  messageBody,
+  tokens,
+  triggerAt,
+  visibleText,
+} from "../src/composer-text.ts";
+import {
+  clearDrafts,
+  type Delivery,
+  draft,
+  enqueue,
+  loadDraft,
+  outbox,
+  reconcileFiles,
+  saveDraft,
+  settle,
+} from "../src/drafts.ts";
+
+const origin = "https://workspace.example.test";
+const person = `[@Rin](member://${randomUUID()})`;
+const agent = `[@Rin](agent://${randomUUID()})`;
+const file = "[Agenda.md](/projects/MKT/files/meeting/Agenda.md)";
+const attachment = { id: randomUUID(), name: "Rate [24].txt", image: false };
+const note = `[${escapeText(attachment.name)}](attachment://${attachment.id})`;
+
+test("quoted and pasted references keep distinct identities and escaped labels", () => {
+  const body = `> ${person} ${agent}\n> ${file}\n\n${note}`;
+  const parts = tokens(body, origin);
+  assert.deepEqual(
+    parts.map((v) => v.kind),
+    ["person", "person", "file", "attachment"],
+  );
+  assert.deepEqual(
+    parts.map((v) => body.slice(v.start, v.end)),
+    [person, agent, file, note],
+  );
+  assert.equal(
+    visibleText(body, origin),
+    "> @Rin @Rin\n> Agenda.md\n\nRate [24].txt",
+  );
+  assert.equal(messageBody(draft.parse({ body }), origin), body);
+  const sample = "회의 전에 @";
+  assert.equal(
+    triggerAt(sample, { start: sample.length, end: sample.length }),
+    "@",
+  );
+  assert.equal(triggerAt("a@b", { start: 3, end: 3 }), undefined);
+});
+
+test("issue mode keeps uploaded notes, visible file names and mention IDs", () => {
+  const body = `${person} ${file}`;
+  const value = draft.parse({
+    body,
+    files: [attachment],
+    issue: {
+      status: "todo",
+      priority: "none",
+      dueDate: null,
+      assigneeId: null,
+    },
+  });
+  assert.equal(messageBody(value, origin), `${person} Agenda.md\n\n${note}`);
+  assert.equal(value.body, body);
+});
+
+test("confirmed delivery wins over a late network failure without changing the next draft", () => {
+  const key = "delivery";
+  const request: Delivery = {
+    id: randomUUID(),
+    parentThreadId: randomUUID(),
+    expectedMemberId: randomUUID(),
+    expectedWorkspaceId: randomUUID(),
+    channelId: randomUUID(),
+    body: `${person}\n\n${note}`,
+    visibility: "public",
+    sendToChannel: true,
+  };
+  enqueue(key, request);
+  const first = outbox(key)[0];
+  assert.ok(first);
+  const second = draft.parse({
+    body: "After the review",
+    files: [{ ...attachment, id: randomUUID() }],
+  });
+  saveDraft(key, second);
+  assert.ok(settle(key, first));
+  assert.equal(settle(key, first, { request, error: "Disconnected" }), false);
+  assert.equal(outbox(key).length, 0);
+  assert.deepEqual(loadDraft(key), second);
+  enqueue(key, request);
+  const attempt = outbox(key)[0];
+  assert.ok(attempt);
+  const failed = { request, error: "Offline" };
+  assert.ok(settle(key, attempt, failed));
+  saveDraft(key, second);
+  assert.ok(settle(key, failed, { request }));
+  assert.equal(settle(key, failed, { request }), false);
+  assert.equal(outbox(key)[0]?.request, request);
+  assert.deepEqual(loadDraft(key), second);
+  clearDrafts();
+  assert.equal(settle(key, attempt, failed), false);
+  assert.equal(loadDraft(key).body, "");
+  assert.equal(outbox(key).length, 0);
+});
+
+test("file metadata follows each selected occurrence across surrounding edits", () => {
+  const first = {
+    path: "meeting/Agenda.md",
+    ordinal: 0,
+    projectId: randomUUID(),
+  };
+  const second = { ...first, ordinal: 1 };
+  const body = `${file}\n\n${file}`;
+  assert.deepEqual(
+    reconcileFiles(body, `Updates\n${body}`, [first, second], origin),
+    [first, second],
+  );
+  assert.deepEqual(reconcileFiles(body, file, [first, second], origin), [
+    first,
+  ]);
+});
