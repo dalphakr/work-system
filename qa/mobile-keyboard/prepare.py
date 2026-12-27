@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 root = Path("apps/mobile")
 target = root / "ios/WorkSystemUITests/PhoneFlow.swift"
-s = target.read_text()
+s = "import UIKit\n" + target.read_text()
 s = s.replace("""                address.tap()
                 address.typeText(origin)""","""                func focusAddress() {
                     address.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()

@@ -68,21 +68,32 @@
         if loading.waitForExistence(timeout:6) {
             _ = loading.waitForNonExistence(timeout:65)
         }
-        _ = p.app.collectionViews.cells.firstMatch.waitForExistence(timeout:28)
+        _ = p.app.buttons["Sort and Filter"].firstMatch.waitForExistence(timeout:20)
         RunLoop.current.run(until:Date(timeIntervalSinceNow:2.5))
         p.capture("photo-grid")
         print("PHOTO_GRID", p.app.debugDescription.suffix(4000))
-        let item=p.app.collectionViews.cells.matching(NSPredicate(
-            format:"label CONTAINS[c] 'photo' OR label CONTAINS[c] 'today' OR label CONTAINS[c] 'image'"
-        )).firstMatch
-        if item.exists { item.tap() }
-        else {
-            let first=p.app.collectionViews.cells.allElementsBoundByIndex.first {
-                $0.frame.width>42 && $0.frame.width<225 && $0.frame.height>42 && $0.isHittable
+        // The system photo picker may not vend its thumbnails as cells.
+        // Locate only the pure red fixture imported to this blank simulator.
+        let display = XCUIScreen.main.screenshot().image
+        let cg = try XCTUnwrap(display.cgImage)
+        let space = CGColorSpaceCreateDeviceRGB()
+        let pixel = try XCTUnwrap(CGContext(data:nil,width:1,height:1,bitsPerComponent:8,
+            bytesPerRow:4,space:space,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+        let rgba = try XCTUnwrap(pixel.data).assumingMemoryBound(to:UInt8.self)
+        var hit:CGVector?
+        for row in 20...64 {
+            let y = CGFloat(row)/100
+            let x:CGFloat = 1.0/6
+            let position = CGRect(x:floor(CGFloat(cg.width)*x),y:floor(CGFloat(cg.height)*y),width:1,height:1)
+            guard let one=cg.cropping(to:position) else { continue }
+            pixel.draw(one,in:CGRect(x:0,y:0,width:1,height:1))
+            if rgba[0]>230 && rgba[1]<30 && rgba[2]<30 && rgba[3]>240 {
+                hit = CGVector(dx:x,dy:y+0.036)
+                break
             }
-            let firstCell = try XCTUnwrap(first)
-            firstCell.tap()
         }
+        let destination = try XCTUnwrap(hit,"Red fixture not visible")
+        p.app.coordinate(withNormalizedOffset:destination).tap()
         RunLoop.current.run(until:Date(timeIntervalSinceNow:1.25))
         p.capture("photo-choice")
         for name in ["Choose","Done","Add","Use Photo"] {
