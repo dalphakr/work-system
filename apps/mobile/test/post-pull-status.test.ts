@@ -6,7 +6,11 @@ import {
   publicDiscussions,
   threadDiscussion,
 } from "../src/post-issue-links.ts";
-import { pullHeading, pullStatus } from "../src/post-pull-status.ts";
+import {
+  pullHeading,
+  pullStatus,
+  showConflictLine,
+} from "../src/post-pull-status.ts";
 
 const calls: string[] = [];
 const phone = {
@@ -247,4 +251,52 @@ test("a concurrent version update joins the public read and revocation removes t
     "ready-for-review",
   );
   assert.equal(summaryRows(visible).total, 0);
+});
+
+test("a visible conflict keeps the review stage and counts the affected objects only once", () => {
+  const db = database("pending");
+  db.targets = (
+    ["table", "table", "schema", "metric_view", "entity"] as const
+  ).map((targetKind, i) => ({
+    targetId: String(i),
+    name: `t${i}`,
+    schemaName: "sales",
+    rowCounts: { added: 0, modified: 0, deleted: 1 },
+    targetKind,
+    structureChanged: false,
+    changeCount: 3,
+    conflictCount: i === 0 ? 3 : i === 3 ? 0 : 1,
+  }));
+  const data = { dataVersion: 1, databases: [db, restricted] };
+  const open = summaryRows(data, "open");
+  for (const stage of [
+    "ready-for-review",
+    "review-required",
+    "draft",
+    "changes-requested",
+  ] as const) {
+    const { state } = pullStatus(stage, open);
+    assert.equal(state, stage);
+    assert.equal(showConflictLine(state, open), true);
+  }
+  for (const stage of ["closed", "merged", "data-conflicts"] as const) {
+    assert.equal(showConflictLine(stage, open), false);
+  }
+  assert.equal(
+    open.hint?.replaceAll("\u00a0", " "),
+    "6 conflicts in 2 tables, 1 schema, and 1 entity must be resolved on desktop before merging.",
+  );
+  assert.equal(summaryRows(data, "closed").hint, null);
+  const applied = summaryRows(data, "files_merged");
+  assert.match(applied.hint ?? "", /before the data can be applied\.$/);
+  assert.equal(pullStatus("data-not-applied", applied).state, "data-conflicts");
+  const receipt = summaryRows(
+    { ...data, databases: [database("conflicts"), restricted] },
+    "files_merged",
+  );
+  assert.equal(receipt.conflictSummary, null);
+  assert.equal(
+    receipt.hint?.replaceAll("\u00a0", " "),
+    "Conflicts must be resolved on desktop before the data can be applied.",
+  );
 });

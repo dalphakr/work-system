@@ -199,8 +199,8 @@ export function summaryRows(
   const applied = groups.some(({ db }) => db.state === "applied");
   const failures = groups.filter(({ db }) => db.state === "failed").length;
   const failed = failures > 0;
-  const conflict =
-    conflicts > 0 || groups.some(({ db }) => db.state === "conflicts");
+  const receiptConflict = groups.some(({ db }) => db.state === "conflicts");
+  const conflict = conflicts > 0 || receiptConflict;
   const awaiting =
     groups.some(
       ({ notices }) =>
@@ -235,22 +235,28 @@ export function summaryRows(
     !conflict &&
     !awaiting &&
     groups.length > 0;
-  const hint = desktopApply
-    ? applicationHint(toApply, state === "files_merged")
-    : !reviewable
-      ? null
-      : review.mergeAllowed
-        ? "You can merge this on desktop."
-        : review.canReview.includes("approve") &&
-            (review.mergeBlockReason === "review_required" ||
-              review.mergeBlockReason === "stale_approval")
-          ? "You can approve this on desktop."
-          : null;
+  const conflictSummary = conflicts ? conflictLabel(groups, conflicts) : null;
+  const hint =
+    conflict && state && state !== "closed" && state !== "merged"
+      ? `${conflictSummary ?? "Conflicts"} must be resolved on\u00a0desktop ${state === "files_merged" ? "before the data can be applied." : "before merging."}`
+      : desktopApply
+        ? applicationHint(toApply, state === "files_merged")
+        : !reviewable
+          ? null
+          : review.mergeAllowed
+            ? "You can merge this on desktop."
+            : review.canReview.includes("approve") &&
+                (review.mergeBlockReason === "review_required" ||
+                  review.mergeBlockReason === "stale_approval")
+              ? "You can approve this on desktop."
+              : null;
   return {
     applying,
     applied,
     failed,
     failures,
+    receiptConflict,
+    conflictSummary,
     conflict,
     awaiting,
     approved,
@@ -265,9 +271,33 @@ export function summaryRows(
   };
 }
 
+const conjunction = new Intl.ListFormat("en-US", { type: "conjunction" });
+const nouns = {
+  table: ["table", "tables"],
+  schema: ["schema", "schemas"],
+  entity: ["entity", "entities"],
+  metric_view: ["metric view", "metric views"],
+} as const;
+
+function conflictLabel(groups: ChangeGroup[], conflicts: number) {
+  const count = { table: 0, schema: 0, entity: 0, metric_view: 0 };
+  for (const { db } of groups) {
+    for (const t of db.targets) {
+      if (t.conflictCount) count[t.targetKind]++;
+    }
+  }
+  const kinds = (Object.keys(count) as (keyof typeof count)[])
+    .filter((key) => count[key] > 0)
+    .map(
+      (key) =>
+        `${formatCount(count[key])}\u00a0${nouns[key][count[key] === 1 ? 0 : 1]}`,
+    );
+  return `${formatCount(conflicts)}\u00a0${conflicts === 1 ? "conflict" : "conflicts"} in ${conjunction.format(kinds)}`;
+}
+
 function applicationHint(names: string[], filesMerged: boolean) {
   const subject = names.length
-    ? new Intl.ListFormat("en-US", { type: "conjunction" }).format(names)
+    ? conjunction.format(names)
     : "The remaining changes";
   const command = filesMerged
     ? "Apply\u00a0data\u00a0changes"
@@ -296,7 +326,9 @@ export function disclosure(targets: Target[], requested = 5) {
 
 export function changeBadge(target: Target) {
   if (!target.structureChanged) return null;
-  return target.targetKind === "table" ? "Schema" : "Definition";
+  return target.targetKind === "table" || target.targetKind === "schema"
+    ? "Structure"
+    : "Definition";
 }
 
 const number = new Intl.NumberFormat("en-US");
@@ -335,7 +367,9 @@ export function rowDetails(target: Target) {
         `${formatCount(c.value)} ${c.value === 1 ? "row" : "rows"} ${c.label}`,
     ),
     target.structureChanged &&
-      (targetKind === "table" ? "structure changed" : "definition change"),
+      (changeBadge(target) === "Structure"
+        ? "structure changed"
+        : "definition changed"),
     conflictCount > 0 &&
       `${formatCount(conflictCount)} ${conflictCount === 1 ? "conflict" : "conflicts"}`,
   ]

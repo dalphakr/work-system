@@ -33,7 +33,8 @@ export function pullStatus(
     }
     if (rows?.applying) return filesMerged ? "applying" : "merging";
     if (rows?.failed) return rows.applied ? "partial-failure" : "failed";
-    if (rows?.conflict) return "data-conflicts";
+    if (rows?.receiptConflict || (filesMerged && rows?.conflict))
+      return "data-conflicts";
     if (rows?.applied) return "partial";
     if (!filesMerged) return stage;
     if (rows?.awaiting) return "approval";
@@ -42,6 +43,20 @@ export function pullStatus(
   };
   const state = status();
   return { filesMerged: filesMerged && state !== "merged", state };
+}
+
+// A check on a visible object does not replace a pending review stage.
+export function showConflictLine(state: PullStatus, rows?: Rows) {
+  return (
+    !!rows?.conflicts &&
+    !rows.receiptConflict &&
+    state !== "data-conflicts" &&
+    state !== "merged" &&
+    state !== "closed" &&
+    !rows.applied &&
+    !rows.applying &&
+    !rows.failed
+  );
 }
 
 // Standalone data pulls expose the public post, but no separate title in

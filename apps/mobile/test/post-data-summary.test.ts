@@ -94,9 +94,14 @@ test("only visible targets contribute to the disclosure, spoken paths and apply 
     details.counts.map((count) => count.sign),
     ["+", "~"],
   );
-  assert.equal(rowDetails(second).spoken, "archive, schema, definition change");
-  assert.equal(changeBadge(first), "Schema");
-  assert.equal(changeBadge(second), "Definition");
+  assert.equal(rowDetails(second).spoken, "archive, schema, structure changed");
+  assert.equal(changeBadge(first), "Structure");
+  assert.equal(changeBadge(second), "Structure");
+  for (const targetKind of ["metric_view", "entity"] as const) {
+    const column: Database["targets"][number] = { ...second, targetKind };
+    assert.equal(changeBadge(column), "Definition");
+    assert.match(rowDetails(column).spoken, /definition changed/);
+  }
   assert.equal(changeBadge({ ...first, structureChanged: false }), null);
   assert.equal(rows.failures, 1);
   assert.equal(

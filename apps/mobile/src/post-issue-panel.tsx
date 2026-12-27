@@ -39,7 +39,12 @@ import {
   publicDiscussions,
   threadDiscussion,
 } from "./post-issue-links";
-import { type PullStatus, pullHeading, pullStatus } from "./post-pull-status";
+import {
+  type PullStatus,
+  pullHeading,
+  pullStatus,
+  showConflictLine,
+} from "./post-pull-status";
 import { useOpenLink } from "./reader-navigation";
 import { Avatar, Problem } from "./ui";
 import { useApp, usePeople, useRead } from "./workspace";
@@ -270,6 +275,12 @@ function PullLines({
         />
         <span>{label}</span>
       </div>
+      {showConflictLine(state, rows) && (
+        <div className="m-pr-state" data-state="data-conflicts">
+          <TriangleAlertIcon size={16} aria-hidden />
+          <span>Conflicts with original data</span>
+        </div>
+      )}
     </div>
   );
 }

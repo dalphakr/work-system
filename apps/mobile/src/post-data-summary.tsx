@@ -535,16 +535,13 @@ export function PullSummary({
               )}
             </div>
           )}
-          {rows && rows.conflicts > 0 && (
-            <div className="pd-state pd-conflicts">
-              <TriangleAlertIcon size={16} aria-hidden />
-              <span>
-                {formatCount(rows.conflicts)}{" "}
-                {rows.conflicts === 1 ? "conflict" : "conflicts"} with original
-                data
-              </span>
-            </div>
-          )}
+          {rows?.conflictSummary &&
+            (!rows.state || rows.state === "closed") && (
+              <div className="pd-state pd-conflicts">
+                <TriangleAlertIcon size={16} aria-hidden />
+                <span>{rows.conflictSummary}</span>
+              </div>
+            )}
           {rows?.hint && !error && !query.isFetching && (
             <div className="pd-state">
               <MonitorIcon size={16} aria-hidden />
