@@ -7,6 +7,11 @@ final class PhoneFlow: XCTestCase {
         let note = try XCTUnwrap(env["MOBILE_ISSUE_DRAFT"])
         let choice = try XCTUnwrap(["files":"Need review","data":"Closed","mixed":"Completed"][kind])
         try p.launch()
+        if kind == "files" {
+            p.tab("mobile.tab.files")
+            p.wait(p.button("Dashboard"),"Project in Files")
+            p.tab("mobile.tab.home")
+        }
         if kind == "mixed" {
             p.tap("My issues")
             p.tap("Redesign the client dashboard")

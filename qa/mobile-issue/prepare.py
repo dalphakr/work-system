@@ -35,6 +35,12 @@ prefix=prefix.replace('            email.tap()\n            wait(app.keyboards.f
             RunLoop.current.run(until:Date(timeIntervalSinceNow:1.2))
             exact("Sign in")''')
 prefix=prefix.replace('            print(app.debugDescription)','            print("Missing",name)').replace('                if !alternate { capture("01-connect") }','').replace('            if !alternate { capture("02-sign-in") }','').replace('                if !button("discussion").exists { capture("80-home-loading") }','')
+prefix=prefix.replace('                address.tap()\n                address.typeText(origin)',r'''                let addressKeyboard = app.keyboards.firstMatch
+                let target = address.coordinate(withNormalizedOffset: CGVector(dx:0.38,dy:0.5))
+                target.tap()
+                if !addressKeyboard.waitForExistence(timeout:8) { target.tap() }
+                wait(addressKeyboard,"Address keyboard")
+                address.typeText(origin)''')
 method=(here/"Flow.swift").read_text()
 assert "try recordRefusal()" in method
 flow.write_text(prefix+method+"\n"+(here/"Observe.swift").read_text()+"\n")
