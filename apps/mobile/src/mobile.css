@@ -242,9 +242,29 @@ a:active {
 .m-shell[data-root] .m-scroll {
   padding-bottom: 0;
 }
-/* Fade list rows into the page itself, never the native bars or fixed controls.
-   Only the tab lists and pushed lists retain data-root. Readers own their masks. */
+/* A non-scrolling list and the last resting row are always opaque. */
+@property --list-end {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+/* Keep both masks on the scrolling list. No additional surface over the system bar. */
 :root[data-apple] .m-shell[data-root] > .m-page > .m-scroll {
+  --list-bottom: linear-gradient(
+    to top,
+    rgb(0 0 0 / calc(1 - var(--list-end, 0))) 0,
+    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.957)) 3px,
+    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.844)) 6px,
+    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.684)) 9px,
+    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.5)) 12px,
+    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.316)) 15px,
+    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.156)) 18px,
+    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.043)) 21px,
+    black 24px
+  );
+  mask-image: linear-gradient(black, black), var(--list-bottom);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
   --list-edge: linear-gradient(
     to bottom,
     transparent,
@@ -258,13 +278,25 @@ a:active {
 }
 @supports (animation-timeline: scroll(self)) {
   :root[data-apple] .m-shell[data-root] > .m-page > .m-scroll {
-    animation: list-edge 1ms steps(1, end) both;
-    animation-timeline: scroll(self);
-    animation-range: 0px 1px;
+    animation:
+      list-edge 1ms steps(1, end) both,
+      list-end 1ms linear both;
+    animation-timeline: scroll(self), scroll(self);
+    animation-range:
+      0px 1px,
+      calc(100% - 12px) 100%;
+  }
+  @keyframes list-end {
+    from {
+      --list-end: 1;
+    }
+    to {
+      --list-end: 0;
+    }
   }
   @keyframes list-edge {
     to {
-      mask-image: var(--list-edge);
+      mask-image: var(--list-edge), var(--list-bottom);
     }
   }
 }
@@ -274,7 +306,7 @@ a:active {
     .m-shell[data-root]
     > .m-page
     > .m-scroll:not(:has(> :is(.f-searchrow, fieldset):first-child)) {
-    mask-image: var(--list-edge);
+    mask-image: var(--list-edge), var(--list-bottom);
   }
 }
 .m-ellipsis {

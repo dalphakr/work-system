@@ -234,6 +234,7 @@ export function Filter({
   value,
   onChange,
   placeholder = "Search",
+  enterKeyHint = "search",
   initial = false,
   label,
   onSubmit,
@@ -242,6 +243,7 @@ export function Filter({
   onChange: (v: string) => void;
   placeholder?: string;
   initial?: boolean;
+  enterKeyHint?: "search" | "done";
   label?: string;
   onSubmit?: () => void;
 }) {
@@ -266,16 +268,21 @@ export function Filter({
           ref={ref}
           value={value}
           type="search"
-          enterKeyHint="search"
+          enterKeyHint={enterKeyHint}
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
           aria-label={label ?? placeholder}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing && onSubmit) {
+            if (
+              e.key === "Enter" &&
+              !e.nativeEvent.isComposing &&
+              e.nativeEvent.keyCode !== 229 &&
+              (onSubmit || enterKeyHint === "done")
+            ) {
               e.preventDefault();
-              onSubmit();
+              onSubmit?.();
               e.currentTarget.blur();
             }
           }}
@@ -436,6 +443,42 @@ export function Page({
   const { entryId, scroll } = useApp();
   const own = useRef<HTMLDivElement>(null);
   const ref = scrollRef ?? own;
+  useLayoutEffect(() => {
+    const list = ref.current;
+    if (
+      !appleUI ||
+      !list?.matches(".m-shell[data-root] > .m-page > .m-scroll") ||
+      CSS.supports("animation-timeline: scroll(self)")
+    )
+      return;
+    // iOS versions without scroll-driven animations use the same remaining
+    // scroll distance. Only write a style while the opacity actually changes.
+    let previous = -1;
+    const update = () => {
+      const rest = list.scrollHeight - list.clientHeight - list.scrollTop;
+      const next = Math.max(0, Math.min(rest / 12, 1));
+      if (previous === next) return;
+      previous = next;
+      list.style.setProperty("--list-end", String(next));
+    };
+    const size = new ResizeObserver(update);
+    const sync = () => {
+      size.disconnect();
+      size.observe(list);
+      for (const row of list.children) size.observe(row);
+      update();
+    };
+    const rows = new MutationObserver(sync);
+    rows.observe(list, { childList: true });
+    list.addEventListener("scroll", update, { passive: true });
+    sync();
+    return () => {
+      size.disconnect();
+      rows.disconnect();
+      list.removeEventListener("scroll", update);
+      list.style.removeProperty("--list-end");
+    };
+  }, [ref, entryId]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || customScroll) return;

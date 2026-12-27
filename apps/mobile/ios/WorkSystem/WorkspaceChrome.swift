@@ -82,6 +82,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     private var overlay = false
     private var atRoot = false
     private var keyboardLimit: NSLayoutConstraint?
+    private var listLimit: NSLayoutConstraint?
     private var keyboardFrame: CGRect?
     private var previousKeyboard: CGFloat = 0
     private var constraints: [NSLayoutConstraint] = []
@@ -203,6 +204,10 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let limit = browser.bottomAnchor.constraint(lessThanOrEqualTo: page.view.bottomAnchor,
                                                    constant: -keyboardOverlap(in: page.view))
         keyboardLimit = limit
+        // Root lists stop at the floating bar. Leave the native canvas behind its
+        // glass, rather than painting an opaque WebKit rectangle under the bar.
+        let edge = browser.bottomAnchor.constraint(lessThanOrEqualTo: page.view.bottomAnchor)
+        listLimit = edge
         let bottom = browser.bottomAnchor.constraint(equalTo: page.view.bottomAnchor)
         bottom.priority = .defaultHigh
         constraints = [
@@ -210,7 +215,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             browser.leadingAnchor.constraint(equalTo: page.view.leadingAnchor),
             browser.trailingAnchor.constraint(equalTo: page.view.trailingAnchor),
             browser.bottomAnchor.constraint(lessThanOrEqualTo: guide.topAnchor),
-            limit, bottom
+            limit, edge, bottom
         ]
         NSLayoutConstraint.activate(constraints)
         page.view.setNeedsLayout()
@@ -257,10 +262,14 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         guard let surface = page?.viewIfLoaded, let browser, browser.superview === surface,
               browser.window != nil, !browser.bounds.isEmpty else { return }
         let safe = surface.safeAreaLayoutGuide.layoutFrame
-        var bottom = safe.maxY
-        if atRoot && !overlay && !tabBar.isHidden && tabBar.window != nil {
-            bottom = min(bottom, tabBar.convert(tabBar.bounds, to: surface).minY)
-        } else if let window = surface.window {
+        let showsList = atRoot && !overlay && !tabBar.isHidden && tabBar.window != nil
+        let barY = showsList ? tabBar.convert(tabBar.bounds, to: surface).minY : surface.bounds.maxY
+        let end = showsList && barY > 0 ? min(safe.maxY, barY) : surface.bounds.maxY
+        let offset = min(0, end - surface.bounds.maxY)
+        if listLimit?.constant != offset { listLimit?.constant = offset }
+
+        var bottom = surface.bounds.maxY
+        if !showsList, let window = surface.window {
             // On older releases hiding the tab bar can leave its safe inset on the child.
             bottom = window.convert(window.safeAreaLayoutGuide.layoutFrame, to: surface).maxY
         }
