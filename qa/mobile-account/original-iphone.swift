@@ -51,8 +51,18 @@ final class PhoneFlow: XCTestCase {
         secret.tap()
         p.wait(keyboard,"Correct the test password")
         pause()
-        for _ in 0..<5 {secret.typeText(XCUIKeyboardKey.delete.rawValue)}
-        type(secret,try sample("PASS1"))
+        let erase = keyboard.descendants(matching:.any).matching(
+            NSPredicate(format:"(label ==[c] %@ OR identifier ==[c] %@)","delete","delete")
+        ).firstMatch
+        p.wait(erase,"Delete key")
+        for _ in 0..<5 {
+            if (secret.value as? String ?? "").isEmpty {break}
+            erase.tap()
+        }
+        pause()
+        XCTAssertEqual((secret.value as? String ?? "").count,0,"Remove the earlier entry")
+        secret.typeText(try sample("PASS1"))
+        pause()
         p.exact("Sign in")
         p.wait(p.button("discussion"),"Team channels")
         p.waitUntilLoaded()
