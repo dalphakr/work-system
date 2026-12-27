@@ -43,6 +43,13 @@ export function Mentions({
   const bots = agents.data?.filter(
     (a) => a.status !== "disconnected" && matches(a.alias),
   );
+  function agentDetail(agent: NonNullable<typeof bots>[number]) {
+    return agent.blocked
+      ? "Unavailable in this conversation"
+      : agent.status === "connected"
+        ? "ChatGPT Dot"
+        : "Not connected yet";
+  }
   const groups = teams.data?.teams.filter((t) =>
     matches(`${t.organization}/${t.slug} ${t.name}`),
   );
@@ -123,7 +130,9 @@ export function Mentions({
   useLayoutEffect(() => {
     const el = list.current;
     if (!el) return;
-    const first = el.querySelector("button:not(:disabled)");
+    const first = el.querySelector(".m-row:not(:disabled)");
+    for (const row of el.querySelectorAll("[data-current]"))
+      row.removeAttribute("data-current");
     first?.setAttribute("data-current", "");
     const measure = () => {
       el.toggleAttribute(
@@ -141,6 +150,9 @@ export function Mentions({
       el.removeEventListener("scroll", measure);
     };
   }, [term, people.data, agents.data, teams.data]);
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = 0;
+  }, [term]);
   return (
     <section ref={list} className="m-suggestions" aria-label="Mentions">
       {!!members?.length && <h3>People</h3>}
@@ -171,18 +183,9 @@ export function Mentions({
                 <BotIcon size={16} />
               </span>
             }
-            label={
-              <>
-                {a.alias} <small className="m-agent-tag">Agent</small>
-              </>
-            }
-            detail={
-              a.blocked
-                ? "Unavailable in this conversation"
-                : a.status === "connected"
-                  ? "ChatGPT Dot"
-                  : "Not connected yet"
-            }
+            label={a.alias}
+            aria-label={`${a.alias} Agent, ${agentDetail(a)}`}
+            detail={agentDetail(a)}
             disabled={a.status !== "connected" || !!a.blocked}
             {...choice(`[@${escapeText(a.alias)}](agent://${a.id}) `)}
           />

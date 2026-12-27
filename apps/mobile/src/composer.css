@@ -1,52 +1,84 @@
 .m-compose {
+  --compose-space: calc(100dvh - var(--safe-top) - var(--m-appbar));
+  --compose-extras: calc(16px + var(--safe-bottom));
+  --compose-list: 0px;
   flex: none;
   position: relative;
   min-width: 0;
-  margin: 8px max(8px, var(--safe-right)) calc(8px + var(--safe-bottom))
-    max(8px, var(--safe-left));
+  padding: 8px var(--m-gutter) calc(8px + var(--safe-bottom));
+  background: var(--m-canvas);
 }
 .m-compose-card {
   position: relative;
   background: var(--m-fill);
   border-radius: 22px;
   color: var(--m-ink);
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+  max-height: calc(
+    var(--compose-space) -
+    var(--compose-extras) -
+    var(--compose-list)
+  );
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+.m-compose-card[data-more-above]::before,
+.m-compose-card[data-more-below] .m-compose-tools::before {
+  content: "";
+  display: block;
+  height: 16px;
+  pointer-events: none;
+}
+.m-compose-card[data-more-above]::before {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-bottom: -16px;
+  background: linear-gradient(var(--m-fill), transparent);
+}
+:where(.m-compose-card[data-more-below]) .m-compose-tools {
+  box-shadow: 0 -1px 0 var(--m-line);
+}
+.m-compose-card[data-more-below] .m-compose-tools::before {
+  position: absolute;
+  inset: auto 0 100%;
+  background: linear-gradient(transparent, var(--m-fill));
 }
 .m-compose-main {
-  min-width: 0;
-  padding: 11px 16px 0;
-  display: grid;
-  align-content: end;
+  display: flex;
+  align-items: flex-end;
   min-height: 42px;
+  padding: 11px 16px 0;
+}
+:where(:root[data-platform="android"])
+  .m-compose[data-expanded]
+  .m-compose-main {
+  min-height: 44px;
+  padding-bottom: 2px;
 }
 .m-writing {
+  flex: 1;
+  min-width: 0;
   font: var(--t-body);
   white-space: pre-wrap;
+  word-break: keep-all;
   overflow-wrap: anywhere;
   position: relative;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: none;
   min-height: 1.5rem;
-  max-height: clamp(
-    4.5rem,
-    calc(
-      (100dvh - var(--safe-top) - var(--m-appbar) - var(--safe-bottom)) *
-      0.28
-    ),
-    9rem
-  );
+  max-height: var(--compose-lines, 9rem);
   caret-color: var(--m-ink);
   user-select: text;
   -webkit-user-select: text;
 }
 .m-writing[data-scroll] {
-  mask-image: linear-gradient(transparent, black 1.5rem);
+  mask-image: linear-gradient(rgb(0 0 0 / 25%), black 12px);
 }
 .m-writing[data-placeholder]::before {
   content: attr(data-placeholder);
-  color: var(--m-ink-2);
+  color: color-mix(in srgb, var(--m-ink-2) 94%, var(--m-ink));
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -55,11 +87,17 @@
   pointer-events: none;
 }
 .m-compose:not([data-expanded]) .m-compose-main {
-  padding: 9px 16px 9px var(--target);
+  padding: 0 12px 0 calc(var(--m-hit) + 2px);
+  min-height: var(--m-hit);
+  align-items: center;
 }
-.m-compose:has(.m-mirror) .m-compose-main {
-  min-height: 44px;
-  padding-bottom: 2px;
+.m-compose:not([data-expanded]) .m-writing {
+  padding-block: 10px;
+  max-height: calc(1.5rem + 20px);
+  overflow: hidden;
+}
+.m-compose:not([data-expanded]) .m-writing::before {
+  top: 10px;
 }
 .m-compose .m-writing:focus,
 .m-compose .m-writing:focus-visible,
@@ -79,49 +117,80 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
 html:not([data-input="keyboard"]) .m-compose button:focus {
   outline: none;
 }
-.m-compose-tools,
-.m-format {
+.m-compose-tools {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
-  flex: none;
   padding: 0 0 2px 4px;
-  min-height: calc(var(--target) + 2px);
+  min-height: calc(var(--m-hit) + 2px);
+  background: var(--m-fill);
 }
 .m-compose:not([data-expanded]) .m-compose-tools {
   position: absolute;
   left: 0;
   top: 50%;
   transform: translateY(-50%);
+  min-height: var(--m-hit);
   padding: 0;
 }
-.m-compose-tools .m-icon,
-.m-compose-tools .m-type,
-.m-format .m-icon {
-  width: var(--target);
-  height: var(--target);
+.m-compose-tools .m-icon {
+  width: var(--m-hit);
+  height: var(--m-hit);
+  padding: calc((var(--m-hit) - 40px) / 2);
+  background-clip: content-box;
   border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   color: var(--m-ink-2);
 }
-.m-compose-tools .m-type {
-  width: auto;
-  min-width: var(--target);
-  gap: 4px;
-  padding: 0 8px;
-  border-radius: 22px;
+.m-compose-tools .m-compose-attach svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 1.9;
 }
-.m-compose-tools .m-icon svg,
-.m-format .m-icon svg {
-  width: 20px;
-  height: 20px;
-  stroke-width: 1.8;
+.m-compose:not([data-expanded]) .m-compose-attach {
+  color: var(--m-ink-nav);
+}
+:where(.m-compose[data-narrow-tools]) .m-type > span {
+  display: none;
+}
+.m-compose-tools .m-type {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  min-height: min(2rem, 48px);
+  margin-left: 2px;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  color: var(--m-ink-2);
+  font: var(--t-label);
+  font-size: min(0.875rem, 21px);
+  line-height: min(1.25rem, 30px);
+}
+.m-type::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(100%, var(--m-hit));
+  transform: translateY(-50%);
+}
+.m-compose-tools
+  :is(.m-icon:not(.m-send), .m-type):is(:active, [aria-pressed="true"]) {
+  background-color: color-mix(in srgb, var(--m-ink) 8%, transparent);
+  color: var(--m-ink);
 }
 .m-compose-tools .m-send {
   margin-left: auto;
   position: relative;
   isolation: isolate;
+  background: transparent;
+}
+.m-compose-tools .m-send svg {
+  stroke-width: 2;
 }
 .m-compose-tools .m-send[aria-disabled="true"] {
   opacity: 0.5;
@@ -138,13 +207,17 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   background: var(--primary);
   z-index: -1;
 }
+.m-compose-tools .m-send[aria-disabled="false"]:active {
+  opacity: 0.85;
+}
 .m-mirror {
   display: flex;
-  height: 40px;
+  width: 100%;
+  min-height: var(--m-hit);
   align-items: center;
-  border-radius: var(--m-radius);
   padding: 0 16px;
   gap: 10px;
+  text-align: left;
   font: var(--t-secondary);
   color: var(--m-ink-nav);
 }
@@ -172,6 +245,13 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   color: var(--primary-foreground);
   background: var(--primary);
   border-color: var(--primary);
+}
+.m-compose-token[data-kind="person"] {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+  line-height: calc(1.5rem - 2px);
+  white-space: normal;
 }
 .m-compose-token {
   font-weight: 500;
@@ -201,21 +281,8 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 .m-suggestions {
   position: absolute;
   z-index: 3;
-  inset: auto 0 calc(100% + 4px);
-  max-height: max(
-    48px,
-    calc(
-      (
-        100dvh -
-        var(--safe-top) -
-        var(--m-appbar) -
-        var(--safe-bottom) -
-        100% -
-        16px
-      ) *
-      0.72
-    )
-  );
+  inset: auto var(--m-gutter) calc(100% - 4px);
+  max-height: var(--compose-suggestions, 278px);
   border-radius: var(--m-radius-lg);
   background: var(--m-raised);
   box-shadow: var(--m-shadow-float);
@@ -224,13 +291,14 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   overflow: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
+  scrollbar-width: none;
 }
-.m-compose-card:has(.m-suggestions[data-more])::before {
+.m-compose:has(.m-suggestions[data-more])::before {
   content: "";
   pointer-events: none;
   position: absolute;
-  inset: auto 1px calc(100% + 5px);
-  height: 24px;
+  inset: auto calc(var(--m-gutter) + 1px) calc(100% - 3px);
+  height: 40px;
   border-radius: 0 0 var(--m-radius-lg) var(--m-radius-lg);
   background: linear-gradient(transparent, var(--m-raised));
   z-index: 4;
@@ -247,7 +315,7 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 }
 .m-suggestions .m-row {
   display: flex;
-  padding: 4px 16px;
+  padding: 0 16px;
   min-height: 48px;
   gap: 12px;
   font: var(--t-row);
@@ -256,46 +324,111 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   border-radius: 0;
   touch-action: pan-y;
 }
-.m-suggestions .m-row[data-current] {
+.m-suggestions .m-row:is([data-current], :active) {
   background: var(--m-press-raised);
 }
-.m-suggestions .m-avatar,
-.m-agent-tag {
+.m-suggestions .m-avatar {
   background: var(--m-fill);
 }
 .m-suggestions .m-avatar {
-  width: 32px;
-  height: 32px;
   border: 0;
 }
-.m-suggestions .m-row[data-current] .m-avatar {
+.m-suggestions .m-row:is([data-current], :active) :is(.m-avatar, .f-avatar) {
   background: var(--m-raised);
 }
-.m-agent-tag {
+.m-suggestions :where(.m-row-label) small {
   font: var(--t-caption);
-  border-radius: 12px;
-  padding: 2px 6px;
+  font-weight: 400;
+  color: var(--m-ink-2);
 }
-html[data-input="keyboard"] .m-suggestions .m-row:focus-visible {
-  border-radius: 16px;
+.m-suggestions .m-avatar {
+  width: min(2rem, 48px);
+  height: min(2rem, 48px);
+  color: var(--m-ink);
+}
+.m-suggestions .m-avatar svg {
+  stroke-width: 1.75;
+}
+.m-writing[data-short]::before {
+  content: attr(data-short-placeholder);
+}
+.m-compose[data-issue] .m-compose-token[data-kind="file"] {
+  font-weight: inherit;
+  padding: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.m-compose[data-issue] .m-compose-token[data-kind="file"]::before {
+  display: none;
+}
+html[data-input="keyboard"] .m-compose-tools button:focus-visible {
   outline: 2px solid var(--m-focus-halo);
-  outline-offset: -4px;
+  outline-offset: -2px;
+}
+html[data-input="keyboard"]
+  .m-compose
+  :is(.m-suggestions .m-row, .m-mirror):focus-visible {
+  position: relative;
+  outline: none;
+}
+html[data-input="keyboard"]
+  .m-compose
+  :is(.m-suggestions .m-row, .m-mirror):focus-visible::before {
+  content: "";
+  position: absolute;
+  inset: 2px 8px;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 2px var(--m-focus-halo),
+    0 0 0 3px var(--m-focus-glow);
+  pointer-events: none;
 }
 .m-compose-info,
-.m-compose-mode,
 .m-upload-list,
 .m-upload-list > div {
   display: flex;
   align-items: center;
 }
-.m-compose-info,
-.m-compose-mode {
+.m-compose-info {
   padding: 0 16px;
   min-height: 42px;
   justify-content: space-between;
 }
+.m-format-divider {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--m-line-strong);
+}
 .m-format {
-  overflow: auto;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+.m-format .m-icon {
+  width: var(--pitch, var(--m-hit));
+  padding-inline: calc((var(--pitch, var(--m-hit)) - 40px) / 2);
+  scroll-snap-align: start;
+}
+.m-format[data-left] {
+  mask-image: linear-gradient(to right, transparent, black 24px);
+}
+.m-format[data-right] {
+  mask-image: linear-gradient(to left, transparent, black 24px);
+}
+.m-format[data-left][data-right] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 24px,
+    black calc(100% - 24px),
+    transparent
+  );
 }
 .m-upload-list {
   position: relative;

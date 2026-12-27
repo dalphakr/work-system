@@ -89,9 +89,26 @@ for (const kind of ["files", "data", "mixed"] as const) {
       }
       const form = page.getByRole("dialog").last();
       const status = form.getByRole("combobox", { name: /^Status/ });
-      const priority = form.getByRole("combobox", { name: /^Priority/ });
+      const priority = form.getByRole("button", { name: /^Priority:/ });
+      const priorityName = {
+        none: "No priority",
+        low: "Low",
+        medium: "Medium",
+        high: "High",
+      };
+      const choosePriority = async (v: keyof typeof priorityName) => {
+        await priority.click();
+        await form
+          .getByRole("button", { name: priorityName[v], exact: true })
+          .click();
+        await expect(priority).toHaveAccessibleName(
+          `Priority: ${priorityName[v]}`,
+        );
+      };
       const title = form.getByLabel("Title", { exact: true });
-      const assignee = form.getByRole("combobox", { name: /^Assignee/ });
+      const assignee = form
+        .locator("button.m-issue-choice[aria-haspopup=dialog]")
+        .filter({ hasText: /Jinsu Choi|Anna Park|No assignee/ });
       const date = form.getByLabel("Due date");
       const save = form.getByRole("button", { name: "Save", exact: true });
       await expect(status).toHaveValue("todo");
@@ -105,7 +122,7 @@ for (const kind of ["files", "data", "mixed"] as const) {
           : kind === "data"
             ? { priority: "low" as const, dueDate: "2027-04-19" }
             : { assigneeId: null, priority: "medium" as const };
-      if (kind === "mixed") await priority.selectOption("none");
+      if (kind === "mixed") await choosePriority("none");
       if (changes.title) {
         await press(device, title);
         await expect
@@ -129,15 +146,26 @@ for (const kind of ["files", "data", "mixed"] as const) {
         await s.guest(c.save.name, { threadId: s.threadId });
       }
       if (changes.dueDate) await date.fill(changes.dueDate);
-      if (changes.assigneeId !== undefined)
-        await assignee.selectOption(changes.assigneeId ?? "");
-      if (changes.priority) await priority.selectOption(changes.priority);
+      const assigneeName = changes.assigneeId ? "Anna Park" : "No assignee";
+      if (changes.assigneeId !== undefined) {
+        await assignee.click();
+        if (changes.assigneeId) await form.getByRole("searchbox").fill("Anna");
+        await form
+          .getByRole("button", { name: new RegExp(assigneeName) })
+          .click();
+        await expect(assignee).toContainText(assigneeName);
+      }
+      if (changes.priority) await choosePriority(changes.priority);
       // The original read and user edits must precede the link.
       const race = await startIssueRace(s, kind);
       await status.selectOption(race.status);
       await s.guest(c.addReaction.name, { threadId: s.replyId, emoji: "👍" });
       await press(device, save);
       await race.verifyRefused(changes);
+      if (kind === "mixed") {
+        await expect(form.getByRole("alert")).toContainText("pull request");
+        await form.getByRole("button", { name: "OK", exact: true }).click();
+      }
       if (kind === "data") {
         const running = () =>
           device
@@ -188,12 +216,14 @@ for (const kind of ["files", "data", "mixed"] as const) {
       if (changes.title) await expect(title).toHaveValue(changes.title);
       if (changes.dueDate) await expect(date).toHaveValue(changes.dueDate);
       if (changes.assigneeId !== undefined)
-        await expect(assignee).toHaveValue(changes.assigneeId ?? "");
+        await expect(assignee).toContainText(assigneeName);
       if (changes.priority)
-        await expect(priority).toHaveValue(changes.priority);
+        await expect(priority).toHaveAccessibleName(
+          `Priority: ${priorityName[changes.priority]}`,
+        );
       if (kind === "data") {
-        await priority.selectOption("high");
-        await priority.selectOption("low");
+        await choosePriority("high");
+        await choosePriority("low");
         await expect(alert).toBeVisible();
       }
       await status.selectOption("todo");

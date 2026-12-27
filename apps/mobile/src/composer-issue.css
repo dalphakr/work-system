@@ -1,0 +1,88 @@
+.m-issue-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px 4px;
+}
+.m-issue-field {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  min-height: max(calc(var(--m-hit) - 8px), min(1.875rem, 45px));
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--m-canvas);
+  font: var(--t-label);
+  font-size: min(0.875rem, 21px);
+  line-height: min(1.25rem, 30px);
+  color: var(--m-ink);
+}
+button.m-issue-field::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+.m-issue-field svg {
+  color: var(--m-ink-nav);
+}
+.m-issue-field[data-unset] {
+  color: var(--m-ink-2);
+}
+.m-issue-field input[type="date"] {
+  position: absolute;
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+  min-width: 0;
+  opacity: 0;
+}
+html[data-input="keyboard"] .m-issue-field:has(input:focus) {
+  outline: 2px solid var(--m-focus-halo);
+  outline-offset: -2px;
+}
+.m-issue-choice,
+.m-issue-choices > button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  gap: 12px;
+}
+.m-issue-choices > button {
+  padding: 4px var(--m-gutter);
+  min-height: 52px;
+  font: var(--t-row);
+  color: var(--m-ink);
+}
+.m-issue-choices > button > span:not(.f-avatar, .m-no-assignee) {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.m-issue-choices small {
+  display: block;
+  margin-top: 2px;
+  color: var(--m-ink-2);
+  font: var(--t-secondary);
+}
+.m-issue-choices .m-no-assignee {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px dashed var(--m-line-strong);
+  border-radius: 50%;
+  color: var(--m-ink-nav);
+}
+.m-issue-choices .f-searchrow {
+  margin: 0 var(--m-gutter) 8px;
+}
+.m-sheet-panel:has(
+  .m-sheet-body:not([hidden]) .m-issue-choices .f-searchrow:focus-within
+) {
+  height: calc(100dvh - var(--top) - 10px);
+}

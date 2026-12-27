@@ -9,7 +9,6 @@ import {
   BoldIcon,
   CameraIcon,
   CheckIcon,
-  ChevronDownIcon,
   CodeIcon,
   FolderClosedIcon,
   ImageIcon,
@@ -19,7 +18,6 @@ import {
   ListIcon,
   ListOrderedIcon,
   ListTodoIcon,
-  MessageCircleIcon,
   PaperclipIcon,
   PlusIcon,
   QuoteIcon,
@@ -38,6 +36,8 @@ import {
 import { type Channel, refreshChat, type Thread } from "./api";
 import { Deliveries, useDelivery } from "./composer-delivery";
 import { paintEditor, readEditor, selectEditor } from "./composer-editor";
+import { ComposerIssueFields } from "./composer-issue";
+import { useComposerLayout } from "./composer-layout";
 import { Mentions } from "./composer-mentions";
 import { FilePicker, IssueSettings, LinkPrompt } from "./composer-options";
 import {
@@ -192,7 +192,7 @@ function WritingArea({
   });
   const queryEnd = useRef(0);
   const [query, suggest] = useState<string>();
-  const trigger = writing ? query : undefined;
+  const trigger = writing && !composing ? query : undefined;
   const held = useRef(false);
   const delivery = useDelivery(
     edit ? place + edit.id : place,
@@ -219,6 +219,7 @@ function WritingArea({
       : discussion
         ? "Comment…"
         : `Message ${project ? `${project.name} > ` : ""}${destination}`;
+  const savedIssue = useRef<Draft["issue"]>(undefined);
   const hasIssue = !!current.issue;
   const canIssue =
     !!channel?.projectId &&
@@ -238,8 +239,16 @@ function WritingArea({
     ["workspace", "project", "dm", "group_dm", "self"].includes(channel.type) &&
     !hasIssue;
   const busy = !!edit && task.pending;
+  const showMirror =
+    canMirror &&
+    (current.mirror ||
+      !!current.body.trim() ||
+      !!current.files.length ||
+      !!uploads.jobs.length);
   const expanded =
     writing ||
+    showMirror ||
+    toolbar ||
     !!current.body ||
     !!current.files.length ||
     !!uploads.jobs.length ||
@@ -467,6 +476,7 @@ function WritingArea({
       return;
     }
     nextStyle.current = undefined;
+    savedIssue.current = undefined;
     const blank = draft.parse({});
     shadow.current = blank;
     set(blank);
@@ -596,6 +606,21 @@ function WritingArea({
     },
   ];
   const menu = useAppleContext("Attach", [choices]);
+  function toggleIssue() {
+    const previous = shadow.current.issue;
+    if (previous) savedIssue.current = previous;
+    update({
+      issue: previous
+        ? undefined
+        : (savedIssue.current ?? {
+            status: "todo",
+            priority: "none",
+            dueDate: null,
+          }),
+      mirror: false,
+    });
+    if (!marked.current) resume();
+  }
   function issue() {
     show(
       "Issue details",
@@ -603,6 +628,7 @@ function WritingArea({
         initial={current.issue}
         projectId={channel?.projectId ?? undefined}
         apply={(value) => {
+          savedIssue.current = value;
           update({ issue: value, mirror: false });
           close();
         }}
@@ -687,10 +713,18 @@ function WritingArea({
     }
     send();
   }
-  const card = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLElement>(null);
+  useComposerLayout(
+    dock,
+    input,
+    expanded,
+    toolbar,
+    trigger?.[0],
+    !current.body && !composing ? label : undefined,
+  );
   function acceptSuggestion() {
-    const button = card.current?.querySelector<HTMLButtonElement>(
-      ".m-suggestions button:not(:disabled)",
+    const button = dock.current?.querySelector<HTMLButtonElement>(
+      ".m-suggestions button[data-current]:not(:disabled), .m-suggestions:not(:has([data-current])) .m-row:not(:disabled)",
     );
     if (!button) return false;
     button.click();
@@ -733,10 +767,30 @@ function WritingArea({
       editor.removeEventListener("beforeinput", beforeInput);
     };
   });
+  function navigateSuggestions(step: number) {
+    const list = dock.current?.querySelector<HTMLElement>(".m-suggestions");
+    if (!list) return false;
+    const rows = Array.from(
+      list.querySelectorAll<HTMLButtonElement>(".m-row:not(:disabled)"),
+    );
+    if (!rows.length) return false;
+    const index = rows.findIndex((row) => row.hasAttribute("data-current"));
+    const next = rows[(Math.max(index, 0) + step + rows.length) % rows.length];
+    if (!next) return false;
+    rows[index]?.removeAttribute("data-current");
+    next.setAttribute("data-current", "");
+    const bounds = list.getBoundingClientRect();
+    const row = next.getBoundingClientRect();
+    if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
+    if (row.bottom > bounds.bottom)
+      list.scrollTop += row.bottom - bounds.bottom;
+    return true;
+  }
   function release() {
     held.current = false;
     if (
       active() &&
+      writing &&
       document.activeElement !== input.current &&
       !document.querySelector("dialog[open]")
     )
@@ -752,19 +806,27 @@ function WritingArea({
         />
       )}
       <section
+        ref={dock}
         aria-label={label}
         className="m-compose"
         data-expanded={expanded || undefined}
+        data-issue={hasIssue || undefined}
         onPointerDownCapture={(e) => {
+          if (!(e.target instanceof Element) || !e.isPrimary || e.button !== 0)
+            return;
           if (
-            e.target instanceof Element &&
-            e.target.classList.contains("m-compose-main")
+            e.target.matches(
+              ".m-compose, .m-compose-card, .m-compose-main, .m-compose-tools",
+            ) &&
+            !marked.current
           ) {
             e.preventDefault();
+            const end = shadow.current.body.length;
+            caret.current = { start: end, end };
             resume();
             return;
           }
-          if (e.target instanceof Element && e.target.closest("button")) {
+          if (e.target.closest("button")) {
             if (!e.target.closest(".m-suggestions")) snapshot();
             held.current = true;
             e.preventDefault();
@@ -804,63 +866,54 @@ function WritingArea({
           <small>Draft kept for this session only.</small>
         )}
         <Problem error={task.error} retry={send} />
-        <div ref={card} className="m-compose-card">
-          {trigger?.startsWith("@") && channel && (
-            <Mentions
-              channel={channel}
-              parent={parent?.id ?? edit?.parentThreadId ?? undefined}
-              term={trigger.slice(1)}
-              insert={(v) => {
-                const start = queryEnd.current - trigger.length;
-                const selected = marked.current
-                  ? caret.current.end
-                  : queryEnd.current;
-                const typed = shadow.current.body.slice(start, selected);
-                if (!typed.startsWith(trigger) || /\s/.test(typed)) return;
-                held.current = false;
-                replace(v, start, selected);
-              }}
+        {trigger?.startsWith("@") && channel && (
+          <Mentions
+            channel={channel}
+            parent={parent?.id ?? edit?.parentThreadId ?? undefined}
+            term={trigger.slice(1)}
+            insert={(v) => {
+              const start = queryEnd.current - trigger.length;
+              const selected = marked.current
+                ? caret.current.end
+                : queryEnd.current;
+              const typed = shadow.current.body.slice(start, selected);
+              if (!typed.startsWith(trigger) || /\s/.test(typed)) return;
+              held.current = false;
+              replace(v, start, selected);
+            }}
+          />
+        )}
+        {trigger?.startsWith("/") && (
+          <div className="m-suggestions">
+            {options
+              .filter((v) =>
+                v.name.toLowerCase().includes(trigger.slice(1).toLowerCase()),
+              )
+              .map((v) => (
+                <Row
+                  key={v.name}
+                  icon={v.icon}
+                  label={v.name}
+                  onClick={() => format(v, trigger)}
+                />
+              ))}
+          </div>
+        )}
+        {trigger?.startsWith("[[") && (
+          <div className="m-suggestions">
+            <Row
+              label="Link a project file"
+              icon={FolderClosedIcon}
+              onClick={() => showFiles(trigger)}
             />
-          )}
-          {trigger?.startsWith("/") && (
-            <div className="m-suggestions">
-              {options
-                .filter((v) =>
-                  v.name.toLowerCase().includes(trigger.slice(1).toLowerCase()),
-                )
-                .map((v) => (
-                  <Row
-                    key={v.name}
-                    icon={v.icon}
-                    label={v.name}
-                    onClick={() => format(v, trigger)}
-                  />
-                ))}
-            </div>
-          )}
-          {trigger?.startsWith("[[") && (
-            <div className="m-suggestions">
-              <Row
-                label="Link a project file"
-                icon={FolderClosedIcon}
-                onClick={() => showFiles(trigger)}
-              />
-            </div>
-          )}
+          </div>
+        )}
+        <div className="m-compose-card">
           {edit && (
             <div className="m-compose-info">
               Editing message
               <button type="button" disabled={busy} onClick={cancel}>
                 Cancel
-              </button>
-            </div>
-          )}
-          {hasIssue && (
-            <div className="m-compose-mode">
-              <button type="button" onClick={issue}>
-                {current.issue?.title || "Issue"} ·{" "}
-                {current.issue?.status.replaceAll("_", " ")} ·{" "}
-                {current.issue?.priority}
               </button>
             </div>
           )}
@@ -891,6 +944,11 @@ function WritingArea({
               contentEditable={!busy}
               suppressContentEditableWarning
               data-placeholder={!current.body && !composing ? label : undefined}
+              data-short-placeholder={
+                !edit && !parent && !discussion && project
+                  ? `Message ${destination}`
+                  : undefined
+              }
               onFocus={(e) => {
                 if (document.documentElement.dataset.input === "keyboard") {
                   e.currentTarget.dataset.arrived = "";
@@ -901,7 +959,7 @@ function WritingArea({
               onScroll={(e) =>
                 e.currentTarget.toggleAttribute(
                   "data-scroll",
-                  e.currentTarget.scrollTop > 1,
+                  e.currentTarget.scrollTop > 2,
                 )
               }
               onCompositionStart={(e) => {
@@ -923,8 +981,28 @@ function WritingArea({
                   marked.current ||
                   e.nativeEvent.isComposing ||
                   e.keyCode === 229
-                )
+                ) {
+                  if (e.key === "Enter") e.preventDefault();
                   return;
+                }
+                if (
+                  trigger &&
+                  !e.altKey &&
+                  !e.metaKey &&
+                  !e.ctrlKey &&
+                  !e.shiftKey
+                ) {
+                  if (
+                    (e.key === "ArrowDown" && navigateSuggestions(1)) ||
+                    (e.key === "ArrowUp" && navigateSuggestions(-1)) ||
+                    (e.key === "Tab" &&
+                      trigger.startsWith("@") &&
+                      acceptSuggestion())
+                  ) {
+                    e.preventDefault();
+                    return;
+                  }
+                }
                 if ((e.metaKey || e.ctrlKey) && !e.altKey) {
                   const shortcut: Record<string, string> = {
                     b: "Bold",
@@ -972,7 +1050,18 @@ function WritingArea({
               }}
             />
           </div>
-          {expanded && canMirror && (
+          {current.issue && (
+            <ComposerIssueFields
+              value={current.issue}
+              update={(patch) => {
+                const { issue } = shadow.current;
+                if (issue) update({ issue: { ...issue, ...patch } });
+              }}
+              details={issue}
+              showPriority={(body) => show("Priority", body)}
+            />
+          )}
+          {showMirror && (
             /* biome-ignore lint/a11y/useSemanticElements: Preserve the editing host and software keyboard when toggling this row. */
             <button
               className="m-mirror"
@@ -984,12 +1073,16 @@ function WritingArea({
                 resume();
               }}
             >
-              <span aria-hidden>{mirror && <CheckIcon size={14} />}</span>
+              <span aria-hidden>
+                {mirror && <CheckIcon size={14} strokeWidth={3} />}
+              </span>
               <span>Also send to {destination}</span>
             </button>
           )}
           <div className="m-compose-tools">
             <IconButton
+              className="m-compose-attach"
+              data-apple-trigger={menu.token}
               label="Attach"
               icon={PlusIcon}
               disabled={busy}
@@ -1014,63 +1107,74 @@ function WritingArea({
             {expanded && (
               <>
                 <IconButton
-                  icon={AtSignIcon}
-                  label="Mention"
-                  disabled={busy || !channel}
-                  onClick={() => {
-                    const start = caret.current.start;
-                    insert(
-                      `${
-                        start &&
-                        !/\s/.test(shadow.current.body[start - 1] ?? "")
-                          ? " "
-                          : ""
-                      }@`,
-                    );
-                  }}
-                />
-                <IconButton
                   icon={TypeIcon}
                   label="Formatting"
                   disabled={busy}
                   aria-pressed={toolbar}
+                  aria-expanded={toolbar}
                   onClick={() => {
                     toggleToolbar(!toolbar);
                     resume();
                   }}
                 />
-                {canIssue && (
-                  <button
-                    type="button"
-                    className="m-type"
-                    aria-label="Message type"
-                    aria-haspopup="dialog"
-                    onClick={() =>
-                      show(
-                        "Message type",
-                        <Group>
-                          <Row
-                            label="Thread"
-                            icon={MessageCircleIcon}
-                            selected={!hasIssue}
-                            onClick={() => {
-                              update({ issue: undefined });
-                              close();
-                            }}
-                          />
-                          <Row
-                            label="Issue"
-                            icon={ListTodoIcon}
-                            selected={hasIssue}
-                            onClick={issue}
-                          />
-                        </Group>,
-                      )
-                    }
-                  >
-                    {hasIssue ? "Issue" : <MessageCircleIcon size={20} />}
-                    <ChevronDownIcon size={14} />
-                  </button>
+                {toolbar ? (
+                  <>
+                    <span aria-hidden className="m-format-divider" />
+                    <div
+                      className="m-format"
+                      role="toolbar"
+                      aria-label="Formatting tools"
+                    >
+                      {options.map((v) => (
+                        <IconButton
+                          key={v.name}
+                          label={v.name}
+                          icon={v.icon}
+                          disabled={busy}
+                          onClick={() => format(v)}
+                        />
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <IconButton
+                      icon={AtSignIcon}
+                      className="m-compose-mention"
+                      label="Mention someone"
+                      disabled={busy || !channel}
+                      onClick={() => {
+                        const start = caret.current.start;
+                        insert(
+                          `${
+                            start &&
+                            !/\s/.test(shadow.current.body[start - 1] ?? "")
+                              ? " "
+                              : ""
+                          }@`,
+                        );
+                      }}
+                    />
+                    {canIssue && (
+                      <button
+                        type="button"
+                        className="m-type"
+                        aria-pressed={hasIssue}
+                        aria-description={
+                          parent
+                            ? "Creates a sub-issue of this thread"
+                            : project
+                              ? `Creates an issue in ${project.name}`
+                              : undefined
+                        }
+                        aria-label="Issue"
+                        onClick={toggleIssue}
+                      >
+                        <ListTodoIcon aria-hidden size={16} strokeWidth={2} />
+                        <span>Issue</span>
+                      </button>
+                    )}
+                  </>
                 )}
                 <IconButton
                   className="m-send"
@@ -1078,9 +1182,11 @@ function WritingArea({
                   label={
                     edit
                       ? "Save"
-                      : mirror
-                        ? `Send to thread and ${destination}`
-                        : "Send"
+                      : hasIssue
+                        ? "Send as issue"
+                        : mirror
+                          ? `Send to thread and ${destination}`
+                          : "Send"
                   }
                   disabled={disabled && !uploads.jobs.length}
                   aria-disabled={disabled || !!uploads.jobs.length}
@@ -1089,19 +1195,6 @@ function WritingArea({
               </>
             )}
           </div>
-          {toolbar && expanded && (
-            <div className="m-format">
-              {options.map((v) => (
-                <IconButton
-                  key={v.name}
-                  label={v.name}
-                  icon={v.icon}
-                  disabled={busy}
-                  onClick={() => format(v)}
-                />
-              ))}
-            </div>
-          )}
         </div>
       </section>
     </>
