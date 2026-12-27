@@ -124,6 +124,9 @@ test("a cancelled GitHub read releases the handle and a full-size recording stay
     await expect
       .poll(() => scenario.mediaResponses.slice(previous))
       .toContain(204);
+    await expect(
+      view.getByText("Already up to date", { exact: true }),
+    ).toBeVisible();
     if (host) await expect.poll(() => host.mediaResponses).toContain(204);
     await expect
       .poll(() => clip.evaluate((el: HTMLAudioElement) => el.currentTime))

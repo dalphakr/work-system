@@ -665,6 +665,8 @@ export async function catalog(
         const video = page.locator("video");
         await video.waitFor({ timeout: 9000 });
         await expect(video.locator("track")).toHaveCount(1);
+        await expect(button("Play intro.mp4")).toBeVisible();
+        await show("58-project-video");
         await video.evaluate(async (el: HTMLVideoElement) => {
           el.muted = true;
           await el.play();
@@ -680,7 +682,6 @@ export async function catalog(
           el.currentTime = 1;
         });
       }
-      await show("58-project-video");
       await back();
       await row("안내서.pdf");
       await page

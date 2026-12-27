@@ -3,7 +3,14 @@ import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { projectMediaFormat } from "@work-system/protocol/project-media";
 import { fileCommands } from "@work-system/protocol/projects";
 import { FileIcon } from "lucide-react";
-import { lazy, Suspense, useMemo, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { DocumentBody, useBlobUrl } from "../body";
 import { isDirect, nameOf, type Route } from "../navigation";
 import {
@@ -60,7 +67,7 @@ export function FileScreen({
 
 function OpenFile({ route }: { route: ProjectFile }) {
   const { projectId, path, ref, refOrigin } = route;
-  const { api } = useApp();
+  const { api, toast } = useApp();
   const project = useProjects().data?.projects.find((p) => p.id === projectId);
   const media = projectMediaFormat(path) !== null;
   const [progress, set] = useState<Progress>();
@@ -123,7 +130,10 @@ function OpenFile({ route }: { route: ProjectFile }) {
         changed
           ? {
               branch: project?.defaultBranch,
-              accept: () => setReading(current),
+              accept: () => {
+                setReading(current);
+                toast("Reloaded");
+              },
             }
           : undefined
       }
@@ -218,18 +228,34 @@ function Viewer({
     });
   const cache = useQueryClient();
   const projectFile = origin.kind === "file" ? origin : undefined;
+  const refreshId = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      refreshId.current++;
+    },
+    [],
+  );
   const refresh =
     updated?.accept ??
     (async () => {
+      const request = ++refreshId.current;
       const result = await query.refetch();
-      if (
+      // Only acknowledge an explicit, successful refresh in this viewer.
+      // A new revision of an open document still needs the reader's consent.
+      if (request !== refreshId.current || !result.isSuccess || !result.data)
+        return;
+      const unchanged =
+        "revision" in result.data
+          ? !!revision && result.data.revision === revision
+          : "bytes" in result.data && result.data.bytes === bytes;
+      const held =
         projectFile &&
-        file.kind === "markdown" &&
-        result.isSuccess &&
-        result.data &&
-        "revision" in result.data &&
-        result.data.revision === revision
-      ) {
+        !projectFile.ref &&
+        (file.kind === "markdown" || file.kind === "pdf") &&
+        !!revision;
+      if (bytes && (unchanged || !held))
+        ui.toast(unchanged ? "Already up to date" : "Reloaded");
+      if (projectFile && file.kind === "markdown" && unchanged) {
         const binding = remoteSource(projectFile, revision);
         if (binding)
           void cache.invalidateQueries({
