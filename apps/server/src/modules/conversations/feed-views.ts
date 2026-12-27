@@ -15,7 +15,7 @@ export async function feedViews(
 ) {
   if (!rows.length) return [];
   const views = await threadViews(ctx, rows, filter),
-    { unreadThreadIds } = await unreadThreads(ctx, filter);
+    { unreadThreadIds, directCounts } = await unreadThreads(ctx, filter);
   const rooms = new Map<string, Awaited<ReturnType<typeof channelView>>>();
   for (const id of new Set(rows.map((t) => t.channelId)))
     rooms.set(id, await channelView(ctx, await requireChannel(ctx, id)));
@@ -62,6 +62,9 @@ export async function feedViews(
           parentBodyPending: parent.parentBodyPending,
         }),
         unread: unreadThreadIds.has(t.id),
+        ...(filter?.excludePrivateThreads && {
+          unreadReplyCount: Math.min(t.replyCount, directCounts.get(t.id) ?? 0),
+        }),
       },
     ];
   });

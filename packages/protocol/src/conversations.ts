@@ -291,6 +291,9 @@ export const threadLocationTarget = z.discriminatedUnion("kind", [
 export type ThreadLocationTarget = z.output<typeof threadLocationTarget>;
 
 export const feedThread = conversationThread.extend({
+  // A scoped feed can include direct-reply metadata without fetching the replies.
+  lastReplyAt: z.string().nullable().optional(),
+  unreadReplyCount: z.number().int().nonnegative().optional(),
   location: z.string(),
   locationTarget: threadLocationTarget.nullable().optional(),
   parentFirstLine: z.string().nullable(),

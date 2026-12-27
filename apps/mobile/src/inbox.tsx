@@ -501,13 +501,7 @@ function useVisibleRow<T extends HTMLElement>() {
   return { source, visible };
 }
 
-function ReplyTime({
-  post,
-  visible,
-}: {
-  post: FeedPost & { lastReplyAt?: string | null };
-  visible: boolean;
-}) {
+function ReplyTime({ post, visible }: { post: FeedPost; visible: boolean }) {
   const latest = useRead(
     c.listReplies,
     { threadId: post.id, limit: 1 },
