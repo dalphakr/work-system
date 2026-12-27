@@ -1698,7 +1698,14 @@ test("returning from a sorted record keeps the measured column and horizontal sc
   const before = await measure();
   expect(before[0] + before[1]).toBeLessThanOrEqual(413);
   const key = await start.getAttribute("aria-label");
-  await start.tap();
+  // Locator.tap scrolls the underlying cell into view even though it is
+  // already pinned. Tap the visible key exactly where a finger would land.
+  const target = await start.boundingBox();
+  if (!target) throw Error("The pinned row is not visible.");
+  await page.touchscreen.tap(
+    target.x + target.width / 2,
+    target.y + target.height / 2,
+  );
   await expect(button(page, "Copy id")).toBeVisible();
   await button(page, "Back").click();
   await expect(start).toHaveAttribute("aria-label", key ?? "");
