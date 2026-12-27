@@ -1,4 +1,4 @@
-import { authScrollDelta } from "./auth-layout";
+import { authScrollDelta, signInPosition } from "./auth-layout";
 import { observe } from "./native";
 
 export function watchAuthFields(panel: HTMLDivElement | null) {
@@ -13,6 +13,8 @@ export function watchAuthFields(panel: HTMLDivElement | null) {
   let tapped: EventTarget | null = null;
   let caretFrame = 0;
   let layoutFrame = 0;
+  let covered = 0;
+  const clearEdge = ios && signIn;
 
   function fit() {
     if (!panel || !submit) return;
@@ -21,10 +23,37 @@ export function watchAuthFields(panel: HTMLDivElement | null) {
     const bottom = viewport
       ? Math.min(view.bottom, viewport.offsetTop + viewport.height)
       : view.bottom;
-    panel.style.setProperty("--auth-covered", `${view.bottom - bottom}px`);
+    const overlap = view.bottom - bottom;
+    if (overlap !== covered) {
+      covered = overlap;
+      panel.style.setProperty("--auth-covered", `${overlap}px`);
+    }
     const field = document.activeElement;
-    if (!(field instanceof HTMLInputElement) || !panel.contains(field)) return;
+    if (!(field instanceof HTMLInputElement) || !panel.contains(field)) {
+      if (clearEdge && !panel.matches(":focus-within")) {
+        panel.style.setProperty("--auth-covered", `${overlap}px`);
+        panel.scrollTop = 0;
+      }
+      return;
+    }
     const active = field.closest(".f-field") ?? field;
+    if (clearEdge) {
+      const lines = panel.querySelectorAll(
+        ".auth-head > *, .auth-note, .f-field > label, .f-field > .lbl",
+      );
+      const { offset, extra } = signInPosition(
+        { top: view.top, bottom },
+        active.getBoundingClientRect(),
+        submit.getBoundingClientRect(),
+        Array.from(lines, (line) => line.getBoundingClientRect()),
+        panel.scrollTop,
+      );
+      // The form's trailing spacer already includes 12pt. Allow the
+      // additional travel before assigning scrollTop, or WebKit clamps it.
+      panel.style.setProperty("--auth-covered", `${overlap + extra}px`);
+      if (panel.scrollTop !== offset) panel.scrollTop = offset;
+      return;
+    }
     const delta = authScrollDelta(
       { top: view.top, bottom },
       active.getBoundingClientRect(),
@@ -101,7 +130,8 @@ export function watchAuthFields(panel: HTMLDivElement | null) {
       { signal },
     );
   }
-  if (ios && signIn) {
+  if (clearEdge) {
+    panel.addEventListener("focusout", schedule, { signal });
     panel.addEventListener(
       "scroll",
       () => {

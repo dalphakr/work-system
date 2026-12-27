@@ -89,6 +89,8 @@ import {
 } from "./navigation";
 import { IssueRow } from "./posts";
 import { useHold } from "./press";
+import { SentFileLink } from "./sent-chips";
+import { sentPreview } from "./sent-files";
 import {
   Avatar,
   Confirm,
@@ -577,13 +579,20 @@ function FeedRow({
     saved && (saved.body.trim() || saved.files.length)
       ? firstLine(saved.body)
       : "";
-  const body = useMemo(
-    () => (post.deletedAt ? "Deleted message" : previewText(post.body)),
-    [post.body, post.deletedAt],
-  );
-  const files = post.deletedAt
-    ? 0
-    : post.attachmentStates?.filter((a) => a.status === "ready").length;
+  const preview = useMemo(() => {
+    if (sent && !post.deletedAt)
+      return sentPreview(post.body, post.attachmentStates);
+    return {
+      body: post.deletedAt ? "Deleted message" : previewText(post.body),
+      files: [],
+    };
+  }, [sent, post.body, post.deletedAt, post.attachmentStates]);
+  const body = preview.body;
+  const hasFiles = preview.files.length > 0;
+  const files =
+    sent || post.deletedAt
+      ? 0
+      : post.attachmentStates?.filter((a) => a.status === "ready").length;
   const attachmentText = files
     ? `${files} attachment${files === 1 ? "" : "s"}`
     : "";
@@ -722,7 +731,14 @@ function FeedRow({
       ),
     ".reply-btn,.reply-draft,.done-btn",
   );
-  const item = (
+  const where = (
+    <span className="where">
+      <span>{location}</span>
+      {sent ? <time>{time}</time> : post.unread && <i className="f-dot" />}
+    </span>
+  );
+  const label = `${sent ? "You" : name} in ${location}, ${time}${!sent && post.unread ? ", unread" : ""}`;
+  const text = (
     <>
       {post.parentThreadId && post.parentFirstLine && (
         <span className="parent">
@@ -730,7 +746,12 @@ function FeedRow({
           <span>Reply to “{post.parentFirstLine}”</span>
         </span>
       )}
-      <span className="body">{body}</span>
+      {(body || !hasFiles) && <span className="body">{body}</span>}
+    </>
+  );
+  const item = (
+    <>
+      {!hasFiles && text}
       {post.isIssue && !sent && !post.deletedAt && (
         <FeedIssue id={post.id} visible={visible} />
       )}
@@ -834,22 +855,28 @@ function FeedRow({
         data-apple-menu={apple.token}
         {...(appleUI ? {} : hold)}
       >
-        <button
-          className="feed-link"
-          type="button"
-          aria-label={`${sent ? "You" : name} in ${location}, ${time}${!sent && post.unread ? ", unread" : ""}`}
-          aria-description={[body, attachmentText].filter(Boolean).join(", ")}
-          onClick={open}
-        >
-          <span className="where">
-            <span>{location}</span>
-            {sent ? (
-              <time>{time}</time>
-            ) : (
-              post.unread && <i className="f-dot" />
-            )}
-          </span>
-        </button>
+        {hasFiles ? (
+          <SentFileLink
+            files={preview.files}
+            visible={visible}
+            label={label}
+            body={body}
+            open={open}
+          >
+            {where}
+            {text}
+          </SentFileLink>
+        ) : (
+          <button
+            className="feed-link"
+            type="button"
+            aria-label={label}
+            aria-description={[body, attachmentText].filter(Boolean).join(", ")}
+            onClick={open}
+          >
+            {where}
+          </button>
+        )}
         {sent ? (
           item
         ) : (

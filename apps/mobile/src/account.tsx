@@ -41,6 +41,7 @@ import {
 import { watchAuthFields } from "./auth-fields";
 import { addressParts, fitAddress } from "./auth-layout";
 import { MenuRow } from "./foundation-list";
+import { activateHomeCounts, clearHomeCounts } from "./home-counts";
 import { useAppleContext } from "./ios";
 import { appleUI, native, observe, type Platform, pickFiles } from "./native";
 import { Avatar, Confirm, Header, Page } from "./ui";
@@ -61,13 +62,20 @@ type Credentials = {
   destination?: WorkspaceLink["destination"];
 };
 
+async function signedInSession(api: Workspace) {
+  const session = await api.call(account.getSession, {});
+  await activateHomeCounts(api, session);
+  return session;
+}
+
 export async function restore(
   api: Workspace,
 ): Promise<OpenWorkspace | Credentials> {
   try {
-    return { api, session: await api.call(account.getSession, {}) };
+    return { api, session: await signedInSession(api) };
   } catch (error) {
     if (!(error instanceof RequestError && error.status === 401)) throw error;
+    if (api.platform === "android") clearHomeCounts();
     return { api, info: await api.call(account.getInfo, {}) };
   }
 }
@@ -140,6 +148,10 @@ export function Connect({
   origin?: string;
 }) {
   const task = useTask();
+  // Also clear the last shape if the device no longer has a workspace.
+  useLayoutEffect(() => {
+    if (platform === "android" && !saved) clearHomeCounts();
+  }, [platform, saved]);
   const [pending, setPending] = useState(saved);
   const [address, setAddress] = useState(saved?.api.origin ?? origin ?? "");
   const [local, setLocal] = useState(false);
@@ -226,7 +238,7 @@ export function Connect({
     setPassword("");
     open({
       api,
-      session: await api.call(account.getSession, {}),
+      session: await signedInSession(api),
       link: {
         origin: api.origin,
         insecure: false,

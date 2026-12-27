@@ -74,6 +74,7 @@ import {
   recentFirst,
   supportsSubChannels,
 } from "./foundation-state";
+import { homeCounts, placeholderRows, rememberHomeCounts } from "./home-counts";
 import { type MenuEntry, useAppleContext } from "./ios";
 import { appleUI, isForeground, observe } from "./native";
 import { firstLine, isDirect, nameOf, relativeTime } from "./navigation";
@@ -346,12 +347,15 @@ function ChannelOptions({ project }: { project?: Project }) {
 function ProjectGroup({
   project,
   rows,
+  collapsed,
+  toggle,
 }: {
   project: Project;
   rows: Channel[];
+  collapsed: boolean;
+  toggle: () => void;
 }) {
   const { go } = useApp();
-  const [collapsed, toggle] = useScreenState(`collapsed:${project.id}`, false);
   const active = rows.filter((ch) => ch.notificationLevel !== "muted");
   const mentions = rows.reduce((sum, ch) => sum + ch.unreadNotifications, 0);
   const count = mentions || active.reduce((sum, ch) => sum + ch.unreadCount, 0);
@@ -371,7 +375,7 @@ function ProjectGroup({
           type="button"
           className="f-row"
           aria-expanded={!collapsed}
-          onClick={() => toggle(!collapsed)}
+          onClick={toggle}
         >
           <span className="slot">
             <Expand size={20} aria-hidden />
@@ -417,27 +421,92 @@ const views = [
   ["Later", BookmarkIcon],
   ["My issues", ListTodoIcon],
 ] as const;
+function HomePlaceholders({
+  label,
+  rows,
+}: {
+  label: string;
+  rows: ReturnType<typeof placeholderRows>["workspace"];
+}) {
+  return (
+    <div role="status" aria-busy="true">
+      <span className="f-sr">{label}</span>
+      {rows.map(({ position, width, child }) => (
+        <div
+          key={position}
+          aria-hidden
+          className={child ? "f-row child" : "f-row"}
+        >
+          <span className="slot">
+            <i className="f-skel icon" />
+          </span>
+          <i className="f-skel" style={{ width }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function Home() {
   const ui = useApp(),
     channels = useChannels(),
     projects = useProjects(),
     summary = useSummary();
-  const rows = channels.data?.filter((ch) => ch.joined && !ch.archived) ?? [];
-  const others = rows.filter(
-    (ch) => !isDirect(ch) && ch.type !== "workspace" && ch.type !== "project",
+  const [closed, setClosed] = useScreenState(
+    "closedProjects",
+    new Set<string>(),
   );
-  const byProject = new Map<string, Channel[]>();
-  for (const row of rows)
-    if (row.type === "project" && row.projectId) {
-      const list = byProject.get(row.projectId) ?? [];
-      list.push(row);
-      byProject.set(row.projectId, list);
+  const { api } = ui;
+  const android = api.platform === "android";
+  const pending = projects.isPending || channels.isPending;
+  // Swap the two sections together even if one request returns early.
+  // Failed reads keep their own recovery paths.
+  const loading = android && pending && !channels.isError && !projects.isError;
+  const known = loading ? homeCounts(api) : undefined;
+  const placeholders = useMemo(
+    () => (loading ? placeholderRows(known) : undefined),
+    [loading, known],
+  );
+  const { workspace, byProject, others } = useMemo(() => {
+    const workspace: Channel[] = [];
+    const others: Channel[] = [];
+    const byProject = new Map<string, Channel[]>();
+    for (const row of channels.data ?? []) {
+      if (!row.joined || row.archived || isDirect(row)) continue;
+      if (row.type === "workspace") workspace.push(row);
+      else if (row.type === "project") {
+        if (!row.projectId) continue;
+        const list = byProject.get(row.projectId) ?? [];
+        list.push(row);
+        byProject.set(row.projectId, list);
+      } else others.push(row);
     }
+    return { workspace, byProject, others };
+  }, [channels.data]);
+  useEffect(() => {
+    if (!android || !channels.isSuccess || !projects.isSuccess) return;
+    rememberHomeCounts(api, {
+      workspace: workspace.length,
+      projects: projects.data.projects.map(({ id }) =>
+        closed.has(id) ? null : 1 + (byProject.get(id)?.length ?? 0),
+      ),
+    });
+  }, [
+    android,
+    api,
+    channels.isSuccess,
+    projects.isSuccess,
+    projects.data,
+    closed,
+    workspace.length,
+    byProject,
+  ]);
   return (
     <Page>
       <nav className="home-views" aria-label="Views">
         {views.map(([name, Icon]) => {
-          const n = name === "Threads" ? (summary.data?.threads ?? 0) : 0;
+          const n =
+            !loading && name === "Threads" ? (summary.data?.threads ?? 0) : 0;
           return (
             <button
               type="button"
@@ -462,12 +531,20 @@ export function Home() {
         })}
       </nav>
       <div className="f-sep" />
-      <section aria-label="Workspace channels" aria-busy={channels.isPending}>
+      <section
+        aria-label="Workspace channels"
+        aria-busy={loading || channels.isPending}
+      >
         <div className="f-section">
           <h2>Workspace</h2>
           <ChannelOptions />
         </div>
-        {channels.isPending ? (
+        {placeholders ? (
+          <HomePlaceholders
+            rows={placeholders.workspace}
+            label="Loading channels"
+          />
+        ) : channels.isPending ? (
           <Skeleton single widths={[64, 118, 56]} label="Loading channels" />
         ) : channels.isError && !channels.data ? (
           <Problem
@@ -475,46 +552,58 @@ export function Home() {
             retry={() => void channels.refetch()}
           />
         ) : (
-          rows
-            .filter((ch) => ch.type === "workspace")
-            .map((ch) => <ChannelRow key={ch.id} channel={ch} />)
+          workspace.map((ch) => <ChannelRow key={ch.id} channel={ch} />)
         )}
       </section>
-      <div className="f-sep" />
-      <section
-        aria-label="Projects"
-        aria-busy={projects.isPending || channels.isPending}
-      >
-        <div className="f-section">
-          <h2>Projects</h2>
-        </div>
-        {projects.isPending || channels.isPending ? (
-          <Skeleton
-            single
-            child
-            label="Loading projects"
-            widths={[92, 52, 64, 86]}
-          />
-        ) : projects.isError && !projects.data ? (
-          <Problem
-            error={projects.error}
-            retry={() => void projects.refetch()}
-          />
-        ) : !projects.data?.projects.length ? (
-          <p className="f-note project">
-            Projects you’re added to show up here.
-          </p>
-        ) : (
-          projects.data.projects.map((project) => (
-            <ProjectGroup
-              key={project.id}
-              project={project}
-              rows={byProject.get(project.id) ?? []}
-            />
-          ))
-        )}
-      </section>
-      {others.length > 0 && (
+      {(!loading || known) && (
+        <>
+          <div className="f-sep" />
+          <section aria-label="Projects" aria-busy={pending}>
+            <div className="f-section">
+              <h2>Projects</h2>
+            </div>
+            {placeholders ? (
+              <HomePlaceholders
+                rows={placeholders.projects}
+                label="Loading projects"
+              />
+            ) : pending ? (
+              <Skeleton
+                single
+                child
+                label="Loading projects"
+                widths={[92, 52, 64, 86]}
+              />
+            ) : projects.isError && !projects.data ? (
+              <Problem
+                error={projects.error}
+                retry={() => void projects.refetch()}
+              />
+            ) : !projects.data?.projects.length ? (
+              <p className="f-note project">
+                Projects you’re added to show up here.
+              </p>
+            ) : (
+              projects.data.projects.map((project) => (
+                <ProjectGroup
+                  key={project.id}
+                  project={project}
+                  rows={byProject.get(project.id) ?? []}
+                  collapsed={closed.has(project.id)}
+                  toggle={() =>
+                    setClosed((previous) => {
+                      const next = new Set(previous);
+                      if (!next.delete(project.id)) next.add(project.id);
+                      return next;
+                    })
+                  }
+                />
+              ))
+            )}
+          </section>
+        </>
+      )}
+      {!loading && others.length > 0 && (
         <>
           <div className="f-sep" />
           <section aria-label="Discussions">

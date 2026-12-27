@@ -596,3 +596,73 @@ html[data-text="large"] .f-result .where > time {
 .f-issue .meta {
   flex-wrap: wrap;
 }
+
+.f-post.sent .att-line {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+  min-width: 0;
+  overflow: hidden;
+  /* The existing full-row button owns taps and long presses. */
+  pointer-events: none;
+}
+.f-post.sent .att-line.first {
+  margin-top: 2px;
+}
+.f-post .att-sizes {
+  position: absolute;
+  visibility: hidden;
+  display: flex;
+  width: max-content;
+}
+.f-post .att-size::after {
+  content: attr(data-label);
+}
+.f-post :is(.att-chip, .att-size) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--m-control-sm);
+  padding: 4px 10px 4px 7px;
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius-sm);
+  font: var(--t-secondary);
+  color: var(--m-ink);
+  white-space: nowrap;
+  min-width: 0;
+}
+.f-post .att-chip:not(.more) {
+  flex-shrink: 1;
+}
+.f-post .att-line .icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--m-ink-2);
+}
+.f-post .att-line .icon img {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+.f-post .att-chip .name {
+  display: flex;
+  min-width: 0;
+}
+.f-post .att-chip .stem {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.f-post .att-chip .ext {
+  flex: none;
+}
+.f-post .att-line .more {
+  padding: 4px 10px;
+  color: var(--m-ink-2);
+}

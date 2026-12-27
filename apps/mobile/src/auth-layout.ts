@@ -65,3 +65,29 @@ export function authScrollDelta(
     return Math.max(Math.ceil(end - bottom), Math.floor(field.top - top));
   return 0;
 }
+
+// The iPhone scrollport starts below the status bar. Measure from the
+// unscrolled form so Next and Previous settle at the same position as a tap.
+export function signInPosition(
+  view: Bounds,
+  field: Bounds,
+  submit: Bounds,
+  lines: readonly Bounds[],
+  scrollTop: number,
+) {
+  const minimum = Math.max(
+    0,
+    Math.ceil(submit.bottom + scrollTop - view.bottom + 12),
+  );
+  let offset = minimum;
+  if (minimum) {
+    const fade = 24;
+    for (const line of lines) {
+      const edge = view.top + offset - scrollTop;
+      if (line.bottom <= edge || line.top >= edge + fade) continue;
+      if (field.top - line.bottom < fade) break;
+      offset = Math.ceil(line.bottom + scrollTop - view.top);
+    }
+  }
+  return { offset, extra: offset - minimum };
+}
