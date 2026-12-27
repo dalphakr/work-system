@@ -21,13 +21,14 @@ with wave.open(str(root/'silence.wav'),'wb') as f:
     MinimumOSVersion='18.0', LSRequiresIPhoneOS=True,
 )))
 PY
-echo '<!doctype html><meta name="viewport" content="width=device-width"><body></body>' > "$target/index.html"
+mkdir -p "$target/dist"
+echo '<!doctype html><meta name="viewport" content="width=device-width"><body></body>' > "$target/dist/index.html"
 cp passive.js "$target"
 afconvert -f m4af -d aac "$target/silence.wav" "$target/silence.m4a"
 afconvert -f flac -d flac "$target/silence.wav" "$target/silence.flac"
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$(uname -m)-apple-ios18.0-simulator" \
-    -swift-version 5 -warnings-as-errors -sdk "$sdk" -o "$target/MediaCheck" Probe.swift
+    -swift-version 5 -warnings-as-errors -sdk "$sdk" -o "$target/MediaCheck" Probe.swift ../../original/apps/mobile/ios/WorkSystem/LocalAssets.swift
 codesign --force --sign - "$target"
 runtime=$(xcrun simctl list runtimes available -j|python3 -c '
 import json,sys
@@ -59,5 +60,7 @@ for row in rows:
     print(row)
     if row['kind']=='webkit':
         for rec in row['result'].values(): assert rec['play']==0 and rec['paused']
+long=next(row for row in rows if row['kind']=='webkit' and row['format']=='wav')['result']['large']
+assert abs(long['length']-(104857600-44)/16000)<0.01
 assert sum(row['kind']=='webkit' for row in rows)==3
 PY

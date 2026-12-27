@@ -15,7 +15,18 @@ observe("controls", a => { a.controls=true; a.preload="metadata"; a.src=url; doc
 observe("load", a => { a.preload="metadata"; document.body.append(a); a.src=url; a.load(); });
 observe("preload", a => { a.preload="auto"; a.src=url; a.load(); });
 observe("inline", a => { a.preload="metadata"; a.src="data:"+mime+";base64,"+payload; a.load(); });
-await new Promise(r=>setTimeout(r,6500));
+if (mime==="audio/wav") {
+    const bytes=104857600;
+    const header=body.slice(0,44);
+    const wav=new DataView(header.buffer);
+    wav.setUint32(4,bytes-8,true);
+    wav.setUint32(24,8000,true);
+    wav.setUint32(28,16000,true);
+    wav.setUint32(40,bytes-44,true);
+    const url=URL.createObjectURL(new Blob([header,new Uint8Array(bytes-44)],{type:mime}));
+    observe("large",a=>{a.controls=true;a.preload="metadata";a.src=url;document.body.append(a)});
+}
+await new Promise(r=>setTimeout(r,8500));
 for (const [i,record] of Object.values(results).entries()) {
     const media = players[i];
     record.length = Number.isFinite(media.duration) ? media.duration : null;

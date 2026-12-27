@@ -28,6 +28,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, WKNavigationDeleg
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
+        config.setURLSchemeHandler(LocalAssets(), forURLScheme: LocalAssets.scheme)
         step("Creating browser")
         let browser = WKWebView(frame: .zero, configuration: config)
         let screen = UIViewController()
@@ -37,8 +38,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, WKNavigationDeleg
         window?.makeKeyAndVisible()
         browser.navigationDelegate = self
         step("Loading bundle")
-        browser.loadFileURL(Bundle.main.bundleURL.appendingPathComponent("index.html"),
-                            allowingReadAccessTo:Bundle.main.bundleURL)
+        browser.load(URLRequest(url: LocalAssets.page))
     }
 
     private func report(_ error: Error) {
