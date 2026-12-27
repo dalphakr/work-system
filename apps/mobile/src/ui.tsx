@@ -445,18 +445,21 @@ export function Page({
   const ref = scrollRef ?? own;
   useLayoutEffect(() => {
     const list = ref.current;
-    if (
-      !appleUI ||
-      !list?.matches(".m-shell[data-root] > .m-page > .m-scroll") ||
-      CSS.supports("animation-timeline: scroll(self)")
-    )
+    if (!appleUI || !list?.matches(".m-shell[data-root] > .m-page > .m-scroll"))
       return;
-    // iOS versions without scroll-driven animations use the same remaining
-    // scroll distance. Only write a style while the opacity actually changes.
+    // The viewport changes when UIKit moves the shared web view between tabs.
+    // Compute both edges from this list, including the first frame after layout.
     let previous = -1;
+    let previousStart = -1;
     const update = () => {
-      const rest = list.scrollHeight - list.clientHeight - list.scrollTop;
-      const next = Math.max(0, Math.min(rest / 12, 1));
+      const extent = Math.max(0, list.scrollHeight - list.clientHeight);
+      const top = Math.min(extent, Math.max(0, list.scrollTop));
+      const start = Math.min(top / 12, 1);
+      if (previousStart !== start) {
+        previousStart = start;
+        list.style.setProperty("--list-start", String(start));
+      }
+      const next = Math.min(1, (extent - top) / 12);
       if (previous === next) return;
       previous = next;
       list.style.setProperty("--list-end", String(next));
@@ -476,6 +479,7 @@ export function Page({
       size.disconnect();
       rows.disconnect();
       list.removeEventListener("scroll", update);
+      list.style.removeProperty("--list-start");
       list.style.removeProperty("--list-end");
     };
   }, [ref, entryId]);
@@ -560,6 +564,14 @@ export function Sheet({
     const el = layer.current;
     if (!el) return;
     el.showModal();
+    // After typing, showModal() can transfer the editor's focus indicator
+    // to the first command. Touch opened the sheet, not that command.
+    if (
+      document.documentElement.dataset.input === "touch" &&
+      el.querySelector("button:focus:not([autofocus])")
+    ) {
+      el.focus({ preventScroll: true });
+    }
     return () => el.close();
   }, []);
   const sheet = sheets.at(-1);

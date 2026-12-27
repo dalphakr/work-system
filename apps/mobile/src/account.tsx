@@ -21,7 +21,7 @@ import {
   SunIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { parseWorkspaceLink, type WorkspaceLink } from "./address";
 import {
   type CommandOutput,
@@ -262,12 +262,44 @@ export function Connect({
       window.removeEventListener("keydown", onEscape);
     };
   });
+  const formKey = mode + (pending ? "-account" : "-address");
+  const viewport = useCallback((panel: HTMLDivElement | null) => {
+    if (!panel) return;
+    // The OS can add a password/autofill row after the keyboard opens.
+    // Keep the current field visible first. If the whole task can fit,
+    // reveal the complete submit button in the same scroll movement.
+    const fit = () => {
+      const field = document.activeElement;
+      if (!(field instanceof HTMLInputElement) || !panel.contains(field))
+        return;
+      const submit = field.form?.querySelector('button[type="submit"]');
+      if (!submit) return;
+      const view = panel.getBoundingClientRect();
+      const active = (
+        field.closest(".f-field") ?? field
+      ).getBoundingClientRect();
+      const action = submit.getBoundingClientRect();
+      const room = view.height - 24;
+      if (active.height > room) return;
+      const end =
+        action.bottom - active.top <= room ? action.bottom : active.bottom;
+      if (active.top < view.top + 12) {
+        panel.scrollTop += active.top - view.top - 12;
+      } else if (end > view.bottom - 12) {
+        panel.scrollTop += end - view.bottom + 12;
+      }
+    };
+    const size = new ResizeObserver(fit);
+    size.observe(panel);
+    panel.addEventListener("focusin", fit);
+    return () => {
+      panel.removeEventListener("focusin", fit);
+      size.disconnect();
+    };
+  }, []);
   return (
     <main className="auth-viewport">
-      <div
-        className="auth-scroll"
-        key={mode + (pending ? "-account" : "-address")}
-      >
+      <div ref={viewport} className="auth-scroll" key={formKey}>
         <div className="auth">
           <div className="auth-brand">
             <img src="./icon.png" alt="" width={32} height={32} />

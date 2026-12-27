@@ -145,6 +145,7 @@ test("a channel, a group direct message and a one-to-one message reach the right
 });
 
 test("a mention, an uploaded note and a GitHub link survive a reply and can be read", async ({
+  browserName,
   page,
   scenario,
   phone,
@@ -155,7 +156,12 @@ test("a mention, an uploaded note and a GitHub link survive a reply and can be r
     .getByRole("region", { name: "Mentions" })
     .getByRole("button", { name: /Anna Park/ })
     .click();
-  await button(page, "Attach").click();
+  await button(page, "Attach").tap();
+  const attach = page.getByRole("dialog").last();
+  await expect(attach).toBeVisible();
+  await expect(attach.locator("button:focus-visible")).toHaveCount(0);
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  await expect(attach.locator("button:focus-visible")).toHaveCount(1);
   await text(page, "Link a project file").click();
   await text(page, "Campaign.pdf").click();
   const file = page.locator('input[type="file"]').last();

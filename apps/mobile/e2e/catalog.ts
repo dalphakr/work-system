@@ -499,6 +499,7 @@ export async function catalog(
       ).toBeVisible();
       await show("25-channel");
       await click("Conversation menu");
+      await expect(text("Members")).toBeVisible();
       await show("26-channel-menu");
       await row("Members");
       await show("27-members");
@@ -721,7 +722,12 @@ export async function catalog(
       await expect(text("Campaign.pdf")).toBeVisible();
       await show("58-attachments");
       await row("Outline.wav");
-      await page.locator("audio").waitFor({ timeout: 7000 });
+      await expect(button("Play Outline.wav")).toBeVisible({ timeout: 7000 });
+      await expect
+        .poll(() =>
+          page.locator("audio").evaluate((el: HTMLAudioElement) => el.duration),
+        )
+        .toBe(2);
       await show("58-audio");
       await back();
       await row("Campaign notes.md");

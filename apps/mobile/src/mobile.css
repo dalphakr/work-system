@@ -242,72 +242,40 @@ a:active {
 .m-shell[data-root] .m-scroll {
   padding-bottom: 0;
 }
-/* A non-scrolling list and the last resting row are always opaque. */
-@property --list-end {
-  syntax: "<number>";
-  inherits: false;
-  initial-value: 0;
-}
-/* Keep both masks on the scrolling list. No additional surface over the system bar. */
+/* One fixed alpha mask. Animating mask layers on the same scroll timeline
+   as the end opacity left a hard cut in WKWebView after a tab switch. */
 :root[data-apple] .m-shell[data-root] > .m-page > .m-scroll {
-  --list-bottom: linear-gradient(
-    to top,
-    rgb(0 0 0 / calc(1 - var(--list-end, 0))) 0,
-    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.957)) 3px,
-    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.844)) 6px,
-    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.684)) 9px,
-    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.5)) 12px,
-    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.316)) 15px,
-    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.156)) 18px,
-    rgb(0 0 0 / calc(1 - var(--list-end, 0) * 0.043)) 21px,
-    black 24px
-  );
-  mask-image: linear-gradient(black, black), var(--list-bottom);
-  -webkit-mask-composite: source-in;
-  mask-composite: intersect;
-  --list-edge: linear-gradient(
+  --list-start: 0;
+  --list-end: 0;
+  mask-image: linear-gradient(
     to bottom,
-    transparent,
-    rgb(0 0 0 / 38%) 2.5px,
-    rgb(0 0 0 / 78%) 5px,
-    black 8px
+    rgb(0 0 0 / calc(1 - var(--list-start))) 0,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.957)) 3px,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.844)) 6px,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.684)) 9px,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.5)) 12px,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.316)) 15px,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.156)) 18px,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.043)) 21px,
+    black 24px,
+    black calc(100% - 24px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.043)) calc(100% - 21px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.156)) calc(100% - 18px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.316)) calc(100% - 15px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.5)) calc(100% - 12px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.684)) calc(100% - 9px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.844)) calc(100% - 6px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.957)) calc(100% - 3px),
+    rgb(0 0 0 / calc(1 - var(--list-end))) 100%
   );
 }
-:root[data-apple] .m-shell[data-root] > .m-page > .m-scroll:not(:first-child) {
-  --list-edge: linear-gradient(to bottom, transparent, black 12px);
-}
-@supports (animation-timeline: scroll(self)) {
-  :root[data-apple] .m-shell[data-root] > .m-page > .m-scroll {
-    animation:
-      list-edge 1ms steps(1, end) both,
-      list-end 1ms linear both;
-    animation-timeline: scroll(self), scroll(self);
-    animation-range:
-      0px 1px,
-      calc(100% - 12px) 100%;
-  }
-  @keyframes list-end {
-    from {
-      --list-end: 1;
-    }
-    to {
-      --list-end: 0;
-    }
-  }
-  @keyframes list-edge {
-    to {
-      mask-image: var(--list-edge), var(--list-bottom);
-    }
-  }
-}
-@supports not (animation-timeline: scroll(self)) {
-  /* Older WebKit has no scroll timeline. Keep top-aligned fields fully visible. */
-  :root[data-apple]
-    .m-shell[data-root]
-    > .m-page
-    > .m-scroll:not(:has(> :is(.f-searchrow, fieldset):first-child)) {
-    mask-image: var(--list-edge), var(--list-bottom);
-  }
+/* Extend the viewport to the glass buttons only where there is no
+   intervening toolbar. The first row stays still and the scroll range
+   remains unchanged. */
+:root[data-apple] .m-shell[data-root] > .m-page > .m-scroll:first-child {
+  margin-top: -10px;
+  padding-top: 10px;
+  scroll-padding-top: 22px;
 }
 .m-ellipsis {
   display: block;
