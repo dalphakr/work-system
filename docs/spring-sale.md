@@ -33,9 +33,9 @@ If you’d like to try just the file review, follow [Your first pull request](ht
 
 ## 1. Start with the proposal
 
-Anna asks the marketing team where to spend the remaining budget. James suggests a transfer. Mina asks when it should take effect. Open either reply to follow that part of the discussion. The final reply records the decision and links to the work.
+Anna asks where the team should spend the remaining budget. Open James’s reply about moving $1,000. Mina has a condition for that proposal. She wants to keep the ads for previous visitors running. Her separate question about timing stays in the original thread on the left.
 
-<img src="assets/readme/spring-sale-thread-en.webp" width="650" alt="The marketing thread shows replies about the amount and timing, with issue MKT-001 on the decision.">
+![The left pane shows the team’s questions about budget and timing. The right pane follows just the budget proposal and the reply to it.](assets/readme/thread-replies-en.png)
 
 ## 2. Check the numbers privately
 
@@ -43,13 +43,13 @@ Anna opens James’s reply and selects **Write with AI**. The [local agent](http
 
 > Read `brief.md`. Show the current and proposed amounts for each channel if we move $1,000 from YouTube to Meta. Check both totals. Leave the file unchanged for now.
 
-<img src="assets/readme/spring-sale-agent-en.webp" width="650" alt="The private reply shows the agent reading the thread and brief.md, then comparing four budgets.">
+![A teammate proposes a budget change on the left. On the right, a private agent session reads the brief and compares the two budgets.](assets/readme/private-agent-en.png)
 
 Expand the work log to check which file the agent read. **Context** shows the posts it received. The two amounts to check are **$13,000 for Meta** and **$2,500 for YouTube**. Google and TikTok stay at $8,000 and $6,500.
 
 Anna can post just her conclusion as a regular reply. To share the calculation as well, she can choose **Make public** and **Thread and all replies**. That includes any side chats under the post. **Thread only** leaves out the agent’s answer.
 
-<img src="assets/readme/share-work-log.webp" width="384" alt="Make public offers a separate choice to include commands, output and filenames.">
+![The sharing dialog over the original discussion and private agent session. Anna can include replies and choose whether to share the work log.](assets/readme/sharing-options-en.png)
 
 Review any commands, output and filenames before sharing the log. Clear **Include work logs** to keep those details private. [Publishing is permanent](https://work-system.dalpha.so/docs/threads/private/).
 
@@ -57,10 +57,8 @@ Review any commands, output and filenames before sharing the log. Clear **Includ
 
 The team agrees to make the change for the last five days. Anna selects **Create new issue** on the reply that records the decision. She now has two places to select `MKT-001`.
 
-1. **Project Files.** Choose **Set as current issue** on the issue. Check the issue number beside the project, open `brief.md` and change just the Meta and YouTube amounts. Save the file.
+1. **Project Files.** Choose **Set as current issue** on the issue. Check the issue number under the project name. Open `brief.md`, change Meta to `13,000` and YouTube to `2,500`, then save.
 2. **Structured Data.** Open **Original** at the top of the sidebar and select the same issue. This choice is independent of the Git branch in the project folder.
-
-![The database branch selector lists MKT-001 below Original.](assets/readme/spring-sale-branch-en.webp)
 
 The team needs to move **$200 a day** for five days. In `public.ad_sets`, change `youtube-prospecting` from `active` to `paused`. Leave its daily budget at $200. Keep `youtube-retargeting` active at $80.
 
@@ -73,39 +71,33 @@ Add these two rows. Each gets half of the $200.
 
 Open **Review changes**. You should see **one modified row and two new rows**. They’re still on your device. Check for unrelated edits. The PR will include every change to the selected table.
 
+![The issue has three local changes. Two green rows are new and one amber cell marks the changed status.](assets/readme/local-changes.png)
+
 ## 4. Ask for one review
 
 In the issue’s reply box, choose **PR**. Select `brief.md` under **Changes** and `ad_sets` under **Data changes**. Ask the reviewer to check the daily totals and confirm that the team will keep running the retargeting ads. You can include the [chart below](#6-check-the-daily-total) in the description.
 
-Turn off **Private**, choose **Ready for review** and send. Mina can now read the question and the decision directly above the two items she’s reviewing.
+Turn off **Private**, choose **Ready for review** and send. Open Anna’s PR reply under `MKT-001` in split view. The issue stays on the left. On the right, check that **Files changed** lists `brief.md` and **Data changes** lists `ad_sets`.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/spring-sale-decision-en-dark.png">
-  <img width="100%" src="assets/readme/spring-sale-decision-en.png" alt="The PR under MKT-001 lists two changed lines in brief.md and three changes in ad_sets.">
-</picture>
+![Anna’s issue and PR reply on the left. The PR on the right lists the brief and ad sets together.](assets/readme/review-request-en.png)
 
 ## 5. Check the proposal against the edits
 
-Mina starts with **Summary**. The first section explains the change to the brief. The second explains how the daily budgets change.
+With a [workspace model](https://work-system.dalpha.so/docs/agents/models/) connected, Mina opens **Summary**. The first group explains the two edits to the campaign budget. Under **Workspace**, she can see how the daily spending plan changes.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/spring-sale-summary-en-dark.png">
-  <img width="100%" src="assets/readme/spring-sale-summary-en.png" alt="The file summary cites lines 7–10. The database summary explains the $200 daily transfer.">
-</picture>
+![Summary points to lines 7 through 10 of the brief and explains the $200 daily transfer in the database.](assets/readme/change-groups-en.png)
 
 Expand `brief.md` in the summary. The red and green lines show the old and new amounts. Only two lines changed. The total is still $30,000.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/spring-sale-lines-en-dark.png">
-  <img width="100%" src="assets/readme/spring-sale-lines-en.png" alt="Meta rises from $12,000 to $13,000 and YouTube falls from $3,500 to $2,500.">
-</picture>
+![The expanded file shows the old and new amounts. The next section explains how the database edits account for the difference.](assets/readme/pr-summary-lines-en.png)
 
-In **Diff**, open `ad_sets` and choose **Show all columns**. The old budget is still there, but the status changed. This is where Mina can leave a comment on the row or ask about a single cell. Choose **Add to review** to save a comment, then send the review so Anna can see it.
+In **Diff**, open `ad_sets`. The change from `active` to `paused` belongs to `youtube-prospecting`. Use **Comment on row** to ask about the whole ad set, or comment on a single cell. Select **Add to review** and send the review so Anna can see the comment.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/spring-sale-rows-en-dark.png">
-  <img width="100%" src="assets/readme/spring-sale-rows-en.png" alt="Mina confirms the team paused only Prospecting. Both new Meta rows are active at $100 a day.">
-</picture>
+![A reviewer’s comment appears directly below the changed status, followed by the two new records.](assets/readme/row-comments-en.png)
+
+To check the ads that stayed active, open `ad_sets` in **Structured Data**. The menu at the top left lets you switch between **Original** and `MKT-001` under **Open pull requests**. In the proposed version, look for the two new rows at $100 each and the unchanged $80 for `youtube-retargeting`.
+
+![The branch selector lists MKT-001 under Open pull requests, beside the eight original rows.](assets/readme/select-issue-en.png)
 
 ## 6. Check the daily total
 
@@ -123,12 +115,11 @@ ORDER BY channel
 {% bar_chart data="channel_budget" x="channel" y="daily_total" title="Daily budget by channel (USD)" /%}
 ````
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/spring-sale-query-en-dark.png">
-  <img width="100%" src="assets/readme/spring-sale-query-en.png" alt="The MKT-001 query, its four results and the bar chart appear together in Markdown.">
-</picture>
+![An expanded query shows the SQL, the four channel totals and the resulting bar chart.](assets/readme/query-block-en.png)
 
-The issue number above the query tells you which data you’re reading. In the PR description, the query includes the submitted changes. In an ordinary thread, it reads the original data. Each reader needs access to the database. [How query blocks choose the data](https://work-system.dalpha.so/docs/data/queries/)
+Select `channel_budget` above the chart to inspect the SQL and the four totals. Check the issue number. The PR includes the submitted changes. To compare them with the original amounts, put the same block in a regular thread and open the two side by side. Each reader needs access to the database. [Which data does each query use?](https://work-system.dalpha.so/docs/data/queries/)
+
+![The same SQL in a thread and a PR. Meta rises from $952 to $1,152 a day while YouTube falls from $280 to $80.](assets/readme/compare-budgets-en.png)
 
 | Channel | Original per day | Proposed per day |
 | --- | ---: | ---: |
@@ -139,6 +130,10 @@ The issue number above the query tells you which data you’re reading. In the P
 | **Total** | **$2,316** | **$2,316** |
 
 The team has already spent $18,420. Five days at $2,316 add $11,580. **The campaign still comes to $30,000.**
+
+To keep the calculation with the number it checks, select the total in `brief.md` and add a comment. Open that comment beside the file and ask the agent to check the arithmetic. The question and the private answer stay linked to the highlighted passage.
+
+![A highlighted total in brief.md beside a teammate’s question and an agent’s calculation using the daily budgets.](assets/readme/file-discussion-en.png)
 
 ## 7. Verify both changes after merging
 

@@ -10,6 +10,7 @@ import { fileStamp } from "../file-access.ts";
 import { LocalError } from "../http.ts";
 import { git } from "../lifetime.ts";
 import {
+  folderIdentity,
   hash,
   id,
   type Projects,
@@ -22,6 +23,18 @@ import {
   checkFolderDocument,
   type FolderAsset,
 } from "./folder-assets.ts";
+
+// The working-copy source already binds account, project, repository, root
+// and branch. Also distinguish another checkout installed at the same path.
+// Keep existing draft/etag identities unchanged.
+export async function jobCheckout(copy: {
+  source: string;
+  root: string;
+  branch: string;
+}) {
+  if (!copy.branch) throw forbidden();
+  return hash(JSON.stringify([copy.source, await folderIdentity(copy.root)]));
+}
 
 export const resourceRequest = pluginCommands.verifyView.input.pick({
   viewId: true,

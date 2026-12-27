@@ -33,9 +33,9 @@
 
 ## 1. 예산을 얼마나 옮길지 논의합니다
 
-Anna가 마케팅팀 채널에 남은 광고비를 어디에 쓰면 좋을지 묻습니다. James는 금액을 제안하고 Mina는 언제부터 적용할지 묻습니다. 각 답글을 열면 그 아래에서 이어진 대화를 읽을 수 있습니다. 맨 아래에는 팀이 내린 결정과 이슈가 함께 보입니다.
+Anna가 남은 예산을 어디에 쓰면 좋을지 묻습니다. 왼쪽에서 James가 1,000달러를 옮기자고 제안한 답글을 열어 보세요. 오른쪽에 Mina가 덧붙인 조건이 보입니다. 기존 방문자 대상 광고는 계속해야 한다는 겁니다. 언제부터 바꿀지 묻는 글은 왼쪽 원래 스레드에 남아 있습니다.
 
-<img src="assets/readme/spring-sale-thread-ko.webp" width="650" alt="마케팅팀의 예산 논의와 결정 사항에 붙은 이슈 MKT-001">
+![왼쪽 스레드에서는 예산과 일정을 함께 논의합니다. 오른쪽에는 예산을 옮기자는 제안과 그 아래 달린 답글만 열었습니다.](assets/readme/thread-replies-ko.png)
 
 ## 2. 팀에 공유하기 전에 AI와 계산해 봅니다
 
@@ -43,13 +43,13 @@ Anna는 James의 답글을 열고 **Write with AI**를 선택합니다. [로컬 
 
 > `brief.md`를 읽어 줘. 유튜브에서 메타로 1,000달러를 옮기면 채널별 예산이 어떻게 달라지는지 표로 보여 줘. 변경 전후 합계도 확인해 줘. 파일은 아직 수정하지 마.
 
-<img src="assets/readme/spring-sale-agent-ko.webp" width="650" alt="비공개 답글에 표시된 스레드와 기획서 열람 기록, 네 채널의 변경 전후 예산표">
+![왼쪽은 팀원이 채널에 올린 제안입니다. 오른쪽 비공개 스레드에서 Agent가 기획서를 읽고 변경 전후의 예산을 비교합니다.](assets/readme/private-agent-ko.png)
 
 작업 기록을 펼치면 Agent가 어떤 파일을 읽었는지, **Context**를 열면 어떤 대화를 전달받았는지 확인할 수 있습니다. 계산 결과는 **메타 13,000달러, 유튜브 2,500달러**입니다. 구글 8,000달러와 틱톡 6,500달러는 그대로입니다.
 
 결론만 알리려면 원래 대화에 직접 답글을 남기면 됩니다. 계산 과정까지 보여주려면 **Make public**에서 **Thread and all replies**를 선택하세요. 해당 글 아래에서 따로 나눈 대화도 함께 공개됩니다. **Thread only**를 선택하면 Agent의 답변은 비공개로 남습니다.
 
-<img src="assets/readme/share-work-log.webp" width="384" alt="공개할 글과 작업 기록의 범위를 선택하는 창">
+![팀의 논의와 비공개 대화 위에 공개 범위를 고르는 창이 열려 있습니다. 답글과 작업 기록을 포함할지 각각 정할 수 있습니다.](assets/readme/sharing-options-ko.png)
 
 명령어와 실행 결과, 파일 이름까지 공유할지 확인하세요. 작업 기록을 공개하지 않으려면 **Include work logs**를 해제하세요. [한번 공개한 글은 다시 비공개로 돌릴 수 없습니다.](https://work-system.dalpha.so/ko/docs/threads/private/)
 
@@ -57,10 +57,8 @@ Anna는 James의 답글을 열고 **Write with AI**를 선택합니다. [로컬 
 
 팀은 남은 닷새 동안 예산을 옮기기로 합니다. Anna는 결정 사항을 적은 답글에서 **Create new issue**를 선택합니다. 새로 만든 이슈 `MKT-001`을 두 곳에서 각각 선택하세요.
 
-1. **프로젝트 파일**에서 작업하려면 이슈 메뉴에서 **Set as current issue**를 선택합니다. 프로젝트 이름 옆의 이슈 번호를 확인하고 `brief.md`를 엽니다. 메타와 유튜브의 금액만 고쳐 저장합니다.
+1. **프로젝트 파일**에서 작업하려면 이슈 메뉴에서 **Set as current issue**를 선택하세요. 프로젝트 이름 아래에 이슈 번호가 보입니다. `brief.md`에서 메타는 `13,000`으로, 유튜브는 `2,500`으로 고쳐 저장합니다.
 2. **Structured Data**에서는 사이드바 상단의 **Original**을 열어 같은 이슈를 선택합니다. 프로젝트의 Git 브랜치를 바꿔도 여기서 선택한 이슈는 그대로입니다.
-
-![데이터베이스에서 원본과 예산 조정 이슈 MKT-001 중 하나를 선택하는 메뉴](assets/readme/spring-sale-branch-ko.webp)
 
 닷새 동안 1,000달러를 옮기려면 **하루에 200달러**씩 조정해야 합니다. `public.ad_sets`에서 `youtube-prospecting`의 상태를 `active`에서 `paused`로 바꿉니다. 하루 예산은 200달러로 남겨 두세요. 기존 방문자를 대상으로 하는 `youtube-retargeting`은 하루 80달러로 계속 집행합니다.
 
@@ -73,39 +71,33 @@ Anna는 James의 답글을 열고 **Write with AI**를 선택합니다. [로컬 
 
 **Review changes**에서 **수정한 행 한 개와 추가한 행 두 개**가 보이는지 확인하세요. 아직은 이 기기에만 저장된 상태입니다. PR에 테이블을 넣으면 그 테이블에서 고친 행이 모두 포함되니 다른 작업이 섞이지 않았는지 살펴보세요.
 
+![테이블 위에 이 기기에만 저장된 변경 세 건이 표시됩니다. 초록색 두 행은 새 광고이고 주황색 셀은 중지한 광고의 상태입니다.](assets/readme/local-changes.png)
+
 ## 4. 한 번에 검토를 요청합니다
 
 이슈의 답글 작성란에서 **PR**을 선택합니다. **Changes**에서 `brief.md`를, **Data changes**에서 `ad_sets`를 선택하세요. 설명에는 하루 예산 합계가 맞는지, 기존 방문자 대상 광고는 계속 집행하는지 확인해 달라고 적습니다. [6단계의 차트](#6-하루-예산-합계를-확인합니다)도 설명에 넣을 수 있습니다.
 
-**Private**을 해제하고 **Ready for review**를 선택한 뒤 전송합니다. Mina는 검토할 파일과 테이블 바로 위에서 처음 질문과 팀의 결정을 읽을 수 있습니다.
+**Private**을 해제하고 **Ready for review**를 선택해 전송하세요. `MKT-001` 아래에 답글로 올라온 PR을 분할 화면으로 엽니다. 왼쪽에는 이슈가 남습니다. 오른쪽 **Files changed**에 `brief.md`가, **Data changes**에 `ad_sets`가 있는지 확인하세요.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/spring-sale-decision-ko-dark.png">
-  <img width="100%" src="assets/readme/spring-sale-decision-ko.png" alt="MKT-001의 답글로 올라온 PR에 기획서 두 줄과 광고 세트 세 건의 변경이 함께 표시됩니다.">
-</picture>
+![왼쪽 이슈의 PR 답글을 오른쪽에 열어 기획서와 광고 세트 변경이 한 건에 담겼는지 확인합니다.](assets/readme/review-request-ko.png)
 
 ## 5. 요약과 실제 수정 내용을 대조합니다
 
-Mina는 **Summary**에서 기획서와 데이터베이스의 변경 요약을 읽습니다. 기획서 요약에는 캠페인 전체 금액이, 데이터베이스 요약에는 하루 예산을 어떻게 나눴는지가 나옵니다.
+[워크스페이스 모델](https://work-system.dalpha.so/ko/docs/agents/models/)을 연결해 두면 **Summary** 탭에서 요약을 읽을 수 있습니다. Mina는 첫 번째 요약에서 기획서의 두 금액을 확인하고, 아래 **Workspace**에서 하루 예산을 어떻게 나눴는지 봅니다.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/spring-sale-summary-ko-dark.png">
-  <img width="100%" src="assets/readme/spring-sale-summary-ko.png" alt="기획서 7~10행을 인용한 요약과 하루 200달러를 재배분한 테이블 요약">
-</picture>
+![기획서 7~10행을 인용한 요약과 데이터베이스의 하루 예산 200달러를 어떻게 나눴는지 설명한 요약이 보입니다.](assets/readme/change-groups-ko.png)
 
 요약에서 `brief.md`를 펼치면 이전 금액은 빨간색으로, 새 금액은 초록색으로 표시됩니다. 두 줄만 바뀌었고 합계는 여전히 30,000달러입니다.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/spring-sale-lines-ko-dark.png">
-  <img width="100%" src="assets/readme/spring-sale-lines-ko.png" alt="메타는 12,000달러에서 13,000달러로, 유튜브는 3,500달러에서 2,500달러로 바뀌었습니다.">
-</picture>
+![PR 요약에서 기획서의 변경 전후 금액을 펼쳐 본 화면입니다. 바로 아래에는 데이터베이스에서 예산을 어떻게 조정했는지 나옵니다.](assets/readme/pr-summary-lines-ko.png)
 
-**Diff**에서 `ad_sets`를 열고 **Show all columns**를 선택하세요. 중지한 광고에 200달러가 남아 있고 상태만 바뀐 것을 볼 수 있습니다. 행에 댓글을 남기거나 특정 셀의 금액을 짚어 질문할 수 있습니다. **Add to review**로 댓글을 모은 뒤 리뷰를 전송해야 Anna가 볼 수 있습니다.
+**Diff**에서 `ad_sets`를 엽니다. `active`에서 `paused`로 바뀐 행이 `youtube-prospecting`인지 확인하세요. 광고 세트 전체를 두고 질문하려면 **Comment on row**를 선택하고, 값 하나만 짚으려면 해당 셀에 댓글을 답니다. **Add to review**로 댓글을 모은 뒤 검토를 전송해야 Anna가 볼 수 있습니다.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/spring-sale-rows-ko-dark.png">
-  <img width="100%" src="assets/readme/spring-sale-rows-ko.png" alt="Mina는 신규 고객 대상 광고만 중지한 것을 확인했습니다. 메타 광고 두 건에는 하루 100달러씩 배정했습니다.">
-</picture>
+![상태를 바꾼 행 바로 아래에 검토자의 댓글이 달려 있고 그 아래에는 새로 추가한 두 행이 보입니다.](assets/readme/row-comments-ko.png)
+
+기존 광고가 계속 집행되는지도 확인해 보세요. **Structured Data**에서 `ad_sets`를 열고 왼쪽 위 메뉴에서 **Original**과 **Open pull requests** 아래의 `MKT-001`을 번갈아 선택합니다. 변경안에서 새 광고 두 개에 각각 100달러가 배정됐고 `youtube-retargeting`은 여전히 80달러인지 확인하세요.
+
+![원본 여덟 행이 보이는 테이블 옆에서 Original과 검토 중인 MKT-001을 선택할 수 있습니다.](assets/readme/select-issue-ko.png)
 
 ## 6. 하루 예산 합계를 확인합니다
 
@@ -123,12 +115,11 @@ ORDER BY channel
 {% bar_chart data="channel_budget" x="channel" y="daily_total" title="채널별 하루 예산(달러)" /%}
 ````
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/spring-sale-query-ko-dark.png">
-  <img width="100%" src="assets/readme/spring-sale-query-ko.png" alt="Markdown 본문에 표시된 MKT-001의 쿼리와 네 채널의 조회 결과, 막대 차트">
-</picture>
+![쿼리를 펼친 화면에서 SQL과 채널별 합계 네 개, 막대 차트를 함께 확인합니다.](assets/readme/query-block-ko.png)
 
-쿼리 위에 이번 이슈 번호가 보이는지 확인하세요. 같은 쿼리도 PR 설명에서는 제출한 변경 사항을 포함해 계산하고, 일반 스레드에서는 원본을 조회합니다. 결과를 보려면 각자 해당 데이터에 접근할 권한이 있어야 합니다. [쿼리가 읽는 데이터의 범위](https://work-system.dalpha.so/ko/docs/data/queries/)
+차트 위의 `channel_budget`을 누르면 SQL과 채널별 합계가 펼쳐집니다. 이슈 번호를 확인하세요. PR에는 제출한 변경 사항이 반영됩니다. 일반 스레드에도 같은 내용을 붙여 넣고 두 창을 나란히 열면 원본과 비교할 수 있습니다. 결과를 보려면 각자 데이터베이스에 접근할 권한이 있어야 합니다. [쿼리가 읽는 데이터의 범위](https://work-system.dalpha.so/ko/docs/data/queries/)
+
+![왼쪽 스레드와 오른쪽 PR에 같은 쿼리를 넣었습니다. 메타의 하루 예산은 952달러에서 1,152달러로 늘고 유튜브는 280달러에서 80달러로 줄었습니다.](assets/readme/compare-budgets-ko.png)
 
 | 채널 | 변경 전 하루 예산 | 변경 후 하루 예산 |
 | --- | ---: | ---: |
@@ -139,6 +130,10 @@ ORDER BY channel
 | **합계** | **2,316달러** | **2,316달러** |
 
 하루 2,316달러씩 닷새 동안 11,580달러를 씁니다. 이미 집행한 18,420달러를 더해도 **총예산은 30,000달러로 유지됩니다.**
+
+기획서의 총예산을 드래그해 댓글로 검산을 요청할 수도 있습니다. 파일 옆에 그 댓글을 열고 Agent에게 계산을 맡겨 보세요. 어느 금액을 두고 나눈 대화인지 강조 표시로 확인할 수 있습니다.
+
+![왼쪽 기획서에 총예산이 강조돼 있습니다. 오른쪽에는 그 금액에 대한 동료의 질문과 Agent가 하루 예산을 바탕으로 계산한 결과가 보입니다.](assets/readme/file-discussion-ko.png)
 
 ## 7. 병합 후 파일과 데이터가 모두 바뀌었는지 확인합니다
 

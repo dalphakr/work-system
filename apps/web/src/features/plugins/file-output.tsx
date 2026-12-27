@@ -63,6 +63,8 @@ export const exportRequest = z.strictObject({
 export type ExportRequest = z.infer<typeof exportRequest>;
 type Request = ExportRequest & {
   view: PluginView;
+  // Host-only pin, never accepted from exportRequest.
+  jobCheckout?: string;
   project: boolean;
   signal: AbortSignal;
   check: () => void;
@@ -149,6 +151,9 @@ export async function presentOutput(request: Request) {
                 ...base,
                 sourcePath: source.path,
                 viewId: view.viewId,
+                ...(request.jobCheckout && {
+                  jobCheckout: request.jobCheckout,
+                }),
                 uri: source.resourceUri,
                 ...(request.formatPolicy && {
                   formatPolicy: request.formatPolicy,
