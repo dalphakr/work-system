@@ -361,13 +361,19 @@ export function mountBridge(
   function observeInput(message: MessageEvent) {
     if (
       message.origin !== "null" ||
-      (message.data?.customFileActivation !== token &&
+      (message.data?.assetDismiss !== token &&
+        message.data?.customFileActivation !== token &&
         message.data?.rowBinding !== token &&
         message.data?.inputActivation !== token) ||
       message.source !== guestWindow()
     )
       return;
-    if (message.data?.customFileActivation === token) creation.observeClick();
+    if (message.data?.assetDismiss === token) host.assets?.click(undefined);
+    if (message.data?.customFileActivation === token) {
+      const choice = message.data.assetChoice;
+      host.assets?.click(choice?.uri, choice?.label);
+      if (!choice) creation.observeClick();
+    }
     if (message.data?.inputActivation === token) {
       inputTimes = [...recentInputs(), performance.now()];
       for (const wake of inputWaiters) wake();
@@ -681,7 +687,7 @@ export function mountBridge(
     void bridge
       .sendSandboxResourceReady({
         html: resourceDocument(
-          `<script data-blocks="${!!blockFile}" data-binding="${token}" data-depth="${depth}" data-posted-image="${!!postedImage}" data-comments="${!embedded && target.entrypoint === "file" && !!view.hostContext.file && "projectId" in view.hostContext.file}">${captureInput}</script>` +
+          `<script data-asset-picker="${!!host.assets}" data-blocks="${!!blockFile}" data-binding="${token}" data-depth="${depth}" data-posted-image="${!!postedImage}" data-comments="${!embedded && target.entrypoint === "file" && !!view.hostContext.file && "projectId" in view.hostContext.file}">${captureInput}</script>` +
             (deferPages
               ? `<meta name="work-system-deferred-frame-pages">${framePageScript}`
               : "") +
@@ -1192,8 +1198,15 @@ export function mountBridge(
   const selectedBundles = new Map<string, ProjectFile>();
   async function readResource(uri: string, withDraft = false) {
     ready();
+    const picked =
+      !!workspaceFiles &&
+      !withinAttached(uri) &&
+      !!host.assets?.take(uri) &&
+      focused() &&
+      !document.hidden &&
+      !!frame.getClientRects().length;
     if (workspaceFiles && uri !== documentUri) {
-      await workspaceFiles.restore(uri, controller.signal);
+      await workspaceFiles.restore(uri, controller.signal, picked);
       ready();
     }
     if (
@@ -1250,8 +1263,14 @@ export function mountBridge(
         original?._meta,
       );
     }
-    if (result.contents.some((item) => item.uri === uri))
+    if (result.contents.some((item) => item.uri === uri)) {
       access.recordRead(uri);
+      try {
+        workspaceFiles?.readSelected(uri, picked);
+      } catch {
+        events.actionFailed?.("Choose the file again after reopening.");
+      }
+    }
     return withDraft ? { ...result, ...recovery } : result;
   }
   function readDocument(uri: string, withDraft = false) {
@@ -1837,11 +1856,10 @@ export function mountBridge(
       );
       ready();
       try {
-        workspaceFiles?.selected(
-          files
-            .filter((file) => !selectedBundles.has(file.fileId))
-            .map((file) => file.fileId),
-        );
+        const choices = files
+          .filter((file) => !selectedBundles.has(file.fileId))
+          .map((file) => file.fileId);
+        workspaceFiles?.selected(choices);
       } catch {
         events.actionFailed?.(
           "The files are available this time. Choose them again after reopening.",

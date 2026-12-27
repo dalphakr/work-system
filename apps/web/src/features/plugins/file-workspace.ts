@@ -2,6 +2,7 @@ import { pluginCommands } from "@work-system/protocol/plugins";
 import { z } from "zod";
 import { CommandError, callCommand, parseCommandInput } from "../../api.ts";
 import { readStorageJson, removeStorage, writeStorage } from "../../storage.ts";
+import { confirmFolderAssets, localFolderDocument } from "./folder-assets.ts";
 import type { PluginView } from "./gateway.ts";
 import type { PluginTarget } from "./location.ts";
 
@@ -33,6 +34,9 @@ export function fileWorkspace(view: PluginView, target: PluginTarget) {
     target.source !== "installed" ||
     !file.resourceUri.startsWith("ws-file://")
   )
+    return;
+  const folder = localFolderDocument(view, target);
+  if (file.kind === "folder" && target.fileSource === "local" && !folder)
     return;
   const prefix = [workspace.id, member.id, view.pluginId];
   const identity = [
@@ -66,6 +70,13 @@ export function fileWorkspace(view: PluginView, target: PluginTarget) {
         503,
       );
   };
+  const pending = new Set<string>();
+  function rememberSelection(uris: string[]) {
+    if (!uris.length) return;
+    const links = get("selected");
+    for (const uri of uris) links[uri] = "selected";
+    remember("selected", links);
+  }
   return {
     read(params: unknown) {
       const { scope, key } = parseCommandInput(read, params);
@@ -92,23 +103,35 @@ export function fileWorkspace(view: PluginView, target: PluginTarget) {
     // in storage/write can turn into a permission on the next open.
     selected(uris: string[]) {
       if (!uris.length) return;
-      const links = get("selected");
-      for (const uri of uris)
-        if (
+      const choices = uris.filter(
+        (uri) =>
           uri.startsWith("ws-file://") &&
-          new URL(uri).host === new URL(file.resourceUri).host
-        )
-          links[uri] = "selected";
-      remember("selected", links);
+          (!folder ||
+            (uri !== folder.resourceUri &&
+              !uri.startsWith(`${folder.resourceUri}/`) &&
+              !/[?#]/.test(uri))) &&
+          new URL(uri).host === new URL(file.resourceUri).host,
+      );
+      if (folder) {
+        for (const uri of choices) pending.add(uri);
+      } else rememberSelection(choices);
     },
-    async restore(uri: string, signal: AbortSignal) {
+    // The local file can change after confirmation. Persist a folder link
+    // only after its first successful, reauthorized read in this view.
+    readSelected(uri: string, picked = false) {
+      if (folder && (pending.delete(uri) || picked)) rememberSelection([uri]);
+    },
+    async restore(uri: string, signal: AbortSignal, picked = false) {
       if (
         uri === file.resourceUri ||
         !uri.startsWith("ws-file://") ||
-        get("selected")[uri] !== "selected"
+        (folder &&
+          (uri.startsWith(`${folder.resourceUri}/`) || /[?#]/.test(uri))) ||
+        (!(folder && picked) && get("selected")[uri] !== "selected")
       )
         return;
       if (new URL(uri).host !== new URL(file.resourceUri).host) return;
+      if (folder) await confirmFolderAssets(view, [uri], signal);
       await callCommand(
         pluginCommands.selectFile,
         {
