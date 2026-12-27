@@ -301,11 +301,11 @@ sequenceDiagram
 
 ### 6.1 공개 배포 주소와 서명 검증 (Q-60, P-209 ③, `02 R-04`)
 
-클라이언트 전용 앱은 등록한 워크스페이스 서버(`/downloads/releases/<build>/`)에서 새 버전을 받지만(`updates.rs:41-52`), 통합본은 자신이 서버이므로 Work System의 공개 배포 주소에서 받는다.
+Both Mac apps obtain signed updates directly from [GitHub Releases](../ops/release-mac.md). Work System uses `desktop-update.json` and Work System Server uses `integrated-update.json`. No registration is required. Workspace version checks remain independent of update delivery.
 
 - **피드 주소**. 통합형 앱은 `Contents/Resources/runtime/release.json`에 저장된 [GitHub 최신 갱신 정보](https://github.com/dalphakr/work-system/releases/latest/download/integrated-update.json)를 읽는다. 자체 빌드에서는 `WORK_SYSTEM_UPDATE_FEED_URL`로 별도 HTTPS 주소를 지정할 수 있다. 공식 게시에서는 GitHub 주소를 고정하고 실제 DMG 안의 값을 검사한다.
 - **서명과 무결성**. 앱에 내장된 공개 키로 `integrated-update.json`의 서명을 검증한 뒤 서명된 버전의 태그에서 `Work-System-Integrated-macOS-arm64.dmg`를 받는다. 다운로드 중 Latest가 바뀌어도 버전이 섞이지 않는다. HTTPS 리다이렉트를 최대 3회 허용하고 파일 크기·SHA-256 및 Apple Developer ID 코드 서명을 확인한다. 자체 피드에서는 피드와 같은 경로에서 DMG를 받는다.
-- **원격 워크스페이스와 공존 시 버전 확인**: 통합본에 다른 원격 워크스페이스가 등록돼 있어도, 통합본 앱의 **자동 갱신 소스는 오직 `WORK_SYSTEM_UPDATE_FEED_URL` 하나**다(원격 서버의 클라이언트 전용 DMG로 덮어쓰지 않음). 원격 서버의 `minClientVersion`이 통합본 버전보다 높으면 기존 `02 R-06` 갱신 화면을 보이고 공개 배포 피드에서 최신 통합본을 받는다.
+- **Compatibility**. Each workspace retains its own minimum client version. An incompatible workspace shows the R-06 screen. Switching workspaces cannot change the installer URL, product or signing key.
 
 ### 6.2 적용 전 데이터 백업과 실패 시 되돌림 (`ops/service.py` 패턴 재사용)
 

@@ -1,7 +1,4 @@
 """Exercise promotion and rollback using isolated releases and throwaway data."""
-import contextlib
-import hashlib
-import io
 import json
 import os
 import subprocess
@@ -93,10 +90,22 @@ def check_deploy():
             else:
                 raise AssertionError(f"deploy {sha} was not refused")
 
+        # Older installations can still have a DMG. Deploy must leave it outside the web root.
+        legacy = root / "installer/Work-System-macOS-arm64.dmg"
+        legacy.parent.mkdir()
+        legacy.write_bytes(b"previous installer")
         installs = root / "installs"
         pnpm = root / "pnpm"
         broken = root / "broken"
-        pnpm.write_text(f"#!/bin/sh\necho \"$*\" >> '{installs}'\n[ -e '{broken}' ] && exit 1\nexit 0\n")
+        pnpm.write_text(f"""#!/bin/sh
+set -e
+echo "$*" >> '{installs}'
+[ ! -e '{broken}' ] || exit 1
+if [ "$*" = "--filter @work-system/web build" ]; then
+    mkdir -p apps/web/dist
+    echo fixture > apps/web/dist/index.html
+fi
+""")
         pnpm.chmod(0o700)
         service.save(root / "config.json", {"remote": str(source), "pnpm": str(pnpm), "port": 1})
         running = Path(service.__file__).read_bytes()
@@ -144,7 +153,12 @@ def check_deploy():
                 service.deploy(accepted)
             assert switches == [accepted, sha] and calls == 3 and installs.read_text().count("install") == 3
             assert service.read(root / "active.json")["sha"] == accepted
-            stamp = service.read(root / "releases" / accepted / "apps/server/dist/release.json")
+            release = root / "releases" / accepted
+            dist = release / "apps/web/dist"
+            assert (dist / "index.html").is_file()
+            assert not os.path.lexists(dist / "downloads")
+            assert legacy.read_bytes() == b"previous installer"
+            stamp = service.read(release / "apps/server/dist/release.json")
             assert stamp == {"version": "0.1.3", "build": accepted[:12]}
 
         # Free space goes to parked databases only; deploy stops when that is not enough.
@@ -194,19 +208,6 @@ http.server.HTTPServer((os.environ['HOST'], int(os.environ['PORT'])), Handler).s
             dist = root / "releases" / sha / "apps/web/dist"
             dist.mkdir(parents=True)
             (dist / "index.html").write_text(title)
-        installer = root / "fixture installer.dmg"
-        installer.write_bytes(b"fixture only")
-        digest = hashlib.sha256(installer.read_bytes()).hexdigest()
-        service.publish_installer(installer, digest)
-        installer.write_bytes(b"wrong file")
-        try:
-            service.publish_installer(installer, digest)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("Wrong checksum was accepted")
-        for release in (root / "releases").iterdir():
-            assert (release / "apps/web/dist/downloads" / service.DMG).read_bytes() == b"fixture only"
         completed = []
         serve_log = root / "serve.log"
         def server():

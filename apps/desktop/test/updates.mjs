@@ -2,213 +2,300 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { installer, product } from "../native/updates/manifest.mjs";
+import { failureExitCode } from "../native/updates/failures.mjs";
+import {
+  desktopUpdateFile,
+  githubDesktopUpdateFeed,
+  githubUpdateFeed,
+  installer,
+  integratedInstaller,
+  integratedProduct,
+  product,
+} from "../native/updates/manifest.mjs";
 
-test("registered servers offer only newer signed Apple Silicon releases and verified bytes", async (t) => {
+const bytes = "test installer";
+const build = "abcdef123456";
+const version = "0.1.10";
+const desktopDmg =
+  "https://github.com/dalphakr/work-system/releases/download/v0.1.10/Work-System-macOS-arm64.dmg";
+const integratedDmg =
+  "https://github.com/dalphakr/work-system/releases/download/v0.1.10/Work-System-Integrated-macOS-arm64.dmg";
+const redirected = "https://release-assets.githubusercontent.com/example/";
+const desktop = {
+  product,
+  updateFeedUrl: githubDesktopUpdateFeed,
+  desktopUpdateProtocol: 1,
+};
+const integrated = {
+  product: integratedProduct,
+  updateFeedUrl: githubUpdateFeed,
+  integratedUpdateProtocol: 1,
+};
+
+async function fixture(t, config = desktop) {
   const root = await mkdtemp(join(tmpdir(), "signed update "));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const runtime = join(root, "runtime"),
-    worker = join(runtime, "updates/worker.mjs");
-  await mkdir(runtime);
-  await cp(
-    new URL("../native/updates", import.meta.url),
-    join(runtime, "updates"),
-    { recursive: true },
-  );
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-  await writeFile(
-    join(runtime, "updates/public.pem"),
-    publicKey.export({ type: "spki", format: "pem" }),
-  );
-  const app = { version: "0.1.9", build: "999999999999" };
-  await writeFile(join(runtime, "release.json"), JSON.stringify(app));
-  async function fixture(version, build) {
-    const bytes = Buffer.from(`fixture release ${version}`);
-    const data = Buffer.from(
-      JSON.stringify({
-        product,
-        target: "darwin-arm64",
-        version,
-        build,
-        size: bytes.length,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-      }),
-    );
-    const value = {
-      desktop: { version, build },
-      bytes,
-      envelope: {
-        payload: data.toString("base64"),
-        signature: sign(null, data, privateKey).toString("base64"),
-      },
-      downloads: 0,
-    };
-    const server = createServer((req, res) => {
-      if (req.url === "/api/commands/server.getInfo")
-        return res.end(JSON.stringify({ desktop: value.desktop }));
-      if (req.url.endsWith("/update.json"))
-        return res.end(JSON.stringify(value.envelope));
-      if (req.url.endsWith(`/${installer}`)) {
-        value.downloads++;
-        return res.end(value.bytes);
-      }
-      res.writeHead(404).end();
-    });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    t.after(() => {
-      server.closeAllConnections();
-      server.close();
-    });
-    return Object.assign(value, {
-      origin: `http://127.0.0.1:${server.address().port}`,
-    });
-  }
-  const lower = await fixture("0.1.10", "aaaaaaaaaaaa"),
-    higher = await fixture("0.1.11", "bbbbbbbbbbbb");
-  async function check(origins, cacheName = "cache") {
-    const child = spawn(
-      process.execPath,
-      [worker, "check", join(root, cacheName)],
-      { stdio: ["pipe", "pipe", "inherit"] },
-    );
-    const end = once(child, "exit"),
-      chunks = [];
-    child.stdout.on("data", (d) => chunks.push(d));
-    child.stdin.end(JSON.stringify({ origins, manual: false }));
-    assert.equal((await end)[0], 0);
-    return Buffer.concat(chunks)
-      .toString()
-      .trim()
-      .split("\n")
-      .map((s) => JSON.parse(s));
-  }
-  const origins = [lower.origin, higher.origin];
-  const first = await check(origins);
-  assert.deepEqual(
-    first.map((s) => s.status),
-    ["downloading", "ready"],
-  );
-  assert.deepEqual(first[1].app, app);
-  assert.equal(first[1].target.version, "0.1.11");
-  assert.equal(lower.downloads, 0);
-  assert.deepEqual(
-    await readFile(join(root, "cache/bbbbbbbbbbbb.dmg")),
-    higher.bytes,
-  );
-  assert.equal((await check(origins)).at(-1).status, "ready");
-  assert.equal(higher.downloads, 1);
-  const signature = higher.envelope.signature;
-  higher.envelope.signature = Buffer.alloc(64).toString("base64");
-  assert.equal(
-    (await check([higher.origin], "invalid")).at(-1).status,
-    "download-error",
-  );
-  assert.equal(higher.downloads, 1);
-  higher.envelope.signature = signature;
-  higher.desktop = { version: "0.1.12", build: "bbbbbbbbbbbb" };
-  assert.equal(
-    (await check([higher.origin], "mismatch")).at(-1).status,
-    "download-error",
-  );
-  higher.desktop = { version: "0.1.11", build: "bbbbbbbbbbbb" };
-  higher.bytes = Buffer.from("truncated");
-  assert.equal(
-    (await check([higher.origin], "damaged")).at(-1).status,
-    "download-error",
-  );
-  await assert.rejects(readFile(join(root, "damaged/pending.json")), {
-    code: "ENOENT",
-  });
-  await writeFile(
-    join(runtime, "release.json"),
-    JSON.stringify({ version: "0.1.12", build: "cccccccccccc" }),
-  );
-  assert.equal((await check(origins)).at(-1).status, "up-to-date");
-});
-
-test("integrated recheck keeps the verified target and sanitized failure even when the feed is offline", async (t) => {
-  const { integratedInstaller, integratedProduct } = await import(
-    "../native/updates/manifest.mjs"
-  );
-  const { failureExitCode } = await import("../native/updates/failures.mjs");
-  const root = await mkdtemp(join(tmpdir(), "integrated-update-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const updates = join(root, "updates");
   const cache = join(root, "cache");
   await cp(new URL("../native/updates", import.meta.url), updates, {
     recursive: true,
   });
-  await mkdir(cache);
-  const feed = "https://127.0.0.1:0/integrated-update.json";
-  const build = "abcdef123456";
-  const version = "0.1.10";
-  const bytes = Buffer.from("cached installer");
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   await writeFile(
     join(updates, "public.pem"),
     publicKey.export({ type: "spki", format: "pem" }),
   );
-  await writeFile(
-    join(root, "release.json"),
-    JSON.stringify({
-      product: integratedProduct,
-      updateFeedUrl: feed,
-      version: "0.1.9",
-      build: "999999999999",
-    }),
-  );
-  const data = Buffer.from(
-    JSON.stringify({
-      product: integratedProduct,
-      installer: integratedInstaller,
-      target: "darwin-arm64",
-      version,
-      build,
-      size: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    }),
-  );
-  const envelope = {
-    payload: data.toString("base64"),
-    signature: sign(null, data, privateKey).toString("base64"),
-  };
-  await writeFile(
-    join(cache, "pending.json"),
-    JSON.stringify({ origin: feed, envelope }),
-  );
-  await writeFile(join(cache, build + ".dmg"), bytes);
-  let requests = 0;
-  const remote = createServer((_req, res) => {
-    requests++;
-    res.writeHead(404).end();
-  });
-  remote.listen(0, "127.0.0.1");
-  await once(remote, "listening");
-  t.after(() => remote.close());
-  async function check(note) {
-    await writeFile(join(cache, "install-failure.json"), JSON.stringify(note));
-    const child = spawn(
-      process.execPath,
-      [join(updates, "worker.mjs"), "check", cache],
-      { stdio: ["pipe", "pipe", "inherit"] },
-    );
-    const exit = once(child, "close");
-    child.stdin.end(
+  const app = { ...config, version: "0.1.9", build: "999999999999" };
+  await writeFile(join(root, "release.json"), JSON.stringify(app));
+  function signed(overrides = {}) {
+    const data = Buffer.from(
       JSON.stringify({
-        origins: [`http://127.0.0.1:${remote.address().port}`],
-        manual: true,
+        product: app.product,
+        installer:
+          app.product === integratedProduct ? integratedInstaller : installer,
+        target: "darwin-arm64",
+        version,
+        build,
+        size: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        ...overrides,
       }),
     );
+    return {
+      payload: data.toString("base64"),
+      signature: sign(null, data, privateKey).toString("base64"),
+    };
+  }
+  const mock = join(root, "network.mjs");
+  await writeFile(
+    mock,
+    `
+    import {appendFileSync} from "node:fs";
+    const routes = JSON.parse(process.env.TEST_ROUTES);
+    globalThis.fetch = async (url, options) => {
+      appendFileSync(process.env.TEST_LOG, String(url)+"\\n");
+      const result = routes[String(url)];
+      if (!result || options.redirect !== "manual" || options.method || options.headers || options.body)
+        throw Error("unexpected request");
+      if (result.location) return new Response(null,{status:302,headers:result});
+      return new Response(result.body);
+    };
+  `,
+  );
+  async function check(routes = {}, request = {}) {
+    const log = join(root, "requests.log");
+    await writeFile(log, "");
+    const child = spawn(
+      process.execPath,
+      ["--import", mock, join(updates, "worker.mjs"), "check", cache],
+      {
+        stdio: ["pipe", "pipe", "inherit"],
+        env: {
+          ...process.env,
+          TEST_ROUTES: JSON.stringify(routes),
+          TEST_LOG: log,
+        },
+      },
+    );
+    const exit = once(child, "close");
+    child.stdin.end(JSON.stringify(request));
     const chunks = [];
     for await (const chunk of child.stdout) chunks.push(chunk);
     assert.equal((await exit)[0], 0);
-    return JSON.parse(Buffer.concat(chunks));
+    const snapshots = Buffer.concat(chunks)
+      .toString()
+      .trim()
+      .split("\n")
+      .map((s) => JSON.parse(s));
+    const requests = (await readFile(log, "utf8")).trim().split("\n");
+    return {
+      last: snapshots.at(-1),
+      statuses: snapshots.map((s) => s.status),
+      requests,
+    };
+  }
+  return { app, cache, check, signed };
+}
+
+for (const config of [desktop, integrated]) {
+  const feed = config.updateFeedUrl;
+  const dmg = config === desktop ? desktopDmg : integratedDmg;
+  test(`${config.product} follows HTTPS redirects and pins the installer to the signed GitHub tag`, async (t) => {
+    const { app, cache, check, signed } = await fixture(t, config);
+    if (config === desktop) {
+      assert.equal(desktopUpdateFile, "desktop-update.json");
+      assert.equal(
+        feed,
+        "https://github.com/dalphakr/work-system/releases/latest/download/desktop-update.json",
+      );
+    }
+    const envelope = signed();
+    const routes = {
+      [feed]: { location: `${redirected}manifest` },
+      [`${redirected}manifest`]: { body: JSON.stringify(envelope) },
+      [dmg]: { location: `${redirected}installer` },
+      [`${redirected}installer`]: { body: bytes },
+    };
+    const ready = await check(routes);
+    assert.deepEqual(ready.requests, Object.keys(routes));
+    assert.deepEqual(ready.statuses, ["downloading", "ready"]);
+    assert.deepEqual(ready.last.app, app);
+    assert.deepEqual(ready.last.target, {
+      version,
+      build,
+      installerUrl: dmg,
+    });
+    assert.equal(await readFile(join(cache, `${build}.dmg`), "utf8"), bytes);
+    assert.deepEqual(
+      JSON.parse(await readFile(join(cache, "pending.json"), "utf8")),
+      { origin: feed, envelope },
+    );
+    const cached = await check(routes, { origins: ["https://example.org"] });
+    assert.deepEqual(cached.statuses, ["ready"]);
+    assert.deepEqual(cached.requests, [feed, `${redirected}manifest`]);
+  });
+
+  test(`${config.product} refuses insecure redirects and damaged installers`, async (t) => {
+    const { cache, check, signed } = await fixture(t, config);
+    const blocked = await check({
+      [feed]: { location: "http://example.org/manifest" },
+    });
+    assert.equal(blocked.last.status, "download-error");
+    assert.deepEqual(blocked.requests, [feed]);
+    for (const body of [bytes.toUpperCase(), "truncated", `${bytes}!`]) {
+      const wrong = await check({
+        [feed]: { body: JSON.stringify(signed()) },
+        [dmg]: { body },
+      });
+      assert.deepEqual(wrong.statuses, ["downloading", "download-error"]);
+      await assert.rejects(readFile(join(cache, "pending.json")), {
+        code: "ENOENT",
+      });
+    }
+  });
+
+  test(`${config.product} ignores signed releases at or below the current version`, async (t) => {
+    const { check, signed } = await fixture(t, config);
+    for (const version of ["0.1.9", "0.1.8"]) {
+      const current = await check({
+        [feed]: { body: JSON.stringify(signed({ version })) },
+      });
+      assert.equal(current.last.status, "up-to-date");
+      assert.deepEqual(current.requests, [feed]);
+    }
+  });
+}
+
+test("desktop ignores workspace URLs and rejects invalid or mismatched signed releases", async (t) => {
+  const origin = "https://example.org";
+  const { check, signed } = await fixture(t, {
+    ...desktop,
+    updateFeedUrl: origin,
+  });
+  for (const envelope of [
+    { ...signed(), signature: Buffer.alloc(64).toString("base64") },
+    signed({ installer: undefined }),
+    signed({ installer: integratedInstaller }),
+    signed({ product: integratedProduct }),
+    signed({ target: "darwin-x64" }),
+    signed({ version: "0.1.10/other" }),
+  ]) {
+    const result = await check(
+      { [githubDesktopUpdateFeed]: { body: JSON.stringify(envelope) } },
+      { origins: [origin] },
+    );
+    assert.deepEqual(result.statuses, ["download-error"]);
+    assert.deepEqual(result.requests, [githubDesktopUpdateFeed]);
+  }
+});
+
+test("desktop keeps the newest verified download if GitHub Latest moves backwards", async (t) => {
+  const { check, signed } = await fixture(t);
+  const feed = githubDesktopUpdateFeed;
+  const older = {
+    [feed]: { body: JSON.stringify(signed()) },
+    [desktopDmg]: { body: bytes },
+  };
+  assert.equal((await check(older)).last.status, "ready");
+  const nextDmg = desktopDmg.replace("0.1.10", "0.1.11");
+  const next = await check({
+    [feed]: {
+      body: JSON.stringify(
+        signed({ version: "0.1.11", build: "bbbbbbbbbbbb" }),
+      ),
+    },
+    [nextDmg]: { body: bytes },
+  });
+  assert.deepEqual(next.requests, [feed, nextDmg]);
+  assert.equal(next.last.status, "ready");
+  assert.equal(next.last.target.installerUrl, nextDmg);
+  const rollback = await check(older);
+  assert.deepEqual(rollback.requests, [feed]);
+  assert.deepEqual(rollback.last, next.last);
+});
+
+test("desktop retries offline only with a verified download from the official feed", async (t) => {
+  const { cache, check, signed } = await fixture(t);
+  const feed = githubDesktopUpdateFeed;
+  const envelope = signed();
+  const routes = {
+    [feed]: { body: JSON.stringify(envelope) },
+    [desktopDmg]: { body: bytes },
+  };
+  const ready = await check(routes);
+  assert.equal(ready.last.status, "ready");
+  const note = join(cache, "install-failure.json");
+  await writeFile(note, build);
+  const failed = await check();
+  assert.equal(failed.last.status, "install-error");
+  assert.deepEqual(failed.last.target, ready.last.target);
+  const retry = await check({}, { manual: true });
+  assert.deepEqual(retry.requests, [feed]);
+  assert.deepEqual(retry.last, ready.last);
+  await assert.rejects(readFile(note), { code: "ENOENT" });
+
+  const pending = join(cache, "pending.json");
+  const origin = "https://example.org";
+  await writeFile(pending, JSON.stringify({ origin, envelope }));
+  const stale = await check({}, { origins: [origin], manual: true });
+  assert.deepEqual(stale.requests, [feed]);
+  assert.equal(stale.last.status, "download-error");
+  await writeFile(
+    pending,
+    JSON.stringify({
+      origin: feed,
+      envelope: signed({ installer: undefined }),
+    }),
+  );
+  assert.equal((await check()).last.status, "download-error");
+  await writeFile(pending, JSON.stringify({ origin: feed, envelope }));
+  await writeFile(join(cache, `${build}.dmg`), bytes.toUpperCase());
+  assert.equal((await check()).last.status, "download-error");
+  assert.deepEqual((await check(routes)).statuses, ["downloading", "ready"]);
+});
+
+test("integrated recheck keeps the verified target and sanitized failure even when the custom feed is offline", async (t) => {
+  const feed = "https://example.org/custom/integrated-update.json";
+  const { cache, check, signed } = await fixture(t, {
+    ...integrated,
+    updateFeedUrl: feed,
+  });
+  const dmg = new URL(integratedInstaller, feed).href;
+  const ready = await check({
+    [feed]: { body: JSON.stringify(signed()) },
+    [dmg]: { body: bytes },
+  });
+  assert.equal(ready.last.status, "ready");
+  assert.deepEqual(ready.requests, [feed, dmg]);
+  async function recheck(note) {
+    await writeFile(join(cache, "install-failure.json"), JSON.stringify(note));
+    const result = await check({}, { manual: true });
+    assert.deepEqual(result.requests, [feed]);
+    return result.last;
   }
   for (const [failureStage, osCode, text] of [
     ["backup", "ENOSPC", /disk space/],
@@ -220,7 +307,7 @@ test("integrated recheck keeps the verified target and sanitized failure even wh
       Object.assign(Error("private path /test"), { code: osCode }),
       failureStage === "backup" ? 75 : 76,
     );
-    const result = await check({
+    const result = await recheck({
       build,
       failureStage,
       code,
@@ -230,144 +317,13 @@ test("integrated recheck keeps the verified target and sanitized failure even wh
     assert.equal(result.failureStage, failureStage);
     assert.match(result.failureReason, text);
     assert.doesNotMatch(result.failureReason, /private path/);
-    assert.deepEqual(result.target, {
-      build,
-      version,
-      installerUrl: new URL(integratedInstaller, feed).href,
-    });
+    assert.deepEqual(result.target, { build, version, installerUrl: dmg });
   }
-  const clean = await check({
+  const clean = await recheck({
     build: "cccccccccccc",
     failureStage: "backup",
     code: 73,
   });
   assert.equal(clean.status, "ready");
   assert.equal(clean.failureReason, undefined);
-  assert.equal(requests, 0);
-});
-
-test("integrated GitHub updates follow HTTPS redirects and download only the signed tag", async (t) => {
-  const { githubUpdateFeed, integratedInstaller, integratedProduct } =
-    await import("../native/updates/manifest.mjs");
-  const root = await mkdtemp(join(tmpdir(), "github-update-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const updates = join(root, "updates");
-  await cp(new URL("../native/updates", import.meta.url), updates, {
-    recursive: true,
-  });
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-  await writeFile(
-    join(updates, "public.pem"),
-    publicKey.export({ type: "spki", format: "pem" }),
-  );
-  const app = {
-    product: integratedProduct,
-    version: "0.1.1675",
-    build: "123456789abc",
-    updateFeedUrl: githubUpdateFeed,
-  };
-  await writeFile(join(root, "release.json"), JSON.stringify(app));
-  const bytes = "test installer";
-  const build = "abcdef123456";
-  const data = Buffer.from(
-    JSON.stringify({
-      product: integratedProduct,
-      installer: integratedInstaller,
-      target: "darwin-arm64",
-      version: "0.1.1676",
-      build,
-      size: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    }),
-  );
-  const envelope = JSON.stringify({
-    payload: data.toString("base64"),
-    signature: sign(null, data, privateKey).toString("base64"),
-  });
-  const dmg =
-    "https://github.com/dalphakr/work-system/releases/download/v0.1.1676/" +
-    integratedInstaller;
-  const redirected = "https://release-assets.githubusercontent.com/example/";
-  const mock = join(root, "network.mjs");
-  await writeFile(
-    mock,
-    `
-    import {appendFileSync} from "node:fs";
-    const routes = JSON.parse(process.env.TEST_ROUTES);
-    globalThis.fetch = async (url, options) => {
-      appendFileSync(process.env.TEST_LOG, String(url)+"\\n");
-      const result = routes[String(url)];
-      if (!result || options.redirect !== "manual") throw Error("unexpected request");
-      if (result.location) return new Response(null,{status:302,headers:result});
-      return new Response(result.body);
-    };
-  `,
-  );
-  async function check(name, routes) {
-    const log = join(root, name + ".log");
-    const child = spawn(
-      process.execPath,
-      [
-        "--import",
-        mock,
-        join(updates, "worker.mjs"),
-        "check",
-        join(root, name),
-      ],
-      {
-        stdio: ["pipe", "pipe", "inherit"],
-        env: {
-          ...process.env,
-          TEST_ROUTES: JSON.stringify(routes),
-          TEST_LOG: log,
-        },
-      },
-    );
-    const exit = once(child, "close");
-    child.stdin.end(JSON.stringify({ origins: ["https://example.org"] }));
-    const chunks = [];
-    for await (const chunk of child.stdout) chunks.push(chunk);
-    assert.equal((await exit)[0], 0);
-    const last = JSON.parse(
-      Buffer.concat(chunks).toString().trim().split("\n").at(-1),
-    );
-    return { last, requests: (await readFile(log, "utf8")).trim().split("\n") };
-  }
-  const routes = {
-    [githubUpdateFeed]: { location: redirected + "manifest" },
-    [redirected + "manifest"]: { body: envelope },
-    [dmg]: { location: redirected + "installer" },
-    [redirected + "installer"]: { body: bytes },
-  };
-  const ready = await check("valid", routes);
-  assert.deepEqual(ready.requests, Object.keys(routes));
-  assert.equal(ready.last.status, "ready");
-  assert.equal(ready.last.target.installerUrl, dmg);
-  assert.equal(
-    await readFile(join(root, "valid", build + ".dmg"), "utf8"),
-    bytes,
-  );
-  const blocked = await check("downgrade", {
-    [githubUpdateFeed]: { location: "http://example.org/manifest" },
-  });
-  assert.equal(blocked.last.status, "download-error");
-  assert.deepEqual(blocked.requests, [githubUpdateFeed]);
-  const wrong = await check("wrong", {
-    ...routes,
-    [redirected + "installer"]: { body: bytes.toUpperCase() },
-  });
-  assert.equal(wrong.last.status, "download-error");
-  await assert.rejects(readFile(join(root, "wrong", "pending.json")), {
-    code: "ENOENT",
-  });
-  await writeFile(
-    join(root, "release.json"),
-    JSON.stringify({ ...app, version: "0.1.1676", build }),
-  );
-  const current = await check("current", routes);
-  assert.equal(current.last.status, "up-to-date");
-  assert.deepEqual(current.requests, [
-    githubUpdateFeed,
-    redirected + "manifest",
-  ]);
 });

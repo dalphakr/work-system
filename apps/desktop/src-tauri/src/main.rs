@@ -732,7 +732,7 @@ fn reconcile_pending_migration(app: &AppHandle) -> Result<(), String> {
     let outcome = migration::reconcile_journal(
         &path,
         |new_key, expected_slot| {
-            let rows = registrations::list()?;
+            let rows = registrations::attributes()?;
             if let Some(summary) = rows.into_iter().find(|r| r.key == *new_key) {
                 if let Some(slot) = summary.slot {
                     return Ok(slot == expected_slot);
@@ -742,21 +742,28 @@ fn reconcile_pending_migration(app: &AppHandle) -> Result<(), String> {
             }
             Ok(false)
         },
-        registrations::delete,
+        |old, new| registrations::delete(old, Some(new)),
         |journal| {
-            let result = send_management_request(
-                app,
-                &journal.old_key.origin,
-                &journal.slot,
-                json!({
-                    "type": "finalizeAddressMigration",
-                    "oldKey": journal.old_key,
-                    "newOrigin": journal.new_origin,
-                    "slot": journal.slot,
-                    "legacyUnique": journal.legacy_unique,
-                    "migrationId": journal.migration_id,
-                }),
-            )?;
+            let mut message = json!({
+                "type": "finalizeAddressMigration",
+                "oldKey": journal.old_key,
+                "newOrigin": journal.new_origin,
+                "slot": journal.slot,
+                "legacyUnique": journal.legacy_unique,
+                "migrationId": journal.migration_id,
+            });
+            if app.state::<Session>().is_open() {
+                // A retry can finish while another account is open. Refresh only
+                // display attributes and check the already bound destination slot.
+                let rows = registrations::list()?;
+                let destination = journal.new_key();
+                message["destinationMatches"] = json!(rows.iter().any(|row| {
+                    row.key == destination && row.slot.as_ref() == Some(&journal.slot)
+                }));
+                message["order"] = json!(registrations::menu_rows(&rows));
+            }
+            let result =
+                send_management_request(app, &journal.old_key.origin, &journal.slot, message)?;
             if let Some(old_prefix) = result["oldPrefix"].as_str() {
                 clear_gateway_cookies_with_prefix(app, old_prefix);
             }
@@ -966,9 +973,31 @@ fn update_server_address_sync(
 
     // Phase 2: Mark journal Committed, delete old Keychain entry, finalize local/shell cleanup.
     journal.phase = MigrationPhase::Committed;
-    let _ = migration::write_journal(&journal_path, &journal);
-    registrations::delete(&key)?;
+    migration::write_journal(&journal_path, &journal)?;
+    registrations::delete(&key, Some(journal.new_key()))?;
 
+    // Bind the verified destination before fallible local cleanup. A live
+    // retry can then reuse that exact watcher without another secret read.
+    if !active {
+        let state = app.state::<Session>();
+        let mut guard = state.lock().map_err(|_| "Workspace unavailable.")?;
+        if let Some(host) = guard.as_mut() {
+            let mut watcher = new_record.clone();
+            watcher.document_device_key = None;
+            watcher.document_device_bound = false;
+            let order: Vec<_> = rows
+                .iter()
+                .map(|row| {
+                    if row.key == key {
+                        &watcher.key
+                    } else {
+                        &row.key
+                    }
+                })
+                .collect();
+            host.send(json!({"type": "restore", "records": [watcher], "order": order}))?;
+        }
+    }
     let finalized = send_management_request(
         app,
         &key.origin,
@@ -977,6 +1006,7 @@ fn update_server_address_sync(
             "type": "finalizeAddressMigration",
             "oldKey": key,
             "newOrigin": new_origin,
+            "sessionValid": session_valid,
             "slot": old_record.slot,
             "legacyUnique": legacy_unique,
             "migrationId": migration_id,
@@ -995,16 +1025,6 @@ fn update_server_address_sync(
         drop(old_host);
         let remote = Url::parse(&new_origin).map_err(|_| "Invalid workspace.")?;
         open_workspace(app, &remote, &new_record.slot, Some(&new_record), false)?;
-    } else {
-        let state = app.state::<Session>();
-        if let Ok(mut guard) = state.lock() {
-            if let Some(host) = guard.as_mut() {
-                let mut watcher = new_record.clone();
-                watcher.document_device_key = None;
-                watcher.document_device_bound = false;
-                let _ = host.send(json!({"type": "restore", "records": [watcher]}));
-            }
-        };
     }
 
     Ok(json!({
@@ -1385,7 +1405,7 @@ fn registration_work(
                 .map_err(|e| e.to_string())?;
         }
     }
-    registrations::delete(&key)?;
+    registrations::delete(&key, None)?;
     // The next start must not restore a removed registration, including one that is not open.
     let restores_removed = row
         .as_ref()
@@ -1746,6 +1766,7 @@ enum LaunchError {
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), LaunchError> {
+    registrations::initialize_order(app.path().app_config_dir().ok());
     // Reconcile any interrupted address migration journal before restoring or listing registrations.
     let _ = reconcile_pending_migration(app.handle());
     if app.config().identifier == embedded::ID {

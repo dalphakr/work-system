@@ -32,7 +32,7 @@ pub struct Updates {
     snapshot: Value,
     checking: bool,
     pending_failure: Option<Value>,
-    again: bool,
+    queued_manual: Option<bool>,
     exit: Exit,
     // macOS is waiting for an answer to a logout, restart or shutdown quit.
     system_reply: bool,
@@ -45,21 +45,6 @@ fn initial(app: &AppHandle) -> Value {
         "status":"up-to-date","target":null})
 }
 
-fn origins(app: &AppHandle) -> Result<Vec<String>, String> {
-    if app.config().identifier == crate::embedded::ID {
-        return Ok(Vec::new());
-    }
-    let mut values: Vec<String> = crate::registrations::list()?
-        .into_iter()
-        .map(|r| r.key.origin)
-        .collect();
-    if let Some(last) = crate::last_workspace(app.clone()) {
-        values.push(last);
-    }
-    values.sort();
-    values.dedup();
-    Ok(values)
-}
 fn cache(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app
         .path()
@@ -94,7 +79,7 @@ fn worker(
         .resource_dir()
         .map_err(|e| e.to_string())?
         .join("runtime/updates/worker.mjs");
-    let request = json!({"origins":origins(app)?,"manual":manual,"expected":expected}).to_string();
+    let request = json!({"manual":manual,"expected":expected}).to_string();
     let mut child = Command::new(exe.with_file_name("work-system-node"))
         .arg(script)
         .arg(op)
@@ -154,7 +139,8 @@ pub fn check(app: &AppHandle, manual: bool) {
         return;
     }
     if guard.checking {
-        guard.again = true;
+        // Preserve an explicit retry when it overlaps a background check.
+        guard.queued_manual = Some(manual || guard.queued_manual == Some(true));
         return;
     }
     // A full disk can also prevent writing the receipt. Keep it in memory and
@@ -199,15 +185,12 @@ pub fn check(app: &AppHandle, manual: bool) {
             set_snapshot(&app, snap);
         }
         let state = app.state::<State>();
-        let again = state
-            .lock()
-            .map(|mut s| {
-                s.checking = false;
-                std::mem::take(&mut s.again)
-            })
-            .unwrap_or(false);
-        if again {
-            check(&app, false);
+        let queued = state.lock().ok().and_then(|mut s| {
+            s.checking = false;
+            s.queued_manual.take()
+        });
+        if let Some(manual) = queued {
+            check(&app, manual);
         }
     });
 }
@@ -377,6 +360,33 @@ fn dispatch_exit(window: &WebviewWindow, id: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+fn installer_url(target: &Value, integrated: bool) -> Result<tauri::Url, String> {
+    let address = target["installerUrl"].as_str().ok_or("Missing installer")?;
+    let url = tauri::Url::parse(address).map_err(|e| e.to_string())?;
+    if url.scheme() != "https" {
+        return Err("Invalid installer address".into());
+    }
+    if !integrated {
+        let version = target["version"]
+            .as_str()
+            .ok_or("Missing installer version")?;
+        if version.split('.').count() != 3
+            || !version.split('.').all(|part| {
+                (1..=9).contains(&part.len())
+                    && (part == "0" || !part.starts_with('0'))
+                    && part.bytes().all(|b| b.is_ascii_digit())
+            })
+        {
+            return Err("Invalid installer version".into());
+        }
+        let official = format!("https://github.com/dalphakr/work-system/releases/download/v{version}/Work-System-macOS-arm64.dmg");
+        if address != official {
+            return Err("Invalid installer address".into());
+        }
+    }
+    Ok(url)
+}
+
 #[tauri::command]
 pub async fn download_update_installer(window: WebviewWindow) -> Result<(), String> {
     workspace(&window)?;
@@ -389,19 +399,10 @@ pub async fn download_update_installer(window: WebviewWindow) -> Result<(), Stri
     if snapshot["status"] != "install-error" {
         return Err("No failed installation".into());
     }
-    let url = tauri::Url::parse(
-        snapshot["target"]["installerUrl"]
-            .as_str()
-            .ok_or("Missing installer")?,
-    )
-    .map_err(|e| e.to_string())?;
-    if window.app_handle().config().identifier == crate::embedded::ID {
-        if url.scheme() != "https" {
-            return Err("Invalid installer address".into());
-        }
-    } else if !origins(window.app_handle())?.contains(&url.origin().ascii_serialization()) {
-        return Err("Workspace no longer registered".into());
-    }
+    let url = installer_url(
+        &snapshot["target"],
+        window.app_handle().config().identifier == crate::embedded::ID,
+    )?;
     if !Command::new("/usr/bin/open")
         .arg(url.as_str())
         .status()
@@ -678,4 +679,39 @@ fn finish(app: &AppHandle, id: &str, proceed: bool) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_fallback_only_opens_the_official_installer_for_the_verified_version() {
+        let url = "https://github.com/dalphakr/work-system/releases/download/v0.1.1676/Work-System-macOS-arm64.dmg";
+        let target = json!({"version": "0.1.1676", "installerUrl": url});
+        assert_eq!(installer_url(&target, false).unwrap().as_str(), url);
+        for invalid in [
+            url.replace("github.com", "example.org"),
+            url.replace("dalphakr", "another"),
+            url.replace("v0.1.1676", "v0.1.1677"),
+            url.replace("download/v0.1.1676", "latest/download"),
+            url.replace("-macOS", "-Integrated-macOS"),
+            format!("{url}?other=true"),
+        ] {
+            let mut wrong = target.clone();
+            wrong["installerUrl"] = json!(invalid);
+            assert!(installer_url(&wrong, false).is_err());
+        }
+        let invalid = json!({"version": "0.1.1676/other",
+            "installerUrl": url.replace("1676", "1676/other")});
+        assert!(installer_url(&invalid, false).is_err());
+    }
+
+    #[test]
+    fn integrated_fallback_accepts_custom_https_installers() {
+        let custom = json!({"installerUrl": "https://example.org/installer.dmg"});
+        assert!(installer_url(&custom, true).is_ok());
+        let insecure = json!({"installerUrl": "http://example.org/installer.dmg"});
+        assert!(installer_url(&insecure, true).is_err());
+    }
 }

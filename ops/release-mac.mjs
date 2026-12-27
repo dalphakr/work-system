@@ -19,9 +19,7 @@ import {
 } from "../apps/desktop/native/updates/macos-signature.mjs";
 import {
   githubUpdateFeed,
-  integratedInstaller,
   integratedProduct,
-  integratedUpdateFile,
 } from "../apps/desktop/native/updates/manifest.mjs";
 import { developerIdTeam } from "../apps/desktop/scripts/developer-id.mjs";
 import { withInstaller } from "../apps/desktop/scripts/installer-app.mjs";
@@ -36,6 +34,7 @@ import {
   publish,
   repository,
   sha256,
+  verifyUpdateSource,
 } from "./release-assets.mjs";
 import { githubRelease, verifyDownloads } from "./release-github.mjs";
 import { releaseVersion } from "./release-version.mjs";
@@ -129,7 +128,7 @@ async function build(stage) {
     console.log("Building and notarizing", app.title, version, commit);
     run(process.execPath, [
       "apps/desktop/scripts/build-release.mjs",
-      ...(app === installers[1] ? ["--integrated"] : []),
+      ...(app.product === integratedProduct ? ["--integrated"] : []),
     ]);
     const built = join(
       target,
@@ -149,18 +148,14 @@ async function build(stage) {
         );
         if (app.product === integratedProduct)
           await verifyIntegratedPostgres(path);
-        if (mode === "--publish" && app.product === integratedProduct) {
+        if (mode === "--publish") {
           const metadata = JSON.parse(
             await readFile(
               join(path, "Contents/Resources/runtime/release.json"),
               "utf8",
             ),
           );
-          if (
-            metadata.updateFeedUrl !== githubUpdateFeed ||
-            metadata.integratedUpdateProtocol !== 1
-          )
-            throw Error("Unexpected integrated update source");
+          verifyUpdateSource(app, metadata);
         }
       },
       app.title + ".app",
@@ -170,16 +165,14 @@ async function build(stage) {
   let update;
   if (mode === "--publish") {
     await archiveSources(stage, assets);
-    run(process.execPath, [
-      "apps/desktop/scripts/sign-release.mjs",
-      "--integrated",
-      join(assets, integratedInstaller),
-      stage,
-    ]);
-    await rename(
-      join(stage, integratedUpdateFile),
-      join(assets, integratedUpdateFile),
-    );
+    for (const app of installers) {
+      run(process.execPath, [
+        "apps/desktop/scripts/sign-release.mjs",
+        ...(app.product === integratedProduct ? ["--integrated"] : []),
+        join(assets, app.file),
+        assets,
+      ]);
+    }
     update = {
       ...candidate,
       publicKey: await readFile(

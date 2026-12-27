@@ -8,6 +8,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -23,7 +24,7 @@ import {
 } from "@work-system/db/schema/account";
 import { threads as storedThreads } from "@work-system/db/schema/conversations";
 import { pluginDataRemovals } from "@work-system/db/schema/plugins";
-import { accountCommands } from "@work-system/protocol";
+import { accountCommands, releaseIdentity } from "@work-system/protocol";
 import { eq } from "drizzle-orm";
 import { WebSocket } from "ws";
 import { context } from "../src/context.ts";
@@ -65,8 +66,8 @@ import {
 } from "./auth-limits.fixture.mjs";
 import { exerciseModelRoles } from "./model-roles.fixture.mjs";
 
-async function launch(dir, dbUrl, env = {}, hostProof) {
-  const child = spawn(process.execPath, ["--import","tsx","--import","./test/github-draft.fixture.mjs","src/start.ts"], {
+async function launch(dir, dbUrl, env = {}, hostProof, entry = ["src/start.ts"]) {
+  const child = spawn(process.execPath, ["--import","tsx","--import","./test/github-draft.fixture.mjs",...entry], {
     cwd: new URL("../", import.meta.url),
     env: {
       ...process.env,
@@ -133,6 +134,116 @@ function client(server) {
   };
 }
 test("A-60 through A-64 integrated address settings and credentialless verification", {timeout:100000}, t=>exerciseSharedAddress(t,launch,client));
+test("server.getInfo retains compatibility metadata without serving desktop releases", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ws-release-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // Give the real entry point an isolated sibling web/dist, even in a shared checkout.
+  const apps = join(dir, "apps");
+  const dist = join(apps, "web", "dist");
+  const downloads = join(dist, "downloads");
+  const build = "cd".repeat(6);
+  const installer = "Work-System-macOS-arm64.dmg";
+  const release = join(downloads, "releases", build);
+  await mkdir(release, { recursive: true });
+  await symlink(
+    fileURLToPath(new URL("../", import.meta.url)),
+    join(apps, "server"),
+    "dir",
+  );
+  await writeFile(join(dist, "index.html"), "browser client");
+  const desktop = { version: "0.1.1190", build };
+  const desktopFile = join(downloads, "desktop-release.json");
+  await writeFile(join(release, "update.json"), "stale signed update");
+  await writeFile(join(release, installer), "stale installer");
+  await symlink(join(release, installer), join(downloads, installer));
+  const releaseFile = join(dir, "server-release.json");
+  const packed = {
+    version: "0.1.1200",
+    build: "ab".repeat(6),
+    minClientVersion: "0.1.1100",
+  };
+  await writeFile(releaseFile, JSON.stringify(packed));
+  const previousSchema = accountCommands.getInfo.output.extend({
+    desktop: releaseIdentity.nullable().default(null),
+  });
+  for (const browser of ["0", "1"]) {
+    // A damaged desktop metadata file must not prevent workspace login either.
+    await writeFile(
+      desktopFile,
+      browser === "0" ? JSON.stringify(desktop) : "{",
+    );
+    const server = await launch(
+      join(dir, "data"),
+      undefined,
+      {
+        WORK_SYSTEM_RELEASE_FILE: releaseFile,
+        WORK_SYSTEM_DESKTOP_RELEASE_FILE: desktopFile,
+        WORK_SYSTEM_DESKTOP_DOWNLOAD_URL: "",
+        WORK_SYSTEM_BROWSER_CLIENT: browser,
+      },
+      undefined,
+      ["--preserve-symlinks-main", join(apps, "server/src/start.ts")],
+    );
+    try {
+      const home = await (await fetch(server.origin)).text();
+      if (browser === "1") assert.equal(home, "browser client");
+      else
+        assert.ok(
+          home.includes(
+            'href="https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg"',
+          ),
+        );
+      const { status, value: info } = await client(() => server).call(
+        "server.getInfo",
+      );
+      assert.equal(status, 200);
+      assert.deepEqual(
+        [info.version, info.build, info.minClientVersion],
+        [packed.version, packed.build, packed.minClientVersion],
+      );
+      assert.ok(!("desktop" in info));
+      assert.equal(previousSchema.parse(info).desktop, null);
+      for (const old of [desktop, null, { version: "invalid" }]) {
+        assert.deepEqual(
+          accountCommands.getInfo.output.parse({ ...info, desktop: old }),
+          info,
+        );
+      }
+      const legacy = accountCommands.getInfo.output.parse({
+        ...info,
+        version: "0.1",
+        build: undefined,
+        minClientVersion: undefined,
+      });
+      assert.equal(legacy.minClientVersion, "0.1.0");
+      assert.equal(legacy.build, null);
+      const paths = [
+        "/downloads/desktop-release.json",
+        `/downloads/${installer}`,
+        `/downloads/releases/${build}/update.json`,
+        `/downloads/releases/${build}/${installer}`,
+      ];
+      if (browser === "1") paths.push(`/Downloads/${installer}`);
+      for (const path of paths) {
+        for (const init of [
+          {},
+          { method: "HEAD" },
+          { headers: { Range: "bytes=0-3" } },
+        ]) {
+          const response = await fetch(new URL(path, server.origin), {
+            ...init,
+            redirect: "manual",
+          });
+          assert.equal(response.status, 404, path);
+          await response.body?.cancel();
+        }
+      }
+    } finally {
+      await server.stop();
+    }
+  }
+});
+
 test("account setup, model gate, concurrent invitations, replay, delegation and restart", {
   timeout: 240000,
 }, async (t) => {
@@ -163,18 +274,7 @@ test("account setup, model gate, concurrent invitations, replay, delegation and 
     await new Promise((resolve) => fixture.close(resolve));
     await rm(dir, { recursive: true, force: true });
   });
-  const releaseFile = join(dir, "server-release.json");
-  const desktopFile = join(dir, "published-desktop.json");
-  const packed = {
-    version: "0.1.1200",
-    build: "ab".repeat(6),
-    minClientVersion: "0.1.0",
-  };
-  await writeFile(releaseFile, JSON.stringify(packed));
-  server = await launch(dir, undefined, {
-    WORK_SYSTEM_RELEASE_FILE: releaseFile,
-    WORK_SYSTEM_DESKTOP_RELEASE_FILE: desktopFile,
-  });
+  server = await launch(dir);
   const url = () => server,
     owner = client(url),
     second = client(url),
@@ -188,25 +288,6 @@ test("account setup, model gate, concurrent invitations, replay, delegation and 
     assert.equal((await c.call(name, input)).value.error?.code, code);
   assert.equal((await fetch(`${server.origin}/healthz`)).status, 200);
   await fails(owner, "member.list", {}, "setup_required");
-  const info = await get(owner, "server.getInfo");
-  assert.deepEqual(
-    [info.version, info.build, info.minClientVersion, info.desktop],
-    [packed.version, packed.build, packed.minClientVersion, null],
-  );
-  const legacy = {
-    ...info,
-    version: "0.1",
-    build: undefined,
-    minClientVersion: undefined,
-    desktop: undefined,
-  };
-  assert.equal(
-    accountCommands.getInfo.output.parse(legacy).minClientVersion,
-    "0.1.0",
-  );
-  const desktop = { version: "0.1.1190", build: "cd".repeat(6) };
-  await writeFile(desktopFile, JSON.stringify(desktop));
-  assert.deepEqual((await get(owner, "server.getInfo")).desktop, desktop);
   const setup = {
     workspaceName: "Example",
     name: "Owner",

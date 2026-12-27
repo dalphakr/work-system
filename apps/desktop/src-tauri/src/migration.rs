@@ -85,7 +85,7 @@ pub fn reconcile_journal<CheckNew, DeleteOld, Finalize, Abort, UpdateMeta>(
 ) -> Result<RecoveryOutcome, String>
 where
     CheckNew: FnMut(&Key, &str) -> Result<bool, String>,
-    DeleteOld: FnMut(&Key) -> Result<(), String>,
+    DeleteOld: FnMut(&Key, Key) -> Result<(), String>,
     Finalize: FnMut(&MigrationJournal) -> Result<(), String>,
     Abort: FnMut(&MigrationJournal) -> Result<(), String>,
     UpdateMeta: FnMut(&MigrationJournal) -> Result<(), String>,
@@ -102,7 +102,7 @@ where
             journal.phase = MigrationPhase::Committed;
             write_journal(path, &journal)?;
         }
-        delete_old(&journal.old_key)?;
+        delete_old(&journal.old_key, journal.new_key())?;
         finalize(&journal)?;
         update_meta(&journal)?;
         remove_journal(path)?;
@@ -151,7 +151,7 @@ mod tests {
         let outcome = reconcile_journal(
             &path,
             |new_key, _| Ok(keychain.contains(&new_key.origin)),
-            |_| panic!("must not delete old key on rollback"),
+            |_, _| panic!("must not delete old key on rollback"),
             |_| panic!("must not finalize on rollback"),
             |_| {
                 aborted = true;
@@ -185,7 +185,8 @@ mod tests {
         let outcome = reconcile_journal(
             &path,
             |new_key, _| Ok(keychain.borrow().contains(&new_key.origin)),
-            |old_key| {
+            |old_key, new_key| {
+                assert_eq!(new_key, journal.new_key());
                 keychain.borrow_mut().remove(&old_key.origin);
                 Ok(())
             },
@@ -221,7 +222,8 @@ mod tests {
         let outcome = reconcile_journal(
             &path,
             |_, _| panic!("Committed phase does not need check_new"),
-            |old_key| {
+            |old_key, new_key| {
+                assert_eq!(new_key, journal.new_key());
                 keychain.remove(&old_key.origin);
                 Ok(())
             },

@@ -7,6 +7,7 @@ import {
   satisfies,
 } from "../native/updates/macos-signature.mjs";
 import {
+  desktopUpdateFile,
   digest,
   integratedProduct,
   integratedUpdateFile,
@@ -27,23 +28,12 @@ const [directory, dmg, previousDmg] = args;
 const key = await readFile(new URL("../release/public.pem", import.meta.url));
 const envelope = JSON.parse(
   await readFile(
-    join(directory, integrated ? integratedUpdateFile : "update.json"),
-    "utf8",
-  ),
-);
-const metadata = JSON.parse(
-  await readFile(
-    join(
-      directory,
-      integrated ? "integrated-release.json" : "desktop-release.json",
-    ),
+    join(directory, integrated ? integratedUpdateFile : desktopUpdateFile),
     "utf8",
   ),
 );
 const signed = signedRelease(envelope, key, expectedProduct);
 if (
-  metadata.build !== signed.build ||
-  metadata.version !== signed.version ||
   (await stat(dmg)).size !== signed.size ||
   (await digest(dmg)) !== signed.sha256
 )
@@ -73,7 +63,21 @@ if (teamSigner !== undefined) {
 }
 await withInstaller(
   dmg,
-  (app) => checkApplication(app, previous, expectedProduct),
+  async (app) => {
+    checkApplication(app, previous, expectedProduct);
+    const metadata = JSON.parse(
+      await readFile(
+        join(app, "Contents/Resources/runtime/release.json"),
+        "utf8",
+      ),
+    );
+    if (
+      metadata.product !== expectedProduct ||
+      metadata.version !== signed.version ||
+      metadata.build !== signed.build
+    )
+      throw Error("The packaged app does not match its signed release");
+  },
   name,
 );
 console.log(

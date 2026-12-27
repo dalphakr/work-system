@@ -147,6 +147,7 @@ test("server Docker image, dockerignore, workspace allowBuilds and manual Action
   const dockerfile = await readFile(join(repo, "Dockerfile"), "utf8");
   assert.match(dockerfile, /HOST=0\.0\.0\.0/);
   assert.match(dockerfile, /WORK_SYSTEM_DATA_DIR=\/data/);
+  assert.doesNotMatch(dockerfile, /apps\/web\/dist\/downloads/);
   assert.match(dockerfile, /^USER node$/m);
   assert.match(dockerfile, /^EXPOSE 3000$/m);
   assert.match(dockerfile, /^HEALTHCHECK\b.*\/healthz/ms);

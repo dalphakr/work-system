@@ -5,6 +5,9 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   compareVersions,
+  desktopUpdateFile,
+  githubDesktopUpdateFeed,
+  githubUpdateFeed,
   installer,
   integratedInstaller,
   integratedProduct,
@@ -35,11 +38,21 @@ export function requirePublisher(membership, expectedId) {
   return id;
 }
 export const installers = [
-  { title: "Work System", file: installer, product },
+  {
+    title: "Work System",
+    file: installer,
+    product,
+    feed: githubDesktopUpdateFeed,
+    updateFile: desktopUpdateFile,
+    protocol: "desktopUpdateProtocol",
+  },
   {
     title: "Work System Server",
     file: integratedInstaller,
     product: integratedProduct,
+    feed: githubUpdateFeed,
+    updateFile: integratedUpdateFile,
+    protocol: "integratedUpdateProtocol",
   },
 ];
 export const dockerArchive = "Work-System-Server-Docker.tar.gz";
@@ -120,33 +133,50 @@ export async function dockerContext(source, staging, output, version, commit) {
   });
 }
 
-export async function manifest(directory, update) {
-  const files = [
+function assetNames(publishing) {
+  return [
     ...installers.map((item) => item.file),
     dockerArchive,
     ...publicNotices,
-    ...(update ? [integratedUpdateFile, sourceArchive] : []),
+    ...(publishing
+      ? [...installers.map((item) => item.updateFile), sourceArchive]
+      : []),
     checksums,
   ];
+}
+
+export function verifyUpdateSource(app, metadata) {
+  if (
+    metadata.product !== app.product ||
+    metadata.updateFeedUrl !== app.feed ||
+    metadata[app.protocol] !== 1
+  )
+    throw Error("Unexpected update source for " + app.title);
+}
+
+export async function manifest(directory, update) {
   const assets = [];
   let lines = "";
-  for (const name of files) {
+  for (const name of assetNames(Boolean(update))) {
     const path = join(directory, name);
-    if (name === integratedUpdateFile) {
+    const app = installers.find((item) => item.updateFile === name);
+    if (app) {
       const bytes = await readFile(path);
       const release = signedRelease(
         JSON.parse(bytes),
         update.publicKey,
-        integratedProduct,
+        app.product,
       );
-      const dmg = assets.find((a) => a.name === integratedInstaller);
+      const dmg = assets.find((a) => a.name === app.file);
       if (
         "v" + release.version !== update.tag ||
         release.build !== update.commit.slice(0, 12) ||
         release.size !== dmg.size ||
         "sha256:" + release.sha256 !== dmg.digest
       )
-        throw Error("Signed update does not match the release candidate");
+        throw Error(
+          "Signed update does not match the release candidate: " + name,
+        );
     }
     if (name === checksums) await writeFile(path, lines);
     const { size } = await stat(path);
@@ -190,16 +220,7 @@ export function checkTarget({ latest, main, existing }, { tag, commit }) {
 // The draft is deliberately retained on an upload or verification failure.
 // Never change Latest until the draft is complete and the target is still current.
 export async function publish(github, candidate, assets) {
-  if (!assets.some((asset) => asset.name === integratedUpdateFile))
-    throw Error("Missing signed integrated update");
-  const required = [
-    ...installers.map((a) => a.file),
-    dockerArchive,
-    ...publicNotices,
-    integratedUpdateFile,
-    sourceArchive,
-    checksums,
-  ];
+  const required = assetNames(true);
   if (
     required.length !== assets.length ||
     required.some((name) => !assets.some((a) => a.name === name))
