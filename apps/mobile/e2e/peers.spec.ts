@@ -1,0 +1,512 @@
+import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import { expect, type Page } from "@playwright/test";
+import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { androidDriver, press } from "./catalog";
+import { login } from "./login";
+import { test } from "./samples";
+
+const sender = process.env.MOBILE_ANDROID_SERIAL;
+const receiver = process.env.MOBILE_PEER_SERIAL;
+test.skip(
+  !sender || !receiver,
+  "Needs two different disposable Android emulators.",
+);
+type Phone = Awaited<ReturnType<typeof androidDriver>>;
+const input = (p: Page) =>
+  p.locator("[contenteditable=true][role=textbox]").last();
+const send = (p: Page) =>
+  p
+    .getByRole("button", { name: /^Send(?:$| to thread)/ })
+    .last()
+    .click();
+async function committed(stored: Promise<string>) {
+  const state = await Promise.race([
+    stored,
+    delay(12500, "send-timeout", { ref: false }),
+  ]);
+  expect(state).toBe("delivery-stored");
+}
+const text = (p: Page, body: string) =>
+  p.getByText(body, { exact: true }).first();
+const value = (p: Page) => input(p).evaluate((n) => n.textContent ?? "");
+const app = "app.worksystem.mobile.debug";
+function leave(phone: Phone) {
+  phone.shell("input", "keyevent", "KEYCODE_HOME");
+}
+function foreground(phone: Phone) {
+  return (
+    phone
+      .shell("dumpsys", "activity", "activities")
+      .split("\n")
+      .find(
+        (line) =>
+          line.includes("mResumedActivity") ||
+          line.includes("topResumedActivity"),
+      ) || ""
+  );
+}
+async function resume(phone: Phone) {
+  phone.shell(
+    "am",
+    "start",
+    "-W",
+    "-f",
+    "0x10200000",
+    "-a",
+    "android.intent.action.MAIN",
+    "-c",
+    "android.intent.category.LAUNCHER",
+    "-n",
+    app + "/app.worksystem.mobile.MainActivity",
+  );
+  await expect.poll(() => foreground(phone)).toContain(app);
+}
+async function topic(p: Page) {
+  await p.getByRole("button", { name: /^(?:# )?discussion(?:,|$)/ }).click();
+  await p
+    .getByText("Kicking off the mobile pass", { exact: false })
+    .first()
+    .click();
+  await expect(text(p, "I’ll check the numbers.")).toBeVisible();
+}
+test("an attachment reaches a suspended second phone once even if the first phone loses the receipt", async ({
+  scenario: s,
+}, info) => {
+  test.setTimeout(204000);
+  if (!sender || !receiver || sender === receiver)
+    throw Error("Use different disposable devices.");
+  const phone = await androidDriver(sender, s.origin);
+  let peer: Phone | undefined;
+  let held: Awaited<ReturnType<typeof s.holdDelivery>> | undefined;
+  try {
+    peer = await androidDriver(receiver, s.origin);
+    const a = phone.page,
+      b = peer.page;
+    await login(a, s.origin, s.password, s.email);
+    await login(b, s.origin, s.peerPassword, s.peerEmail);
+    await expect(
+      a.getByRole("button", { name: /^# discussion/ }),
+    ).toBeVisible();
+    await writeFile(info.outputPath("03-home.png"), phone.grab());
+    const offlineEdit = c.createThread.output.parse(
+      await s.guest(c.createThread.name, {
+        id: randomUUID(),
+        channelId: s.channelId,
+        parentThreadId: s.threadId,
+        body: "One change to check later.",
+      }),
+    );
+    await topic(a);
+    await topic(b);
+    const prefix = "Updated figures for";
+    const note = "금액을 확인했어요. 다음 수정은 제가 할게요.";
+    const doc = "Regional numbers.md";
+    const evidence = "# Revenue\n\nBusan 42\nSeoul 39";
+    const stored = async () =>
+      c.listReplies.output.parse(
+        await s.guest(c.listReplies.name, { threadId: s.threadId }),
+      ).threads;
+    const posts = async () =>
+      (await stored()).filter((post) => post.body.includes(prefix));
+    await input(b).click();
+    await input(b).fill(note);
+    await expect.poll(() => value(b)).toBe(note);
+    await s.guest(c.addReaction.name, { threadId: s.replyId, emoji: "👀" });
+    await expect.poll(() => value(b)).toBe(note);
+    const backgroundPeer = peer;
+    leave(backgroundPeer);
+    await expect.poll(() => foreground(backgroundPeer)).toMatch(/launcher/i);
+    console.log(
+      "Both members reached the same thread. The member has a draft in the background.",
+    );
+    await input(a).click();
+    await input(a).fill(prefix + " @Anna");
+    await expect.poll(() => value(a)).toContain("@Anna");
+    const person = a
+      .getByRole("region", { name: /mention/i })
+      .getByRole("button", { name: /Anna Park/ })
+      .first();
+    await expect(person).toBeVisible();
+    await writeFile(info.outputPath("45-mentions.png"), phone.grab());
+    await s.guest(c.editThread.name, {
+      threadId: offlineEdit.id,
+      body: "I just updated the mobile table.",
+    });
+    await expect(text(a, "I just updated the mobile table.")).toBeVisible();
+    await press(phone, person);
+    await expect.poll(() => value(a)).toContain("Anna Park");
+    await a
+      .locator("input[type=file]")
+      .last()
+      .setInputFiles([
+        {
+          name: "Superseded.md",
+          mimeType: "text/markdown",
+          buffer: Buffer.from("Do not share"),
+        },
+        {
+          name: doc,
+          mimeType: "text/markdown",
+          buffer: Buffer.from(evidence),
+        },
+      ]);
+    const removed = a.getByRole("button", { name: /Remove.*Superseded/ });
+    await press(phone, removed);
+    await expect(removed).toHaveCount(0);
+    await expect(
+      a.getByRole("button", { name: /Remove.*Regional numbers/i }),
+    ).toBeVisible();
+    held = await s.holdDelivery();
+    await press(phone, a.getByRole("button", { name: "Send", exact: true }));
+    await committed(held.stored);
+    const first = await posts();
+    expect(first).toHaveLength(1);
+    const record = first[0];
+    if (!record) throw Error("Missing the acknowledged reply");
+    expect(record.authorId).toBe(s.memberId);
+    expect(record.body).not.toContain("Superseded");
+    expect(record.body.match(/attachment:\/\//g)).toHaveLength(1);
+    expect.soft(record.body).toContain("member://" + s.peerId);
+    console.log(
+      "The workspace committed the attachment while the sender still had no receipt.",
+    );
+    const followUp = "Do not send this second draft yet.";
+    await input(a).fill(followUp);
+    await expect.poll(() => value(a)).toBe(followUp);
+    await resume(peer);
+    await expect(b.getByText(doc, { exact: true })).toHaveCount(1);
+    await expect.poll(() => value(b)).toBe(note);
+    await writeFile(info.outputPath("member-composer.png"), peer.grab());
+    await press(peer, b.getByRole("button", { name: "Send", exact: true }));
+    await expect
+      .poll(
+        async () =>
+          (await stored()).filter(
+            (post) => post.authorId === s.peerId && post.body === note,
+          ).length,
+      )
+      .toBe(1);
+    console.log(
+      "The second phone resumed with its draft, received the attachment and sent its reply.",
+    );
+    held.release(true);
+    held = undefined;
+    await expect(text(a, note)).toBeVisible();
+    // Update the originating message in place before opening its attachment.
+    await s.owner(c.editThread.name, {
+      threadId: record.id,
+      body: "Correction from the station.\n\n" + record.body,
+    });
+    await expect(
+      b.getByText("Correction from the station.", { exact: true }).first(),
+    ).toBeVisible();
+    const retry = a
+      .getByRole("button", { name: "Try again", exact: true })
+      .last();
+    if (await retry.isVisible()) await retry.click();
+    else if ((await value(a)).includes(prefix)) await send(a);
+    await expect.poll(() => value(a), { timeout: 12000 }).toBe(followUp);
+    expect((await stored()).some((row) => row.body === followUp)).toBe(false);
+    // A tap with the IME still present must not be lost to blur and resize.
+    await expect.poll(() => value(b)).toBe("");
+    const open = b.getByText(doc, { exact: true }).first();
+    await expect(
+      b.getByRole("button", { name: /Regional numbers\.md/ }),
+    ).toHaveCount(1);
+    await press(peer, open);
+    await expect(b.getByText("Revenue", { exact: true }).first()).toBeVisible();
+    await expect(
+      b.getByText("Busan 42", { exact: false }).first(),
+    ).toBeVisible();
+    const revision = "Please use the corrected footer.";
+    const whileReading = c.createThread.output.parse(
+      await s.owner(c.createThread.name, {
+        channelId: s.channelId,
+        parentThreadId: s.threadId,
+        id: randomUUID(),
+        body: revision,
+      }),
+    );
+    await expect
+      .poll(
+        async () =>
+          c.getThread.output.parse(
+            await s.guest(c.getThread.name, { threadId: s.threadId }),
+          ).firstUnreadReplyId,
+      )
+      .toBe(whileReading.id);
+    await press(peer, b.getByRole("button", { name: "Back", exact: true }));
+    await expect(text(b, revision)).toBeInViewport();
+    await expect.poll(() => value(b)).toBe("");
+    await expect(b.getByText(doc, { exact: true })).toHaveCount(1);
+    await expect(text(a, note)).toBeVisible();
+    expect((await posts()).map((p) => p.id)).toEqual([record.id]);
+    await expect
+      .poll(
+        async () =>
+          c.getThread.output.parse(
+            await s.guest(c.getThread.name, { threadId: s.threadId }),
+          ).firstUnreadReplyId ?? null,
+        { timeout: 12000 },
+      )
+      .toBeNull();
+    expect((await stored()).filter((p) => p.body === note)).toHaveLength(1);
+    console.log(
+      "Both revisions read back once, the other device opened the attachment and the server cleared unread.",
+    );
+  } finally {
+    held?.release();
+    await peer?.close();
+    await phone.close();
+  }
+});
+
+test("a member loses the send response in the background while the owner replies from the channel", async ({
+  scenario: s,
+}) => {
+  test.setTimeout(200000);
+  if (!sender || !receiver || sender === receiver)
+    throw Error("Use different disposable devices.");
+  const author = await androidDriver(receiver, s.origin);
+  let reviewer: Phone | undefined;
+  let held: Awaited<ReturnType<typeof s.holdDelivery>> | undefined;
+  try {
+    reviewer = await androidDriver(sender, s.origin);
+    const a = author.page,
+      b = reviewer.page;
+    await login(a, s.origin, s.peerPassword, s.peerEmail);
+    await login(b, s.origin, s.password, s.email);
+    await topic(a);
+    await b.getByRole("button", { name: /^(?:# )?discussion(?:,|$)/ }).click();
+    const line = "Updated notes from the train";
+    const reply = "검토한 파일을 다시 열었어요.";
+    const name = "New forecast.md";
+    const content = "Revised order totals";
+    const thread = async () =>
+      c.listReplies.output.parse(
+        await s.owner(c.listReplies.name, { threadId: s.threadId }),
+      ).threads;
+    const records = async () =>
+      (await thread()).filter((r) => r.body.includes(line));
+    await input(a).click();
+    await input(a).fill(line);
+    await a
+      .locator("input[type=file]")
+      .last()
+      .setInputFiles({
+        name,
+        mimeType: "text/markdown",
+        buffer: Buffer.from("# Forecast\n\n" + content),
+      });
+    await expect(
+      a.getByRole("button", { name: /Remove.*New forecast/ }),
+    ).toBeVisible();
+    leave(author);
+    await expect.poll(() => foreground(author)).toMatch(/launcher/i);
+    await b.getByRole("button", { name: "Back", exact: true }).click();
+    await s.owner(c.addReaction.name, { threadId: s.replyId, emoji: "👍" });
+    await resume(author);
+    await expect.poll(() => value(a)).toContain(line);
+    await expect(
+      a.getByRole("button", { name: /Remove.*New forecast/ }),
+    ).toBeVisible();
+    await b.getByRole("button", { name: /^(?:# )?discussion(?:,|$)/ }).click();
+    const mirror = a
+      .getByRole("button", { name: "Send to channel", exact: true })
+      .or(a.getByRole("checkbox", { name: /Also send/ }))
+      .first();
+    await press(author, mirror);
+    await expect
+      .poll(() =>
+        mirror.evaluate((n) =>
+          n instanceof HTMLInputElement
+            ? n.checked
+            : n.getAttribute("aria-pressed") === "true" ||
+              n.getAttribute("aria-checked") === "true",
+        ),
+      )
+      .toBe(true);
+    console.log(
+      "The foregrounded phone kept the file and selected the channel, and the other member reopened the channel.",
+    );
+    held = await s.holdDelivery();
+    await press(author, a.getByRole("button", { name: /^Send to thread/ }));
+    await committed(held.stored);
+    const sent = await records();
+    expect(sent).toHaveLength(1);
+    const hit = sent[0];
+    if (!hit) throw Error("No stored message");
+    expect(hit.authorId).toBe(s.peerId);
+    expect(hit.sendToChannel).toBe(true);
+    expect(hit.body).toContain("attachment://");
+    console.log(
+      "The server has the member's reply, attachment and channel flag. The response remains pending.",
+    );
+    leave(author);
+    await expect.poll(() => foreground(author)).toMatch(/launcher/i);
+    held.release(true);
+    held = undefined;
+    await expect(b.getByText(name, { exact: true })).toHaveCount(1);
+    await b.getByText(name, { exact: true }).click();
+    await expect(text(b, content)).toBeVisible();
+    console.log(
+      "The other phone opened and read the attached Markdown from its channel copy.",
+    );
+    await b.getByRole("button", { name: "Back", exact: true }).click();
+    await b
+      .getByText("Kicking off the mobile pass", { exact: false })
+      .first()
+      .click();
+    await expect(b.getByText(name, { exact: true })).toHaveCount(1);
+    await input(b).fill(reply);
+    await press(reviewer, b.getByRole("button", { name: "Send", exact: true }));
+    await expect
+      .poll(
+        async () =>
+          (await thread()).filter(
+            (r) => r.body === reply && r.authorId === s.memberId,
+          ).length,
+      )
+      .toBe(1);
+    await resume(author);
+    await expect(text(a, reply)).toBeVisible();
+    const retry = a
+      .getByRole("button", { name: /^(Try again|Retry|Resend)$/ })
+      .last();
+    if (await retry.isVisible()) await retry.click();
+    else if ((await value(a)).includes(line)) await send(a);
+    await expect.poll(() => value(a), { timeout: 12000 }).toBe("");
+    await expect(b.getByText(name, { exact: true })).toHaveCount(1);
+    const feed = c.listThreads.output.parse(
+      await s.owner(c.listThreads.name, { channelId: s.channelId }),
+    ).threads;
+    expect(feed.filter((p) => p.body.includes(line)).map((p) => p.id)).toEqual([
+      hit.id,
+    ]);
+    expect(feed.some((p) => p.body === reply)).toBe(false);
+    expect((await records()).map((p) => p.id)).toEqual([hit.id]);
+    await expect
+      .poll(
+        async () =>
+          c.getThread.output.parse(
+            await s.guest(c.getThread.name, { threadId: s.threadId }),
+          ).firstUnreadReplyId ?? null,
+        { timeout: 12000 },
+      )
+      .toBeNull();
+    console.log(
+      "Both devices and the same project channel agree on one original and one thread-only answer after retry.",
+    );
+  } finally {
+    held?.release();
+    await reviewer?.close();
+    await author.close();
+  }
+});
+
+test("a mention opened from Activity keeps the destination and both devices' drafts through a document visit", async ({
+  scenario: s,
+}) => {
+  if (!sender || !receiver || sender === receiver)
+    throw Error("Use different disposable devices.");
+  test.setTimeout(150000);
+  const member = await androidDriver(sender, s.origin);
+  let owner: Phone | undefined;
+  try {
+    owner = await androidDriver(receiver, s.origin);
+    const a = member.page;
+    const b = owner.page;
+    const topicTitle = "Which release checklist should we use?";
+    const parent = c.createThread.output.parse(
+      await s.owner(c.createThread.name, {
+        id: randomUUID(),
+        channelId: s.channelId,
+        body: topicTitle,
+      }),
+    );
+    await login(a, s.origin, s.peerPassword, s.peerEmail);
+    await login(b, s.origin, s.password, s.email);
+    await a.getByRole("button", { name: /^# discussion/ }).click();
+    await text(a, topicTitle).click();
+    const incoming = "Please open the latest checklist";
+    const title = "Weekly checklist.md";
+    await b.getByRole("tab", { name: "Activity" }).click();
+    await expect(b.getByRole("region", { name: "Activity" })).toBeVisible();
+    leave(owner);
+    await expect.poll(() => foreground(owner!)).not.toContain(app);
+
+    await input(a).fill(incoming + " @Jinsu");
+    const candidate = a
+      .getByRole("region", { name: "Mentions" })
+      .getByRole("button", { name: /Jinsu Choi/ })
+      .first();
+    await press(member, candidate);
+    await expect.poll(() => value(a)).toContain("Jinsu Choi");
+    await a
+      .locator("input[type=file]")
+      .last()
+      .setInputFiles({
+        name: title,
+        mimeType: "text/markdown",
+        buffer: Buffer.from("# Review checklist\n\nConfirm the weekly totals."),
+      });
+    await expect(
+      a.getByRole("button", { name: /Remove .*checklist/ }),
+    ).toBeVisible();
+    await press(member, a.getByRole("button", { name: "Send", exact: true }));
+    const replies = async (threadId = parent.id) =>
+      c.listReplies.output.parse(
+        await s.owner(c.listReplies.name, { threadId }),
+      ).threads;
+    await expect.poll(async () => (await replies()).length).toBe(1);
+    const [mention] = await replies();
+    if (!mention) throw Error("Missing mention");
+    expect(mention.body).toContain(`member://${s.memberId}`);
+    expect(mention.body).toContain("attachment://");
+    const localDraft = "Keep the annotated version for Monday.";
+    await input(a).fill(localDraft);
+
+    await resume(owner);
+    const open = b.locator(".f-note-row").filter({ hasText: incoming }).first();
+    await expect(open).toBeVisible({ timeout: 15000 });
+    await press(owner, open);
+    await expect(text(b, topicTitle)).toBeVisible();
+    const reply = "최신 파일에서 확인했습니다.";
+    await input(b).fill(reply + " @Anna");
+    await press(
+      owner,
+      b
+        .getByRole("region", { name: "Mentions" })
+        .getByRole("button", { name: /Anna Park/ })
+        .first(),
+    );
+    await expect.poll(() => value(b)).toContain("Anna Park");
+    await press(
+      owner,
+      b.getByRole("button", { name: /Open Weekly checklist/ }),
+    );
+    await expect(text(b, "Confirm the weekly totals.")).toBeVisible();
+    await s.guest(c.addReaction.name, { threadId: parent.id, emoji: "🎉" });
+    await b.getByRole("button", { name: "Back", exact: true }).click();
+    await expect.poll(() => value(b)).toContain(reply);
+    await expect.poll(() => value(b)).toContain("Anna Park");
+    await input(b).click();
+    await press(owner, b.getByRole("button", { name: "Send", exact: true }));
+    await expect(a.getByRole("article").filter({ hasText: reply })).toHaveCount(
+      1,
+    );
+    await expect.poll(() => value(a)).toBe(localDraft);
+    const stored = await replies();
+    expect(stored).toHaveLength(2);
+    expect(stored.find((t) => t.authorId === s.memberId)?.body).toContain(
+      `member://${s.peerId}`,
+    );
+    expect(stored.some((t) => t.body.includes(localDraft))).toBeFalsy();
+    expect(await replies(mention.id)).toHaveLength(0);
+  } finally {
+    await owner?.close();
+    await member.close();
+  }
+});

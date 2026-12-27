@@ -1,0 +1,216 @@
+import { execFileSync } from "node:child_process";
+import { expect } from "@playwright/test";
+import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { androidDriver, press } from "./catalog";
+import { startIssueRace } from "./issue-race";
+import { login } from "./login";
+import { test } from "./samples";
+
+const serial = process.env.MOBILE_ANDROID_SERIAL;
+test.skip(
+  !serial,
+  "Use an isolated emulator with a disposable debug installation.",
+);
+
+for (const kind of ["files", "data", "mixed"] as const) {
+  test(`Android: editing during a late ${kind} link keeps unsaved fields and the separate reply`, async ({
+    scenario: s,
+  }) => {
+    test.setTimeout(74000);
+    if (!serial?.startsWith("emulator-"))
+      throw Error("Use a dedicated emulator.");
+    const app = "app.worksystem.mobile.debug";
+    const component = app + "/app.worksystem.mobile.MainActivity";
+    if (kind !== "files") {
+      const shell = (...args: string[]) =>
+        execFileSync("adb", ["-s", serial, "shell", ...args], {
+          stdio: "pipe",
+        });
+      shell("am", "force-stop", app);
+      shell("pm", "clear", app);
+      shell(
+        "am",
+        "start",
+        "-W",
+        "-f",
+        "0x10200000",
+        "-a",
+        "android.intent.action.MAIN",
+        "-c",
+        "android.intent.category.LAUNCHER",
+        "-n",
+        component,
+      );
+    }
+    const device = await androidDriver(serial, s.origin);
+    const page = device.page;
+    const pageErrors: Error[] = [];
+    page.on("pageerror", (e) => pageErrors.push(e));
+    try {
+      await login(page, s.origin, s.password, s.email);
+      if (kind === "mixed") {
+        await page.getByRole("button", { name: /^My issues/ }).click();
+        await page
+          .getByText("Redesign the client dashboard", { exact: true })
+          .first()
+          .click();
+      } else {
+        await page.getByRole("button", { name: /^# discussion/ }).click();
+        await page
+          .getByText("Kicking off the mobile pass", { exact: false })
+          .first()
+          .click();
+      }
+      await expect(
+        page.getByText("I’ll check the numbers.", { exact: true }),
+      ).toBeVisible();
+      const reply = page.getByRole("textbox", { name: /^Reply/ });
+      const draft = "Hold this note until review.";
+      await reply.fill(draft);
+      await expect(reply).toHaveText(draft);
+      if (device.keyboard(await page.evaluate(() => innerHeight))) {
+        device.shell("input", "keyevent", "KEYCODE_BACK");
+        await expect
+          .poll(async () =>
+            device.keyboard(await page.evaluate(() => innerHeight)),
+          )
+          .toBe(false);
+      }
+      if (kind === "data") {
+        await page.getByRole("button", { name: "Thread menu" }).click();
+        await page
+          .getByRole("button", { name: "Edit issue", exact: true })
+          .click();
+      } else {
+        await page
+          .getByRole("button", { name: /Redesign the client dashboard/ })
+          .first()
+          .click();
+      }
+      const form = page.getByRole("dialog").last();
+      const status = form.getByRole("combobox", { name: /^Status/ });
+      const priority = form.getByRole("combobox", { name: /^Priority/ });
+      const title = form.getByLabel("Title", { exact: true });
+      const assignee = form.getByRole("combobox", { name: /^Assignee/ });
+      const date = form.getByLabel("Due date");
+      const save = form.getByRole("button", { name: "Save", exact: true });
+      await expect(status).toHaveValue("todo");
+      const changes =
+        kind === "files"
+          ? {
+              title: "Check the public file before sharing",
+              assigneeId: s.peerId,
+              priority: "low" as const,
+            }
+          : kind === "data"
+            ? { priority: "low" as const, dueDate: "2027-04-19" }
+            : { assigneeId: null, priority: "medium" as const };
+      if (kind === "mixed") await priority.selectOption("none");
+      if (changes.title) {
+        await press(device, title);
+        await expect
+          .poll(async () =>
+            device.keyboard(await page.evaluate(() => innerHeight)),
+          )
+          .toBe(true);
+        await title.press("Control+a");
+        await expect
+          .poll(() =>
+            title.evaluate(
+              (node: HTMLInputElement) =>
+                node.selectionStart === 0 &&
+                node.selectionEnd === node.value.length,
+            ),
+          )
+          .toBe(true);
+        await page.keyboard.insertText(changes.title);
+        await expect(title).toHaveValue(changes.title);
+        await title.press("End");
+        await s.guest(c.save.name, { threadId: s.threadId });
+      }
+      if (changes.dueDate) await date.fill(changes.dueDate);
+      if (changes.assigneeId !== undefined)
+        await assignee.selectOption(changes.assigneeId ?? "");
+      if (changes.priority) await priority.selectOption(changes.priority);
+      // The original read and user edits must precede the link.
+      const race = await startIssueRace(s, kind);
+      await status.selectOption(race.status);
+      await s.guest(c.addReaction.name, { threadId: s.replyId, emoji: "👍" });
+      await press(device, save);
+      await race.verifyRefused(changes);
+      if (kind === "data") {
+        const running = () =>
+          device
+            .shell("dumpsys", "activity", "activities")
+            .match(/(?:mResumedActivity|topResumedActivity)[^\n]*/)?.[0];
+        const original = running();
+        device.shell("input", "keyevent", "KEYCODE_HOME");
+        await expect
+          .poll(
+            () =>
+              device
+                .shell("dumpsys", "activity", "activities")
+                .match(/(?:mResumedActivity|topResumedActivity)[^\n]*/)?.[0],
+          )
+          .toMatch(/launcher/i);
+        device.shell(
+          "am",
+          "start",
+          "-W",
+          "-f",
+          "0x10200000",
+          "-a",
+          "android.intent.action.MAIN",
+          "-c",
+          "android.intent.category.LAUNCHER",
+          "-n",
+          component,
+        );
+        await expect
+          .poll(
+            () =>
+              device
+                .shell("dumpsys", "activity", "activities")
+                .match(/(?:mResumedActivity|topResumedActivity)[^\n]*/)?.[0],
+          )
+          .toContain(app);
+        await expect
+          .poll(() => page.evaluate(() => document.hasFocus()))
+          .toBe(true);
+        await expect.poll(running).toBe(original);
+        await s.owner(c.addReaction.name, { threadId: s.replyId, emoji: "🎉" });
+      }
+      const alert = form.getByRole("alert");
+      await expect(alert).toContainText("desktop");
+      await expect(alert).toContainText("Nothing was saved.");
+      await expect(status).toHaveValue(race.status);
+      await expect(save).toBeDisabled();
+      if (changes.title) await expect(title).toHaveValue(changes.title);
+      if (changes.dueDate) await expect(date).toHaveValue(changes.dueDate);
+      if (changes.assigneeId !== undefined)
+        await expect(assignee).toHaveValue(changes.assigneeId ?? "");
+      if (changes.priority)
+        await expect(priority).toHaveValue(changes.priority);
+      if (kind === "data") {
+        await priority.selectOption("high");
+        await priority.selectOption("low");
+        await expect(alert).toBeVisible();
+      }
+      await status.selectOption("todo");
+      await expect(alert).toHaveCount(0);
+      expect(s.issueResponses).toEqual([409]);
+      await press(device, save);
+      await race.verifyExplicitSave(changes);
+      expect(s.issueAttempts[1]).toEqual({ threadId: s.threadId, ...changes });
+      await expect(form).toHaveCount(0);
+      await expect(reply).toHaveText(draft);
+      const observed = c.listReplies.output.parse(
+        await s.guest(c.listReplies.name, { threadId: s.threadId }),
+      );
+      expect(observed.threads.some((t) => t.body === draft)).toBe(false);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await device.close();
+    }
+  });
+}

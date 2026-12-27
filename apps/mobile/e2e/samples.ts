@@ -42,7 +42,13 @@ type Sender = ReturnType<typeof sender>;
 export interface Scenario {
   origin: string;
   exerciseRecovery(): Promise<string>;
+  rejectNextPost(): Promise<string>;
   pauseDirectory(): Promise<{ busy: Promise<string>; release(): void }>;
+  closeIdleConnections(): Promise<string>;
+  holdDelivery(): Promise<{
+    stored: Promise<string>;
+    release(lost?: boolean): void;
+  }>;
   connectAgent(): Promise<string>;
   answerMention(): Promise<string>;
   linkOnEdit(
@@ -518,6 +524,11 @@ export const test = base.extend<{ scenario: Scenario }>({
           child.send("recovery");
           return result;
         },
+        rejectNextPost() {
+          const ready = receive();
+          child.send("reject-next-post");
+          return ready;
+        },
         async pauseDirectory() {
           const ready = receive();
           child.send("pause-directory");
@@ -526,6 +537,22 @@ export const test = base.extend<{ scenario: Scenario }>({
           return {
             busy: receive(),
             release: () => child.send("resume-directory"),
+          };
+        },
+        async closeIdleConnections() {
+          const closed = receive();
+          child.send("close-idle");
+          return closed;
+        },
+        async holdDelivery() {
+          const ready = receive();
+          child.send("hold-delivery");
+          if ((await ready) !== "delivery-ready")
+            throw Error("Could not delay the reply");
+          return {
+            stored: receive(),
+            release: (lost = false) =>
+              child.send(lost ? "lose-delivery" : "resume-delivery"),
           };
         },
         connectAgent() {

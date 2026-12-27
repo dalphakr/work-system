@@ -1,0 +1,959 @@
+import { randomUUID } from "node:crypto";
+import { expect, type Page } from "@playwright/test";
+import { accountCommands } from "@work-system/protocol/account";
+import {
+  attachmentChunkBytes,
+  conversationCommands as c,
+} from "@work-system/protocol/conversations";
+import { browserHost } from "./host";
+import { checkDestinations, mirrored, replyOnly } from "./mirror";
+import { publicReader } from "./public-database";
+import { test as base, type Scenario, silentAudio } from "./samples";
+
+const test = base.extend<{ phone: Awaited<ReturnType<typeof browserHost>> }>({
+  phone: async ({ page, playwright, scenario }, use) => {
+    page.setDefaultTimeout(8000);
+    const session = await playwright.request.newContext();
+    const phone = await browserHost(page, session, scenario.origin);
+    try {
+      await use(phone);
+      expect(phone.errors).toEqual([]);
+      expect(phone.activeTransfers()).toBe(0);
+    } finally {
+      phone.close();
+      await session.dispose();
+    }
+  },
+});
+
+const button = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true }).first();
+const text = (page: Page, value: string) =>
+  page.getByText(value, { exact: true }).first();
+const dialog = (page: Page) => page.getByRole("dialog").last();
+const field = (page: Page) =>
+  page.locator("[contenteditable=true][role=textbox]").last();
+const posted = (page: Page, message: string) =>
+  page.getByRole("article").getByText(message, { exact: true }).first();
+async function address(page: Page, value: string) {
+  await page.getByPlaceholder("team.example.com").fill(value);
+  await page.getByRole("checkbox").check();
+  await button(page, "Continue").click();
+}
+async function signIn(page: Page, scenario: Scenario) {
+  await address(page, scenario.origin);
+  await page.getByLabel("Email", { exact: true }).fill(scenario.email);
+  await page.getByLabel("Password", { exact: true }).fill(scenario.password);
+  await button(page, "Sign in").click();
+  await expect(text(page, "Dashboard")).toBeVisible();
+}
+async function thread(page: Page, scenario: Scenario) {
+  await signIn(page, scenario);
+  await text(page, "discussion").click();
+  await page
+    .getByText("Kicking off the mobile pass", { exact: false })
+    .first()
+    .click();
+  await expect(text(page, "I’ll check the numbers.")).toBeVisible();
+}
+
+test("an invited member can sign in from an invitation and leave without leaking the draft", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  const email = "new-member@example.test";
+  const invite = await scenario.owner(accountCommands.createInvite.name, {
+    email,
+  });
+  const link = new URL(invite.link);
+  await address(page, scenario.origin + link.pathname);
+  await expect(text(page, email)).toBeVisible();
+  await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("80-accept.png") });
+  await page.getByLabel("Name", { exact: true }).fill("Sofia Tan");
+  await page.getByLabel("Password", { exact: true }).fill(randomUUID());
+  await page.getByRole("button", { name: /^Join Northwind/ }).click();
+  await button(page, "Add a workspace channel").click();
+  await expect(text(page, "Browse channels")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("81-new-member.png") });
+  await text(page, "Browse channels").click();
+  await text(page, "announcements").click();
+  await button(page, "Join channel").click();
+  const privateDraft = "Waiting to send";
+  await field(page).fill(privateDraft);
+  await button(page, "Back").click();
+  await button(page, "Back").click();
+  await text(page, "announcements").click();
+  await expect(field(page)).toHaveText(privateDraft);
+  await button(page, "Back").click();
+  await page.locator(".ab-ws").click();
+  await button(page, "Sign out").click();
+  await dialog(page)
+    .getByRole("button", { name: "Sign out", exact: true })
+    .click();
+  await expect(page.getByPlaceholder("team.example.com")).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      Object.keys(localStorage).filter((x) => x.startsWith("ws-mobile:")),
+    ),
+  ).toEqual([]);
+  expect(phone.commands).toContain("auth.signOut");
+  await signIn(page, scenario);
+  await expect(text(page, "discussion")).toBeVisible();
+  await expect(page.getByText(privateDraft)).toHaveCount(0);
+});
+
+test("a channel, a group direct message and a one-to-one message reach the right conversations", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  await signIn(page, scenario);
+  await button(page, "Add a workspace channel").click();
+  await text(page, "Create a channel").click();
+  await page.getByLabel("Channel name", { exact: true }).fill("product-review");
+  await button(page, "Create").click();
+  await expect(dialog(page)).toHaveCount(0);
+  await field(page).fill("New channel agenda");
+  await button(page, "Send").click();
+  await expect(posted(page, "New channel agenda")).toBeVisible();
+  await button(page, "Back").click();
+  await expect(text(page, "product-review")).toBeVisible();
+  await page.getByRole("tab", { name: "DMs" }).click();
+  await button(page, "New message").click();
+  await text(page, "Anna Park").click();
+  await text(page, "Mina Kim").click();
+  await page.getByLabel("Group name (optional)").fill("Design leads");
+  await button(page, "Create group").click();
+  await field(page).fill("Group check-in");
+  await button(page, "Send").click();
+  await expect(posted(page, "Group check-in")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("82-group.png") });
+  await button(page, "Back").click();
+  await text(page, "Anna Park").click();
+  await expect(text(page, "Are we ready for the review?")).toBeVisible();
+  await field(page).fill("Yes, let’s go ahead.");
+  await button(page, "Send").click();
+  await expect(posted(page, "Yes, let’s go ahead.")).toBeVisible();
+  const inbox = c.listThreads.output.parse(
+    await scenario.guest(c.listThreads.name, { channelId: scenario.directId }),
+  );
+  expect(inbox.threads.map((v) => v.body)).toContain("Yes, let’s go ahead.");
+  expect(inbox.threads.map((v) => v.body)).not.toContain("Group check-in");
+  expect(phone.commands).toContain("dm.createGroup");
+});
+
+test("a mention, an uploaded note and a GitHub link survive a reply and can be read", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  await thread(page, scenario);
+  await field(page).fill("Notes for @Anna");
+  await page
+    .getByRole("region", { name: "Mentions" })
+    .getByRole("button", { name: /Anna Park/ })
+    .click();
+  await button(page, "Attach").click();
+  await text(page, "Link a project file").click();
+  await text(page, "Campaign.pdf").click();
+  const file = page.locator('input[type="file"]').last();
+  await file.setInputFiles({
+    name: "Field notes.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Research notes\n\nThe weekend sample."),
+  });
+  await expect(button(page, "Remove Field notes.md")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("83-ready-attachment.png") });
+  await button(page, "Send").click();
+  await expect(button(page, "Remove Field notes.md")).toHaveCount(0);
+  await expect(posted(page, "Field notes.md")).toBeVisible();
+  const replies = c.listReplies.output.parse(
+    await scenario.guest(c.listReplies.name, { threadId: scenario.threadId }),
+  );
+  const post = replies.threads.find((v) => v.body.includes("Notes for"));
+  expect(post?.body).toContain(`member://${scenario.peerId}`);
+  expect(post?.body).toContain("attachment://");
+  expect(post?.file_mentions?.[0]?.path).toBe("assets/Campaign.pdf");
+  await posted(page, "Field notes.md").click();
+  await expect(text(page, "Research notes")).toBeVisible();
+  await button(page, "Back").click();
+  await text(page, "Campaign.pdf").click();
+  await expect(page.locator(".m-pdf-paper canvas").first()).toBeVisible();
+  await expect.poll(() => phone.mediaResponses.includes(200)).toBe(true);
+});
+
+test("a connected Cloud Agent is mentioned once and answers live in the same conversation", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  const agent = await scenario.connectAgent();
+  await signIn(page, scenario);
+  await text(page, "discussion").click();
+  const composer = field(page);
+  await composer.tap();
+  await composer.fill("@");
+  const choices = page.getByRole("region", { name: "Mentions" });
+  const dot = choices.getByRole("button", { name: /^Dot\s+Agent/ });
+  await expect(dot).toBeVisible();
+  await expect(choices.getByRole("button", { name: /Offline/ })).toHaveCount(0);
+  await dot.tap();
+  await expect(composer).toBeFocused();
+  await page.keyboard.insertText("Where is the report?");
+  await button(page, "Send").click();
+  const question = page
+    .getByRole("article")
+    .filter({ hasText: "Where is the report?" });
+  await expect(question).toHaveCount(1);
+  await question
+    .getByRole("button", { name: /^Open thread by/ })
+    .press("Enter");
+  await expect(page.getByRole("tab", { name: /^Replies/ })).toBeVisible();
+  const replyId = await scenario.answerMention();
+  const answer = "The launch report is in the project folder.";
+  await expect(posted(page, answer)).toBeVisible();
+  const detail = c.getThread.output.parse(
+    await scenario.guest(c.getThread.name, { threadId: replyId }),
+  );
+  expect(detail.thread.authorCloudAgent?.id).toBe(agent);
+  expect(detail.thread.body).toBe(answer);
+  expect(
+    detail.ancestors.some((v) => v.body.includes(`agent://${agent}`)),
+  ).toBe(true);
+  expect(phone.commands.filter((k) => k === c.createThread.name)).toHaveLength(
+    1,
+  );
+  await page.screenshot({ path: info.outputPath("88-cloud-reply.png") });
+});
+
+test("touch editing has no square outline and hardware navigation still shows focus", async ({
+  browserName,
+  page,
+  scenario,
+  phone,
+}, info) => {
+  await thread(page, scenario);
+  const input = field(page);
+  await input.tap();
+  await page.keyboard.insertText("Please confirm the changes.");
+  await expect(input).toBeFocused();
+  await page.screenshot({ path: info.outputPath("86-touch-reply.png") });
+  const square = await input.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return (
+      style.outlineStyle !== "none" &&
+      parseFloat(style.outlineWidth) > 0 &&
+      parseFloat(style.borderRadius) === 0 &&
+      style.outlineColor !== "transparent"
+    );
+  });
+  expect
+    .soft(
+      square,
+      "A tap should never draw the inset square around the writing area",
+    )
+    .toBe(false);
+  // WebKit uses Option + Tab for buttons when full keyboard access is off.
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  const focused = page.locator(":focus").first();
+  await expect(focused).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath("87-hardware-navigation.png"),
+  });
+  expect(
+    await focused.evaluate((el) => {
+      if (
+        !(el instanceof HTMLElement) ||
+        el === document.body ||
+        el.tagName === "TEXTAREA"
+      )
+        return false;
+      const style = getComputedStyle(el);
+      return (
+        (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0) ||
+        style.boxShadow !== "none"
+      );
+    }),
+    "Tab must leave a visible focus indicator",
+  ).toBe(true);
+  expect(phone.commands).not.toContain(c.createThread.name);
+});
+
+test("a recording crosses attachment boundaries without changing bytes or restarting playback", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  await thread(page, scenario);
+  const name = "Voice notes.wav";
+  const sample = silentAudio(attachmentChunkBytes * 19 + 1216);
+  for (let offset = 44; offset < sample.length; offset += 113) {
+    sample[offset] = (offset * 7) % 251;
+  }
+  await page
+    .locator('input[type="file"]')
+    .last()
+    .setInputFiles({ name, mimeType: "audio/wav", buffer: sample });
+  await expect(button(page, `Remove ${name}`)).toBeVisible();
+  await button(page, "Send").click();
+  await page.getByRole("article").getByText(name, { exact: true }).click();
+  const audio = page.locator("audio");
+  await expect
+    .poll(() => audio.evaluate((el: HTMLAudioElement) => el.duration))
+    .toBeCloseTo((sample.length - 44) / 16000, 2);
+  await audio.evaluate((el: HTMLAudioElement) => {
+    el.currentTime = 10;
+  });
+  const count = (key: string) => phone.commands.filter((v) => v === key).length;
+  expect(count(c.download.name)).toBe(20);
+  const auth = count(c.attachment.name);
+  await button(page, "File menu").click();
+  await text(page, "Refresh").click();
+  await expect.poll(() => count(c.attachment.name)).toBeGreaterThan(auth);
+  await expect
+    .poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime))
+    .toBeCloseTo(10);
+  await button(page, "File menu").click();
+  await text(page, "Save a copy").click();
+  await expect.poll(() => phone.exports.length).toBe(1);
+  expect(phone.exports[0]?.equals(sample)).toBe(true);
+  expect(count(c.download.name)).toBe(20);
+});
+
+test("sharing, editing, nested replies and deliberate deletion update the other reader", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  await thread(page, scenario);
+  await button(page, "Thread menu").click();
+  await button(page, "Share").click();
+  await dialog(page).getByRole("searchbox").fill("Anna");
+  await dialog(page)
+    .getByRole("button", { name: /Anna Park/ })
+    .last()
+    .click();
+  await dialog(page).locator("textarea").fill("Here is the original.");
+  await dialog(page)
+    .getByRole("button", { name: "Share", exact: true })
+    .click();
+  await expect(dialog(page)).toHaveCount(0);
+  const shared = c.listShares.output.parse(
+    await scenario.guest(c.listShares.name, { threadId: scenario.threadId }),
+  );
+  expect(shared.some((v) => v.body === "Here is the original.")).toBe(true);
+  const actions = () => button(page, "Message actions for Jinsu Choi").click();
+  await actions();
+  await button(page, "Edit").click();
+  await dialog(page)
+    .getByRole("textbox", { name: "Edit message" })
+    .fill("Checked the numbers.");
+  await dialog(page).getByRole("button", { name: "Save", exact: true }).click();
+  await expect(posted(page, "Checked the numbers.")).toBeVisible();
+  await text(
+    page,
+    "The table can stay above the fold if the labels wrap.",
+  ).click();
+  await field(page).fill("I agree with this suggestion.");
+  await button(page, "Send").click();
+  await expect(posted(page, "I agree with this suggestion.")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("84-nested.png") });
+  const nested = async () =>
+    c.listReplies.output.parse(
+      await scenario.guest(c.listReplies.name, { threadId: scenario.replyId }),
+    ).threads;
+  expect((await nested()).filter((v) => !v.deletedAt)).toHaveLength(1);
+  await actions();
+  await button(page, "Delete").click();
+  await dialog(page)
+    .getByRole("button", { name: "Delete", exact: true })
+    .click();
+  await expect
+    .poll(async () => (await nested()).filter((v) => !v.deletedAt))
+    .toHaveLength(0);
+  expect(phone.commands).toContain("thread.update");
+  expect(phone.commands).toContain("thread.share");
+});
+
+test("opening a reply notification preserves the parent and sends at the intended depth", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  const { owner, guest, memberId, channelId } = scenario;
+  const body = "Please confirm the publishing time.";
+  const parent = c.createThread.output.parse(
+    await owner(c.createThread.name, { channelId, id: randomUUID(), body }),
+  );
+  const needle = "Proposed publishing time";
+  const target = c.createThread.output.parse(
+    await guest(c.createThread.name, {
+      channelId,
+      id: randomUUID(),
+      parentThreadId: parent.id,
+      body: `${needle} is noon. [@Jinsu Choi](member://${memberId})`,
+    }),
+  );
+  await signIn(page, scenario);
+  await page.getByRole("tab", { name: "Activity" }).click();
+  await page.getByText(needle, { exact: false }).first().click();
+  await expect(
+    page.getByRole("article").filter({ hasText: needle }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath("89-notification-target.png"),
+  });
+  await expect(posted(page, body)).toBeVisible();
+  const answer = "Noon works for me.";
+  await field(page).fill(answer);
+  await phone.lifecycle("pause");
+  await guest(c.editThread.name, {
+    threadId: target.id,
+    body: needle + " is noon in Seoul.",
+  });
+  await phone.lifecycle("resume");
+  await expect(posted(page, needle + " is noon in Seoul.")).toBeVisible();
+  await expect(field(page)).toHaveText(answer);
+  await button(page, "Send").click();
+  await expect(posted(page, answer)).toBeVisible();
+  const replies = async (threadId: string) =>
+    c.listReplies.output.parse(await guest(c.listReplies.name, { threadId }))
+      .threads;
+  expect(
+    (await replies(parent.id)).filter((v) => v.body === answer),
+  ).toHaveLength(1);
+  expect(await replies(target.id)).toHaveLength(0);
+  expect(phone.commands).toContain(c.readNotes.name);
+});
+
+test("deleting the open topic returns to its channel without leaving a stale composer", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  const body = "Retire the old release note";
+  const topic = c.createThread.output.parse(
+    await scenario.owner(c.createThread.name, {
+      channelId: scenario.channelId,
+      id: randomUUID(),
+      body,
+    }),
+  );
+  await signIn(page, scenario);
+  await text(page, "discussion").click();
+  await posted(page, body).click();
+  await button(page, "Thread menu").click();
+  await button(page, "Delete").click();
+  await dialog(page)
+    .getByRole("button", { name: "Delete", exact: true })
+    .click();
+  await expect
+    .poll(() => phone.commands.includes(c.deleteThread.name))
+    .toBe(true);
+  await expect(dialog(page)).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("90-after-delete.png") });
+  await expect(button(page, "Conversation menu")).toBeVisible();
+  await expect(posted(page, body)).toHaveCount(0);
+  const listed = c.listThreads.output.parse(
+    await scenario.guest(c.listThreads.name, { channelId: scenario.channelId }),
+  );
+  expect(
+    listed.threads.filter((t) => t.id === topic.id && !t.deletedAt),
+  ).toHaveLength(0);
+});
+
+test("marking a thread unread survives the return to the channel", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  await thread(page, scenario);
+  await button(page, "Thread menu").click();
+  await button(page, "Mark as unread").click();
+  await expect(dialog(page)).toHaveCount(0);
+  const unread = async () =>
+    c.summary.output
+      .parse(await scenario.owner(c.summary.name, {}))
+      .unreadChannelIds.includes(scenario.channelId);
+  await expect.poll(unread).toBe(true);
+  await button(page, "Back").click();
+  await expect(button(page, "Conversation menu")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("91-channel-unread.png") });
+  const seen = phone.commands.filter((k) => k === c.markRead.name).length;
+  // The channel cursor should not advance on its own while the phone is idle.
+  await expect
+    .poll(
+      async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        return await unread();
+      },
+      { timeout: 3500 },
+    )
+    .toBe(true);
+  expect(phone.commands.filter((k) => k === c.markRead.name)).toHaveLength(
+    seen,
+  );
+});
+
+test("only archived channels appear on the archived tab", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  await signIn(page, scenario);
+  await text(page, "Browse channels").click();
+  await expect(text(page, "discussion")).toBeVisible();
+  await button(page, "Archived").click();
+  await expect
+    .poll(
+      () =>
+        phone.commands.filter((name) => name === c.listChannels.name).length,
+    )
+    .toBeGreaterThan(1);
+  await page.screenshot({ path: info.outputPath("92-archived-empty.png") });
+  await expect.soft(text(page, "discussion")).toHaveCount(0);
+  await button(page, "Back").click();
+  const name = "past-releases";
+  const old = await scenario.owner(c.createChannel.name, { name });
+  await scenario.owner(c.archiveChannel.name, { channelId: old.id });
+  await text(page, "Browse channels").click();
+  await button(page, "Archived").click();
+  await expect(text(page, name)).toBeVisible();
+  await page.screenshot({ path: info.outputPath("93-archived-channel.png") });
+  await expect.soft(text(page, "discussion")).toHaveCount(0);
+  await button(page, "Active").click();
+  await expect(text(page, "discussion")).toBeVisible();
+  await expect(text(page, name)).toHaveCount(0);
+});
+
+test("a reply posted while the phone is suspended appears once on return with the draft intact", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  await thread(page, scenario);
+  await expect.poll(phone.online).toBe(true);
+  const draft = "I can check the tablet layout.";
+  await field(page).fill(draft);
+  await phone.lifecycle("pause");
+  await expect.poll(phone.online).toBe(false);
+  const starts = phone.starts.length;
+  const first = "The legal copy is approved.";
+  const second = "There is a new footer.";
+  const post = (body: string) =>
+    scenario.guest(c.createThread.name, {
+      id: randomUUID(),
+      body,
+      channelId: scenario.channelId,
+      parentThreadId: scenario.threadId,
+    });
+  await post(first);
+  await expect(posted(page, first)).toHaveCount(0);
+  await phone.lifecycle("resume");
+  await expect.poll(phone.online).toBe(true);
+  await expect(posted(page, first)).toBeVisible();
+  await post(second);
+  await expect(posted(page, second)).toBeVisible();
+  await expect(
+    page.getByRole("article").filter({ hasText: first }),
+  ).toHaveCount(1);
+  await expect(field(page)).toHaveText(draft);
+  expect(phone.starts).toHaveLength(starts + 1);
+  expect(phone.starts.at(-1)).toBeGreaterThan(0);
+  expect(phone.commands).not.toContain(c.createThread.name);
+});
+
+test("a live reply arriving during an outstanding history read is not lost", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  await signIn(page, scenario);
+  await text(page, "discussion").click();
+  await expect.poll(phone.online).toBe(true);
+  const initial = phone.events.length;
+  const slow = phone.delayNext(c.listReplies.name);
+  const body = "We have the final caption.";
+  try {
+    await page
+      .getByText("Kicking off the mobile pass", { exact: false })
+      .first()
+      .click();
+    await expect.poll(() => slow.received).toBe(true);
+    await scenario.guest(c.createThread.name, {
+      id: randomUUID(),
+      body,
+      channelId: scenario.channelId,
+      parentThreadId: scenario.threadId,
+    });
+    await expect
+      .poll(() => phone.events.slice(initial))
+      .toContain("thread.created");
+    // Allow the coalescing window to close before returning the older snapshot.
+    await page.waitForTimeout(660);
+  } finally {
+    slow.release();
+  }
+  try {
+    await expect(posted(page, body)).toBeVisible();
+    await expect(
+      page.getByRole("article").filter({ hasText: body }),
+    ).toHaveCount(1);
+    await expect(text(page, "I’ll check the numbers.")).toBeVisible();
+  } finally {
+    await page.screenshot({ path: info.outputPath("92-live-reply.png") });
+  }
+});
+
+test("two edits during a slow reply refresh converge without reopening the conversation", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  const id = randomUUID();
+  const message = "Waiting for a final date.";
+  await scenario.guest(c.createThread.name, {
+    id,
+    parentThreadId: scenario.threadId,
+    channelId: scenario.channelId,
+    body: message,
+  });
+  await thread(page, scenario);
+  await expect.poll(phone.online).toBe(true);
+  await expect(posted(page, message)).toBeVisible();
+  // Let the read receipt and its invalidations finish first. Editing a
+  // reply already visible on the phone should not need a later event.
+  await page.waitForTimeout(1450);
+  const first = "Updated to 15 June.";
+  const latest = "Confirmed for 17 June.";
+  const edit = async (body: string) =>
+    scenario.guest(c.editThread.name, { threadId: id, body });
+  const slow = phone.delayNext(c.listReplies.name);
+  try {
+    await edit(first);
+    await expect.poll(() => slow.received).toBe(true);
+    const start = phone.events.length;
+    await edit(latest);
+    await expect
+      .poll(() => phone.events.slice(start))
+      .toContain("thread.updated");
+    await page.waitForTimeout(650);
+  } finally {
+    slow.release();
+  }
+  await expect(posted(page, latest)).toBeVisible();
+  await expect(posted(page, first)).toHaveCount(0);
+  await expect(posted(page, message)).toHaveCount(0);
+});
+
+test("search opens an older reply in context without moving the answer into a new subthread", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  const rootBody = "Confirm the migration plan";
+  const seed = { channelId: scenario.channelId };
+  const root = c.createThread.output.parse(
+    await scenario.owner(c.createThread.name, {
+      ...seed,
+      id: randomUUID(),
+      body: rootBody,
+    }),
+  );
+  const target = "Zephyr";
+  const child = c.createThread.output.parse(
+    await scenario.guest(c.createThread.name, {
+      ...seed,
+      id: randomUUID(),
+      parentThreadId: root.id,
+      body: target,
+    }),
+  );
+  for (let i = 1; i <= 46; i++) {
+    await scenario.owner(c.createThread.name, {
+      ...seed,
+      id: randomUUID(),
+      parentThreadId: root.id,
+      body: `Deployment note ${i}`,
+    });
+  }
+  await signIn(page, scenario);
+  await button(page, "Search").click();
+  const query = page.getByRole("searchbox").first();
+  await query.fill(target);
+  const result = page.getByRole("button").filter({ hasText: target }).first();
+  await expect(result).toBeVisible();
+  await result.click();
+  await expect(posted(page, target)).toBeInViewport();
+  await page.screenshot({ path: info.outputPath("93-reply-from-search.png") });
+  await expect(posted(page, rootBody)).toBeAttached();
+  const answer = "The migration is on track.";
+  await field(page).fill(answer);
+  await button(page, "Send").click();
+  await expect(posted(page, answer)).toBeVisible();
+  const replies = async (threadId: string) =>
+    c.listReplies.output.parse(
+      await scenario.guest(c.listReplies.name, { threadId }),
+    ).threads;
+  expect((await replies(root.id)).map((v) => v.body)).toContain(answer);
+  expect(await replies(child.id)).toHaveLength(0);
+  await button(page, "Back").click();
+  await expect(query).toHaveValue(target);
+  await expect(result).toBeVisible();
+  expect(phone.commands.filter((n) => n === c.createThread.name)).toHaveLength(
+    1,
+  );
+});
+
+// Exercise the time between tapping Send and the first response. A delayed
+// write must never erase a second draft, even after a retry.
+for (const interrupted of [false, true]) {
+  test(`the next draft stays editable during a ${interrupted ? "failed" : "slow"} send`, async ({
+    page,
+    scenario,
+    phone,
+  }, info) => {
+    await thread(page, scenario);
+    const first = "I will check the June numbers.";
+    const draft = "다음 단계도 확인할게요.";
+    const hold = phone.delayNext(c.createThread.name, "request");
+    const deliveryCount = async () =>
+      c.listReplies.output
+        .parse(
+          await scenario.guest(c.listReplies.name, {
+            threadId: scenario.threadId,
+          }),
+        )
+        .threads.filter((item) => item.body === first).length;
+    try {
+      await field(page).fill(first);
+      await button(page, "Send").click();
+      await expect.poll(() => hold.received).toBe(true);
+      await page.screenshot({ path: info.outputPath("110-sending.png") });
+      await expect(field(page)).toHaveText("");
+      await expect(field(page)).toBeFocused();
+      const pending = page
+        .locator(".m-compose-outbox")
+        .getByText(first, { exact: true });
+      await expect(pending).toHaveCount(1);
+      await expect(posted(page, first)).toHaveCount(0);
+      await field(page).fill(draft);
+      expect(await deliveryCount()).toBe(0);
+      hold.reject = interrupted;
+      hold.release();
+      if (interrupted) {
+        const retry = button(page, "Try again");
+        await expect(retry).toBeVisible();
+        await expect(field(page)).toHaveText(draft);
+        expect(await deliveryCount()).toBe(0);
+        await page.screenshot({ path: info.outputPath("111-failed-send.png") });
+        await retry.click();
+      }
+      await expect.poll(deliveryCount).toBe(1);
+      await expect(pending).toHaveCount(0);
+      await expect(
+        page.getByRole("article").getByText(first, { exact: true }),
+      ).toHaveCount(1);
+      await expect(button(page, "Try again")).toHaveCount(0);
+      expect(
+        phone.commands.filter((n) => n === c.createThread.name),
+      ).toHaveLength(interrupted ? 2 : 1);
+      await expect(field(page)).toHaveText(draft);
+      await button(page, "Back").click();
+      await page
+        .getByText("Kicking off the mobile pass", { exact: false })
+        .first()
+        .click();
+      await expect(field(page)).toHaveText(draft);
+      await expect(posted(page, first)).toHaveCount(1);
+      expect(await deliveryCount()).toBe(1);
+    } finally {
+      hold.release();
+    }
+  });
+}
+
+test("a profile photo is visible after upload, replacement and removal without signing in again", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  await signIn(page, scenario);
+  const open = async () => {
+    await page.locator(".ab-ws").click();
+    await text(page, "Settings").click();
+    await page.getByRole("button", { name: /^Edit profile,/ }).click();
+    await expect(page.getByLabel("Upload photo")).toBeAttached();
+  };
+  const image = page.locator(".photo-edit .f-avatar img").last();
+  const current = async () =>
+    accountCommands.getSession.output.parse(
+      await scenario.owner(accountCommands.getSession.name, {}),
+    ).member.avatar;
+  await open();
+  const upload = async (color: string, previous?: string) => {
+    const thumb = await page.evaluate((fillStyle) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 64;
+      const brush = canvas.getContext("2d");
+      if (!brush) throw Error("No canvas");
+      brush.fillStyle = fillStyle;
+      brush.fillRect(0, 0, 64, 64);
+      return canvas.toDataURL("image/png").split(",")[1] ?? "";
+    }, color);
+    await page.getByLabel("Upload photo").setInputFiles({
+      name: "photo.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(thumb, "base64"),
+    });
+    await expect
+      .poll(current)
+      .toMatch(/^\/api\/avatars\/[a-zA-Z0-9_-]+\?v=[0-9a-f]+$/);
+    await expect(image).toBeVisible();
+    if (previous) await expect(image).not.toHaveAttribute("src", previous);
+    await expect
+      .poll(() => image.evaluate((e: HTMLImageElement) => e.naturalWidth))
+      .toBeGreaterThan(0);
+    return (await image.getAttribute("src")) ?? "";
+  };
+  const first = await upload("#1a3ab1");
+  const prior = await current();
+  const second = await upload("#b13a1a", first);
+  expect(second).not.toEqual(first);
+  expect(await current()).not.toEqual(prior);
+  await page.screenshot({ path: info.outputPath("112-photo.png") });
+  await button(page, "Back").click();
+  await button(page, "Back").click();
+  await open();
+  await expect(image).toHaveAttribute("src", second);
+  await button(page, "Change photo").click();
+  await text(page, "Remove photo").click();
+  await expect.poll(current).toBeFalsy();
+  await expect(image).toHaveCount(0);
+  expect(phone.commands.filter((n) => n === "me.updateProfile")).toHaveLength(
+    3,
+  );
+});
+
+test("also sending one reply to the channel does not opt in the next reply", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  await thread(page, scenario);
+  await field(page).fill(mirrored);
+  const option = page.getByRole("checkbox", { name: /Also send/ });
+  await expect(option).toHaveAttribute("aria-checked", "false");
+  await option.click();
+  await expect(option).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: /Send to thread and/ }).click();
+  await expect(posted(page, mirrored)).toBeVisible();
+  await field(page).fill(replyOnly);
+  await page.screenshot({ path: info.outputPath("113-next-reply.png") });
+  await expect.soft(option).toHaveAttribute("aria-checked", "false");
+  await button(page, "Send").click();
+  await expect(posted(page, replyOnly)).toBeVisible();
+  await checkDestinations(scenario);
+  expect(phone.commands.filter((n) => n === c.createThread.name)).toHaveLength(
+    2,
+  );
+});
+
+test("a public database is readable on a phone without joining or acquiring write access", async ({
+  page,
+  scenario,
+  phone,
+}, info) => {
+  const { membership } = await publicReader(scenario);
+  await signIn(page, {
+    ...scenario,
+    email: scenario.peerEmail,
+    password: scenario.peerPassword,
+  });
+  await page.getByRole("tab", { name: "Data" }).click();
+  const warehouse = text(page, "Warehouse");
+  await expect(warehouse).toBeVisible();
+  await page.screenshot({ path: info.outputPath("134-database-reader.png") });
+  await expect(page.getByText("Join on desktop to view")).toHaveCount(0);
+  await warehouse.click();
+  await text(page, "sales").click();
+  await text(page, "orders").click();
+  await text(page, "1001").click();
+  await expect(
+    dialog(page).getByText("Anna Park", { exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath("135-public-row.png") });
+  expect((await membership())?.my_role).toBeNull();
+  expect(phone.commands).not.toContain("rdb.join");
+  expect(phone.commands).not.toContain("channel.join");
+});
+
+test("a storage outage during launch cannot restore a discarded reply or lose the following draft", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  await thread(page, scenario);
+  const older = "Check the Tuesday launch.";
+  const body = "Please send the field notes, not the earlier copy.";
+  const next = "I will follow up with accounting.";
+  await field(page).fill(older);
+  await button(page, "Back").click();
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("simulate-loss")) {
+      Object.defineProperty(window, "indexedDB", {
+        value: undefined,
+        configurable: true,
+      });
+    }
+  });
+  async function reopen(unavailable: boolean) {
+    await page.evaluate((offline) => {
+      if (offline) sessionStorage.setItem("simulate-loss", "1");
+      else sessionStorage.removeItem("simulate-loss");
+    }, unavailable);
+    await page.reload();
+    await text(page, "discussion").click();
+    await page
+      .getByText("Kicking off the mobile pass", { exact: false })
+      .first()
+      .click();
+    await expect(text(page, "I’ll check the numbers.")).toBeVisible();
+  }
+  await reopen(true);
+  const hold = phone.delayNext(c.createThread.name, "request");
+  try {
+    await field(page).fill(body);
+    await button(page, "Send").click();
+    await expect.poll(() => hold.received).toBe(true);
+    hold.reject = true;
+    hold.release();
+    await expect(button(page, "Try again")).toBeVisible();
+    await field(page).fill(next);
+    await reopen(false);
+    await expect(field(page)).toHaveText(next);
+    await button(page, "Try again").click();
+    await expect(posted(page, body)).toHaveCount(1);
+    await expect(field(page)).toHaveText(next);
+    const stored = c.listReplies.output.parse(
+      await scenario.guest(c.listReplies.name, { threadId: scenario.threadId }),
+    );
+    expect(stored.threads.filter((t) => t.body === body)).toHaveLength(1);
+    expect(
+      stored.threads.some((t) => t.body === older || t.body === next),
+    ).toBe(false);
+    await reopen(true);
+    await field(page).fill("Drop the placeholder");
+    await field(page).clear();
+    await reopen(false);
+    await expect(field(page)).toHaveText("");
+    await expect(button(page, "Try again")).toHaveCount(0);
+    expect(
+      phone.commands.filter((n) => n === c.createThread.name),
+    ).toHaveLength(2);
+  } finally {
+    hold.release();
+  }
+});

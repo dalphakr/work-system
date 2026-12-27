@@ -78,8 +78,10 @@ test("installed Android app signs in, reads and writes using native transport", 
     await appPage.getByText("Campaign review").click();
     await expect(appPage.getByText("I’ll check the numbers.")).toBeVisible();
     await screenshot("detail");
-    await appPage.locator("textarea").click();
-    await appPage.locator("textarea").fill("모바일 답글 · June 2026 👍");
+    await appPage.locator("[role=textbox][contenteditable=true]").click();
+    await appPage
+      .locator("[role=textbox][contenteditable=true]")
+      .fill("모바일 답글 · June 2026 👍");
     await screenshot("composer");
     await appPage.getByRole("button", { name: "Send", exact: true }).click();
     await expect(
@@ -101,9 +103,7 @@ test("installed Android app signs in, reads and writes using native transport", 
     await appPage.getByRole("button", { name: "Close", exact: true }).click();
     await appPage.getByRole("button", { name: "Back", exact: true }).click();
     await appPage.getByRole("button", { name: "Back", exact: true }).click();
-    await appPage
-      .getByRole("button", { name: "Project Files", exact: true })
-      .click();
+    await appPage.getByRole("tab", { name: "Files", exact: true }).click();
     await appPage.getByText("Project flow", { exact: true }).click();
     await appPage.getByText("release notes.md").click();
     await expect(appPage.getByText("Release notes.")).toBeVisible();
@@ -113,14 +113,14 @@ test("installed Android app signs in, reads and writes using native transport", 
       appPage.getByText("Project flow", { exact: true }),
     ).toBeVisible();
     await screenshot("restored");
-    await appPage.locator(".m-workspace").click();
+    await appPage.locator(".ab-ws").click();
     await appPage
       .getByRole("button", { name: "Sign out", exact: true })
       .click();
     await appPage
       .getByRole("button", { name: "Sign out", exact: true })
       .click();
-    await expect(appPage.getByText("Connect to a workspace")).toBeVisible();
+    await expect(appPage.getByText("Connect to your workspace")).toBeVisible();
   } finally {
     await screenshot("last");
     adb("reverse", "--remove", socket);

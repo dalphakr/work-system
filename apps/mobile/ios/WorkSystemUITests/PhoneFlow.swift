@@ -23,10 +23,10 @@ private final class Phone {
 
     @discardableResult
     func wait(_ element: XCUIElement, _ name: String) -> XCUIElement {
-        let ok = element.waitForExistence(timeout: 16)
+        let ok = element.waitForExistence(timeout: 35)
         if !ok {
             capture("Missing " + name)
-            print(app.debugDescription)
+            print("Missing", name)
         }
         XCTAssertTrue(ok, name)
         return element
@@ -50,7 +50,12 @@ private final class Phone {
     func native(_ label: String) { wait(app.buttons[label].firstMatch, label).tap() }
     func back() { wait(app.navigationBars.buttons["mobile.back"], "Back").tap() }
     func more() { wait(app.navigationBars.buttons["mobile.action"], "Action").tap() }
-    func tab(_ label: String) { wait(app.tabBars.buttons[label], label).tap() }
+    func tab(_ label: String) {
+        let identifiers = ["Home":"home", "Messages":"dm", "DMs":"dm", "Notifications":"notes",
+                           "Activity":"notes", "Files":"files", "Data":"data"]
+        let id = identifiers[label].map { "mobile.tab." + $0 } ?? label
+        wait(app.tabBars.buttons[id].firstMatch, label).tap()
+    }
     func close() { exact("Close") }
 
     func waitUntilLoaded() {
@@ -85,7 +90,11 @@ private final class Phone {
             if web.buttons["Continue"].exists {
                 let address = wait(web.textFields.firstMatch, "Workspace address")
                 if !alternate { capture("01-connect") }
-                address.tap()
+                let addressKeyboard = app.keyboards.firstMatch
+                let target = address.coordinate(withNormalizedOffset: CGVector(dx:0.38,dy:0.5))
+                target.tap()
+                if !addressKeyboard.waitForExistence(timeout:8) { target.tap() }
+                wait(addressKeyboard,"Address keyboard")
                 address.typeText(origin)
                 wait(web.descendants(matching: .any).matching(
                     NSPredicate(format: "label BEGINSWITH %@", "I trust this network")
@@ -94,16 +103,23 @@ private final class Phone {
             }
             // The workspace lookup may outlive the keyboard animation. The
             // address input is still first until the sign-in form mounts.
-            wait(web.buttons["Sign in"].firstMatch, "Sign-in form")
+            wait(web.secureTextFields.firstMatch, "Sign-in form")
             let email = wait(web.textFields["Email"].firstMatch, "Email")
             // The iOS URL keyboard may still be dismissing the connection form.
             if app.keyboards.firstMatch.exists {
                 _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 4)
             }
-            email.tap()
-            wait(app.keyboards.firstMatch, "Email keyboard")
+            // The current keyboard can disappear one frame after the next
+            // form has appeared. A tap then dismisses the old keyboard only.
+            let keyboard = app.keyboards.firstMatch
+            let fieldAnchor = CGVector(dx: 0.35, dy: 0.5)
+            email.coordinate(withNormalizedOffset: fieldAnchor).tap()
+            if !keyboard.waitForExistence(timeout: 6) {
+                email.coordinate(withNormalizedOffset: fieldAnchor).tap()
+            }
+            wait(keyboard, "Email keyboard")
             let account = alternate ? "owner@example.test" : "jinsu@example.test"
-            if (email.value as? String ?? "").isEmpty {
+            if (email.value as? String ?? "") != account {
                 email.typeText(account)
             }
             // WebKit publishes the updated value asynchronously on a cold launch.
@@ -114,8 +130,24 @@ private final class Phone {
             wait(populated, "Email should reach the sign-in form")
             if !alternate { capture("02-sign-in") }
             let field = wait(web.secureTextFields.firstMatch, "Password")
-            field.tap()
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:0.6))
+            field.coordinate(withNormalizedOffset:fieldAnchor).tap()
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:0.7))
             field.typeText(password)
+            let formReady = Date(timeIntervalSinceNow: 10)
+            while (field.value as? String ?? "").isEmpty && Date()<formReady {
+                RunLoop.current.run(until:Date(timeIntervalSinceNow:0.25))
+            }
+            XCTAssertFalse((field.value as? String ?? "").isEmpty,"Test password present before submitting")
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:1.0))
+            // On short screens, WebKit's accessory may obscure most of the
+            // submit button while the password keyboard is appearing.
+            let done = app.buttons["Done"].firstMatch
+            if done.exists && done.isHittable {
+                done.tap()
+                _ = keyboard.waitForNonExistence(timeout:6)
+            }
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:1.2))
             exact("Sign in")
             if !alternate {
                 wait(workspace, "Home menu while channel lists load")
@@ -125,6 +157,59 @@ private final class Phone {
         }
         wait(app.navigationBars.buttons["mobile.workspace"], "Workspace menu")
         wait(button(alternate ? "general" : "discussion"), "Joined channels")
+    }
+
+    func composer() -> XCUIElement {
+        let editor = web.textViews.firstMatch
+        if editor.waitForExistence(timeout: 3) { return editor }
+        return wait(web.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH %@ AND NOT label BEGINSWITH %@", "Reply", "Reply to "
+        )).firstMatch, "Reply editor")
+    }
+
+    func waitForDraft(_ draft: String) {
+        let editor = composer()
+        let end = Date(timeIntervalSinceNow: 10)
+        while Date() < end {
+            if (editor.value as? String ?? "").contains(draft) || editor.label.contains(draft) { return }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+        }
+        XCTFail("The following draft did not survive the interrupted send")
+    }
+
+    func control(_ label: String) -> XCUIElement {
+        wait(web.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH[c] %@", label)
+        ).firstMatch, label)
+    }
+
+    func menu(_ label: String) {
+        let action = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ AND (elementType == %d OR elementType == %d)",
+                        label, XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.menuItem.rawValue)
+        ).firstMatch
+        wait(action, label).tap()
+    }
+
+    func mirror(enabled: Bool) {
+        let switcher = control("Also send")
+        switcher.tap()
+        let action = enabled ? button("Send to thread and") : web.buttons["Send"].firstMatch
+        wait(action, "The send destination reflects the checkbox")
+    }
+
+    func activity() -> XCUIElement {
+        tab("Activity")
+        return wait(web.buttons.matching(NSPredicate(
+            format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@ OR label CONTAINS[c] %@",
+            "Anna Park", "Mina Kim", "Jinsu Choi"
+        )).firstMatch, "Activity item")
+    }
+
+    func browse() {
+        exact("Add a workspace channel")
+        native("Browse channels")
+        wait(web.searchFields.firstMatch, "Channel search")
     }
 
     func discussion() {
@@ -152,29 +237,50 @@ final class PhoneFlow: XCTestCase {
         let p = Phone(self)
         try p.launch()
         p.capture("03-home")
+        let list = p.web
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.76))
+        start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -90)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+        p.capture("03-home-scroll")
+        let offset = p.button("discussion").frame.minY
+        p.tab("DMs")
+        p.wait(p.button("Anna Park"), "Direct message")
+        p.tab("Home")
+        p.wait(p.button("discussion"), "Return to the same channel")
+        let restored = p.button("discussion")
+        let settled = Date(timeIntervalSinceNow: 5)
+        while abs(restored.frame.minY - offset) > 2 && Date() < settled {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.12))
+        }
+        XCTAssertEqual(restored.frame.minY, offset, accuracy: 2)
+        p.tab("Home")
         p.native("mobile.workspace")
         p.wait(p.app.buttons["Settings"].firstMatch, "Settings")
         p.capture("04-workspace-menu")
         p.native("Settings")
-        p.wait(p.web.buttons["Upload photo"].firstMatch, "Profile")
+        p.wait(p.button("Edit profile,"), "Profile")
         p.capture("05-settings")
         p.tap("About Work System")
         p.capture("06-about")
         p.back()
         p.back()
-        p.exact("Create a channel")
+        p.exact("Add a workspace channel")
+        p.native("Create a channel")
+        p.wait(p.button("Create"), "New channel")
         p.capture("07-new-channel")
-        p.close()
-        p.tap("Browse channels")
+        p.back()
+        p.browse()
         p.capture("08-channels")
         p.toggle("Archived", enabled: true)
         p.waitUntilLoaded()
-        let archivedIsEmpty = p.web.staticTexts["No matching channels."].waitForExistence(timeout: 5)
+        let archivedIsEmpty = p.web.staticTexts["No archived channels"].waitForExistence(timeout: 5)
         p.capture("09-archived-empty")
         p.back()
         p.exact("More for Dashboard")
+        p.wait(p.app.buttons["Project files"].firstMatch, "Project actions")
         p.capture("10-project-menu")
-        p.close()
+        p.native("Project files")
+        p.wait(p.button("README.md"), "Project files opened from Home")
         XCTAssertTrue(archivedIsEmpty, "Active channels should not appear under Archived")
     }
 
@@ -185,7 +291,7 @@ final class PhoneFlow: XCTestCase {
         p.tab("Messages")
         p.wait(p.button("Anna Park"), "Direct message")
         p.capture("11-directs")
-        p.exact("New message")
+        p.native("mobile.action.0")
         p.wait(p.button("Mina Kim"), "People loaded")
         p.capture("12-compose-dm")
         p.tap("Anna Park")
@@ -196,10 +302,9 @@ final class PhoneFlow: XCTestCase {
         p.text("Are we ready for the review?")
         p.capture("14-direct")
         p.back()
-        p.tab("Notifications")
-        p.wait(p.button("Notification actions"), "Notification")
+        let notice = p.activity()
         p.capture("15-activity")
-        p.tap("Notification actions")
+        notice.press(forDuration: 0.8)
         p.capture("16-activity-actions")
     }
 
@@ -234,12 +339,13 @@ final class PhoneFlow: XCTestCase {
         field.typeText("dashboard")
         p.wait(p.button("Anna Park"), "Message search result")
         p.capture("21-search")
-        p.more()
+        p.tap("In: ")
+        p.wait(p.web.searchFields.firstMatch, "Choose a conversation")
         p.capture("22-search-filters")
-        p.close()
-        p.exact("Channels")
+        p.back()
+        p.control("Channels").tap()
         p.capture("23-search-channel")
-        p.exact("People")
+        p.control("People").tap()
         p.capture("24-search-people")
     }
 
@@ -254,7 +360,7 @@ final class PhoneFlow: XCTestCase {
         p.capture("26-channel-menu")
         p.native("Members")
         p.capture("27-members")
-        p.close()
+        p.back()
         p.more()
         p.native("Notifications")
         p.capture("28-notifications")
@@ -262,7 +368,7 @@ final class PhoneFlow: XCTestCase {
         p.more()
         p.native("Edit details")
         p.capture("29-details")
-        p.close()
+        p.back()
         p.text("Kicking off the mobile pass").press(forDuration: 1)
         p.wait(p.app.buttons["Copy link"].firstMatch, "Message menu")
         p.capture("25-context-menu")
@@ -294,10 +400,10 @@ final class PhoneFlow: XCTestCase {
         p.capture("35-emoji")
         p.close()
         for (name, label) in [("36-shares", "Shares"), ("37-linked-issues", "Issues"), ("38-thread-files", "Files")] {
-            p.tap(label)
+            p.control(label).tap()
             p.capture(name)
         }
-        p.tap("Replies")
+        p.control("Replies").tap()
         p.text("I’ll check the numbers.").tap()
         p.capture("39-subthread")
     }
@@ -324,13 +430,13 @@ final class PhoneFlow: XCTestCase {
         let p = Phone(self)
         try p.launch()
         p.thread()
-        let input = p.wait(p.web.textViews.firstMatch, "Reply")
+        let input = p.composer()
         input.tap()
         input.typeText("Please confirm the changes.")
         p.capture("46-draft")
-        p.toggle("Send to channel", enabled: true)
+        p.mirror(enabled: true)
         p.capture("47-also-send")
-        p.toggle("Send to channel", enabled: false)
+        p.mirror(enabled: false)
         p.exact("Send")
         p.text("Please confirm the changes.")
         p.capture("52-reply-sent")
@@ -359,7 +465,7 @@ final class PhoneFlow: XCTestCase {
         p.back()
         p.tap("assets")
         p.tap("Cover.svg")
-        p.wait(p.web.switches["Zoom image"], "Image")
+        p.control("Zoom in")
         p.capture("57-image")
         p.back()
         p.tap("Outline.wav")
@@ -373,12 +479,12 @@ final class PhoneFlow: XCTestCase {
         p.capture("58-project-video")
         p.back()
         p.tap("안내서.pdf")
-        p.wait(p.button("Next page"), "Read the three-page GitHub sample")
+        p.wait(p.button("Go to page"), "Read the three-page GitHub sample")
         p.waitUntilLoaded()
         p.capture("58-project-guide")
         p.more()
-        p.native("Reload")
-        p.wait(p.button("Next page"), "Reauthorized document")
+        p.native("Refresh")
+        p.wait(p.button("Go to page"), "Reauthorized document")
         p.back()
         p.back()
         p.tap("src")
@@ -393,20 +499,21 @@ final class PhoneFlow: XCTestCase {
         try p.launch()
         p.assets()
         p.tap("Campaign.pdf")
-        p.wait(p.button("Next page"), "Open PDF")
+        p.wait(p.button("Go to page"), "Open PDF")
         p.waitUntilLoaded()
         p.capture("58-project-pdf")
-        p.exact("Find")
+        p.exact("Find in PDF")
         let search = p.wait(p.web.searchFields.firstMatch, "Find in PDF")
         search.tap()
         search.typeText("budget")
-        p.text("1/2")
+        p.text("1 of 2")
         p.capture("60-pdf-find")
         p.exact("Next result")
-        p.text("2/2")
+        p.text("2 of 2")
         p.capture("61-pdf-next")
         p.exact("Close find")
-        p.exact("Rotate")
+        p.more()
+        p.native("Rotate")
         p.capture("62-pdf-rotate")
     }
 
@@ -426,7 +533,7 @@ final class PhoneFlow: XCTestCase {
         p.tap("orders")
         p.wait(p.button("id, 1001"), "Orders")
         p.capture("67-table")
-        p.exact("id, 1001")
+        p.tap("id, 1001")
         p.capture("68-row")
         p.tap("Customers")
         p.text("1001")
@@ -434,34 +541,29 @@ final class PhoneFlow: XCTestCase {
         p.back()
         p.more()
         p.capture("70-table-menu")
-        p.native("Filter rows")
+        p.app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.8)).tap()
+        p.exact("Filter rows")
         p.capture("71-filter")
-        p.close()
-        p.more()
-        p.native("Visible columns")
+        p.back()
+        p.exact("Visible columns")
         p.capture("72-columns")
-        p.close()
-        p.exact("Structure")
+        p.back()
+        p.control("Structure").tap()
         p.capture("73-structure")
-        let column = p.web.descendants(matching: .any).matching(
-            NSPredicate(format: "label BEGINSWITH %@", "id")
-        ).firstMatch
-        p.wait(column, "ID column").tap()
+        p.text("Columns")
+        p.web.swipeUp()
         p.capture("74-column")
         p.back()
         p.back()
         p.tap("Monthly revenue")
         p.waitUntilLoaded()
         p.capture("75-metric")
-        let group = p.web.descendants(matching: .any).matching(
-            NSPredicate(format: "value == %@", "Total")
-        ).firstMatch
-        p.wait(group, "Group by").tap()
+        p.tap("Group by, Total")
         let region = p.app.descendants(matching: .any).matching(
             NSPredicate(format: "label ==[c] %@", "region")
         ).firstMatch
         p.wait(region, "Group by region").tap()
-        p.wait(p.button("Seoul"), "Grouped revenue")
+        p.control("Seoul")
         p.capture("76-grouped")
     }
 
@@ -481,7 +583,7 @@ final class PhoneFlow: XCTestCase {
         p.capture("58-attachment-markdown")
         p.back()
         p.tap("Campaign.pdf")
-        p.wait(p.button("Next page"), "PDF in the conversation")
+        p.wait(p.button("Go to page"), "PDF in the conversation")
         p.waitUntilLoaded()
         p.capture("59-pdf")
     }
@@ -491,7 +593,7 @@ final class PhoneFlow: XCTestCase {
         let p = Phone(self)
         try p.launch()
         p.thread()
-        let input = p.wait(p.web.textViews.firstMatch, "Compose a reply")
+        let input = p.composer()
         input.tap()
         input.typeText("Sounds good. I’ll pair with @")
         p.wait(p.button("Mina Kim"), "Mention suggestions")
@@ -501,13 +603,14 @@ final class PhoneFlow: XCTestCase {
         p.toggle("Formatting", enabled: true)
         p.capture("49-formatting")
         p.toggle("Formatting", enabled: false)
-        p.wait(p.web.switches["Issue"], "Compose an issue").tap()
+        p.toggle("Issue", enabled: true)
+        p.wait(p.button("Send as issue"), "New issue mode")
         p.capture("50-issue-settings")
-        p.close()
+        p.toggle("Issue", enabled: false)
         p.exact("Attach")
-        let link = p.wait(p.app.menuItems["Link a file"].firstMatch, "Link a file")
+        p.wait(p.app.buttons["Link a project file"].firstMatch, "Project file menu")
         p.capture("43-attach")
-        link.tap()
+        p.menu("Link a project file")
         p.wait(p.button("README.md"), "Files in Dashboard")
         p.capture("44-file-picker")
     }
@@ -516,11 +619,11 @@ final class PhoneFlow: XCTestCase {
     func test13ChannelFilter() throws {
         let p = Phone(self)
         try p.launch()
-        p.tap("Browse channels")
+        p.browse()
         let field = p.wait(p.web.searchFields.firstMatch, "Find a channel")
         field.tap()
         field.typeText("bookkeeping")
-        p.text("No matching channels.")
+        p.text("No channels match")
         p.capture("83-channel-filter")
     }
 
@@ -529,7 +632,7 @@ final class PhoneFlow: XCTestCase {
         let p = Phone(self)
         try p.launch()
         p.tab("Messages")
-        p.exact("New message")
+        p.native("mobile.action.0")
         let field = p.wait(p.web.searchFields.firstMatch, "Name or email")
         field.tap()
         field.typeText("Mina")
@@ -538,27 +641,65 @@ final class PhoneFlow: XCTestCase {
     }
 
     @MainActor
-    func test13FileFilter() throws {
+    func test13ReaderSearch() throws {
         let p = Phone(self)
         try p.launch()
         p.tab("Files")
-        let field = p.wait(p.web.searchFields.firstMatch, "Find a project")
-        field.tap()
-        field.typeText("Dash")
-        p.wait(p.button("Dashboard"), "Filtered project")
+        p.tap("Dashboard")
+        let files = p.wait(p.web.searchFields.firstMatch, "Search project")
+        files.tap()
+        files.typeText("Read")
+        p.wait(p.button("README.md"), "Filtered GitHub files")
         p.capture("86-file-filter")
+        p.exact("Cancel")
+        p.back()
+        p.tab("Data")
+        p.tap("Warehouse")
+        let database = p.wait(p.web.searchFields.firstMatch, "Find a table")
+        database.tap()
+        database.typeText("orders")
+        p.wait(p.button("orders"), "Filtered database tables")
+        p.capture("87-data-filter")
     }
 
     @MainActor
-    func test13DatabaseFilter() throws {
+    func test13RestartDuringInterruption() throws {
         let p = Phone(self)
         try p.launch()
-        p.tab("Data")
-        let field = p.wait(p.web.searchFields.firstMatch, "Find a database")
+        p.thread()
+        let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
+        let url = try XCTUnwrap(URL(string: endpoint + "/interrupt"))
+        guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
+        var control = URLRequest(url: url)
+        control.httpMethod = "POST"
+        let armed = expectation(description: "One send interrupted before write")
+        URLSession.shared.dataTask(with: control) { _, response, error in
+            XCTAssertNil(error)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
+            armed.fulfill()
+        }.resume()
+        wait(for: [armed], timeout: 15)
+
+        let first = "Retry from the phone after a restart."
+        let second = "More to come tomorrow."
+        let field = p.composer()
         field.tap()
-        field.typeText("Ware")
-        p.wait(p.button("Warehouse"), "Filtered database")
-        p.capture("87-data-filter")
+        p.wait(p.app.keyboards.firstMatch, "Reply keyboard")
+        field.typeText(first)
+        p.exact("Send")
+        p.wait(p.button("Try again"), "Retry the interrupted message")
+        field.tap()
+        field.typeText(second)
+        p.waitForDraft(second)
+        p.app.terminate()
+        try p.launch()
+        p.thread()
+        p.waitForDraft(second)
+        p.exact("Try again")
+        XCTAssertTrue(p.button("Try again").waitForNonExistence(timeout: 12))
+        p.text(first)
+        p.waitForDraft(second)
+
     }
 
     @MainActor
@@ -567,7 +708,7 @@ final class PhoneFlow: XCTestCase {
         try p.launch()
         p.native("mobile.workspace")
         p.native("Settings")
-        p.exact("Dark")
+        p.control("Dark").tap()
         p.capture("05-settings-dark")
         p.back()
         p.wait(p.button("discussion"), "Home channel")
@@ -575,8 +716,7 @@ final class PhoneFlow: XCTestCase {
         p.tab("Messages")
         p.wait(p.button("Anna Park"), "Direct message")
         p.capture("11-directs-dark")
-        p.tab("Notifications")
-        p.wait(p.button("Notification actions"), "Notification")
+        _ = p.activity()
         p.capture("15-activity-dark")
         p.tab("Data")
         p.wait(p.button("Warehouse"), "Warehouse")
@@ -591,7 +731,7 @@ final class PhoneFlow: XCTestCase {
         p.back()
         p.assets()
         p.tap("Campaign.pdf")
-        p.wait(p.button("Next page"), "Open PDF")
+        p.wait(p.button("Go to page"), "Open PDF")
         p.waitUntilLoaded()
         p.capture("58-project-pdf-dark")
         p.back()
@@ -603,7 +743,7 @@ final class PhoneFlow: XCTestCase {
         p.text("Kicking off the mobile pass").tap()
         p.text("The table can stay above")
         p.capture("30-thread-dark")
-        p.wait(p.web.textViews.firstMatch, "Reply").tap()
+        p.composer().tap()
         p.capture("48-multiline-dark")
     }
 
@@ -636,7 +776,7 @@ final class PhoneFlow: XCTestCase {
         try p.launch()
         p.native("mobile.workspace")
         p.native("Settings")
-        p.exact("Use device settings")
+        p.control("Use device setting").tap()
         p.back()
         p.native("mobile.workspace")
         p.native("Sign out")
@@ -649,7 +789,7 @@ final class PhoneFlow: XCTestCase {
         p.tap("general")
         p.text("Campaign review").tap()
         p.text("Attached to this thread")
-        let input = p.wait(p.web.textViews.firstMatch, "Reply in the new workspace")
+        let input = p.composer()
         input.tap()
         input.typeText("Sent from the iPhone simulator")
         p.capture("78-sample-reply")

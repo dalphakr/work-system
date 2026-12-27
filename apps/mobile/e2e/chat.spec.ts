@@ -12,6 +12,7 @@ test("mobile uses the workspace protocol for posts, replies and reactions", asyn
   workspaceURL,
   project,
 }, info) => {
+  page.setDefaultTimeout(9500);
   const client = await playwright.request.newContext();
   const host = await browserHost(page, client, workspaceURL);
   const shot = async (name: string) =>
@@ -58,24 +59,21 @@ test("mobile uses the workspace protocol for posts, replies and reactions", asyn
     await expect(page.getByText("Project flow", { exact: true })).toBeVisible();
     await shot("home");
     await page
-      .getByRole("button", { name: channel.name, exact: true })
-      .last()
+      .getByRole("region", { name: "Project flow" })
+      .getByRole("button", { name: `# ${channel.name}`, exact: false })
       .click();
     await expect(
       page.getByText("Planning the June release", { exact: false }).first(),
     ).toBeVisible();
     await expect(page.getByText("Not for the mobile timeline")).toHaveCount(0);
     await shot("channel");
-    await page
-      .getByText("Planning the June release", { exact: false })
-      .first()
-      .click();
+    await page.getByRole("button", { name: "1 reply", exact: true }).click();
     await expect(
       page.getByText("The summary is ready to share."),
     ).toBeVisible();
     await shot("thread");
-    const textarea = page.locator("textarea");
-    await textarea.fill("Hello from mobile");
+    const editor = page.locator("[contenteditable=true][role=textbox]").last();
+    await editor.fill("Hello from mobile");
     await shot("compose");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(
@@ -85,7 +83,7 @@ test("mobile uses the workspace protocol for posts, replies and reactions", asyn
       .getByRole("button", { name: "Add reaction", exact: true })
       .first()
       .click();
-    await page.getByPlaceholder("Find emoji").fill("thumbsup");
+    await page.getByPlaceholder("Search emoji").fill("thumbsup");
     await page.getByRole("button", { name: "👍", exact: true }).first().click();
     await expect(
       page.getByRole("button", { name: "👍 1", exact: true }),
@@ -103,12 +101,20 @@ test("mobile uses the workspace protocol for posts, replies and reactions", asyn
     await expect(
       page.getByText("Incoming over the event stream"),
     ).toBeVisible();
-    await textarea.fill("Resend once after a lost response");
+    await editor.fill("Resend once after a lost response");
     host.loseResponse();
     await page.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(page.getByRole("alert")).toContainText("The reply was lost");
-    await page.getByRole("button", { name: "Try again" }).click();
-    await expect(textarea).toHaveValue("");
+    // The event stream may reconcile a committed message before the failed
+    // request returns. Retrying a visible failure must reuse its original ID.
+    const again = page.getByRole("button", { name: "Try again", exact: true });
+    const sent = page
+      .getByRole("article")
+      .getByText("Resend once after a lost response", { exact: true });
+    await expect(again.or(sent).first()).toBeVisible();
+    if (await again.isVisible()) await again.click();
+    await expect(sent).toHaveCount(1);
+    await expect(again).toHaveCount(0);
+    await expect(editor).toHaveText("");
     const timeline = c.listThreads.output.parse(
       await post(c.listThreads.name, { channelId }),
     );
@@ -118,9 +124,7 @@ test("mobile uses the workspace protocol for posts, replies and reactions", asyn
       ),
     ).toHaveLength(1);
     await page.getByRole("button", { name: "Back", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Project Files", exact: true })
-      .click();
+    await page.getByRole("tab", { name: "Files", exact: true }).click();
     await page.getByText("Project flow", { exact: true }).click();
     await page.getByText("release notes.md").click();
     await expect(page.getByText("Release notes.")).toBeVisible();
@@ -135,7 +139,8 @@ test("mobile uses the workspace protocol for posts, replies and reactions", asyn
     ).toBe(true);
     expect(host.errors).toEqual([]);
   } finally {
-    if (!page.isClosed()) await shot("last");
+    if (!page.isClosed() && info.status !== info.expectedStatus)
+      await shot("last").catch(() => {});
     if (host.errors.length) console.log("Browser errors", host.errors);
     host.close();
     await client.dispose();

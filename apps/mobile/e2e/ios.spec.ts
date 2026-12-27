@@ -52,7 +52,22 @@ test("the native iPhone app talks to the same workspace as Android", async ({
   // simulator has opened the thread. A cached first page cannot pass.
   const path = "/" + randomUUID();
   let posted = false;
+  let interrupted = false;
   const peer = createServer(async (request, response) => {
+    if (
+      request.method === "POST" &&
+      request.url === `${path}/interrupt` &&
+      !interrupted
+    ) {
+      interrupted = true;
+      try {
+        const armed = await scenario.rejectNextPost();
+        response.writeHead(armed === "rejection-ready" ? 204 : 500).end();
+      } catch {
+        response.writeHead(500).end();
+      }
+      return;
+    }
     if (request.method !== "POST" || request.url !== path || posted) {
       response.writeHead(404).end();
       return;
@@ -93,6 +108,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     const [code] = await once(child, "exit");
     expect.soft(code).toBe(0);
     expect.soft(posted).toBe(true);
+    expect.soft(interrupted).toBe(true);
   } finally {
     peer.closeAllConnections();
     peer.close();
@@ -110,6 +126,19 @@ test("the native iPhone app talks to the same workspace as Android", async ({
         v.authorId === scenario.peerId,
     ),
   ).toHaveLength(1);
+  const received = c.listReplies.output.parse(
+    await scenario.guest(c.listReplies.name, { threadId: scenario.threadId }),
+  );
+  expect(
+    received.threads.filter(
+      (t) =>
+        t.authorId === scenario.memberId &&
+        t.body === "Retry from the phone after a restart.",
+    ),
+  ).toHaveLength(1);
+  expect(
+    received.threads.some((t) => t.body === "More to come tomorrow."),
+  ).toBe(false);
   const other = c.listReplies.output.parse(
     await alternate(c.listReplies.name, { threadId: root.id }),
   );
