@@ -613,7 +613,7 @@ test("a rejected project link keeps its ID when another phone replies during the
       ).threads;
     const deliveries = async () =>
       (await rows()).filter((row) => row.body.includes(marked));
-    await input(a).fill(marked + " ");
+    await input(a).fill(`${marked} `);
     await press(owner, a.getByRole("button", { name: "Attach", exact: true }));
     await text(a, "Link a project file").click();
     const picker = a.getByRole("dialog").last();
@@ -638,7 +638,7 @@ test("a rejected project link keeps its ID when another phone replies during the
     expect(await deliveries()).toHaveLength(0);
     await input(a).fill(followup);
     // The editable uses <br> between lines. textContent drops those breaks.
-    await expect.poll(() => input(a).innerText()).toBe(followup);
+    await expect(input(a)).toHaveJSProperty("innerText", followup);
     leave(owner);
     await input(b).fill(fromMember);
     await press(member, b.getByRole("button", { name: "Send", exact: true }));
@@ -647,7 +647,7 @@ test("a rejected project link keeps its ID when another phone replies during the
       .toHaveLength(1);
     await resume(owner);
     await expect(text(a, fromMember)).toBeVisible();
-    await expect.poll(() => input(a).innerText()).toBe(followup);
+    await expect(input(a)).toHaveJSProperty("innerText", followup);
     await expect(retry).toBeVisible();
     expect(await deliveries()).toHaveLength(0);
     await retry.scrollIntoViewIfNeeded();
@@ -658,7 +658,7 @@ test("a rejected project link keeps its ID when another phone replies during the
     await incoming.getByText("Campaign.pdf", { exact: true }).click();
     await expect(b.locator(".m-pdf-paper canvas").first()).toBeVisible();
     await expect(pending).toHaveCount(0);
-    await expect.poll(() => input(a).innerText()).toBe(followup);
+    await expect(input(a)).toHaveJSProperty("innerText", followup);
     const final = await deliveries();
     expect(final.map((row) => row.id)).toEqual([id]);
     expect(final[0]?.file_mentions).toMatchObject([
