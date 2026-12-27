@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Channel, Thread } from "./api";
-import { messageOf } from "./api";
+import { messageOf, unavailable } from "./api";
 import { DocumentBody } from "./body";
 import { Composer, IssueSettings } from "./composer";
 import { statusIcons, statusNames } from "./composer-issue";
@@ -298,20 +298,24 @@ function Delete({ post }: { post: Thread }) {
   );
 }
 
-function Edit({ post }: { post: Thread }) {
+function EditFallback({ post }: { post: Thread }) {
   const state = useRead(c.getChannel, { channelId: post.channelId }),
     ui = useApp();
+  const denied =
+    unavailable(state.error) ||
+    (state.data && (!state.data.canPost || state.data.archived));
+  useEffect(() => {
+    if (denied) ui.close();
+  }, [denied, ui.close]);
+  if (denied) return null;
+  if (!state.data) return <State query={state} />;
   return (
-    <State query={state}>
-      {state.data && (
-        <Composer
-          channel={state.data}
-          edit={post}
-          onSent={ui.close}
-          cancel={ui.close}
-        />
-      )}
-    </State>
+    <Composer
+      channel={state.data}
+      edit={post}
+      onSent={ui.close}
+      cancel={ui.close}
+    />
   );
 }
 
@@ -572,6 +576,7 @@ export function useMessageMenu(
   onReply?: () => void,
   onMarkUnread?: () => void,
   issueIdentifier?: string,
+  onEdit?: (post: Thread) => void,
 ) {
   const ui = useApp(),
     copy = useCopy(),
@@ -733,7 +738,12 @@ export function useMessageMenu(
       title: "Edit",
       icon: PencilIcon,
       image: "pencil",
-      run: () => open("Edit message", <Edit post={post} />),
+      run: () => {
+        if (onEdit) {
+          ui.close();
+          onEdit(post);
+        } else ui.show("Edit message", <EditFallback post={post} />);
+      },
     });
   if (issue && (!issueIdentifier || issueIdentifier === issue.identifier)) {
     const title = `Issue ${issue.identifier}`;
@@ -812,6 +822,7 @@ export function PostActions({
   issueIdentifier,
   onReply,
   onMarkUnread,
+  onEdit,
 }: {
   post: Thread;
   channel?: Channel;
@@ -820,6 +831,7 @@ export function PostActions({
   issueIdentifier?: string;
   onReply?: () => void;
   onMarkUnread?: () => void;
+  onEdit?: (post: Thread) => void;
 }) {
   const ui = useApp();
   const [expanded, expand] = useState(false);
@@ -829,6 +841,7 @@ export function PostActions({
     onReply,
     onMarkUnread,
     issueIdentifier,
+    onEdit,
   );
   const when = post.publishedAt ?? post.createdAt;
   return (

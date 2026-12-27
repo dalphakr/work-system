@@ -723,6 +723,27 @@
 .m-sheet.f-dialog .m-delete-confirm .dlg-actions {
   margin-inline-end: -8px;
 }
+.m-post[data-editing]:not([data-deleting]) {
+  background: color-mix(in srgb, var(--m-ink) 5%, transparent);
+  box-shadow: inset 3px 0 var(--m-ink);
+}
+.m-post[data-editing] .m-byline {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.m-edit-marker {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--m-ink);
+  font: var(--t-caption);
+}
+.m-post .m-edit-marker svg {
+  stroke-width: 2;
+}
+.m-post[data-edit-saved]:not([data-deleting]) {
+  background: color-mix(in srgb, var(--m-ink) 2%, transparent);
+}
 .m-post[data-deleting] {
   background: color-mix(in srgb, var(--destructive) 9%, transparent);
 }

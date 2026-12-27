@@ -47,6 +47,7 @@ import { Composer } from "./composer";
 import { DeliveryHost } from "./composer-delivery";
 import { visibleText } from "./composer-text";
 import { distinctIssues, issuePages } from "./issue-pages";
+import { useMessageEdits } from "./message-edit";
 import { observe } from "./native";
 import {
   firstLine,
@@ -718,6 +719,12 @@ function Conversation({
   };
   const actions = () => ui.show(name, <ChannelActions channel={channel} />);
   const canPost = channel.canPost && !channel.archived && !denied;
+  const edits = useMessageEdits(view.el, canPost, (key) => {
+    const match = rows.find(
+      (row) => row.kind === "post" && row.post.id === key,
+    );
+    return match?.kind === "post" ? match.post : undefined;
+  });
   const channelMenu = useChannelMenu(channel);
   const head = (
     <Header
@@ -743,12 +750,15 @@ function Conversation({
     <Composer
       channel={channel}
       discussion={discussion}
+      edits={edits}
       canPost={canPost}
       visibleIds={rows.flatMap((row) =>
         row.kind === "post" ? [row.post.id] : [],
       )}
       onPending={view.bottom}
-      onSent={() => move()}
+      onSent={() => {
+        if (!edits.editing) move();
+      }}
     />
   ) : denied ? null : (
     <Join channel={channel} />
@@ -844,6 +854,7 @@ function Conversation({
                 >
                   <Post
                     post={row.post}
+                    edits={canPost ? edits : undefined}
                     channel={row.post.subChannel ? undefined : channel}
                     onMarkUnread={
                       row.post.subChannel
@@ -1130,20 +1141,29 @@ function Replies({
     if (target) setLatest(true);
     select("Replies", true);
   }
+  const edits = useMessageEdits(
+    view.el,
+    channel.canPost && !channel.archived && !post.deletedAt,
+    (id) => (id === post.id ? post : list.find((row) => row.id === id)),
+    unavailable(replies.error) ? post.id : undefined,
+  );
   function reply() {
+    edits.pause();
     select("Replies");
     const textarea = document.querySelector<HTMLElement>(
-      ".m-writing[role=textbox]",
+      ".m-compose:not([data-edit]) .m-writing[role=textbox]",
     );
     if (textarea) textarea.focus();
     else
       requestAnimationFrame(() =>
         document
-          .querySelector<HTMLElement>(".m-writing[role=textbox]")
+          .querySelector<HTMLElement>(
+            ".m-compose:not([data-edit]) .m-writing[role=textbox]",
+          )
           ?.focus(),
       );
   }
-  const open = usePostMenu(post, channel, reply);
+  const open = usePostMenu(post, channel, reply, undefined, edits.begin);
   const parent = detail.ancestors.at(-1);
   const parentIssue = useRead(
     issueCommands.get,
@@ -1178,6 +1198,7 @@ function Replies({
     issue.isSuccess && !issue.data.isPrivate
       ? issue.data.identifier
       : undefined,
+    edits.begin,
   );
   const head = (
     <Header
@@ -1215,6 +1236,7 @@ function Replies({
   ) : channel.canPost && !channel.archived ? (
     <Composer
       parent={post}
+      edits={edits}
       focus={route.reply}
       visibleIds={visibleIds}
       underPullRequest={
@@ -1225,7 +1247,7 @@ function Replies({
       onSent={() => {
         // A delayed acknowledgement can arrive while reading another
         // section or after scrolling back through older replies.
-        if (!reading) return;
+        if (!reading || edits.editing) return;
         const port = view.el.current;
         if (port && port.scrollHeight - port.clientHeight - port.scrollTop < 42)
           showLatest();
@@ -1276,6 +1298,7 @@ function Replies({
         ))}
         <Post
           post={post}
+          edits={edits}
           root
           channel={channel}
           location={
@@ -1378,6 +1401,7 @@ function Replies({
                     >
                       <Post
                         post={row}
+                        edits={deleted ? undefined : edits}
                         channel={channel}
                         unread={unread.has(row.id)}
                       />

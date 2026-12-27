@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { fileMentionTokens } from "@work-system/markdown/file-mentions";
 import {
   conversationCommands as c,
@@ -9,6 +8,7 @@ import {
   BoldIcon,
   CameraIcon,
   CheckIcon,
+  CircleAlertIcon,
   CodeIcon,
   FolderClosedIcon,
   ImageIcon,
@@ -19,6 +19,7 @@ import {
   ListOrderedIcon,
   ListTodoIcon,
   PaperclipIcon,
+  PencilIcon,
   PlusIcon,
   QuoteIcon,
   SendHorizontalIcon,
@@ -34,7 +35,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { type Channel, refreshChat, type Thread } from "./api";
+import { type Channel, type Thread, unavailable } from "./api";
 import { Deliveries, useDelivery } from "./composer-delivery";
 import {
   editorMark,
@@ -70,10 +71,12 @@ import {
   saveDraft,
 } from "./drafts";
 import { useAppleContext } from "./ios";
+import { type MessageEdits, useEditSave } from "./message-edit";
+import { canEdit } from "./message-menu";
 import { appleUI, observe, pickFiles, randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
-import { Group, IconButton, Problem, Row } from "./ui";
-import { useApp, useProjects, useTask } from "./workspace";
+import { Group, IconButton, Row, State } from "./ui";
+import { useApp, useProjects, useRead } from "./workspace";
 import "./composer.css";
 
 export { IssueSettings };
@@ -82,6 +85,7 @@ type Props = {
   channel?: Channel | null;
   parent?: Thread;
   edit?: Thread;
+  edits?: MessageEdits;
   focus?: boolean;
   onSent: Sent;
   cancel?: () => void;
@@ -129,28 +133,150 @@ export function Composer(props: Props) {
       (parent.deletedAt ||
         parent.isPrivate ||
         parent.channelId !== channel?.id)) ||
-    (edit &&
-      (edit.channelId !== channel?.id ||
-        edit.authorId !== me.member.id ||
-        edit.authorAgent ||
-        edit.githubAuthor ||
-        edit.authorCloudAgent ||
-        edit.deletedAt ||
-        edit.isPrivate ||
-        edit.type !== "thread"))
+    (edit && (edit.channelId !== channel?.id || !canEdit(edit, me.member.id)))
   )
     return null;
   const target =
     discussion && !parent ? JSON.stringify(discussion) : channel?.id;
   if (!target) return null;
   const place = draftKey(api.origin, me, target, parent?.id);
+  if (edit)
+    return props.cancel ? (
+      <EditSession
+        key={edit.id}
+        channel={channel}
+        edit={edit}
+        onSent={props.onSent}
+        cancel={props.cancel}
+      />
+    ) : null;
+  const { edits } = props;
   return (
-    <WritingArea
-      key={place + (edit?.id ?? "")}
-      {...props}
-      discussion={discussion}
-      place={place}
-    />
+    <>
+      <NewMessage
+        key={place}
+        {...props}
+        discussion={discussion}
+        place={place}
+      />
+      {edits?.drafts.map((post) => (
+        <EditSession
+          key={post.id}
+          channel={channel}
+          edit={post}
+          edits={edits}
+          onSent={() => edits.finish(post, true)}
+          cancel={() => edits.finish(post, false)}
+        />
+      ))}
+      {edits && (
+        <span className="m-edit-announcement" role="status" aria-atomic="true">
+          {edits.saved && "Changes saved"}
+        </span>
+      )}
+    </>
+  );
+}
+
+// Keep the draft, caret and upload controllers alive across mode switches.
+// Only the selected session mounts a card, keyboard listeners or toolbar.
+function useDraftSession(place: string | undefined, edit?: Thread) {
+  const { api } = useApp();
+  const [current, set] = useState<Draft>(() =>
+    place
+      ? loadDraft(place)
+      : draft.parse({ body: edit?.body, mentions: edit?.file_mentions }),
+  );
+  const shadow = useRef(current);
+  const savedIssue = useRef<Draft["issue"]>(undefined);
+  const caret = useRef<Caret>({
+    start: current.body.length,
+    end: current.body.length,
+  });
+  const [saveProblem, setSaveProblem] = useState(false);
+  const uploads = useUploads(place, (file) =>
+    update({ files: [...shadow.current.files, file] }),
+  );
+  function update(patch: Partial<Draft>) {
+    if (api.lifetime.signal.aborted) return;
+    const next = { ...shadow.current, ...patch, id: undefined };
+    shadow.current = next;
+    set(next);
+    if (place) setSaveProblem(!saveDraft(place, next));
+  }
+  return {
+    current,
+    set,
+    shadow,
+    savedIssue,
+    caret,
+    saveProblem,
+    setSaveProblem,
+    uploads,
+    update,
+  };
+}
+
+function NewMessage(props: Props & { place: string }) {
+  const { place, parent, discussion, onSent, visibleIds, edits } = props;
+  const session = useDraftSession(place);
+  const delivery = useDelivery(
+    place,
+    parent ? undefined : discussion,
+    onSent,
+    visibleIds,
+  );
+  const writeFailed = useSyncExternalStore(watchStorage, () =>
+    hasStorageError(place),
+  );
+  // A Reply deep link focuses once. Restoring the suspended draft must
+  // not reopen the keyboard after saving or cancelling an edit.
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    if (edits?.editing) opened.current = true;
+  }, [edits?.editing]);
+  return (
+    <>
+      <Deliveries items={delivery.items} place={place} retry={delivery.retry} />
+      {!edits?.editing && (
+        <WritingArea
+          {...props}
+          focus={!opened.current && props.focus}
+          session={session}
+          delivery={delivery}
+          writeFailed={writeFailed}
+        />
+      )}
+    </>
+  );
+}
+
+function EditSession(
+  props: Pick<Props, "channel" | "edits" | "onSent"> & {
+    edit: Thread;
+    cancel: () => void;
+  },
+) {
+  const { edit, edits, onSent, cancel } = props;
+  // A child feed entry belongs to its source channel, including for the
+  // mention picker and posting grant. Never use the parent channel's grant.
+  const child = edit.channelId !== props.channel?.id;
+  const source = useRead(c.getChannel, { channelId: edit.channelId }, child);
+  const channel = child ? source.data : props.channel;
+  const denied =
+    (child && unavailable(source.error)) ||
+    (channel && (channel.archived || !channel.canPost));
+  useLayoutEffect(() => {
+    if (denied) cancel();
+  }, [denied, cancel]);
+  const session = useDraftSession(undefined, edit);
+  const task = useEditSave(edit, onSent, cancel);
+  if (denied || task.revoked || (edits && edit.id !== edits.editing))
+    return null;
+  if (!channel) return <State query={source} />;
+  if (!edits && !task.detail.data) return <State query={task.detail} />;
+  return (
+    <WritingArea {...props} channel={channel} session={session} task={task} />
   );
 }
 
@@ -159,37 +285,40 @@ function WritingArea({
   parent,
   edit,
   focus,
-  onSent,
   cancel,
   quote,
-  place,
   discussion,
-  visibleIds,
   onPending,
   underPullRequest,
-}: Props & { place: string }) {
-  const ui = useApp(),
-    cache = useQueryClient(),
-    task = useTask();
+  session,
+  delivery,
+  writeFailed,
+  task,
+}: Props & {
+  session: ReturnType<typeof useDraftSession>;
+  delivery?: ReturnType<typeof useDelivery>;
+  writeFailed?: boolean;
+  task?: ReturnType<typeof useEditSave>;
+}) {
+  const ui = useApp();
   const { api, me } = ui;
   const projects = useProjects();
   const origin = api.origin;
-  const original = useRef(edit);
-  const [current, set] = useState<Draft>(() =>
-    edit
-      ? draft.parse({ body: edit.body, mentions: edit.file_mentions })
-      : loadDraft(place),
-  );
-  const shadow = useRef(current);
+  const {
+    current,
+    set,
+    shadow,
+    savedIssue,
+    caret,
+    saveProblem,
+    setSaveProblem,
+    uploads,
+    update,
+  } = session;
   const [writing, setWriting] = useState(!!focus || !!edit);
   const [toolbar, toggleToolbar] = useState(false);
   const [inline, setInline] = useState("");
   const [block, setBlock] = useState("");
-  const [saveProblem, setSaveProblem] = useState(false);
-  const writeFailed = useSyncExternalStore(
-    watchStorage,
-    () => !edit && hasStorageError(place),
-  );
   const [composing, ime] = useState(false);
   const marked = useRef(false);
   const nextStyle = useRef<
@@ -198,23 +327,10 @@ function WritingArea({
   const input = useRef<HTMLDivElement>(null),
     chooser = useRef<HTMLInputElement>(null);
   const live = useRef(true);
-  const caret = useRef<Caret>({
-    start: current.body.length,
-    end: current.body.length,
-  });
   const queryEnd = useRef(0);
   const [query, suggest] = useState<string>();
   const trigger = writing && !composing ? query : undefined;
   const held = useRef(false);
-  const delivery = useDelivery(
-    edit ? place + edit.id : place,
-    parent ? undefined : discussion,
-    onSent,
-    visibleIds,
-  );
-  const uploads = useUploads(edit ? undefined : place, (file) =>
-    update({ files: [...shadow.current.files, file] }),
-  );
   const direct = channel && isDirect(channel);
   const project = projects.data?.projects.find(
     (p) => p.id === channel?.projectId,
@@ -231,7 +347,6 @@ function WritingArea({
       : discussion
         ? "Comment…"
         : `Message ${project ? `${project.name} > ` : ""}${destination}`;
-  const savedIssue = useRef<Draft["issue"]>(undefined);
   const hasIssue = !!current.issue;
   const canIssue =
     !!channel?.projectId &&
@@ -249,7 +364,7 @@ function WritingArea({
     !discussion &&
     !!channel &&
     ["workspace", "project", "dm", "group_dm", "self"].includes(channel.type);
-  const busy = !!edit && task.pending;
+  const busy = !!task?.pending;
   const showMirror =
     canMirror &&
     !hasIssue &&
@@ -269,13 +384,6 @@ function WritingArea({
   function active() {
     return live.current && !api.lifetime.signal.aborted;
   }
-  function update(patch: Partial<Draft>) {
-    if (!active()) return;
-    const next = { ...shadow.current, ...patch, id: undefined };
-    shadow.current = next;
-    set(next);
-    if (!edit) setSaveProblem(!saveDraft(place, next));
-  }
   function remember(range: Caret, body = shadow.current.body) {
     caret.current = range;
     if (!marked.current && !held.current) {
@@ -292,7 +400,7 @@ function WritingArea({
   }
   function resume() {
     const el = input.current;
-    if (!el || !active()) return;
+    if (!el || !active() || busy) return;
     const saved = caret.current;
     el.focus({ preventScroll: true });
     selectEditor(el, saved);
@@ -331,7 +439,6 @@ function WritingArea({
           });
       }
       update({ body, mentions });
-      if (task.error) task.reset();
     }
     if (redraw && input.current && !marked.current)
       paintEditor(input.current, body, origin, range);
@@ -432,8 +539,11 @@ function WritingArea({
     };
   }, [origin]);
   useLayoutEffect(() => {
-    if (focus || original.current) resume();
-  }, [focus]);
+    if ((focus || edit) && !busy) resume();
+  }, [focus, edit]);
+  useLayoutEffect(() => {
+    if (task?.error && !document.querySelector("dialog[open]")) resume();
+  }, [task?.error]);
   const quoted = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (quote && quoted.current !== quote) {
@@ -457,45 +567,10 @@ function WritingArea({
       return;
     }
     if (edit) {
-      const initial = original.current;
-      if (!initial) return;
-      task.run(async () => {
-        const { thread: latest } = await api.call(c.getThread, {
-          threadId: initial.id,
-        });
-        if (!active()) return;
-        if (
-          latest.deletedAt ||
-          latest.authorId !== me.member.id ||
-          latest.isPrivate ||
-          latest.authorAgent ||
-          latest.authorCloudAgent ||
-          latest.githubAuthor ||
-          latest.type !== "thread"
-        )
-          throw new Error("You can’t edit this message.");
-        if (
-          latest.body !== body &&
-          (latest.body !== initial.body || latest.editedAt !== initial.editedAt)
-        )
-          throw new Error(
-            "This message changed. Copy your changes and reopen it to edit the latest version.",
-          );
-        const result =
-          latest.body === body
-            ? latest
-            : await api.call(c.editThread, {
-                threadId: initial.id,
-                body,
-                file_mentions: value.mentions,
-              });
-        void refreshChat(cache);
-        if (!active()) return;
-        ui.toast("Changes saved");
-        onSent(result);
-      });
+      void task?.save(body, value.mentions);
       return;
     }
+    if (!delivery) return;
     nextStyle.current = undefined;
     savedIssue.current = undefined;
     const blank = draft.parse({});
@@ -520,14 +595,31 @@ function WritingArea({
     onPending?.();
   }
 
+  // On revocation also discard the link text or search term in a picker
+  // opened by this edit. Never close another post's menu or delete dialog.
+  const picker = useRef<HTMLSpanElement>(null);
   const latestUI = useRef(ui);
   latestUI.current = ui;
+  useLayoutEffect(
+    () => () => {
+      if (picker.current?.isConnected) latestUI.current.close();
+    },
+    [],
+  );
   function show(title: string, children: ReactNode, large = false) {
     const el = input.current;
     if (!el || !active()) return;
     const refocus = writing;
     const before = el.closest("dialog");
-    ui.show(title, children, { large, nested: !!before });
+    const body = edit ? (
+      <>
+        <span hidden ref={picker} />
+        {children}
+      </>
+    ) : (
+      children
+    );
+    ui.show(title, body, { large, nested: !!before });
     if (refocus) {
       queueMicrotask(() => {
         const modal = document.querySelector("dialog[open]");
@@ -839,17 +931,11 @@ function WritingArea({
   }
   return (
     <>
-      {!edit && (
-        <Deliveries
-          items={delivery.items}
-          place={place}
-          retry={delivery.retry}
-        />
-      )}
       <section
         ref={dock}
-        aria-label={label}
+        aria-label={edit ? undefined : label}
         className="m-compose"
+        data-edit={edit?.id}
         data-expanded={expanded || undefined}
         data-issue={hasIssue || undefined}
         onPointerDownCapture={(e) => {
@@ -914,7 +1000,15 @@ function WritingArea({
         {(saveProblem || writeFailed) && (
           <small>Draft kept for this session only.</small>
         )}
-        <Problem error={task.error} retry={send} />
+        {task?.error && (
+          <div className="m-edit-notice">
+            <CircleAlertIcon size={16} aria-hidden />
+            <span role="alert">Couldn't save changes. {task.error}</span>
+            <button type="button" disabled={disabled} onClick={confirm}>
+              Try again
+            </button>
+          </div>
+        )}
         {trigger?.startsWith("@") && channel && (
           <Mentions
             channel={channel}
@@ -963,7 +1057,8 @@ function WritingArea({
         <div className="m-compose-card">
           {edit && (
             <div className="m-compose-info">
-              Editing message
+              <PencilIcon size={14} aria-hidden />
+              <span>Editing message</span>
               <button type="button" disabled={busy} onClick={cancel}>
                 Cancel
               </button>
@@ -1073,6 +1168,10 @@ function WritingArea({
                   }
                 }
                 if (e.key === "Escape") {
+                  if (edit) {
+                    e.preventDefault();
+                    if (!trigger && !busy) cancel?.();
+                  }
                   suggest(undefined);
                   return;
                 }

@@ -17,6 +17,7 @@ import {
   LayersIcon,
   ListTodoIcon,
   MessageCircleIcon,
+  PencilIcon,
   SendIcon,
   SmilePlusIcon,
   Trash2Icon,
@@ -36,6 +37,7 @@ import { MessagePerson } from "./channels";
 import { statusIcons, statusNames } from "./composer-issue";
 import { useAppleContext } from "./ios";
 import { DeleteFailure, useDeletion } from "./message-delete";
+import type { MessageEdits } from "./message-edit";
 import { canEdit } from "./message-menu";
 import { appleUI } from "./native";
 import {
@@ -111,6 +113,7 @@ export function usePostMenu(
   channel?: Channel,
   onReply?: () => void,
   onMarkUnread?: () => void,
+  onEdit?: (post: Thread) => void,
 ) {
   const { show } = useApp(),
     { people } = usePeople();
@@ -125,6 +128,7 @@ export function usePostMenu(
         channel={channel}
         onReply={onReply}
         onMarkUnread={onMarkUnread}
+        onEdit={onEdit}
       />,
     );
 }
@@ -579,6 +583,7 @@ type PostProps = {
   pullSummary?: ReactNode;
   onMarkUnread?: () => void;
   onReply?: () => void;
+  edits?: MessageEdits;
 };
 
 export function Post(props: PostProps) {
@@ -626,6 +631,7 @@ function ApplePost(props: PostProps) {
     onReply,
     onMarkUnread,
     props.issueIdentifier,
+    props.edits?.begin,
   );
   const system = useAppleContext(
     "",
@@ -644,6 +650,7 @@ function Message({
   issueIdentifier,
   onReply,
   onMarkUnread,
+  edits,
   system,
 }: PostProps & { system?: ReturnType<typeof useAppleContext> }) {
   const ui = useApp(),
@@ -659,6 +666,7 @@ function Message({
         author={name}
         avatar={<Face who={post} people={people} size={32} />}
         issueIdentifier={issueIdentifier}
+        onEdit={edits?.begin}
         channel={channel}
         onReply={onReply}
         onMarkUnread={onMarkUnread}
@@ -715,6 +723,7 @@ function Message({
     !channel?.archived &&
     (post.subChannel?.canPost ?? channel?.canPost) === true;
   const own = writable && canEdit(post, ui.me.member.id);
+  const editing = own && edits?.editing === post.id;
   if (post.type === "activity" && post.activity) {
     const names =
       post.activity.type === "added"
@@ -815,6 +824,9 @@ function Message({
       data-post={post.id}
       className="m-post"
       data-root={root || undefined}
+      data-editing={editing || undefined}
+      data-edit-saved={edits?.saved === post.id || undefined}
+      tabIndex={edits?.saved === post.id ? -1 : undefined}
       data-removing={deletion?.pending || undefined}
       aria-busy={deletion?.pending || undefined}
       data-apple-menu={system?.token}
@@ -918,8 +930,14 @@ function Message({
           <span className="m-removing-time" aria-hidden>
             Deleting…
           </span>
-          {post.editedAt && <small>(edited)</small>}
+          {!editing && post.editedAt && <small>(edited)</small>}
         </button>
+        {editing && (
+          <span className="m-edit-marker">
+            <PencilIcon size={14} aria-hidden />
+            Editing
+          </span>
+        )}
         {!root && (
           <IconButton
             label={`Open thread by ${name} at ${displayTime(when)}`}

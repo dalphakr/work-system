@@ -89,6 +89,74 @@
 .m-compose:not([data-expanded]) .m-writing::before {
   top: 10px;
 }
+.m-compose[data-edit] .m-compose-card {
+  display: flex;
+  flex-direction: column;
+}
+.m-compose[data-edit] .m-uploads {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.m-compose[data-edit] .m-compose-main {
+  flex: none;
+  min-height: 36px;
+  padding-block: 5px 0;
+}
+.m-compose[data-edit] .m-compose-actions {
+  flex: none;
+}
+.m-compose-info {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding-inline: 14px 8px;
+  gap: 6px;
+  color: var(--m-ink-nav);
+  font: var(--t-caption);
+  overflow-wrap: anywhere;
+}
+.m-compose-info svg,
+.m-edit-notice svg {
+  flex: none;
+  stroke-width: 2;
+}
+.m-compose-info button,
+.m-edit-notice button {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline: 8px;
+  min-height: var(--m-hit);
+  min-width: var(--m-hit);
+  border-radius: var(--m-radius);
+  color: var(--m-ink);
+  font: var(--t-label);
+}
+.m-edit-notice {
+  display: flex;
+  align-items: safe center;
+  gap: 8px;
+  min-height: var(--m-hit);
+  max-height: max(var(--m-hit), calc(var(--compose-space) * 0.35));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--destructive) 9%, transparent);
+  color: var(--m-ink);
+  font: var(--t-secondary);
+  border-radius: var(--m-radius);
+  padding-inline: 12px 6px;
+  margin-bottom: 8px;
+}
+.m-edit-notice svg {
+  color: var(--destructive);
+}
+.m-edit-notice [role="alert"] {
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+.m-edit-notice button {
+  padding-inline-start: 0;
+}
 .m-compose .m-writing:focus,
 .m-compose .m-writing:focus-visible,
 html[data-input="keyboard"] .m-compose .m-compose-main .m-writing:focus,
@@ -107,6 +175,7 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
 html:not([data-input="keyboard"]) .m-compose button:focus {
   outline: none;
 }
+.m-edit-announcement,
 .m-upload-announcement {
   position: absolute;
   width: 1px;
@@ -612,12 +681,11 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 .m-compose[data-issue] .m-compose-token[data-kind="file"]::before {
   display: none;
 }
-.m-compose-info {
-  display: flex;
-  align-items: center;
-  padding: 0 16px;
-  min-height: 42px;
-  justify-content: space-between;
+/* The fallback keeps the dialog's accessible name. Nested pickers have
+   their own live sheet body and keep their navigation controls. */
+.m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .m-compose[data-edit])
+  > header {
+  display: none;
 }
 .m-format-divider {
   flex: none;
