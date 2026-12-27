@@ -150,12 +150,17 @@ test("a channel, a group direct message and a one-to-one message reach the right
   await button(page, "Add a workspace channel").click();
   await text(page, "Create a channel").click();
   const channelName = page.getByLabel("Channel name", { exact: true });
-  const description = page.getByLabel("Description", { exact: true });
-  await channelName.fill("discussion");
+  const description = page.getByRole("textbox", {
+    name: "Description",
+    exact: true,
+  });
+  await channelName.fill("announcements");
   await description.fill("Weekly review agenda");
   await button(page, "Create").click();
-  await expect(channelName).toHaveAccessibleDescription(/A channel with this name already exists\./);
-  await expect(channelName).toHaveValue("discussion");
+  await expect(channelName).toHaveAccessibleDescription(
+    /A channel with this name already exists\./,
+  );
+  await expect(channelName).toHaveValue("announcements");
   await expect(description).toHaveValue("Weekly review agenda");
   await channelName.fill("product-review");
   await button(page, "Create").click();
@@ -2515,7 +2520,9 @@ test("Hangul search highlights retain PDF glyph positions across pages and rotat
   await button(page, "Close find").click();
   await button(page, "Back").click();
   await expect(text(page, "안내서.pdf")).toBeVisible();
-  expect(phone.commands).toContain(fileCommands.read.name);
+  // The project media endpoint streams a single immutable PDF to the reader.
+  // Changing the page, rotating or searching should not fetch the file again.
+  expect(phone.mediaResponses).toEqual([200]);
 });
 
 test("opening a closed group and then creating one with the same people keeps their histories separate", async ({

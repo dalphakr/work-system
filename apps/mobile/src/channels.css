@@ -362,12 +362,6 @@
   text-align: right;
 }
 
-:is(.dm-picker, .group-message) .f-section > h2,
-:is(.dm-picker, .group-message) .dock-bar > .f-btn,
-.new-channel .f-help {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .archived-channel {
   position: relative;
   text-align: center;
@@ -380,6 +374,12 @@
 }
 .archived-channel > .f-btn {
   margin-top: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:is(.dm-picker, .group-message) .f-section > h2,
+:is(.dm-picker, .group-message) .dock-bar > .f-btn,
+.new-channel .f-help {
   white-space: normal;
   overflow-wrap: anywhere;
 }
