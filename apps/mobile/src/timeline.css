@@ -8,6 +8,14 @@
 .m-stream {
   padding-bottom: 12px;
 }
+.m-stream-tail:empty,
+.m-thread-panel:has([data-pending-id]) > .m-chat-state {
+  display: none;
+}
+.m-stream-tail > .m-compose-outbox {
+  max-height: none;
+  overflow: visible;
+}
 .m-channel-stream {
   display: flex;
   flex-direction: column;

@@ -240,6 +240,12 @@ private final class Phone {
         text("The table can stay above")
     }
 
+    func timelineDiscussion() {
+        discussion()
+        text("Can you review the timeline before Friday?").tap()
+        control("Replies")
+    }
+
     func assets() {
         tab("Files")
         tap("Dashboard")
@@ -682,9 +688,11 @@ final class PhoneFlow: XCTestCase {
 
     @MainActor
     func test13RestartDuringInterruption() throws {
+        // Leave the multiline draft in the other conversation intact. The
+        // two threads must recover independently across a forced relaunch.
         let p = Phone(self)
         try p.launch()
-        p.thread()
+        p.timelineDiscussion()
         let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
         let url = try XCTUnwrap(URL(string: endpoint + "/interrupt"))
         guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
@@ -704,6 +712,7 @@ final class PhoneFlow: XCTestCase {
         field.tap()
         p.wait(p.app.keyboards.firstMatch, "Reply keyboard")
         field.typeText(first)
+        p.waitForDraft(first)
         p.exact("Send")
         p.wait(p.button("Try again"), "Retry the interrupted message")
         field.tap()
@@ -711,7 +720,7 @@ final class PhoneFlow: XCTestCase {
         p.waitForDraft(second)
         p.app.terminate()
         try p.launch()
-        p.thread()
+        p.timelineDiscussion()
         p.waitForDraft(second)
         let retry = p.wait(p.web.buttons["Try again"].firstMatch, "Retry restored message")
         XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 8))
@@ -767,6 +776,8 @@ final class PhoneFlow: XCTestCase {
         p.text("The table can stay above")
         p.capture("30-thread-dark")
         p.composer().tap()
+        p.wait(p.app.keyboards.firstMatch, "Restored multiline draft")
+        p.waitForDraft("The first column should stay visible.")
         p.capture("48-multiline-dark")
     }
 

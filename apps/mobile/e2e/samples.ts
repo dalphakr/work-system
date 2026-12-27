@@ -70,6 +70,7 @@ export interface Scenario {
   projectId: string;
   channelId: string;
   threadId: string;
+  timelineId: string;
   replyId: string;
   directId: string;
   database: string;
@@ -478,7 +479,9 @@ export const test = base.extend<{ scenario: Scenario }>({
       await guest(chat.addReaction.name, { threadId, emoji: "🎉" });
       await owner(chat.save.name, { threadId });
       await owner(chat.follow.name, { threadId });
-      await message(owner, "Can you review the timeline before Friday?");
+      const timelineId = (
+        await message(owner, "Can you review the timeline before Friday?")
+      ).id;
       await message(
         guest,
         "Spacing tokens are updated. Dark mode screenshots are in #design-review.",
@@ -605,6 +608,7 @@ export const test = base.extend<{ scenario: Scenario }>({
         projectId,
         channelId,
         threadId,
+        timelineId,
         replyId,
         directId,
         database,

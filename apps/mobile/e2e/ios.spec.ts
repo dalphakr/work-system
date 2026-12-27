@@ -134,7 +134,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     ),
   ).toHaveLength(1);
   const received = c.listReplies.output.parse(
-    await scenario.guest(c.listReplies.name, { threadId: scenario.threadId }),
+    await scenario.guest(c.listReplies.name, { threadId: scenario.timelineId }),
   );
   expect(
     received.threads.filter(
@@ -144,7 +144,11 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     ),
   ).toHaveLength(1);
   expect(
-    received.threads.some((t) => t.body === "More to come tomorrow."),
+    [...received.threads, ...replies.threads].some(
+      (t) =>
+        t.body?.includes("I’ll pair with") ||
+        t.body?.includes("More to come tomorrow."),
+    ),
   ).toBe(false);
   const other = c.listReplies.output.parse(
     await alternate(c.listReplies.name, { threadId: root.id }),

@@ -38,6 +38,7 @@ import { postFileIcon } from "./body";
 import { channelItems, channelPages } from "./channel-pages";
 import { ChannelActions, Join, useChannelMenu } from "./channels";
 import { Composer } from "./composer";
+import { DeliveryHost } from "./composer-delivery";
 import { visibleText } from "./composer-text";
 import { distinctIssues, issuePages } from "./issue-pages";
 import { observe } from "./native";
@@ -628,6 +629,7 @@ function Conversation({
       onTitle={actions}
     />
   );
+  const [deliveryHost, setDeliveryHost] = useState<HTMLDivElement | null>(null);
   const composer = canPost ? (
     <Composer
       channel={channel}
@@ -664,7 +666,7 @@ function Conversation({
             </div>
           )}
           <DeleteFeedback />
-          {composer}
+          <DeliveryHost value={deliveryHost}>{composer}</DeliveryHost>
         </>
       }
     >
@@ -761,6 +763,7 @@ function Conversation({
         {!denied && later && (
           <More pending={busy} label="Later messages" load={loadLater} />
         )}
+        <div className="m-stream-tail" ref={setDeliveryHost} />
       </div>
     </Page>
   );
@@ -988,6 +991,7 @@ function Replies({
       }
     />
   );
+  const [deliveryHost, setDeliveryHost] = useState<HTMLDivElement | null>(null);
   const composer = deleted ? (
     <div className="m-deleted-notice">You can't reply to a deleted thread.</div>
   ) : channel.canPost && !channel.archived ? (
@@ -1035,7 +1039,7 @@ function Replies({
             </div>
           )}
           <DeleteFeedback />
-          {composer}
+          <DeliveryHost value={deliveryHost}>{composer}</DeliveryHost>
         </>
       }
     >
@@ -1155,6 +1159,7 @@ function Replies({
                   load={laterReplies}
                 />
               )}
+              <div className="m-stream-tail" ref={setDeliveryHost} />
             </>
           )}
           {section === "Shares" && (

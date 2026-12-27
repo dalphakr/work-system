@@ -1,6 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
 import { messageOf, refreshChat, type Thread } from "./api";
 import { tokens } from "./composer-text";
 import { commentDestination, type Discussion } from "./discussion";
@@ -158,6 +166,13 @@ function PendingBody({ body }: { body: string }) {
   );
 }
 
+// In a conversation the unsent copy belongs in the same scrolling stream
+// as received posts. Outside a timeline (for example the first comment on
+// a file) the composer still owns its retry controls.
+export const DeliveryHost = createContext<HTMLDivElement | null | undefined>(
+  undefined,
+);
+
 export function Deliveries({
   items,
   retry,
@@ -168,13 +183,15 @@ export function Deliveries({
   place: string;
 }) {
   const { me } = useApp();
+  const target = useContext(DeliveryHost);
   const [deleted, remember] = useState<Attempt>();
   useEffect(() => {
     if (!deleted) return;
     const timer = setTimeout(() => remember(undefined), 5000);
     return () => clearTimeout(timer);
   }, [deleted]);
-  return (
+  if (!items.length && !deleted) return null;
+  const content = (
     <>
       {!!items.length && (
         <div className="m-compose-outbox" aria-live="polite">
@@ -208,7 +225,7 @@ export function Deliveries({
         </div>
       )}
       {deleted && (
-        <div role="status">
+        <div role="status" className="m-status">
           Deleted the unsent message{" "}
           <button
             type="button"
@@ -228,4 +245,6 @@ export function Deliveries({
       )}
     </>
   );
+  if (target === undefined) return content;
+  return target ? createPortal(content, target) : null;
 }
