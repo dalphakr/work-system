@@ -23,7 +23,10 @@ export const appInfo = {
   name: manifest.interface.displayName,
   version: manifest.version,
 };
-export const linkedFile = pluginOpenInput.pick({ lines: true }).extend({
+// The host sends a file descriptor, not a strict plugin.open request. Read
+// only the fields consumed by the guest, including validated line ranges.
+export const linkedFile = z.object({
+  lines: pluginOpenInput.shape.lines,
   name: z.string().min(1),
   resourceUri,
   ref: z.string().optional(),
@@ -31,6 +34,9 @@ export const linkedFile = pluginOpenInput.pick({ lines: true }).extend({
   attachment: z.boolean().optional(),
   writable: z.boolean().optional(),
   canComment: z.boolean().optional(),
+});
+export const toolInput = z.object({
+  arguments: z.object({ file: linkedFile }),
 });
 export const workspace = z.object({
   file: linkedFile.optional(),

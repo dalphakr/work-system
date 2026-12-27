@@ -18,3 +18,29 @@ export function display(
     },
   };
 }
+
+export function fileMenu(revision: number, editable: boolean, legacy = false) {
+  const items = [{ id: "find", label: "Find…", icon: "find", shortcut: "⌘F" }];
+  if (editable) {
+    items.push({
+      id: "replace",
+      label: "Replace…",
+      icon: "replace",
+      shortcut: "⌥⌘F",
+    });
+  }
+  return {
+    revision,
+    copy: false,
+    print: false,
+    printing: false,
+    save: editable,
+    items: legacy
+      ? items.map(({ id, label }) => ({
+          id,
+          label,
+          icon: id === "find" ? "find" : "text",
+        }))
+      : items,
+  };
+}

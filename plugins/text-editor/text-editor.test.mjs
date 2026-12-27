@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { pluginBridgeResults } from "@work-system/protocol/plugins";
+import {
+  pluginBridgeResults,
+  pluginOpenResult,
+} from "@work-system/protocol/plugins";
 import { lineIndex, lineSelection } from "./anchors.ts";
-import { access, extensions, textSync, unsupportedEol } from "./document.ts";
+import {
+  access,
+  context,
+  extensions,
+  linkedFile,
+  textSync,
+  toolInput,
+  unsupportedEol,
+} from "./document.ts";
 import manifest from "./plugin.json" with { type: "json" };
-import { display } from "./preferences.ts";
+import { display, fileMenu } from "./preferences.ts";
 
 const uri = "ws-file://example";
 const local = {
@@ -333,4 +344,150 @@ test("Comment selection uses protocol-valid line anchors, follows moved code and
   assert.equal(lineSelection(text, 8, 8, 2).anchor.label, "Line 2");
   assert.equal(lineSelection("  ", 0, 0, 1), null);
   assert.equal(lineIndex(text)({ ...result.anchor, plugin: "other" }), null);
+});
+
+const baseContext = {
+  workspace: { id: "ws", name: "Workspace" },
+  member: { id: "user", name: "Member" },
+  path: "/",
+  size: { width: 710 },
+};
+test("Full project descriptors survive initialize, tool input and live display updates", () => {
+  const project = pluginOpenResult.shape.hostContext.parse({
+    ...baseContext,
+    writable: true,
+    canComment: true,
+    attachment: false,
+    file: {
+      ...local,
+      projectId: "project",
+      path: "src/app.TS",
+      kind: "file",
+      lines: { start: 4, end: 9 },
+      heading: "ignored",
+      page: 1,
+    },
+  });
+  const descriptor = linkedFile.parse(project.file);
+  assert.deepEqual(descriptor, {
+    ...local,
+    attachment: false,
+    lines: { start: 4, end: 9 },
+  });
+  assert.deepEqual(
+    toolInput.parse({ arguments: { ...project, extra: true } }).arguments.file,
+    descriptor,
+  );
+  for (const minimap of [true, false]) {
+    const parsed = context.parse({
+      theme: "dark",
+      displayMode: "fullscreen",
+      containerDimensions: { width: 710 },
+      "work-system/saveBanner": true,
+      "work-system/context": {
+        ...project,
+        fileWorkspace: true,
+        fileMenu: true,
+        backgroundJobs: true,
+        displayOptions: { lineNumbers: true, minimap, anotherSetting: true },
+      },
+    });
+    const ws = parsed["work-system/context"];
+    assert.deepEqual(ws.file, descriptor);
+    assert.equal(access(ws.file, ws, false).writable, true);
+    assert.equal(
+      display(ws.displayOptions, 710, false).minimap.enabled,
+      minimap,
+    );
+    assert.equal(display(ws.displayOptions, 710, false).lineNumbers, "on");
+  }
+  const settings = context.parse({
+    "work-system/context": {
+      ...baseContext,
+      displayOptions: { lineNumbers: false, minimap: true },
+    },
+  });
+  assert.deepEqual(settings["work-system/context"], {
+    displayOptions: { lineNumbers: false, minimap: true },
+  });
+});
+test("Attachment and pinned host descriptors retain read-only restrictions", () => {
+  const attachmentId = "937261f0-0cd6-4132-90be-71c37abb3043";
+  for (const file of [
+    {
+      name: "notes.txt",
+      resourceUri: `attachment://${attachmentId}`,
+      attachmentId,
+      attachment: true,
+      canComment: false,
+      writable: false,
+    },
+    {
+      ...local,
+      projectId: "p",
+      path: "src/app.TS",
+      ref: "a".repeat(40),
+      refOrigin: { kind: "pull", pullId: "pull" },
+    },
+  ]) {
+    const actual = pluginOpenResult.shape.hostContext.parse({
+      ...baseContext,
+      file,
+    });
+    const ws = context.parse({
+      "work-system/context": { ...actual, displayOptions: { minimap: false } },
+    })["work-system/context"];
+    assert.equal(access(ws.file, ws, false).writable, false);
+    assert.equal(access(ws.file, ws, true).canComment, false);
+    assert.deepEqual(
+      toolInput.parse({ arguments: actual }).arguments.file,
+      ws.file,
+    );
+    assert.equal(ws.displayOptions.minimap, false);
+  }
+});
+test("Stripping extra context fields still rejects malformed file grants and preferences", () => {
+  for (const patch of [
+    { name: "" },
+    { resourceUri: "file:///etc/example" },
+    { writable: "true" },
+    { attachment: 1 },
+    { lines: { start: 4, end: 3 } },
+    { lines: { start: 0, end: 2 } },
+  ]) {
+    const file = { ...local, projectId: "p", path: "src/app.TS", ...patch };
+    assert.equal(
+      context.safeParse({ "work-system/context": { file } }).success,
+      false,
+    );
+    assert.equal(toolInput.safeParse({ arguments: { file } }).success, false);
+  }
+  assert.equal(
+    context.safeParse({
+      "work-system/context": { displayOptions: { minimap: "false" } },
+    }).success,
+    false,
+  );
+});
+
+test("Both menu contracts remove Replace entirely when editing is revoked", () => {
+  for (const legacy of [false, true]) {
+    const writable = fileMenu(1, true, legacy);
+    assert.deepEqual(
+      writable.items.map(({ id }) => id),
+      ["find", "replace"],
+    );
+    assert.equal(writable.items[1].icon, legacy ? "text" : "replace");
+    const readOnly = fileMenu(2, false, legacy);
+    assert.equal(readOnly.save, false);
+    assert.deepEqual(readOnly.items, [
+      {
+        id: "find",
+        label: "Find…",
+        icon: "find",
+        ...(legacy ? {} : { shortcut: "⌘F" }),
+      },
+    ]);
+    assert.equal(fileMenu(3, true, legacy).items[1].id, "replace");
+  }
 });

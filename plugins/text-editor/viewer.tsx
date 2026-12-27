@@ -5,7 +5,7 @@ import { Skeleton } from "@work-system/ui/components/ui/skeleton";
 import { FileBannerArea } from "@work-system/ui/patterns/files/file-banner";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
-import { connectHost } from "../markdown/bridge";
+import { connectHost, HostError } from "../markdown/bridge";
 import { type FileComment, fileComments } from "../markdown/comments";
 import type { FileState } from "../markdown/file-sync";
 import { fileTransition } from "../markdown/file-transition";
@@ -15,12 +15,13 @@ import {
   appInfo,
   context,
   type LinkedFile,
-  linkedFile,
   textSync,
+  toolInput,
   type Workspace,
 } from "./document";
 import { appearance, mountEditor } from "./editor";
 import manifest from "./plugin.json";
+import { fileMenu } from "./preferences";
 import "./style.css";
 
 const root = document.getElementById("root");
@@ -152,25 +153,23 @@ function openFile(file: LinkedFile) {
       return;
     menuEditable = view.editable;
     const revision = ++menuRevision;
+    const menu = fileMenu(revision, menuEditable);
     void host
-      .request("work-system/files/menu", {
-        revision,
-        copy: false,
-        print: false,
-        printing: false,
-        save: menuEditable,
-        items: [
-          { id: "find", label: "Find…", icon: "find", shortcut: "⌘F" },
-          {
-            id: "replace",
-            label: "Replace…",
-            icon: "text",
-            shortcut: "⌥⌘F",
-            disabled: !menuEditable,
-          },
-        ],
-      })
-      .catch(() => {
+      .request("work-system/files/menu", menu)
+      .catch(async (error: unknown) => {
+        if (retired || revision !== menuRevision) return;
+        if (error instanceof HostError && error.code === "invalid_input") {
+          // Older file menus have neither shortcut labels nor a Replace icon.
+          try {
+            await host.request(
+              "work-system/files/menu",
+              fileMenu(revision, menu.save, true),
+            );
+            return;
+          } catch {
+            /* Leave keyboard commands available. */
+          }
+        }
         if (revision === menuRevision) menuEditable = undefined;
       });
   }
@@ -365,9 +364,7 @@ const host = connectHost(async (method, params) => {
       teardown();
       return {};
     case "ui/notifications/tool-input": {
-      const input = z
-        .object({ arguments: z.object({ file: linkedFile }) })
-        .safeParse(params);
+      const input = toolInput.safeParse(params);
       if (input.success) await show(input.data.arguments.file);
       return {};
     }
@@ -413,7 +410,11 @@ const host = connectHost(async (method, params) => {
       return {};
   }
 });
+let initializing = false;
+let initialized = false;
 async function initialize() {
+  if (closed || initializing || initialized) return;
+  initializing = true;
   loading();
   try {
     const request = await host.request("ui/initialize", {
@@ -437,10 +438,20 @@ async function initialize() {
     scope = init["work-system/context"] ?? {};
     saveBanner = init["work-system/saveBanner"] === true;
     shareContext = !preview && !!result.hostCapabilities?.updateModelContext;
+    initialized = true;
     host.notify("ui/notifications/initialized");
     if (scope.file) await show(scope.file);
   } catch {
-    if (!closed) failed(initialize);
+    if (!closed)
+      failed(
+        initialized
+          ? () => {
+              if (scope.file) void show(scope.file);
+            }
+          : initialize,
+      );
+  } finally {
+    initializing = false;
   }
 }
 window.addEventListener(
