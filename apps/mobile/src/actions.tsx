@@ -37,6 +37,7 @@ import { DocumentBody } from "./body";
 import { Composer, IssueSettings } from "./composer";
 import { statusIcons, statusNames } from "./composer-issue";
 import { visibleText } from "./composer-text";
+import { contextPart } from "./context-summary";
 import type { MenuEntry } from "./ios";
 import { threadUrl } from "./links";
 import { useDeleteThread } from "./message-delete";
@@ -331,12 +332,10 @@ export function Context({ id }: { id: string }) {
     parts: [selected],
     summariesOnly: true,
   });
-  const data = state.data;
-  const summary = data?.summaries[selected];
-  const oldEnvelope =
-    selected === "preceding" &&
-    data?.preceding !== undefined &&
-    !summary?.editedBy;
+  const { saved: summary, unavailable: oldEnvelope } = contextPart(
+    state.data,
+    selected,
+  );
   return (
     <section className="m-form">
       <label>
