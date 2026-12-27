@@ -637,6 +637,8 @@ test("a rejected project link keeps its ID when another phone replies during the
     expect(id).toBeTruthy();
     expect(await deliveries()).toHaveLength(0);
     await input(a).fill(followup);
+    // The editable uses <br> between lines. textContent drops those breaks.
+    await expect.poll(() => input(a).innerText()).toBe(followup);
     leave(owner);
     await input(b).fill(fromMember);
     await press(member, b.getByRole("button", { name: "Send", exact: true }));
@@ -645,7 +647,7 @@ test("a rejected project link keeps its ID when another phone replies during the
       .toHaveLength(1);
     await resume(owner);
     await expect(text(a, fromMember)).toBeVisible();
-    await expect(input(a)).toHaveText(followup);
+    await expect.poll(() => input(a).innerText()).toBe(followup);
     await expect(retry).toBeVisible();
     expect(await deliveries()).toHaveLength(0);
     await retry.scrollIntoViewIfNeeded();
@@ -656,7 +658,7 @@ test("a rejected project link keeps its ID when another phone replies during the
     await incoming.getByText("Campaign.pdf", { exact: true }).click();
     await expect(b.locator(".m-pdf-paper canvas").first()).toBeVisible();
     await expect(pending).toHaveCount(0);
-    await expect(input(a)).toHaveText(followup);
+    await expect.poll(() => input(a).innerText()).toBe(followup);
     const final = await deliveries();
     expect(final.map((row) => row.id)).toEqual([id]);
     expect(final[0]?.file_mentions).toMatchObject([

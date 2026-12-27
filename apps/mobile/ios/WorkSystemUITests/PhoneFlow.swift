@@ -561,9 +561,12 @@ final class PhoneFlow: XCTestCase {
         p.wait(p.button("orders"), "Available tables")
         p.capture("66-schema")
         p.tap("orders")
-        p.wait(p.button("id, 1001"), "Orders")
+        // Query the key cell by its complete accessible name. Repeated substring
+        // searches force WebKit to snapshot all 300 cells during initial layout.
+        let firstOrder = p.web.buttons["Row 1. id, 1001. Open details"].firstMatch
+        p.wait(firstOrder, "Orders")
         p.capture("67-table")
-        p.tap("id, 1001")
+        firstOrder.tap()
         p.wait(p.button("Customers"), "Open entity from the current row")
         p.capture("68-row")
         p.tap("Customers")
@@ -572,7 +575,7 @@ final class PhoneFlow: XCTestCase {
         p.back()
         p.wait(p.button("Customers"), "Return to the row")
         p.back()
-        p.wait(p.button("id, 1001"), "Return to the table")
+        p.wait(firstOrder, "Return to the table")
         p.more()
         p.capture("70-table-menu")
         p.app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.8)).tap()
