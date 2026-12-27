@@ -1,0 +1,93 @@
+diff --git a/apps/mobile/e2e/ios.spec.ts b/apps/mobile/e2e/ios.spec.ts
+index 10d32b5..2e51ca7 100644
+--- a/apps/mobile/e2e/ios.spec.ts
++++ b/apps/mobile/e2e/ios.spec.ts
+@@ -2,0 +3,2 @@ import { randomUUID } from "node:crypto";
++import { once } from "node:events";
++import { createServer } from "node:http";
+@@ -49 +51,27 @@ test("the native iPhone app talks to the same workspace as Android", async ({
+-  const code = await new Promise<number | null>((resolve, reject) => {
++  // The test sends one reply from the other account only after the
++  // simulator has opened the thread. A cached first page cannot pass.
++  const path = "/" + randomUUID();
++  let posted = false;
++  const peer = createServer(async (request, response) => {
++    if (request.method !== "POST" || request.url !== path || posted) {
++      response.writeHead(404).end();
++      return;
++    }
++    posted = true;
++    try {
++      await scenario.guest(c.createThread.name, {
++        id: randomUUID(),
++        parentThreadId: scenario.threadId,
++        body: "The schedule is confirmed.",
++      });
++      response.writeHead(204).end();
++    } catch {
++      response.writeHead(500).end();
++    }
++  });
++  peer.listen(0, "127.0.0.1");
++  try {
++    await once(peer, "listening");
++    const address = peer.address();
++    if (!address || typeof address === "string")
++      throw Error("Missing test port");
+@@ -55,0 +84 @@ test("the native iPhone app talks to the same workspace as Android", async ({
++          MOBILE_TEST_PEER: `http://127.0.0.1:${address.port}${path}`,
+@@ -64,4 +93,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
+-    child.once("error", reject);
+-    child.once("exit", resolve);
+-  });
+-  expect.soft(code).toBe(0);
++    const [code] = await once(child, "exit");
++    expect.soft(code).toBe(0);
++    expect.soft(posted).toBe(true);
++  } finally {
++    peer.closeAllConnections();
++    peer.close();
++  }
+@@ -73,0 +106,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
++  expect(
++    replies.threads.filter(
++      (v) =>
++        v.body === "The schedule is confirmed." &&
++        v.authorId === scenario.peerId,
++    ),
++  ).toHaveLength(1);
+diff --git a/apps/mobile/ios/WorkSystemUITests/PhoneFlow.swift b/apps/mobile/ios/WorkSystemUITests/PhoneFlow.swift
+index 8b9bcdd..16c3992 100644
+--- a/apps/mobile/ios/WorkSystemUITests/PhoneFlow.swift
++++ b/apps/mobile/ios/WorkSystemUITests/PhoneFlow.swift
+@@ -609,0 +610,23 @@ final class PhoneFlow: XCTestCase {
++    @MainActor
++    func test14LiveReply() throws {
++        let p = Phone(self)
++        try p.launch()
++        p.thread()
++        p.waitUntilLoaded()
++        let link = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
++        let url = try XCTUnwrap(URL(string: link))
++        guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
++        var request = URLRequest(url: url)
++        request.httpMethod = "POST"
++        let reply = expectation(description: "Another member replied to the open thread")
++        URLSession.shared.dataTask(with: request) { _, response, error in
++            XCTAssertNil(error)
++            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
++            reply.fulfill()
++        }.resume()
++        wait(for: [reply], timeout: 15)
++        // Faster than the polling interval, without reopening the thread.
++        p.text("The schedule is confirmed.")
++        p.capture("160-live-reply")
++    }
++
+diff --git a/apps/mobile/scripts/run-xctest.py b/apps/mobile/scripts/run-xctest.py
+index 70cd78e..d2a1243 100644
+--- a/apps/mobile/scripts/run-xctest.py
++++ b/apps/mobile/scripts/run-xctest.py
+@@ -24,0 +25,2 @@ fixture = {key: os.environ.pop(key) for key in [
++if "MOBILE_TEST_PEER" in os.environ:
++    fixture["MOBILE_TEST_PEER"] = os.environ.pop("MOBILE_TEST_PEER")
