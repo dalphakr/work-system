@@ -726,7 +726,7 @@ test("a suspended recipient returns to an added default channel while a delayed 
       .getByRole("textbox", { name: "Add people", exact: true })
       .fill("Anna");
     await text(a, "Anna Park").click();
-    await button(a, "Add people").click();
+    await button(a, "Add 1 person").click();
     await expect.poll(async () => (await read()).joined).toBe(true);
     await button(a, "Back").click();
     await resume(peer);
@@ -745,7 +745,9 @@ test("a suspended recipient returns to an added default channel while a delayed 
     await expect.poll(async () => (await read()).archived).toBe(true);
     held.release(true);
     held = undefined;
-    await expect(text(b, "Archived channel")).toBeVisible();
+    await expect(
+      text(b, "This channel is archived. You can still read it."),
+    ).toBeVisible();
     await expect(input(b)).toHaveCount(0);
 
     expect((await feed()).map((v) => v.body)).toEqual([post]);
@@ -755,7 +757,11 @@ test("a suspended recipient returns to an added default channel while a delayed 
     await a.getByRole("button", { name: /^# general, archived/ }).click();
     await button(a, "Conversation menu").click();
     await text(a, "Unarchive channel").click();
-    await button(a, "Unarchive").click();
+    await a
+      .getByRole("dialog")
+      .last()
+      .getByRole("button", { name: "Unarchive", exact: true })
+      .click();
     await expect.poll(async () => (await read()).archived).toBe(false);
     await expect(input(b)).toHaveJSProperty("innerText", draft);
     await expect(b.getByRole("article").filter({ hasText: post })).toHaveCount(
@@ -774,7 +780,11 @@ test("a suspended recipient returns to an added default channel while a delayed 
     await button(b, "Conversation menu").click();
     await expect(text(b, "Archive channel")).toHaveCount(0);
     await text(b, "Leave channel").click();
-    await button(b, "Leave").click();
+    await b
+      .getByRole("dialog")
+      .last()
+      .getByRole("button", { name: "Leave channel", exact: true })
+      .click();
     await expect.poll(async () => (await read()).joined).toBe(false);
     await expect(button(b, "Browse channels")).toBeVisible();
     expect(await feed()).toHaveLength(2);

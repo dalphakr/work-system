@@ -132,6 +132,9 @@
   font: var(--t-caption);
   color: var(--m-ink);
 }
+.channel-failure > button {
+  position: relative;
+}
 .quick > button:active {
   background: var(--m-press);
 }
@@ -262,9 +265,6 @@
 .channel-failure > span {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.channel-failure > button {
-  position: relative;
 }
 .channel-failure > button::after {
   content: "";

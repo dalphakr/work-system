@@ -399,7 +399,13 @@ function Phone({
   );
   const [sheets, setSheets] = useState<SheetContent[]>([]);
   const leaving = useRef(false);
-  const [notice, notify] = useState("");
+  const [notice, setNotice] = useState<{
+    message: string;
+    action?: { label: string; run: () => void };
+  }>();
+  const notify = useCallback<WorkspaceUI["toast"]>((message, action) => {
+    setNotice(message ? { message, action } : undefined);
+  }, []);
 
   const recent = useRef<string[]>([]);
   const scroll = useRef(new Map<number, number>());
@@ -465,7 +471,7 @@ function Phone({
   }, [back, sheets.length]);
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => notify(""), 2800);
+    const timer = setTimeout(() => setNotice(undefined), 2800);
     return () => clearTimeout(timer);
   }, [notice]);
   const topSheet = sheets.at(-1);
@@ -615,7 +621,18 @@ function Phone({
         {hasTabs && !appleUI && <TabBar />}
         {notice && (
           <div className="f-toast in" role="status">
-            {notice}
+            <span>{notice.message}</span>
+            {notice.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNotice(undefined);
+                  notice.action?.run();
+                }}
+              >
+                {notice.action.label}
+              </button>
+            )}
           </div>
         )}
       </main>

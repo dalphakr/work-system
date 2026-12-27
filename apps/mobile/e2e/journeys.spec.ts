@@ -2161,7 +2161,9 @@ test("a member returns to an archived channel and recovers a draft when the owne
   await expect.poll(phone.online).toBe(false);
   await scenario.owner(c.archiveChannel.name, { channelId });
   await phone.lifecycle("resume");
-  await expect(text(page, "Archived channel")).toBeVisible();
+  await expect(
+    text(page, "This channel is archived. You can still read it."),
+  ).toBeVisible();
   await expect(field(page)).toHaveCount(0);
   await expect(button(page, "Send")).toHaveCount(0);
   expect(await posts()).toHaveLength(0);
@@ -2252,7 +2254,7 @@ test("the owner adds a colleague to general and archives it without losing the c
     .fill("Anna");
   await expect(text(page, "1 match")).toBeAttached();
   await text(page, "Anna Park").click();
-  await button(page, "Add people").click();
+  await button(page, "Add 1 person").click();
   await expect.poll(async () => (await read()).joined).toBe(true);
   const note = "The receipt is in the shared folder.";
   await scenario.guest(c.createThread.name, {
@@ -2276,9 +2278,17 @@ test("the owner adds a colleague to general and archives it without losing the c
   await button(page, "Add a workspace channel").click();
   await text(page, "Browse channels").click();
   await button(page, "Archived").click();
-  await page.getByRole("button", { name: /^# general, archived/ }).click();
+  const archivedRoom = page.getByRole("button", {
+    name: /^# general, archived/,
+  });
+  await expect(archivedRoom).toContainText(
+    /Archived on [A-Z][a-z]{2} \d{1,2}, \d{4}/,
+  );
+  await archivedRoom.click();
   await expect(text(page, note)).toBeVisible();
-  await expect(text(page, "Archived channel")).toBeVisible();
+  await expect(
+    text(page, "This channel is archived. You can still read it."),
+  ).toBeVisible();
   await expect(field(page)).toHaveCount(0);
   await button(page, "Conversation menu").click();
   await expect(text(page, "Edit details")).toHaveCount(0);
@@ -2328,7 +2338,7 @@ test("a member leaves and rejoins the project default channel without joining th
   await expect(text(page, "Edit details")).toHaveCount(0);
   await text(page, "Leave channel").click();
   await dialog(page)
-    .getByRole("button", { name: "Leave", exact: true })
+    .getByRole("button", { name: "Leave channel", exact: true })
     .click();
   await expect.poll(async () => (await read()).joined).toBe(false);
   await button(page, "Browse channels").click();
@@ -2337,6 +2347,14 @@ test("a member leaves and rejoins the project default channel without joining th
     .getByRole("button", { name: `Join # ${general.name}`, exact: true })
     .click();
   await expect.poll(async () => (await read()).joined).toBe(true);
+  await page
+    .getByRole("status")
+    .getByRole("button", { name: "Open", exact: true })
+    .click();
+  await expect(field(page)).toBeVisible();
+  await expect(
+    page.getByRole("status").getByRole("button", { name: "Open", exact: true }),
+  ).toHaveCount(0);
   const joined = c.listChannels.output.parse(
     await scenario.guest(c.listChannels.name, { joinedOnly: true }),
   );

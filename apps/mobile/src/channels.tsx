@@ -701,6 +701,7 @@ export function Home() {
 function memberCount(count: number) {
   return `${count} ${count === 1 ? "member" : "members"}`;
 }
+const archiveDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
 function BrowseRow({ channel }: { channel: Channel }) {
   const ui = useApp(),
     action = useCommand();
@@ -709,14 +710,16 @@ function BrowseRow({ channel }: { channel: Channel }) {
   const open = () => ui.go({ kind: "channel", id });
   const count = memberCount(channel.memberCount);
   const detail = archived
-    ? "Archived"
+    ? channel.archivedAt
+      ? `Archived on ${archiveDate.format(new Date(channel.archivedAt))}`
+      : "Archived"
     : [count, channel.description].filter(Boolean).join(" · ");
   return (
     <div className={archived ? "browse-row archived" : "browse-row"}>
       <button
         type="button"
         className="f-row2"
-        aria-label={`# ${name}, ${archived ? "archived" : joined ? "joined" : "not joined"}, ${count}`}
+        aria-label={`# ${name}, ${archived ? "archived" : joined ? "joined" : "not joined"}, ${count}${archived && channel.archivedAt ? `, ${detail}` : ""}`}
         onClick={open}
       >
         <span className="slot">
@@ -746,7 +749,7 @@ function BrowseRow({ channel }: { channel: Channel }) {
           aria-label={`Join # ${name}`}
           onClick={() =>
             action.send(c.joinChannel, { channelId: id }, () =>
-              ui.toast(`Joined # ${name}`),
+              ui.toast(`Joined # ${name}`, { label: "Open", run: open }),
             )
           }
         >
@@ -763,7 +766,7 @@ function BrowseRow({ channel }: { channel: Channel }) {
           channel={channel}
           retry={() =>
             action.send(c.joinChannel, { channelId: id }, () =>
-              ui.toast(`Joined # ${name}`),
+              ui.toast(`Joined # ${name}`, { label: "Open", run: open }),
             )
           }
           error={action.error}

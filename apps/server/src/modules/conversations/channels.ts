@@ -1,3 +1,4 @@
+import { channelArchiveTimes } from "@work-system/db/schema/channel-directory";
 import { cloudAgents } from "@work-system/db/schema/cloud-agents";
 import {
   channelAgents,
@@ -289,6 +290,20 @@ export function registerChannels(registry: Registry) {
 
     // Use one array parameter, even for very large directories.
     const roomIds = rooms.map((c) => c.id);
+    const archivedIds = rooms
+      .filter((room) => room.archived)
+      .map((room) => room.id);
+    const archiveTimes = new Map<string, string>();
+    if (archivedIds.length) {
+      const dates = await ctx.db
+        .select()
+        .from(channelArchiveTimes)
+        .where(
+          sql`${channelArchiveTimes.channelId} = any(${sql.param(archivedIds)}::text[])`,
+        );
+      for (const row of dates)
+        archiveTimes.set(row.channelId, row.archivedAt.toISOString());
+    }
     const members = await ctx.db
       .select({ id: channelMembers.channelId, total: count() })
       .from(channelMembers)
@@ -325,7 +340,7 @@ export function registerChannels(registry: Registry) {
     }
     return rooms.map((channel) => {
       const read = reads.get(channel.id);
-      return channelProjection(ctx, channel, {
+      const projected = channelProjection(ctx, channel, {
         member: read?.member,
         project: channel.projectId ? projects.get(channel.projectId) : null,
         isMain: mains.has(channel.id),
@@ -333,6 +348,8 @@ export function registerChannels(registry: Registry) {
         unreadCount: read?.unreadCount ?? 0,
         unreadNotifications: mentionCounts.get(channel.id) ?? 0,
       });
+      const archivedAt = archiveTimes.get(channel.id);
+      return archivedAt ? { ...projected, archivedAt } : projected;
     });
   });
   registry.register(

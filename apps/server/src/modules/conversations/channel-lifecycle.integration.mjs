@@ -182,11 +182,16 @@ test("channel managers archive, restore and move channels and project owners cho
   assert.deepEqual(await updatedSince(before), [], "already archived");
   const listed = (await plain.run("channel.list", {})).map(({ id }) => id);
   assert.ok(!listed.includes(translation.id), "gone from the sidebar");
+  const directory = await plain.run("channel.list", { archived: true });
+  const archiveTime = directory.find(
+    ({ id }) => id === translation.id,
+  )?.archivedAt;
+  assert.ok(archiveTime, "the archived room has a recorded archive time");
+  assert.equal(new Date(archiveTime).toISOString(), archiveTime);
   assert.ok(
-    (await plain.run("channel.list", { archived: true })).some(
-      ({ id }) => id === translation.id,
-    ),
-    "found under Archived",
+    directory
+      .filter((room) => !room.archived)
+      .every((room) => !Object.hasOwn(room, "archivedAt")),
   );
 
   // In an archived channel, account-only actions go on and changes are

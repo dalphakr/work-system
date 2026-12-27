@@ -124,6 +124,8 @@ export const conversationChannel = z.object({
   isMain: z.boolean().optional(),
   joined: z.boolean(),
   archived: z.boolean(),
+  /** Only the archive directory supplies the recorded time, when known. */
+  archivedAt: z.iso.datetime().optional(),
   unread: z.boolean(),
   lastReadAt: z.string().nullable(),
   lastReadCreatedAt: z.string().nullable().optional(),
