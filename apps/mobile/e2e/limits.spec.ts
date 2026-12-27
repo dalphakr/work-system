@@ -37,12 +37,21 @@ test("a cancelled GitHub read releases the handle and a full-size recording stay
     await tap("Too large.pdf");
     await expect(view.getByRole("alert")).toContainText(/too large/i);
     await button("Back");
+    const opening = host?.delayNext("mediaOpen");
     await tap("Long recording.wav");
     await view
       .getByText(/MB|Opening file/)
       .first()
       .waitFor();
+    if (opening) {
+      await expect.poll(() => opening.received, { timeout: 90000 }).toBe(true);
+      expect(host?.activeTransfers()).toBe(1);
+    }
     await button("Back");
+    if (opening) {
+      await expect.poll(() => host?.activeTransfers()).toBe(0);
+      opening.release();
+    }
     const started = Date.now();
     await tap("Long recording.wav");
     const clip = view.locator("audio");

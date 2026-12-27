@@ -51,6 +51,7 @@ export async function browserHost(
     exports: Buffer[] = [];
   let socket: WebSocket | undefined, registered: string | undefined;
   const transfers = new Map<string, Buffer>();
+  const opening = new Map<string, string>();
   let holdReply = false;
   const mediaResponses: number[] = [];
   const events: string[] = [];
@@ -58,14 +59,37 @@ export async function browserHost(
   const delays = new Set<ReturnType<typeof delayNext>>();
   // Freeze the first matching result after the server read. This keeps the
   // event stream live while we simulate a slow response arriving out of order.
-  function delayNext(command: string) {
+  function delayNext(
+    command: string,
+    stage: "request" | "response" = "response",
+  ) {
     let release!: () => void;
     const wait = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const gate = { command, wait, release, received: false };
+    const gate = {
+      command,
+      stage,
+      wait,
+      release,
+      received: false,
+      reject: false,
+    };
     delays.add(gate);
     return gate;
+  }
+  async function crossGate(
+    name: string | undefined,
+    stage: "request" | "response",
+  ) {
+    const gate = [...delays].find(
+      (d) => !d.received && d.command === name && d.stage === stage,
+    );
+    if (!gate) return;
+    gate.received = true;
+    await gate.wait;
+    delays.delete(gate);
+    if (gate.reject) throw Error("Connection interrupted.");
   }
   async function lifecycle(event: "pause" | "resume") {
     await page.evaluate(
@@ -81,6 +105,10 @@ export async function browserHost(
     old?.close();
   }
   async function request(p: Request): Promise<unknown> {
+    if (p.op === "cancel") {
+      opening.delete(p.id);
+      return true;
+    }
     if (p.op === "bind") {
       if (p.origin !== url) throw Error("Unexpected workspace");
       registered = url;
@@ -91,6 +119,7 @@ export async function browserHost(
     if (p.op === "clear") {
       cancel();
       registered = undefined;
+      opening.clear();
       transfers.clear();
       return true;
     }
@@ -121,34 +150,44 @@ export async function browserHost(
     if (p.origin !== registered || p.origin !== url)
       throw Error("Unregistered workspace");
     if (p.op === "mediaOpen" && p.transfer) {
-      const response = await client.post(`${url}/api/project-media`, {
-        data: p.body,
-        headers: { Origin: url },
-        maxRedirects: 0,
-      });
+      // Playwright buffers an entire response, even after the reader leaves.
+      // Match the hosts' cancellation check before publishing the handle.
+      opening.set(p.id, p.transfer);
       try {
-        mediaResponses.push(response.status());
-        if (response.status() === 204)
-          return {
-            status: 204,
-            revision: response.headers()["x-work-system-revision"],
-          };
-        if (!response.ok())
+        const response = await client.post(`${url}/api/project-media`, {
+          data: p.body,
+          headers: { Origin: url },
+          maxRedirects: 0,
+        });
+        try {
+          mediaResponses.push(response.status());
+          if (response.status() === 204)
+            return {
+              status: 204,
+              revision: response.headers()["x-work-system-revision"],
+            };
+          if (!response.ok())
+            return {
+              status: response.status(),
+              body: await response.json().catch(() => null),
+            };
+          const data = await response.body();
+          await crossGate(p.op, "response");
+          if (opening.get(p.id) !== p.transfer)
+            throw Error("Transfer cancelled");
+          transfers.set(p.transfer, data);
+          const meta = response.headers();
           return {
             status: response.status(),
-            body: await response.json().catch(() => null),
+            size: Number(meta["content-length"]),
+            mime: meta["content-type"]?.split(";")[0],
+            revision: meta["x-work-system-revision"],
           };
-        const data = await response.body();
-        transfers.set(p.transfer, data);
-        const meta = response.headers();
-        return {
-          status: response.status(),
-          size: Number(meta["content-length"]),
-          mime: meta["content-type"]?.split(";")[0],
-          revision: meta["x-work-system-revision"],
-        };
+        } finally {
+          await response.dispose();
+        }
       } finally {
-        await response.dispose();
+        opening.delete(p.id);
       }
     }
     if (p.op === "mediaRead" && p.transfer && p.offset !== undefined) {
@@ -160,6 +199,9 @@ export async function browserHost(
       };
     }
     if (p.op === "mediaClose" && p.transfer) {
+      for (const [id, token] of opening) {
+        if (token === p.transfer) opening.delete(id);
+      }
       transfers.delete(p.transfer);
       return true;
     }
@@ -203,6 +245,7 @@ export async function browserHost(
       return true;
     }
     commands.push(p.name ?? "");
+    await crossGate(p.name, "request");
     const response = await client.post(`${url}/api/commands/${p.name}`, {
       data: p.body,
       headers: { Origin: url },
@@ -213,12 +256,7 @@ export async function browserHost(
         throw Error("The reply was lost. Try again.");
       }
       const result = { status: response.status(), body: await response.json() };
-      const gate = [...delays].find((d) => !d.received && d.command === p.name);
-      if (gate) {
-        gate.received = true;
-        await gate.wait;
-        delays.delete(gate);
-      }
+      await crossGate(p.name, "response");
       return result;
     } finally {
       await response.dispose();
@@ -269,13 +307,15 @@ export async function browserHost(
     close: () => {
       for (const gate of delays) gate.release();
       cancel();
+      opening.clear();
+      transfers.clear();
     },
     lifecycle,
     events,
     starts,
     delayNext,
     online: () => socket?.readyState === WebSocket.OPEN,
-    activeTransfers: () => transfers.size,
+    activeTransfers: () => transfers.size + opening.size,
     mediaResponses,
     commands,
     errors,
