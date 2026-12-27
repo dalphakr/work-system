@@ -79,9 +79,22 @@ test("First Home omits Projects and known rows restart child widths after each h
     known.projects.filter((r) => !r.child).map((r) => r.position),
     [0, 4, 5],
   );
+});
+
+test("A known empty Home holds space for Browse and the Projects note without changing membership", () => {
+  const counts = { workspace: 0, projects: [] };
+  const single = placeholderRows({ workspace: 1, projects: [] });
+  assert.deepEqual(placeholderRows(counts), single);
+  assert.deepEqual(single.workspace, [
+    { position: 0, width: 64, child: false },
+  ]);
+  assert.deepEqual(single.projects, [{ position: 0, width: 92, child: false }]);
+  assert.deepEqual(counts, { workspace: 0, projects: [] });
+  const team = placeholderRows({ workspace: 0, projects: [2] });
+  assert.deepEqual(team.workspace, single.workspace);
   assert.deepEqual(
-    placeholderRows({ workspace: 0, projects: [] }).workspace,
-    [],
+    team.projects.map((row) => row.width),
+    [92, 52, 64],
   );
 });
 
@@ -126,6 +139,15 @@ test("Only counts survive restart, and registration changes, expiry and removal 
   const restored = registration();
   await activateHomeCounts(restored, me);
   assert.deepEqual(homeCounts(restored), counts);
+  const empty = { workspace: 0, projects: [] };
+  rememberHomeCounts(restored, empty);
+  rememberHomeCounts(restored, { workspace: 0, projects: [] });
+  assert.equal(homeCounts(restored), empty);
+  const returning = registration();
+  await activateHomeCounts(returning, me);
+  assert.deepEqual(homeCounts(returning), empty);
+  assert.equal(placeholderRows(homeCounts(returning)).workspace.length, 1);
+  assert.deepEqual([...data.values()], ["dark", JSON.stringify(empty)]);
   const other = registration();
   await activateHomeCounts(other, { ...me, member: { id: "owner-two" } });
   assert.equal(homeCounts(other), undefined);

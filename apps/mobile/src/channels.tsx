@@ -482,8 +482,17 @@ export function Home() {
     }
     return { workspace, byProject, others };
   }, [channels.data]);
+  // Back from Browse can mount Home while the first join is being refreshed.
+  // Hold the row on entry without removing a focused control on live updates.
+  const [refreshOnEntry] = useState(channels.isRefetching);
+  const checkingMembership =
+    refreshOnEntry &&
+    !workspace.length &&
+    channels.isRefetching &&
+    !channels.isFetchedAfterMount;
   useEffect(() => {
-    if (!channels.isSuccess || !projects.isSuccess) return;
+    if (!channels.isSuccess || !projects.isSuccess || checkingMembership)
+      return;
     rememberHomeCounts(api, {
       workspace: workspace.length,
       projects: projects.data.projects.map(({ id }) =>
@@ -493,6 +502,7 @@ export function Home() {
   }, [
     api,
     channels.isSuccess,
+    checkingMembership,
     projects.isSuccess,
     projects.data,
     closed,
@@ -531,7 +541,7 @@ export function Home() {
       <div className="f-sep" />
       <section
         aria-label="Workspace channels"
-        aria-busy={loading || channels.isPending}
+        aria-busy={loading || channels.isPending || checkingMembership}
       >
         <div className="f-section">
           <h2>Workspace</h2>
@@ -544,13 +554,29 @@ export function Home() {
           />
         ) : channels.isPending ? (
           <Skeleton single widths={[64, 118, 56]} label="Loading channels" />
-        ) : channels.isError && !channels.data ? (
+        ) : channels.isError && !workspace.length ? (
           <Problem
             error={channels.error}
             retry={() => void channels.refetch()}
           />
-        ) : (
+        ) : workspace.length ? (
           workspace.map((ch) => <ChannelRow key={ch.id} channel={ch} />)
+        ) : checkingMembership ? (
+          <Skeleton single widths={[64]} label="Loading channels" />
+        ) : (
+          <button
+            type="button"
+            className="f-row discover"
+            aria-labelledby="browse-name"
+            aria-describedby="ws-note"
+            onClick={() => ui.go({ kind: "channels" })}
+          >
+            <span id="ws-note">No channels joined.</span>
+            <span className="next" id="browse-name">
+              Browse channels
+              <ChevronRightIcon size={16} strokeWidth={2} aria-hidden />
+            </span>
+          </button>
         )}
       </section>
       {(!loading || known) && (
@@ -572,7 +598,7 @@ export function Home() {
                 label="Loading projects"
                 widths={[92, 52, 64, 86]}
               />
-            ) : projects.isError && !projects.data ? (
+            ) : projects.isError && !projects.data?.projects.length ? (
               <Problem
                 error={projects.error}
                 retry={() => void projects.refetch()}

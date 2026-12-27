@@ -1,6 +1,22 @@
 import { authScrollDelta, signInPosition } from "./auth-layout";
 import { observe } from "./native";
 
+type Bounds = Pick<DOMRect, "top" | "bottom">;
+
+// Reveal the warning and Continue together when possible. If the keyboard
+// leaves less space, never push the active input above the visible edge.
+export function httpScrollDelta(
+  view: Bounds,
+  start: Bounds,
+  input: Bounds,
+  submit: Bounds,
+) {
+  return Math.min(
+    authScrollDelta(view, start, submit, true),
+    Math.floor(input.top - view.top - 12),
+  );
+}
+
 export function watchAuthFields(panel: HTMLDivElement | null) {
   const form = panel?.querySelector("form");
   const submit = form?.querySelector('button[type="submit"]');
@@ -56,6 +72,18 @@ export function watchAuthFields(panel: HTMLDivElement | null) {
       if (panel.scrollTop !== offset) panel.scrollTop = offset;
       return;
     }
+    const risk = !signIn && panel.querySelector("#http-risk");
+    if (risk) {
+      const start = field.type === "checkbox" ? risk : active;
+      const delta = httpScrollDelta(
+        { top: Math.max(view.top, viewport?.offsetTop ?? 0), bottom },
+        start.getBoundingClientRect(),
+        field.getBoundingClientRect(),
+        submit.getBoundingClientRect(),
+      );
+      if (delta) panel.scrollTop += delta;
+      return;
+    }
     const delta = authScrollDelta(
       { top: view.top, bottom },
       active.getBoundingClientRect(),
@@ -97,8 +125,8 @@ export function watchAuthFields(panel: HTMLDivElement | null) {
       const field = event.target;
       const pointer = field === tapped;
       resetCaret();
-      if (!(field instanceof HTMLInputElement) || field.type === "checkbox")
-        return;
+      if (!(field instanceof HTMLInputElement)) return;
+      if (field.type === "checkbox") return schedule();
       // The address can arrive prefilled after sign-out. Pasting over a
       // selected URL must not collapse the selection and append a second URL.
       if (signIn && !pointer) {

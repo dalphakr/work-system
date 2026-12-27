@@ -79,6 +79,52 @@
   --auth-focus: var(--destructive);
 }
 
+/* Extend the native checkbox across the label, keeping the 25px form slot. */
+.auth-form .auth-check {
+  --extra: calc((var(--m-hit) - 25px) / 2);
+  --m-control-line: #8a8a8a;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--m-gap);
+  margin-block: calc(-1 * var(--extra));
+  padding-block: calc(2px + var(--extra));
+  font: var(--t-secondary);
+  color: var(--m-ink);
+}
+.dark .auth-form .auth-check {
+  --m-control-line: #6b6b6b;
+}
+.auth-form .auth-check > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.auth-check i {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -1px;
+  border: 2px solid var(--m-control-line);
+  border-radius: 6px;
+  color: transparent;
+}
+.auth-check input:checked + i {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+html[data-input="keyboard"] .auth-check input:focus-visible + i {
+  outline: 2px solid var(--m-ink-2);
+  outline-offset: 2px;
+}
+
 .auth-scroll > .auth:has(.auth-form) {
   padding-bottom: calc(var(--safe-bottom) + 24px + var(--auth-covered, 0px));
 }

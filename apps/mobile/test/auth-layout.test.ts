@@ -105,3 +105,49 @@ test("The long invitation form keeps the active field in view", () => {
     26,
   );
 });
+
+test("HTTP consent clears the keyboard while keeping the active address or checkbox visible", async (t) => {
+  // The native event bridge attaches to window when loaded.
+  Object.defineProperty(globalThis, "window", {
+    value: {},
+    configurable: true,
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window");
+  });
+  const { httpScrollDelta } = await import("../src/auth-fields.ts");
+  const field = { top: 242, bottom: 342 };
+  const input = { top: 268, bottom: 316 };
+  const button = { top: 515, bottom: 563 };
+  for (const bottom of [471, 520]) {
+    const delta = httpScrollDelta({ top: 62, bottom }, field, input, button);
+    assert.equal(button.bottom - delta, bottom - 12);
+    assert.ok(field.top - delta >= 74);
+  }
+
+  // At 320 the full form is taller than the available space. Tab to
+  // consent to reveal its description and Continue in the same scrollport.
+  const view = { top: 20, bottom: 307 };
+  const compact = { top: 274, bottom: 322 };
+  const submit = { top: 561, bottom: 609 };
+  const moved = httpScrollDelta(
+    view,
+    { top: 248, bottom: 368 },
+    compact,
+    submit,
+  );
+  assert.equal(compact.top - moved, 32);
+  const check = { top: 502, bottom: 546 };
+  const warning = { top: 388, bottom: 492 };
+  const tabbed = httpScrollDelta(view, warning, check, submit);
+  assert.ok(warning.top - tabbed >= 32);
+  assert.equal(submit.bottom - tabbed, 295);
+  const shifted = (bounds: typeof check) => ({
+    top: bounds.top - tabbed,
+    bottom: bounds.bottom - tabbed,
+  });
+  assert.equal(
+    httpScrollDelta(view, shifted(warning), shifted(check), shifted(submit)),
+    0,
+  );
+});

@@ -195,7 +195,8 @@ const childWidths = [52, 64, 86, 70];
 
 export function placeholderRows(counts?: HomeCounts) {
   const workspace = Array.from(
-    { length: counts?.workspace ?? 3 },
+    // Reserve the discovery action without counting it as a joined channel.
+    { length: Math.max(1, counts?.workspace ?? 3) },
     (_, index) => ({
       position: index,
       width: workspaceWidths[index % workspaceWidths.length],
@@ -203,6 +204,10 @@ export function placeholderRows(counts?: HomeCounts) {
     }),
   );
   const projects = [];
+  if (counts && !counts.projects.length) {
+    // The empty Projects note occupies a row of its own.
+    projects.push({ position: 0, width: 92, child: false });
+  }
   for (const children of counts?.projects ?? []) {
     projects.push({ position: projects.length, width: 92, child: false });
     for (let i = 0; i < (children ?? 0); i++) {

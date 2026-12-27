@@ -215,3 +215,37 @@
   overflow-wrap: anywhere;
   text-align: right;
 }
+
+/* Clear the section's + target without moving the next divider. */
+.f-row.discover {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-block: 4px -4px;
+  padding-block: 6px 14px;
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+  z-index: 1;
+}
+.f-row.discover .next {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: var(--t-label);
+  color: var(--m-ink);
+}
+.f-row.discover .next svg {
+  flex: none;
+  color: var(--m-ink-2);
+}
+:root[data-text="large"] .f-row.discover {
+  row-gap: 8px;
+}
+@media (max-width: 340px) {
+  .f-row.discover {
+    padding-block: 0 8px;
+  }
+  .m-scroll:has(.f-row.discover) .f-note.project {
+    text-wrap: balance;
+  }
+}

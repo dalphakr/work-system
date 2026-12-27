@@ -20,6 +20,7 @@ import {
   SmartphoneIcon,
   SunIcon,
   Trash2Icon,
+  TriangleAlertIcon,
 } from "lucide-react";
 import {
   Fragment,
@@ -477,15 +478,30 @@ export function Connect({
                   )}
                 </div>
                 {insecure && (
-                  <label className="m-check">
-                    <input
-                      type="checkbox"
-                      checked={local}
-                      disabled={waiting}
-                      onChange={(e) => setLocal(e.target.checked)}
-                    />
-                    I trust this network. HTTP sends data without encryption.
-                  </label>
+                  <>
+                    <p className="auth-note warn" id="http-risk">
+                      <TriangleAlertIcon size={16} aria-hidden />
+                      <span>
+                        <b>This address uses HTTP.</b> Passwords and messages
+                        travel without encryption, so others on this network
+                        could read them.
+                      </span>
+                    </p>
+                    <label className="auth-check">
+                      <input
+                        type="checkbox"
+                        aria-describedby="http-risk"
+                        checked={local}
+                        disabled={waiting}
+                        required
+                        onChange={(e) => setLocal(e.target.checked)}
+                      />
+                      <i aria-hidden>
+                        <CheckIcon size={16} strokeWidth={3} />
+                      </i>
+                      I trust this network
+                    </label>
+                  </>
                 )}
               </>
             ) : (
