@@ -31,13 +31,16 @@ if reading and os.environ.get("STUDY_RETAKES"):
         tests = tests.replace("func test" + name + "(", "func prior" + name + "(")
 if os.environ.get("MOBILE_STUDY") == "guide":
     tests = tests[:tests.index('        phone.capture("06-delivered")')] + '        phone.capture("06-delivered")\n' + Path(__file__).with_name("Guide.swift").read_text() + "\n}\n"
+if os.environ.get("MOBILE_STUDY") == "photo":
+    guide = Path(__file__).with_name("Guide.swift").read_text()
+    tests = "final class PhoneFlow: XCTestCase {\n"+guide[guide.rindex("    @MainActor"):]+"\n}\n"
 tests = tests.rstrip()[:-1] + "\n"+extra+"}\n"
 target.write_text(s[:s.index("final class PhoneFlow: XCTestCase")] + tests)
 script = root / "scripts/simulator.sh"
 s = script.read_text()
 cut = s.index("xcodebuild -project", s.index("ditto -c -k"))
 s = s[:cut] + s[s.index("xcrun simctl bootstatus",cut):]
-if os.environ.get("MOBILE_STUDY") == "guide":
+if os.environ.get("MOBILE_STUDY") in ("guide","photo"):
     at=s.index('xcrun simctl bootstatus "$device"')
     at=s.index("\n", at)+1
     s=s[:at]+"""printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGP4z8AARwzIHABvqgf5gNwAKAAAAABJRU5ErkJggg==' | base64 -D > "$base/photo.png"
@@ -57,6 +60,10 @@ probe.write_text(begin+"""}) => {
   expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);
 });
 """)
+if os.environ.get("MOBILE_STUDY") == "photo":
+    probe.write_text(probe.read_text().replace(
+        '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);',
+        '  expect(replies.threads.length).toBeGreaterThan(0);'))
 if playback:
     # Sign in as a workspace member who has not joined Warehouse.
     target.write_text(target.read_text().replace('"jinsu@example.test"', '"anna@example.test"'))

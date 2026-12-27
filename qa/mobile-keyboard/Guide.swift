@@ -64,6 +64,11 @@
             CGVector(dx:center.midX,dy:center.midY)
         ).tap()
         p.wait(p.app.buttons["Photo Library"].firstMatch, "Photo Library selection").tap()
+        let loading=p.app.navigationBars["PUPickerUnavailableView"].firstMatch
+        if loading.waitForExistence(timeout:6) {
+            _ = loading.waitForNonExistence(timeout:65)
+        }
+        _ = p.app.collectionViews.cells.firstMatch.waitForExistence(timeout:28)
         RunLoop.current.run(until:Date(timeIntervalSinceNow:2.5))
         p.capture("photo-grid")
         print("PHOTO_GRID", p.app.debugDescription.suffix(4000))
