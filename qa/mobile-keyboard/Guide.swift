@@ -104,6 +104,16 @@
         p.wait(p.web.buttons["Remove"].firstMatch, "Remove uploaded image")
         RunLoop.current.run(until:Date(timeIntervalSinceNow:1.3))
         p.capture("112-photo")
+        let picture=try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        var foundRed=false
+        for y in stride(from:117, through:340, by:6) {
+            let ratio = CGFloat(picture.width)/p.app.frame.width
+            let rect = CGRect(x:floor(48*ratio),y:floor(CGFloat(y)*ratio),width:1,height:1)
+            guard let sample=picture.cropping(to:rect) else {continue}
+            pixel.draw(sample,in:CGRect(x:0,y:0,width:1,height:1))
+            if rgba[0]>215 && rgba[1]<54 && rgba[2]<54 {foundRed=true;break}
+        }
+        XCTAssertTrue(foundRed, "The selected photo should replace the initials")
         p.exact("Remove")
         XCTAssertTrue(p.web.buttons["Remove"].firstMatch.waitForNonExistence(timeout:14))
     }

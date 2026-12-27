@@ -61,6 +61,17 @@ probe.write_text(begin+"""}) => {
 });
 """)
 if os.environ.get("MOBILE_STUDY") == "photo":
+    harness = Path("apps/server/test/command-http.fixture.mjs")
+    auth = harness.read_text()
+    assert 'registerProjectMediaHttp(app, db, requestState);' in auth
+    if "/api/avatars/:id" not in auth:
+        auth='import { avatarResponse } from "../src/modules/account/profile.ts";\n'+auth
+        auth=auth.replace("registerProjectMediaHttp(app, db, requestState);", """registerProjectMediaHttp(app, db, requestState);
+  app.get("/api/avatars/:id", (c) => {
+    const state = requestState(c.req.raw, c.env.incoming.socket.remoteAddress);
+    return db.transaction((tx) => avatarResponse(tx, state, c.req.param("id")));
+  });""")
+        harness.write_text(auth)
     probe.write_text(probe.read_text().replace(
         '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);',
         '  expect(replies.threads.length).toBeGreaterThan(0);'))
