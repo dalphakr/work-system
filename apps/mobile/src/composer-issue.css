@@ -25,6 +25,11 @@ button.m-issue-field::before {
   position: absolute;
   inset: -4px;
 }
+.m-issue-field svg,
+:where(.m-compose[data-issue]) .m-type svg {
+  width: min(1rem, 24px);
+  height: min(1rem, 24px);
+}
 .m-issue-field svg {
   color: var(--m-ink-nav);
 }

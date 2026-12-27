@@ -32,7 +32,7 @@ export const statusNames = {
   completed: "Completed",
   closed: "Closed",
 } satisfies Record<IssueStatus, string>;
-const statusIcons = {
+export const statusIcons = {
   backlog: CircleDashedIcon,
   todo: CircleIcon,
   in_progress: CircleDotIcon,

@@ -1,8 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { dataPullCommands } from "@work-system/protocol/data-pulls";
 import {
+  type IssueStatus,
   issueCommands,
-  issuePullEffect,
   issueStatus,
   projectCommands,
   pullCommands,
@@ -15,7 +15,9 @@ import {
   refreshChat,
   unavailable,
 } from "./api";
-import { PriorityPicker, statusNames } from "./composer-issue";
+import { PriorityPicker, statusIcons, statusNames } from "./composer-issue";
+import { activePull, desktopEffect } from "./composer-issue-impact";
+import { useAppleContext } from "./ios";
 import { issueChanges, issueValues, saveIssueChanges } from "./issue-changes";
 import { consequences } from "./post-effects";
 import { Avatar, Confirm, Filter, Problem, State } from "./ui";
@@ -100,6 +102,28 @@ export function PullSummary({
 
 function RemoveIssue({ threadId }: { threadId: string }) {
   const task = useCommand();
+  const ui = useApp();
+  if (ui.api.platform === "android") {
+    return (
+      <div className="f-confirm">
+        <p>The thread stays. The issue ID won't be reused.</p>
+        <Problem error={task.error} />
+        <div className="dlg-actions">
+          <button type="button" disabled={task.pending} onClick={ui.back}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            data-danger
+            disabled={task.pending}
+            onClick={() => task.send(issueCommands.remove, { threadId })}
+          >
+            Remove
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <Confirm
       action="Remove issue"
@@ -177,9 +201,125 @@ function AssigneePicker({
   );
 }
 
+type StatusControl = {
+  id: string;
+  value: IssueStatus;
+  initial: IssueStatus;
+  disabled: boolean;
+  links?: CommandOutput<typeof pullCommands.list>;
+  select: (value: IssueStatus) => void;
+};
+
+function IssueStatusPicker({
+  id,
+  value,
+  initial,
+  disabled,
+  links,
+  select,
+}: StatusControl) {
+  const ui = useApp();
+  const android = ui.api.platform === "android";
+  const pull = links && activePull(links);
+  const plain =
+    links &&
+    !links.dataPull &&
+    !links.pulls.some(
+      (entry) => entry.state !== "closed" && entry.state !== "merged",
+    );
+  const file =
+    pull &&
+    "number" in pull &&
+    pull.state === "open" &&
+    !pull.dataVersion &&
+    pull.checksState !== "pending" &&
+    pull.checksState !== "failing";
+  // Keep the native select when the current menu needs an unreviewed
+  // blocked, mixed, or pending-check presentation.
+  const choices = issueStatus.options.map((status) => {
+    const effect = status !== initial && desktopEffect(status, links);
+    return {
+      status,
+      title: statusNames[status],
+      subtitle: effect ? `Desktop only · ${effect.label}` : undefined,
+      selected: status === value,
+      run: () => select(status),
+    };
+  });
+  const menu = useAppleContext(
+    "Status",
+    !android && (file || plain) ? [choices] : undefined,
+  );
+  if (!menu.token && !(android && (file || plain))) {
+    return (
+      <select
+        id={id}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => select(issueStatus.parse(event.target.value))}
+      >
+        {choices.map((choice) => (
+          <option value={choice.status} key={choice.status}>
+            {choice.title}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  const Current = statusIcons[value];
+  return (
+    <button
+      type="button"
+      id={id}
+      disabled={disabled}
+      className="m-field m-issue-choice"
+      data-apple-trigger={menu.token}
+      aria-haspopup={menu.token ? "menu" : "dialog"}
+      aria-label={`Status: ${statusNames[value]}`}
+      onClick={(event) => {
+        if (menu.token) {
+          menu.present(event.currentTarget);
+          return;
+        }
+        ui.show(
+          "Status",
+          <div className="m-issue-choices">
+            {choices.map((choice) => {
+              const Icon = statusIcons[choice.status];
+              return (
+                <button
+                  type="button"
+                  key={choice.status}
+                  aria-pressed={choice.selected}
+                  onClick={() => {
+                    ui.back();
+                    choice.run();
+                  }}
+                >
+                  <Icon size={24} strokeWidth={1.75} aria-hidden />
+                  <span>
+                    {choice.title}
+                    {choice.subtitle && <small>{choice.subtitle}</small>}
+                  </span>
+                  {choice.selected && <CheckIcon size={20} aria-hidden />}
+                </button>
+              );
+            })}
+          </div>,
+          { nested: true },
+        );
+      }}
+    >
+      <Current size={16} aria-hidden />
+      {statusNames[value]}
+    </button>
+  );
+}
+
 type Recovery = {
   original: ReturnType<typeof issueValues> & { threadId: string };
   draft: ReturnType<typeof issueValues>;
+  refused: boolean;
 };
 
 export function EditIssue({ threadId }: { threadId: string }) {
@@ -219,9 +359,12 @@ function IssueForm({
       },
   );
   const [draft, set] = useState(() => saved?.draft ?? issueValues(original));
-  const [restoredRefusal, setRestoredRefusal] = useState(!!saved);
+  const [restoredRefusal, setRestoredRefusal] = useState(
+    saved?.refused ?? false,
+  );
   const form = useRef<HTMLFormElement>(null);
   const priorityId = useId();
+  const statusId = useId();
   useLayoutEffect(() => {
     if (saved) clearSaved(null);
   }, [saved, clearSaved]);
@@ -251,20 +394,95 @@ function IssueForm({
       ? "This status change affects a linked pull request."
       : "";
   const blocked = !!impact || unsupported;
+  const projectMembers = new Set(project.data?.members.map((m) => m.userId));
   const eligible = Array.from(members.people.values()).filter(
-    (person) =>
-      person.active &&
-      project.data?.members.some((m) => m.userId === person.id),
+    (person) => person.active && projectMembers.has(person.id),
   );
   const current = draft.assigneeId;
   const selected = current && members.people.get(current);
   const android = ui.api.platform === "android";
-  async function refreshRefusal() {
-    const [fresh, detail] = await Promise.all([links.refetch(), reload()]);
+  function presentNotice(
+    title: string,
+    message: string,
+    threadId?: string,
+    refusal = false,
+  ) {
+    if (!form.current?.isConnected || ui.api.lifetime.signal.aborted) return;
+    ui.show(
+      title,
+      <>
+        <p role="alert">{message}</p>
+        <div className="dlg-actions">
+          <button type="button" onClick={ui.back}>
+            {refusal ? "OK" : "Cancel"}
+          </button>
+          {threadId && (
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  !form.current?.isConnected ||
+                  ui.api.lifetime.signal.aborted
+                )
+                  return;
+                const entry = ui.screens.get(ui.entryId);
+                if (!entry) return;
+                entry.set(recoveryKey, {
+                  original,
+                  draft,
+                  refused: refusal || refused,
+                } satisfies Recovery);
+                ui.go({ kind: "thread", id: threadId });
+              }}
+            >
+              View pull request
+            </button>
+          )}
+        </div>
+      </>,
+      { nested: true, dialog: true },
+    );
+  }
+  function selectStatus(status: IssueStatus) {
+    if (status === draft.status || task.pending) return;
+    const effect =
+      status !== original.status &&
+      links.isSuccess &&
+      desktopEffect(status, links.data);
+    // Unreviewed effects retain the form's existing inline guard.
+    const pull = links.isSuccess && activePull(links.data);
+    if (
+      android &&
+      effect &&
+      pull &&
+      effect.kind !== "mixed" &&
+      (effect.kind === "apply" ? !("number" in pull) : "number" in pull)
+    ) {
+      const name =
+        status === "need_review"
+          ? `Move ${issue.identifier} to Need review`
+          : status === "closed"
+            ? `Close ${issue.identifier}`
+            : `Complete ${issue.identifier}`;
+      presentNotice(
+        `${name} on desktop`,
+        `${effect.message} To finish, open this thread in Work System on a computer.`,
+        effect.threadId,
+      );
+      return;
+    }
+    setRestoredRefusal(false);
+    task.reset();
+    set((previous) => ({ ...previous, status }));
+  }
+  async function refreshRefusal(unsupportedServer: boolean) {
+    const [fresh, detail] = await Promise.all([
+      unsupportedServer ? undefined : links.refetch(),
+      reload(),
+    ]);
     if (
       !android ||
       change?.status !== "completed" ||
-      !fresh.isSuccess ||
       !detail.isSuccess ||
       !detail.data ||
       detail.data.isPrivate ||
@@ -274,51 +492,31 @@ function IssueForm({
       ui.api.lifetime.signal.aborted
     )
       return;
-    const pulls = fresh.data.pulls.filter(
-      (pull) =>
-        issuePullEffect("completed", pull.state) === "merge" &&
-        (pull.dataVersion ?? 0) > 0,
-    );
-    const pull = pulls[0];
-    // The reviewed dialog describes a single, confirmed mixed pull only.
-    // Keep the inline explanation for other effects or incomplete reads.
+    const latest = detail.data;
+    const title = `Couldn't complete ${latest.identifier}`;
+    const stored = `${latest.identifier} is still ${statusNames[latest.status]}.`;
+    if (unsupportedServer) {
+      presentNotice(
+        title,
+        `This workspace's server needs an update before the mobile app can change this status. ${stored} To finish now, open this thread in Work System on a computer.`,
+        undefined,
+        true,
+      );
+      return;
+    }
+    const effect = fresh?.isSuccess
+      ? desktopEffect("completed", fresh.data)
+      : undefined;
     if (
-      !pull ||
-      pulls.length !== 1 ||
-      consequences("completed", fresh.data).length !== 1
+      effect?.kind !== "mixed" ||
+      window.matchMedia("(max-width: 320px)").matches
     )
       return;
-    const latest = detail.data;
-    ui.show(
-      `Couldn't complete ${latest.identifier}`,
-      <>
-        <p role="alert">
-          This issue's pull requests changed after you opened it. Completing
-          this issue also merges pull request #{pull.number} and applies its
-          data changes. The mobile app can't change pull requests or apply data
-          changes. {latest.identifier} is still {statusNames[latest.status]}. To
-          finish, open this thread in Work System on a computer.
-        </p>
-        <div className="dlg-actions">
-          <button type="button" onClick={ui.back}>
-            OK
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!form.current?.isConnected || ui.api.lifetime.signal.aborted)
-                return;
-              const entry = ui.screens.get(ui.entryId);
-              if (!entry) return;
-              entry.set(recoveryKey, { original, draft } satisfies Recovery);
-              ui.go({ kind: "thread", id: pull.threadId });
-            }}
-          >
-            View pull request
-          </button>
-        </div>
-      </>,
-      { nested: true, dialog: true },
+    presentNotice(
+      title,
+      `This issue's pull requests changed after you opened it. ${effect.message} ${stored} To finish, open this thread in Work System on a computer.`,
+      effect.threadId,
+      true,
     );
   }
   return (
@@ -334,9 +532,10 @@ function IssueForm({
           } catch (error) {
             if (
               error instanceof RequestError &&
-              error.code === "linked_pull_change"
+              (error.code === "linked_pull_change" ||
+                error.code === "issue_guard_unsupported")
             ) {
-              await refreshRefusal();
+              await refreshRefusal(error.code === "issue_guard_unsupported");
             }
             throw error;
           }
@@ -364,23 +563,16 @@ function IssueForm({
           change={(priority) => set((previous) => ({ ...previous, priority }))}
         />
       </label>
-      <label>
+      <label htmlFor={statusId}>
         Status
-        <select
-          disabled={task.pending}
+        <IssueStatusPicker
+          id={statusId}
           value={draft.status}
-          onChange={(e) => {
-            setRestoredRefusal(false);
-            task.reset();
-            set({ ...draft, status: issueStatus.parse(e.target.value) });
-          }}
-        >
-          {issueStatus.options.map((value) => (
-            <option key={value} value={value}>
-              {statusNames[value]}
-            </option>
-          ))}
-        </select>
+          initial={original.status}
+          disabled={task.pending}
+          links={links.isSuccess ? links.data : undefined}
+          select={selectStatus}
+        />
       </label>
       {blocked && (
         <p role="alert">
@@ -466,9 +658,9 @@ function IssueForm({
             disabled={task.pending}
             onClick={() =>
               ui.show(
-                "Remove issue?",
+                android ? `Remove issue ${issue.identifier}?` : "Remove issue?",
                 <RemoveIssue threadId={issue.threadId} />,
-                { nested: true },
+                { nested: true, dialog: android },
               )
             }
           >
