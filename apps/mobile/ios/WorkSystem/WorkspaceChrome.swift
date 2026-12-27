@@ -5,6 +5,12 @@ import WebKit
 @MainActor
 final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                              UIContextMenuInteractionDelegate {
+    // Match --m-canvas when the transparent web view moves or has yet to paint.
+    static let canvas = UIColor { traits in
+        let level: CGFloat = traits.userInterfaceStyle == .dark ? 10.0 / 255.0 : 1
+        return UIColor(red: level, green: level, blue: level, alpha: 1)
+    }
+
     private struct Region: Decodable {
         let token: String
         let x, y, w, h: CGFloat
@@ -93,7 +99,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                 guard let self, self.page === child else { return }
                 self.reportInsets()
             }
-            child.view.backgroundColor = .systemBackground
+            child.view.backgroundColor = Self.canvas
             let navigation = UINavigationController(rootViewController: child)
             navigation.setNavigationBarHidden(true, animated: false)
             let light = UIImage.SymbolConfiguration(weight: .light)
