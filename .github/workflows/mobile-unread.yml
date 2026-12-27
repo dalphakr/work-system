@@ -32,6 +32,8 @@ jobs:
           pnpm --filter @work-system/mobile build
           pnpm exec playwright install chromium
           UNREAD_VARIANT=original python3 ../study/qa/mobile-unread/prepare.py
+          SIMULATOR_STUDY=on python3 ../study/qa/mobile-unread/trace.py
+          swiftc -frontend -parse apps/mobile/ios/WorkSystem/*.swift
       - name: Check the unread tab signals on an iPhone simulator
         working-directory: product
         env:
