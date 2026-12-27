@@ -102,41 +102,6 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         (selectedViewController as? UINavigationController)?.topViewController
     }
 
-    // Draw from the system symbols on this device. Retain the rear
-    // bubble's outline and fill only the front bubble on selection.
-    // A template asset keeps UIKit's tint and size-class handling. Changing
-    // selectedImage after the tab bar has laid out can truncate its labels.
-    private func selectedMessagesIcon() -> UIImage? {
-        let symbol = "bubble.left.and.bubble.right"
-        let asset = UIImageAsset()
-        for (vertical, points) in [(UIUserInterfaceSizeClass.regular, CGFloat(22.7)), (.compact, 16.9)] {
-            for legibility in [UILegibilityWeight.regular, .bold] {
-                let size = UIImage.SymbolConfiguration(pointSize: points,
-                    weight: legibility == .bold ? .regular : .light)
-                let front = size.applying(UIImage.SymbolConfiguration(paletteColors: [.black, .clear]))
-                guard let rings = UIImage(systemName: symbol, withConfiguration: size),
-                      let face = UIImage(systemName: symbol + ".fill", withConfiguration: front) else {
-                    return UIImage(systemName: symbol + ".fill")
-                }
-                let ringBounds = CGRect(origin: .zero, size: rings.size).inset(by: rings.alignmentRectInsets)
-                let faceBounds = CGRect(origin: .zero, size: face.size).inset(by: face.alignmentRectInsets)
-                let baseline = rings.size.height - rings.baselineOffsetFromBottom
-                let origin = CGPoint(x: ringBounds.midX - faceBounds.midX,
-                                     y: baseline - (face.size.height - face.baselineOffsetFromBottom))
-                let image = UIGraphicsImageRenderer(size: rings.size).image { _ in
-                    rings.withTintColor(.black, renderingMode: .alwaysOriginal).draw(at: .zero)
-                    face.withRenderingMode(.alwaysOriginal).draw(at: origin)
-                }
-                let traits = UITraitCollection(traitsFrom: [
-                    UITraitCollection(verticalSizeClass: vertical),
-                    UITraitCollection(legibilityWeight: legibility)
-                ])
-                asset.register(image.withRenderingMode(.alwaysTemplate), with: traits)
-            }
-        }
-        return asset.image(with: traitCollection)
-    }
-
     func mount(in parent: UIViewController, browser: WKWebView, send: @escaping ([String: Any]) -> Void) {
         self.browser = browser
         self.send = send
@@ -151,8 +116,12 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             let navigation = UINavigationController(rootViewController: child)
             navigation.setNavigationBarHidden(true, animated: false)
             let light = UIImage.SymbolConfiguration(weight: .light)
-            let selected = key == "dm" ? self.selectedMessagesIcon()
-                : UIImage(systemName: symbol + ".fill", withConfiguration: light)
+            // Keep both states as symbols so UIKit controls the bounds of the
+            // selected image inside its glass lens in every size class.
+            let filled = UIImage(systemName: symbol + ".fill", withConfiguration: light)
+            let selected = key == "dm"
+                ? (UIImage(named: "dms.open", in: nil, with: light) ?? filled)
+                : filled
             navigation.tabBarItem = UITabBarItem(title: name,
                 image: UIImage(systemName: symbol, withConfiguration: light), selectedImage: selected)
             if key == "dm" { navigation.tabBarItem.accessibilityUserInputLabels = [name, "Direct messages"] }
