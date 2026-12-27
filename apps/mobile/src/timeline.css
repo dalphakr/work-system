@@ -116,6 +116,11 @@
   background: var(--m-unread);
   opacity: 0.55;
 }
+.m-new-day {
+  order: -1;
+  color: var(--m-ink-2);
+  font-weight: 400;
+}
 .m-jump {
   height: 0;
   position: relative;
@@ -153,6 +158,13 @@
 }
 .m-channel-stream .m-chat-state {
   padding-bottom: 34px;
+}
+:root[data-platform="ios"] .m-thread-panel > .m-chat-state {
+  padding-block: 28px 20px;
+}
+:where(:root[data-platform="ios"] .m-thread-panel) > .m-chat-state > svg {
+  width: min(1.5rem, 36px);
+  height: min(1.5rem, 36px);
 }
 .m-chat-state strong {
   margin-top: 8px;
@@ -203,11 +215,93 @@
   width: 78%;
   height: 10px;
 }
+.m-loading-issue {
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius);
+  padding: 12px;
+  min-width: 0;
+}
+.m-loading-issue > span {
+  display: block;
+}
 .m-chat-loading span:first-child {
   width: min(128px, 80%);
 }
 .m-chat-loading span:last-child {
   width: 52%;
+}
+.m-loading-issue > span:first-child {
+  width: 72px;
+  margin: 5px 0 14px;
+}
+.m-loading-issue > span:nth-child(2) {
+  width: 70%;
+  height: 12px;
+  margin-bottom: 15px;
+}
+.m-loading-chips,
+.m-loading-reactions,
+.m-loading-pull {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.m-loading-chips {
+  flex-wrap: wrap;
+}
+.m-loading-reactions {
+  margin-top: -4px;
+  gap: 6px;
+}
+.m-loading-chips i,
+.m-loading-reactions i {
+  border: 1px solid var(--m-line);
+  border-radius: var(--m-radius-sm);
+  display: grid;
+  place-items: center;
+  height: var(--loading-chip);
+  padding-inline: 10px;
+}
+.m-loading-chips i::before,
+.m-loading-reactions i::before {
+  content: "";
+  height: 10px;
+  width: 64px;
+  background: var(--m-skel);
+  border-radius: 99px;
+}
+.m-loading-reactions i {
+  border-radius: 99px;
+}
+.m-loading-reactions i::before {
+  width: 30px;
+}
+.m-loading-chips i:nth-child(2)::before {
+  width: 108px;
+}
+.m-loading-chips i:nth-child(3)::before {
+  width: 100px;
+}
+.m-loading-chips i:last-child::before {
+  width: 60px;
+}
+.m-loading-reactions i:last-child::before {
+  width: 18px;
+  height: 18px;
+}
+.m-loading-pull {
+  border-top: 1px solid var(--m-line);
+  margin: 12px -12px -12px;
+  padding-inline: 12px;
+  min-height: var(--m-hit);
+}
+.m-loading-pull > span:first-child {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+.m-loading-pull > span:last-child {
+  width: 56%;
 }
 .m-chat-loading > div:nth-child(2) span:nth-child(2) {
   width: 64%;
@@ -418,6 +512,9 @@
 .m-line-tabs + .m-thread-loading > div:first-child span:last-child {
   width: 34%;
 }
+[data-loading-original] .m-line-tabs button:disabled {
+  padding-inline-end: calc(6px + min(0.5rem, 12px));
+}
 /* The pending row is neutral until the counts arrive. */
 .m-thread-stream .m-line-tabs[aria-hidden] button:disabled {
   opacity: 1;
@@ -425,6 +522,21 @@
 }
 .m-line-tabs[aria-hidden] button[aria-selected="true"]::after {
   content: none;
+}
+.m-thread-stream[data-loading-original] {
+  --loading-chip: max(var(--m-control-sm), calc(1.25rem + 8px));
+}
+[data-loading-original]
+  .m-thread-loading:first-child
+  > div
+  > span:nth-child(3) {
+  width: 52%;
+}
+[data-loading-original] .m-line-tabs button:disabled[aria-selected="true"] {
+  color: var(--m-ink);
+}
+[data-loading-original] .m-line-tabs button[aria-selected="true"]::after {
+  content: "";
 }
 @media (prefers-reduced-motion: no-preference) {
   .m-thread-loading > div::before,

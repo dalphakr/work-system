@@ -1,4 +1,8 @@
-import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   type FileActivity,
   isChannelReadPost,
@@ -17,20 +21,26 @@ import {
   ChevronRightIcon,
   CircleAlertIcon,
   EllipsisVerticalIcon,
+  FileIcon,
   FileTextIcon,
   HashIcon,
+  ListTodoIcon,
+  type LucideIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
   PlusIcon,
   RotateCwIcon,
+  SendIcon,
 } from "lucide-react";
 import {
   Fragment,
+  type RefObject,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useMessageMenu } from "./actions";
 import {
@@ -49,26 +59,24 @@ import { visibleText } from "./composer-text";
 import { distinctIssues, issuePages } from "./issue-pages";
 import { useMessageEdits } from "./message-edit";
 import { observe } from "./native";
-import {
-  firstLine,
-  isDirect,
-  nameOf,
-  publicThreads,
-  type Route,
-} from "./navigation";
+import { firstLine, nameOf, publicThreads, type Route } from "./navigation";
 import { ParentIssue, useThreadPull } from "./post-issue-panel";
 import { IssueRow, ParentPost, Post, SharePost, usePostMenu } from "./posts";
 import { channelReadCursorOf, isPostAfterReadCursor } from "./read-cursor";
 import { useReadingPosition, useVisibleRead } from "./reading";
-import { postedAt, ReplyDay } from "./reply-day";
+import { postedAt, ReplyDay, replyDay } from "./reply-day";
 import { replyPages, visibleReplies } from "./reply-pages";
+import { loadingThread, threadContext, threadPlace } from "./thread-loading";
 import {
+  canSuggestIssue,
   discussionFile,
+  firstIncomingReply,
   passageLine,
   type Related,
   relatedFiles,
   sectionTop,
   tabOffset,
+  threadFirstLine,
 } from "./timeline-state";
 import {
   Avatar,
@@ -97,9 +105,10 @@ type DetailRoute = Extract<Route, { kind: "thread" }>;
 type Section = NonNullable<DetailRoute["section"]>;
 type ChannelInfo = CommandOutput<typeof c.getChannel>;
 type DetailInfo = CommandOutput<typeof c.getThread>;
-export function NewDivider() {
+export function NewDivider({ day }: { day?: string }) {
   return (
     <div className="m-new" data-anchor="">
+      {day && <span className="m-new-day">{day}</span>}
       <span>New</span>
     </div>
   );
@@ -124,6 +133,7 @@ export function LineTabs<T extends string>({
   current,
   select,
   label,
+  showZero = false,
 }: {
   options: readonly {
     value: T;
@@ -134,6 +144,7 @@ export function LineTabs<T extends string>({
   current: T;
   select: (next: T) => void;
   label: string;
+  showZero?: boolean;
 }) {
   const strip = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -228,7 +239,9 @@ export function LineTabs<T extends string>({
           onClick={() => select(tab.value)}
         >
           {tab.label}
-          {!!tab.count && <span className="m-count">{tab.count}</span>}
+          {tab.count !== undefined && (showZero || tab.count > 0) && (
+            <span className="m-count">{tab.count}</span>
+          )}
         </button>
       ))}
     </div>
@@ -967,20 +980,85 @@ function ParentQuote({ post, target }: { post: Thread; target: string }) {
   );
 }
 
+function ThreadEmpty({
+  icon: Icon,
+  title,
+  hint,
+}: {
+  icon: LucideIcon;
+  title: string;
+  hint?: string;
+}) {
+  return (
+    <div className="m-chat-state">
+      <Icon size={24} strokeWidth={1.75} aria-hidden />
+      <strong>{title}</strong>
+      {hint && <span>{hint}</span>}
+    </div>
+  );
+}
+
+// Measure the original after layout, including a saved label or a wrapped
+// byline. Scrolling only compares offsets and updates UIKit on a crossing.
+function useOriginalInView(
+  scroll: RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+) {
+  const [past, setPast] = useState(false);
+  useLayoutEffect(() => {
+    const port = scroll.current;
+    const root = port?.querySelector<HTMLElement>(".m-post[data-root]");
+    const body = root?.querySelector<HTMLElement>(".m-post-content .m-body");
+    if (!enabled || !port || !root || !body) return;
+    let boundary = 0;
+    let previous: boolean | undefined;
+    const update = () => {
+      const hidden = port.scrollTop >= boundary;
+      if (hidden !== previous) setPast(hidden);
+      previous = hidden;
+    };
+    const measure = () => {
+      const box = body.getBoundingClientRect();
+      boundary =
+        box.top -
+        port.getBoundingClientRect().top +
+        port.scrollTop +
+        Math.min(
+          box.height,
+          Number.parseFloat(getComputedStyle(body).lineHeight),
+        );
+      update();
+    };
+    const resize = new ResizeObserver(measure);
+    resize.observe(root);
+    resize.observe(port);
+    measure();
+    port.addEventListener("scroll", update, { passive: true });
+    return () => {
+      resize.disconnect();
+      port.removeEventListener("scroll", update);
+    };
+  }, [enabled, scroll]);
+  return enabled && !past;
+}
+
 function Replies({
   route,
   detail,
   channel,
+  regular,
 }: {
   route: DetailRoute;
   detail: DetailInfo;
   channel: Channel;
+  regular: boolean;
 }) {
   const post = detail.thread,
     threadId = post.id,
     summary = useSummary();
   const ui = useApp();
-  const Ancestor = ui.api.platform === "ios" ? ParentQuote : ParentPost;
+  const ios = ui.api.platform === "ios";
+  const Ancestor = ios ? ParentQuote : ParentPost;
   const showIssues = !!channel.projectId && post.type !== "pr";
   const [selected, tab] = useScreenState<Section>(
     "thread-section",
@@ -998,6 +1076,7 @@ function Replies({
     : undefined;
   const sourceFile = discussionFile(channel, projectName);
   const [entry] = useScreenState("reply-entry", detail.firstUnreadReplyId);
+  const [divider, setDivider] = useScreenState("reply-divider", entry);
   const [latest, setLatest] = useScreenState("latest-replies", false);
   const target = route.target ?? entry;
   const replies = useInfiniteQuery({
@@ -1059,6 +1138,43 @@ function Replies({
     reading ? list.length : 0,
     reading ? route.target : undefined,
   );
+  // Only a change to the live tail can start a new group. Paging around
+  // a target, switching sections and refreshing an edit are not arrivals.
+  const tail = useRef<string | undefined>(undefined);
+  const anchor = useRef<{ row: Element; top: number } | undefined>(undefined);
+  const liveTail =
+    ios && ready && reading && !replies.hasPreviousPage ? last : undefined;
+  useLayoutEffect(() => {
+    const previous = tail.current;
+    tail.current = liveTail;
+    if (!previous || !liveTail || previous === liveTail || view.newer) return;
+    const incoming = firstIncomingReply(list, previous, ui.me.member.id);
+    const port = view.el.current;
+    // The reading hook has already followed the end if it was in view.
+    if (
+      incoming &&
+      port &&
+      port.scrollHeight - port.clientHeight - port.scrollTop > 1
+    ) {
+      const row = port.querySelector(
+        ".m-thread-panel > .m-new",
+      )?.nextElementSibling;
+      if (
+        row &&
+        row.getBoundingClientRect().top <= port.getBoundingClientRect().top
+      )
+        anchor.current = { row, top: row.getBoundingClientRect().top };
+      setDivider(incoming);
+    }
+  }, [liveTail, list, ui.me.member.id, view.el, view.newer, setDivider]);
+  useLayoutEffect(() => {
+    if (!divider || !anchor.current) return;
+    const { row, top } = anchor.current;
+    anchor.current = undefined;
+    const port = view.el.current;
+    if (port?.contains(row))
+      port.scrollTop += row.getBoundingClientRect().top - top;
+  }, [divider, view.el]);
   useVisibleRead(
     view.el,
     {
@@ -1170,11 +1286,27 @@ function Replies({
     { threadId: parent?.id ?? "" },
     !!parent?.isIssue && !parent.deletedAt,
   );
-  const name = nameOf(channel, ui.me.member.id);
-  const address = sourceFile
-    ? sourceFile.path.split("/").at(-1)
-    : (isDirect(channel) ? "" : "# ") + name;
+  const address = threadPlace(channel, ui.me.member.id);
   const deleted = !!post.deletedAt;
+  const underPullRequest =
+    post.type === "pr" || detail.ancestors.some((a) => a.type === "pr");
+  const plainOriginal =
+    ios &&
+    regular &&
+    !deleted &&
+    !post.isIssue &&
+    post.type === "thread" &&
+    !post.parentThreadId &&
+    !parent;
+  const originalVisible = useOriginalInView(view.el, plainOriginal);
+  const identifier =
+    post.isIssue &&
+    issue.isSuccess &&
+    !issue.data.isPrivate &&
+    issue.data.threadId === threadId &&
+    issue.data.projectId === channel.projectId
+      ? issue.data.identifier
+      : undefined;
   const pullSummary = useThreadPull(
     post,
     channel.projectId,
@@ -1183,7 +1315,9 @@ function Replies({
   const title = useMemo(() => {
     if (deleted) return "Deleted thread";
     if (post.type === "pr") return pullSummary?.pull?.name ?? "Pull request";
-    if (issue.isSuccess && !issue.data.isPrivate) return issue.data.identifier;
+    if (identifier) return identifier;
+    if (originalVisible || (ios && post.isIssue)) return "Thread";
+    if (plainOriginal) return threadFirstLine(post.body, ui.api.origin);
     const visible = visibleText(post.body, ui.api.origin).trim();
     const description = visible ? firstLine(visible) : "";
     if (!description) return "Thread";
@@ -1191,8 +1325,11 @@ function Replies({
   }, [
     deleted,
     pullSummary?.pull?.name,
-    issue.data,
-    issue.isSuccess,
+    identifier,
+    ios,
+    originalVisible,
+    plainOriginal,
+    post.isIssue,
     post.type,
     post.body,
     ui.api.origin,
@@ -1202,29 +1339,25 @@ function Replies({
     channel,
     reply,
     undefined,
-    issue.isSuccess && !issue.data.isPrivate
-      ? issue.data.identifier
-      : undefined,
+    identifier,
     edits.begin,
   );
   const head = (
     <Header
       menu={deleted ? undefined : messageMenu.nativeGroups}
       title={title}
-      context={(parent
-        ? parentIssue.isSuccess && !parentIssue.data.isPrivate
-          ? [address, parentIssue.data.identifier]
-          : [`Reply in ${address}`]
-        : [
-            projectName ??
-              (!isDirect(channel) && !channel.projectId
-                ? ui.me.workspace.name
-                : undefined),
-            address,
-          ]
-      )
-        .filter(Boolean)
-        .join(" › ")}
+      context={
+        parent
+          ? parentIssue.isSuccess && !parentIssue.data.isPrivate
+            ? [address, parentIssue.data.identifier].filter(Boolean).join(" › ")
+            : `Reply in ${address}`
+          : threadContext(
+              channel,
+              projectName,
+              ui.me.member.id,
+              ui.me.workspace.name,
+            )
+      }
       onTitle={() => ui.go({ kind: "channel", id: channel.id })}
       action={
         !deleted && (
@@ -1247,9 +1380,7 @@ function Replies({
       focus={route.reply}
       visibleIds={visibleIds}
       previousReplyAt={postedAt(list.at(-1) ?? post)}
-      underPullRequest={
-        post.type === "pr" || detail.ancestors.some((a) => a.type === "pr")
-      }
+      underPullRequest={underPullRequest}
       onPending={showLatest}
       channel={channel}
       onSent={() => {
@@ -1273,6 +1404,9 @@ function Replies({
     0,
     post.replyCount - (detail.visiblePrivateDirectReplies ?? 0),
   );
+  const noShares = !shared.length && !post.shareCount;
+  const noIssues = !linked.length && !issues.hasNextPage;
+  const showIssueState = ios && regular;
   return (
     <Page
       header={head}
@@ -1319,15 +1453,12 @@ function Replies({
             ) : undefined
           }
           onReply={reply}
-          issueIdentifier={
-            issue.isSuccess && !issue.data.isPrivate
-              ? issue.data.identifier
-              : undefined
-          }
+          issueIdentifier={identifier}
           pullSummary={pullSummary}
         />
         <LineTabs
           label="Thread sections"
+          showZero={ios}
           options={[
             { value: "Replies", label: "Replies", count: directCount },
             { value: "Shares", label: "Shares", count: post.shareCount },
@@ -1343,7 +1474,11 @@ function Replies({
                   },
                 ]
               : []),
-            { value: "Files", label: "Files", count: mentions.length },
+            {
+              value: "Files",
+              label: "Files",
+              count: files.isSuccess || !ios ? mentions.length : undefined,
+            },
           ]}
           current={section}
           select={select}
@@ -1382,19 +1517,30 @@ function Replies({
                 !replies.hasNextPage &&
                 !replies.hasPreviousPage &&
                 !list.length && (
-                  <div className="m-chat-state">
-                    <MessageCircleIcon size={24} strokeWidth={1.75} />
-                    <strong>No replies yet</strong>
-                  </div>
+                  <ThreadEmpty
+                    icon={MessageCircleIcon}
+                    title="No replies yet"
+                  />
                 )}
               {!unavailable(replies.error) &&
                 list.map((row, index) => (
                   <Fragment key={row.id}>
-                    <ReplyDay
-                      previous={postedAt(list[index - 1] ?? post)}
-                      current={postedAt(row)}
-                    />
-                    {row.id === entry && <NewDivider />}
+                    {ios && row.id === divider ? (
+                      <NewDivider
+                        day={replyDay(
+                          postedAt(list[index - 1] ?? post),
+                          postedAt(row),
+                        )}
+                      />
+                    ) : (
+                      <>
+                        <ReplyDay
+                          previous={postedAt(list[index - 1] ?? post)}
+                          current={postedAt(row)}
+                        />
+                        {!ios && row.id === entry && <NewDivider />}
+                      </>
+                    )}
                     <div
                       data-target={
                         (!latest && ready && row.id === route.target) ||
@@ -1423,10 +1569,10 @@ function Replies({
             </>
           )}
           {section === "Shares" && (
-            <State
-              query={shares}
-              empty={!shared.length && !post.shareCount && "No shares yet."}
-            >
+            <State query={shares} empty={!ios && noShares && "No shares yet."}>
+              {ios && noShares && (
+                <ThreadEmpty icon={SendIcon} title="Not shared yet" />
+              )}
               <ShareRows rows={shared} />
               {post.shareCount > shared.length && (
                 <p className="m-thread-note">
@@ -1438,8 +1584,11 @@ function Replies({
           {section === "Files" && (
             <State
               query={files}
-              empty={!mentions.length && "No linked project files."}
+              empty={!ios && !mentions.length && "No linked project files."}
             >
+              {ios && !mentions.length && (
+                <ThreadEmpty icon={FileIcon} title="No related files" />
+              )}
               {mentions.map((file) => (
                 <RelatedFile
                   key={JSON.stringify([file.projectId, file.path])}
@@ -1451,10 +1600,20 @@ function Replies({
           {section === "Issues" && (
             <State
               query={issues}
-              empty={
-                !linked.length && !issues.hasNextPage && "No linked issues."
-              }
+              empty={!showIssueState && noIssues && "No linked issues."}
             >
+              {showIssueState && noIssues && (
+                <ThreadEmpty
+                  icon={ListTodoIcon}
+                  title={post.isIssue ? "No sub-issues yet" : "No issues yet"}
+                  hint={
+                    canSuggestIssue(channel, post, underPullRequest) &&
+                    !edits.editing
+                      ? "Start a reply and turn on Issue to create one"
+                      : undefined
+                  }
+                />
+              )}
               {linked.map((v) => (
                 <IssueRow
                   key={v.threadId}
@@ -1494,10 +1653,40 @@ function WaitingForThread() {
   );
 }
 
-function ThreadLoading() {
+function IssueSkeleton() {
+  return (
+    <div className="m-loading-issue">
+      <span />
+      <span />
+      <div className="m-loading-chips">
+        <i />
+        <i />
+        <i />
+        <i />
+      </div>
+      <div className="m-loading-pull">
+        <span />
+        <span />
+      </div>
+    </div>
+  );
+}
+
+function ThreadLoading({
+  expanded,
+  source,
+}: {
+  expanded: boolean;
+  source?: ReturnType<typeof loadingThread>;
+}) {
+  const tabs =
+    source?.showIssues === false
+      ? ["Replies", "Shares", "Files"]
+      : ["Replies", "Shares", "Issues", "Files"];
   return (
     <div
       className="m-thread-stream"
+      data-loading-original={expanded || undefined}
       role="status"
       aria-label="Loading thread"
       aria-busy="true"
@@ -1507,12 +1696,25 @@ function ThreadLoading() {
           <span />
           <span />
           <span />
-          <span />
-          <span />
+          {expanded ? (
+            <>
+              {source?.issue && <IssueSkeleton />}
+              <div className="m-loading-reactions">
+                <i />
+                <i />
+                <i />
+              </div>
+            </>
+          ) : (
+            <>
+              <span />
+              <span />
+            </>
+          )}
         </div>
       </div>
       <div className="m-line-tabs" role="tablist" aria-hidden>
-        {["Replies", "Shares", "Issues", "Files"].map((label) => (
+        {tabs.map((label) => (
           <button
             type="button"
             key={label}
@@ -1539,10 +1741,30 @@ function ThreadLoading() {
   );
 }
 
+function watchThreadWidth(changed: () => void) {
+  window.addEventListener("resize", changed);
+  return () => window.removeEventListener("resize", changed);
+}
+
+function threadSize() {
+  if (window.innerWidth < 360) return "compact";
+  return Number.parseFloat(
+    getComputedStyle(document.documentElement).fontSize,
+  ) >= 32
+    ? "large"
+    : "regular";
+}
+
 export function ThreadDetail({ route }: { route: DetailRoute }) {
-  const detail = useRead(c.getThread, { threadId: route.id });
+  const ui = useApp();
+  const cache = useQueryClient();
+  const size = useSyncExternalStore(watchThreadWidth, threadSize);
+  const detail = useRead(c.getThread, { threadId: route.id }, !!route.id);
   const allowed =
     detail.data &&
+    detail.data.thread.id === route.id &&
+    !!detail.data.thread.channelId &&
+    !unavailable(detail.error) &&
     !detail.data.thread.isPrivate &&
     !detail.data.ancestors.some((t) => t.isPrivate);
   const channel = useRead(
@@ -1552,27 +1774,60 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
   );
   if (
     allowed &&
-    !unavailable(detail.error) &&
     channel.data &&
+    channel.data.id === detail.data.thread.channelId &&
     !unavailable(channel.error)
   )
     return (
       <Replies
         key={route.id}
         route={route}
+        regular={size === "regular"}
         detail={detail.data}
         channel={channel.data}
       />
     );
-  const waiting = detail.isPending || (allowed && channel.isPending);
+  const waiting =
+    !!route.id &&
+    !detail.isError &&
+    !channel.isError &&
+    (detail.isPending || (!!allowed && channel.isPending));
+  const expanded = waiting && ui.api.platform === "ios" && size !== "compact";
+  const source = expanded
+    ? loadingThread(cache, route.id, detail.data?.thread)
+    : undefined;
   // A placeholder must never save its zero offset over a pending target
   // or the reading position of a thread restored from the back stack.
   return (
     <Page
       customScroll
-      header={<Header title="Thread" />}
+      header={
+        <Header
+          title={source?.identifier ?? "Thread"}
+          context={
+            source?.channel &&
+            threadContext(
+              source.channel,
+              source.project,
+              ui.me.member.id,
+              ui.me.workspace.name,
+            )
+          }
+          action={
+            expanded && (
+              <IconButton
+                label="Thread menu"
+                icon={EllipsisVerticalIcon}
+                disabled
+              />
+            )
+          }
+        />
+      }
       footer={
-        waiting && !detail.isError && !channel.isError ? (
+        waiting &&
+        (!source?.channel ||
+          (source.channel.canPost && !source.channel.archived)) ? (
           <WaitingForThread />
         ) : undefined
       }
@@ -1586,15 +1841,9 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
           }
         />
       ) : waiting ? (
-        <ThreadLoading />
+        <ThreadLoading expanded={expanded} source={source} />
       ) : (
-        <State query={detail}>
-          {allowed ? (
-            <State query={channel} />
-          ) : (
-            <Empty>This conversation isn't available on mobile.</Empty>
-          )}
-        </State>
+        <Empty>This conversation isn't available on mobile.</Empty>
       )}
     </Page>
   );
