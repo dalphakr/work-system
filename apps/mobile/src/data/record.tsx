@@ -36,12 +36,14 @@ function RecordField({
   reference,
   keyColumn,
   type,
+  showType,
 }: {
   name: string;
   raw: RowValues[string] | undefined;
   reference?: ProductCellReference;
   keyColumn: boolean;
   type?: string;
+  showType: boolean;
 }) {
   const ui = useApp();
   const copy = useCopy();
@@ -83,7 +85,7 @@ function RecordField({
       <dt>
         {keyColumn && <KeyRoundIcon size={14} role="img" aria-label="Key" />}
         <span>{name}</span>
-        {type && <code>{type}</code>}
+        {showType && type && <code>{type}</code>}
       </dt>
       <dd
         data-dim={masked || (!reference && !raw) || undefined}
@@ -138,7 +140,8 @@ export function RecordFields({
           raw={row.values[name]}
           reference={row.references?.[name]}
           keyColumn={keys.includes(name)}
-          type={showTypes ? byName.get(name)?.type : undefined}
+          type={byName.get(name)?.type}
+          showType={showTypes}
         />
       ))}
     </dl>
