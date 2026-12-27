@@ -78,9 +78,8 @@ for (const kind of ["files", "data", "mixed"] as const) {
       }
       if (kind === "data") {
         await page.getByRole("button", { name: "Thread menu" }).click();
-        await page
-          .getByRole("button", { name: "Edit issue", exact: true })
-          .click();
+        await page.getByRole("button", { name: /^Issue DSH-001/ }).click();
+        await page.getByRole("button", { name: /^Change status/ }).click();
       } else {
         await page
           .getByRole("button", { name: /Redesign the client dashboard/ })

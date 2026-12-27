@@ -42,7 +42,9 @@ server.server.on("request", (req, response) => {
       ? "mediaStatus"
       : req.url === "/api/commands/projects.issue.update"
         ? "issueStatus"
-        : null;
+        : req.url === "/api/commands/thread.create"
+          ? "sendStatus"
+          : null;
   if (!kind) return;
   response.once("finish", () => {
     if (process.connected) process.send?.({ [kind]: response.statusCode });

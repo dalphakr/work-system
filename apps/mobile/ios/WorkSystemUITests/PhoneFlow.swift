@@ -183,6 +183,23 @@ private final class Phone {
         ).firstMatch, label)
     }
 
+    func personChoice(_ name: String) -> XCUIElement {
+        // A selectable recipient is a toggle, while the DM row is a button.
+        wait(web.descendants(matching: .any).matching(
+            NSPredicate(format: "(elementType == %d OR elementType == %d OR elementType == %d) AND label CONTAINS[c] %@",
+                        XCUIElement.ElementType.switch.rawValue, XCUIElement.ElementType.checkBox.rawValue,
+                        XCUIElement.ElementType.button.rawValue, name)
+        ).firstMatch, name)
+    }
+
+    func menuAction(_ label: String) -> XCUIElement {
+        // UIKit exposes the subtitle as part of the accessible action name on some releases.
+        wait(app.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH[c] %@ AND (elementType == %d OR elementType == %d)",
+                        label, XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.menuItem.rawValue)
+        ).firstMatch, label)
+    }
+
     func menu(_ label: String) {
         let action = app.descendants(matching: .any).matching(
             NSPredicate(format: "label == %@ AND (elementType == %d OR elementType == %d)",
@@ -252,6 +269,7 @@ final class PhoneFlow: XCTestCase {
         while abs(restored.frame.minY - offset) > 2 && Date() < settled {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.12))
         }
+        p.capture("03-home-restored")
         XCTAssertEqual(restored.frame.minY, offset, accuracy: 2)
         p.tab("Home")
         p.native("mobile.workspace")
@@ -292,10 +310,10 @@ final class PhoneFlow: XCTestCase {
         p.wait(p.button("Anna Park"), "Direct message")
         p.capture("11-directs")
         p.native("mobile.action.0")
-        p.wait(p.button("Mina Kim"), "People loaded")
+        _ = p.personChoice("Mina Kim")
         p.capture("12-compose-dm")
-        p.tap("Anna Park")
-        p.tap("Mina Kim")
+        p.personChoice("Anna Park").tap()
+        p.personChoice("Mina Kim").tap()
         p.capture("13-compose-group")
         p.back()
         p.tap("Anna Park")
@@ -339,7 +357,7 @@ final class PhoneFlow: XCTestCase {
         field.typeText("dashboard")
         p.wait(p.button("Anna Park"), "Message search result")
         p.capture("21-search")
-        p.tap("In: ")
+        p.control("In: ").tap()
         p.wait(p.web.searchFields.firstMatch, "Choose a conversation")
         p.capture("22-search-filters")
         p.back()
@@ -392,7 +410,7 @@ final class PhoneFlow: XCTestCase {
         p.close()
         p.more()
         p.native("View context")
-        p.text("This message")
+        p.text("Sent as written. No summary yet.")
         p.capture("34-context")
         p.close()
         p.exact("Add reaction")
@@ -459,9 +477,9 @@ final class PhoneFlow: XCTestCase {
         p.text("June campaign")
         p.capture("55-markdown")
         p.more()
-        p.wait(p.app.buttons["Save a copy"].firstMatch, "File commands")
+        _ = p.menuAction("Save a copy")
         p.capture("56-file-menu")
-        p.native("Copy file path")
+        p.menuAction("Copy file path").tap()
         p.back()
         p.tap("assets")
         p.tap("Cover.svg")
@@ -633,10 +651,10 @@ final class PhoneFlow: XCTestCase {
         try p.launch()
         p.tab("Messages")
         p.native("mobile.action.0")
-        let field = p.wait(p.web.searchFields.firstMatch, "Name or email")
+        let field = p.wait(p.web.textFields["To"].firstMatch, "New message recipients")
         field.tap()
         field.typeText("Mina")
-        p.wait(p.button("Mina Kim"), "Filtered person")
+        _ = p.personChoice("Mina Kim")
         p.capture("85-person-filter")
     }
 
@@ -695,8 +713,13 @@ final class PhoneFlow: XCTestCase {
         try p.launch()
         p.thread()
         p.waitForDraft(second)
-        p.exact("Try again")
-        XCTAssertTrue(p.button("Try again").waitForNonExistence(timeout: 12))
+        let retry = p.wait(p.web.buttons["Try again"].firstMatch, "Retry restored message")
+        XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        p.capture("outbox-restored")
+        retry.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let received = retry.waitForNonExistence(timeout: 12)
+        if !received { p.capture("outbox-retry-failed") }
+        XCTAssertTrue(received, "The retry must leave the outbox")
         p.text(first)
         p.waitForDraft(second)
 

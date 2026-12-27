@@ -81,11 +81,15 @@ export async function press(phone: Probe, control: Locator) {
   await control.evaluate((el) =>
     el.scrollIntoView({ block: "center", behavior: "instant" }),
   );
+  await control.click({ trial: true });
+  // The debug activity fills the display. Its only WebView is inset by
+  // WorkspaceInsets. Read its physical origin without starting another
+  // accessibility service or dumping the user's entire view hierarchy.
   const hierarchy = phone.shell(
-    "uiautomator dump /data/local/tmp/ws-peer.xml >/dev/null && cat /data/local/tmp/ws-peer.xml && rm /data/local/tmp/ws-peer.xml",
+    "dumpsys activity app.worksystem.mobile.debug | grep -F 'android.webkit.WebView{' | head -1",
   );
   const bounds = hierarchy.match(
-    /class="android\.webkit\.WebView"[^>]*?bounds="\[(\d+),(\d+)\]/,
+    /android\.webkit\.WebView\{[^\n]*?\s(-?\d+),(-?\d+)-\d+,\d+/,
   );
   if (!bounds) throw Error("Android did not report the workspace viewport");
   const [x, y] = await control.evaluate((el) => {
@@ -132,7 +136,14 @@ export async function catalog(
     await expect(sheet).toBeVisible();
     const dismiss = sheet.getByRole("button", { name: "Close", exact: true });
     if (await dismiss.isVisible()) await dismiss.click();
-    else await page.keyboard.press("Escape");
+    else {
+      // Android goes up one level when a menu opens a nested choice.
+      const up = sheet
+        .locator("header")
+        .getByRole("button", { name: "Back", exact: true });
+      if (await up.isVisible()) await up.click();
+      await page.keyboard.press("Escape");
+    }
     await expect(sheet).toBeHidden();
   };
   const reply = () =>
@@ -316,7 +327,8 @@ export async function catalog(
       await hideIme();
       await back();
       await click("Search");
-      await search().tap();
+      if (phone) await press(phone, search());
+      else await search().tap();
       await expect(search()).toBeFocused();
       await show("84-search-focus");
       await hideIme();
@@ -626,7 +638,9 @@ export async function catalog(
         !!process.env.MOBILE_TEST_APK || !!process.env.MOBILE_CAPTURE_DIST;
       await row("Outline.wav");
       await page
-        .locator(firstStudy ? "[role=alert]" : "audio")
+        .locator(
+          firstStudy ? "[role=alert]" : 'button[aria-label="Play Outline.wav"]',
+        )
         .first()
         .waitFor({ timeout: 6000 });
       if (!firstStudy)
@@ -693,7 +707,9 @@ export async function catalog(
       await back();
       await row("src");
       await row("stats.ts");
-      await expect(page.locator(".m-text-file")).toBeVisible();
+      await expect(
+        page.getByRole("document", { name: "File contents" }),
+      ).toBeVisible();
       await show("63-code");
       await back();
       await back();

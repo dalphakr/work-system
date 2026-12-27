@@ -437,11 +437,17 @@ test("a mention opened from Activity keeps the destination and both devices' dra
     leave(owner);
     await expect.poll(() => foreground(owner!)).not.toContain(app);
 
-    await input(a).fill(incoming + " @Jinsu");
+    await expect(a.getByRole("textbox", { name: /^Reply/ })).toBeVisible();
+    await press(member, input(a));
+    await expect(input(a)).toBeFocused();
+    await a.keyboard.insertText(incoming);
+    await a.keyboard.insertText(" @Jinsu");
+    await expect.poll(() => value(a)).toBe(`${incoming} @Jinsu`);
     const candidate = a
       .getByRole("region", { name: "Mentions" })
       .getByRole("button", { name: /Jinsu Choi/ })
       .first();
+    await expect(candidate).toBeVisible();
     await press(member, candidate);
     await expect.poll(() => value(a)).toContain("Jinsu Choi");
     await a
@@ -474,7 +480,11 @@ test("a mention opened from Activity keeps the destination and both devices' dra
     await press(owner, open);
     await expect(text(b, topicTitle)).toBeVisible();
     const reply = "최신 파일에서 확인했습니다.";
-    await input(b).fill(reply + " @Anna");
+    await press(owner, input(b));
+    await expect(input(b)).toBeFocused();
+    await b.keyboard.insertText(reply);
+    await b.keyboard.insertText(" @Anna");
+    await expect.poll(() => value(b)).toBe(`${reply} @Anna`);
     await press(
       owner,
       b

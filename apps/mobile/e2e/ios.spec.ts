@@ -53,6 +53,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
   const path = "/" + randomUUID();
   let posted = false;
   let interrupted = false;
+  let firstAttempt = 0;
   const peer = createServer(async (request, response) => {
     if (
       request.method === "POST" &&
@@ -61,6 +62,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     ) {
       interrupted = true;
       try {
+        firstAttempt = scenario.sendResponses.length;
         const armed = await scenario.rejectNextPost();
         response.writeHead(armed === "rejection-ready" ? 204 : 500).end();
       } catch {
@@ -109,6 +111,11 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     expect.soft(code).toBe(0);
     expect.soft(posted).toBe(true);
     expect.soft(interrupted).toBe(true);
+    // The pre-commit interruption and the user-initiated retry must be
+    // separate HTTP requests. Check stored content independently below.
+    expect
+      .soft(scenario.sendResponses.slice(firstAttempt, firstAttempt + 2))
+      .toEqual([503, 200]);
   } finally {
     peer.closeAllConnections();
     peer.close();

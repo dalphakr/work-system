@@ -56,6 +56,7 @@ export interface Scenario {
     state: "draft" | "open" | "merged",
   ): Promise<string>;
   issueResponses: number[];
+  sendResponses: number[];
   issueAttempts: unknown[];
   mediaResponses: number[];
   owner: Sender;
@@ -317,8 +318,16 @@ export const test = base.extend<{ scenario: Scenario }>({
     const workspaceURL = await receive();
     const mediaResponses: number[] = [];
     const issueResponses: number[] = [];
+    const sendResponses: number[] = [];
     const issueAttempts: unknown[] = [];
     child.on("message", (event: unknown) => {
+      if (
+        event &&
+        typeof event === "object" &&
+        "sendStatus" in event &&
+        typeof event.sendStatus === "number"
+      )
+        sendResponses.push(event.sendStatus);
       if (event && typeof event === "object" && "issueAttempt" in event)
         issueAttempts.push(event.issueAttempt);
       if (
@@ -566,6 +575,7 @@ export const test = base.extend<{ scenario: Scenario }>({
           return result;
         },
         mediaResponses,
+        sendResponses,
         issueResponses,
         issueAttempts,
         linkOnEdit(kind, state) {

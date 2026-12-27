@@ -100,7 +100,8 @@ test("installed Android app signs in, reads and writes using native transport", 
       appPage.getByRole("button", { name: "Share", exact: true }),
     ).toBeVisible();
     await screenshot("actions");
-    await appPage.getByRole("button", { name: "Close", exact: true }).click();
+    await appPage.keyboard.press("Escape");
+    await expect(appPage.getByRole("dialog")).toBeHidden();
     await appPage.getByRole("button", { name: "Back", exact: true }).click();
     await appPage.getByRole("button", { name: "Back", exact: true }).click();
     await appPage.getByRole("tab", { name: "Files", exact: true }).click();

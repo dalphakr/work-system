@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { androidDriver } from "./catalog";
 import { browserHost } from "./host";
+import { login } from "./login";
 import { test } from "./samples";
 
 test.skip(
@@ -25,13 +26,8 @@ test("a cancelled GitHub read releases the handle and a full-size recording stay
       view.getByText(name, { exact: true }).first().click();
     const button = async (name: string) =>
       view.getByRole("button", { name, exact: true }).first().click();
-    await view.getByPlaceholder("team.example.com").fill(scenario.origin);
-    await view.getByRole("checkbox").check();
-    await button("Continue");
-    await view.getByLabel("Email", { exact: true }).fill(scenario.email);
-    await view.getByLabel("Password", { exact: true }).fill(scenario.password);
-    await button("Sign in");
-    await button("Project Files");
+    await login(view, scenario.origin, scenario.password, scenario.email);
+    await view.getByRole("tab", { name: "Files", exact: true }).click();
     await tap("Dashboard");
     await tap("assets");
     if (phone) {
@@ -67,7 +63,8 @@ test("a cancelled GitHub read releases the handle and a full-size recording stay
         for (let i = 0; i < 4; i++) {
           await tap("Campaign.pdf");
           await view
-            .getByText(/Opening file/)
+            .getByRole("status")
+            .filter({ hasText: "Opening Campaign.pdf" })
             .first()
             .waitFor();
           await button("Back");
@@ -82,14 +79,15 @@ test("a cancelled GitHub read releases the handle and a full-size recording stay
     if (phone) {
       // The closed documents did not occupy any of the four handles.
       await tap("Campaign.pdf");
-      await view.getByRole("button", { name: "Next page" }).waitFor();
+      await expect(view.locator(".m-pdf-paper canvas").first()).toBeVisible();
       await expect.poll(() => scenario.mediaResponses).toEqual([413, 200]);
       await button("Back");
     }
     const opening = host?.delayNext("mediaOpen");
     await tap("Long recording.wav");
     await view
-      .getByText(/MB|Opening file/)
+      .getByRole("status")
+      .filter({ hasText: "Opening Long recording.wav" })
       .first()
       .waitFor();
     if (opening) {
@@ -104,7 +102,12 @@ test("a cancelled GitHub read releases the handle and a full-size recording stay
     const started = Date.now();
     await tap("Long recording.wav");
     const clip = view.locator("audio");
-    await clip.waitFor({ timeout: 145000 });
+    await expect(
+      view.getByRole("button", {
+        name: "Play Long recording.wav",
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: 145000 });
     await expect
       .poll(() => clip.evaluate((el: HTMLAudioElement) => el.duration), {
         timeout: 14000,
@@ -116,7 +119,7 @@ test("a cancelled GitHub read releases the handle and a full-size recording stay
     });
     const previous = scenario.mediaResponses.length;
     await button("File menu");
-    await tap("Reload");
+    await tap("Refresh");
     await view.getByRole("dialog").waitFor({ state: "hidden" });
     await expect
       .poll(() => scenario.mediaResponses.slice(previous))

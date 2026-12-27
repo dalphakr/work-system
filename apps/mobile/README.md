@@ -67,7 +67,7 @@ On a Mac with an installed iPhone simulator runtime, run `bash apps/mobile/scrip
 On a dedicated Android emulator, install and open a fresh debug app before starting the native suite. Replace the example serial with the emulator’s serial. Use a fresh installation for each flow.
 
 ```sh
-MOBILE_ANDROID_SERIAL=emulator-5554 pnpm exec playwright test -c apps/mobile/playwright.config.ts android.spec.ts --project=chromium
+MOBILE_ANDROID_SERIAL=emulator-5554 pnpm exec playwright test -c apps/mobile/playwright.config.ts '/android\.spec\.ts$' --project=chromium
 ```
 
 The suites create temporary accounts, a Git repository, PostgreSQL data and test GitHub responses. Production servers, personal accounts and real GitHub App secrets are unnecessary. The [Mobile workflow](../../.github/workflows/mobile.yml) builds both targets and retains its test artifacts for seven days.
