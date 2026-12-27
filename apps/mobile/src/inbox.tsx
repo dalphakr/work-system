@@ -46,7 +46,6 @@ import {
   SearchIcon,
   SendIcon,
   Undo2Icon,
-  UserIcon,
   UsersRoundIcon,
   XIcon,
 } from "lucide-react";
@@ -58,11 +57,23 @@ import {
   useRef,
   useState,
 } from "react";
-import type { CommandInput, FeedPost, Notice } from "./api";
-import { refreshChat } from "./api";
+import type { Channel, CommandInput, FeedPost, Notice } from "./api";
+import { messageOf, refreshChat } from "./api";
 import { MessagePerson } from "./channels";
 import { draftKey, loadDraft } from "./drafts";
-import { EmptyList, LoadError, MenuRow, Skeleton } from "./foundation-list";
+import {
+  EmptyList,
+  HeldRow,
+  LoadError,
+  MenuRow,
+  Skeleton,
+} from "./foundation-list";
+import {
+  lastPublicReply,
+  locationLabel,
+  newReplies,
+  recentFirst,
+} from "./foundation-state";
 import { useAppleContext } from "./ios";
 import { distinctIssues, issuePages } from "./issue-pages";
 import { threadUrl } from "./links";
@@ -76,19 +87,17 @@ import {
   relativeTime,
   threadEntry,
 } from "./navigation";
-import { IssueRow, Post } from "./posts";
+import { IssueRow } from "./posts";
 import { useHold } from "./press";
 import {
   Avatar,
   Confirm,
   Empty,
   Filter,
-  Group,
   Header,
   Loading,
   Page,
   Problem,
-  Row,
   State,
   useDebounced,
 } from "./ui";
@@ -103,7 +112,6 @@ import {
   useRead,
   useScreenState,
   useSummary,
-  WorkspaceContext,
 } from "./workspace";
 import "./inbox.css";
 
@@ -147,16 +155,36 @@ const statuses = {
   completed: ["Completed", CircleCheckIcon],
   closed: ["Closed", CircleXIcon],
 } as const;
-function NotificationRow({ note }: { note: Notice }) {
+function useReplyRooms(enabled = true) {
+  const channels = useRead(c.listChannels, { joinedOnly: true }, enabled);
+  const directs = useRead(c.listDirect, {}, enabled);
+  return useMemo(() => {
+    const rooms = new Map<string, Channel>();
+    for (const channel of channels.isSuccess ? channels.data : [])
+      rooms.set(channel.id, channel);
+    for (const channel of directs.isSuccess ? directs.data : [])
+      rooms.set(channel.id, channel);
+    return rooms;
+  }, [channels.data, channels.isSuccess, directs.data, directs.isSuccess]);
+}
+
+function NotificationRow({ note, room }: { note: Notice; room?: Channel }) {
   const ui = useApp(),
     read = useCommand();
   const owner = note.actor;
   const name = owner.agent
     ? `@${owner.agent}`
     : owner.github?.login || owner.name;
-  const description = note.event
-    ? notificationSentence(note.event)
-    : note.detail;
+  const { source, visible } = useVisibleRow<HTMLButtonElement>();
+  const other = useRead(
+    c.getChannel,
+    { channelId: note.thread.channelId },
+    !room && visible && !note.thread.deletedAt,
+  );
+  const channel = room ?? (other.isSuccess ? other.data : undefined);
+  const description = locationLabel(
+    note.event ? notificationSentence(note.event) : note.detail,
+  );
   const excerpt = note.issue
     ? null
     : note.pull?.title || note.excerpt || firstLine(note.thread.body);
@@ -169,7 +197,8 @@ function NotificationRow({ note }: { note: Notice }) {
   const mark = () =>
     read.send(note.read ? c.unreadNotes : c.readNotes, { ids: [note.id] });
   const canReply =
-    !!note.excerpt &&
+    channel?.canPost &&
+    !channel.archived &&
     !note.thread.deletedAt &&
     ["reply", "mention", "thread_activity", "dm"].includes(
       note.event?.type ?? note.type,
@@ -197,29 +226,44 @@ function NotificationRow({ note }: { note: Notice }) {
           },
         ]
       : []),
-    ...(note.thread.isFollowing || note.type === "thread_activity"
-      ? [
-          {
-            title: "Unfollow thread",
-            image: "bell.slash",
-            icon: BellOffIcon,
-            run: () => read.send(c.unfollow, { threadId: entry.id }),
-          },
-        ]
-      : []),
   ];
-  const context = useAppleContext(name, [menu]);
+  const unfollow = note.thread.isFollowing
+    ? [
+        {
+          title: "Unfollow thread",
+          image: "bell.slash",
+          icon: BellOffIcon,
+          run: () => read.send(c.unfollow, { threadId: entry.id }),
+        },
+      ]
+    : [];
+  const groups = unfollow.length ? [menu, unfollow] : [menu];
+  const context = useAppleContext(name, groups);
+  const { toast } = ui;
+  useEffect(() => {
+    if (read.error) toast(messageOf(read.error));
+  }, [read.error, toast]);
   const hold = useHold(() =>
     ui.show(
-      name,
-      menu.map((item) => (
-        <MenuRow
-          key={item.title}
-          icon={item.icon}
-          label={item.title}
-          action={item.run}
-        />
-      )),
+      `${name} ${description}, ${time}`,
+      <HeldRow source={source}>
+        {groups.map((group, index) => (
+          <Fragment key={group[0]?.title}>
+            {index > 0 && <div className="f-menu-sep" />}
+            {group.map((item) => (
+              <MenuRow
+                key={item.title}
+                icon={item.icon}
+                label={item.title}
+                action={() => {
+                  ui.close();
+                  item.run();
+                }}
+              />
+            ))}
+          </Fragment>
+        ))}
+      </HeldRow>,
     ),
   );
   const status = issueStatus.safeParse(note.issue?.status).data;
@@ -227,12 +271,22 @@ function NotificationRow({ note }: { note: Notice }) {
   return (
     <button
       type="button"
+      ref={source}
       className={note.read ? "f-note-row" : "f-note-row unread"}
       {...(appleUI ? {} : hold)}
       data-apple-menu={context.token}
       onClick={() => open()}
       aria-label={`${name} ${description}, ${time}${note.read ? "" : ", unread"}`}
-      aria-description={excerpt ?? note.issue?.title}
+      aria-description={
+        excerpt ??
+        [
+          note.issue?.identifier,
+          status && statuses[status][0],
+          note.issue?.title,
+        ]
+          .filter(Boolean)
+          .join(", ")
+      }
     >
       {owner.cloudAgent ? (
         <span className="f-avatar agent">
@@ -330,6 +384,7 @@ export function Activity() {
   const ui = useApp(),
     summary = useSummary();
   const [filter, set] = useScreenState<FilterMode>("filter", "all");
+  const rooms = useReplyRooms();
   const list = useInfiniteQuery({
     queryKey: ["notes", c.notifications.name, filter],
     initialPageParam: undefined as { at: string; id: string } | undefined,
@@ -394,7 +449,11 @@ export function Activity() {
         ) : (
           <>
             {rows.map((note) => (
-              <NotificationRow note={note} key={note.id} />
+              <NotificationRow
+                note={note}
+                room={rooms.get(note.thread.channelId)}
+                key={note.id}
+              />
             ))}
             {!rows.length &&
               !list.hasNextPage &&
@@ -425,14 +484,63 @@ export function Activity() {
   );
 }
 
+/** Only hydrate missing metadata near the viewport, never the entire history. */
+function useVisibleRow<T extends HTMLElement>() {
+  const source = useRef<T>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const row = source.current;
+    if (!row) return;
+    const observer = new IntersectionObserver(
+      (entries) => setVisible(entries.some((entry) => entry.isIntersecting)),
+      { root: row.closest(".m-scroll"), rootMargin: "96px" },
+    );
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, []);
+  return { source, visible };
+}
+
+function ReplyTime({
+  post,
+  visible,
+}: {
+  post: FeedPost & { lastReplyAt?: string | null };
+  visible: boolean;
+}) {
+  const latest = useRead(
+    c.listReplies,
+    { threadId: post.id, limit: 1 },
+    visible && post.lastReplyAt === undefined,
+  );
+  const row = latest.isSuccess
+    ? lastPublicReply(post.id, latest.data.threads)
+    : undefined;
+  const iso =
+    post.lastReplyAt === undefined
+      ? row && row.type !== "activity"
+        ? (row.publishedAt ?? row.createdAt)
+        : null
+      : post.lastReplyAt;
+  if (!iso) return null;
+  const label = relativeTime(iso);
+  return label ? (
+    <time className="last" dateTime={iso}>
+      Last {label}
+    </time>
+  ) : null;
+}
+
 function FeedRow({
   post,
   feed,
   people,
+  room,
 }: {
   post: FeedPost;
   feed: "Threads" | "Sent" | "Later";
   people: ReturnType<typeof usePeople>["people"];
+  room?: Channel;
 }) {
   const ui = useApp(),
     task = useCommand(),
@@ -440,6 +548,20 @@ function FeedRow({
     cache = useQueryClient();
   const sent = feed === "Sent",
     later = feed === "Later";
+  const { source, visible } = useVisibleRow<HTMLElement>();
+  const other = useRead(
+    c.getChannel,
+    { channelId: post.channelId },
+    feed === "Threads" && !room && visible && !post.deletedAt,
+  );
+  const channel = room ?? (other.isSuccess ? other.data : undefined);
+  const canReply =
+    feed === "Threads" &&
+    !post.deletedAt &&
+    channel?.canPost &&
+    !channel.archived;
+  const fresh = feed === "Threads" ? newReplies(post) : 0;
+  const location = locationLabel(post.location);
   const entry = threadEntry(
     post.id,
     feed === "Threads" ? null : post.parentThreadId,
@@ -465,21 +587,29 @@ function FeedRow({
     () => (post.deletedAt ? "Deleted message" : previewText(post.body)),
     [post.body, post.deletedAt],
   );
+  const files = post.deletedAt
+    ? 0
+    : post.attachmentStates?.filter((a) => a.status === "ready").length;
+  const attachmentText = files
+    ? `${files} attachment${files === 1 ? "" : "s"}`
+    : "";
   const open = () => ui.go(entry);
   const reply = () => ui.go({ ...entry, reply: true });
   const completed = post.savedState === "completed";
   const toggle = () =>
-    task.send(c.complete, { threadId, completed: !completed });
+    task.send(c.complete, { threadId, completed: !completed }, () => {});
   const read = () =>
     task.run(async () => {
       const [detail, page] = await Promise.all([
         ui.api.call(c.getThread, { threadId }),
         ui.api.call(c.listReplies, { threadId, limit: 40 }),
       ]);
-      const last = page.threads.findLast(
-        (row) =>
-          row.parentThreadId === threadId && !row.deletedAt && !row.isPrivate,
-      );
+      if (
+        detail.thread.isPrivate ||
+        detail.ancestors.some((row) => row.isPrivate)
+      )
+        return;
+      const last = lastPublicReply(threadId, page.threads);
       await ui.api.call(c.readThread, {
         threadId,
         lastVisibleReplyId: last?.id ?? null,
@@ -495,7 +625,7 @@ function FeedRow({
         icon: MessageSquareTextIcon,
         run: open,
       },
-      ...(feed === "Threads" && !post.deletedAt
+      ...(canReply
         ? [
             {
               title: draft ? "Continue draft" : "Reply",
@@ -518,19 +648,31 @@ function FeedRow({
                 },
               ]
             : []),
-          {
-            title: post.savedState ? "Remove from Later" : "Save for later",
-            image: "bookmark",
-            icon: BookmarkIcon,
-            run: () =>
-              task.send(post.savedState ? c.unsave : c.save, { threadId }),
-          },
-          {
-            title: "Unfollow thread",
-            image: "bell.slash",
-            icon: BellOffIcon,
-            run: () => task.send(c.unfollow, { threadId }),
-          },
+          ...(!post.deletedAt || post.savedState
+            ? [
+                {
+                  title: post.savedState
+                    ? "Remove from Later"
+                    : "Save for later",
+                  image: "bookmark",
+                  icon: BookmarkIcon,
+                  run: () =>
+                    task.send(post.savedState ? c.unsave : c.save, {
+                      threadId,
+                    }),
+                },
+              ]
+            : []),
+          ...(post.isFollowing
+            ? [
+                {
+                  title: "Unfollow thread",
+                  image: "bell.slash",
+                  icon: BellOffIcon,
+                  run: () => task.send(c.unfollow, { threadId }),
+                },
+              ]
+            : []),
         ]
       : later
         ? [
@@ -561,26 +703,28 @@ function FeedRow({
   const hold = useHold(
     () =>
       ui.show(
-        name,
-        menu.map(
-          (group) =>
-            group.length > 0 && (
-              <Fragment key={group[0]?.title}>
-                {group !== menu[0] && <div className="f-menu-sep" />}
-                {group.map((item) => (
-                  <MenuRow
-                    key={item.title}
-                    icon={item.icon}
-                    label={item.title}
-                    action={() => {
-                      ui.close();
-                      item.run();
-                    }}
-                  />
-                ))}
-              </Fragment>
-            ),
-        ),
+        `${name} in ${location}, ${time}`,
+        <HeldRow source={source}>
+          {menu.map(
+            (group) =>
+              group.length > 0 && (
+                <Fragment key={group[0]?.title}>
+                  {group !== menu[0] && <div className="f-menu-sep" />}
+                  {group.map((item) => (
+                    <MenuRow
+                      key={item.title}
+                      icon={item.icon}
+                      label={item.title}
+                      action={() => {
+                        ui.close();
+                        item.run();
+                      }}
+                    />
+                  ))}
+                </Fragment>
+              ),
+          )}
+        </HeldRow>,
       ),
     ".reply-btn,.reply-draft,.done-btn",
   );
@@ -593,11 +737,10 @@ function FeedRow({
         </span>
       )}
       <span className="body">{body}</span>
-      {post.isIssue && !sent && <FeedIssue id={post.id} />}
-      {(post.replyCount > 0 ||
-        sent ||
-        later ||
-        (feed === "Threads" && !draft && !post.deletedAt)) && (
+      {post.isIssue && !sent && !post.deletedAt && (
+        <FeedIssue id={post.id} visible={visible} />
+      )}
+      {(post.replyCount > 0 || sent || later || (canReply && !draft)) && (
         <span className="replies">
           {post.replyCount > 0 ? (
             <>
@@ -628,11 +771,13 @@ function FeedRow({
               <span>
                 {post.replyCount} {post.replyCount === 1 ? "reply" : "replies"}
               </span>
+              {fresh > 0 && <span className="new">{fresh} new</span>}
+              <ReplyTime post={post} visible={visible} />
             </>
           ) : sent ? (
             <span className="quiet">No replies yet</span>
           ) : null}
-          {feed === "Threads" && !post.deletedAt && !draft && (
+          {canReply && !draft && (
             <button
               className="reply-btn"
               type="button"
@@ -642,27 +787,35 @@ function FeedRow({
                 reply();
               }}
             >
-              Reply
+              <MessageCircleIcon size={16} aria-hidden /> Reply
             </button>
           )}
-          {later && completed && (
+          {later && post.savedState && (
             <button
               type="button"
               className="done-btn"
               disabled={task.pending}
-              aria-label="Move back to saved"
+              aria-label={completed ? "Move back to saved" : "Complete"}
+              aria-description={body}
               onClick={(e) => {
                 e.stopPropagation();
                 toggle();
               }}
             >
-              <Undo2Icon size={16} aria-hidden />
-              Move back
+              {completed ? (
+                <>
+                  <Undo2Icon size={16} aria-hidden /> Move back
+                </>
+              ) : (
+                <>
+                  <CircleCheckIcon size={16} aria-hidden /> Complete
+                </>
+              )}
             </button>
           )}
         </span>
       )}
-      {draft && !post.deletedAt && (
+      {draft && canReply && (
         <button
           type="button"
           className="reply-draft"
@@ -682,6 +835,7 @@ function FeedRow({
   return (
     <>
       <article
+        ref={source}
         className={`f-post${sent ? " sent" : ""}`}
         data-apple-menu={apple.token}
         {...(appleUI ? {} : hold)}
@@ -689,12 +843,12 @@ function FeedRow({
         <button
           className="feed-link"
           type="button"
-          aria-label={`${sent ? "You" : name} in ${post.location}, ${time}${post.unread ? ", unread" : ""}`}
-          aria-description={body}
+          aria-label={`${sent ? "You" : name} in ${location}, ${time}${!sent && post.unread ? ", unread" : ""}`}
+          aria-description={[body, attachmentText].filter(Boolean).join(", ")}
           onClick={open}
         >
           <span className="where">
-            <span>{post.location}</span>
+            <span>{location}</span>
             {sent ? (
               <time>{time}</time>
             ) : (
@@ -727,8 +881,8 @@ function FeedRow({
     </>
   );
 }
-function FeedIssue({ id }: { id: string }) {
-  const issue = useRead(issueCommands.get, { threadId: id });
+function FeedIssue({ id, visible }: { id: string; visible: boolean }) {
+  const issue = useRead(issueCommands.get, { threadId: id }, visible);
   if (!issue.isSuccess || issue.data.isPrivate) return null;
   return (
     <span className="issue-chip">
@@ -738,51 +892,13 @@ function FeedIssue({ id }: { id: string }) {
     </span>
   );
 }
-function SavedRow({ post }: { post: FeedPost }) {
-  const ui = useApp();
-  // A saved reply opens at its parent. Explicit subthread actions keep their route.
-  const destination = threadEntry(post.id, post.parentThreadId);
-  return (
-    <WorkspaceContext.Provider
-      value={{
-        ...ui,
-        go: (route, replace) =>
-          ui.go(
-            route.kind === "thread" &&
-              route.id === post.id &&
-              !route.section &&
-              !route.target &&
-              !route.reply
-              ? destination
-              : route,
-            replace,
-          ),
-      }}
-    >
-      <Post
-        post={post}
-        unread={post.unread}
-        location={
-          <button
-            type="button"
-            onClick={() => ui.go(threadEntry(post.id, post.parentThreadId))}
-          >
-            {post.location}
-            {post.parentThreadId && post.parentFirstLine
-              ? ` › ${post.parentFirstLine}`
-              : ""}
-          </button>
-        }
-      />
-    </WorkspaceContext.Provider>
-  );
-}
 type Continuation = {
   offset: number;
   before?: { postedAt: string; id: string };
 };
 export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
   const ui = useApp();
+  const rooms = useReplyRooms(feed === "Threads");
   const [filter, set] = useScreenState<FilterMode>("filter", "all");
   const [completed, change] = useScreenState("completed", false);
   const [channel, choose] = useScreenState("channel", "");
@@ -867,7 +983,7 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
                       aria-pressed={filter === "unread"}
                       onClick={() => set("unread")}
                     >
-                      Unread{unread ? ` ${unread}` : ""}
+                      Unread{unread ? ` ${unread > 99 ? "99+" : unread}` : ""}
                     </button>
                   </>
                 ) : (
@@ -938,13 +1054,15 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
         />
       ) : (
         <section aria-label={feed}>
-          {items.map((post) =>
-            feed === "Later" && !completed ? (
-              <SavedRow post={post} key={post.id} />
-            ) : (
-              <FeedRow key={post.id} post={post} feed={feed} people={people} />
-            ),
-          )}
+          {items.map((post) => (
+            <FeedRow
+              key={post.id}
+              post={post}
+              feed={feed}
+              people={people}
+              room={rooms.get(post.channelId)}
+            />
+          ))}
           {!items.length &&
             !list.hasNextPage &&
             (feed === "Later" ? (
@@ -1269,10 +1387,12 @@ function ChoiceChip({
   pick?: () => void;
 }) {
   const ui = useApp();
+  const source = useRef<HTMLButtonElement>(null);
   const menu = useAppleContext(name, options);
   return (
     <button
       type="button"
+      ref={source}
       className="f-chip"
       aria-label={`${name}: ${value || "any"}`}
       aria-pressed={!!value && (name !== "Status" || value !== "Open")}
@@ -1282,27 +1402,29 @@ function ChoiceChip({
         if (appleUI) return menu.present(e.currentTarget);
         ui.show(
           name,
-          options?.map((group, index) => (
-            <Fragment key={group[0]?.title}>
-              {index > 0 && <div className="f-menu-sep" />}
-              {group.map(({ title, selected, run, icon: Icon }) => (
-                <button
-                  type="button"
-                  key={title}
-                  className="f-menu-row"
-                  aria-pressed={!!selected}
-                  onClick={() => {
-                    run();
-                    ui.close();
-                  }}
-                >
-                  {Icon && <Icon aria-hidden size={20} strokeWidth={1.75} />}
-                  <span>{title}</span>
-                  {selected && <CheckIcon size={20} aria-hidden />}
-                </button>
-              ))}
-            </Fragment>
-          )),
+          <HeldRow source={source} titled>
+            {options?.map((group, index) => (
+              <Fragment key={group[0]?.title}>
+                {index > 0 && <div className="f-menu-sep" />}
+                {group.map(({ title, selected, run, icon: Icon }) => (
+                  <button
+                    type="button"
+                    key={title}
+                    className="f-menu-row"
+                    aria-pressed={!!selected}
+                    onClick={() => {
+                      run();
+                      ui.close();
+                    }}
+                  >
+                    {Icon && <Icon aria-hidden size={20} strokeWidth={1.75} />}
+                    <span>{title}</span>
+                    {selected && <CheckIcon size={20} aria-hidden />}
+                  </button>
+                ))}
+              </Fragment>
+            ))}
+          </HeldRow>,
         );
       }}
     >
@@ -1329,6 +1451,9 @@ export function DirectoryPicker({
     people = usePeople(),
     posted = useRead(c.sentChannels, {}, sent);
   const title = isFrom ? "From" : sent ? "Conversation" : "Search in";
+  const projectNames = new Map(
+    projects.data?.projects.map((p) => [p.id, p.name]),
+  );
   const match = (text: string) =>
     text.toLowerCase().includes(term.trim().toLowerCase());
   function select(key: "channel" | "author" | "project", id?: string) {
@@ -1466,15 +1591,25 @@ export function DirectoryPicker({
             {section(
               "Channels",
               (channels.data ?? [])
-                .filter((ch) => ch.joined && match(ch.name))
+                .filter(
+                  (ch) =>
+                    ch.joined &&
+                    match(
+                      [
+                        ch.name,
+                        ch.folderPath,
+                        projectNames.get(ch.projectId ?? ""),
+                      ].join(" "),
+                    ),
+                )
+                .sort((a, b) => Number(!!a.projectId) - Number(!!b.projectId))
                 .map((ch) =>
                   row(
                     ch.id,
-                    ch.name,
+                    ch.folderPath ? `${ch.folderPath} / ${ch.name}` : ch.name,
                     <HashIcon size={20} aria-hidden />,
                     "channel",
-                    projects.data?.projects.find((p) => p.id === ch.projectId)
-                      ?.name,
+                    projectNames.get(ch.projectId ?? ""),
                   ),
                 ),
             )}
@@ -1483,7 +1618,18 @@ export function DirectoryPicker({
             {section(
               "Direct messages",
               (dm.data ?? [])
-                .filter((ch) => match(nameOf(ch, ui.me.member.id)))
+                .filter((ch) =>
+                  match(
+                    ch.type === "self"
+                      ? `${ui.me.member.name} (you)`
+                      : nameOf(ch, ui.me.member.id),
+                  ),
+                )
+                .sort(
+                  (a, b) =>
+                    Number(a.type === "self") - Number(b.type === "self") ||
+                    recentFirst(a, b),
+                )
                 .map((ch) => {
                   const person =
                     ch.participants.find((p) => p.id !== ui.me.member.id) ??
@@ -1494,7 +1640,13 @@ export function DirectoryPicker({
                       ? ui.me.member.name
                       : nameOf(ch, ui.me.member.id),
                     ch.type === "group_dm" ? (
-                      <UsersRoundIcon size={16} aria-hidden />
+                      <span className="f-avatar group s24">
+                        <UsersRoundIcon
+                          size={14}
+                          strokeWidth={1.75}
+                          aria-hidden
+                        />
+                      </span>
                     ) : (
                       <Avatar
                         size={24}
@@ -1635,6 +1787,39 @@ function highlight(snippet: string, spans: ThreadSearchResult["highlights"]) {
   return [...parts, snippet.slice(from)];
 }
 
+function SearchIssue({
+  id,
+  issue,
+}: {
+  id: string;
+  issue: NonNullable<ThreadSearchResult["issue"]>;
+}) {
+  const { source, visible } = useVisibleRow<HTMLSpanElement>();
+  const detail = useRead(issueCommands.get, { threadId: id }, visible);
+  const status =
+    detail.isSuccess &&
+    !detail.data.isPrivate &&
+    detail.data.identifier === issue.identifier
+      ? issueStatus.safeParse(detail.data.status).data
+      : undefined;
+  const Icon = status && statuses[status][1];
+  return (
+    <span className="ctx" ref={source}>
+      {Icon && status && (
+        <Icon
+          aria-label={statuses[status][0]}
+          role="img"
+          size={14}
+          strokeWidth={1.75}
+        />
+      )}
+      <span>
+        {issue.identifier} · {issue.title}
+      </span>
+    </span>
+  );
+}
+
 const sections = [
   { value: "threads", label: "Messages" },
   { value: "channels", label: "Channels" },
@@ -1688,10 +1873,23 @@ export function Search({
     );
     setRecent([...ui.recent]);
   };
+  const groups = people.isSuccess ? people.data.groups : [];
+  const channelCount = (channels.data?.count ?? 0) + groups.length;
   const counts = {
     threads: results.data?.pages[0],
-    channels: channels.data,
-    people: people.data,
+    channels:
+      channels.isSuccess && people.isSuccess
+        ? {
+            count: Math.min(channelCount, 100),
+            countCapped:
+              channels.data.countCapped ||
+              channelCount > 100 ||
+              (people.data.countCapped && groups.length > 0),
+          }
+        : undefined,
+    people: people.isSuccess
+      ? { count: people.data.members.length, countCapped: false }
+      : undefined,
   };
   const active =
     section === "threads"
@@ -1834,7 +2032,7 @@ export function Search({
                     }}
                   >
                     <span className="where">
-                      <span>{v.location}</span>
+                      <span>{locationLabel(v.location)}</span>
                       <time>{postDate(v.publishedAt ?? v.createdAt)}</time>
                     </span>
                     <span className="who">
@@ -1856,13 +2054,7 @@ export function Search({
                     <span className="snippet">
                       {highlight(v.snippet, v.highlights)}
                     </span>
-                    {v.issue && (
-                      <span className="ctx">
-                        <span>
-                          {v.issue.identifier} · {v.issue.title}
-                        </span>
-                      </span>
-                    )}
+                    {v.issue && <SearchIssue id={v.id} issue={v.issue} />}
                   </button>
                 );
               })}
@@ -1890,9 +2082,9 @@ export function Search({
               <NextPage query={results} label="Searching" />
             </>
           )}
-          {section === "channels" &&
-            (channels.data?.results.length ? (
-              channels.data.results.map((v) => (
+          {section === "channels" && (
+            <>
+              {channels.data?.results.map((v) => (
                 <button
                   type="button"
                   className="f-row2"
@@ -1921,47 +2113,90 @@ export function Search({
                     </span>
                   </span>
                 </button>
-              ))
-            ) : (
-              <EmptyList
-                icon={HashIcon}
-                title={`No channels match “${query}”`}
-              />
-            ))}
+              ))}
+              {groups.length > 0 && (
+                <>
+                  <div className="f-section">
+                    <h2>Direct messages</h2>
+                  </div>
+                  {groups.map((group) => (
+                    <button
+                      key={group.id}
+                      type="button"
+                      className="f-row"
+                      onClick={() => {
+                        remember();
+                        ui.go({ kind: "channel", id: group.id });
+                      }}
+                    >
+                      <span className="slot">
+                        <span className="f-avatar group s24">
+                          <UsersRoundIcon
+                            size={14}
+                            strokeWidth={1.75}
+                            aria-hidden
+                          />
+                        </span>
+                      </span>
+                      <span className="label">{group.name}</span>
+                    </button>
+                  ))}
+                </>
+              )}
+              {people.isError && (
+                <Problem
+                  error={people.error}
+                  retry={() => void people.refetch()}
+                />
+              )}
+              {!channels.data?.results.length &&
+                !groups.length &&
+                people.isSuccess && (
+                  <EmptyList
+                    icon={HashIcon}
+                    title={`No channels match “${query}”`}
+                  />
+                )}
+            </>
+          )}
           {section === "people" && (
             <State
               query={people}
-              empty={
-                !people.data?.members.length &&
-                !people.data?.groups.length &&
-                "No matches."
-              }
+              empty={!people.data?.members.length && "No matches."}
             >
-              <Group>
-                {people.data?.members.map((v) => (
-                  <Row
+              {people.data?.members.map((v) => {
+                const member = directory.people.get(v.id);
+                const inactive = member?.active === false;
+                return (
+                  <button
+                    type="button"
+                    className="f-row2 a32"
                     key={v.id}
-                    icon={UserIcon}
-                    label={v.name}
-                    detail={v.email}
+                    disabled={inactive}
                     onClick={() => {
                       remember();
-                      ui.show(v.name, <MessagePerson id={v.id} />);
+                      ui.show(v.name, <MessagePerson id={v.id} />, {
+                        subtitle: v.email,
+                      });
                     }}
-                  />
-                ))}
-                {people.data?.groups.map((v) => (
-                  <Row
-                    key={v.id}
-                    icon={UsersRoundIcon}
-                    label={v.name}
-                    onClick={() => {
-                      remember();
-                      ui.go({ kind: "channel", id: v.id });
-                    }}
-                  />
-                ))}
-              </Group>
+                  >
+                    <Avatar name={v.name} url={member?.avatar} size={32} />
+                    <span className="text">
+                      <span className="l1">
+                        <b>
+                          {v.name}
+                          {v.id === ui.me.member.id && (
+                            <span className="you"> (you)</span>
+                          )}
+                        </b>
+                      </span>
+                      <span className="l2">
+                        <span>{inactive ? "Deactivated" : v.email}</span>
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
             </State>
           )}
         </section>

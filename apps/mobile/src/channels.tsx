@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
-import type { Project } from "@work-system/protocol/projects";
+import { type Project, projectCommands } from "@work-system/protocol/projects";
 import {
   ArchiveIcon,
   BellIcon,
@@ -55,11 +55,18 @@ import { Composer } from "./composer";
 import { draftKey, loadDraft } from "./drafts";
 import {
   EmptyList,
+  HeldRow,
   LoadError,
   MenuRow,
   Skeleton,
   Unread,
 } from "./foundation-list";
+import {
+  channelUnread,
+  matchesRecipients,
+  recentFirst,
+  supportsSubChannels,
+} from "./foundation-state";
 import { type MenuEntry, useAppleContext } from "./ios";
 import { appleUI } from "./native";
 import { firstLine, isDirect, nameOf, relativeTime } from "./navigation";
@@ -73,7 +80,6 @@ import {
   IconButton,
   Page,
   Problem,
-  Row,
   State,
 } from "./ui";
 import {
@@ -104,10 +110,16 @@ function ChannelRow({
   channel,
   child = false,
   preview = false,
+  openMatch,
+  disabled,
+  project,
 }: {
   channel: Channel;
   child?: boolean;
   preview?: boolean;
+  openMatch?: () => void;
+  disabled?: boolean;
+  project?: Project;
 }) {
   const ui = useApp();
   const label =
@@ -115,29 +127,45 @@ function ChannelRow({
       ? ui.me.member.name
       : nameOf(channel, ui.me.member.id);
   const menu = useChannelMenu(channel, true);
-  const context = useAppleContext(label, menu);
+  const source = useRef<HTMLButtonElement>(null);
+  const context = useAppleContext(label, openMatch ? undefined : menu);
   const hold = useHold(() =>
-    ui.show(label, <ChannelActions channel={channel} quick />),
+    ui.show(
+      roomName(channel, ui.me.member.id),
+      <HeldRow source={source} titled>
+        <ChannelActions channel={channel} quick />
+      </HeldRow>,
+      project ? { subtitle: channelContext(channel, [project]) } : undefined,
+    ),
   );
   const muted = channel.notificationLevel === "muted";
   const mentions = channel.unreadNotifications;
   const count = mentions || channel.unreadCount;
-  const unread = channel.joined && !muted && (channel.unread || count > 0);
+  const unread = channelUnread(channel);
+  const badge = unread && (!muted || mentions > 0);
   const props = {
-    ...(appleUI ? {} : hold),
+    ref: source,
+    ...(appleUI || openMatch ? {} : hold),
     "data-apple-menu": context.token,
-    onClick: () => ui.go({ kind: "channel", id: channel.id }),
+    onClick: openMatch ?? (() => ui.go({ kind: "channel", id: channel.id })),
+    disabled,
   };
-  const status = muted ? " muted" : unread ? " unread" : "";
-  const spoken = muted
-    ? ", muted"
-    : unread
-      ? `, ${count || ""} ${mentions ? (mentions === 1 ? "mention" : "mentions") : "unread"}`
-      : "";
+  const status = muted && !badge ? " muted" : badge ? " unread" : "";
+  const spoken =
+    (muted ? ", muted" : "") +
+    (unread && (preview || badge)
+      ? preview
+        ? mentions
+          ? `, ${mentions} unread notification${mentions === 1 ? "" : "s"}`
+          : ", unread"
+        : `, ${count || ""} ${mentions ? (mentions === 1 ? "mention" : "mentions") : "unread"}`
+      : "");
   const draft = useMemo(
     () =>
-      preview ? loadDraft(draftKey(ui.api.origin, ui.me, channel.id)) : null,
-    [preview, ui.api.origin, ui.me, channel.id],
+      preview && !openMatch
+        ? loadDraft(draftKey(ui.api.origin, ui.me, channel.id))
+        : null,
+    [preview, openMatch, ui.api.origin, ui.me, channel.id],
   );
   if (preview) {
     const latest = channel.latestPost;
@@ -145,18 +173,19 @@ function ChannelRow({
       channel.type === "self"
         ? ui.me.member
         : channel.participants.find((p) => p.id !== ui.me.member.id);
-    const author = latest?.authorCloudAgent
-      ? `@${latest.authorAgent}: `
-      : latest?.mine
-        ? "You: "
-        : channel.type === "group_dm" && latest?.authorName
-          ? `${latest.authorName}: `
-          : "";
+    const author =
+      latest?.authorCloudAgent && latest.authorAgent
+        ? `@${latest.authorAgent}: `
+        : latest?.mine
+          ? "You: "
+          : channel.type === "group_dm" && latest?.authorName
+            ? `${latest.authorName}: `
+            : "";
     const saved =
       !unread && draft && (draft.body.trim() || draft.files.length)
         ? firstLine(draft.body)
         : "";
-    const message = latest ? author + latest.preview : channel.description;
+    const message = latest ? author + latest.preview : "";
     const time = latest ? relativeTime(latest.postedAt) : "";
     return (
       <button
@@ -179,7 +208,7 @@ function ChannelRow({
               {channel.type === "self" && <span className="you"> (you)</span>}
             </b>
             {muted && <BellOffIcon size={14} aria-hidden />}
-            <time>{time}</time>
+            {time && <time dateTime={latest?.postedAt}>{time}</time>}
           </span>
           <span className="l2">
             <span>
@@ -194,7 +223,12 @@ function ChannelRow({
                 message
               )}
             </span>
-            {unread && <Unread value={count} badge />}
+            {unread &&
+              (mentions > 0 ? (
+                <Unread value={mentions} badge />
+              ) : (
+                <i className="f-dot" aria-hidden />
+              ))}
           </span>
         </span>
       </button>
@@ -216,13 +250,12 @@ function ChannelRow({
         )}
         {label}
       </span>
-      {muted ? (
+      {muted && (
         <span className="trail">
           <BellOffIcon size={16} strokeWidth={1.75} aria-hidden />
         </span>
-      ) : (
-        unread && <Unread value={count} badge={mentions > 0} />
       )}
+      {badge && <Unread value={count} badge={mentions > 0} />}
     </button>
   );
 }
@@ -313,7 +346,7 @@ function ProjectGroup({
   const { go } = useApp();
   const [collapsed, toggle] = useScreenState(`collapsed:${project.id}`, false);
   const active = rows.filter((ch) => ch.notificationLevel !== "muted");
-  const mentions = active.reduce((sum, ch) => sum + ch.unreadNotifications, 0);
+  const mentions = rows.reduce((sum, ch) => sum + ch.unreadNotifications, 0);
   const count = mentions || active.reduce((sum, ch) => sum + ch.unreadCount, 0);
   const Expand = collapsed ? ChevronRightIcon : ChevronDownIcon;
   const ordered = [
@@ -359,7 +392,12 @@ function ProjectGroup({
             <span className="label">Issues</span>
           </button>
           {ordered.map((channel) => (
-            <ChannelRow channel={channel} child key={channel.id} />
+            <ChannelRow
+              channel={channel}
+              child
+              key={channel.id}
+              project={project}
+            />
           ))}
         </>
       )}
@@ -746,7 +784,10 @@ export function Directs() {
   const { go, me } = useApp(),
     directs = useDirects();
   const [filter, set] = useScreenState("dm-filter", "");
-  const list = directs.data ?? [];
+  const list = useMemo(
+    () => [...(directs.data ?? [])].sort(recentFirst),
+    [directs.data],
+  );
   const people = usePeople();
   const term = filter.trim().toLowerCase();
   const rows = list.filter(
@@ -818,7 +859,7 @@ export function NewDM() {
 }
 
 function PeoplePicker({ channel }: { channel?: Channel }) {
-  const { me, api, root, popRoute, go, toast } = useApp();
+  const { me, api, root, popRoute, toast } = useApp();
   const task = useTask(),
     cache = useQueryClient(),
     people = usePeople();
@@ -827,6 +868,15 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
     { channelId: channel?.id ?? "" },
     !!channel,
   );
+  const project = useRead(
+    projectCommands.get,
+    { projectId: channel?.projectId ?? "" },
+    !!channel?.projectId,
+    "files",
+  );
+  const ready =
+    !channel ||
+    (existing.isSuccess && (!channel.projectId || project.isSuccess));
   const [ids, setIds] = useScreenState<string[]>("recipients", []);
   const [filter, set] = useScreenState("recipient-query", "");
   const [name, setName] = useScreenState("group-name", "");
@@ -834,21 +884,48 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
   useEffect(() => {
     input.current?.focus({ preventScroll: true });
   }, []);
-  const groups = useRead(
-    c.listDirect,
-    { memberIds: ids },
-    !channel && ids.length > 1,
-  );
   const group = !channel && ids.length > 1;
+  const self = me.member.id;
+  const groups = useRead(c.listDirect, { memberIds: [...ids].sort() }, group);
+  // The exact-members query includes closed conversations. Only the open
+  // list projects a latest visible post. Never borrow a preview by name.
+  const directs = useRead(c.listDirect, {}, group);
+  const matches = useMemo(() => {
+    if (!group || !groups.isSuccess) return [];
+    const open = new Map(
+      directs.isSuccess
+        ? directs.data
+            .filter((d) => matchesRecipients(d, self, ids))
+            .map((d) => [d.id, d.latestPost])
+        : [],
+    );
+    return groups.data
+      .filter((d) => matchesRecipients(d, self, ids))
+      .map((d) => ({ ...d, latestPost: d.latestPost ?? open.get(d.id) }))
+      .sort(recentFirst);
+  }, [
+    group,
+    groups.isSuccess,
+    groups.data,
+    directs.isSuccess,
+    directs.data,
+    ids,
+    self,
+  ]);
   const term = filter.trim();
   const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(term);
-  const self = me.member.id;
   const available = useMemo(() => {
     const members = new Set(existing.data?.map((person) => person.id));
+    const eligible = new Set(
+      project.data?.members
+        .filter((member) => member.access === "granted")
+        .map((member) => member.userId),
+    );
     return Array.from(people.people.values())
       .filter(
         (member) =>
           member.active &&
+          (!channel?.projectId || eligible.has(member.id)) &&
           (!channel || (member.id !== self && !members.has(member.id))),
       )
       .sort(
@@ -856,7 +933,7 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
           Number(a.id === self) - Number(b.id === self) ||
           a.name.localeCompare(b.name),
       );
-  }, [people.people, channel, existing.data, self]);
+  }, [people.people, channel, existing.data, self, project.data]);
   const visible = available.filter(
     (person) =>
       !term ||
@@ -864,10 +941,21 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
         .toLowerCase()
         .includes(term.toLowerCase()),
   );
-  const unavailable = ids.some((id) => !available.some((p) => p.id === id));
+  const selected = new Set(ids);
+  const availableIds = new Set(available.map((p) => p.id));
+  const unavailable = ids.some((id) => !availableIds.has(id));
+  const checking = group && (!groups.isSuccess || groups.isFetching);
+  const disabled =
+    task.pending ||
+    !ids.length ||
+    unavailable ||
+    !people.isSuccess ||
+    !ready ||
+    checking;
   const context = channel && roomName(channel, self);
   const toggle = (id: string) => {
     if (task.pending) return;
+    task.reset();
     setIds((current) =>
       current.includes(id)
         ? current.filter((item) => item !== id)
@@ -876,7 +964,8 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
     set("");
     input.current?.focus({ preventScroll: true });
   };
-  async function start() {
+  async function start(match?: Channel) {
+    if (disabled) return;
     if (channel) {
       await api.call(c.addMembers, { channelId: channel.id, memberIds: ids });
       void refreshChat(cache);
@@ -886,10 +975,13 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
       );
       return;
     }
-    const direct =
-      ids.length === 1
-        ? await api.call(c.openDirect, { memberId: ids[0] })
-        : await api.call(c.createGroup, { memberIds: ids, name });
+    // A member set may have several conversations. Never choose one for the user.
+    if (matches.length && !match) return;
+    const direct = match
+      ? await api.call(c.openDirect, { channelId: match.id })
+      : group
+        ? await api.call(c.createGroup, { memberIds: ids, name })
+        : await api.call(c.openDirect, { memberId: ids[0] });
     void refreshChat(cache);
     root("dm", { kind: "channel", id: direct.id });
   }
@@ -902,47 +994,53 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
         />
       }
       footer={
-        <div className="dock-bar">
-          <button
-            type="button"
-            className="f-btn filled wide"
-            disabled={
-              task.pending ||
-              !ids.length ||
-              unavailable ||
-              !people.isSuccess ||
-              (!!channel && !existing.isSuccess)
-            }
-            onClick={() => task.run(start)}
-          >
-            {channel
-              ? ids.length > 1
-                ? `Add ${ids.length} people`
-                : "Add people"
-              : group
-                ? "Create group"
-                : "Message"}
-          </button>
-        </div>
+        matches.length > 1 ? null : (
+          <div className="dock-bar">
+            <button
+              type="button"
+              className="f-btn filled wide"
+              disabled={disabled}
+              aria-busy={task.pending || (group && groups.isFetching)}
+              onClick={() => task.run(() => start(matches[0]))}
+            >
+              {channel
+                ? ids.length > 1
+                  ? `Add ${ids.length} people`
+                  : "Add people"
+                : matches.length
+                  ? "Open conversation"
+                  : group && groups.isSuccess
+                    ? "Create group"
+                    : "Message"}
+            </button>
+          </div>
+        )
       }
     >
-      <div className="f-sticky">
+      <div className="f-sticky f-recipient-field">
         <div className="f-tokens m-focus-field flush">
           <span className="to">{channel ? "Add:" : "To:"}</span>
           {ids.map((id) => {
             const person = people.people.get(id);
-            if (!person) return null;
             return (
               <button
                 key={id}
                 type="button"
                 className="f-token"
-                aria-label={`Remove ${person.name}`}
+                aria-label={
+                  person
+                    ? `Remove ${person.name}`
+                    : "Remove unavailable recipient"
+                }
                 disabled={task.pending}
                 onClick={() => toggle(id)}
               >
-                <Avatar name={person.name} url={person.avatar} size={24} />
-                <span className="m-ellipsis">{person.name.split(" ")[0]}</span>
+                {person && (
+                  <Avatar name={person.name} url={person.avatar} size={24} />
+                )}
+                <span className="m-ellipsis">
+                  {person?.name.split(" ")[0] ?? "Unavailable"}
+                </span>
                 <span className="x">
                   <XIcon size={14} strokeWidth={2.2} aria-hidden />
                 </span>
@@ -967,41 +1065,54 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
       {channel && (
         <Problem error={existing.error} retry={() => void existing.refetch()} />
       )}
+      {channel?.projectId && (
+        <Problem error={project.error} retry={() => void project.refetch()} />
+      )}
       {group && (
-        <div className="m-form">
-          <label>
-            Group name (optional)
+        <Problem error={groups.error} retry={() => void groups.refetch()} />
+      )}
+      {group && groups.isSuccess && !matches.length && (
+        <div className="inline-field f-field">
+          <label htmlFor="group-name">
+            Group name <span>Optional</span>
+          </label>
+          <div className="f-input m-focus-field">
             <input
+              id="group-name"
               value={name}
+              placeholder={ids
+                .map((id) => people.people.get(id)?.name.split(" ")[0])
+                .filter(Boolean)
+                .join(", ")}
               disabled={task.pending}
               maxLength={80}
               onChange={(e) => setName(e.target.value)}
             />
-          </label>
+          </div>
         </div>
       )}
-      {group && !!groups.data?.length && (
-        <Group title="Existing conversations">
-          {groups.data.map((d) => (
-            <Row
+      {matches.length > 0 && (
+        <section>
+          <div className="f-section">
+            <h2>
+              {matches.length === 1
+                ? "Existing conversation"
+                : "Existing conversations"}
+            </h2>
+          </div>
+          {matches.map((d) => (
+            <ChannelRow
               key={d.id}
-              icon={UsersRoundIcon}
-              label={nameOf(d, self)}
-              onClick={() =>
-                task.run(async () => {
-                  const opened = await api.call(c.openDirect, {
-                    channelId: d.id,
-                  });
-                  void refreshChat(cache);
-                  go({ kind: "channel", id: opened.id }, true);
-                })
-              }
+              channel={d}
+              preview
+              disabled={disabled}
+              openMatch={() => task.run(() => start(d))}
             />
           ))}
-        </Group>
+        </section>
       )}
       <State query={people}>
-        {(!channel || existing.isSuccess) &&
+        {ready &&
           (visible.length ? (
             <>
               <div className="f-section">
@@ -1014,17 +1125,17 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
                 </h2>
               </div>
               {visible.map((person) => {
-                const selected = ids.includes(person.id);
+                const chosen = selected.has(person.id);
                 return (
                   <button
                     key={person.id}
                     className="f-row2 a32"
                     type="button"
-                    aria-pressed={selected}
+                    aria-pressed={chosen}
                     disabled={
                       task.pending ||
-                      (person.id === self && ids.length > 0 && !selected) ||
-                      (ids.includes(self) && person.id !== self)
+                      (person.id === self && ids.length > 0 && !chosen) ||
+                      (selected.has(self) && person.id !== self)
                     }
                     onClick={() => toggle(person.id)}
                   >
@@ -1042,11 +1153,9 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
                         <span>{person.email}</span>
                       </span>
                     </span>
-                    {selected && (
-                      <span className="f-pick">
-                        <CheckIcon size={14} strokeWidth={3} aria-hidden />
-                      </span>
-                    )}
+                    <span className="f-pick" aria-hidden>
+                      {chosen && <CheckIcon size={14} strokeWidth={3} />}
+                    </span>
                   </button>
                 );
               })}
@@ -1334,6 +1443,9 @@ export function ChannelForm({
 }
 
 function canAdd(ch: Channel) {
+  return ch.canPost && canLeave(ch);
+}
+function canLeave(ch: Channel) {
   return (
     ch.joined &&
     !ch.archived &&
@@ -1458,7 +1570,8 @@ export function MessagePerson({ id }: { id: string }) {
   const action = useCommand(),
     copy = useCopy(),
     { root, close, me, go } = useApp();
-  const member = usePeople().people.get(id);
+  const directory = usePeople();
+  const member = directory.people.get(id);
   if (id === me.member.id)
     return (
       <MenuRow
@@ -1469,7 +1582,8 @@ export function MessagePerson({ id }: { id: string }) {
     );
   return (
     <>
-      {member?.active !== false && (
+      <Problem error={directory.error} retry={() => void directory.refetch()} />
+      {directory.isSuccess && member?.active && (
         <MenuRow
           label="Send a message"
           icon={SendIcon}
@@ -1481,7 +1595,7 @@ export function MessagePerson({ id }: { id: string }) {
           }
         />
       )}
-      {member?.active && member.email && (
+      {directory.isSuccess && member?.active && member.email && (
         <MenuRow
           label="Copy email"
           icon={CopyIcon}
@@ -1623,9 +1737,7 @@ function useChannelChoices(
     });
     if (detail) nav.push(copyLink);
   }
-  const hasUnread =
-    ch.joined &&
-    (ch.unread || ch.unreadCount > 0 || ch.unreadNotifications > 0);
+  const hasUnread = channelUnread(ch);
   if (quick && hasUnread) nav.push(unread);
   if (ch.joined && ch.type !== "self" && (regular || direct)) {
     const options = direct
@@ -1645,13 +1757,7 @@ function useChannelChoices(
       ],
     });
   }
-  if (
-    !quick &&
-    ch.joined &&
-    ch.type === "project" &&
-    "projectFamily" in ch &&
-    ch.projectFamily?.children.length
-  ) {
+  if (!quick && supportsSubChannels(ch)) {
     settings.push({
       title: "Sub-channel activity",
       image: "list.bullet.indent",
@@ -1689,14 +1795,14 @@ function useChannelChoices(
         run: () => confirm(ch.archived ? "unarchive" : "archive"),
       });
   }
-  if (direct && ch.type !== "self")
+  if (direct && ch.joined && ch.type !== "self")
     exit.push({
       title: "Close conversation",
       icon: XIcon,
       image: "xmark",
       run: () => confirm("hide"),
     });
-  if (canAdd(ch))
+  if (canLeave(ch))
     exit.push({
       title: direct ? "Leave conversation" : "Leave channel",
       icon: LogOutIcon,
@@ -1731,6 +1837,7 @@ function ChoiceRow({
   const ui = useApp();
   const { title, icon: Icon, value, children, run, page, destructive } = item;
   const apple = useAppleContext(title, children);
+  const source = useRef<HTMLButtonElement>(null);
   const open = (button: HTMLButtonElement) => {
     if (!children) {
       run?.();
@@ -1742,17 +1849,22 @@ function ChoiceRow({
     }
     ui.show(
       title,
-      <ChannelOptionsList
-        channel={channel}
-        sub={title === "Sub-channel activity"}
-      />,
-      { nested: true, subtitle: roomName(channel, ui.me.member.id) },
+      <HeldRow source={source} titled>
+        <ChannelOptionsList
+          channel={channel}
+          sub={title === "Sub-channel activity"}
+        />
+      </HeldRow>,
+      detail
+        ? undefined
+        : { nested: true, subtitle: roomName(channel, ui.me.member.id) },
     );
   };
-  const Chevron = children ? ChevronsUpDownIcon : ChevronRightIcon;
+  const Chevron = detail && children ? ChevronsUpDownIcon : ChevronRightIcon;
   return (
     <button
       type="button"
+      ref={source}
       className={
         detail
           ? "f-row ink" +
@@ -1761,6 +1873,7 @@ function ChoiceRow({
           : "f-menu-row"
       }
       disabled={busy}
+      aria-haspopup={children ? (appleUI ? "menu" : "dialog") : undefined}
       data-danger={destructive || undefined}
       data-apple-trigger={apple.token}
       onClick={(event) => open(event.currentTarget)}
@@ -1805,13 +1918,19 @@ function ChannelOptionsList({
   return (
     <>
       {rows?.map((item) => (
-        <Row
+        <button
           key={item.title}
-          label={item.title}
-          selected={item.selected}
+          type="button"
+          className="f-menu-row"
+          aria-pressed={!!item.selected}
           disabled={task.pending}
           onClick={item.run}
-        />
+        >
+          <span>{item.title}</span>
+          {item.selected && (
+            <CheckIcon size={20} strokeWidth={1.75} aria-hidden />
+          )}
+        </button>
       ))}
       <Problem error={task.error} />
     </>
@@ -1831,7 +1950,11 @@ export function ChannelActions({
     quick ? "quick" : detail ? "details" : "menu",
   );
   return (
-    <>
+    <div
+      className={
+        !detail && !quick ? "f-context-actions f-channel-menu" : undefined
+      }
+    >
       {groups.map((group, index) => (
         <Fragment key={group[0]?.title}>
           {index > 0 && <div className={detail ? "f-sep" : "f-menu-sep"} />}
@@ -1847,7 +1970,7 @@ export function ChannelActions({
         </Fragment>
       ))}
       <Problem error={task.error} />
-    </>
+    </div>
   );
 }
 function Details({ channel: ch }: { channel: Room }) {

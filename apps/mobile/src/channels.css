@@ -193,7 +193,25 @@
 .m-join p {
   margin-bottom: 8px;
 }
-.f-menu-row .chev {
+
+.f-row2[aria-pressed="false"] > .f-pick {
+  background: transparent;
+  border: 1px solid var(--m-ink-2);
+}
+.f-recipient-field .f-tokens {
+  max-height: 40dvh;
+  overflow-y: auto;
+  scroll-padding-block: 6px;
+}
+.f-menu-row > .chev {
+  display: grid;
+  place-items: center;
   flex: none;
-  color: var(--m-ink-2);
+  color: var(--m-ink);
+}
+.f-menu-row > em {
+  min-width: 0;
+  max-width: 45%;
+  overflow-wrap: anywhere;
+  text-align: right;
 }

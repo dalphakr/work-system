@@ -1663,3 +1663,35 @@ html[data-text="large"] .browse-row > .join {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Keep the title as the modal's accessible name. The Android action sheet
+   starts with its first command, while a nested picker keeps its Back row. */
+:root[data-platform="android"]
+  .m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .f-context-actions)
+  > header {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+:is(.f-note-row, .f-post, .f-row, .f-row2, .f-menu-row, .f-chip)[data-held],
+body:has(.m-sheet[open] .ws-head) .f-appbar .ab-ws {
+  background: var(--m-press);
+}
+.f-appbar .m-icon[aria-label="Conversation menu"] {
+  position: relative;
+  isolation: isolate;
+}
+body:has(.m-sheet[open] .f-channel-menu)
+  .f-appbar
+  .m-icon[aria-label="Conversation menu"]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--m-press);
+}

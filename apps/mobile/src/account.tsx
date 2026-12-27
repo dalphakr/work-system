@@ -128,7 +128,7 @@ export function Connect({
     const { api, account: link } = pending;
     setMessage("");
     if (recover) {
-      await api.call(settingsCommands.requestReset, { email });
+      await api.call(settingsCommands.requestReset, { email: email.trim() });
       setRecover(false);
       setMessage(
         "Check your inbox. Paste the reset link in the workspace address field.",
@@ -178,7 +178,10 @@ export function Connect({
     waiting ||
     (!pending
       ? !address.trim() || (insecure && !local)
-      : !email.trim() || (!recover && !password) || (invite && !name.trim()));
+      : !email.trim() ||
+        (!recover && !password) ||
+        (invite && !name.trim()) ||
+        (reset && password.length < 8));
   const error = task.error ?? (!edited && !saved ? problem : null);
   const setup = error instanceof SetupError;
   const help = short
@@ -397,6 +400,8 @@ export function Connect({
                         <input
                           type="email"
                           id="email"
+                          aria-invalid={!!error}
+                          aria-describedby={error ? "auth-error" : undefined}
                           inputMode="email"
                           autoCapitalize="none"
                           autoComplete="username"
@@ -458,7 +463,13 @@ export function Connect({
                         id="password"
                         required
                         aria-invalid={!!help}
-                        aria-describedby={help ? "auth-error" : undefined}
+                        aria-describedby={
+                          help
+                            ? "auth-error"
+                            : reset || invite
+                              ? "password-help"
+                              : undefined
+                        }
                         readOnly={waiting}
                         maxLength={128}
                         type={reveal ? "text" : "password"}
@@ -488,7 +499,9 @@ export function Connect({
                     </div>
                     {feedback ||
                       ((invite || reset) && (
-                        <p className="f-help">Use at least 8 characters.</p>
+                        <p id="password-help" className="f-help">
+                          Use at least 8 characters.
+                        </p>
                       ))}
                   </div>
                 )}

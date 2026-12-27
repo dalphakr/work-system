@@ -1,6 +1,26 @@
 import { CircleAlertIcon, type LucideIcon, RotateCwIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect } from "react";
 import { messageOf } from "./api";
+
+/** Tie the pressed tint to the lifetime of the sheet, including system Back. */
+export function HeldRow({
+  source,
+  children,
+  titled = false,
+}: {
+  source: RefObject<HTMLElement | null>;
+  children: ReactNode;
+  titled?: boolean;
+}) {
+  useLayoutEffect(() => {
+    const row = source.current;
+    row?.setAttribute("data-held", "");
+    return () => row?.removeAttribute("data-held");
+  }, [source]);
+  return (
+    <div className={titled ? undefined : "f-context-actions"}>{children}</div>
+  );
+}
 
 export function EmptyList({
   icon: Icon,

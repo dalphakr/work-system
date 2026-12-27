@@ -433,9 +433,6 @@ html[data-text="large"] .f-note-row .sentence > span {
 }
 .f-post .replies .stack {
   display: flex;
-}
-
-.f-post .replies .stack {
   gap: 2px;
 }
 .f-post .replies .stack .f-avatar {
@@ -447,6 +444,7 @@ html[data-text="large"] .f-note-row .sentence > span {
   font-weight: 600;
 }
 .f-post .replies .last {
+  white-space: nowrap;
   font: var(--t-caption);
   font-weight: 400;
   color: var(--m-ink-2);
@@ -456,11 +454,6 @@ html[data-text="large"] .f-note-row .sentence > span {
   text-overflow: ellipsis;
 }
 
-@container (max-width: 330px) {
-  .f-post .replies .last {
-    display: none;
-  }
-}
 .f-post .replies .quiet {
   color: var(--m-ink-2);
   font-weight: 400;
@@ -469,15 +462,15 @@ html[data-text="large"] .f-note-row .sentence > span {
 .f-post .replies .reply-btn {
   margin-left: auto;
   position: relative;
-  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--m-line-strong);
   font: var(--t-label);
-  color: var(--m-ink-2);
-  border-radius: 8px;
-}
-.f-post .replies .reply-btn::after {
-  content: "";
-  position: absolute;
-  inset: -10px -8px;
+  color: var(--m-ink);
+  border-radius: var(--m-radius);
 }
 .f-post .replies .reply-btn:active {
   background: var(--m-press);
@@ -528,11 +521,6 @@ html[data-text="large"] .f-note-row .sentence > span {
   border-radius: 8px;
   flex: none;
 }
-.f-post .done-btn::after {
-  content: "";
-  position: absolute;
-  inset: -10px -8px;
-}
 .f-post .done-btn:active {
   background: var(--m-press);
 }
@@ -564,6 +552,7 @@ html[data-text="large"] .f-result .where > time {
   display: block;
   width: 100%;
   text-align: left;
+  position: static;
 }
 .f-post .feed-link::after {
   content: "";
