@@ -35,6 +35,7 @@ export function useDataDiscussion(data: DataChannelAddress, enabled = true) {
 export type MenuItem = MenuEntry & {
   icon?: LucideIcon;
   subtitle?: string;
+  code?: boolean;
   run: () => void;
 };
 export function MenuRows({ groups }: { groups: MenuItem[][] }) {
@@ -45,7 +46,7 @@ export function MenuRows({ groups }: { groups: MenuItem[][] }) {
         <div className="dr-menu" key={i}>
           {group.map(
             (
-              { title, subtitle, icon: Icon, disabled, selected, run },
+              { title, subtitle, code, icon: Icon, disabled, selected, run },
               index,
             ) => (
               <button
@@ -62,7 +63,9 @@ export function MenuRows({ groups }: { groups: MenuItem[][] }) {
                 {Icon && <Icon size={20} strokeWidth={1.75} aria-hidden />}
                 <span>
                   {title}
-                  {subtitle && <small>{subtitle}</small>}
+                  {subtitle && (
+                    <small>{code ? <code>{subtitle}</code> : subtitle}</small>
+                  )}
                 </span>
                 {selected && (
                   <CheckIcon size={20} strokeWidth={1.75} aria-hidden />

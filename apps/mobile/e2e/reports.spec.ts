@@ -94,6 +94,24 @@ test("a file and its posted copy show the applied market and keep independent fi
     page.getByRole("button", { name, exact: true }).first();
   const row = (name: string) =>
     page.getByText(name, { exact: true }).first().click();
+  const viewQuery = async () => {
+    const chart = page.locator(".recharts-wrapper").last();
+    await expect(
+      page.getByRole("button", { name: "Component actions" }),
+    ).toHaveCount(0);
+    await chart.click({ delay: 640 });
+    const menu = page.getByRole("dialog").last();
+    await expect(menu.getByRole("button", { name: "Refresh" })).toBeVisible();
+    const open = menu.getByRole("button", { name: /View query.*orders/ });
+    await expect(open.locator("code")).toHaveText("orders");
+    await open.click();
+    const result = page.locator(".fr-result-body");
+    await expect(result.getByRole("heading", { name: "SQL" })).toBeVisible();
+    await expect(result.locator(".fr-result-meta")).toContainText("1 row");
+    const when = result.locator("time");
+    await expect(when).toHaveAttribute("datetime", /^\d{4}-\d{2}-\d{2}T/);
+    return when.getAttribute("datetime");
+  };
   const selected = async (city: string) => {
     await expect(button(`market, ${city}`)).toBeVisible();
     const chart = page.locator(".recharts-wrapper").last();
@@ -114,9 +132,26 @@ test("a file and its posted copy show the applied market and keep independent fi
     await button("market, Seoul").click();
     await page.getByText("Busan", { exact: true }).last().click();
     await selected("Busan");
+    const fileTime = await page
+      .locator(".fr-query .fr-result-meta time")
+      .getAttribute("datetime");
+    expect(await viewQuery()).toBe(fileTime);
+    await expect(page.locator(".fr-result-body")).toContainText("Busan");
+    await button("Back").click();
+    await selected("Busan");
     for (let i = 0; i < 3; i++) await button("Back").click();
     await tab("Home");
     await row("discussion");
+    await selected("Seoul");
+    const before = host.commands.filter(
+      (name) => name === readDocumentData.name,
+    ).length;
+    await viewQuery();
+    await expect(page.locator(".fr-result-body")).toContainText("Seoul");
+    expect(
+      host.commands.filter((name) => name === readDocumentData.name),
+    ).toHaveLength(before);
+    await button("Close").click();
     await selected("Seoul");
     expect((await read()).revision).toBe(source.revision);
     const mirror = await guest(conversationCommands.getThread.name, {

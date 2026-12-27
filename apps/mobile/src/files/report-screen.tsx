@@ -8,7 +8,7 @@ import {
   EllipsisIcon,
   EllipsisVerticalIcon,
   LoaderCircleIcon,
-  RotateCwIcon,
+  RefreshCwIcon,
   Table2Icon,
 } from "lucide-react";
 import {
@@ -183,7 +183,7 @@ function actions(info: QueryInfo, copy: (s: string) => void): MenuItem[] {
   return [
     {
       title: "Refresh",
-      icon: RotateCwIcon,
+      icon: RefreshCwIcon,
       image: "arrow.clockwise",
       run: info.refresh,
     },

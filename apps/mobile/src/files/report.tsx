@@ -10,7 +10,7 @@ import {
 import { documentDropdownDefaults } from "@work-system/markdown/document-queries";
 import { rdbCommands } from "@work-system/protocol/rdb";
 import type { QueryBlockResult } from "@work-system/ui/patterns/structured-data/query-block";
-import { CodeXmlIcon, RotateCwIcon } from "lucide-react";
+import { CodeXmlIcon, RefreshCwIcon } from "lucide-react";
 import { type ComponentProps, useLayoutEffect, useMemo, useState } from "react";
 import { RequestError } from "../api";
 import { groupDigits } from "../data/values";
@@ -179,7 +179,7 @@ function Metric({
       actions={[
         {
           title: "Refresh",
-          icon: RotateCwIcon,
+          icon: RefreshCwIcon,
           image: "arrow.clockwise",
           run: () => void result.refetch({ cancelRefetch: false }),
         },

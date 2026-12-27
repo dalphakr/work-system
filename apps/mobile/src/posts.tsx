@@ -675,7 +675,7 @@ function Message({
     );
   const hold = useHold(
     menu,
-    "a,input,video,audio,textarea,select,button,pre,summary",
+    "a,input,video,audio,textarea,select,button,pre,summary,.fr-context",
   );
   const when = post.publishedAt ?? post.createdAt;
   const open = () => {
@@ -774,7 +774,7 @@ function Message({
             !root &&
             target instanceof Element &&
             !target.closest(
-              "a,button,input,video,audio,summary,pre,code,table,details,select,[role=button]",
+              "a,button,input,video,audio,summary,pre,code,table,details,select,[role=button],.fr-context",
             ) &&
             !window.getSelection()?.toString()
           )

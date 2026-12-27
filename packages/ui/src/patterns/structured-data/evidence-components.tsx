@@ -255,13 +255,29 @@ export type EvidenceChartProps = {
 /** `<LineChart>`, `<BarChart>`, and `<AreaChart>` in the default Evidence look, colored by the chart tokens. */
 export function EvidenceChart({
   status,
+  onMenuAction,
+  ...plot
+}: EvidenceChartProps) {
+  return (
+    <EvidenceFrame
+      status={status}
+      emptyText="No data to display"
+      placeholderClassName="h-64"
+      onMenuAction={onMenuAction}
+    >
+      <EvidenceChartPlot {...plot} />
+    </EvidenceFrame>
+  );
+}
+
+/** Use the same plot in surfaces that supply their own contextual actions. */
+export function EvidenceChartPlot({
   type,
   title,
   data,
   x,
   series,
-  onMenuAction,
-}: EvidenceChartProps) {
+}: Omit<EvidenceChartProps, "status" | "onMenuAction">) {
   const config: ChartConfig = Object.fromEntries(
     series.map((item, index) => [
       item.key,
@@ -335,21 +351,14 @@ export function EvidenceChart({
     );
   }
   return (
-    <EvidenceFrame
-      status={status}
-      emptyText="No data to display"
-      placeholderClassName="h-64"
-      onMenuAction={onMenuAction}
-    >
-      <figure className="flex flex-col gap-2">
-        {title && (
-          <figcaption className="text-sm font-medium">{title}</figcaption>
-        )}
-        <ChartContainer config={config} className="aspect-auto h-56 w-full">
-          {chart}
-        </ChartContainer>
-      </figure>
-    </EvidenceFrame>
+    <figure className="flex flex-col gap-2">
+      {title && (
+        <figcaption className="text-sm font-medium">{title}</figcaption>
+      )}
+      <ChartContainer config={config} className="aspect-auto h-56 w-full">
+        {chart}
+      </ChartContainer>
+    </figure>
   );
 }
 

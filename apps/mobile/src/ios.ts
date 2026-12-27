@@ -357,6 +357,9 @@ function syncRects() {
           for (const node of item.querySelectorAll(
             "a,input,textarea,button,video,audio,pre,select,img,summary,[contenteditable],[data-apple-trigger]",
           )) {
+            // A keyboard and VoiceOver target may cover the entire plot.
+            // Its own hold still belongs to the plot, never to the parent post.
+            if (node.getAttribute("data-context-control") === token) continue;
             if (
               !node.hasAttribute("data-apple-trigger") &&
               node.closest(".m-byline,.m-avatar")

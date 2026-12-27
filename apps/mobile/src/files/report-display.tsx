@@ -5,8 +5,8 @@ import {
   DocumentQueryInlineResult,
 } from "@work-system/markdown";
 import { valueText } from "@work-system/ui/patterns/structured-data/data-grid";
-import { EvidenceChart } from "@work-system/ui/patterns/structured-data/evidence-components";
-import { CodeXmlIcon, FunnelIcon, LockIcon, RotateCwIcon } from "lucide-react";
+import { EvidenceChartPlot } from "@work-system/ui/patterns/structured-data/evidence-components";
+import { CodeXmlIcon, FunnelIcon, LockIcon, RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import type { MenuItem } from "../data/reader";
 import { appleUI } from "../native";
@@ -29,7 +29,7 @@ function ContextArea({
   children,
 }: {
   title: string;
-  subtitle: string;
+  subtitle?: string;
   actions: MenuItem[];
   children: ReactNode;
 }) {
@@ -51,7 +51,7 @@ function ContextArea({
         type="button"
         className="fr-context-trigger"
         aria-label={`${title} actions`}
-        data-apple-trigger={menu.token}
+        data-context-control={menu.token}
         onClick={(e) => menu.open(e.currentTarget)}
       />
     </div>
@@ -128,12 +128,14 @@ export function ReportDisplay({
   const actions: MenuItem[] = [
     {
       title: "Refresh",
-      icon: RotateCwIcon,
+      icon: RefreshCwIcon,
       image: "arrow.clockwise",
       run: info.refresh,
     },
     {
       title: "View query",
+      subtitle: display.kind === "chart" ? name : undefined,
+      code: display.kind === "chart",
       icon: CodeXmlIcon,
       image: "chevron.left.forwardslash.chevron.right",
       run: view,
@@ -217,15 +219,17 @@ export function ReportDisplay({
     if (!ready) return <Placeholder kind={kind} loading />;
     if (display.kind === "chart" && chart) {
       if (chart.status.state === "error") return failure(chart.status.title);
+      if (chart.status.state !== "ready") return <Placeholder kind="chart" />;
       return (
-        <EvidenceChart
-          {...chart}
-          type={display.chart.type}
-          title={report ? undefined : display.chart.title}
-          onMenuAction={(action) =>
-            action === "refresh" ? info.refresh() : view()
-          }
-        />
+        <ContextArea title={display.chart.title || name} actions={actions}>
+          <div data-slot="evidence-component">
+            <EvidenceChartPlot
+              {...chart}
+              type={display.chart.type}
+              title={report ? undefined : display.chart.title}
+            />
+          </div>
+        </ContextArea>
       );
     }
     return (
