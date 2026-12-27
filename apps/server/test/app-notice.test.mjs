@@ -42,11 +42,13 @@ test("browsers get the app notice and the official GitHub installer link by defa
 });
 
 test("only external HTTPS links without credentials override the manual download", async () => {
-  const url = "https://files.example/work-system.dmg?x=1&y=2";
+  const url = "https://files.example/work-system.dmg?x=1&y=2&z=3";
   const notice = appNotice({ ...source, downloadUrl: url });
   const html = await (await notice.request("https://work.example/")).text();
   assert.ok(
-    html.includes(`href="${url.replace("&", "&amp;")}">Download for macOS`),
+    html.includes(
+      'href="https://files.example/work-system.dmg?x=1&amp;y=2&amp;z=3">Download for macOS',
+    ),
   );
 
   for (const downloadUrl of [

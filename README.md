@@ -290,7 +290,7 @@ To try it on one Mac, install **Work System Server**. It includes the app, the s
 | Join a team | [Work System](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg) | [Open your invite link](https://work-system.dalpha.so/docs/start/join/) |
 | Host on Linux | [Docker build archive](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-Server-Docker.tar.gz) | [Run the server](https://work-system.dalpha.so/docs/hosting/docker/), then enter its setup code in the Mac client |
 
-Both Mac apps check GitHub Releases directly for signed updates. If you use **Work System 0.1.1685 or earlier**, install the [latest client](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg) once to switch to the new update source.
+Both Mac apps support signed updates from GitHub Releases. If you use **Work System 0.1.1685 or earlier**, wait for a [release](https://github.com/dalphakr/work-system/releases/latest) that includes `desktop-update.json`, then install its Work System client manually once. Subsequent updates come directly from GitHub.
 
 **Starting a workspace?** Create the owner account. **Joining a team?** Open your invite to set up your own account.
 
