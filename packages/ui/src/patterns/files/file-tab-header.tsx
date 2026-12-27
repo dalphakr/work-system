@@ -79,6 +79,10 @@ export type FileTabHeaderProps = {
   menuItems?: ReactNode;
   /** Native file actions contributed by the active view. No guest markup. */
   toolbar?: ReactNode;
+  /** Host-rendered document navigation between the breadcrumb and tools. */
+  center?: ReactNode;
+  /** The grouped command layout is opt-in and follows the file frame width. */
+  commandLayout?: "regular" | "compact";
   documentItems?: ReactNode;
   /**
    * A compare tab (07 CF-21): the versions of both sides beside the file name,
@@ -183,6 +187,8 @@ function FileHeaderContent({
   compare,
   moreAction,
   toolbar,
+  center,
+  commandLayout,
 }: FileTabHeaderProps & { moreAction?: ReactNode }) {
   const target: FileTreeTarget = { kind: "file", path };
   const segments = path.split("/").slice(0, -1);
@@ -216,10 +222,11 @@ function FileHeaderContent({
         setTooNarrow(false);
       }
     };
+    if (commandLayout) measure();
     const observer = new ResizeObserver(measure);
     observer.observe(nav);
     return () => observer.disconnect();
-  }, [layout, path]);
+  }, [layout, path, commandLayout, branch, projectName]);
 
   const small = layout === "narrow";
   const compactActions = layout !== "wide";
@@ -233,7 +240,9 @@ function FileHeaderContent({
     <ChevronRightIcon
       className={cn(
         "shrink-0 text-muted-foreground",
-        small || compactRevision ? "size-3" : "size-4",
+        small || compactRevision || commandLayout === "compact"
+          ? "size-3"
+          : "size-4",
       )}
     />
   );
@@ -263,6 +272,9 @@ function FileHeaderContent({
         className={cn(
           "opacity-50 hover:opacity-100 focus-visible:opacity-100",
           compactActions && "px-1",
+          commandLayout &&
+            "border-0 px-2 font-normal text-muted-foreground opacity-100 hover:text-foreground",
+          commandLayout === "compact" && "h-6 px-1 text-xs",
           collapsedItem,
         )}
         onClick={() => onOpenFolder?.(folderPath)}
@@ -331,6 +343,8 @@ function FileHeaderContent({
           "min-w-0",
           compactRevision ? "max-w-max flex-auto shrink" : collapsedItem,
           compactActions && "gap-1 px-0.5",
+          commandLayout && "h-8 shrink border-0 px-2",
+          commandLayout === "compact" && "gap-1 px-1",
         )}
       >
         {icon ?? (
@@ -356,6 +370,7 @@ function FileHeaderContent({
         aria-label="Breadcrumb"
         className={cn(
           "flex min-w-0 flex-1 items-center",
+          commandLayout && "overflow-clip",
           // Keep both sides of the comparison together when the path needs its own line.
           compare && collapsed && "flex-wrap gap-y-0.5",
         )}
@@ -373,10 +388,15 @@ function FileHeaderContent({
               "flex items-center gap-1 text-muted-foreground",
               collapsed ? "min-w-0 max-w-max flex-1" : "shrink-0",
               small ? "text-xs" : "pl-1 text-sm",
+              commandLayout && "pr-2",
+              commandLayout === "compact" && "pr-1 text-xs",
             )}
           >
             <GitBranchIcon
-              className={cn("shrink-0", small ? "size-3" : "size-4")}
+              className={cn(
+                "shrink-0",
+                small || commandLayout === "compact" ? "size-3" : "size-4",
+              )}
             />
             <span className="truncate" title={branch}>
               {branch}
@@ -408,11 +428,13 @@ function FileHeaderContent({
           </span>
         )}
       </nav>
+      {center}
       {toolbar}
       <div
+        data-slot="file-header-actions"
         className={cn(
           "flex shrink-0 items-center",
-          compactActions ? "gap-0.5" : "gap-1 px-1",
+          compactActions ? "gap-0.5" : commandLayout ? "gap-1" : "gap-1 px-1",
         )}
       >
         {fileSource === "remote" && compare === undefined && (
@@ -443,6 +465,11 @@ function FileHeaderContent({
               <Button
                 variant="ghost"
                 size={compactActions ? "xs" : toolbar ? "default" : "lg"}
+                className={
+                  commandLayout
+                    ? "border-0 pl-2 font-normal tabular-nums"
+                    : undefined
+                }
                 aria-label={commentCount === null ? "Comments" : undefined}
                 onClick={() => onAction?.("open-comments", target)}
               />

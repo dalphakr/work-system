@@ -5,6 +5,7 @@ import type { pluginCommands } from "@work-system/protocol/plugins";
 import { z } from "zod";
 import { CommandError } from "../../api.ts";
 import type { answerWidgetFiles } from "./answer-widget-files";
+import { withOpenaiFallback } from "./openai-compat-transport.ts";
 import { resourceDocument } from "./sandbox.ts";
 import { sendScreenInput } from "./screen-input.ts";
 import { parseWidgetState, type WidgetStateStore } from "./widget-state.ts";
@@ -181,7 +182,7 @@ export function connectResultGuest(
       events.resize(height);
   };
   void bridge
-    .connect(transport)
+    .connect(withOpenaiFallback(transport))
     .then(() => {
       if (!signal.aborted) events.startProxy();
     })

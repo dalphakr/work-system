@@ -118,6 +118,7 @@ import { mediaUrl } from "./media";
 import { mediaSurface } from "./media-surface";
 import { observedPaste } from "./observed-paste";
 import { openaiCompatScript } from "./openai-compat-script";
+import { withOpenaiFallback } from "./openai-compat-transport";
 import { watchFilePage } from "./page-position";
 import { documentPickerData } from "./picker-data";
 import {
@@ -1687,8 +1688,9 @@ export function mountBridge(
         403,
       );
   };
-  async function verifyFile(signal: AbortSignal) {
+  async function verifyFile(signal: AbortSignal, purpose?: "menu") {
     activeFile();
+    const writable = fileHostContext.file?.writable;
     const status = await callCommand(
       pluginCommands.viewStatus,
       { viewId },
@@ -1698,6 +1700,16 @@ export function mountBridge(
       throw new CommandError("forbidden", "The file is unavailable.", 403);
     signal.throwIfAborted();
     activeFile();
+    // A file can remain readable after its write grant is revoked. The guest
+    // decides which commands are safe when it receives the reduced context.
+    if (purpose === "menu" && writable) {
+      const mounted = access.get();
+      if (mounted.state !== "active" || !mounted.writable || !status.writable) {
+        if (mounted.state === "active" && mounted.writable)
+          await access.refresh();
+        throw new CommandError("read_only", "This file is read-only.", 403);
+      }
+    }
     return status;
   }
   let menuRevision = 0;
@@ -1709,8 +1721,9 @@ export function mountBridge(
     const data = parseCommandInput(fileMenuSchema, params);
     if (data.revision <= menuRevision) return {};
     menuRevision = data.revision;
+    const menuWritable = fileHostContext.file?.writable;
     const invoke = async (id: string, value?: number) => {
-      const activeFile = await verifyFile(controller.signal);
+      const activeFile = await verifyFile(controller.signal, "menu");
       if (!events.fileMenu) return;
       if (menuRevision !== data.revision) {
         events.actionFailed?.("The document changed. Open its menu again.");
@@ -1722,7 +1735,9 @@ export function mountBridge(
       if (id === ":copy" && !data.copy) return;
       const item = data.items.find((item) => item.id === id);
       if (!id.startsWith(":") && (!item || item.disabled)) return;
-      if (item?.counter) {
+      // A menu counter describes the current selection. Only standalone
+      // numeric inputs accept a value from the host.
+      if (item?.counter && !item.menu) {
         if (
           value === undefined ||
           !Number.isSafeInteger(value) ||
@@ -1755,6 +1770,12 @@ export function mountBridge(
       viewId: view.viewId,
       data,
       invoke: (id, value) => {
+        // The old menu can remain visible until the guest republishes.
+        if (menuWritable && !fileHostContext.file?.writable) {
+          events.actionFailed?.("The document changed. Open its menu again.");
+          return;
+        }
+        if (id === ":save" && !menuWritable) return;
         void invoke(id, value).catch(() => {
           if (!controller.signal.aborted)
             events.actionFailed?.("Couldn’t complete the file action.");
@@ -3548,9 +3569,11 @@ export function mountBridge(
   });
   void bridge
     .connect(
-      embedded
-        ? embedTransport(embedded.port)
-        : new PostMessageTransport(peer, peer),
+      withOpenaiFallback(
+        embedded
+          ? embedTransport(embedded.port)
+          : new PostMessageTransport(peer, peer),
+      ),
     )
     .then(() => {
       if (controller.signal.aborted) return;
