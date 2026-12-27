@@ -38,7 +38,10 @@ test -s "$bundle/dist/notices.txt"
 ditto -c -k --keepParent "$bundle" "$evidence/Work-System-iPhone-Simulator.zip"
 xcodebuild -project ios/WorkSystem.xcodeproj -scheme WorkSystem -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath "$MOBILE_DERIVED" CODE_SIGNING_ALLOWED=NO build
-test -s "$MOBILE_DERIVED/Build/Products/Release-iphoneos/Work System.app/dist/index.html"
+release="$MOBILE_DERIVED/Build/Products/Release-iphoneos/Work System.app"
+test -s "$release/dist/index.html"
+test -s "$release/dist/notices.txt"
+ditto -c -k --keepParent "$release" "$evidence/Work-System-iPhone-Device-Unsigned.zip"
 xcrun simctl bootstatus "$device"
 xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3
 xcrun simctl install "$device" "$bundle"

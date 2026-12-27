@@ -90,11 +90,22 @@ private final class Phone {
             if web.buttons["Continue"].exists {
                 let address = wait(web.textFields.firstMatch, "Workspace address")
                 if !alternate { capture("01-connect") }
-                let addressKeyboard = app.keyboards.firstMatch
-                let target = address.coordinate(withNormalizedOffset: CGVector(dx:0.38,dy:0.5))
-                target.tap()
-                if !addressKeyboard.waitForExistence(timeout:8) { target.tap() }
-                wait(addressKeyboard,"Address keyboard")
+                let keyboard = app.keyboards.firstMatch
+                let focus = {
+                    address.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.5)).tap()
+                }
+                XCTAssertTrue(address.wait(for: \.isHittable, toEqual: true, timeout: 20))
+                focus()
+                if !keyboard.waitForExistence(timeout: 12) {
+                    // The first cold simulator session can miss input while the keyboard
+                    // service starts. Reattach before any data or command is submitted.
+                    capture("Address keyboard not presented on first touch")
+                    XCUIDevice.shared.press(.home)
+                    app.activate()
+                    _ = wait(address, "Return to the untouched address field")
+                    if !keyboard.waitForExistence(timeout: 2) { focus() }
+                }
+                wait(keyboard, "Address keyboard")
                 address.typeText(origin)
                 wait(web.descendants(matching: .any).matching(
                     NSPredicate(format: "label BEGINSWITH %@", "I trust this network")
@@ -244,6 +255,16 @@ private final class Phone {
         discussion()
         text("Can you review the timeline before Friday?").tap()
         control("Replies")
+    }
+
+    func firstOrder() -> XCUIElement {
+        // Read a stable row, not a snapshot between the skeleton and the grid.
+        // Both appearances still check the same visible record and its action.
+        _ = wait(app.navigationBars.buttons["mobile.action"].firstMatch, "Orders menu")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.25))
+        return wait(web.buttons.matching(NSPredicate(
+            format: "label == %@", "Row 1. id, 1001. Open details"
+        )).firstMatch, "First order")
     }
 
     func assets() {
@@ -572,8 +593,7 @@ final class PhoneFlow: XCTestCase {
         p.capture("66-schema")
         p.tap("orders")
         // Each row has one action, named by its position and pinned key.
-        let firstOrder = p.web.buttons["Row 1. id, 1001. Open details"].firstMatch
-        p.wait(firstOrder, "Orders")
+        let firstOrder = p.firstOrder()
         p.capture("67-table")
         firstOrder.tap()
         p.wait(p.button("Customers"), "Open entity from the current row")
@@ -781,8 +801,7 @@ final class PhoneFlow: XCTestCase {
         p.tap("Warehouse")
         p.tap("sales")
         p.tap("orders")
-        // Match the one key cell, not any button in a second snapshot of the grid.
-        p.wait(p.web.buttons["Row 1. id, 1001. Open details"].firstMatch, "First order in dark mode")
+        _ = p.firstOrder()
         p.capture("67-table-dark")
         p.back()
         p.back()
