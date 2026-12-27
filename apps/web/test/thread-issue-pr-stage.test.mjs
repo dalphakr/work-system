@@ -439,6 +439,44 @@ test("project settings distinguish unlinked accounts, invitations and failed gra
   assert.match(html, /Restart Work System and try again\./);
 });
 
+test("only Unlink uses the destructive folder action for linked and missing paths", () => {
+  for (const state of ["linked", "not-found"]) {
+    const html = renderToStaticMarkup(
+      React.createElement(ProjectSettingsScreen, {
+        workspaceName: "Work",
+        nameDraft: "Alpha",
+        content: {
+          state: "ready",
+          project: {
+            name: "Alpha",
+            identifier: "PRA",
+            repository: "org/repo",
+            visibility: "public",
+            archived: false,
+            role: "member",
+          },
+          members: [],
+          localFolder: { state, path: "/Projects/Alpha", branch: "main" },
+        },
+      }),
+    );
+    const buttons = JSDOM.fragment(html).querySelectorAll(
+      'button[aria-label$=" /Projects/Alpha"]',
+    );
+    assert.deepEqual(
+      [...buttons].map((button) => [
+        button.textContent,
+        button.dataset.variant,
+      ]),
+      [
+        ...(state === "linked" ? [["Reveal in Finder", "ghost"]] : []),
+        ["Change folder", "ghost"],
+        ["Unlink", "ghost-destructive"],
+      ],
+    );
+  }
+});
+
 test("members can act on their own repository access only while the repository is reachable", () => {
   function render(access, overrides = {}, repositoryAccessible = true) {
     const viewer = {

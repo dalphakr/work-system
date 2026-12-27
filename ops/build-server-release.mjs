@@ -25,6 +25,7 @@ import { builtinExtensions } from "../packages/plugin-runtime/src/index.ts";
 const compiled = new Map([
   ["markdown", "@work-system/markdown-screen"],
   ["pdf", "@work-system/pdf-screen"],
+  ["text-editor", "@work-system/text-editor-screen"],
 ]);
 const maxPackageBytes = 100 * 1024 * 1024;
 

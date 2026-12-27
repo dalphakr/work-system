@@ -3,7 +3,6 @@ import {
   type AttachmentOpening,
   pluginCommands,
 } from "@work-system/protocol/plugins";
-import { projectFileTypesCommand } from "@work-system/protocol/projects";
 import { Button } from "@work-system/ui/components/ui/button";
 import {
   DropdownMenu,
@@ -25,6 +24,8 @@ import {
 } from "../plugins";
 import { catalogKey, useCatalog } from "../plugins/catalog-data";
 import { resolveAttachmentOpening } from "../plugins/default-views";
+import { projectTypesQuery } from "../plugins/file-handlers";
+import { AppIcon, OpenWithIcon } from "../plugins/installed-app-icon";
 import { type FileTypeChoice, mergeFileTypes } from "./dev-file-types";
 import {
   chooseFile,
@@ -36,13 +37,12 @@ import {
 export function useFileTypes(session: Session, projectId: string) {
   const { installed, development } = useCatalog(session);
   const result = useQuery({
-    queryKey: [...catalogKey(session), "project-file-types", projectId],
-    queryFn: ({ signal }) =>
-      callCommand(projectFileTypesCommand, { projectId }, signal),
+    ...projectTypesQuery(session.workspace.id, session.member.id, projectId),
     enabled: !!projectId,
   });
   return {
     ...result,
+    installed: installed.isSuccess ? installed.data : [],
     data: result.data && {
       types: mergeFileTypes(
         result.data.types,
@@ -57,6 +57,7 @@ export function useFileTypes(session: Session, projectId: string) {
   };
 }
 export function FileOpenWith({
+  session,
   resource,
   types,
   paths,
@@ -65,6 +66,7 @@ export function FileOpenWith({
   confirmSwitch,
   currentViewId,
 }: {
+  session: Session;
   resource: Extract<FileResource, { projectId: string }>;
   types: readonly FileTypeChoice[];
   paths: readonly string[];
@@ -79,6 +81,7 @@ export function FileOpenWith({
     id: t.pluginId,
     plugin: {
       name: t.pluginName,
+      icon: <OpenWithIcon session={session} type={t} />,
       displayName: t.dev
         ? [t.pluginDisplayName ?? t.pluginName, "(Dev)"].join(" ")
         : (t.pluginDisplayName ?? t.pluginName),
@@ -299,7 +302,11 @@ export function AttachmentOpenWith({
       views={q.eligible.map(({ item }) => ({
         kind: "plugin",
         id: item.id,
-        plugin: { name: item.name, displayName: item.displayName },
+        plugin: {
+          name: item.name,
+          displayName: item.displayName,
+          icon: <AppIcon session={session} plugin={item} />,
+        },
       }))}
       onOpenWith={(id) => {
         const choice = q.eligible.find((row) => row.item.id === id);

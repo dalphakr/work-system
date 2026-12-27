@@ -198,3 +198,56 @@ test("me.get and workspace.updated refresh the workspace display name without to
   assert.equal(storedB.cookie, b.cookie);
   assert.equal(storedB.slot, b.slot);
 });
+
+test("an event from a replaced listener cannot rename the new registration", async (t) => {
+  const server = await fixture(t);
+  const renamed = [];
+  const manager = new Registrations(
+    () => {},
+    () => {},
+    (row) => renamed.push(row),
+  );
+  t.after(() => manager.close());
+  const row = server.row("a");
+  manager.watch(row);
+  await until(() => server.sockets.has("a"));
+  const previous = manager.rows.get(keyOf(row)).ws;
+  manager.watch({ ...row, slot: "replacement", workspaceName: "Current" });
+  previous.emit(
+    "message",
+    JSON.stringify({
+      type: "workspace.updated",
+      payload: { id: row.workspaceId, name: "Old" },
+    }),
+  );
+  assert.deepEqual(renamed, []);
+  await until(() => manager.snapshot().length === 1);
+  assert.equal(manager.snapshot()[0].workspaceName, "Current");
+});
+
+test("display email follows only the verified member and teardown leaves the next window alone", async (t) => {
+  const server = await fixture(t);
+  let changes = 0;
+  const manager = new Registrations(
+    () => changes++,
+    () => {},
+  );
+  t.after(() => manager.close());
+  const row = server.row("a");
+  manager.watch(row);
+  await until(() => server.sockets.has("a"));
+  const socket = manager.rows.get(keyOf(row)).ws;
+  const update = (id, email) =>
+    socket.emit(
+      "message",
+      JSON.stringify({ type: "member.updated", payload: { id, email } }),
+    );
+  update("b", "other@example.test");
+  assert.equal(manager.snapshot()[0].memberEmail, row.memberEmail);
+  update("a", "updated@example.test");
+  assert.equal(manager.snapshot()[0].memberEmail, "updated@example.test");
+  const before = changes;
+  manager.close();
+  assert.equal(changes, before);
+  assert.deepEqual(manager.snapshot(), []);
+});

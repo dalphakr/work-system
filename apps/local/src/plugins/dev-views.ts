@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   appVisible,
+  editorResponse,
   MemberInputs,
   PluginRuntimeError,
   type Tool,
@@ -253,7 +254,7 @@ export class DevPlugins {
     return { grant, release, member: me.member, workspaceId: me.workspace.id };
   }
   private async open(raw: unknown) {
-    const { releaseId, ...input } = pluginOpenInput
+    const { releaseId, cachedEditor, ...input } = pluginOpenInput
       .extend({ releaseId: z.uuid().optional() })
       .parse(raw);
     const id = input.pluginId;
@@ -393,18 +394,21 @@ export class DevPlugins {
           ref: input.ref,
         };
       return {
-        ...pluginOpenResult.parse({
-          viewId,
-          pluginId: id,
-          releaseId: release.releaseId,
-          entrypoint: entry.type,
-          header: entry.header,
-          toolName: entry.toolName,
-          input: input.modal ? { ...input.modal.params, ...args } : args,
-          result,
-          ...screen,
-          hostContext,
-        }),
+        ...editorResponse(
+          pluginOpenResult.parse({
+            viewId,
+            pluginId: id,
+            releaseId: release.releaseId,
+            entrypoint: entry.type,
+            header: entry.header,
+            toolName: entry.toolName,
+            input: input.modal ? { ...input.modal.params, ...args } : args,
+            result,
+            ...screen,
+            hostContext,
+          }),
+          cachedEditor,
+        ),
         hostViewId: viewId,
         deviceId: this.deviceId,
       };

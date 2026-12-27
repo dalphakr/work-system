@@ -36,12 +36,6 @@ export async function readableFile(
     throw missing();
   // A desktop view of a pinned commit stays local and reads the device's Git (06 FS-03).
   const sameSource = (input.fileSource ?? "remote") === source;
-  const selected = await selectedPaths(
-    ctx,
-    input.instanceId,
-    project.id,
-    source,
-  );
   if (
     t.file &&
     access === "reference" &&
@@ -56,6 +50,12 @@ export async function readableFile(
       (access !== "reference" || !t.file)
     )
       throw missing();
+    const selected = await selectedPaths(
+      ctx,
+      input.instanceId,
+      project.id,
+      source,
+    );
     if (!selected.includes(dest.path)) {
       const regular = fileTypes.some(
         (t) =>

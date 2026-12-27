@@ -333,3 +333,212 @@ test("an edit on the pre-refresh text conflicts even after the observer consumed
   abort.abort();
   assert.equal(watch.conflictEtag(edit), undefined);
 });
+
+test("only the linked writable document receives recovery data, including from legacy runtimes", async () => {
+  const draft = { ifMatch: "disk", text: "mine", editVersion: 7 };
+  const calls = [];
+  const read = (binding, response) =>
+    fileSession("open", binding, async (method, input) => {
+      calls.push([method, input]);
+      return response;
+    });
+  for (const binding of [
+    { ...file, writable: false },
+    { ...file, local: false },
+    { ...file, uri: `${uri}x` },
+  ])
+    await assert.rejects(read(binding, {}).read(uri, true), {
+      code: "forbidden",
+    });
+  assert.deepEqual(calls, []);
+  const contents = [
+    { uri, text: "saved", _meta: { etag: "disk", revision: 2 } },
+  ];
+  const session = read(file, { draft, contents, sourceVerified: true });
+  const result = await session.read(uri, true);
+  assert.deepEqual(calls, [
+    ["local.plugin.readDraft", { viewId: "open", uri, includeResource: true }],
+  ]);
+  assert.deepEqual(result.recovery.draft, {
+    ifMatch: "disk",
+    text: "mine",
+    revision: 7,
+  });
+  assert.deepEqual(session.version(), { uri, revision: 7, ifMatch: "disk" });
+  const stale = read(file, {
+    contents,
+    draft: { ...draft, ifMatch: "earlier" },
+  });
+  await stale.read(uri, true);
+  assert.equal(stale.version().revision, 2);
+  const legacy = await read(file, { draft }).read(uri, true);
+  assert.deepEqual(legacy.contents, []);
+  assert.deepEqual(legacy.recovery.draft, result.recovery.draft);
+  assert.equal(legacy.sourceVerified, undefined);
+  await assert.rejects(
+    read(file, { contents, deleted: true, draft }).read(uri, true),
+  );
+  await assert.rejects(
+    read(file, { contents: [{ uri: `${uri}x`, text: "" }], draft }).read(
+      uri,
+      true,
+    ),
+  );
+});
+
+const root = "ws-file://PRA/Reports/Plan.bundle";
+const path = "data/first draft.bin";
+const child = `${root}/data/first%20draft.bin`;
+const other = `${root}/assets/icon.png`;
+const folder = { ...file, kind: "folder", uri: root };
+const list = (
+  items = [
+    { uri: child, path, etag: "disk" },
+    { uri: other, path: "assets/icon.png", etag: "image" },
+  ],
+) => ({
+  contents: [
+    { uri: root, mimeType: "application/json", text: JSON.stringify(items) },
+  ],
+});
+const bytes = (uri) => ({
+  contents: [
+    {
+      uri,
+      blob: "AAEC",
+      _meta: { etag: uri === child ? "disk" : "image", revision: 1 },
+    },
+  ],
+  sourceVerified: true,
+});
+
+test("a folder's draft and observer bind one listed member and ignore sibling reads", async () => {
+  const calls = [];
+  const draft = { text: "AQID", ifMatch: "disk", revision: 4 };
+  const session = fileSession("folder-view", folder, async (method, input) => {
+    calls.push([method, input]);
+    if (input.uri === root) return list();
+    if (method === "local.plugin.read") return bytes(input.uri);
+    assert.equal(input.uri, child);
+    if (method === "local.plugin.readDraft")
+      return input.includeResource ? { ...bytes(child), draft } : { draft };
+    if (method === "local.plugin.keepDraft")
+      return { kept: true, revision: input.revision };
+    if (method === "local.plugin.discardDraft") return { discarded: true };
+    assert.equal(method, "local.plugin.write");
+    return { etag: "new", revision: input.revision };
+  });
+  const denied = { code: "forbidden" };
+  const recover = (uri) => session.draft("readDraft", { uri });
+  await assert.rejects(recover(child), denied);
+  assert.equal(calls.length, 0);
+  await session.read(root);
+  for (const bad of [
+    root,
+    `${root}2/data/first%20draft.bin`,
+    `${child}?ref=x`,
+    `${root}/other`,
+    `${root}/data%2Ffirst%20draft.bin`,
+  ])
+    await assert.rejects(recover(bad), denied);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await recover(child), { draft });
+  await session.read(child);
+  assert.deepEqual(session.version(), {
+    uri: child,
+    ifMatch: "disk",
+    revision: 4,
+  });
+  const read = await session.read(child, true);
+  assert.equal(read.recovery.draft.text, draft.text);
+  assert.equal(session.sourceUri(), child);
+  assert.deepEqual(session.version(), {
+    uri: child,
+    ifMatch: "disk",
+    revision: 4,
+  });
+  await session.read(other);
+  await session.read(root);
+  await assert.rejects(recover(other), denied);
+  await assert.rejects(session.read(other, true), denied);
+  assert.equal(session.sourceUri(), child);
+  session.noteEdit(5);
+  await session.draft("keepDraft", { ...draft, uri: child, revision: 5 });
+  await session.write({
+    uri: child,
+    ifMatch: "disk",
+    revision: 5,
+    blob: draft.text,
+  });
+  assert.deepEqual(session.version(), {
+    uri: child,
+    ifMatch: "new",
+    revision: 5,
+  });
+  assert.deepEqual(calls.at(-1)[1], {
+    uri: child,
+    ifMatch: "disk",
+    revision: 5,
+    blob: draft.text,
+    viewId: "folder-view",
+  });
+  await session.draft("discardDraft", {
+    uri: child,
+    revision: 5,
+    ifMatch: "disk",
+  });
+});
+
+test("redirects, versioned JSON, pinned resources and previews cannot authorize folder recovery", async () => {
+  const item = { path, uri: child, etag: "disk" };
+  const versioned = list();
+  versioned.contents[0]._meta = { etag: "file", revision: 1 };
+  for (const response of [
+    versioned,
+    list([item, item]),
+    list([{ ...item, uri: other }]),
+    list([{ ...item, path: "../outside", uri: `${root}/../outside` }]),
+  ]) {
+    const session = fileSession("v", folder, async () => response);
+    await assert.rejects(session.read(root));
+    await assert.rejects(session.draft("readDraft", { uri: child }), {
+      code: "forbidden",
+    });
+  }
+  for (const binding of [
+    { ...folder, kind: "file" },
+    { ...folder, local: false },
+    { ...folder, writable: false },
+  ]) {
+    const session = fileSession("v", binding, async () => list());
+    await session.read(root);
+    await assert.rejects(session.read(child, true), { code: "forbidden" });
+  }
+});
+
+test("branch reload verifies the same folder member on the new grant before retiring an editor", async () => {
+  const { prepareSourceReload } = await import(
+    "../src/features/plugins/source-reload.ts"
+  );
+  const original = {
+    viewId: "a",
+    hostContext: { file: { resourceUri: root, kind: "folder" } },
+  };
+  const replacement = { ...original, viewId: "b" };
+  const paths = [];
+  const reload = (listing) =>
+    prepareSourceReload(
+      original,
+      replacement,
+      async (uri) => {
+        paths.push(uri);
+        return uri === root ? listing : bytes(uri);
+      },
+      new AbortController().signal,
+      child,
+    );
+  await assert.rejects(reload(list([])));
+  assert.deepEqual(paths, [root]);
+  assert.deepEqual(await reload(list()), { etag: "disk", revision: 1 });
+  assert.deepEqual(paths, [root, root, child]);
+});

@@ -36,6 +36,7 @@ import { fileLoc, fileTargets as openTargets } from "../local/file-navigation";
 import { useFileTypes } from "../local/file-view-choice";
 import { useLinkFolder } from "../local/link-folder-required";
 import { fileTargets } from "../plugins/entries";
+import { OpenWithIcon } from "../plugins/installed-app-icon";
 import { type PluginTarget, pluginLocation } from "../plugins/location";
 import { PluginSurface } from "../plugins/view";
 
@@ -219,6 +220,7 @@ function FileCompare({
             id: row.pluginId,
             plugin: {
               name: row.pluginName,
+              icon: <OpenWithIcon session={session} type={row} />,
               displayName: row.dev
                 ? [row.pluginDisplayName ?? row.pluginName, "(Dev)"].join(" ")
                 : (row.pluginDisplayName ?? row.pluginName),

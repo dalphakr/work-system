@@ -38,6 +38,7 @@ import {
   pluginCommands,
   pluginDevView,
   pluginFileRevision,
+  pluginGlobalFileListInput,
   type pluginLocalReferenceCheck,
   pluginOpenInput,
 } from "@work-system/protocol/plugins";
@@ -67,6 +68,8 @@ import {
   fileProject,
   fileUri,
   hostResource,
+  listCustomFiles,
+  listedFileTypes,
   mime,
   parseFileUri,
   projectFileViewer,
@@ -222,7 +225,14 @@ async function activeTicket(viewId: string, ctx: CommandContext) {
   return { input, savingOnly: row?.savingOnly ?? false, parent: row?.parent };
 }
 async function verify(registry: Registry, viewId: string, ctx: CommandContext) {
-  const ticket = await activeTicket(viewId, ctx);
+  return verifyTicket(registry, ctx, await activeTicket(viewId, ctx));
+}
+type Ticket = Awaited<ReturnType<typeof activeTicket>>;
+async function verifyTicket(
+  registry: Registry,
+  ctx: CommandContext,
+  ticket: Ticket,
+) {
   if (ticket.savingOnly) {
     await target(registry, ticket.input, ctx);
     throw pendingSaveOnly();
@@ -274,10 +284,11 @@ export async function viewStatus(
   ctx: CommandContext,
   id: string,
 ) {
-  const { input, savingOnly } = await activeTicket(id, ctx);
+  const ticket = await activeTicket(id, ctx);
+  const { input, savingOnly } = ticket;
   const t = savingOnly
     ? await target(registry, input, ctx)
-    : (await verifiedView(registry, ctx, id)).t;
+    : (await ticketView(registry, ctx, ticket)).t;
   return {
     state: savingOnly ? ("save_only" as const) : ("active" as const),
     writable: !!t.file?.writable,
@@ -291,10 +302,11 @@ export async function setEditing(
   request: z.output<typeof pluginCommands.setEditing.input>,
 ) {
   const { viewId, dirty } = request;
-  const { input, savingOnly } = await activeTicket(viewId, ctx);
+  const ticket = await activeTicket(viewId, ctx);
+  const { input, savingOnly } = ticket;
   if (!input.instanceId || !input.originSession) throw forbidden();
   if (savingOnly && !dirty) return closeView(viewId, ctx);
-  const { t } = await verifiedView(registry, ctx, viewId);
+  const { t } = await ticketView(registry, ctx, ticket);
   if (!t.file?.writable) throw forbidden();
   await recordEditing(ctx, input.instanceId, !!input.folder, request);
   return { ok: true as const };
@@ -311,13 +323,9 @@ export async function finishWrite(
 export async function localFileScope(
   registry: Registry,
   ctx: CommandContext,
-  {
-    viewId,
-    extension,
-    kind,
-    projectIds,
-  }: z.output<typeof pluginCommands.localFileScope.input>,
+  request: z.output<typeof pluginCommands.localFileScope.input>,
 ) {
+  const { viewId, projectIds } = request;
   if (ctx.actor.agentId) throw forbidden();
   const { input } = await verify(registry, viewId, ctx);
   if (
@@ -325,7 +333,8 @@ export async function localFileScope(
     !input.instanceId ||
     input.ref ||
     input.attachmentId ||
-    input.threadId
+    input.threadId ||
+    ("extensions" in request && input.entrypoint !== "global")
   )
     throw forbidden();
 
@@ -378,15 +387,8 @@ export async function localFileScope(
       });
     }
   }
-  const declared = types.filter((type) => type.extension === extension);
-  const selectedKind =
-    kind ??
-    (declared.some((type) => type.kind === "folder") ? "folder" : "file");
-  const selected = declared
-    .filter(
-      (type) =>
-        type.kind === selectedKind && (!localFile || type.kind === "file"),
-    )
+  const selected = listedFileTypes(types, request)
+    .filter((type) => !localFile || type.kind === "file")
     .map(({ extension, kind, required }) => ({ extension, kind, required }));
   const requested = new Set(projectIds);
   const projects =
@@ -432,7 +434,8 @@ export async function verifyFileView(
   ctx: CommandContext,
   request: z.output<typeof pluginCommands.verifyView.input>,
 ) {
-  const { input, savingOnly } = await activeTicket(request.viewId, ctx);
+  const ticket = await activeTicket(request.viewId, ctx);
+  const { input, savingOnly } = ticket;
   const image = request.purpose === "saveImage";
   if (
     (request.asset && !image) ||
@@ -463,7 +466,7 @@ export async function verifyFileView(
         fileTypes: [],
         referenceChecks: [],
       }
-    : await verifiedView(registry, ctx, request.viewId);
+    : await ticketView(registry, ctx, ticket);
   if (savingOnly && !write) throw pendingSaveOnly();
   if (request.documentDevice) {
     assertRuntimeCaller(ctx, request.documentDevice);
@@ -851,9 +854,16 @@ async function openContext(
   ctx: CommandContext,
   input: Open,
   t: Awaited<ReturnType<typeof target>>,
+  folder: boolean,
 ) {
   const who = await caller(ctx);
-  const linked = t.file ?? t.attachment;
+  const linked = t.file
+    ? {
+        ...t.file,
+        folder,
+        kind: folder ? ("folder" as const) : ("file" as const),
+      }
+    : t.attachment;
   const position = {
     ...(input.lines && { lines: input.lines }),
     ...(input.heading && { heading: input.heading }),
@@ -978,7 +988,7 @@ export async function open(
       .where(eq(sessionRegistrations.sessionId, sessionId));
     registrationDevice = row?.deviceId;
   }
-  const { who, args, hostContext } = await openContext(ctx, input, t);
+  const { who, args, hostContext } = await openContext(ctx, input, t, folder);
   // 07 PB-08: a requestModal view shows another template of the same plugin
   // without calling the entrypoint tool again.
   const template = input.modal?.template ?? entry.resourceUri;
@@ -1045,6 +1055,9 @@ export async function open(
     releaseId: r.id,
     entrypoint: input.entrypoint,
     header: entry.header,
+    ...(r.catalog.metadata.displayOptions?.length && {
+      displayOptions: r.catalog.metadata.displayOptions,
+    }),
     toolName: entry.toolName,
     input: input.modal ? { ...input.modal.params, ...args } : args,
     ...screen,
@@ -1360,6 +1373,36 @@ export async function host(
 ) {
   const verified = await verifiedView(registry, ctx, id);
   const { input, t, fileTypes, referenceChecks } = verified;
+  const readableTypes =
+    t.attachment ||
+    (t.file?.onlyLinked && input.fileSource === "local" && !input.ref)
+      ? []
+      : fileTypes;
+  if (name === pluginCommands.listFiles.name) {
+    const query = pluginGlobalFileListInput.parse(args);
+    const batch = "extensions" in query;
+    if (
+      batch &&
+      (input.entrypoint !== "global" ||
+        input.ref ||
+        t.file ||
+        t.attachment ||
+        (verified.activeReleaseId &&
+          verified.activeReleaseId !== input.releaseId))
+    )
+      throw forbidden();
+    const result = await listCustomFiles(
+      ctx,
+      query,
+      fileIndex,
+      readableTypes,
+      t.file,
+    );
+    const current = await verifiedView(registry, ctx, id);
+    if (batch && current.activeReleaseId !== verified.activeReleaseId)
+      throw forbidden();
+    return result;
+  }
   const documentRead =
     name === runDocQuery.name ||
     name === listDropdownOptions.name ||
@@ -1496,7 +1539,7 @@ export async function host(
     ].includes(name)
   )
     throw missing();
-  const result = await scopedCommand(
+  return scopedCommand(
     registry,
     ctx,
     conversationReadScope(
@@ -1504,16 +1547,10 @@ export async function host(
     ),
     name,
     args,
-    t.attachment ||
-      (t.file?.onlyLinked && input.fileSource === "local" && !input.ref)
-      ? []
-      : fileTypes,
+    readableTypes,
     t.file,
     input.instanceId,
-    fileIndex,
   );
-  if (name === "customFile.list") await verifiedView(registry, ctx, id);
-  return result;
 }
 export type FileScope = {
   input: Bound;
@@ -1545,18 +1582,29 @@ export async function verifiedView(
   registry: Registry,
   ctx: CommandContext,
   id: string,
+) {
+  return ticketView(registry, ctx, await activeTicket(id, ctx));
+}
+
+// Keep the ticket inside this command. Parent and installation checks still
+// run for each request, including the post-read confirmation.
+async function ticketView(
+  registry: Registry,
+  ctx: CommandContext,
+  ticket: Ticket,
 ): Promise<
   FileScope & {
+    activeReleaseId?: string;
     parentScopes: FileScope[];
     referenceChecks: z.output<typeof pluginLocalReferenceCheck>[];
     name: string;
     displayName: string;
   }
 > {
-  const { input, parentScopes, referenceChecks } = await verify(
+  const { input, parentScopes, referenceChecks } = await verifyTicket(
     registry,
-    id,
     ctx,
+    ticket,
   );
   if ("deviceSession" in input)
     return {
@@ -1573,6 +1621,7 @@ export async function verifiedView(
     input,
     parentScopes,
     referenceChecks,
+    activeReleaseId: opened.p.activeReleaseId,
     t: opened.t,
     name: opened.p.name,
     displayName: opened.r.catalog.metadata.displayName,
@@ -1584,13 +1633,23 @@ function localFolder(
   types: Dev["fileTypes"],
   confirmedFolder = false,
 ) {
-  const folder = types.some(
-    (t) =>
-      t.kind === "folder" &&
-      input.filePath?.toLowerCase().endsWith(`.${t.extension}`),
+  const matches = types.filter((t) =>
+    input.filePath?.toLowerCase().endsWith(`.${t.extension}`),
   );
-  if (input.referenceId && folder !== confirmedFolder) throw missing();
-  return folder;
+  const folder = matches.some((t) => t.kind === "folder");
+  const file = matches.some((t) => t.kind === "file");
+  // An attested embed must retain the parent's exact kind. An old client
+  // without a discriminator must not acquire child access by suffix alone.
+  const kind =
+    input.fileKind ??
+    (input.referenceId ? (confirmedFolder ? "folder" : "file") : undefined);
+  if (
+    (kind === "folder" && !folder) ||
+    (kind === "file" && !file) ||
+    (input.referenceId && (kind === "folder") !== confirmedFolder)
+  )
+    throw missing();
+  return folder && (kind === "folder" || (!kind && !file));
 }
 export async function bindDevice(
   registry: Registry,
@@ -1634,7 +1693,7 @@ export async function bindDevice(
           r.catalog.metadata.fileTypes,
           parent?.confirmedFolder,
         );
-  const { hostContext } = await openContext(ctx, input, t);
+  const { hostContext } = await openContext(ctx, input, t, folder);
   return {
     viewId: await issue(
       ctx,
@@ -1658,6 +1717,14 @@ export async function bindDev(
   }
   const refOrigin = await bindRefOrigin(ctx, input, !!headDevice);
   const t = await target(registry, { ...input, refOrigin }, ctx);
+  const parent = input.parentViewId
+    ? await checkParent(
+        registry,
+        ctx,
+        { ...input, refOrigin },
+        input.parentViewId,
+      )
+    : undefined;
   const folder =
     t.file && input.fileSource !== "local"
       ? await checkRemoteFile(
@@ -1669,16 +1736,8 @@ export async function bindDev(
           input.ref,
           true,
         )
-      : localFolder(input, input.fileTypes);
-  const parent = input.parentViewId
-    ? await checkParent(
-        registry,
-        ctx,
-        { ...input, refOrigin },
-        input.parentViewId,
-      )
-    : undefined;
-  const { hostContext } = await openContext(ctx, input, t);
+      : localFolder(input, input.fileTypes, parent?.confirmedFolder);
+  const { hostContext } = await openContext(ctx, input, t, folder);
   const token = await issue(
     ctx,
     {

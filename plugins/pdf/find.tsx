@@ -64,27 +64,29 @@ export function Find({
   doc,
   show,
   reset,
-  onResize,
+  open,
+  setOpen,
 }: {
   doc: PDFDocumentProxy;
   show: (match: Match) => void;
   reset: () => void;
-  onResize: () => void;
+  open: boolean;
+  setOpen: (value: boolean) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const [open, setOpen] = useState(false);
   const [result, setResult] = useState<Results>();
   const [status, setStatus] = useState("");
   const request = useRef<AbortController>(undefined);
-  const resize = useEffectEvent(onResize);
 
   function selectQuery() {
     input.current?.focus({ preventScroll: true });
     input.current?.select();
   }
+  const wasOpen = useRef(false);
   useLayoutEffect(() => {
-    resize();
     if (open) selectQuery();
+    else if (wasOpen.current) clearSearch();
+    wasOpen.current = open;
   }, [open]);
 
   function invalidate() {
@@ -96,23 +98,27 @@ export function Find({
     setStatus("");
   }
 
-  function close() {
+  function clearSearch() {
     invalidate();
     const selection = window.getSelection();
     if (selection?.anchorNode?.parentElement?.closest("[data-pdf-page]"))
       selection.removeAllRanges();
-    setOpen(false);
     document
       .querySelector<HTMLElement>('[aria-label="PDF pages"]')
       ?.focus({ preventScroll: true });
   }
 
   const shortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      (event.target instanceof Element && event.target.closest("[role=menu]"))
+    )
       return;
     if (open && event.key === "Escape") {
       event.preventDefault();
-      close();
+      setOpen(false);
       return;
     }
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
@@ -248,7 +254,7 @@ export function Find({
             size="icon-xs"
             className="ml-1"
             aria-label="Close"
-            onClick={close}
+            onClick={() => setOpen(false)}
           >
             <FindIcon name="close" />
           </Button>

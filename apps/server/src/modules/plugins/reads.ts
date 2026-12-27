@@ -46,11 +46,9 @@ import {
 } from "../conversations/timeline-window.ts";
 import { threadViews } from "../conversations/views.ts";
 import type { FileScope } from "./bridge.ts";
-import type { FileIndex } from "./file-index.ts";
 import {
   type FileKind,
   type LinkedFile,
-  listCustomFiles,
   registered,
   scopedFileCommand,
 } from "./files.ts";
@@ -302,7 +300,6 @@ export async function scopedCommand(
   types: FileKind[],
   file?: LinkedFile,
   instanceId?: string,
-  fileIndex?: FileIndex,
 ) {
   if (name === pluginCommands.getResult.name)
     return getWidgetResult(
@@ -310,10 +307,6 @@ export async function scopedCommand(
       pluginCommands.getResult.input.parse(input),
       scope,
     );
-  if (name === "customFile.list") {
-    const { extension, kind } = pluginCommands.listFiles.input.parse(input);
-    return listCustomFiles(ctx, { extension, kind }, fileIndex, types, file);
-  }
   if (name === "thread.get") {
     const t = await scopedPost(
       ctx,

@@ -13,7 +13,12 @@ import { invalid, prepare } from "./package.ts";
 export const catalogDirectory = fileURLToPath(
   new URL("../../../dist/included-plugins", import.meta.url),
 );
-export const builtinNames = ["markdown", "media", "pdf"] as const;
+export const builtinNames = [
+  "markdown",
+  "media",
+  "pdf",
+  "text-editor",
+] as const;
 export const isBuiltinName = (name: string) =>
   builtinNames.some((n) => n === name);
 export const isBuiltin = (plugin: { sourceType: string | null }) =>
@@ -90,7 +95,9 @@ export async function builtinIndex(directory?: string) {
       index.packages.some((entry) => entry.name === name),
     )
   ) {
-    invalid("The server release must include Markdown, Media and PDF.");
+    invalid(
+      "The server release must include Markdown, Media, PDF and Text Editor.",
+    );
   }
   if (stamp !== undefined) {
     let build: unknown;

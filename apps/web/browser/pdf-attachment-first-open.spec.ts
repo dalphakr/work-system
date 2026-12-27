@@ -13,6 +13,7 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
   workspaceURL,
   modelProvider,
 }, info) => {
+  test.slow();
   const owner = await browser.newContext({ baseURL: workspaceURL });
   const reader = await browser.newContext({ baseURL: workspaceURL });
   const resume = Promise.withResolvers<void>();
@@ -124,8 +125,10 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
     await open("valid.pdf");
     await expect(viewer.getByRole("status")).toHaveText("Loading PDF…");
     resume.resolve();
-    await expect(pages.locator("canvas")).toHaveCount(3);
-    const first = pages.locator("canvas").first();
+    const footer = viewer.locator('[data-slot="file-pdf"] > p');
+    await expect(footer).toHaveText("1 / 3");
+    const first = pages.locator('canvas[aria-label="Page 1"]');
+    const last = pages.locator('canvas[aria-label="Page 3"]');
     await first.click({ position: { x: 10, y: 10 } });
     await page.keyboard.press("Control+f");
     const find = viewer.getByRole("searchbox", { name: "Find in PDF" });
@@ -134,7 +137,7 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
     const selection = () =>
       pages.evaluate((el) => el.ownerDocument.getSelection()?.toString());
     await expect.poll(selection).toBe("배포 후 확인");
-    await expect(pages.locator("canvas").last()).toBeInViewport();
+    await expect(last).toBeInViewport();
     // A single fill cannot catch WebKit losing the caret after one input.
     await find.selectText();
     await find.pressSequentially("pra-001");
@@ -143,7 +146,7 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
     await expect.poll(selection).toBe("PRA-001");
     await expect(first).toBeInViewport();
     await find.press("Shift+Enter");
-    await expect(pages.locator("canvas").last()).toBeInViewport();
+    await expect(last).toBeInViewport();
     await find.press("Escape");
     await expect(find).toHaveCount(0);
     await expect.poll(selection).toBe("");
@@ -169,6 +172,17 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
     const initial = await width();
     await page.keyboard.press("Control+=");
     await expect.poll(width).toBeGreaterThan(initial);
+    const zoomMenu = viewer.getByRole("button", { name: "Zoom", exact: true });
+    const setZoom = async (percent: number) => {
+      await zoomMenu.click();
+      await viewer
+        .getByRole("menuitemcheckbox", { name: `${percent}%`, exact: true })
+        .click();
+      await expect(zoomMenu).toHaveText(`${percent}%`);
+    };
+    // Ensure even a small sheet overflows at the host's desktop width.
+    await setZoom(200);
+    await expect.poll(width).toBe(initial * 2);
     const enlarged = await width();
     const position = () =>
       pages.evaluate((el) => {
@@ -187,7 +201,7 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
     const horizontal = await left();
     await expect.poll(position).toMatchObject({
       page: 1,
-      zoom: 1.25,
+      zoom: 2,
       atTop: true,
       x: expect.any(Number),
     });
@@ -200,7 +214,7 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
     await page.mouse.wheel(0, 165);
     await expect.poll(offset).toBe(165);
     const top = await offset();
-    await expect.poll(position).toMatchObject({ zoom: 1.25, atTop: false });
+    await expect.poll(position).toMatchObject({ zoom: 2, atTop: false });
     await page.reload();
     await expect.poll(width).toBe(enlarged);
     await expect
@@ -225,18 +239,31 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
     await expect.poll(width).toBe(initial);
     // The second sheet is half as high as it is wide. Top-aligning it
     // used to save the following rotated page, discarding zoom on reload.
-    await page.setViewportSize({ width: 1280, height: 1100 });
-    const footer = viewer.locator('[data-slot="file-pdf"] > p');
-    for (const [file, needle, target, count] of [
-      ["valid.pdf", "배포 후 확인", 3, 3],
-      ["mixed-pages.pdf", "Reading reference 2 /", 2, 7],
+    const size = { width: 1280, height: 1100 };
+    await page.setViewportSize(size);
+    // On macOS, Chrome can clip iframe input below its native content area.
+    if (
+      process.platform === "darwin" &&
+      browser.browserType().name() === "chromium" &&
+      info.project.use.channel === "chrome"
+    ) {
+      const session = await owner.newCDPSession(page);
+      try {
+        const { windowId } = await session.send("Browser.getWindowForTarget");
+        await session.send("Browser.setContentsSize", { windowId, ...size });
+      } finally {
+        await session.detach();
+      }
+    }
+    for (const [file, needle, target, count, zoom] of [
+      ["valid.pdf", "배포 후 확인", 3, 3, 1.25],
+      ["mixed-pages.pdf", "Reading reference 2 /", 2, 7, 0.75],
     ] as const) {
       if (file === "mixed-pages.pdf") await open(file);
-      await expect(pages.locator("canvas")).toHaveCount(count);
+      await expect(footer).toHaveText(`1 / ${count}`);
+      await setZoom(zoom * 100);
+      await expect.poll(position).toMatchObject({ zoom });
       await pages.focus();
-      await page.keyboard.press("Control+=");
-      await expect.poll(position).toMatchObject({ zoom: 1.25 });
-      const zoomed = await width();
       await page.keyboard.press("Control+f");
       if (file === "mixed-pages.pdf") {
         // Insert in the middle, then finish the final syllable with one
@@ -371,18 +398,22 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
       await find.fill(needle);
       await find.press("Enter");
       await expect.poll(selection).toBe(needle);
-      const sheet = pages.locator("[data-pdf-page]").nth(target - 1);
+      const sheet = pages.locator(`[data-pdf-page="${target}"]`);
+      const targetWidth = () =>
+        sheet.evaluate((el) => el.getBoundingClientRect().width);
+      const zoomed = await targetWidth();
       if (target === 2) {
         expect(
           await sheet.evaluate(
-            (el) => el.offsetHeight < (el.parentElement?.clientHeight ?? 0) / 2,
+            (el: HTMLDivElement) =>
+              el.offsetHeight < (el.closest("section")?.clientHeight ?? 0) / 2,
           ),
         ).toBe(true);
       }
       await expect(footer).toHaveText(`${target} / ${count}`);
-      await expect.poll(position).toMatchObject({ page: target, zoom: 1.25 });
+      await expect.poll(position).toMatchObject({ page: target, zoom });
       await page.reload();
-      await expect.poll(width).toBe(zoomed);
+      await expect.poll(targetWidth).toBe(zoomed);
       await expect(footer).toHaveText(`${target} / ${count}`);
       await expect(sheet).toBeInViewport();
       await expect(sheet).toContainText(needle);
@@ -390,7 +421,7 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
     await pages.hover();
     await page.mouse.wheel(0, 440);
     await expect(footer).toHaveText("3 / 7");
-    await expect.poll(position).toMatchObject({ page: 3, zoom: 1.25 });
+    await expect.poll(position).toMatchObject({ page: 3, zoom: 0.75 });
     await page.reload();
     await expect(footer).toHaveText("3 / 7");
     await open("incomplete.pdf");
@@ -420,7 +451,35 @@ test("first open distinguishes PDF loading, unreadable content and a retryable a
     await open("retry.pdf");
     await expect(alert).toContainText("Couldn't read this PDF.");
     await alert.getByRole("button", { name: "Try again" }).click();
-    await expect(pages.locator("canvas")).toHaveCount(3);
+    await expect(footer).toHaveText("1 / 3");
+    await expect(first).toBeInViewport();
+    const field = viewer.getByRole("textbox", { name: "Page", exact: true });
+    await field.fill("99");
+    await field.press("Enter");
+    await expect(field).toHaveValue("3");
+    await expect(last).toBeInViewport();
+    await field.fill("1");
+    await field.press("Escape");
+    await expect(field).toHaveValue("3");
+    const chooseView = async (name: string) => {
+      await viewer.getByRole("button", { name: "View", exact: true }).click();
+      await viewer.getByRole("menuitemcheckbox", { name, exact: true }).click();
+    };
+    await chooseView("Two pages");
+    await field.fill("2");
+    await field.press("Enter");
+    await expect(field).toHaveValue("1");
+    await expect(first).toBeInViewport();
+    await expect(pages.locator('canvas[aria-label="Page 2"]')).toBeInViewport();
+    await chooseView("Single page");
+    await expect(pages.locator("[data-pdf-page]")).toHaveCount(1);
+    await pages.focus();
+    await page.keyboard.press("Control+]");
+    await expect
+      .poll(() => first.evaluate((el) => el.clientWidth > el.clientHeight))
+      .toBe(true);
+    await chooseView("Continuous scroll");
+    await expect(footer).toHaveText("1 / 3");
   } finally {
     resume.resolve();
     await Promise.all([owner.close(), reader.close()]);
@@ -551,6 +610,7 @@ test("PDF find bar keeps the native field, results and controls within the attac
   workspaceURL,
   modelProvider,
 }, info) => {
+  test.slow();
   const owner = await browser.newContext({ baseURL: workspaceURL });
   const reader = await browser.newContext({ baseURL: workspaceURL });
   try {

@@ -1,6 +1,7 @@
 import { Button } from "@work-system/ui/components/ui/button";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -12,18 +13,21 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@work-system/ui/components/ui/dropdown-menu";
+import { Input } from "@work-system/ui/components/ui/input";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@work-system/ui/components/ui/tooltip";
 import {
+  BookOpenIcon,
   ChevronDownIcon,
   CopyPlusIcon,
   DownloadIcon,
   FileIcon,
   FrameIcon,
   ImageIcon,
+  LayoutPanelLeftIcon,
   Link2OffIcon,
   LinkIcon,
   MousePointer2Icon,
@@ -34,8 +38,12 @@ import {
   PlayIcon,
   PlusIcon,
   PrinterIcon,
+  RectangleVerticalIcon,
   Redo2Icon,
   RefreshCwIcon,
+  ReplaceIcon,
+  RotateCwSquareIcon,
+  Rows2Icon,
   SaveIcon,
   SearchIcon,
   SettingsIcon,
@@ -50,10 +58,15 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from "lucide-react";
-import { useLayoutEffect, useMemo, useState } from "react";
+import { Fragment, useLayoutEffect, useMemo, useState } from "react";
 import { z } from "zod";
 
 const icons = {
+  layout: LayoutPanelLeftIcon,
+  rows: Rows2Icon,
+  portrait: RectangleVerticalIcon,
+  book: BookOpenIcon,
+  rotate: RotateCwSquareIcon,
   image: ImageIcon,
   link: LinkIcon,
   unlink: Link2OffIcon,
@@ -73,6 +86,7 @@ const icons = {
   undo: Undo2Icon,
   redo: Redo2Icon,
   find: SearchIcon,
+  replace: ReplaceIcon,
   format: PaintbrushIcon,
   zoomIn: ZoomInIcon,
   zoomOut: ZoomOutIcon,
@@ -96,6 +110,24 @@ const command = z.strictObject({
   menu: name.max(32).optional(),
   icon: z.enum(Object.keys(icons) as (keyof typeof icons)[]).optional(),
   disabled: z.boolean().optional(),
+  checked: z.boolean().optional(),
+  separator: z.boolean().optional(),
+  shortcut: z
+    .string()
+    .regex(/^[⌘⌥⇧⌃]+[A-Z0-9+−=[\]]$/)
+    .max(8)
+    .optional(),
+  menuValue: z
+    .string()
+    .regex(/^\d{1,5}%?$/)
+    .optional(),
+  counter: z
+    .strictObject({
+      current: z.int().positive(),
+      total: z.int().positive(),
+    })
+    .refine(({ current, total }) => current <= total)
+    .optional(),
 });
 const reserved =
   /^(?:new tab|open in|open with|split (?:view|right)|print|save now|save a copy|open comments|copy (?:path|link)|reveal in finder|open on github|open in default app)(?:…|\.{3})?$/i;
@@ -112,14 +144,19 @@ export const fileMenuSchema = z
     ({ items }) =>
       new Set(items.map((i) => i.id)).size === items.length &&
       items.every(
-        (i) => !reserved.test(i.label) && (!i.menu || !reserved.test(i.menu)),
+        (i) =>
+          !reserved.test(i.label) &&
+          (!i.menu || !reserved.test(i.menu)) &&
+          (!i.counter ||
+            (i.placement === "toolbar" && !i.menu && i.group !== "export")) &&
+          (!i.menuValue || !!i.menu),
       ),
   );
 type Action = z.output<typeof command>;
 export type DocumentMenu = {
   viewId: string;
   data: z.output<typeof fileMenuSchema>;
-  invoke: (id: string) => void;
+  invoke: (id: string, value?: number) => void;
 };
 type Group = {
   key: string;
@@ -147,22 +184,80 @@ function groupActions(items: Action[]) {
   return [...groups.values()];
 }
 
+function Counter({
+  item,
+  invoke,
+}: {
+  item: Action;
+  invoke: DocumentMenu["invoke"];
+}) {
+  const [draft, setDraft] = useState<string>();
+  const { counter } = item;
+  if (!counter) return null;
+  return (
+    <div className="mx-2 flex items-center gap-1.5 text-sm tabular-nums">
+      <Input
+        aria-label={item.label}
+        inputMode="numeric"
+        className="w-11 px-1 text-center"
+        value={draft ?? counter.current}
+        disabled={item.disabled}
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        onBlur={() => setDraft(undefined)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key !== "Enter" && event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          const text = event.currentTarget.value.trim();
+          if (event.key === "Enter" && /^-?\d+$/.test(text)) {
+            invoke(item.id, Math.max(1, Math.min(counter.total, Number(text))));
+          }
+          event.currentTarget.blur();
+        }}
+      />
+      <span className="whitespace-nowrap text-muted-foreground">
+        / {counter.total}
+      </span>
+    </div>
+  );
+}
+
 function commandItem(item: Action, invoke: DocumentMenu["invoke"]) {
+  if (item.counter)
+    return <Counter key={item.id} item={item} invoke={invoke} />;
   const Icon =
     icons[item.icon ?? (item.group === "export" ? "download" : "file")];
   const parts = item.label.match(/^(.+?) (\(\*?\.[a-z0-9.]+\))$/i);
-  return (
-    <DropdownMenuItem
-      key={item.id}
-      disabled={item.disabled}
-      onClick={() => invoke(item.id)}
-    >
-      <Icon aria-hidden />
+  const content = (
+    <>
+      {(item.icon || item.checked === undefined) && <Icon aria-hidden />}
       <span className="min-w-0 truncate" title={item.label}>
         {parts?.[1] ?? item.label}
         {parts && <span className="text-muted-foreground"> {parts[2]}</span>}
       </span>
-    </DropdownMenuItem>
+      {item.shortcut && (
+        <DropdownMenuShortcut>{item.shortcut}</DropdownMenuShortcut>
+      )}
+    </>
+  );
+  const props = { disabled: item.disabled, onClick: () => invoke(item.id) };
+  return (
+    <Fragment key={item.id}>
+      {item.separator && <DropdownMenuSeparator />}
+      {item.checked === undefined ? (
+        <DropdownMenuItem {...props}>{content}</DropdownMenuItem>
+      ) : (
+        <DropdownMenuCheckboxItem
+          checked={item.checked}
+          closeOnClick
+          {...props}
+        >
+          {content}
+        </DropdownMenuCheckboxItem>
+      )}
+    </Fragment>
   );
 }
 function subGroup(group: Group, invoke: DocumentMenu["invoke"]) {
@@ -201,20 +296,30 @@ function actionButton(
   const item = g.items[0];
   if (!item) return null;
   const Icon = icons[item.icon ?? "file"];
+  if (item.counter) return <Counter key={g.key} item={item} invoke={invoke} />;
   const onlyIcon = iconOnly(item, compact);
+  const tip = item.shortcut ? `${g.label} ${item.shortcut}` : g.label;
   const button = (
     <Button
       key={g.key}
       size={onlyIcon && !g.dropdown ? "icon" : "default"}
-      className={onlyIcon && g.dropdown ? "w-12 gap-1 px-1" : "font-normal"}
+      className={
+        item.menuValue
+          ? "w-19 justify-between px-2 font-normal tabular-nums"
+          : onlyIcon && g.dropdown
+            ? "w-12 gap-1 px-1"
+            : "font-normal"
+      }
       variant="ghost"
       aria-label={g.label}
-      title={g.label}
+      title={tip}
+      aria-pressed={g.dropdown ? undefined : item.checked}
       disabled={!g.dropdown && item.disabled}
       onClick={g.dropdown ? undefined : () => invoke(item.id)}
     >
-      <Icon aria-hidden />
-      {!onlyIcon && <span className="max-w-44 truncate">{g.label}</span>}
+      {!item.menuValue && <Icon aria-hidden />}
+      {item.menuValue ??
+        (!onlyIcon && <span className="max-w-44 truncate">{g.label}</span>)}
       {g.dropdown && <ChevronDownIcon aria-hidden className="opacity-60" />}
     </Button>
   );
@@ -222,7 +327,16 @@ function actionButton(
     return (
       <DropdownMenu key={g.key}>
         <DropdownMenuTrigger render={button} />
-        <DropdownMenuContent className="w-60 max-w-[calc(100vw-1rem)]">
+        <DropdownMenuContent
+          align={item.checked !== undefined ? "end" : "start"}
+          className={
+            item.menuValue
+              ? "w-46"
+              : item.checked !== undefined
+                ? "w-58"
+                : "w-60 max-w-[calc(100vw-1rem)]"
+          }
+        >
           {g.items.map((i) => commandItem(i, invoke))}
         </DropdownMenuContent>
       </DropdownMenu>
@@ -230,7 +344,7 @@ function actionButton(
   return onlyIcon ? (
     <Tooltip key={g.key}>
       <TooltipTrigger render={button} />
-      <TooltipContent>{g.label}</TooltipContent>
+      <TooltipContent>{tip}</TooltipContent>
     </Tooltip>
   ) : (
     button
@@ -268,11 +382,15 @@ export function useFileCommands(
   for (const g of choices) {
     const item = g.items[0];
     if (!item) continue;
-    const cost = iconOnly(item, compact)
-      ? g.dropdown
-        ? 52
-        : 36
-      : Math.min(g.label.length * 9, 176) + (g.dropdown ? 70 : 48);
+    const cost = item.counter
+      ? 80 + String(item.counter.total).length * 8
+      : item.menuValue
+        ? 80
+        : iconOnly(item, compact)
+          ? g.dropdown
+            ? 52
+            : 36
+          : Math.min(g.label.length * 9, 176) + (g.dropdown ? 70 : 48);
     if (room < cost) break;
     room -= cost;
     shown.push(g);

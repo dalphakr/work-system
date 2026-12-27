@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { events, session } from "@work-system/db/schema/account";
 import { pluginReleases, plugins } from "@work-system/db/schema/plugins";
-import { projects } from "@work-system/db/schema/projects";
-import { desc, eq } from "drizzle-orm";
+import {
+  projectMembers,
+  projects,
+  repositoryGrants,
+} from "@work-system/db/schema/projects";
+import { and, desc, eq } from "drizzle-orm";
 import { requests } from "../account/request.ts";
 import { exerciseFolderReference } from "./folder-reference.fixture.mjs";
 
@@ -243,6 +247,76 @@ export async function exerciseFolderViewers({
       { sessionId: "folder-viewer-fixture", headers: new Headers() },
       fn,
     );
+  // An extension can represent a single file and a custom folder in the
+  // same release. Their signed views must never exchange write scopes.
+  await parentSession(async () => {
+    const grant = and(
+      eq(repositoryGrants.projectId, publicId),
+      eq(repositoryGrants.memberId, member.memberId),
+    );
+    await db
+      .insert(projectMembers)
+      .values({ projectId: publicId, userId: member.memberId, role: "member" });
+    await db.insert(repositoryGrants).values({
+      projectId: publicId,
+      memberId: member.memberId,
+      login: "folder-member",
+      state: "granted",
+    });
+    const local = (filePath, fileKind, pluginId = agreement.id) =>
+      call(member, "plugin.open", {
+        pluginId,
+        projectId: publicId,
+        filePath,
+        fileKind,
+        entrypoint: "file",
+        fileSource: "local",
+      });
+    const write = (viewId, uri) =>
+      call(member, "plugin.verifyView", { viewId, uri, operation: "write" });
+    for (const kind of ["file", "folder"]) {
+      const filePath = kind === "file" ? "sample/Regular.company" : shared;
+      const view = await local(filePath, kind);
+      const { resourceUri, kind: openedKind } = view.hostContext.file;
+      assert.equal(openedKind, kind);
+      const child = `${resourceUri}/terms.txt`;
+      const request = kind === "file" ? resourceUri : child;
+      assert.deepEqual((await write(view.viewId, request)).writeRoot, {
+        uri: resourceUri,
+        kind,
+      });
+      if (kind === "file")
+        await assert.rejects(write(view.viewId, child), { code: "forbidden" });
+      await assert.rejects(write(view.viewId, `${resourceUri}2/terms.txt`), {
+        code: "forbidden",
+      });
+      await db.update(repositoryGrants).set({ state: "revoke" }).where(grant);
+      assert.equal(
+        (await call(member, "plugin.viewStatus", { viewId: view.viewId }))
+          .writable,
+        false,
+      );
+      await assert.rejects(write(view.viewId, request), { code: "forbidden" });
+      await db.update(repositoryGrants).set({ state: "granted" }).where(grant);
+      await call(member, "plugin.closeView", { viewId: view.viewId });
+      await assert.rejects(write(view.viewId, request), { code: "forbidden" });
+    }
+    await assert.rejects(local(shared, "file", client.id), {
+      code: "not_found",
+    });
+    const oldClient = await local("sample/Regular.company", undefined);
+    assert.equal(oldClient.hostContext.file.kind, "file");
+    await call(member, "plugin.closeView", { viewId: oldClient.viewId });
+    await db.delete(repositoryGrants).where(grant);
+    await db
+      .delete(projectMembers)
+      .where(
+        and(
+          eq(projectMembers.projectId, publicId),
+          eq(projectMembers.userId, member.memberId),
+        ),
+      );
+  });
   const checkRelease = await parentSession(() =>
     exerciseFolderReference({
       call,

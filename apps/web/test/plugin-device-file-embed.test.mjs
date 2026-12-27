@@ -718,3 +718,47 @@ test("revoking visibility while Review is open aborts the review and hides the e
   channel.port1.close();
   channel.port2.close();
 });
+
+test("a local dual-kind host rechecks the actual kind at each open and keeps it out of guest input", async (t) => {
+  setupWindow(t);
+  const fileTypes = ["file", "folder"].map((kind) => ({
+    extension: "company",
+    kind,
+  }));
+  const target = {
+    projectId: project.projectId,
+    pluginId: crm.pluginId,
+    filePath: company,
+    entrypoint: "file",
+    fileSource: "local",
+    source: "installed",
+  };
+  const checks = [];
+  let regular = false;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const input = JSON.parse(init.body);
+    if (String(url).endsWith("/local.files.info")) {
+      assert.deepEqual(input, { projectId: target.projectId, path: company });
+      return Response.json({ regular });
+    }
+    assert.equal(url, "/api/commands/plugin.open");
+    assert.equal(input.fileTypes, undefined);
+    checks.push(input.fileKind);
+    return Response.json(
+      {
+        error: {
+          code: "forbidden",
+          message: "Stop after checking the request.",
+        },
+      },
+      { status: 403 },
+    );
+  });
+  const open = (types) =>
+    openView(target, undefined, undefined, undefined, { fileTypes: types });
+  await assert.rejects(open(fileTypes), { code: "forbidden" });
+  regular = true;
+  await assert.rejects(open(fileTypes), { code: "forbidden" });
+  await assert.rejects(open(fileTypes.slice(0, 1)), { code: "forbidden" });
+  assert.deepEqual(checks, ["folder", "file", undefined]);
+});

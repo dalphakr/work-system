@@ -1,58 +1,19 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { pluginCommands } from "@work-system/protocol/plugins";
 import {
   PluginDetailsEntryPoints,
   PluginDetailsFileTypes,
 } from "@work-system/ui/screens/plugin/plugin-details-screen";
-import { Puzzle } from "lucide-react";
 import type { ScreenProps } from "../../feature";
 import { catalogKey } from "./catalog-data";
+import { FileTypeIcon } from "./installed-app-icon";
 
 type Props = Pick<ScreenProps, "session" | "command"> & {
   homeWarning?: string;
   plugin: ReturnType<typeof pluginCommands.get.output.parse>;
 };
-type FileType = Props["plugin"]["fileTypes"][number];
 
-function InstalledTypeIcon({
-  session,
-  command,
-  plugin,
-  type,
-}: Props & { type: FileType }) {
-  const { kind, extension } = type;
-  const { id: pluginId, activeReleaseId: releaseId } = plugin;
-  const icon = useQuery({
-    queryKey: [
-      "file-type-icon",
-      "installed",
-      session.workspace.id,
-      session.member.id,
-      pluginId,
-      releaseId,
-      kind,
-      extension,
-    ],
-    queryFn: ({ signal }) =>
-      command(
-        pluginCommands.fileTypeIcon,
-        {
-          pluginId,
-          releaseId,
-          kind,
-          extension,
-          expectedMemberId: session.member.id,
-        },
-        signal,
-      ),
-    staleTime: Infinity,
-  });
-  return icon.data ? (
-    <img alt="" src={`data:image/svg+xml;base64,${icon.data.data}`} />
-  ) : (
-    <Puzzle />
-  );
-}
+type FileType = Props["plugin"]["fileTypes"][number];
 
 export function DefaultFileTypes(props: Props) {
   const { plugin, session, command } = props;
@@ -82,11 +43,7 @@ export function DefaultFileTypes(props: Props) {
           kind: type.kind,
           name: type.name,
           isDefault: type.isDefault,
-          icon:
-            plugin.status !== "disabled" &&
-            (type.icon ?? plugin.icon)?.toLowerCase().endsWith(".svg") ? (
-              <InstalledTypeIcon {...props} type={type} />
-            ) : undefined,
+          icon: <FileTypeIcon session={session} plugin={plugin} type={type} />,
         }))}
         entryPoints={plugin.entrypoints}
         enabled={plugin.status !== "disabled"}

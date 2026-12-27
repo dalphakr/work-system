@@ -96,6 +96,56 @@
   outline-offset: -2px;
 }
 
+/* Keep the selection behind the document without changing line breaks.
+   Inline atoms (including images and file mentions) retain their ring. */
+.work-markdown-editor[data-layout="document"] .work-markdown-editor-content {
+  isolation: isolate;
+
+  :is(
+      p,
+      h1,
+      h2,
+      h3,
+      h4,
+      h5,
+      h6,
+      blockquote,
+      ul,
+      ol,
+      li,
+      table,
+      div,
+      details,
+      pre
+    ).ProseMirror-selectednode {
+    position: relative;
+    background: transparent;
+    outline: none;
+
+    /* Empty paragraphs already use ::before for their placeholder. */
+    &:not(:where(pre, :has(> [data-node-view-wrapper] > pre)))::after {
+      position: absolute;
+      inset: calc(var(--spacing) * -0.5) calc(var(--spacing) * -1.5);
+      z-index: -1;
+      border-radius: var(--radius-md);
+      background: var(--muted);
+      pointer-events: none;
+      content: "";
+    }
+
+    /* Include the marker in the list's six spacing units of indentation. */
+    &:is(li)::after {
+      left: calc(var(--spacing) * -7.5);
+    }
+
+    /* The file plugin wraps code and raw source in React node views. */
+    &:is(pre),
+    & > [data-node-view-wrapper] > pre {
+      background: color-mix(in srgb, var(--muted), var(--foreground) 6%);
+    }
+  }
+}
+
 .work-markdown-grip {
   cursor: grab;
 }

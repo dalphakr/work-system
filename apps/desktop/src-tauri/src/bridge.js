@@ -316,6 +316,9 @@ if (window.top === window && typeof document !== "undefined") {
             ?.content ?? location.origin
         );
       },
+      initialRegistrations(active) {
+        if (matches(initialRegistrations, active)) return initialRegistrations;
+      },
       get isIntegratedServer() {
         return (
           document.querySelector('meta[name="work-system-integrated-server"]')
@@ -359,39 +362,81 @@ if (window.top === window && typeof document !== "undefined") {
       openAddWorkspace: (address) => call("open_add_workspace", { address }),
     }),
   });
-  let running = false,
-    pending = false,
-    ready = false,
-    listening = false;
+  let initialRegistrations;
+  let generation = 0;
+  let listening;
+  let running = false;
+  let pending = false;
+  let ready = false;
+  function matches(snapshot, active) {
+    return (
+      active &&
+      snapshot?.active?.origin === active.origin &&
+      snapshot.active.workspaceId === active.workspaceId &&
+      snapshot.active.memberId === active.memberId
+    );
+  }
+  function publish(snapshot) {
+    window.dispatchEvent(
+      new CustomEvent("work-system:workspace-unread", {
+        detail: matches(snapshot, listening) ? snapshot : null,
+      }),
+    );
+  }
+  // A fresh gateway gets a new document. Ask for the local roster while
+  // the bundled client loads, without starting subscriptions or a login.
+  document.addEventListener("readystatechange", async () => {
+    if (document.readyState !== "interactive" || generation !== 0) return;
+    try {
+      const snapshot = await call("unread_snapshot", { ready: false });
+      if (generation === 0) initialRegistrations = snapshot;
+    } catch {
+      // The normal authenticated bind below also returns the complete roster.
+    }
+  });
   async function refresh() {
     if (!listening || running) return;
     running = true;
     try {
-      do {
+      while (listening && pending) {
         pending = false;
         const bind = ready;
+        const revision = generation;
         ready = false;
-        const snapshot = await call("unread_snapshot", { ready: bind });
-        if (snapshot)
-          window.dispatchEvent(
-            new CustomEvent("work-system:workspace-unread", {
-              detail: snapshot,
-            }),
-          );
-      } while (pending);
-    } catch {
-      /* The next authenticated shell or reconnect retries. */
+        try {
+          const snapshot = await call("unread_snapshot", { ready: bind });
+          if (revision === generation && !pending) publish(snapshot);
+        } catch {
+          // A queued bind must still run if the previous session failed.
+        }
+      }
     } finally {
       running = false;
     }
   }
-  window.addEventListener("work-system:workspace-unread-ready", () => {
-    listening = true;
+  function stopListening() {
+    generation++;
+    listening = undefined;
+    pending = ready = false;
+    initialRegistrations = undefined;
+  }
+  window.addEventListener("work-system:unauthenticated", stopListening);
+  window.addEventListener("work-system:workspace-unread-stop", stopListening);
+  window.addEventListener("work-system:workspace-unread-ready", (event) => {
+    generation++;
+    listening = event.detail;
+    if (initialRegistrations) publish(initialRegistrations);
+    initialRegistrations = undefined;
     ready = true;
     pending = true;
     void refresh();
   });
   window.addEventListener("work-system:desktop-unread-changed", () => {
+    initialRegistrations = undefined;
+    if (!listening) {
+      generation++;
+      return;
+    }
     pending = true;
     void refresh();
   });

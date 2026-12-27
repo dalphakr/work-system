@@ -61,6 +61,7 @@ test("file edits verify the requesting account and source, roll back batches, an
     note = uri + "/note.md",
     image = uri + "/sub/bytes.bin";
   let failAtCommit,
+    readOnly = false,
     grace = false;
   const finished = [];
   const verify = async (actor, name, input) => {
@@ -70,6 +71,13 @@ test("file edits verify the requesting account and source, roll back batches, an
     }
     if (name === "me.get")
       return { workspace: { id: "workspace" }, member: { id: actor } };
+    if (name === "projects.files.verifyAccess")
+      return {
+        id: input.projectId,
+        repository: "fixture/files",
+        workspaceId: "workspace",
+        memberId: actor,
+      };
     if (name === "projects.get")
       return {
         id: input.projectId,
@@ -103,11 +111,15 @@ test("file edits verify the requesting account and source, roll back batches, an
       projectId: "project",
       fileSource: "local",
       ref: null,
-      writable: !request.viewId.endsWith("-preview"),
+      writable: !readOnly && !request.viewId.endsWith("-preview"),
       resourceUri: request.uri,
       filePath: decodeURIComponent(request.uri.slice("ws-file://P/".length)),
-      ...(request.viewId === "reader-folder-proof" && {
-        writeRoot: { uri, kind: "folder" },
+      ...(!readOnly &&
+        request.viewId.startsWith("reader-folder-") && {
+          writeRoot: { uri, kind: "folder" },
+        }),
+      ...(request.viewId === "reader-legacy" && {
+        writeRoot: { uri: `${uri}/single.company`, kind: "file" },
       }),
       ...(request.viewId === "reader-file-proof" && {
         writeRoot: { uri: note, kind: "file" },
@@ -149,7 +161,12 @@ test("file edits verify the requesting account and source, roll back batches, an
     message: "Resource not found.",
   };
   const uninitialized = { status: 409, code: "source_uninitialized" };
-  const present = (etag) => ({ sameSource: true, state: "present", etag });
+  const present = (etag, writable = true) => ({
+    sameSource: true,
+    state: "present",
+    etag,
+    writable,
+  });
   const changed = { sameSource: false, state: "sourceChanged" };
   await assert.rejects(status(), uninitialized);
   await assert.rejects(status(b, { viewId: "author-file" }), hidden);
@@ -162,7 +179,11 @@ test("file edits verify the requesting account and source, roll back batches, an
   assert.notEqual(updated.etag, _meta.etag);
   assert.deepEqual(updated, present((await read(a))._meta.etag));
   await rm(path);
-  assert.deepEqual(await status(), { sameSource: true, state: "deleted" });
+  assert.deepEqual(await status(), {
+    sameSource: true,
+    state: "deleted",
+    writable: true,
+  });
   await writeFile(path, "original");
   assert.deepEqual(await status(), present(_meta.etag));
   await assert.rejects(status(a, { uri: image }), uninitialized);
@@ -177,7 +198,10 @@ test("file edits verify the requesting account and source, roll back batches, an
   assert.deepEqual(await status(), present(_meta.etag));
   const preview = { viewId: "author-preview" };
   const previewRead = await read(a, preview);
-  assert.deepEqual(await status(a, preview), present(previewRead._meta.etag));
+  assert.deepEqual(
+    await status(a, preview),
+    present(previewRead._meta.etag, false),
+  );
   let reads = 0;
   failAtCommit = ({ operation }) => {
     if (operation === "read" && ++reads === 2)
@@ -389,6 +413,67 @@ test("file edits verify the requesting account and source, roll back batches, an
     a("readDraft", { viewId: "author-preview", uri: note }),
     denied,
   );
+  await t.test(
+    "document and draft share only one read's checks and never cross views or checkouts",
+    async () => {
+      const open = (extra = {}, call = a) =>
+        call("readDraft", {
+          uri: note,
+          viewId: "author-combined",
+          includeResource: true,
+          ...extra,
+        });
+      let checks = 0;
+      failAtCommit = () => {
+        checks++;
+      };
+      const combined = await open();
+      assert.equal(checks, 2);
+      assert.equal(combined.sourceVerified, true);
+      assert.equal(combined.contents[0].text, "batch");
+      assert.equal(combined.contents[0]._meta.etag, base);
+      assert.deepEqual(combined.draft, restored.draft);
+      failAtCommit = () => {
+        if (++checks === 4)
+          throw new LocalError("forbidden", "Access revoked.", 403);
+      };
+      await assert.rejects(open(), denied);
+      assert.equal(checks, 4);
+      failAtCommit = undefined;
+      assert.equal(
+        (await open({ viewId: "reader-file-proof" }, b)).draft,
+        null,
+      );
+      await assert.rejects(open({ viewId: "reader-folder-proof" }, b), denied);
+      await assert.rejects(open({ viewId: "author-preview" }), denied);
+      checks = 0;
+      failAtCommit = async () => {
+        if (++checks === 2) await writeFile(path, "external");
+      };
+      await assert.rejects(open(), conflict);
+      failAtCommit = undefined;
+      const changed = await open();
+      assert.notEqual(changed.contents[0]._meta.etag, base);
+      assert.deepEqual(changed.draft, restored.draft);
+      await rm(path);
+      assert.deepEqual(await open(), {
+        contents: [],
+        deleted: true,
+        draft: restored.draft,
+      });
+      await writeFile(path, "batch");
+      checks = 0;
+      failAtCommit = async () => {
+        if (++checks === 2) await git(root, "switch", "elsewhere");
+      };
+      await assert.rejects(open(), conflict);
+      failAtCommit = undefined;
+      await assert.rejects(open(), conflict);
+      assert.equal((await open({ viewId: "author-other-branch" })).draft, null);
+      await git(root, "switch", "main");
+      assert.deepEqual((await open()).draft, restored.draft);
+    },
+  );
   await assert.rejects(
     a("discardDraft", { uri: note, ifMatch: base, editVersion: 8 }),
     conflict,
@@ -402,6 +487,116 @@ test("file edits verify the requesting account and source, roll back batches, an
     denied,
   );
   assert.equal(await readFile(path, "utf8"), "batch");
+  await t.test(
+    "folder recovery follows one listed member, its source and the current grant",
+    async () => {
+      const filePath = join(root, "fixture.company", "art work.company");
+      const entry = `${uri}/art%20work.company`;
+      const original = Buffer.from([0, 1, 2]);
+      await writeFile(filePath, original);
+      const editor =
+        (viewId) =>
+        (method, params = {}) =>
+          b(method, { viewId, uri: entry, ...params });
+      const first = editor("reader-folder-first");
+      await assert.rejects(first("readDraft"), denied);
+      const listing = (await first("read", { uri })).contents[0];
+      assert.equal(listing._meta, undefined);
+      const item = JSON.parse(listing.text).find((row) => row.uri === entry);
+      assert.equal(item.path, "art work.company");
+      await assert.rejects(first("readDraft", { uri }), denied);
+      await assert.rejects(
+        first("readDraft", { uri: `${uri}/unlisted` }),
+        denied,
+      );
+      assert.equal((await first("readDraft")).draft, null);
+      await assert.rejects(first("readDraft", { uri: note }), denied);
+      const data = (await first("read")).contents[0];
+      assert.equal(data._meta.etag, item.etag);
+      assert.equal(data.blob, original.toString("base64"));
+      const draft = { text: "AP8C", ifMatch: item.etag, revision: 4 };
+      await assert.rejects(
+        first("keepDraft", { ...draft, ifMatch: "other" }),
+        conflict,
+      );
+      await git(root, "switch", "elsewhere");
+      assert.deepEqual(await first("sourceStatus"), changed);
+      assert.equal((await first("keepDraft", draft)).kept, true);
+      await assert.rejects(first("readDraft"), conflict);
+      await assert.rejects(first("read"), conflict);
+      await assert.rejects(first("write", draft), conflict);
+      await git(root, "switch", "main");
+      const next = editor("reader-folder-next");
+      await next("read", { uri });
+      const restored = await next("readDraft", { includeResource: true });
+      assert.equal(restored.draft.text, draft.text);
+      assert.equal(restored.draft.editVersion, draft.revision);
+      readOnly = true;
+      assert.deepEqual(await next("sourceStatus"), present(item.etag, false));
+      await assert.rejects(next("readDraft"), denied);
+      await assert.rejects(next("keepDraft", draft), denied);
+      await assert.rejects(next("discardDraft", draft), denied);
+      await assert.rejects(next("write", draft), denied);
+      readOnly = false;
+      assert.deepEqual(await next("sourceStatus"), present(item.etag));
+      assert.equal(restored.contents[0]._meta.etag, draft.ifMatch);
+      await assert.rejects(
+        next("discardDraft", { ...draft, revision: 3 }),
+        conflict,
+      );
+      let checks = 0;
+      failAtCommit = () => {
+        if (++checks === 2) throw new LocalError("forbidden", "Revoked", 403);
+      };
+      await assert.rejects(next("readDraft"), denied);
+      checks = 0;
+      await assert.rejects(
+        next("write", { blob: draft.text, ifMatch: item.etag, revision: 4 }),
+        denied,
+      );
+      failAtCommit = undefined;
+      assert.deepEqual(await readFile(filePath), original);
+      await writeFile(filePath, "external");
+      const external = await next("sourceStatus");
+      assert.notEqual(external.etag, item.etag);
+      await assert.rejects(
+        next("write", { blob: draft.text, ifMatch: item.etag, revision: 4 }),
+        conflict,
+      );
+      assert.equal(await readFile(filePath, "utf8"), "external");
+      const saved = await next("write", {
+        blob: draft.text,
+        ifMatch: external.etag,
+        revision: 4,
+      });
+      assert.equal(saved.revision, 4);
+      assert.deepEqual(await next("sourceStatus"), present(saved.etag));
+      await next("discardDraft", draft);
+      assert.equal((await next("readDraft")).draft, null);
+      assert.equal((await next("read")).contents[0].blob, draft.text);
+      await b("closeView", { viewId: "reader-folder-next" });
+      await assert.rejects(next("readDraft"), denied);
+      await rm(filePath);
+
+      const legacy = editor("reader-legacy");
+      const single = `${uri}/single.company`;
+      const plain = join(root, "fixture.company", "single.company");
+      await writeFile(plain, "legacy");
+      const standalone = (await legacy("read", { uri: single })).contents[0];
+      await legacy("write", {
+        uri: single,
+        text: "updated",
+        ifMatch: standalone._meta.etag,
+        revision: 1,
+      });
+      assert.equal(await readFile(plain, "utf8"), "updated");
+      await assert.rejects(
+        legacy("write", { uri: `${single}/child`, text: "new", revision: 2 }),
+        denied,
+      );
+      await rm(plain);
+    },
+  );
   await t.test(
     "a received save keeps its content and source across Disable and rechecks project access",
     async () => {

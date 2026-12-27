@@ -1,5 +1,6 @@
 import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { listedFileExtension } from "@work-system/protocol/plugins";
 import { relativeFilePath } from "@work-system/protocol/projects";
 import type { changes } from "../file-operations.ts";
 import { checkSession, git } from "../lifetime.ts";
@@ -12,7 +13,7 @@ type Entry = { path: string; modifiedAt: number; children: string[] };
 // tracked path may already be deleted, replaced by a symlink or a directory.
 export async function customFileTree(
   root: string,
-  extension: string,
+  extension: string | ReadonlySet<string>,
   kind: Kind,
   required: readonly (readonly string[])[],
   within = ".",
@@ -31,7 +32,10 @@ export async function customFileTree(
     )
   ).split("\0");
   const allowed = new Map<string, number>();
-  const suffix = "." + extension;
+  const matches = (name: string) =>
+    typeof extension === "string"
+      ? name.toLowerCase().endsWith("." + extension)
+      : extension.has(listedFileExtension(name));
   async function include(path: string, directory: boolean) {
     if (allowed.has(path)) return true;
     const full = join(root, path);
@@ -52,10 +56,7 @@ export async function customFileTree(
     if (!relativeFilePath.safeParse(path).success) continue;
     const parts = path.split("/");
     if (kind === "file") {
-      if (
-        basename(path).toLowerCase().endsWith(suffix) &&
-        (await include(path, false))
-      )
+      if (matches(path) && (await include(path, false)))
         roots.set(path, {
           path,
           modifiedAt: allowed.get(path) ?? 0,
@@ -63,12 +64,11 @@ export async function customFileTree(
         });
       continue;
     }
-    if (!parts.slice(0, -1).some((part) => part.toLowerCase().endsWith(suffix)))
-      continue;
+    if (!parts.slice(0, -1).some(matches)) continue;
     if (!(await include(path, false))) continue;
     for (let dir = dirname(path); dir !== "."; dir = dirname(dir)) {
       if (!(await include(dir, true))) break;
-      if (!basename(dir).toLowerCase().endsWith(suffix)) continue;
+      if (!matches(basename(dir))) continue;
       const files = groups.get(dir) ?? [];
       files.push(path);
       groups.set(dir, files);

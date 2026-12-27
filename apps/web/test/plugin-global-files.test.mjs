@@ -86,6 +86,77 @@ test("a failed local lookup cannot serve old remote values, and a late read cann
   assert.deepEqual((await host.list(query)).items, [remote]);
 });
 
+test("Global requests all declared files once and overlays the connected project across extensions", async (t) => {
+  const { viewGateway } = await import("../src/features/plugins/gateway.ts");
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "window", original);
+    else delete globalThis.window;
+  });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      workSystemLocal: {
+        discovery: async () => ({
+          baseUrl: "http://127.0.0.1:41525",
+          token: "test",
+        }),
+      },
+    },
+  });
+  const file = (projectId, path, source) => ({
+    ...company(projectId, path, source),
+    kind: "file",
+    name: path,
+    path,
+    resourceUri: "ws-file://" + projectId + "/" + path,
+    location: { type: "file", source, projectId, path },
+  });
+  const input = { kind: "file", extensions: "declared" };
+  const request = { name: "customFile.list", input };
+  const calls = [];
+  const remote = file("B", "app.ts", "remote");
+  const local = [file("A", "app.ts", "local"), file("A", "theme.css", "local")];
+  t.mock.method(globalThis, "fetch", async (path, init) => {
+    const name = String(path).split("/").at(-1);
+    const body = JSON.parse(init.body);
+    calls.push([name, body]);
+    if (name === "plugin.hostCommand")
+      return Response.json({
+        items: [remote, file("A", "removed.txt", "remote")],
+      });
+    if (name === "local.customFile.listByExtension")
+      return Response.json({ projectIds: ["A"], items: local });
+    assert.fail(name);
+  });
+  const gateway = viewGateway(
+    { source: "installed", entrypoint: "global", pluginId: "viewer" },
+    { viewId: "view", hostContext: { member: { id: "reader" } } },
+    new AbortController().signal,
+  );
+  assert.deepEqual((await gateway.command(request)).items, [remote, ...local]);
+  assert.deepEqual(calls, [
+    ["plugin.hostCommand", { viewId: "view", ...request }],
+    [
+      "local.customFile.listByExtension",
+      { viewId: "view", expectedMemberId: "reader", ...input },
+    ],
+  ]);
+  await assert.rejects(gateway.resource("ws-file://A/removed.txt"), {
+    code: "not_found",
+  });
+  for (const invalid of [
+    { kind: "folder" },
+    { extensions: ["ts", "md"] },
+    { projectId: "other" },
+  ])
+    await assert.rejects(
+      gateway.command({ ...request, input: { ...input, ...invalid } }),
+      { code: "invalid_input" },
+    );
+  assert.equal(calls.length, 2);
+});
+
 test("the CRM Global bridge reads B's local profile and C's remote profile through their own grants", async (t) => {
   const { viewGateway } = await import("../src/features/plugins/gateway.ts");
   const original = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -244,6 +315,14 @@ test("an installed File lists its working copy and reads media with the same hos
     input: { kind: "file", extension: "png", projectId: "other" },
   };
   const gateway = host();
+  await assert.rejects(
+    gateway.command({
+      name: "customFile.list",
+      input: { kind: "file", extensions: "declared" },
+    }),
+    { code: "invalid_input" },
+  );
+  assert.equal(calls.length, 0);
   assert.deepEqual(await gateway.command(request), { items: [row] });
   assert.deepEqual(calls.pop(), [
     "local.customFile.listByExtension",

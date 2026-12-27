@@ -16,23 +16,17 @@ import {
   readIncluded,
 } from "../apps/server/src/modules/plugins/included.ts";
 import { prepare } from "../apps/server/src/modules/plugins/package.ts";
+import { builtinExtensions as extensions } from "../packages/plugin-runtime/src/index.ts";
 
 const release = resolve(
   process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)),
 );
 const pnpm = process.argv[3] ?? "pnpm";
 const destination = join(release, "apps/server/dist/included-plugins");
-const extensions = {
-  markdown: ["md", "markdown"],
-  media:
-    "png jpg jpeg gif webp svg avif bmp ico mp4 mov webm m4v mp3 wav m4a ogg flac".split(
-      " ",
-    ),
-  pdf: ["pdf"],
-};
 const compiled = new Map([
   ["markdown", "@work-system/markdown-screen"],
   ["pdf", "@work-system/pdf-screen"],
+  ["text-editor", "@work-system/text-editor-screen"],
 ]);
 const maxPackageBytes = 100 * 1024 * 1024;
 function git(cwd, ...args) {

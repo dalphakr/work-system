@@ -1,12 +1,9 @@
-import {
-  matchingProjectFileTypes,
-  pluginCommands,
-} from "@work-system/protocol/plugins";
+import { matchingProjectFileTypes } from "@work-system/protocol/plugins";
 import { z } from "zod";
-import { callCommand } from "../../api.ts";
 import type { ScreenLocation } from "../../feature";
 import { resolveDefaultFileViews } from "../plugins/default-views.ts";
 import { type FileResource, pluginFileViews } from "../plugins/entries.ts";
+import { installedHandler } from "../plugins/file-handlers.ts";
 import { decodePlugin, pluginLocation } from "../plugins/location.ts";
 import { LocalCommandError, localCommand } from "./client.ts";
 import { type FileTypeChoice, readFileTypes } from "./dev-file-types.ts";
@@ -139,13 +136,7 @@ export async function chooseFile(
   const eligible = eligibleViews(observed.resource, types, observed.paths);
   const choice = eligible.find((t) => t.isDefault) ?? eligible[0];
   if (!choice) return null;
-  const item =
-    choice.dev ??
-    (await callCommand(
-      pluginCommands.get,
-      { pluginId: choice.pluginId },
-      signal,
-    ));
+  const item = choice.dev ?? (await installedHandler(choice, signal, memberId));
   const views = pluginFileViews(
     item,
     observed.resource,

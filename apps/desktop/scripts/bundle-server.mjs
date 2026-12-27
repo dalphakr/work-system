@@ -53,10 +53,10 @@ export async function bundleServer(output, expectedCommit) {
     catalog.packages
       .map((p) => p.name)
       .sort()
-      .join(",") !== "markdown,media,pdf"
+      .join(",") !== "markdown,media,pdf,text-editor"
   )
     throw Error(
-      "Build the three included plugins for the same server revision first.",
+      "Build all included plugins for the same server revision first.",
     );
   const target = join(output, "apps/server/src/start.mjs");
   // Build only into a fresh destination. A partial bundle is never reusable.

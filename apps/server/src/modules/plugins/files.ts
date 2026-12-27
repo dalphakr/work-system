@@ -6,9 +6,11 @@ import { createHash } from "node:crypto";
 import { pluginSelectedFiles } from "@work-system/db/schema/plugins";
 import { projects } from "@work-system/db/schema/projects";
 import {
+  listedFileExtension,
   matchingProjectFileTypes,
   pluginCommitSha,
   type pluginFileItem,
+  type pluginGlobalFileListInput,
   type pluginRefOrigin,
 } from "@work-system/protocol/plugins";
 import {
@@ -180,24 +182,37 @@ export async function projectFileViewer(
       }
     : null;
 }
+type FileListQuery = z.output<typeof pluginGlobalFileListInput>;
+
+export function listedFileTypes(types: FileKind[], query: FileListQuery) {
+  const declared =
+    "extension" in query
+      ? types.filter((type) => type.extension === query.extension)
+      : types;
+  const kind =
+    query.kind ??
+    (declared.some((type) => type.kind === "folder") ? "folder" : "file");
+  return declared.filter((type) => type.kind === kind);
+}
+
 export async function listCustomFiles(
   ctx: CommandContext,
-  {
-    extension,
-    kind: requestedKind,
-  }: { extension: string; kind?: FileKind["kind"] },
+  query: FileListQuery,
   index: FileIndex = projectFileIndex,
   overlay?: FileKind[],
   linked?: LinkedFile,
 ) {
-  if (linked?.refOrigin?.kind === "local-head") return { items: [] };
+  if (
+    linked?.refOrigin?.kind === "local-head" ||
+    ("extensions" in query && (!overlay || linked))
+  )
+    return { items: [] };
   const types = overlay ?? (await listActiveFileTypes(ctx));
-  const supported = types.filter((t) => t.extension === extension);
-  const kind =
-    requestedKind ??
-    (supported.some((t) => t.kind === "folder") ? "folder" : "file");
+  const supported = listedFileTypes(types, query);
+  const kind = supported[0]?.kind;
   const items: z.infer<typeof pluginFileItem>[] = [];
-  if (!supported.some((t) => t.kind === kind)) return { items };
+  if (!kind) return { items };
+  const extensions = new Set(supported.map((type) => type.extension));
   const visibleProjects = await listProjects(ctx, false, false);
   for (const project of visibleProjects) {
     if (linked?.onlyLinked && linked.projectId !== project.id) continue;
@@ -212,7 +227,7 @@ export async function listCustomFiles(
           );
     const paths = candidates.filter(
       (path) =>
-        matches(path, extension) &&
+        extensions.has(listedFileExtension(path)) &&
         (!linked?.onlyLinked ||
           path === linked.path ||
           (linked.folder && within(linked.path, path))),

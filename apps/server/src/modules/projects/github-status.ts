@@ -29,6 +29,27 @@ import {
 } from "./github.ts";
 
 type Status = z.output<typeof githubStatus>;
+
+// GitHub's setup_action=request callback does not identify the organization.
+// Only ask for the App's outstanding requests in its management screen. Never
+// infer an installation, grant access, or return requester details from them.
+async function installationRequests(jwt: string) {
+  const pageSchema = z.array(z.object({ account: installationAccount }));
+  const pending = new Set<string>();
+  for (let page = 1; page <= 10; page++) {
+    const rows = pageSchema.parse(
+      await request(
+        `/app/installation-requests?per_page=100&page=${page}`,
+        jwt,
+      ),
+    );
+    for (const { account } of rows) {
+      if (account.type === "Organization") pending.add(account.login);
+    }
+    if (rows.length < 100) break;
+  }
+  return Array.from(pending, (login) => ({ login }));
+}
 export async function loadGithubStatus(
   ctx: CommandContext,
   includeAddressStatus = false,
@@ -183,6 +204,12 @@ export async function loadGithubStatus(
         ? `${githubSettingsRoot(owner)}/apps/${encodeURIComponent(metadata.slug)}`
         : undefined;
     management.app = { name: metadata.name, editUrl: editUrl(metadata.owner) };
+    if (canManage && includeAddressStatus) {
+      // A failed request lookup must not invalidate a working installation.
+      management.installationRequests = await installationRequests(jwt).catch(
+        () => undefined,
+      );
+    }
     if (!app) return result;
     // 03 GH-04: every account the App is installed on, first installation first.
     for (const row of await githubInstallationList(ctx)) {

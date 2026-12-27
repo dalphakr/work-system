@@ -64,6 +64,8 @@ test("GH-02/04 verifies a personal installation, recovers it after callback loss
     remoteApp = appId,
     installed = true;
   let suspended = false;
+  let requestPending = false;
+  let remoteSlug = slug;
   const api = globalThis.fetch;
   t.mock.method(globalThis, "fetch", async (url, init) => {
     if (new URL(url).origin === origin) return api(url, init);
@@ -100,10 +102,22 @@ test("GH-02/04 verifies a personal installation, recovers it after callback loss
     if (path === "/app")
       return Response.json({
         id: appId,
-        name: "Personal App",
-        slug,
+        name: remoteSlug === slug ? "Personal App" : "Renamed App",
+        slug: remoteSlug,
         owner: { login: who, type: "User" },
       });
+    if (path === "/app/installation-requests")
+      return Response.json(
+        requestPending
+          ? [
+              {
+                id: 333,
+                account: { login: "example-org", type: "Organization" },
+                requester: { login: "private-requester" },
+              },
+            ]
+          : [],
+      );
     if (path === "/users/" + who + "/installation")
       return installed
         ? Response.json(inst)
@@ -131,6 +145,12 @@ test("GH-02/04 verifies a personal installation, recovers it after callback loss
   assert.equal(new URL(url).pathname, "/settings/apps/new");
   const state = new URL(url).searchParams.get("state");
   assert.equal(JSON.parse(manifest).redirect_url, cb);
+  const requestInstall = (state, extra = "") =>
+    receiveGithubCallback(
+      host.db,
+      new Request(cb + "?state=" + state + "&setup_action=request" + extra),
+    );
+  assert.equal((await requestInstall(state)).status, 400);
   await c("finishApp", { state, code: "code" });
   const pending = await c("status");
   assert.equal(pending.configured, false);
@@ -139,7 +159,72 @@ test("GH-02/04 verifies a personal installation, recovers it after callback loss
     "https://github.com/settings/apps/" + slug,
   );
   installed = false;
+  remoteSlug = "updated-before-install";
+  assert.equal((await c("status")).management.app.name, "Renamed App");
+  const attempt = await c("beginInstallation");
+  assert.equal(
+    new URL(attempt.url).pathname,
+    "/apps/updated-before-install/installations/new",
+  );
+  assert.equal(
+    (await requestInstall(attempt.state, "&installation_id=77")).status,
+    400,
+  );
+  const pendingResponse = await requestInstall(attempt.state);
+  assert.equal(pendingResponse.status, 200);
+  assert.match(await pendingResponse.text(), /Installation requested/);
+  requestPending = true;
+  assert.deepEqual(await c("callbackResult", { state: attempt.state }), {
+    ready: true,
+    installationRequested: true,
+    code: null,
+    installationId: null,
+    error: null,
+  });
+  const checkRequests = () => c("status", { includeAddressStatus: true });
+  const requested = await checkRequests();
+  assert.equal(requested.configured, false);
+  assert.deepEqual(requested.management.installationRequests, [
+    { login: "example-org" },
+  ]);
+  assert.equal(
+    (
+      await invoke(member, "projects.github.status", {
+        includeAddressStatus: true,
+      })
+    ).management.installationRequests,
+    undefined,
+  );
+  await assert.rejects(
+    c("installApp", { state: attempt.state, installationId: String(id) }),
+    { code: "invalid_installation" },
+  );
+  assert.equal((await host.db.select().from(githubApps)).length, 0);
+  requestPending = false;
+  assert.deepEqual((await checkRequests()).management.installationRequests, []);
+  await receiveGithubCallback(
+    host.db,
+    new Request(
+      cb +
+        "?state=" +
+        attempt.state +
+        "&installation_id=" +
+        id +
+        "&setup_action=install",
+    ),
+  );
+  assert.equal(
+    (await c("callbackResult", { state: attempt.state })).installationId,
+    String(id),
+  );
+
+  // A rename after the settings screen loaded must also take effect.
+  remoteSlug = slug;
   const first = await c("beginInstallation", { recoverExisting: true });
+  assert.equal(
+    new URL(first.url).pathname,
+    "/apps/" + slug + "/installations/new",
+  );
   assert.equal(first.installationId, undefined);
   const ret = await receiveGithubCallback(
     host.db,

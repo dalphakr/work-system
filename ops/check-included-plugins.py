@@ -37,6 +37,8 @@ def fixture(root):
     (root / ".gitignore").write_text("dist/\nnode_modules/\n")
     required = {"media": "png jpg jpeg gif webp svg avif bmp ico mp4 mov webm m4v mp3 wav m4a ogg flac",
                 "markdown": "md markdown", "pdf": "pdf"}
+    text = json.loads((REPO / "plugins/text-editor/plugin.json").read_text())
+    required["text-editor"] = " ".join(t["extension"] for t in text["extensions"]["work-system"]["fileTypes"])
     for name, types in required.items():
         extensions = types.split()
         package = root / "plugins" / name
@@ -88,9 +90,9 @@ def check(root):
     index = json.loads(accepted)
     assert index["commit"] == run(root, "git", "rev-parse", "HEAD")
     packages = {p["name"]: p["treeSha"] for p in index["packages"]}
-    assert set(packages) == {"markdown", "media", "pdf"}
+    assert set(packages) == {"markdown", "media", "pdf", "text-editor"}
     assert packages["media"] == run(root, "git", "rev-parse", "HEAD:plugins/media")
-    for name in ("markdown", "pdf"):
+    for name in ("markdown", "pdf", "text-editor"):
         output = catalog / name
         assert (output / "assets/fixture.worker.mjs").read_text() == "/* pinned worker */"
         assert sorted(p.name for p in output.iterdir()) == ["assets", "file.html", "global.html", "plugin.json", "preview.html"]
@@ -166,4 +168,4 @@ if __name__ == "__main__":
         root = Path(directory) / "release"
         root.mkdir()
         check(root)
-    print("Verified three pinned packages, extension coverage, worker bytes, Git hashes, deployed history and failure preservation.")
+    print("Verified four pinned packages, extension coverage, worker bytes, Git hashes, deployed history and failure preservation.")

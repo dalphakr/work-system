@@ -12,6 +12,8 @@ import {
   markdownPlugin,
   mediaPlugin,
   pdfPlugin,
+  textEditorPlugin,
+  useTextEditorSettings,
 } from "@work-system/ui/patterns/plugin/plugin.fixtures";
 import { PluginIcon } from "@work-system/ui/patterns/plugin/plugin-icon";
 import type { PluginConnection } from "@work-system/ui/patterns/plugin/plugin-types";
@@ -656,6 +658,42 @@ export const BuiltInMedia: Story = {
       await expect(canvas.getByText(extension)).toBeInTheDocument();
     }
   },
+};
+
+function TextEditorSettings({ minimap = true }: { minimap?: boolean }) {
+  const settings = useTextEditorSettings({ minimap });
+  return (
+    <DetailsWindow
+      content={ready(builtInDetailsFor(textEditorPlugin))}
+      section="settings"
+      displaySettings={settings}
+    />
+  );
+}
+
+export const BuiltInTextEditor: Story = {
+  render: () => <TextEditorSettings />,
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("tab", { name: "Settings" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(
+      canvas.queryByRole("tab", { name: "Releases" }),
+    ).not.toBeInTheDocument();
+    const numbers = canvas.getByRole("switch", { name: "Line numbers" });
+    const map = canvas.getByRole("switch", { name: "Minimap" });
+    await expect(numbers).toBeChecked();
+    await expect(map).toBeChecked();
+    await userEvent.click(numbers);
+    await expect(numbers).not.toBeChecked();
+    await expect(map).toBeChecked();
+    await userEvent.click(numbers);
+  },
+};
+
+export const BuiltInTextEditorMinimapOff: Story = {
+  render: () => <TextEditorSettings minimap={false} />,
 };
 
 function pdfDetails(isDefault: boolean) {

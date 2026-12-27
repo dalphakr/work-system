@@ -4,13 +4,15 @@ import {
   james,
   jinsu,
 } from "@work-system/ui/patterns/thread/thread.fixtures";
-import type {
-  BuiltInPluginDetails,
-  PluginDetailsFileType,
+import {
+  type BuiltInPluginDetails,
+  type PluginDetailsFileType,
+  PluginDisplaySettings,
 } from "@work-system/ui/screens/plugin/plugin-details-screen";
 import {
   Building2Icon,
   CalendarDaysIcon,
+  FileCodeIcon,
   FileImageIcon,
   FileTextIcon,
   HandshakeIcon,
@@ -19,6 +21,7 @@ import {
   ReceiptTextIcon,
   TimerIcon,
 } from "lucide-react";
+import { useState } from "react";
 import { fn } from "storybook/test";
 import type { CrmCompany } from "./crm-example";
 import type { BuiltInPackageKey, CustomAppsPlugin } from "./custom-apps-menu";
@@ -78,13 +81,55 @@ export const pdfPlugin = {
   description: "Read PDF files.",
   version: "0.1.0",
 } as const satisfies PluginIdentity & { description: string; version: string };
+export const textEditorPlugin = {
+  name: "text-editor",
+  displayName: "Text Editor",
+  icon: <FileCodeIcon />,
+  description:
+    "Read and edit code and plain text with syntax highlighting, line numbers and a minimap.",
+  version: "0.1.0",
+} as const satisfies PluginIdentity & { description: string; version: string };
+
+const textEditorOptions = [
+  {
+    key: "lineNumbers",
+    label: "Line numbers",
+    description: "Show the number of each line on the left.",
+    default: true,
+  },
+  {
+    key: "minimap",
+    label: "Minimap",
+    description:
+      "Show an outline of the whole file on the right. Hidden when the editor is narrower than 600 px.",
+    default: true,
+  },
+];
+
+export function useTextEditorSettings(initial: Record<string, boolean> = {}) {
+  const [values, setValues] = useState(initial);
+  return (
+    <PluginDisplaySettings
+      options={textEditorOptions}
+      values={values}
+      onChange={(key, value) =>
+        setValues((current) => ({ ...current, [key]: value }))
+      }
+    />
+  );
+}
 
 export const customAppsActions = {
   onAddPlugin: fn<() => void>(),
   onLoadFromFolder: fn<() => void>(),
 };
 
-export const builtInPlugins = [markdownPlugin, mediaPlugin, pdfPlugin] as const;
+export const builtInPlugins = [
+  markdownPlugin,
+  mediaPlugin,
+  pdfPlugin,
+  textEditorPlugin,
+] as const;
 export const builtInInstallations = builtInPlugins.map(
   (plugin) =>
     ({
@@ -107,6 +152,11 @@ const builtInFileTypes: Record<BuiltInPackageKey, Record<string, string[]>> = {
     Audio: ["mp3", "wav", "m4a", "ogg", "flac"],
   },
   pdf: { PDF: ["pdf"] },
+  "text-editor": {
+    "TS file": ["ts"],
+    "TXT file": ["txt"],
+    "YAML file": ["yaml"],
+  },
 };
 
 export function builtInDetailsFor(

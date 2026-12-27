@@ -1,4 +1,4 @@
-import { type BigIntStats, constants } from "node:fs";
+import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
@@ -6,6 +6,7 @@ import {
   type pluginLocalReferenceCheck,
 } from "@work-system/protocol/plugins";
 import { z } from "zod";
+import { fileStamp } from "../file-access.ts";
 import { LocalError } from "../http.ts";
 import { git } from "../lifetime.ts";
 import {
@@ -296,9 +297,7 @@ export class PluginFileScope {
   }
 }
 
-export function fileStamp(info: BigIntStats) {
-  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
-}
+export { fileStamp };
 
 // Stream the verified descriptor even if the path is renamed later.
 export async function openRegular(path: string) {

@@ -3,6 +3,7 @@ packages:
   - "packages/*"
   - "plugins/markdown"
   - "plugins/pdf"
+  - "plugins/text-editor"
 
 allowBuilds:
   "@google/genai@1.52.0": false
@@ -68,6 +69,7 @@ minimumReleaseAgeExclude:
 
 # Limit out-of-range upgrades to the parents that still require affected versions.
 overrides:
+  "monaco-editor@0.58.0>dompurify": "3.5.2"
   "micromark-extension-math@3.1.0>katex": "0.18.2"
   "@esbuild-kit/core-utils@3.3.2>esbuild": "0.25.12"
   "@joshwooding/vite-plugin-react-docgen-typescript@0.7.0>glob": "14.0.9"

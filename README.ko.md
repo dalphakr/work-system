@@ -14,6 +14,7 @@
   <a href="#시작하기">시작하기</a> ·
   <a href="https://work-system.dalpha.so/ko/">데모</a> ·
   <a href="https://work-system.dalpha.so/ko/docs/">사용 가이드</a> ·
+  <a href="https://github.com/dalphakr/work-system-plugin">플러그인</a> ·
   <a href="#라이선스">라이선스</a> ·
   <a href="README.md">English</a>
 </p>

@@ -1,0 +1,77 @@
+@import "@work-system/ui/styles/globals.css";
+
+@layer base {
+  html,
+  body,
+  #root {
+    @apply h-full min-h-0;
+  }
+  #root {
+    @apply flex min-w-0 flex-col;
+  }
+}
+
+.te {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.te-preview {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+.monaco-editor,
+.monaco-editor .margin,
+.monaco-editor-background {
+  background: var(--background);
+}
+#root .monaco-editor .find-widget {
+  font-family: var(--font-sans);
+  border-radius: 0 0 8px 8px;
+  box-shadow:
+    0 4px 6px -1px rgb(0 0 0 / 0.1),
+    0 0 0 1px var(--border);
+}
+.monaco-editor .find-widget .monaco-inputbox {
+  border-radius: 6px;
+}
+.monaco-editor .ws-anchor-line {
+  background: #dfebff8c;
+}
+.dark .monaco-editor .ws-anchor-line {
+  background: #19283c8c;
+}
+#root .monaco-editor .ws-anchor-num {
+  color: #0066cc;
+}
+.dark #root .monaco-editor .ws-anchor-num {
+  color: #0a84ff;
+}
+.monaco-editor .monaco-editor-overlaymessage .message {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+[data-minimap="false"] .monaco-editor .minimap,
+.te-preview .monaco-editor .cursors-layer,
+.te-preview .monaco-editor .monaco-editor-overlaymessage {
+  display: none;
+}
+[data-minimap="true"] .monaco-editor .minimap {
+  border-left: 1px solid transparent;
+}
+
+/* Monaco scrolls the text behind its fading scrollbar. Keep the track
+   opaque even when the thumb is hidden. Match verticalScrollbarSize. */
+.monaco-editor .editor-scrollable::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 10px;
+  z-index: 1;
+  background: var(--vscode-editor-background, var(--background));
+  pointer-events: none;
+}

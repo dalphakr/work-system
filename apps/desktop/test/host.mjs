@@ -88,6 +88,10 @@ async function sessionHost(t) {
       return;
     }
     if (command === "me.get") {
+      if (session.holdPeer && req.headers.cookie === "session=peer") {
+        session.holdPeer(res);
+        return;
+      }
       if (session.meUnavailable) return req.socket.destroy();
       if (req.headers.cookie !== "session=test" || !session.active)
         return res.writeHead(401).end("{}");
@@ -106,7 +110,11 @@ async function sessionHost(t) {
   const target = `http://127.0.0.1:${server.address().port}`;
   const host = spawn(node, [join(resources, "host.mjs"), target], {
     stdio: ["pipe", "pipe", "inherit"],
-    env: { ...process.env, WORK_SYSTEM_LOCAL_DATA_DIR: join(dir, "data") },
+    env: {
+      ...process.env,
+      WORK_SYSTEM_LOCAL_DATA_DIR: join(dir, "data"),
+      WORK_SYSTEM_DESKTOP_STATE_DIR: join(dir, "layouts"),
+    },
   });
   const exit = once(host, "exit");
   t.after(async () => {
@@ -128,7 +136,7 @@ async function sessionHost(t) {
     host.stdin.write(`${JSON.stringify(msg)}\n`);
     return line();
   };
-  const { origin } = await line();
+  const { origin, cookiePrefix } = await line();
   const post = (name, from, cookie = "", headers = {}) =>
     fetch(`${origin}/api/commands/${name}`, {
       method: "POST",
@@ -143,6 +151,7 @@ async function sessionHost(t) {
   return {
     session,
     receivedRunHeaders,
+    cookiePrefix,
     target,
     origin,
     post,
@@ -454,8 +463,8 @@ test("workspace cookies bind one sidecar and sign-out revokes it", {
   assert.equal(profile.origin, target);
   let snapshot;
   for (let i = 0; i < 40; i++) {
-    snapshot = (await ask({ type: "snapshot" })).result;
-    if (snapshot?.registrations.length) break;
+    snapshot = (await ask({ type: "snapshot", cookie })).result;
+    if (snapshot?.registrations[0]?.notifications === 4) break;
     await new Promise((r) => setTimeout(r, 25));
   }
   assert.deepEqual(snapshot.active, {
@@ -472,7 +481,7 @@ test("workspace cookies bind one sidecar and sign-out revokes it", {
   assert.equal((await fetch(revokePage)).status, 404);
   assert.ok((await ask({ type: "discover", cookie })).error);
   await assert.rejects(ping);
-  assert.equal((await ask({ type: "snapshot" })).result, null);
+  assert.equal((await ask({ type: "snapshot", cookie })).result, null);
   assert.ok(
     events.some((e) => e.event === "ended" && e.record.memberId === "member-1"),
   );
@@ -588,7 +597,10 @@ test("removing a device registration preserves a signed-in peer's local work", {
     await readFile(join(directory(broken), "private.sqlite"), "utf8"),
     "unreadable fixture",
   );
-  assert.equal((await ask({ type: "snapshot" })).result.active.origin, target);
+  assert.equal(
+    (await ask({ type: "snapshot", cookie })).result.active.origin,
+    target,
+  );
   assert.equal((await post("me.get", origin, cookie)).status, 200);
   assert.equal((await remove(selected, changed)).result.removed, true);
   assert.equal((await post("me.get", origin, cookie)).status, 401);
@@ -735,7 +747,7 @@ test("host reports renamed workspaces on connect, restore, and workspace.updated
   });
   let snapshot;
   for (let i = 0; i < 60; i++) {
-    snapshot = (await ask({ type: "snapshot" })).result;
+    snapshot = (await ask({ type: "snapshot", cookie })).result;
     if (
       snapshot?.registrations.length === 2 &&
       sockets.has("session=active") &&
@@ -768,7 +780,7 @@ test("host reports renamed workspaces on connect, restore, and workspace.updated
     }),
   );
   for (let i = 0; i < 60; i++) {
-    snapshot = (await ask({ type: "snapshot" })).result;
+    snapshot = (await ask({ type: "snapshot", cookie })).result;
     const activeRow = snapshot?.registrations.find(
       (r) => r.workspaceId === "workspace-1",
     );
@@ -787,4 +799,108 @@ test("host reports renamed workspaces on connect, restore, and workspace.updated
         e.record.workspaceName === "Live Name",
     ),
   );
+});
+
+test("a verified switch returns all saved rows before any peer connects and prunes stale rows", {
+  timeout: 20000,
+}, async (t) => {
+  const { session, ask, origin, cookiePrefix, target, post } =
+    await sessionHost(t);
+  const current = {
+    origin: target,
+    workspaceId: "workspace-1",
+    memberId: "member-1",
+    workspaceName: "Fixture",
+    memberEmail: "member@example.test",
+  };
+  const peer = {
+    ...current,
+    memberId: "peer",
+    memberEmail: "peer@example.test",
+  };
+  const signedOut = {
+    ...current,
+    origin: "https://other.example",
+    signedIn: false,
+  };
+  const record = { ...current, slot: "legacy", cookie: "session=test" };
+  const cookie = cookiePrefix + record.cookie;
+  const snapshot = async (value = cookie) =>
+    (await ask({ type: "snapshot", cookie: value })).result;
+  session.active = true;
+  await ask({
+    type: "initializeRegistration",
+    record,
+    menu: [
+      {
+        ...peer,
+        signedIn: true,
+        notifications: 77,
+        slot: "peer",
+        cookie: "private",
+      },
+      signedOut,
+      { ...current, signedIn: true },
+    ],
+  });
+  assert.equal(await snapshot(), null);
+  const key = 'work-system:shell:v1:["workspace-1","member-1"]';
+  await ask({
+    type: "saveShell",
+    shells: { [key]: "{}" },
+    cookie,
+    required: true,
+  });
+  const open = async () =>
+    (await fetch(origin, { headers: { cookie } })).text();
+  session.meUnavailable = true;
+  await open();
+  assert.equal(await snapshot(), null);
+  session.meUnavailable = false;
+  assert.doesNotMatch(await open(), /peer@example/);
+  assert.equal(await snapshot(""), null);
+  assert.equal(await snapshot(`${cookiePrefix}session=other`), null);
+  const warm = await snapshot();
+  assert.deepEqual(
+    warm.registrations.map((r) => [r.memberEmail, r.signedIn, r.notifications]),
+    [
+      [peer.memberEmail, true, 0],
+      [current.memberEmail, false, 0],
+      [current.memberEmail, true, 0],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(warm), /cookie|slot|documentDeviceKey/);
+
+  const held = Promise.withResolvers();
+  session.holdPeer = held.resolve;
+  await ask({ type: "register", cookie });
+  await ask({
+    type: "restore",
+    records: [
+      { ...peer, slot: "peer", cookie: "session=peer" },
+      { ...signedOut, cookie: "" },
+    ],
+    order: [signedOut, current, peer],
+  });
+  const delayed = await held.promise;
+  const rows = async () => (await snapshot()).registrations;
+  assert.deepEqual(
+    (await rows()).map((r) => r.memberId),
+    ["member-1", "member-1", "peer"],
+  );
+  assert.equal((await rows())[2].notifications, 0);
+  await ask({ type: "restore", records: [], order: [current] });
+  delayed.end(
+    '{"member":{"id":"peer"},"workspace":{"id":"workspace-1","name":"Late"}}',
+  );
+  await ask({
+    type: "updateVerifiedOrigins",
+    key: current,
+    origins: ["https://new.example"],
+  });
+  assert.equal((await rows()).length, 1);
+  assert.deepEqual((await rows())[0].verifiedOrigins, ["https://new.example"]);
+  assert.equal(await snapshot(`${cookiePrefix}session=other`), null);
+  assert.equal((await post("auth.signOut", origin, cookie)).status, 200);
+  assert.equal(await snapshot(), null);
 });

@@ -1,9 +1,35 @@
 import { pluginCommands } from "@work-system/protocol/plugins";
 import { callCommand } from "../../api.ts";
 import { localCommand } from "../local/client.ts";
+import type { FileTypeChoice } from "../local/dev-file-types.ts";
 import type { PluginItem, PluginView, Source } from "./gateway.ts";
 
 type FileType = Pick<PluginItem["fileTypes"][number], "kind" | "extension">;
+
+// A built-in app mark identifies the editor, not every language it opens.
+export function fileIconPath(
+  item: PluginItem,
+  type: PluginItem["fileTypes"][number],
+) {
+  const path = type.icon ?? (item.builtIn ? null : item.icon);
+  return path?.toLowerCase().endsWith(".svg") ? path : undefined;
+}
+
+// Only for ordinary files. Folder choices already reflect template checks in
+// groupProjectChanges. Match chooseFile's first eligible fallback in one pass.
+export function defaultFileIcons(types: readonly FileTypeChoice[]) {
+  const byExtension = new Map<string, FileTypeChoice>();
+  for (const type of types) {
+    if (type.kind !== "file") continue;
+    const previous = byExtension.get(type.extension);
+    if (!previous || (!previous.isDefault && type.isDefault))
+      byExtension.set(type.extension, type);
+  }
+  return (path: string) => {
+    const extension = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase();
+    return extension ? byExtension.get(extension) : undefined;
+  };
+}
 
 /** Capture the type of the release that opened this grant. */
 export function openedFileType(
@@ -29,8 +55,7 @@ export function openedFileType(
   if (!kind) return;
   if (matches) {
     const type = matches.find((t) => t.kind === kind);
-    if (!type || !(type.icon ?? item?.icon)?.toLowerCase().endsWith(".svg"))
-      return;
+    if (!type || !item || !fileIconPath(item, type)) return;
   }
   return { kind, extension };
 }
@@ -43,8 +68,7 @@ export function declaredFileType(
   const extension = /\.([a-z0-9]+)$/i.exec(path ?? "")?.[1]?.toLowerCase();
   const matches = item.fileTypes.filter((type) => type.extension === extension);
   const type = matches.length === 1 ? matches[0] : undefined;
-  if (!type || !(type.icon ?? item.icon)?.toLowerCase().endsWith(".svg"))
-    return;
+  if (!type || !fileIconPath(item, type)) return;
   return { kind: type.kind, extension: type.extension };
 }
 

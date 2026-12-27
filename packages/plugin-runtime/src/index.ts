@@ -1,3 +1,4 @@
+export { editorResponse } from "./editor.ts";
 export { PluginRuntimeError } from "./error.ts";
 export {
   type InputTarget,

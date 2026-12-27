@@ -13,6 +13,7 @@
   <a href="#get-started">Get started</a> ·
   <a href="https://work-system.dalpha.so/">Demo</a> ·
   <a href="https://work-system.dalpha.so/docs/">Docs</a> ·
+  <a href="https://github.com/dalphakr/work-system-plugin">Plugins</a> ·
   <a href="#license">License</a> ·
   <a href="README.ko.md">한국어</a>
 </p>

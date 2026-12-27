@@ -38,6 +38,7 @@ import {
   pullActivities,
   repositoryGrants,
 } from "@work-system/db/schema/projects";
+import { builtinExtensions } from "@work-system/plugin-runtime";
 import { pluginCommands } from "@work-system/protocol/plugins";
 import { fileCommands } from "@work-system/protocol/projects";
 import { and, eq } from "drizzle-orm";
@@ -2949,23 +2950,16 @@ test("immutable releases, real sandbox and caller-scoped MCP bridge", {
       ["--git-dir", catalogGit, "--work-tree", root, ...args],
       { cwd: root, encoding: "utf8" },
     ).trim();
-  for (const name of ["markdown", "pdf"]) {
+  for (const name of ["markdown", "pdf", "text-editor"]) {
     const root = join(includedDir, name);
     const fixture = structuredClone(staticManifest);
     fixture.name = name;
-    fixture.extensions["work-system"].fileTypes[0].extension =
-      name === "pdf" ? "pdf" : "md";
-    fixture.extensions["work-system"].screens[0].extensions = [
-      fixture.extensions["work-system"].fileTypes[0].extension,
-    ];
-    if (name === "markdown") {
-      const settings = fixture.extensions["work-system"];
-      settings.fileTypes.push({
-        ...settings.fileTypes[0],
-        extension: "markdown",
-      });
-      settings.screens[0].extensions.push("markdown");
-    }
+    const settings = fixture.extensions["work-system"];
+    settings.fileTypes = builtinExtensions[name].map((extension) => ({
+      ...settings.fileTypes[0],
+      extension,
+    }));
+    settings.screens[0].extensions = [...builtinExtensions[name]];
     const views = fixture.extensions["work-system"].screens;
     views.push(
       { ...views[0], type: "preview" },
@@ -2977,7 +2971,7 @@ test("immutable releases, real sandbox and caller-scoped MCP bridge", {
       await writeFile(path, file.bytes);
     }
   }
-  async function pack(commit, names = ["markdown", "media", "pdf"]) {
+  async function pack(commit, names = Object.keys(builtinExtensions)) {
     const packages = [];
     for (const name of names) {
       const root = join(includedDir, name);
@@ -3071,7 +3065,7 @@ test("immutable releases, real sandbox and caller-scoped MCP bridge", {
   ]);
   assert.deepEqual(
     (await builtins()).map((p) => p.name),
-    ["media", "old-markdown", "work-system-pdf-2"],
+    ["media", "old-markdown", "text-editor", "work-system-pdf-2"],
   );
   assert.equal(
     (await call(owner, "plugin.get", { pluginId: mdId })).builtIn,
@@ -3322,6 +3316,21 @@ test("immutable releases, real sandbox and caller-scoped MCP bridge", {
     channelId: dm.id,
     body: "[text](attachment://" + textId + ")",
   });
+  const textEditor = (await builtins()).find((p) => p.name === "text-editor");
+  assert.ok(textEditor);
+  for (const args of [{ attachmentId: textId }, plain]) {
+    assert.deepEqual(await call(owner, "plugin.resolveAttachment", args), {
+      viewer: {
+        pluginId: textEditor.id,
+        releaseId: textEditor.activeReleaseId,
+        preview: { header: true },
+      },
+    });
+  }
+  // Keep exercising the small-text fallback on hosts without a text handler.
+  const textEnabled = (enabled) =>
+    db.update(plugins).set({ enabled }).where(eq(plugins.id, textEditor.id));
+  await textEnabled(false);
   assert.deepEqual(
     await call(owner, "plugin.resolveAttachment", { attachmentId: textId }),
     { viewer: null },
@@ -3334,6 +3343,7 @@ test("immutable releases, real sandbox and caller-scoped MCP bridge", {
   assert.equal(viewer, null);
   assert.equal(opening.text, "abc");
   assert.equal(opening.file.id, textId);
+  await textEnabled(true);
   await call(member, "thread.update", {
     threadId: textPost.id,
     body: "Attachment removed",

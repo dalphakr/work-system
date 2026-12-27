@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import {
   repositoryGrants,
 } from "@work-system/db/schema/projects";
 import { prepare } from "@work-system/plugin-runtime";
+import { eq } from "drizzle-orm";
 import { makeRegistry } from "../../commands.js";
 import { context } from "../../context.js";
 import { requests } from "../account/request.ts";
@@ -218,7 +219,35 @@ test("plugin screens read lists and records only inside their PB-07 range (07 PB
     body: "Reply in the DM",
   });
 
-  const view = (await jinsu.openView({ entrypoint: "global" })).viewId;
+  const first = await jinsu.openView({ entrypoint: "global" });
+  const cachedEditor = {
+    releaseId,
+    uri: first.resource.uri,
+    sha256: createHash("sha256").update(first.resource.text).digest("hex"),
+  };
+  assert.equal(first.editor.sha256, cachedEditor.sha256);
+  assert.equal(first.editor.reused, false);
+  const second = await jinsu.openView({ entrypoint: "global", cachedEditor });
+  assert.equal(second.resource.text, "");
+  assert.equal(second.editor.reused, true);
+  assert.notEqual(second.viewId, first.viewId);
+  const view = second.viewId;
+  for (const mismatch of [
+    { releaseId: randomUUID() },
+    { uri: "ui://other/screen" },
+    { sha256: "0".repeat(64) },
+  ]) {
+    const miss = await jinsu.openView({
+      entrypoint: "global",
+      cachedEditor: { ...cachedEditor, ...mismatch },
+    });
+    assert.equal(miss.editor.reused, false);
+    assert.equal(miss.resource.text, first.resource.text);
+  }
+  await assert.rejects(
+    anna.openView({ entrypoint: "thread", threadId: draft.id, cachedEditor }),
+    missing,
+  );
   const dmView = (
     await jinsu.openView({ entrypoint: "thread", threadId: direct.id })
   ).viewId;
@@ -367,9 +396,27 @@ test("plugin screens read lists and records only inside their PB-07 range (07 PB
     room.id,
   );
 
+  // A repair can replace the bytes without changing the release ID.
+  const replacement = "<!doctype html><title>Repaired</title>";
+  await db
+    .update(pluginReleases)
+    .set({
+      files: { "ui/screen.html": Buffer.from(replacement).toString("base64") },
+    })
+    .where(eq(pluginReleases.id, releaseId));
+  const repaired = await jinsu.openView({ entrypoint: "global", cachedEditor });
+  assert.equal(repaired.resource.text, replacement);
+  assert.equal(repaired.editor.reused, false);
+
   // Another member's token never reads through Jinsu's view.
   await assert.rejects(
     anna.host(view, "later.list"),
     (e) => e.code === "forbidden" && e.status === 403,
+  );
+
+  await db.delete(plugins).where(eq(plugins.id, plugin.id));
+  await assert.rejects(
+    jinsu.openView({ entrypoint: "global", cachedEditor }),
+    missing,
   );
 });

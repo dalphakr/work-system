@@ -66,12 +66,8 @@ pub struct Summary {
 }
 
 impl Summary {
-    fn display(
-        &self,
-        active: Option<&(String, String)>,
-        used: &serde_json::Map<String, Value>,
-    ) -> Value {
-        let mut row = json!({
+    fn menu_row(&self) -> Value {
+        json!({
             "origin": self.key.origin,
             "workspaceId": self.key.workspace_id,
             "memberId": self.key.member_id,
@@ -80,7 +76,15 @@ impl Summary {
             "signedIn": self.signed_in.unwrap_or(true),
             "verifiedOrigins": self.verified_origins,
             "hasServerIdentity": self.server_identity.is_some(),
-        });
+        })
+    }
+
+    fn display(
+        &self,
+        active: Option<&(String, String)>,
+        used: &serde_json::Map<String, Value>,
+    ) -> Value {
+        let mut row = self.menu_row();
         // Rows from builds that stored the slot only inside the credential cannot report these fields.
         if let Some(slot) = &self.slot {
             row["current"] = json!(active == Some(&(self.key.origin.clone(), slot.clone())));
@@ -187,9 +191,11 @@ fn write(key: &Key, row: Option<&Record>) -> Result<(), String> {
 }
 // Other registrations supply a login hint and key to their origin's native host.
 // Their session cookies stay in the vault.
-pub fn document_devices(origin: &str) -> Vec<Value> {
-    list()
-        .unwrap_or_default()
+pub fn registration_bootstrap(origin: &str) -> (Vec<Value>, Vec<Value>) {
+    let rows = list().unwrap_or_default();
+    // Reuse the same ordered attributes. The menu must never receive a slot or device key.
+    let menu = rows.iter().map(Summary::menu_row).collect();
+    let devices = rows
         .into_iter()
         .filter(|row| row.key.origin == origin)
         .filter_map(|row| {
@@ -203,7 +209,8 @@ pub fn document_devices(origin: &str) -> Vec<Value> {
                 "documentDeviceKey": key,
             }))
         })
-        .collect()
+        .collect();
+    (devices, menu)
 }
 
 pub fn remember(record: &Record) -> Result<(), String> {
@@ -462,6 +469,7 @@ pub fn bind_session(window: &WebviewWindow, member: Option<&str>) -> Result<(), 
         return Ok(());
     }
     let mut watchers = Vec::new();
+    let mut order = Vec::new();
     for row in list()? {
         // Restore other unread subscriptions only after the active session is bound, without UI.
         if row.key != record.key {
@@ -475,10 +483,11 @@ pub fn bind_session(window: &WebviewWindow, member: Option<&str>) -> Result<(), 
             watcher.document_device_bound = false;
             watchers.push(watcher);
         }
+        order.push(row.key);
     }
     let mut guard = session.lock().map_err(|_| "Workspace unavailable.")?;
     if let Some(host) = guard.as_mut() {
-        host.send(json!({"type":"restore","records":watchers}))?;
+        host.send(json!({"type":"restore","records":watchers,"order":order}))?;
         host.unread_restored = true;
     }
     Ok(())
@@ -580,6 +589,29 @@ mod tests {
             server_identity: None,
             verified_origins: vec![],
         }
+    }
+
+    #[test]
+    fn menu_rows_only_include_display_attributes() {
+        let mut row = sample_summary(Some("Saved"));
+        row.signed_in = Some(false);
+        row.server_identity = Some(ServerIdentity {
+            public_key: "identity".into(),
+            fingerprint: "fingerprint".into(),
+        });
+        assert_eq!(
+            row.menu_row(),
+            json!({
+                "origin": row.key.origin,
+                "workspaceId": row.key.workspace_id,
+                "memberId": row.key.member_id,
+                "workspaceName": "Saved",
+                "memberEmail": "member@example.test",
+                "signedIn": false,
+                "verifiedOrigins": [],
+                "hasServerIdentity": true,
+            })
+        );
     }
 
     #[test]

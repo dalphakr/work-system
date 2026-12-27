@@ -177,6 +177,26 @@ export const WorkspaceInstalling: Story = {
   render: () => <Workspace content={appCreated} waitingFor="install" />,
 };
 
+const teamspace = { login: "teamspace" };
+const pendingRequest = {
+  ...appCreated,
+  installationRequests: [teamspace],
+};
+
+export const WorkspaceInstallationRequested: Story = {
+  render: () => (
+    <Workspace content={{ ...appCreated, installationRequested: true }} />
+  ),
+};
+
+export const WorkspaceWaitingForApproval: Story = {
+  render: () => <Workspace content={pendingRequest} />,
+};
+
+export const WorkspaceCheckingApproval: Story = {
+  render: () => <Workspace content={pendingRequest} checkingRequests />,
+};
+
 export const WorkspaceInstallFailed: Story = {
   render: () => (
     <Workspace
@@ -209,6 +229,54 @@ const awaitingDelivery: WorkspaceGitHubSettingsContent = {
   ...installed,
   installations: [{ ...personalInstallation, repositories: 1 }],
   delivery: "polling",
+};
+
+const projectFlow = {
+  ...awaitingDelivery,
+  installations: [
+    { id: "project-flow", account: { login: "project-flow" }, repositories: 1 },
+  ],
+};
+
+export const WorkspaceAnotherRequest: Story = {
+  render: () => (
+    <Workspace
+      content={{ ...projectFlow, installationRequested: true }}
+      webhookControls={<WebhookExample />}
+    />
+  ),
+};
+
+export const WorkspaceMultipleRequests: Story = {
+  globals: narrow,
+  render: () => (
+    <Workspace
+      content={{
+        ...projectFlow,
+        installationRequests: [
+          { login: "work-system-engineering-north-america-design-team" },
+          teamspace,
+        ],
+      }}
+      webhookControls={<WebhookExample />}
+    />
+  ),
+};
+
+export const WorkspaceRequestApproved: Story = {
+  render: () => (
+    <Workspace
+      content={{
+        ...projectFlow,
+        installationRequests: [],
+        installations: [
+          ...projectFlow.installations,
+          { id: "teamspace", account: teamspace, repositories: 2 },
+        ],
+      }}
+      webhookControls={<WebhookExample />}
+    />
+  ),
 };
 
 async function receiveChanges(canvasElement: HTMLElement) {

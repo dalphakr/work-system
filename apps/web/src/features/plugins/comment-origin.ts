@@ -178,6 +178,7 @@ export async function checkoutStamp(
     .object({ folderPath: z.string().min(1), branch: z.string().min(1) })
     .parse(
       await localCommand("local.getStatus", {
+        checkoutOnly: true,
         projectId: target.projectId,
         expectedMemberId: memberId,
         expectedWorkspaceId: workspaceId,

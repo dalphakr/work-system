@@ -6,6 +6,7 @@ import {
   pluginCommands as commands,
   pluginBridge,
   pluginBridgeResults,
+  pluginGlobalFileListInput,
   pluginItem,
   pluginOpenInput,
   type pluginOpenResult,
@@ -75,20 +76,50 @@ export type EmbedDeclaration = Pick<
   z.input<typeof pluginOpenInput>,
   "referenceId" | "remoteFileEmbed"
 >;
+// Old tabs, Open With, and direct links can lack the tree selection. Only
+// overlapping registrations need an extra check of the current working copy.
+async function localFileKind(
+  target: PluginTarget,
+  types: PluginItem["fileTypes"] | undefined,
+) {
+  if (target.fileSource !== "local" || !target.filePath || !target.projectId)
+    return;
+  const extension = target.filePath.split(".").at(-1)?.toLowerCase();
+  const matches = types?.filter((t) => t.extension === extension);
+  if (
+    !matches?.some((t) => t.kind === "folder") ||
+    !matches.some((t) => t.kind === "file")
+  )
+    return;
+  const info = z.object({ regular: z.boolean() }).parse(
+    await localCommand("local.files.info", {
+      projectId: target.projectId,
+      path: target.filePath,
+      ref: target.ref,
+    }),
+  );
+  return info.regular ? "file" : "folder";
+}
 export async function openView(
   target: PluginTarget,
   parentViewId?: string,
   size?: z.input<typeof pluginOpenInput>["size"],
   deviceReleaseId?: string,
-  declaration?: EmbedDeclaration,
+  options?: EmbedDeclaration & {
+    fileTypes?: PluginItem["fileTypes"];
+    fileKind?: "file" | "folder";
+  },
 ): Promise<PluginView> {
   const { source, ref, ...rest } = target;
+  const { fileTypes, fileKind, ...declaration } = options ?? {};
+  const kind = fileKind ?? (await localFileKind(target, fileTypes));
   const input = parseCommandInput(pluginOpenInput, {
     ...rest,
     // 06 FS-03: a pinned commit stays local on a device with a linked folder.
     ...(ref ? { ref } : {}),
     parentViewId,
     ...declaration,
+    ...(kind && { fileKind: kind }),
     size: target.entrypoint === "preview" ? size : undefined,
   });
   if (source === "installed" && !deviceReleaseId) {
@@ -133,12 +164,13 @@ export function viewGateway(
     hostViewId,
     linked && {
       uri: linked.resourceUri,
-      local: target.fileSource === "local",
+      kind: "kind" in linked ? linked.kind : undefined,
+      local: target.fileSource === "local" && !target.ref,
       writable: linked.writable && target.entrypoint === "file",
     },
     localCommand,
   );
-  const listLocalFiles = (input: z.output<typeof commands.listFiles.input>) =>
+  const listLocalFiles = (input: z.output<typeof pluginGlobalFileListInput>) =>
     localCommand(
       "local.customFile.listByExtension",
       {
@@ -210,6 +242,8 @@ export function viewGateway(
   }
   return {
     fileVersion: files.version,
+    sourceUri: files.sourceUri,
+    assertDocument: files.assertDocument,
     noteEdit: files.noteEdit,
     async draft(
       op: "keepDraft" | "readDraft" | "discardDraft",
@@ -238,13 +272,21 @@ export function viewGateway(
       check();
       return CallToolResultSchema.parse(result);
     },
-    async resource(uri: string, readSignal = signal) {
+    async resource(uri: string, readSignal = signal, withDraft = false) {
       check();
       const input = { viewId, uri };
       let result: unknown;
+      let localRead: Awaited<ReturnType<typeof files.read>> | undefined;
       const hostFile = uri.startsWith("ws-file://");
       if (linked && hostFile && target.fileSource === "local") {
-        result = await files.read(uri);
+        localRead = await files.read(uri, withDraft);
+        result = { contents: localRead.contents };
+      } else if (withDraft) {
+        throw new CommandError(
+          "forbidden",
+          "A local document is required.",
+          403,
+        );
       } else if (hostFile && globalFiles) {
         result = await globalFiles.read(
           uri,
@@ -267,7 +309,11 @@ export function viewGateway(
       }
       check();
       readSignal.throwIfAborted();
-      return ReadResourceResultSchema.parse(result);
+      return {
+        ...ReadResourceResultSchema.parse(result),
+        sourceVerified: localRead?.sourceVerified,
+        recovery: localRead?.recovery,
+      };
     },
     async media(
       input: { viewId: string; uri: string },
@@ -292,8 +338,11 @@ export function viewGateway(
         input.name === commands.listFiles.name &&
         (globalFiles || localFile)
       ) {
+        if (globalFiles)
+          return globalFiles.list(
+            parseCommandInput(pluginGlobalFileListInput, input.input),
+          );
         const query = parseCommandInput(commands.listFiles.input, input.input);
-        if (globalFiles) return globalFiles.list(query);
         if (localFile && (builtinQueryFile || query.kind !== "folder"))
           return listProjectFiles(localFile, query);
       }

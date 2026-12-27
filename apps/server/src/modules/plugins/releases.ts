@@ -890,15 +890,34 @@ export async function activatePluginRelease(
   );
   return { pluginId: p.id, releaseId };
 }
+// Only package HTML, never a view, a tool result or a project file. The query
+// still checks the exact release row after the caller authorizes the target.
+// A repair can replace a bundled release in place, so check its PostgreSQL
+// row version too. CASE avoids extracting and transferring the large JSON
+// field again on a hit.
+const screens = new Map<string, { revision: string; content: string }>();
+const maxScreenBytes = 144 * 1024 * 1024;
+let screenBytes = 0;
+
 export async function readReleaseFile(
   ctx: CommandContext,
   pluginId: string,
   releaseId: string,
   path: string,
 ) {
+  const key = /\.html?$/i.test(path)
+    ? JSON.stringify([ctx.actor.workspaceId, pluginId, releaseId, path])
+    : undefined;
+  const cached = key && screens.get(key);
+  const content = sql<string | null>`${pluginReleases.files} ->> ${path}::text`;
   const [row] = await ctx.db
     .select({
-      content: sql<string | null>`${pluginReleases.files} ->> ${path}::text`,
+      revision: sql<string>`xmin::text`,
+      content: cached
+        ? sql<
+            string | null
+          >`case when xmin::text <> ${cached.revision} then ${content} end`
+        : content,
     })
     .from(pluginReleases)
     .where(
@@ -907,8 +926,24 @@ export async function readReleaseFile(
         eq(pluginReleases.id, releaseId),
       ),
     );
-  if (row?.content == null) throw missing();
-  return row.content;
+  if (!row) throw missing();
+  const bytes =
+    cached && row.revision === cached.revision ? cached.content : row.content;
+  if (bytes == null) throw missing();
+  if (key && bytes.length <= maxScreenBytes) {
+    // The release stores ASCII base64. A concurrent read may have filled
+    // this slot while the query was running.
+    screenBytes -= screens.get(key)?.content.length ?? 0;
+    screens.delete(key);
+    screens.set(key, { revision: row.revision, content: bytes });
+    screenBytes += bytes.length;
+    for (const [id, screen] of screens) {
+      if (screenBytes <= maxScreenBytes && screens.size <= 32) break;
+      screenBytes -= screen.content.length;
+      screens.delete(id);
+    }
+  }
+  return bytes;
 }
 export async function loadRuntime(
   ctx: CommandContext,

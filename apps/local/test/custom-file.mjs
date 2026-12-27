@@ -188,7 +188,14 @@ test("creating a custom file rejects names over 255 UTF-8 bytes and allows git-i
   const files = [
     { path: "profile.md", data: Buffer.from("# Company\n").toString("base64") },
   ];
-  rt.sync.post = async (name) => {
+  rt.sync.post = async (name, input) => {
+    if (name === "projects.files.verifyAccess")
+      return {
+        id: input.projectId,
+        repository: "fixture/companies",
+        workspaceId: "workspace",
+        memberId: "owner",
+      };
     if (name === "me.get")
       return { member: { id: "owner" }, workspace: { id: "workspace" } };
     if (name === "projects.get")

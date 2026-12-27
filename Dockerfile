@@ -5,7 +5,7 @@ ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH
 RUN npm install -g pnpm@12.23.0 && npm cache clean --force
 
-# Build bundled plugins (Markdown, Media, PDF) and release metadata when release
+# Build bundled plugins (Markdown, Media, PDF, Text Editor) and release metadata when release
 # identity build arguments are supplied.
 FROM base AS plugins-builder
 ARG WORK_SYSTEM_RELEASE_VERSION=""
@@ -26,10 +26,12 @@ COPY packages/protocol/package.json packages/protocol/package.json
 COPY packages/ui/package.json packages/ui/package.json
 COPY plugins/markdown/package.json plugins/markdown/package.json
 COPY plugins/pdf/package.json plugins/pdf/package.json
+COPY plugins/text-editor/package.json plugins/text-editor/package.json
 
 RUN if [ -n "$WORK_SYSTEM_RELEASE_VERSION" ] || [ -n "$WORK_SYSTEM_RELEASE_COMMIT" ]; then \
       pnpm \
         --filter @work-system/markdown-screen... \
+        --filter @work-system/text-editor-screen... \
         --filter @work-system/pdf-screen... \
         --filter @work-system/server... \
         install --frozen-lockfile; \
@@ -79,6 +81,7 @@ COPY packages/protocol/package.json packages/protocol/package.json
 COPY packages/ui/package.json packages/ui/package.json
 COPY plugins/markdown/package.json plugins/markdown/package.json
 COPY plugins/pdf/package.json plugins/pdf/package.json
+COPY plugins/text-editor/package.json plugins/text-editor/package.json
 
 RUN pnpm --filter @work-system/server... install --frozen-lockfile --prod
 

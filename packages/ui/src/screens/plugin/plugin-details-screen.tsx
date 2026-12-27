@@ -29,6 +29,7 @@ import {
 } from "@work-system/ui/components/ui/item";
 import { Skeleton } from "@work-system/ui/components/ui/skeleton";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
+import { Switch } from "@work-system/ui/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -54,6 +55,10 @@ import {
   type PluginIdentity,
 } from "@work-system/ui/patterns/plugin/plugin-types";
 import {
+  description,
+  row,
+} from "@work-system/ui/screens/notifications/settings-row";
+import {
   TabHeader,
   type TabHeaderLayout,
 } from "@work-system/ui/shell/tab-header";
@@ -67,7 +72,7 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 /** Where the workspace obtains the plugin (PA-02, PA-16). */
 export type PluginDetailsSource =
@@ -183,6 +188,8 @@ export type PluginDetailsContent =
   | { state: "ready"; plugin: PluginDetails };
 
 export type PluginDetailsScreenProps = {
+  /** Personal settings for installations that declare display options. */
+  displaySettings?: ReactNode;
   packageNotice?: ReactNode;
   devicePermission?: ReactNode;
   sectionNotice?: ReactNode;
@@ -294,13 +301,14 @@ function ReadyDetails({
   plugin: PluginDetails;
 }) {
   const added = isAddedPlugin(plugin) ? plugin : undefined;
-  const showsSettings =
+  const showsInstallationSettings =
     added && (canManage || added.settings.runOn === "device");
   const sections: { value: PluginDetailsSection; label: string }[] = [
     { value: "overview", label: "Overview" },
   ];
   if (added) sections.push({ value: "releases", label: "Releases" });
-  if (showsSettings) sections.push({ value: "settings", label: "Settings" });
+  if (props.displaySettings || showsInstallationSettings)
+    sections.push({ value: "settings", label: "Settings" });
   const current = sections.some((tab) => tab.value === section)
     ? section
     : "overview";
@@ -340,7 +348,8 @@ function ReadyDetails({
       {current === "releases" && added && (
         <ReleasesSection plugin={added} canManage={canManage} {...props} />
       )}
-      {current === "settings" && added && (
+      {current === "settings" && props.displaySettings}
+      {current === "settings" && added && showsInstallationSettings && (
         <SettingsSection plugin={added} canManage={canManage} {...props} />
       )}
       {props.sectionNotice}
@@ -881,6 +890,52 @@ function formatReleaseSource(source: PluginRelease["source"]) {
     case "package":
       return source.hash.slice(0, 12);
   }
+}
+
+export type PluginDisplaySettingsProps = {
+  options: readonly {
+    key: string;
+    label: string;
+    description: string;
+    default: boolean;
+  }[];
+  values: Readonly<Record<string, boolean>>;
+  onChange: (key: string, value: boolean) => void;
+};
+
+export function PluginDisplaySettings({
+  options,
+  values,
+  onChange,
+}: PluginDisplaySettingsProps) {
+  const id = useId();
+  return (
+    <DetailsGroup title="Your settings">
+      <p className={`-mt-2 px-2 pb-1 ${description}`}>
+        Applies to your files on this device.
+      </p>
+      <div className="divide-y overflow-hidden rounded-lg border bg-card text-sm">
+        {options.map((option) => (
+          <div className={row} key={option.key}>
+            <div className="min-w-0 flex-1">
+              <p id={`${id}-${option.key}`} className="wrap-anywhere">
+                {option.label}
+              </p>
+              <p id={`${id}-${option.key}-hint`} className={description}>
+                {option.description}
+              </p>
+            </div>
+            <Switch
+              aria-labelledby={`${id}-${option.key}`}
+              aria-describedby={`${id}-${option.key}-hint`}
+              checked={values[option.key] ?? option.default}
+              onCheckedChange={(value) => onChange(option.key, value)}
+            />
+          </div>
+        ))}
+      </div>
+    </DetailsGroup>
+  );
 }
 
 function SettingsSection({

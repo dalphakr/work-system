@@ -89,9 +89,13 @@ import {
 } from "./features/local/agent-exit-confirm";
 import { hasLocalRuntime } from "./features/local/client";
 import { useInstalledCatalog } from "./features/plugins/catalog-data";
-import { InstalledAppIcon } from "./features/plugins/installed-app-icon";
+import {
+  InstalledAppIcon,
+  RestoredFileTabIcon,
+} from "./features/plugins/installed-app-icon";
 import { bindJobSession } from "./features/plugins/job-session";
 import { installedAppVisitId } from "./features/plugins/location";
+import { PluginImage } from "./features/plugins/plugin-image";
 import { useArchivedDatabases } from "./features/structured-data/queries";
 import {
   type FileEntry,
@@ -561,7 +565,8 @@ export function Workspace({
     project.data?.identifier ??
     (initialFile?.projectId === fileId ? initialFile?.identifier : undefined);
   // 07 PE-02: the address names an installed app once the catalog is known.
-  const installedApps = useInstalledCatalog(session).data;
+  const installedCatalog = useInstalledCatalog(session);
+  const installedApps = installedCatalog.data;
   const link = browserUrl(here, identifier);
   // The desktop webview keeps its local origin when recording the server route.
   const browserPath = link.pathname + link.search + link.hash;
@@ -1275,16 +1280,19 @@ export function Workspace({
                 ) : threadIcon && "icon" in threadIcon ? (
                   <ListTodo size={16} aria-hidden="true" />
                 ) : fileIcon ? (
-                  <span
-                    aria-hidden="true"
-                    data-file-tab-icon=""
-                    className="size-4 shrink-0 bg-current"
-                    style={{
-                      maskImage: `url("${fileIcon}")`,
-                      maskSize: "contain",
-                      maskRepeat: "no-repeat",
-                      maskPosition: "center",
-                    }}
+                  <PluginImage
+                    tab
+                    src={fileIcon}
+                    fallback={<FileIcon path={l.title ?? ""} />}
+                  />
+                ) : visit &&
+                  !selected &&
+                  !retainedNow.has(id) &&
+                  installedCatalog.isSuccess ? (
+                  <RestoredFileTabIcon
+                    location={l}
+                    session={session}
+                    installed={installedCatalog.data}
                   />
                 ) : DynamicIcon ? (
                   <DynamicIcon

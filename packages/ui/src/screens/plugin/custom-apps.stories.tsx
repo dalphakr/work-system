@@ -26,6 +26,8 @@ import {
   mediaPlugin,
   pdfPlugin,
   slidesPlugin,
+  textEditorPlugin,
+  useTextEditorSettings,
 } from "@work-system/ui/patterns/plugin/plugin.fixtures";
 import {
   AddPluginDialog,
@@ -52,6 +54,7 @@ import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { viewerSamples } from "./builtin-views.fixtures";
 import {
   PluginDetailsScreen,
+  type PluginDetailsSection,
   PluginDetailsTabHeader,
 } from "./plugin-details-screen";
 import {
@@ -107,6 +110,11 @@ const pdfGuide = createPluginListFile(
   viewerSamples.pdf.path,
   "2026-11-27T10:15:00Z",
 );
+const sourceFile = createPluginListFile(
+  projectA,
+  "src/app.ts",
+  "2026-11-27T10:30:00Z",
+);
 const flowImage = createPluginListFile(
   projectA,
   viewerSamples.image.path,
@@ -150,6 +158,7 @@ const globalLists = {
     recording,
   ]),
   pdf: fileList(pdfPlugin, [pdfGuide]),
+  "text-editor": fileList(textEditorPlugin, [sourceFile]),
 } satisfies Record<BuiltInPackageKey, PluginFilesContent>;
 
 const openFile = fn<(request: PluginFileOpenRequest) => void>();
@@ -160,7 +169,7 @@ function GlobalBody({ kind }: { kind: BuiltInPackageKey | "crm" }) {
     return <CrmCompanies companies={crmCompanies} view="list" />;
   return (
     <PluginFilesScreen
-      kind={kind}
+      kind={kind === "text-editor" ? "document" : kind}
       content={globalLists[kind]}
       query={query}
       onQueryChange={setQuery}
@@ -200,6 +209,8 @@ function CustomAppsWindow({
       plugins.filter((plugin) => plugin.pinned).map((plugin) => plugin.id),
   );
   const [menuAppId, setMenuAppId] = useState("custom-apps");
+  const [section, setSection] = useState<PluginDetailsSection>("overview");
+  const textSettings = useTextEditorSettings();
   const rows = plugins.map((entry) => ({
     ...entry,
     pinned: pinnedIds.includes(entry.id),
@@ -239,6 +250,7 @@ function CustomAppsWindow({
     onSelect?.(name, destination, id);
   };
   const details = (name: string, id: string) => {
+    setSection("overview");
     setLocation({ id, details: true });
     onOpenDetails?.(name, id);
   };
@@ -356,7 +368,11 @@ function CustomAppsWindow({
                   }
                 : { state: "loading" }
             }
-            section="overview"
+            section={section}
+            onSectionChange={setSection}
+            displaySettings={
+              builtIn === textEditorPlugin ? textSettings : undefined
+            }
             onOpen={() => setLocation({ id: shown.id, details: false })}
             onPinnedChange={(pinned) => pin(shown.name, pinned, shown.id)}
           />
@@ -628,6 +644,7 @@ export const BuiltInGlobals: Story = {
       [markdownPlugin, markdownGuide, "docs"],
       [mediaPlugin, recording, "docs/assets"],
       [pdfPlugin, pdfGuide, "docs"],
+      [textEditorPlugin, sourceFile, "src"],
     ] as const) {
       const row = menuRow(canvasElement, plugin.displayName);
       await userEvent.click(row);
@@ -710,7 +727,7 @@ export const BuiltInAddressCollision: Story = {
     const builtIn = group("Built-in");
     await expect(
       builtIn.getAllByRole("button").map((row) => row.textContent),
-    ).toEqual(["Markdown", "Media", "PDF"]);
+    ).toEqual(["Markdown", "Media", "PDF", "Text Editor"]);
     const officialRow = builtIn.getByRole("button", { name: "Media" });
     const legacyRow = apps.getByRole("button", { name: /^Media/ });
     await userEvent.click(legacyRow);
