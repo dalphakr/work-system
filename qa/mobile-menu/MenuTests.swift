@@ -71,7 +71,7 @@ final class PhoneFlow: XCTestCase {
            ("maximum","accessibility-extra-extra-extra-large"),
         ]
         var absent=[String]()
-        let retakes = Set(["access-long-light","access-name-dark","access-name-dark-wide","access-name-light","access-name-light-wide","larger-long-light","larger-name-dark","larger-name-light","maximum-both-light","maximum-long-dark","maximum-long-dark-wide","maximum-long-light","maximum-long-light-wide","maximum-name-dark","maximum-name-dark-wide","maximum-name-light","maximum-name-light-wide","standard-long-light","standard-name-dark","standard-name-light"])
+        let retakes = Set(["larger-name-dark"])
         for (id,size) in settings {
             if !retakes.contains(where: { $0.hasPrefix(id+"-") }) {continue}
             try configure(size)
