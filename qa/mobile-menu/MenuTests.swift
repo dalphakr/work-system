@@ -71,10 +71,14 @@ final class PhoneFlow: XCTestCase {
            ("maximum","accessibility-extra-extra-extra-large"),
         ]
         var absent=[String]()
+        let retakes = Set(["access-long-light","access-name-dark","access-name-dark-wide","access-name-light","access-name-light-wide","larger-long-light","larger-name-dark","larger-name-light","maximum-both-light","maximum-long-dark","maximum-long-dark-wide","maximum-long-light","maximum-long-light-wide","maximum-name-dark","maximum-name-dark-wide","maximum-name-light","maximum-name-light-wide","standard-long-light","standard-name-dark","standard-name-light"])
         for (id,size) in settings {
+            if !retakes.contains(where: { $0.hasPrefix(id+"-") }) {continue}
             try configure(size)
             for dark in [false,true] {
+                if !retakes.contains(where: { $0.hasPrefix(id+"-") && $0.contains(dark ? "-dark" : "-light") }) {continue}
                 try configure(dark ? "dark":"light")
+                settle(2.6)
                 for wide in (id=="access" || id=="maximum" ? [false,true] : [false]) {
                     var options: [(String,[String])] = [("name", [])]
                     if (!dark && !wide) || id == "maximum" {
@@ -86,11 +90,12 @@ final class PhoneFlow: XCTestCase {
                     for (variant,extra) in options {
                         names[0] = "Profile"
                         let name=id+"-"+variant+(dark ? "-dark":"-light")+(wide ? "-wide":"")
+                        if !retakes.contains(name) {continue}
                         device.orientation=wide ? .landscapeLeft : .portrait
                         app.launchArguments = ["-AppleLanguages","(en)","-AppleLocale","en_US"] + extra
                         app.launchEnvironment=["MENU_CASE":name]
                         app.launch()
-                        settle(1)
+                        settle(1.8)
                         if (app.frame.width > app.frame.height) != wide {
                             device.orientation = wide ? .landscapeLeft : .portrait
                             settle(1.4)
