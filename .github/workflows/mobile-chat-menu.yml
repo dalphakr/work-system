@@ -1,0 +1,72 @@
+name: iPhone conversation menu verification
+on:
+  push:
+    branches: [test/mobile-system-controls]
+    paths: ["qa/mobile-chat-menu/**", ".github/workflows/mobile-chat-menu.yml"]
+permissions:
+  contents: read
+jobs:
+  study:
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - phone: iPhone-16-Pro
+            group: standard-light
+            cases: ''
+          - phone: iPhone-16-Pro
+            group: standard-dark
+            cases: ''
+          - phone: iPhone-SE-3rd-generation
+            group: standard-light
+            cases: ''
+          - phone: iPhone-SE-3rd-generation
+            group: standard-dark
+            cases: ''
+          - phone: iPhone-SE-3rd-generation
+            group: larger-light
+            cases: ''
+          - phone: iPhone-SE-3rd-generation
+            group: maximum-light
+            cases: ''
+    timeout-minutes: 52
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: study
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: template
+          ref: 74827663096dbd05540a79691bc92714bc8160fe
+          sparse-checkout: apps/mobile/ios
+          persist-credentials: false
+      - name: Exercise real message and composer actions with the iOS keyboard
+        env:
+          MENU_CASES: ${{ matrix.cases }}
+          STUDY_DEVICE: ${{ matrix.phone }}
+          MENU_GROUP: ${{ matrix.group }}
+        run: bash study/qa/mobile-chat-menu/capture.sh
+      - id: export
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.phone }}.${{ matrix.group }}-chat-menu
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ runner.temp }}/chat-menu-screens
+      - name: Wait for artifact storage to recover
+        if: ${{ always() && steps.export.outcome == 'failure' }}
+        run: sleep 25
+      - name: Retry the failed phone upload once
+        if: ${{ always() && steps.export.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.phone }}.${{ matrix.group }}-chat-menu
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ runner.temp }}/chat-menu-screens
