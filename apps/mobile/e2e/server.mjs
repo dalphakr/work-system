@@ -144,10 +144,17 @@ function exerciseRecovery() {
 // the server processes the next edit. The normal command handler must decide
 // whether that edit would also change the files or data.
 function linkOnEdit({ projectId, channelId, authorId, issueId, kind, state }) {
-  server.beforeNextCommand("projects.issue.update", async (request) => {
+  const command = "projects.issue.update";
+  // Observe any explicit correction, or an unexpected automatic retry,
+  // without installing the link a second time.
+  const observe = async (request) => {
+    server.beforeNextCommand(command, observe);
+    process.send?.({ issueAttempt: await request.clone().json() });
+  };
+  server.beforeNextCommand(command, async (request) => {
     // Inspect only the body of this disposable issue command. Leave the
     // original request stream intact for normal parsing and authorization.
-    process.send?.({ issueAttempt: await request.clone().json() });
+    await observe(request);
     const threadId = randomUUID();
     const title = "Update the June campaign";
     await host.db.transaction(async (db) => {

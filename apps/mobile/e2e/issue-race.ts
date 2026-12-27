@@ -81,9 +81,24 @@ export async function startIssueRace(
       }
       await assertPullUnchanged();
       expect(scenario.issueResponses).toEqual([409]);
+      expect(scenario.issueAttempts).toHaveLength(1);
     },
     async verifyExplicitSave(changes: Partial<typeof prior>) {
       await expect.poll(() => scenario.issueResponses).toEqual([409, 200]);
+      expect(scenario.issueAttempts).toHaveLength(2);
+      const correction = issueCommands.update.input.parse(
+        scenario.issueAttempts[1],
+      );
+      expect(correction).toMatchObject({ threadId, ...changes });
+      expect(correction).not.toHaveProperty("requestId");
+      expect(correction).not.toHaveProperty("confirmMerges");
+      if (
+        correction.status === "need_review" ||
+        correction.status === "closed" ||
+        correction.status === "completed"
+      ) {
+        expect(correction.issueOnly).toBe(true);
+      }
       const current = await get();
       expect(current).toMatchObject({
         status: prior.status,
