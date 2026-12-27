@@ -8,10 +8,6 @@
 .m-stream {
   padding-bottom: 12px;
 }
-.m-stream-tail:empty,
-.m-thread-panel:has([data-pending-id]) > .m-chat-state {
-  display: none;
-}
 .m-stream-tail > .m-compose-outbox {
   max-height: none;
   overflow: visible;
@@ -34,7 +30,8 @@
   display: flex;
   gap: 20px;
   align-items: stretch;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
   background: var(--m-canvas);
   padding-inline: var(--page-padding);
   border-bottom: 1px solid var(--m-line);
@@ -57,6 +54,7 @@
 }
 .m-line-tabs .m-count {
   font: var(--t-caption);
+  font-variant-numeric: tabular-nums;
   color: inherit;
   background: none;
   min-height: 0;
@@ -98,8 +96,8 @@
   background: var(--m-canvas);
 }
 .m-new {
-  min-height: 28px;
-  margin-inline: var(--page-padding);
+  padding: 6px var(--page-padding);
+  color: var(--m-unread);
   gap: 8px;
   font: var(--t-caption);
   font-weight: 600;
@@ -107,7 +105,9 @@
 .m-new::before {
   content: "";
   flex: 1;
-  border-top: 1px solid var(--m-ink-2);
+  height: 1px;
+  background: var(--m-unread);
+  opacity: 0.55;
 }
 .m-jump {
   height: 0;
@@ -128,10 +128,7 @@
   padding: 10px var(--page-padding);
   border-bottom: var(--line);
   justify-content: flex-start;
-  gap: 6px;
   min-height: var(--target);
-}
-.m-event {
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
@@ -142,7 +139,7 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 64px var(--page-padding);
+  padding: 64px max(32px, var(--page-padding)) 32px;
   font: var(--t-secondary);
   color: var(--m-ink-2);
   gap: 4px;
@@ -163,6 +160,12 @@
   border-radius: var(--m-radius);
   color: var(--m-ink);
   font: var(--t-label);
+}
+.m-stream-tail:empty,
+.m-stream-tail[hidden],
+.m-thread-panel:has(> .m-stream-tail:not([hidden]) [data-pending-id])
+  > .m-chat-state {
+  display: none;
 }
 .m-chat-loading {
   padding: 12px var(--page-padding) 10px;
@@ -211,9 +214,10 @@
 .m-line-tabs button[aria-selected="true"]::after {
   position: absolute;
   content: "";
-  inset: auto 0 0;
-  background: var(--m-ink);
-  height: 1px;
+  inset: auto 0 -1px;
+  background: var(--primary);
+  height: 2px;
+  border-radius: 1px;
 }
 .m-line-tabs button:active,
 .m-day button:active {
@@ -228,14 +232,29 @@
 :root[data-apple] .m-thread-stream {
   padding-top: 8px;
 }
-.m-thread-stream .m-line-tabs[role="tablist"] {
+.m-thread-stream .m-line-tabs[role="tablist"]:not([aria-hidden]) {
   position: sticky;
   top: 0;
   z-index: 4;
-  border-bottom: 1px solid var(--m-line);
 }
-.m-thread-stream .m-line-tabs[role="tablist"][data-keyboard] {
+.m-thread-stream
+  .m-line-tabs[role="tablist"]:not([aria-hidden])[data-keyboard] {
   position: relative;
+}
+/* The soft keyboard releases the pinned row. Hide its remaining bottom
+   edge with the label, including the selected rule and any count. */
+.m-thread-stream
+  .m-line-tabs[data-keyboard][data-past-label]:not(:has(:focus-visible)) {
+  opacity: 0;
+  pointer-events: none;
+}
+.m-thread-stream .m-line-tabs button::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: max(100%, var(--m-hit));
+  transform: translateX(-50%);
 }
 .m-thread-stream .m-line-tabs button {
   font: var(--t-label);
@@ -246,6 +265,7 @@
   font: var(--t-caption);
   font-size: min(0.75rem, 18px);
   line-height: min(1rem, 24px);
+  font-variant-numeric: tabular-nums;
   min-width: 0;
   padding: 0;
 }
@@ -267,6 +287,9 @@
 .m-thread-panel {
   padding-top: 6px;
 }
+.m-thread-panel :is(button, a) {
+  scroll-margin-top: var(--m-hit);
+}
 .m-thread-panel > [data-target="true"] {
   animation: m-reply-target 2.6s ease-out;
 }
@@ -279,8 +302,30 @@
     background-color: transparent;
   }
 }
+/* The author's avatar would otherwise blend into the target background. */
+:root[data-apple]
+  .m-thread-panel
+  > [data-target="true"]
+  .m-author
+  > :where(.f-avatar) {
+  animation: m-reply-ring 2.6s ease-out;
+}
+@keyframes m-reply-ring {
+  0%,
+  62% {
+    box-shadow: 0 0 0 1px var(--m-line-strong);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .m-thread-panel > [data-target="true"] {
+  .m-thread-panel > [data-target="true"],
+  :root[data-apple]
+    .m-thread-panel
+    > [data-target="true"]
+    .m-author
+    > .f-avatar {
     animation-timing-function: step-end;
   }
 }
@@ -350,15 +395,235 @@
   font-weight: 400;
   white-space: nowrap;
 }
+/* Each skeleton row uses the same keyline and vertical rhythm as a post. */
 .m-thread-loading {
   padding-block: 8px;
 }
 .m-thread-loading > :where(div) {
-  padding-bottom: 2px;
-}
-.m-thread-loading :where(span):not(:first-child, :last-child) {
-  width: 78%;
+  min-height: 40px;
 }
 .m-thread-loading > div:nth-child(2) span:last-child {
   width: 44%;
+}
+.m-line-tabs + .m-thread-loading > div:first-child span:nth-child(2) {
+  width: 60%;
+}
+.m-line-tabs + .m-thread-loading > div:first-child span:last-child {
+  width: 34%;
+}
+/* The pending row is neutral until the counts arrive. */
+.m-thread-stream .m-line-tabs[aria-hidden] button:disabled {
+  opacity: 1;
+  color: var(--m-ink-2);
+}
+.m-line-tabs[aria-hidden] button[aria-selected="true"]::after {
+  content: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .m-thread-loading > div::before,
+  .m-thread-loading :where(span) {
+    animation: m-pulse 1.5s ease-in-out infinite;
+  }
+}
+.m-thread-wait {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.m-thread-wait .m-compose-card {
+  display: flex;
+  align-items: center;
+  min-height: var(--m-hit);
+  padding: 0 12px 0 0;
+  font: var(--t-body);
+}
+.m-thread-wait svg {
+  width: min(1.375rem, 33px);
+  height: min(1.375rem, 33px);
+  margin-inline: calc((var(--m-hit) - min(1.375rem, 33px)) / 2);
+  color: var(--m-ink-nav);
+}
+.m-thread-wait > .m-compose-card > :where(span) {
+  padding: 10px 0 10px 2px;
+  color: color-mix(in srgb, var(--m-ink-2) 94%, var(--m-ink));
+}
+:root[data-apple] .m-scroll > .m-chat-state[role="alert"] {
+  padding-top: 72px;
+}
+
+.m-thread-note {
+  display: flex;
+  align-items: center;
+  min-height: var(--m-row);
+  margin: 0;
+  padding: 4px var(--page-padding) 4px var(--m-key-text);
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+.m-file-event > svg,
+.m-thread-panel :where(.f-row2 .slot) > svg,
+.m-thread-file > svg:first-child {
+  width: min(1.25rem, 30px);
+  height: min(1.25rem, 30px);
+}
+html[data-text="large"] .m-thread-panel .f-row2 .l1 > b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* Use Post's location slot for the discussion file. Keep the article as
+   the long-press region and the file immediately above the reaction row. */
+.m-thread-stream[data-file-thread] > .m-post[data-root] {
+  display: flex;
+  flex-direction: column;
+  reading-flow: flex-visual;
+}
+.m-thread-stream[data-file-thread] > .m-post > .m-post-content {
+  display: contents;
+}
+.m-thread-stream[data-file-thread] > .m-post > .m-post-content > * {
+  margin-inline-start: var(--indent);
+  min-width: 0;
+}
+.m-thread-stream[data-file-thread] > .m-post > .m-post-content > .m-body {
+  position: relative;
+  margin-top: 2px;
+}
+.m-thread-stream[data-file-thread] > .m-post > .m-post-content > .m-body ~ * {
+  order: 2;
+  max-width: calc(100% - var(--indent));
+}
+.m-thread-stream[data-file-thread] > .m-post > .m-location {
+  order: 1;
+  margin: 12px 0 0 var(--indent);
+  overflow: visible;
+}
+.m-thread-stream .m-location .m-thread-file {
+  display: flex;
+  position: relative;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--m-hit);
+  max-width: 420px;
+  padding: 4px 12px;
+  text-align: start;
+  white-space: normal;
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius);
+  color: var(--m-ink);
+  font: var(--t-label);
+}
+.m-thread-file > :where(span) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding-block: 4px;
+}
+.m-thread-file small {
+  font: var(--t-caption);
+  font-weight: 400;
+  color: var(--m-ink-2);
+  overflow-wrap: anywhere;
+}
+.m-thread-file > svg:first-child {
+  color: var(--m-ink-nav);
+}
+.m-thread-file > svg:last-child {
+  color: var(--m-ink-2);
+  width: min(1rem, 24px);
+  height: min(1rem, 24px);
+  stroke-width: 2;
+}
+.m-thread-stream .m-thread-file:active,
+.m-share-post:active,
+.m-file-event:active {
+  background: var(--m-press);
+}
+
+/* Match the label line plus breathing room at large text without
+   shrinking the native hit areas at the default size. */
+.m-stream {
+  --thread-chip: max(32px, calc(1.25rem + 8px));
+  --thread-inset: max(0px, calc((var(--m-hit) - var(--thread-chip)) / 2));
+}
+.m-stream .m-reactions {
+  --chip-inset: var(--thread-inset);
+  row-gap: max(0px, calc(4px - var(--thread-inset) * 2));
+}
+.m-stream .m-reactions + .m-post-links {
+  margin-block: max(var(--thread-inset), calc(4px - var(--thread-inset)))
+    calc(-1 * var(--thread-inset));
+}
+.m-stream .m-reactions > button > :where(span),
+.m-stream .m-post-links > button > :where(span) {
+  height: auto;
+  min-height: var(--thread-chip);
+}
+.m-stream .m-reactions .m-emoji {
+  font-size: min(1rem, 24px);
+  line-height: 1;
+}
+.m-stream .m-reactions > button:where(:not([data-reaction])) svg {
+  width: min(1.125rem, 27px);
+  height: min(1.125rem, 27px);
+}
+.m-stream .m-reply-faces > .f-avatar {
+  /* Avatar supplies its default size inline. Only the reply stack scales. */
+  min-width: min(1.25rem, 30px);
+  min-height: min(1.25rem, 30px);
+  /* biome-ignore lint/complexity/noImportantStyles: Override the shared avatar's inline initials only inside reply stacks. */
+  font-size: min(0.5625rem, 13.5px) !important;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.m-stream .m-reply-faces > .f-avatar > svg {
+  width: min(0.625rem, 15px);
+  height: min(0.625rem, 15px);
+}
+.m-stream .m-reply-dot {
+  right: -3px;
+  box-shadow: 0 0 0 2px var(--m-canvas);
+}
+
+.m-timeline
+  :is(
+    .m-line-tabs button,
+    .m-file-event,
+    .m-share-post,
+    .m-thread-file,
+    .m-thread-issue,
+    .f-row2
+  ):focus-visible {
+  outline: none;
+}
+html[data-input="keyboard"]
+  .m-timeline
+  :is(.m-line-tabs button, .m-thread-file):focus-visible {
+  box-shadow: inset 0 0 0 2px var(--m-ink-2);
+}
+html[data-input="keyboard"]
+  .m-timeline
+  :is(.m-file-event, .m-share-post, .m-thread-issue, .f-row2):focus-visible {
+  position: relative;
+  box-shadow: none;
+}
+html[data-input="keyboard"]
+  .m-timeline
+  :is(
+    .m-file-event,
+    .m-share-post,
+    .m-thread-issue,
+    .f-row2
+  ):focus-visible::before {
+  content: "";
+  position: absolute;
+  inset: 2px 8px;
+  border-radius: 12px;
+  border: 2px solid var(--m-focus-halo);
+  box-shadow: 0 0 0 3px var(--m-focus-glow);
+  pointer-events: none;
 }

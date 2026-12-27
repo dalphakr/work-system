@@ -7,16 +7,21 @@ import {
   type ChannelEventItem,
   conversationCommands as c,
 } from "@work-system/protocol/conversations";
-import { issueCommands } from "@work-system/protocol/projects";
+import { fileCommentCommands } from "@work-system/protocol/file-comments";
+import { projectMediaFormat } from "@work-system/protocol/project-media";
+import { fileCommands, issueCommands } from "@work-system/protocol/projects";
 import {
   ArrowDownIcon,
+  BotIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   EllipsisVerticalIcon,
   FileTextIcon,
   HashIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
+  PlusIcon,
   RotateCwIcon,
 } from "lucide-react";
 import {
@@ -32,6 +37,7 @@ import {
   type Channel,
   type CommandOutput,
   messageOf,
+  type Thread,
   unavailable,
 } from "./api";
 import { postFileIcon } from "./body";
@@ -50,15 +56,34 @@ import {
   type Route,
 } from "./navigation";
 import { PullSummary } from "./post-data-summary";
+import { ParentIssue } from "./post-issue-panel";
 import { IssueRow, ParentPost, Post, SharePost, usePostMenu } from "./posts";
 import { channelReadCursorOf, isPostAfterReadCursor } from "./read-cursor";
 import { useReadingPosition, useVisibleRead } from "./reading";
 import { replyPages, visibleReplies } from "./reply-pages";
-import { Empty, Header, IconButton, Loading, Page, Problem, State } from "./ui";
+import {
+  discussionFile,
+  passageLine,
+  type Related,
+  relatedFiles,
+  sectionTop,
+  tabOffset,
+} from "./timeline-state";
+import {
+  Avatar,
+  Empty,
+  Header,
+  IconButton,
+  Loading,
+  Page,
+  Problem,
+  State,
+} from "./ui";
 import {
   useApp,
   useChannels,
   useDirects,
+  usePeople,
   useProjects,
   useRead,
   useScreenState,
@@ -68,6 +93,7 @@ import "./timeline.css";
 
 type ChannelRoute = Extract<Route, { kind: "channel" }>;
 type DetailRoute = Extract<Route, { kind: "thread" }>;
+type Section = NonNullable<DetailRoute["section"]>;
 type ChannelInfo = CommandOutput<typeof c.getChannel>;
 type DetailInfo = CommandOutput<typeof c.getThread>;
 export function NewDivider() {
@@ -114,18 +140,25 @@ export function LineTabs<T extends string>({
     if (!row) return;
     const mark = () => {
       const remaining = row.scrollWidth - row.clientWidth;
-      row.toggleAttribute("data-more-start", row.scrollLeft > 1);
-      row.toggleAttribute("data-more-end", row.scrollLeft < remaining - 1);
+      row.toggleAttribute(
+        "data-more-start",
+        remaining > 1 && row.scrollLeft > 1,
+      );
+      row.toggleAttribute(
+        "data-more-end",
+        remaining > 1 && row.scrollLeft < remaining - 1,
+      );
     };
     const reveal = () => {
       const chosen = row.querySelector<HTMLElement>('[aria-selected="true"]');
       if (chosen) {
-        const left = chosen.offsetLeft - 16;
-        const right =
-          chosen.offsetLeft + chosen.offsetWidth + 16 - row.clientWidth;
-        row.scrollLeft = Math.min(
-          Math.max(row.scrollLeft, right),
-          Math.max(0, left),
+        const gutter = Number.parseFloat(getComputedStyle(row).paddingLeft);
+        row.scrollLeft = tabOffset(
+          row.scrollLeft,
+          row.clientWidth,
+          chosen.offsetLeft,
+          chosen.offsetWidth,
+          gutter,
         );
       }
       mark();
@@ -134,6 +167,20 @@ export function LineTabs<T extends string>({
     resize.observe(row);
     for (const button of row.children) resize.observe(button);
     row.addEventListener("scroll", mark, { passive: true });
+    // FI-08. The row unpins for the keyboard. Clip the underline with
+    // its label when the label has passed the top of the reading pane.
+    const edge = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.rootBounds) return;
+        row.toggleAttribute(
+          "data-past-label",
+          entry.boundingClientRect.top < entry.rootBounds.top &&
+            entry.intersectionRatio < 0.5,
+        );
+      },
+      { root: row.closest(".m-scroll"), threshold: [0, 0.5, 1] },
+    );
+    edge.observe(row);
     const stop = observe((event) => {
       if (event.event === "insets" && typeof event.keyboard === "number")
         row.toggleAttribute("data-keyboard", event.keyboard > 0);
@@ -141,6 +188,7 @@ export function LineTabs<T extends string>({
     reveal();
     return () => {
       resize.disconnect();
+      edge.disconnect();
       row.removeEventListener("scroll", mark);
       stop();
     };
@@ -335,21 +383,22 @@ const activityTime = new Intl.DateTimeFormat("en-US", {
 });
 function FileEvent({ activity }: { activity: FileActivity }) {
   const ui = useApp();
+  const time = activityTime.format(new Date(activity.postedAt));
+  const excerpt = firstLine(visibleText(activity.firstLine, ui.api.origin));
   return (
     <button
       type="button"
       className="m-file-event"
+      aria-label={`${activity.authorName} commented on ${activity.path}, ${time}: ${excerpt}`}
       onClick={() => ui.go({ kind: "thread", id: activity.threadId })}
     >
       <FileTextIcon size={20} strokeWidth={1.75} aria-hidden />
       <span>
         <span>
           <b>{activity.authorName}</b> commented on <b>{activity.path}</b>
-          <time dateTime={activity.postedAt}>
-            {activityTime.format(new Date(activity.postedAt))}
-          </time>
+          <time dateTime={activity.postedAt}>{time}</time>
         </span>
-        <span className="m-ellipsis">{firstLine(activity.firstLine)}</span>
+        <span className="m-ellipsis">{excerpt}</span>
       </span>
     </button>
   );
@@ -369,11 +418,65 @@ function ShareRows({ rows }: { rows: CommandOutput<typeof c.listShares> }) {
   ));
 }
 
-function RelatedFile({
+function fileLocation(file: Related) {
+  return [file.project, file.path].filter(Boolean).join(" · ");
+}
+
+function OriginalFile({
   file,
+  channelId,
+  threadId,
 }: {
-  file: CommandOutput<typeof c.listFiles>["files"][number];
+  file: Related;
+  channelId: string;
+  threadId: string;
 }) {
+  const ui = useApp();
+  const { projectId, path } = file;
+  const address = { projectId, path };
+  const discussion = useRead(fileCommentCommands.get, address);
+  const anchor =
+    discussion.isSuccess &&
+    discussion.data.channelId === channelId &&
+    discussion.data.pathState !== "deleted"
+      ? discussion.data.anchors.find(
+          (row) => !row.isPrivate && row.threadId === threadId,
+        )?.anchor
+      : undefined;
+  // Reuse the reader's query only for a text quote. Never treat the stored
+  // line as current after an edit, or fetch media to resolve a text anchor.
+  const quote =
+    anchor && "quote" in anchor && !projectMediaFormat(path)
+      ? anchor
+      : undefined;
+  const source = useRead(fileCommands.read, address, !!quote, "files");
+  const line = useMemo(() => {
+    if (
+      !quote ||
+      !source.isSuccess ||
+      source.data.path !== path ||
+      source.data.encoding !== "utf8"
+    )
+      return;
+    return passageLine(quote, source.data.content);
+  }, [quote, path, source.data, source.isSuccess]);
+  return (
+    <button
+      type="button"
+      className="m-thread-file"
+      onClick={() => ui.go({ kind: "file", projectId, path, line })}
+    >
+      <FileTextIcon size={20} strokeWidth={1.75} aria-hidden />
+      <span>
+        <b className="m-ellipsis">{path.split("/").at(-1)}</b>
+        <small>{line ? `Opens at line ${line}` : fileLocation(file)}</small>
+      </span>
+      <ChevronRightIcon size={16} strokeWidth={2} aria-hidden />
+    </button>
+  );
+}
+
+function RelatedFile({ file }: { file: Related }) {
   const ui = useApp();
   const Icon = postFileIcon(file.path);
   const name = file.path.split("/").at(-1);
@@ -384,7 +487,11 @@ function RelatedFile({
       type="button"
       className="f-row2"
       onClick={open}
-      aria-description={`${file.mentionCount} ${file.mentionCount === 1 ? "mention" : "mentions"}`}
+      aria-description={
+        file.mentionCount
+          ? `${file.mentionCount} ${file.mentionCount === 1 ? "mention" : "mentions"}`
+          : undefined
+      }
     >
       <span className="slot">
         <Icon size={20} strokeWidth={1.75} aria-hidden />
@@ -394,9 +501,7 @@ function RelatedFile({
           <b>{name}</b>
         </span>
         <span className="l2">
-          <span className="m-ellipsis">
-            {file.project} · {file.path}
-          </span>
+          <span className="m-ellipsis">{fileLocation(file)}</span>
         </span>
       </span>
     </button>
@@ -545,6 +650,10 @@ function Conversation({
   const denied = unavailable(posts.error);
   const rows =
     denied || waiting ? [] : channelItems(posts, fileFeed ? files : undefined);
+  const unreadThreads = useMemo(
+    () => new Set(summary.data?.unreadThreadIds),
+    [summary.data?.unreadThreadIds],
+  );
   const earlier = posts.hasNextPage || (fileFeed && files.hasNextPage);
   const later = posts.hasPreviousPage || (fileFeed && files.hasPreviousPage);
   const busy = posts.isFetching || (fileFeed && files.isFetching);
@@ -745,7 +854,7 @@ function Conversation({
                             freeze(row.post.id);
                           }
                     }
-                    unread={summary.data?.unreadThreadIds.includes(row.post.id)}
+                    unread={unreadThreads.has(row.post.id)}
                   />
                 </div>
               ) : (
@@ -773,7 +882,10 @@ export function ChannelScreen({ route }: { route: ChannelRoute }) {
   if (channel.data && !unavailable(channel.error))
     return <Conversation key={route.id} route={route} channel={channel.data} />;
   return (
-    <Page header={<Header title={route.subtitle || "Conversation"} />}>
+    <Page
+      customScroll
+      header={<Header title={route.subtitle || "Conversation"} />}
+    >
       <div className="m-stream m-channel-stream">
         {channel.isPending ? (
           <ChannelLoading />
@@ -785,6 +897,63 @@ export function ChannelScreen({ route }: { route: ChannelRoute }) {
         )}
       </div>
     </Page>
+  );
+}
+
+// The iPhone parent quote has no surrounding day divider. Keep the date
+// with its time and the existing public issue action below the excerpt.
+function ParentQuote({ post, target }: { post: Thread; target: string }) {
+  const ui = useApp();
+  const { people } = usePeople();
+  const linked = useRead(
+    issueCommands.get,
+    { threadId: post.id },
+    !!post.isIssue && !post.deletedAt && !post.isPrivate,
+  );
+  if (post.isPrivate) return null;
+  const when = post.publishedAt ?? post.createdAt;
+  const date = new Date(when);
+  const member = post.authorId ? people.get(post.authorId) : undefined;
+  const name =
+    post.authorAgent ||
+    post.githubAuthor?.login ||
+    member?.name ||
+    "Former member";
+  const open = () => ui.go({ kind: "thread", id: post.id, target }, true);
+  return (
+    <div className="m-parent-post" data-skip-read="">
+      <button className="m-parent-link" type="button" onClick={open}>
+        {post.authorAgent ? (
+          <span className="f-avatar s32" aria-hidden>
+            <BotIcon size={16} strokeWidth={1.75} />
+          </span>
+        ) : (
+          <Avatar name={name} url={member?.avatar} size={32} />
+        )}
+        <span>
+          <span className="m-parent-name">
+            <strong>{name}</strong>
+            <time dateTime={when}>
+              {date.toDateString() !== new Date().toDateString() &&
+                `${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, `}
+              {activityTime.format(date)}
+            </time>
+          </span>
+          <span className="m-parent-excerpt">
+            {post.deletedAt
+              ? "Message deleted"
+              : firstLine(visibleText(post.body, ui.api.origin))}
+          </span>
+        </span>
+      </button>
+      {post.isIssue &&
+        !post.deletedAt &&
+        linked.isSuccess &&
+        !linked.data.isPrivate &&
+        linked.data.threadId === post.id && (
+          <ParentIssue issue={linked.data} open={open} />
+        )}
+    </div>
   );
 }
 
@@ -801,13 +970,23 @@ function Replies({
     threadId = post.id,
     summary = useSummary();
   const ui = useApp();
+  const Ancestor = ui.api.platform === "ios" ? ParentQuote : ParentPost;
   const showIssues = !!channel.projectId && post.type !== "pr";
-  const [selected, tab] = useScreenState<NonNullable<DetailRoute["section"]>>(
+  const [selected, tab] = useScreenState<Section>(
     "thread-section",
     route.section ?? "Replies",
   );
   const section = selected === "Issues" && !showIssues ? "Replies" : selected;
+  const [offsets, saveOffsets] = useScreenState<
+    Partial<Record<Section, number>>
+  >("thread-offsets", {});
+  const restore = useRef<number | "end" | undefined>(undefined);
   const projects = useProjects();
+  const projectName = projects.isSuccess
+    ? projects.data.projects.find((project) => project.id === channel.projectId)
+        ?.name
+    : undefined;
+  const sourceFile = discussionFile(channel, projectName);
   const [entry] = useScreenState("reply-entry", detail.firstUnreadReplyId);
   const [latest, setLatest] = useScreenState("latest-replies", false);
   const target = route.target ?? entry;
@@ -827,7 +1006,11 @@ function Replies({
   });
   const files = useRead(c.listFiles, { threadId });
   const issue = useRead(issueCommands.get, { threadId }, !!post.isIssue);
-  const linked = distinctIssues(issues.data?.pages);
+  const linked = useMemo(
+    () => distinctIssues(issues.data?.pages),
+    [issues.data?.pages],
+  );
+  const shared = publicThreads(shares.data);
   const list = useMemo(
     () =>
       visibleReplies(replies.data?.pages).filter(
@@ -853,16 +1036,18 @@ function Replies({
   useEffect(() => {
     if (seeking && !replies.isFetching) void replies.fetchNextPage();
   }, [seeking, replies.isFetching, replies.fetchNextPage]);
-  const ready =
-    section === "Replies"
-      ? !seeking && replies.isSuccess && !replies.isPlaceholderData
-      : true;
+  const reading = section === "Replies";
+  const panel =
+    section === "Shares" ? shares : section === "Files" ? files : issues;
+  const ready = reading
+    ? !seeking && replies.isSuccess && !replies.isPlaceholderData
+    : !panel.isPending;
   const view = useReadingPosition(
     ready,
-    last,
+    reading ? last : undefined,
     "top",
-    list.length,
-    route.target,
+    reading ? list.length : 0,
+    reading ? route.target : undefined,
   );
   useVisibleRead(
     view.el,
@@ -886,12 +1071,45 @@ function Replies({
     void replies.fetchPreviousPage({ cancelRefetch: false });
   }
   const onScroll = useHistoryScroll(view, earlierReplies, laterReplies);
-  // The shared reading hook restores Back and pagination. On first entry,
-  // keep a linked reply clear of the pinned tabs or retain the visible original.
+  function select(next: Section, end = false) {
+    if (next === section) {
+      if (end) view.bottom();
+      return;
+    }
+    const port = view.el.current;
+    if (port) {
+      const strip = port.querySelector<HTMLElement>('[role="tablist"]');
+      const top = Math.max(0, port.scrollTop);
+      // A sticky strip's offsetTop follows the scroll. Its panel always
+      // starts at the original position plus the strip's natural height.
+      const content = port.querySelector<HTMLElement>('[role="tabpanel"]');
+      const origin = (content?.offsetTop ?? top) - (strip?.offsetHeight ?? 0);
+      if (ready) saveOffsets({ ...offsets, [section]: top });
+      restore.current = end ? "end" : sectionTop(offsets[next], top, origin);
+    }
+    tab(next);
+  }
+  // The reading hook handles Back and older pages. A section change has
+  // its own destination, applied once its rows are present, never on push.
   const opened = useRef(false);
   useLayoutEffect(() => {
     const port = view.el.current;
-    if (!ready || !port || opened.current) return;
+    if (!port) return;
+    if (restore.current !== undefined) {
+      if (!ready) {
+        if (restore.current === "end") view.bottom();
+        return;
+      }
+      opened.current = true;
+      if (restore.current === "end") view.bottom();
+      else {
+        port.scrollTop = restore.current;
+        view.onScroll(port);
+      }
+      restore.current = undefined;
+      return;
+    }
+    if (!ready || opened.current) return;
     opened.current = true;
     if (ui.scroll.has(ui.entryId) || section !== "Replies") return;
     const linked = port.querySelector<HTMLElement>("[data-target]");
@@ -910,12 +1128,11 @@ function Replies({
     view.onScroll(port);
   }, [view, ready, section, ui.entryId, ui.scroll]);
   function showLatest() {
-    tab("Replies");
     if (target) setLatest(true);
-    view.bottom();
+    select("Replies", true);
   }
   function reply() {
-    tab("Replies");
+    select("Replies");
     const textarea = document.querySelector<HTMLElement>(
       ".m-writing[role=textbox]",
     );
@@ -935,12 +1152,15 @@ function Replies({
     !!parent?.isIssue && !parent.deletedAt,
   );
   const name = nameOf(channel, ui.me.member.id);
-  const address = (isDirect(channel) ? "" : "# ") + name;
+  const address = sourceFile
+    ? sourceFile.path.split("/").at(-1)
+    : (isDirect(channel) ? "" : "# ") + name;
   const deleted = !!post.deletedAt;
   const title = useMemo(() => {
     if (deleted) return "Deleted thread";
     if (issue.isSuccess && !issue.data.isPrivate) return issue.data.identifier;
-    const description = firstLine(visibleText(post.body, ui.api.origin)).trim();
+    const visible = visibleText(post.body, ui.api.origin).trim();
+    const description = visible ? firstLine(visible) : "";
     if (!description) return post.type === "pr" ? "Pull request" : "Thread";
     return Array.from(description).slice(0, 80).join("");
   }, [
@@ -969,8 +1189,7 @@ function Replies({
           ? [address, parentIssue.data.identifier]
           : [`Reply in ${address}`]
         : [
-            projects.data?.projects.find((p) => p.id === channel.projectId)
-              ?.name ??
+            projectName ??
               (!isDirect(channel) && !channel.projectId
                 ? ui.me.workspace.name
                 : undefined),
@@ -1002,22 +1221,25 @@ function Replies({
       underPullRequest={
         post.type === "pr" || detail.ancestors.some((a) => a.type === "pr")
       }
-      onPending={() => {
-        tab("Replies");
-        view.bottom();
-      }}
+      onPending={showLatest}
       channel={channel}
-      onSent={showLatest}
+      onSent={() => {
+        // A delayed acknowledgement can arrive while reading another
+        // section or after scrolling back through older replies.
+        if (!reading) return;
+        const port = view.el.current;
+        if (port && port.scrollHeight - port.clientHeight - port.scrollTop < 42)
+          showLatest();
+      }}
     />
   ) : (
     <Join channel={channel} />
   );
-  const mentions = files.isSuccess ? files.data.files : [];
-  const fileRows =
-    section === "Files" &&
-    mentions.map((file) => (
-      <RelatedFile key={file.projectId + file.path} file={file} />
-    ));
+  const mentions = relatedFiles(
+    sourceFile,
+    files.isSuccess ? files.data.files : [],
+  );
+
   const directCount = Math.max(
     0,
     post.replyCount - (detail.visiblePrivateDirectReplies ?? 0),
@@ -1043,9 +1265,12 @@ function Replies({
         </>
       }
     >
-      <div className="m-stream m-thread-stream">
+      <div
+        className="m-stream m-thread-stream"
+        data-file-thread={sourceFile && !deleted ? "" : undefined}
+      >
         {detail.ancestors.map((ancestor, index) => (
-          <ParentPost
+          <Ancestor
             key={ancestor.id}
             post={ancestor}
             target={detail.ancestors[index + 1]?.id ?? post.id}
@@ -1055,6 +1280,15 @@ function Replies({
           post={post}
           root
           channel={channel}
+          location={
+            sourceFile && !deleted ? (
+              <OriginalFile
+                file={sourceFile}
+                channelId={channel.id}
+                threadId={threadId}
+              />
+            ) : undefined
+          }
           onReply={reply}
           issueIdentifier={
             issue.isSuccess && !issue.data.isPrivate
@@ -1090,7 +1324,7 @@ function Replies({
             { value: "Files", label: "Files", count: mentions.length },
           ]}
           current={section}
-          select={tab}
+          select={select}
         />
         <div
           id="m-thread-panel"
@@ -1159,15 +1393,19 @@ function Replies({
                   load={laterReplies}
                 />
               )}
-              <div className="m-stream-tail" ref={setDeliveryHost} />
             </>
           )}
           {section === "Shares" && (
             <State
               query={shares}
-              empty={!publicThreads(shares.data).length && "No shares yet."}
+              empty={!shared.length && !post.shareCount && "No shares yet."}
             >
-              <ShareRows rows={publicThreads(shares.data)} />
+              <ShareRows rows={shared} />
+              {post.shareCount > shared.length && (
+                <p className="m-thread-note">
+                  Shared in channels you can't view.
+                </p>
+              )}
             </State>
           )}
           {section === "Files" && (
@@ -1175,7 +1413,12 @@ function Replies({
               query={files}
               empty={!mentions.length && "No linked project files."}
             >
-              {fileRows}
+              {mentions.map((file) => (
+                <RelatedFile
+                  key={JSON.stringify([file.projectId, file.path])}
+                  file={file}
+                />
+              ))}
             </State>
           )}
           {section === "Issues" && (
@@ -1201,9 +1444,26 @@ function Replies({
               )}
             </State>
           )}
+          {/* Keep one portal target for interrupted sends, even across section switches. */}
+          <div
+            className="m-stream-tail"
+            hidden={!reading}
+            ref={setDeliveryHost}
+          />
         </div>
       </div>
     </Page>
+  );
+}
+
+function WaitingForThread() {
+  return (
+    <div className="m-compose m-thread-wait" aria-hidden>
+      <div className="m-compose-card">
+        <PlusIcon size={22} strokeWidth={1.9} />
+        <span className="m-ellipsis">Reply…</span>
+      </div>
+    </div>
   );
 }
 
@@ -1224,9 +1484,15 @@ function ThreadLoading() {
           <span />
         </div>
       </div>
-      <div className="m-line-tabs" aria-hidden>
+      <div className="m-line-tabs" role="tablist" aria-hidden>
         {["Replies", "Shares", "Issues", "Files"].map((label) => (
-          <button type="button" key={label} disabled>
+          <button
+            type="button"
+            key={label}
+            role="tab"
+            disabled
+            aria-selected={label === "Replies"}
+          >
             {label}
           </button>
         ))}
@@ -1271,8 +1537,19 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
         channel={channel.data}
       />
     );
+  const waiting = detail.isPending || (allowed && channel.isPending);
+  // A placeholder must never save its zero offset over a pending target
+  // or the reading position of a thread restored from the back stack.
   return (
-    <Page header={<Header title="Thread" />}>
+    <Page
+      customScroll
+      header={<Header title="Thread" />}
+      footer={
+        waiting && !detail.isError && !channel.isError ? (
+          <WaitingForThread />
+        ) : undefined
+      }
+    >
       {detail.isError || channel.isError ? (
         <ChatError
           thread
@@ -1281,7 +1558,7 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
             void (detail.isError ? detail.refetch() : channel.refetch())
           }
         />
-      ) : detail.isPending || (allowed && channel.isPending) ? (
+      ) : waiting ? (
         <ThreadLoading />
       ) : (
         <State query={detail}>
