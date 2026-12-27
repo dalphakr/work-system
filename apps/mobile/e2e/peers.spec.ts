@@ -185,7 +185,20 @@ test("an attachment reaches a suspended second phone once even if the first phon
     });
     await expect(text(a, "I just updated the mobile table.")).toBeVisible();
     await expect.poll(() => value(a)).toBe(`${prefix} @Anna`);
-    await press(phone, await mentionCandidate(a, /Anna Park/));
+    const anna = await mentionCandidate(a, /Anna Park/);
+    // The thread tabs can line up with the name when the keyboard is open.
+    // Check where the real tap lands before any scrolling by the driver.
+    await expect
+      .poll(() =>
+        anna.evaluate((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return el.contains(
+            document.elementFromPoint(x + width / 2, y + height / 2),
+          );
+        }),
+      )
+      .toBe(true);
+    await press(phone, anna);
     await expect.poll(() => value(a)).toContain("Anna Park");
     await a
       .locator("input[type=file]")

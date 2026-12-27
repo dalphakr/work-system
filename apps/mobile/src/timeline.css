@@ -1,4 +1,7 @@
 .m-timeline .m-scroll {
+  /* Keep pinned section tabs inside the feed. A suggestion above the
+     composer must receive the tap even when the keyboard covers half the view. */
+  isolation: isolate;
   overflow-anchor: none;
 }
 .m-timeline .m-more {

@@ -1185,3 +1185,102 @@ test("a storage outage during launch cannot restore a discarded reply or lose th
     hold.release();
   }
 });
+
+test("undo restores only the mirrored attachment after two different failed replies", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  await thread(page, scenario);
+  const caption = "Use the attached brief.";
+  const filename = "Brief.md";
+  const canceled = "Ignore this draft estimate.";
+  const draft = "다음 검토도 이어갈게요.";
+  const failed = async (body: string, mirror: boolean) => {
+    const block = phone.delayNext(c.createThread.name, "request");
+    try {
+      await field(page).fill(body);
+      if (mirror) {
+        await page
+          .locator('input[type="file"]')
+          .last()
+          .setInputFiles({
+            name: filename,
+            mimeType: "text/markdown",
+            buffer: Buffer.from("# Decisions\n\nWednesday at noon."),
+          });
+        await expect(button(page, "Remove Brief.md")).toBeVisible();
+        const option = page.getByRole("checkbox", { name: /Also send/ });
+        await option.click();
+        await page.getByRole("button", { name: /Send to thread and/ }).click();
+      } else {
+        await button(page, "Send").click();
+      }
+      await expect.poll(() => block.received).toBe(true);
+      block.reject = true;
+    } finally {
+      block.release();
+    }
+    const row = page.locator("[data-pending-id]").filter({ hasText: body });
+    await expect(row.getByRole("status")).toContainText("Couldn't send.");
+    return row;
+  };
+  const first = await failed(caption, true);
+  const second = await failed(canceled, false);
+  const id = await first.getAttribute("data-pending-id");
+  const other = await second.getAttribute("data-pending-id");
+  expect(id).toBeTruthy();
+  expect(other).toBeTruthy();
+  expect(id).not.toBe(other);
+  await field(page).fill(draft);
+  await scenario.guest(c.addReaction.name, {
+    threadId: scenario.threadId,
+    emoji: "👍",
+  });
+  await first.getByRole("button", { name: "Delete" }).click();
+  await second.getByRole("button", { name: "Delete" }).click();
+  await expect(page.locator("[data-discarded-id]")).toHaveCount(2);
+  await page
+    .locator(`[data-discarded-id="${id}"]`)
+    .getByRole("button", { name: "Undo" })
+    .click();
+  await expect(first).toHaveAttribute("data-pending-id", id ?? "");
+  await expect(first).toContainText(filename);
+  await expect(second).toHaveCount(0);
+  await expect(field(page)).toHaveText(draft);
+  expect(phone.commands.filter((n) => n === c.createThread.name)).toHaveLength(
+    2,
+  );
+  await first.getByRole("button", { name: "Try again" }).click();
+  await expect(first).toHaveCount(0);
+  const asPeer = c.listReplies.output.parse(
+    await scenario.guest(c.listReplies.name, { threadId: scenario.threadId }),
+  ).threads;
+  const [restored] = asPeer.filter((row) => row.id === id);
+  expect(restored?.body).toContain("attachment://");
+  expect(restored?.sendToChannel).toBe(true);
+  expect(
+    asPeer.some(
+      (row) => row.id === other || row.body === draft || row.body === canceled,
+    ),
+  ).toBe(false);
+  const projections = c.listThreads.output.parse(
+    await scenario.guest(c.listThreads.name, { channelId: scenario.channelId }),
+  ).threads;
+  expect(
+    projections
+      .filter((row) => row.body.includes(caption))
+      .map((row) => row.id),
+  ).toEqual([id]);
+  await expect(page.locator("[data-discarded-id]")).toHaveCount(0, {
+    timeout: 7000,
+  });
+  await expect(field(page)).toHaveText(draft);
+  await posted(page, filename).click();
+  await expect(text(page, "Wednesday at noon.")).toBeVisible();
+  await button(page, "Back").click();
+  await expect(field(page)).toHaveText(draft);
+  expect(phone.commands.filter((n) => n === c.createThread.name)).toHaveLength(
+    3,
+  );
+});
