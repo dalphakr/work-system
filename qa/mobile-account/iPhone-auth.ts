@@ -6,7 +6,7 @@ import {test} from "./samples";
 import {links,newName,sampleMessage} from "./auth-phone-links";
 
 test("reset and invitation on the native iPhone app", async({scenario:s})=>{
-  test.setTimeout(600000);
+  test.setTimeout(1020000);
   const docs=await links(s);
   const child=spawn("python3",[fileURLToPath(new URL("../scripts/run-xctest.py",import.meta.url))],{
     stdio:"inherit",env:{...process.env,MOBILE_LINK_INVITE:docs.invite,MOBILE_LINK_RESET:docs.reset,

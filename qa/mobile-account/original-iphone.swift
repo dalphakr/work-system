@@ -28,11 +28,22 @@ final class PhoneFlow: XCTestCase {
             p.wait(p.web.buttons["Continue"],"Address form")
             let address=p.web.textFields.firstMatch
             type(address,link)
-            let trust=p.web.descendants(matching:.any).matching(
+            let trust=p.web.switches.matching(
                 NSPredicate(format:"label BEGINSWITH %@", "I trust this network")
             ).firstMatch
             p.wait(trust,"Test network confirmation")
-            if (trust.value as? String) != "1" {trust.tap()}
+            let confirmed=p.web.switches.matching(NSPredicate(
+                format:"label BEGINSWITH %@ AND value == %@", "I trust this network", "1"
+            )).firstMatch
+            if !confirmed.exists {
+                trust.coordinate(withNormalizedOffset: CGVector(dx: 0.025,dy: 0.5)).tap()
+                if !confirmed.waitForExistence(timeout: 3) {
+                    // The web view may have moved when the URL keyboard exited.
+                    trust.coordinate(withNormalizedOffset: CGVector(dx: 0.025,dy: 0.5)).tap()
+                }
+            }
+            p.wait(confirmed,"Local server consent checked")
+            pause()
             p.exact("Continue")
             p.wait(p.web.buttons[kind=="RESET" ? "Set a new password":"Accept invitation"],"Account form")
             _=keyboard.waitForNonExistence(timeout:4)
