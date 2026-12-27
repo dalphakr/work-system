@@ -546,6 +546,7 @@ export type SheetContent = {
   title: string;
   body: ReactNode;
   large?: boolean;
+  fullScreen?: boolean;
   dialog?: boolean;
   subtitle?: string;
 };
@@ -601,6 +602,7 @@ export function Sheet({
   return (
     <dialog
       className={sheet.dialog ? "m-sheet f-dialog in" : "m-sheet"}
+      data-full-screen={sheet.fullScreen || undefined}
       ref={layer}
       aria-labelledby="m-sheet-title"
       onKeyDown={(event) => {

@@ -634,6 +634,7 @@ export function useMessageMenu(
       run: () =>
         ui.show("Share thread", <MessageShareDialog post={post} />, {
           large: true,
+          fullScreen: ui.api.platform === "android",
         }),
     });
   const copyLink: PostCommand = {

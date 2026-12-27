@@ -454,7 +454,14 @@ function Phone({
     return () => clearTimeout(timer);
   }, [notice]);
   const topSheet = sheets.at(-1);
-  const cover = topSheet ? (topSheet.dialog ? "dialog" : "sheet") : "none";
+  // A full-screen surface covers the page itself, including the space behind
+  // Android's status icons. Tint system bars only for a visible backdrop.
+  const cover =
+    !topSheet || topSheet.fullScreen
+      ? "none"
+      : topSheet.dialog
+        ? "dialog"
+        : "sheet";
   useLayoutEffect(() => {
     if (api.platform === "android")
       void native("appearance", { cover }).catch(() => {});
@@ -507,6 +514,7 @@ function Phone({
           title,
           body,
           large: options?.large,
+          fullScreen: options?.fullScreen,
           dialog: options?.dialog,
           subtitle: options?.subtitle,
         },

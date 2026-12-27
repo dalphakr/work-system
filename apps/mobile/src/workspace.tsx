@@ -40,6 +40,7 @@ export interface WorkspaceUI {
     options?: {
       nested?: boolean;
       large?: boolean;
+      fullScreen?: boolean;
       dialog?: boolean;
       subtitle?: string;
     },

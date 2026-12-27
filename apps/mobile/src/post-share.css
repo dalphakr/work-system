@@ -1,3 +1,4 @@
+.m-sheet:not(.f-dialog)[data-full-screen],
 .m-sheet:not(.f-dialog):has(.m-sheet-body:not([hidden]) .m-share-page) {
   height: 100%;
   max-height: 100%;
