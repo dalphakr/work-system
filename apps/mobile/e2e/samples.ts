@@ -43,6 +43,7 @@ export interface Scenario {
   origin: string;
   exerciseRecovery(): Promise<string>;
   pauseDirectory(): Promise<{ busy: Promise<string>; release(): void }>;
+  closeIdleConnections(): Promise<string>;
   holdDelivery(): Promise<{
     stored: Promise<string>;
     release(lost?: boolean): void;
@@ -531,6 +532,11 @@ export const test = base.extend<{ scenario: Scenario }>({
             busy: receive(),
             release: () => child.send("resume-directory"),
           };
+        },
+        async closeIdleConnections() {
+          const closed = receive();
+          child.send("close-idle");
+          return closed;
         },
         async holdDelivery() {
           const ready = receive();

@@ -1,10 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { dataPullCommands } from "@work-system/protocol/data-pulls";
 import {
-  type IssueStatus,
   issueCommands,
   issuePriority,
-  issuePullEffect,
   issueStatus,
   projectCommands,
   pullCommands,
@@ -17,42 +15,16 @@ import {
   unavailable,
 } from "./api";
 import { issueChanges, issueValues, saveIssueChanges } from "./issue-changes";
+import { consequences } from "./post-effects";
 import { Confirm, Problem, State } from "./ui";
 import { useApp, useCommand, usePeople, useRead, useTask } from "./workspace";
 
 type Detail = CommandOutput<typeof issueCommands.get>;
-type Links = CommandOutput<typeof pullCommands.list>;
 
 export function propertyName(value: string) {
   return value === "todo"
     ? "To do"
     : value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
-}
-
-function consequences(
-  status: IssueStatus | undefined,
-  links: Links | undefined,
-) {
-  if (!status || !links) return [];
-  const { pulls, dataPull } = links;
-  const unique =
-    dataPull && !pulls.some((p) => p.threadId === dataPull.threadId)
-      ? [...pulls, dataPull]
-      : pulls;
-  return unique.flatMap((pull) => {
-    const effect = issuePullEffect(status, pull.state);
-    if (!effect) return [];
-    const file = "number" in pull;
-    const name = file ? `PR #${pull.number}` : "the linked data pull request";
-    if (effect === "close") return [`close ${name}`];
-    if (effect === "ready") return [`mark ${name} ready for review`];
-    if (!file || effect === "apply") return [`apply data changes from ${name}`];
-    return [
-      "merge " +
-        name +
-        ((pull.dataVersion ?? 0) > 0 ? " and apply its data changes" : ""),
-    ];
-  });
 }
 
 export function PullSummary({

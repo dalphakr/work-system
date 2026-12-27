@@ -278,7 +278,10 @@ process.on("message", (message) => {
   if (message === "seed") void run();
   else if (message === "pause-directory") pauseDirectory();
   else if (message === "resume-directory") resumeDirectory?.();
-  else if (message === "hold-delivery") holdDelivery();
+  else if (message === "close-idle") {
+    server.server.closeIdleConnections();
+    process.send?.("closed-idle");
+  } else if (message === "hold-delivery") holdDelivery();
   else if (message === "lose-delivery") resumeDelivery?.(true);
   else if (message === "resume-delivery") resumeDelivery?.(false);
   else if (message === "recovery") exerciseRecovery();

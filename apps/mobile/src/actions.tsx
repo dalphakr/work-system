@@ -27,8 +27,8 @@ import { useEffect, useState } from "react";
 import type { Channel, Thread } from "./api";
 import { messageOf } from "./api";
 import { DocumentBody } from "./body";
-import {visibleText} from "./composer-text";
 import { Composer, IssueSettings } from "./composer";
+import { visibleText } from "./composer-text";
 import type { MenuEntry } from "./ios";
 import { threadUrl } from "./links";
 import { appleUI, native } from "./native";
@@ -158,7 +158,7 @@ export function PickReaction({
         value={term}
         onChange={(v) => {
           set(v);
-          more(v.trim()?84:0);
+          more(v.trim() ? 84 : 0);
         }}
       />
       {!term.trim() ? (
@@ -173,7 +173,7 @@ export function PickReaction({
       ) : !options.length ? (
         <p role="status">No emoji found</p>
       ) : null}
-      {limit>0 && grid(options.slice(0,limit))}
+      {limit > 0 && grid(options.slice(0, limit))}
       {options.length > limit && (
         <button
           type="button"
@@ -331,7 +331,10 @@ export function useMessageMenu(
   const threadId = post.id,
     input = { threadId };
   const link = threadUrl(ui.api.origin, post.id);
-  const own = canEdit(post, ui.me.member.id) && !channel?.archived && (post.subChannel?.canPost ?? channel?.canPost) !== false;
+  const own =
+    canEdit(post, ui.me.member.id) &&
+    !channel?.archived &&
+    (post.subChannel?.canPost ?? channel?.canPost) !== false;
   const active = !post.deletedAt && post.type !== "activity";
   const open = (title: string, body: React.ReactNode, large = false) =>
     ui.show(title, body, { nested: true, large });
@@ -381,7 +384,7 @@ export function useMessageMenu(
       icon: CopyIcon,
       image: "doc.on.doc",
       run: () => {
-        copy(visibleText(post.body,ui.api.origin));
+        copy(visibleText(post.body, ui.api.origin));
         ui.close();
       },
     });
@@ -426,7 +429,8 @@ export function useMessageMenu(
           () => {
             pauseChannelReads(ui.screens, post.channelId);
             for (const screen of ui.screens.values()) {
-              if(screen.get("timeline-channel")===post.channelId) screen.set("channel-divider",threadId);
+              if (screen.get("timeline-channel") === post.channelId)
+                screen.set("channel-divider", threadId);
             }
             onMarkUnread?.();
             ui.close();

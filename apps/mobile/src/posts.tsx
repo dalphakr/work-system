@@ -214,30 +214,33 @@ function Reaction({
     </button>
   );
 }
-function ReactionBar({post}:{post:Thread}) {
-  const ui=useApp(),reaction=useReaction(post);
-  return <>
-        <div className="m-action-list m-reactions">
-          {post.reactions.map((r) => (
-            <Reaction key={r.emoji} reaction={r} id={post.id} {...reaction} />
-          ))}
-          <button
-            type="button"
-            className="m-reaction-button"
-            aria-label="Add reaction"
-            onClick={() =>
-              ui.show("Add reaction", <PickReaction post={post} />, {
-                large: true,
-              })
-            }
-          >
-            <span>
-              <SmilePlusIcon size={16} />
-            </span>
-          </button>
-        </div>
-    <Problem error={reaction.error}/>
-  </>;
+function ReactionBar({ post }: { post: Thread }) {
+  const ui = useApp(),
+    reaction = useReaction(post);
+  return (
+    <>
+      <div className="m-action-list m-reactions">
+        {post.reactions.map((r) => (
+          <Reaction key={r.emoji} reaction={r} id={post.id} {...reaction} />
+        ))}
+        <button
+          type="button"
+          className="m-reaction-button"
+          aria-label="Add reaction"
+          onClick={() =>
+            ui.show("Add reaction", <PickReaction post={post} />, {
+              large: true,
+            })
+          }
+        >
+          <span>
+            <SmilePlusIcon size={16} />
+          </span>
+        </button>
+      </div>
+      <Problem error={reaction.error} />
+    </>
+  );
 }
 function Actions({
   post,
@@ -275,7 +278,7 @@ function Actions({
   return (
     <>
       {(post.reactions.length > 0 || root) && !post.deletedAt && (
-        <ReactionBar post={post}/>
+        <ReactionBar post={post} />
       )}
       {(replies || (!root && (!!post.shareCount || !!linked))) && (
         <div className="m-action-list m-post-links">
@@ -345,7 +348,6 @@ function Actions({
           )}
         </div>
       )}
-
     </>
   );
 }

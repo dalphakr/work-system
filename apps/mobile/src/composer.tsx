@@ -33,6 +33,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { type Channel, refreshChat, type Thread } from "./api";
 import { Deliveries, useDelivery } from "./composer-delivery";
@@ -49,6 +50,7 @@ import {
 } from "./composer-text";
 import { UploadStrip, useUploads } from "./composer-uploads";
 import type { Discussion } from "./discussion";
+import { hasStorageError, watchStorage } from "./draft-storage";
 import {
   type Draft,
   draft,
@@ -172,6 +174,10 @@ function WritingArea({
   const [writing, setWriting] = useState(!!focus || !!edit);
   const [toolbar, toggleToolbar] = useState(false);
   const [saveProblem, setSaveProblem] = useState(false);
+  const writeFailed = useSyncExternalStore(
+    watchStorage,
+    () => !edit && hasStorageError(place),
+  );
   const [composing, ime] = useState(false);
   const marked = useRef(false);
   const nextStyle = useRef<
@@ -794,7 +800,9 @@ function WritingArea({
             e.currentTarget.value = "";
           }}
         />
-        {saveProblem && <small>Draft kept for this session only.</small>}
+        {(saveProblem || writeFailed) && (
+          <small>Draft kept for this session only.</small>
+        )}
         <Problem error={task.error} retry={send} />
         <div ref={card} className="m-compose-card">
           {trigger?.startsWith("@") && channel && (

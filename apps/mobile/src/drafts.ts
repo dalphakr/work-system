@@ -10,6 +10,11 @@ import {
 } from "@work-system/protocol/projects";
 import { z } from "zod";
 import type { Session } from "./api";
+import {
+  eraseDraftStorage,
+  persistDraft,
+  prepareDraftStorage,
+} from "./draft-storage.ts";
 
 export function draftKey(
   origin: string,
@@ -73,15 +78,11 @@ const memory = new Map<string, Draft>();
 const outboxes = new Map<string, readonly Attempt[]>();
 const emptyBox: readonly Attempt[] = [];
 const listeners = new Set<() => void>();
-const prefix = "ws-mobile:1:";
-export function loadDraft(key: string) {
-  const saved = memory.get(key);
-  if (saved) return saved;
-  try {
-    const value = stored.safeParse(
-      JSON.parse(localStorage.getItem(prefix + key) ?? "null"),
-    );
-    if (value.success) {
+export function prepareDrafts() {
+  return prepareDraftStorage((key, serialized) => {
+    try {
+      const value = stored.safeParse(JSON.parse(serialized));
+      if (!value.success) return;
       const { outbox, ...state } = value.data;
       if (outbox?.length) {
         outboxes.set(
@@ -93,10 +94,13 @@ export function loadDraft(key: string) {
         );
       }
       memory.set(key, state);
-      return state;
+    } catch {
+      /* Isolate malformed legacy entries. */
     }
-  } catch {}
-  return draft.parse({});
+  });
+}
+export function loadDraft(key: string) {
+  return memory.get(key) ?? draft.parse({});
 }
 export function outbox(key: string) {
   return outboxes.get(key) ?? emptyBox;
@@ -117,20 +121,12 @@ export function saveDraft(key: string, state: Draft) {
     !pending.length;
   if (empty) memory.delete(key);
   else memory.set(key, state);
-  try {
-    if (empty) localStorage.removeItem(prefix + key);
-    else
-      localStorage.setItem(
-        prefix + key,
-        JSON.stringify({
-          ...state,
-          outbox: pending.map((v) => v.request),
-        }),
-      );
-    return true;
-  } catch {
-    return false;
-  }
+  return persistDraft(
+    key,
+    empty
+      ? null
+      : JSON.stringify({ ...state, outbox: pending.map((v) => v.request) }),
+  );
 }
 
 export function enqueue(key: string, request: Delivery, clear = true) {
@@ -160,12 +156,7 @@ export function clearDrafts() {
   memory.clear();
   outboxes.clear();
   for (const listener of listeners) listener();
-  try {
-    for (let index = localStorage.length - 1; index >= 0; index--) {
-      const key = localStorage.key(index);
-      if (key?.startsWith(prefix)) localStorage.removeItem(key);
-    }
-  } catch {}
+  return eraseDraftStorage();
 }
 export function reconcileFiles(
   oldBody: string,

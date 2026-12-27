@@ -551,18 +551,24 @@ function Conversation({
         <ScrollingDay view={view.el} move={move} />
         {waiting && !posts.isError && <ChannelLoading />}
         {posts.isError && (
-          <ChatError error={posts.error} retry={() => {
-            if(posts.isFetchNextPageError) loadEarlier();
-            else if(posts.isFetchPreviousPageError) loadLater();
-            else void posts.refetch();
-          }} />
+          <ChatError
+            error={posts.error}
+            retry={() => {
+              if (posts.isFetchNextPageError) loadEarlier();
+              else if (posts.isFetchPreviousPageError) loadLater();
+              else void posts.refetch();
+            }}
+          />
         )}
         {fileFeed && files.isError && !denied && (
-          <Problem error={files.error} retry={() => {
-            if(files.isFetchNextPageError) loadEarlier();
-            else if(files.isFetchPreviousPageError) loadLater();
-            else void files.refetch();
-          }} />
+          <Problem
+            error={files.error}
+            retry={() => {
+              if (files.isFetchNextPageError) loadEarlier();
+              else if (files.isFetchPreviousPageError) loadLater();
+              else void files.refetch();
+            }}
+          />
         )}
         {!denied && earlier && (
           <More pending={busy} label="Earlier messages" load={loadEarlier} />

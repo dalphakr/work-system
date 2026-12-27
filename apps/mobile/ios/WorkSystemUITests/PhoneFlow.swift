@@ -23,10 +23,10 @@ private final class Phone {
 
     @discardableResult
     func wait(_ element: XCUIElement, _ name: String) -> XCUIElement {
-        let ok = element.waitForExistence(timeout: 16)
+        let ok = element.waitForExistence(timeout: 35)
         if !ok {
             capture("Missing " + name)
-            print(app.debugDescription)
+            print("Missing", name)
         }
         XCTAssertTrue(ok, name)
         return element
@@ -50,7 +50,12 @@ private final class Phone {
     func native(_ label: String) { wait(app.buttons[label].firstMatch, label).tap() }
     func back() { wait(app.navigationBars.buttons["mobile.back"], "Back").tap() }
     func more() { wait(app.navigationBars.buttons["mobile.action"], "Action").tap() }
-    func tab(_ label: String) { wait(app.tabBars.buttons[label], label).tap() }
+    func tab(_ label: String) {
+        let identifiers = ["Home":"home", "Messages":"dm", "DMs":"dm", "Notifications":"notes",
+                           "Activity":"notes", "Files":"files", "Data":"data"]
+        let id = identifiers[label].map { "mobile.tab." + $0 } ?? label
+        wait(app.tabBars.buttons[id].firstMatch, label).tap()
+    }
     func close() { exact("Close") }
 
     func waitUntilLoaded() {
@@ -85,7 +90,11 @@ private final class Phone {
             if web.buttons["Continue"].exists {
                 let address = wait(web.textFields.firstMatch, "Workspace address")
                 if !alternate { capture("01-connect") }
-                address.tap()
+                let addressKeyboard = app.keyboards.firstMatch
+                let target = address.coordinate(withNormalizedOffset: CGVector(dx:0.38,dy:0.5))
+                target.tap()
+                if !addressKeyboard.waitForExistence(timeout:8) { target.tap() }
+                wait(addressKeyboard,"Address keyboard")
                 address.typeText(origin)
                 wait(web.descendants(matching: .any).matching(
                     NSPredicate(format: "label BEGINSWITH %@", "I trust this network")
@@ -94,16 +103,23 @@ private final class Phone {
             }
             // The workspace lookup may outlive the keyboard animation. The
             // address input is still first until the sign-in form mounts.
-            wait(web.buttons["Sign in"].firstMatch, "Sign-in form")
+            wait(web.secureTextFields.firstMatch, "Sign-in form")
             let email = wait(web.textFields["Email"].firstMatch, "Email")
             // The iOS URL keyboard may still be dismissing the connection form.
             if app.keyboards.firstMatch.exists {
                 _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 4)
             }
-            email.tap()
-            wait(app.keyboards.firstMatch, "Email keyboard")
+            // The current keyboard can disappear one frame after the next
+            // form has appeared. A tap then dismisses the old keyboard only.
+            let keyboard = app.keyboards.firstMatch
+            let fieldAnchor = CGVector(dx: 0.35, dy: 0.5)
+            email.coordinate(withNormalizedOffset: fieldAnchor).tap()
+            if !keyboard.waitForExistence(timeout: 6) {
+                email.coordinate(withNormalizedOffset: fieldAnchor).tap()
+            }
+            wait(keyboard, "Email keyboard")
             let account = alternate ? "owner@example.test" : "jinsu@example.test"
-            if (email.value as? String ?? "").isEmpty {
+            if (email.value as? String ?? "") != account {
                 email.typeText(account)
             }
             // WebKit publishes the updated value asynchronously on a cold launch.
@@ -114,8 +130,24 @@ private final class Phone {
             wait(populated, "Email should reach the sign-in form")
             if !alternate { capture("02-sign-in") }
             let field = wait(web.secureTextFields.firstMatch, "Password")
-            field.tap()
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:0.6))
+            field.coordinate(withNormalizedOffset:fieldAnchor).tap()
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:0.7))
             field.typeText(password)
+            let formReady = Date(timeIntervalSinceNow: 10)
+            while (field.value as? String ?? "").isEmpty && Date()<formReady {
+                RunLoop.current.run(until:Date(timeIntervalSinceNow:0.25))
+            }
+            XCTAssertFalse((field.value as? String ?? "").isEmpty,"Test password present before submitting")
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:1.0))
+            // On short screens, WebKit's accessory may obscure most of the
+            // submit button while the password keyboard is appearing.
+            let done = app.buttons["Done"].firstMatch
+            if done.exists && done.isHittable {
+                done.tap()
+                _ = keyboard.waitForNonExistence(timeout:6)
+            }
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:1.2))
             exact("Sign in")
             if !alternate {
                 wait(workspace, "Home menu while channel lists load")

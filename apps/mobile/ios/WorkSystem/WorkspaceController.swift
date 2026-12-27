@@ -50,7 +50,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
         browser.scrollView.bounces = false
         browser.navigationDelegate = self
         browser.uiDelegate = self
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = WorkspaceChrome.canvas
         chrome.mount(in: self, browser: browser) { [weak self] message in self?.send(message) }
         session.emit = { [weak self] in self?.send($0) }
         browser.load(URLRequest(url: LocalAssets.page))
