@@ -236,6 +236,8 @@ export const githubStatus = z.object({
     .object({
       // Links that manage the App and its installations are for Owner and Admin.
       app: z.object({ name: id, editUrl: z.url().optional() }).nullable(),
+      // Requests are informational. They never identify an active installation.
+      installationRequests: z.array(z.object({ login: id })).optional(),
       installations: z.array(
         z.object({
           id: numericId,
@@ -275,6 +277,7 @@ export const githubCommands = {
       ready: z.boolean(),
       code: id.nullable(),
       installationId: numericId.nullable(),
+      installationRequested: z.literal(true).optional(),
       error: z.string().nullable(),
     }),
   },

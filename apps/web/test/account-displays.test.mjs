@@ -753,6 +753,202 @@ test("account and registration states", async (t) => {
   );
 
   await t.test(
+    "GitHub shows the request before reloading, checks approval and counts only confirmed installations",
+    async (t) => {
+      const { GitHubSettings } = await vite.ssrLoadModule(
+        "/src/features/projects/github.tsx",
+      );
+      t.mock.method(globalThis, "WebSocket", function SilentSocket() {
+        return { close() {} };
+      });
+      const opened = [];
+      window.workSystemGitHub = {
+        beginAppSetup: () => ({
+          open: async (url) => opened.push(url),
+          cancel() {},
+        }),
+      };
+      t.after(() => {
+        delete window.workSystemGitHub;
+      });
+      const callback = Promise.withResolvers();
+      const reads = [];
+      const commands = [];
+      const command = async ({ name }, input) => {
+        commands.push(name);
+        if (name === "projects.github.status") {
+          assert.deepEqual(input, { includeAddressStatus: true });
+          const read = Promise.withResolvers();
+          reads.push(read);
+          return read.promise;
+        }
+        if (name === "projects.github.beginInstallation") {
+          assert.deepEqual(input, { recoverExisting: true });
+          return {
+            state: "install",
+            url: "https://github.com/apps/renamed/installations/new",
+          };
+        }
+        assert.equal(name, "projects.github.callbackResult");
+        assert.deepEqual(input, { state: "install" });
+        return callback.promise;
+      };
+      const show = (id) =>
+        render(GitHubSettings, {
+          location: { kind: "github-workspace" },
+          session: {
+            workspace: { id, name: "Workspace" },
+            member: { id: "admin", role: "admin" },
+          },
+          command,
+        });
+      const reply = async (requests, installed = [], name = "Renamed") => {
+        const read = reads.shift();
+        assert.ok(read);
+        await act(async () => {
+          read.resolve({
+            management: {
+              app: { name },
+              installations: installed.map((login, i) => ({
+                id: String(i + 1),
+                account: { login },
+                repositories: 2,
+              })),
+              installationRequests: requests?.map((login) => ({ login })),
+              members: { connected: 1, total: 1, notConnected: [] },
+              delivery: "polling",
+              webhook: {
+                url: "https://work.example.com/github/webhook",
+                secretConfigured: false,
+                verified: false,
+              },
+            },
+          });
+          await delay(10);
+        });
+      };
+      const focus = () =>
+        act(async () => window.dispatchEvent(new window.Event("focus")));
+      const step = () => all('[data-slot="github-setup-step"]')[1];
+      const delivery = () => all('[data-slot="github-setup-step"]')[2];
+      const check = () =>
+        [...step().querySelectorAll("button")].find(
+          (b) => b.textContent === "Check status",
+        );
+      const rows = () =>
+        [...step().querySelectorAll('[data-slot="item-title"]')].map(
+          (e) => e.textContent,
+        );
+      await show("requests");
+      await reply([], [], "Original");
+      await waitFor(() => button("Install on GitHub"));
+      assert.equal(host.querySelector("input[readonly]").value, "Original");
+      await focus();
+      await reply([]);
+      assert.equal(host.querySelector("input[readonly]").value, "Renamed");
+      await act(async () => button("Install on GitHub").click());
+      assert.deepEqual(opened, [
+        "https://github.com/apps/renamed/installations/new",
+      ]);
+      assert.match(step().textContent, /Waiting for GitHub/);
+      await act(async () =>
+        callback.resolve({
+          ready: true,
+          installationRequested: true,
+          installationId: null,
+          code: null,
+          error: null,
+        }),
+      );
+      assert.deepEqual(rows(), ["Installation requested"]);
+      assert.match(step().textContent, /Waiting for approval/);
+      assert.doesNotMatch(
+        step().textContent,
+        /Install it on|Installed on|Invalid response/,
+      );
+      assert.ok(button("Install on another account"));
+      assert.equal(delivery().getAttribute("aria-disabled"), "true");
+      assert.equal(delivery().querySelector("button"), null);
+      await reply(undefined);
+      assert.deepEqual(rows(), ["Installation requested"]);
+      await act(async () => check().click());
+      assert.equal(check().disabled, true);
+      assert.ok(check().querySelector('[data-slot="spinner"]'));
+      await reply(["teamspace", "other-org"]);
+      assert.deepEqual(rows(), ["teamspace", "other-org"]);
+      assert.equal(step().querySelectorAll("button").length, 2);
+      assert.equal(delivery().getAttribute("aria-disabled"), "true");
+      await focus();
+      await reply(["TeamSpace", "other-org"], ["teamspace"]);
+      assert.deepEqual(rows(), ["teamspace", "other-org"]);
+      assert.match(step().textContent, /Installed on teamspace/);
+      assert.equal(
+        step().querySelectorAll('[role="listitem"] button').length,
+        1,
+      );
+      assert.equal(delivery().getAttribute("aria-disabled"), null);
+      assert.ok(delivery().querySelector("button"));
+      await act(async () => check().click());
+      await reply([], ["teamspace", "other-org"]);
+      assert.match(step().textContent, /Installed on 2 accounts/);
+      assert.equal(check(), undefined);
+      await act(async () => button("Install on another account").click());
+      assert.deepEqual(rows(), [
+        "teamspace",
+        "other-org",
+        "Installation requested",
+      ]);
+      assert.match(step().textContent, /Installed on 2 accounts/);
+      await reply(["third-org"], ["teamspace", "other-org"]);
+      assert.deepEqual(rows(), ["teamspace", "other-org", "third-org"]);
+      await focus();
+      await reply([], ["teamspace", "other-org"]);
+      assert.equal(check(), undefined);
+      await focus();
+      await reply(undefined, ["teamspace", "other-org"]);
+      assert.deepEqual(rows(), ["teamspace", "other-org"]);
+      assert.ok(!commands.includes("projects.github.installApp"));
+
+      // A fresh workspace can already have requests without any callback here.
+      await show("fresh");
+      await reply(["pending"]);
+      assert.deepEqual(rows(), ["pending"]);
+      await act(async () => check().click());
+      await reply([]);
+      assert.deepEqual(rows(), []);
+      assert.ok(button("Install on GitHub"));
+      assert.equal(delivery().getAttribute("aria-disabled"), "true");
+
+      // GitHub can return the same empty list before the request propagates.
+      await act(async () => button("Install on GitHub").click());
+      await reply([]);
+      assert.deepEqual(rows(), ["Installation requested"]);
+      assert.equal(delivery().getAttribute("aria-disabled"), "true");
+      await act(async () => check().click());
+      await reply([]);
+      assert.deepEqual(rows(), []);
+      assert.ok(button("Install on GitHub"));
+
+      // A failed refetch also exposes the previous empty list in the cache.
+      await act(async () => button("Install on GitHub").click());
+      await act(async () => {
+        reads.shift().reject(new Error("GitHub unavailable"));
+        await delay(10);
+      });
+      assert.deepEqual(rows(), ["Installation requested"]);
+      assert.equal(delivery().getAttribute("aria-disabled"), "true");
+      await focus();
+      await reply(["teamspace"]);
+      assert.deepEqual(rows(), ["teamspace"]);
+      assert.equal(delivery().getAttribute("aria-disabled"), "true");
+      await focus();
+      await reply([]);
+      assert.deepEqual(rows(), []);
+      assert.ok(!commands.includes("projects.github.installApp"));
+    },
+  );
+
+  await t.test(
     "A-62: horizontal wheels move an overflowing address without taking focus or changing its selection",
     async () => {
       const { SettingsCopyField } = await vite.ssrLoadModule(

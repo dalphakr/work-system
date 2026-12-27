@@ -26,6 +26,7 @@ import {
   RadioGroup,
   RadioGroupItem,
 } from "@work-system/ui/components/ui/radio-group";
+import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { cn } from "@work-system/ui/lib/utils";
 import { RetryButton } from "@work-system/ui/patterns/feedback/retry-button";
 import { PersonAvatar } from "@work-system/ui/patterns/pr/person-avatar";
@@ -34,8 +35,10 @@ import { useReadOnlyTextInput } from "@work-system/ui/screens/settings/settings-
 import {
   CircleAlertIcon,
   CircleCheckIcon,
+  ClockIcon,
   ExternalLinkIcon,
   PlusIcon,
+  RefreshCwIcon,
 } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import {
@@ -78,6 +81,9 @@ export type WorkspaceGitHubSettingsContent =
       /** Null until the App is created (GH-02). */
       app: { name: string } | null;
       installations: GitHubInstallation[];
+      installationRequests?: { login: string }[];
+      /** A request callback that has not yet been resolved to an account. */
+      installationRequested?: boolean;
       delivery: GitHubChangeDelivery;
       webhookUrl?: string | null;
       webhookSecretConfigured?: boolean;
@@ -109,6 +115,8 @@ export type WorkspaceGitHubSettingsProps = {
   onEditApp?: () => void;
   /** Install on GitHub, Install on another account, and Try again after installing failed. */
   onInstall?: () => void;
+  checkingRequests?: boolean;
+  onCheckRequests?: () => void;
   onConfigureInstallation?: (installationId: string) => void;
   /** Stops waiting for GitHub. */
   onCancel?: () => void;
@@ -130,6 +138,8 @@ export function WorkspaceGitHubSettings({
   onCreateApp,
   onEditApp,
   onInstall,
+  checkingRequests,
+  onCheckRequests,
   onConfigureInstallation,
   onCancel,
 }: WorkspaceGitHubSettingsProps) {
@@ -141,6 +151,24 @@ export function WorkspaceGitHubSettings({
   }
   const { app, installations, delivery, members } = content;
   const installed = installations.length > 0;
+  const requests: (GitHubAccount | null)[] =
+    app && canManage
+      ? (content.installationRequests ?? []).filter(
+          ({ login }) =>
+            !installations.some(
+              ({ account }) =>
+                account.login.toLowerCase() === login.toLowerCase(),
+            ),
+        )
+      : [];
+  if (
+    app &&
+    canManage &&
+    content.installationRequested &&
+    !content.installationRequests
+  )
+    requests.push(null);
+  const pending = requests.length > 0;
   const deliveryControls = installed && canManage && webhookControls;
 
   return (
@@ -191,14 +219,20 @@ export function WorkspaceGitHubSettings({
         disabled={app === null}
         done={installed}
         status={
-          installed && (
+          installed ? (
             <Badge variant="green" className="max-w-full">
               <span className="truncate">{installedStatus(installations)}</span>
             </Badge>
+          ) : (
+            pending && (
+              <Badge role="status" variant="secondary">
+                Waiting for approval
+              </Badge>
+            )
           )
         }
         description={
-          !installed
+          !installed && !pending
             ? "Install it on your GitHub account or organization and choose All repositories so every repository can be connected to a project."
             : installations.some((item) => item.repositories !== "all")
               ? "Only selected repositories can be used. Choose All repositories on GitHub to use every repository."
@@ -208,6 +242,9 @@ export function WorkspaceGitHubSettings({
         {app && (
           <Installations
             installations={installations}
+            requests={requests}
+            checkingRequests={checkingRequests}
+            onCheckRequests={onCheckRequests}
             canManage={canManage}
             waiting={waitingFor === "install"}
             error={error?.step === "install" ? error.message : undefined}
@@ -529,6 +566,9 @@ function CreatedApp({
 
 type InstallationsProps = {
   installations: GitHubInstallation[];
+  requests: (GitHubAccount | null)[];
+  checkingRequests?: boolean;
+  onCheckRequests?: () => void;
   canManage: boolean;
   waiting: boolean;
   error?: string;
@@ -539,6 +579,9 @@ type InstallationsProps = {
 
 function Installations({
   installations,
+  requests,
+  checkingRequests,
+  onCheckRequests,
   canManage,
   waiting,
   error,
@@ -546,9 +589,10 @@ function Installations({
   onConfigure,
   onCancel,
 }: InstallationsProps) {
+  const hasAccounts = installations.length > 0 || requests.length > 0;
   return (
     <div data-slot="github-installations" className="flex flex-col gap-2">
-      {installations.length > 0 && (
+      {hasAccounts && (
         <ItemGroup>
           {installations.map((installation) => (
             <Item
@@ -581,6 +625,32 @@ function Installations({
               )}
             </Item>
           ))}
+          {requests.map((account) => (
+            <Item
+              key={`request-${account?.login ?? ""}`}
+              role="listitem"
+              className="border-0 p-0"
+              size="xs"
+            >
+              <ItemMedia className="self-center! translate-y-0!">
+                {account ? (
+                  <GitHubAccountAvatar account={account} size="sm" />
+                ) : (
+                  <span className="flex size-6 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                    <ClockIcon className="size-3.5" aria-hidden />
+                  </span>
+                )}
+              </ItemMedia>
+              <ItemContent className="min-w-0 basis-32">
+                <ItemTitle className="block w-full line-clamp-none wrap-anywhere">
+                  {account?.login ?? "Installation requested"}
+                </ItemTitle>
+                <ItemDescription className="line-clamp-none">
+                  An organization owner must approve the installation on GitHub
+                </ItemDescription>
+              </ItemContent>
+            </Item>
+          ))}
         </ItemGroup>
       )}
       {canManage && (
@@ -590,16 +660,35 @@ function Installations({
           onRun={onInstall}
           onCancel={onCancel}
         >
-          {installations.length > 0 ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="-ml-2 mt-1.5 mb-1 self-start pl-1"
-              onClick={onInstall}
-            >
-              <PlusIcon />
-              Install on another account
-            </Button>
+          {hasAccounts ? (
+            <div className="mt-1.5 mb-1 flex flex-wrap items-center gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="-ml-2 pl-1"
+                onClick={onInstall}
+              >
+                <PlusIcon />
+                Install on another account
+              </Button>
+              {requests.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-busy={checkingRequests}
+                  disabled={checkingRequests}
+                  onClick={onCheckRequests}
+                >
+                  {checkingRequests ? (
+                    <Spinner data-icon="inline-start" aria-hidden />
+                  ) : (
+                    <RefreshCwIcon data-icon="inline-start" aria-hidden />
+                  )}
+                  Check status
+                </Button>
+              )}
+            </div>
           ) : (
             <Button className="self-start" onClick={onInstall}>
               Install on GitHub

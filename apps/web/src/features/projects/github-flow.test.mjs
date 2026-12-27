@@ -132,6 +132,58 @@ for (const desktop of [true, false]) {
   }
 }
 
+for (const desktop of [true, false]) {
+  test(`${desktop ? "desktop" : "web"} request completes without an organization or installation ID`, async (t) => {
+    const { calls } = host(t, desktop);
+    const command = async (def, data) => {
+      if (def.name !== "projects.github.callbackResult")
+        return fixture(calls)(def, data);
+      assert.deepEqual(data, { state: "install-1" });
+      return {
+        ready: true,
+        installationRequested: true,
+        code: null,
+        installationId: null,
+        error: null,
+      };
+    };
+    const flow = startGitHubFlow(
+      (target) =>
+        setUpGitHubApp(
+          command,
+          "install",
+          { ...input, organization: "" },
+          target,
+          () => calls.push(["requested"]),
+        ),
+      "install",
+    );
+    assert.equal(await flow.finished, true);
+    assert.deepEqual(calls.slice(-2), [
+      ["requested"],
+      [desktop ? "cancel" : "close"],
+    ]);
+    assert.ok(!calls.some(([name]) => name === "projects.github.installApp"));
+  });
+}
+
+test("an incomplete callback without a request flag cannot finish installation", async (t) => {
+  const { calls } = host(t, true);
+  const command = async (def, data) =>
+    def.name === "projects.github.callbackResult"
+      ? { ready: true, installationId: null }
+      : fixture(calls)(def, data);
+  await assert.rejects(
+    startGitHubFlow(
+      (target) =>
+        setUpGitHubApp(command, "install", input, target, assert.fail),
+      "install",
+    ).finished,
+    /wasn't finished/,
+  );
+  assert.ok(!calls.some(([name]) => name === "projects.github.installApp"));
+});
+
 test("web member OAuth keeps its popup and the original state", async (t) => {
   const { calls, popup } = host(t, false);
   const flow = startGitHubFlow((target, signal) =>

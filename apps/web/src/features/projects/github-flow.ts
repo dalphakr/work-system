@@ -163,6 +163,7 @@ export async function setUpGitHubApp(
   step: SetupStep,
   input: { organization: string; workspaceName: string },
   target: GitHubWindow,
+  onInstallationRequested?: () => void,
 ) {
   const { signal } = target;
   if (step === "create-app") {
@@ -195,9 +196,15 @@ export async function setUpGitHubApp(
     await target.open(result.url);
     const callback = await waitForCallback(signal, command, result.state);
     signal.throwIfAborted();
+    if (callback.installationRequested) {
+      onInstallationRequested?.();
+      return;
+    }
+    if (!callback.installationId)
+      throw new Error("The installation wasn't finished on GitHub.");
     await command(
       appCreation.installed,
-      { state: result.state, installationId: callback.installationId ?? "" },
+      { state: result.state, installationId: callback.installationId },
       signal,
     );
   }

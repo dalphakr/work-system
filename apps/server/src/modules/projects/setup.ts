@@ -49,36 +49,33 @@ import { checkedCallbackReceipt, githubCallbackURL } from "./callback.ts";
 async function recoverInstallationId(
   registration: Pick<
     typeof githubRegistrations.$inferSelect,
-    "appId" | "privateKey" | "organization"
+    "appId" | "organization"
   >,
+  jwt: string,
+  owner: z.infer<typeof installationAccount> | undefined,
 ) {
-  const jwt = await appJwt(registration);
-  const app = z
-    .object({ id: z.int().positive(), owner: installationAccount })
-    .parse(await request("/app", jwt));
   if (
-    String(app.id) !== registration.appId ||
-    app.owner.login.toLowerCase() !== registration.organization.toLowerCase()
+    !owner ||
+    owner.login.toLowerCase() !== registration.organization.toLowerCase()
   )
     throw new CommandError(
       "invalid_app",
       "The registered GitHub App owner changed.",
     );
-  const collection = app.owner.type === "User" ? "users" : "orgs";
+  const collection = owner.type === "User" ? "users" : "orgs";
   try {
     const installation = installationDetails
       .extend({ id: z.int().positive() })
       .parse(
         await request(
-          `/${collection}/${encodeURIComponent(app.owner.login)}/installation`,
+          `/${collection}/${encodeURIComponent(owner.login)}/installation`,
           jwt,
         ),
       );
     if (
-      installation.app_id !== app.id ||
-      installation.account.type !== app.owner.type ||
-      installation.account.login.toLowerCase() !==
-        app.owner.login.toLowerCase() ||
+      String(installation.app_id) !== registration.appId ||
+      installation.account.type !== owner.type ||
+      installation.account.login.toLowerCase() !== owner.login.toLowerCase() ||
       installation.suspended_at
     )
       throw new CommandError(
@@ -280,6 +277,7 @@ export function registerSetup(registry: Registry) {
       .select({
         workspaceId: githubRegistrations.workspaceId,
         organization: githubRegistrations.organization,
+        name: githubRegistrations.name,
         slug: githubRegistrations.slug,
         appId: githubRegistrations.appId,
         privateKey: githubRegistrations.privateKey,
@@ -289,23 +287,49 @@ export function registerSetup(registry: Registry) {
       })
       .from(githubRegistrations)
       .where(eq(githubRegistrations.workspaceId, workspaceId));
-    let registration = created;
-    if (!registration) {
-      const [installed] = await ctx.db
-        .select()
-        .from(githubApps)
-        .where(eq(githubApps.workspaceId, workspaceId));
-      if (!installed)
-        throw new CommandError(
-          "app_missing",
-          "Create the GitHub App first.",
-          409,
+    const registration =
+      created ??
+      (
+        await ctx.db
+          .select()
+          .from(githubApps)
+          .where(eq(githubApps.workspaceId, workspaceId))
+      )[0];
+    if (!registration)
+      throw new CommandError(
+        "app_missing",
+        "Create the GitHub App first.",
+        409,
+      );
+    // GitHub changes the slug on rename, including before the first install.
+    // Resolve it at click time and reuse the same authenticated lookup for recovery.
+    const jwt = await appJwt(registration);
+    const metadata = z
+      .object({
+        id: z.int().positive(),
+        name: z.string().min(1),
+        slug: z.string().min(1),
+        owner: installationAccount.optional(),
+      })
+      .parse(await request("/app", jwt));
+    if (String(metadata.id) !== registration.appId)
+      throw new CommandError(
+        "invalid_app",
+        "The registered GitHub App changed.",
+      );
+    if (
+      created &&
+      (created.slug !== metadata.slug || created.name !== metadata.name)
+    )
+      await ctx.db
+        .update(githubRegistrations)
+        .set({ name: metadata.name, slug: metadata.slug })
+        .where(
+          and(
+            eq(githubRegistrations.workspaceId, workspaceId),
+            eq(githubRegistrations.appId, registration.appId),
+          ),
         );
-      const metadata = z
-        .object({ name: z.string(), slug: z.string() })
-        .parse(await request("/app", await appJwt(installed)));
-      registration = { ...installed, ...metadata };
-    }
     let installationId: string | undefined;
     if (recoverExisting && created) {
       const [configured] = await ctx.db
@@ -313,12 +337,17 @@ export function registerSetup(registry: Registry) {
         .from(githubApps)
         .where(eq(githubApps.workspaceId, workspaceId));
       if (!configured) {
-        installationId = await recoverInstallationId(created);
+        installationId = await recoverInstallationId(
+          created,
+          jwt,
+          metadata.owner,
+        );
       }
     }
     const state = randomBytes(32).toString("base64url");
     await ctx.db.insert(githubSetups).values({
       ...registration,
+      slug: metadata.slug,
       callback: integratedPublicAddress()
         ? githubCallbackURL()
         : registration.callback,
@@ -330,7 +359,7 @@ export function registerSetup(registry: Registry) {
     return {
       state,
       ...(installationId ? { installationId } : {}),
-      url: `https://github.com/apps/${encodeURIComponent(registration.slug)}/installations/new?state=${state}`,
+      url: `https://github.com/apps/${encodeURIComponent(metadata.slug)}/installations/new?state=${state}`,
     };
   });
   registry.register(c.installed, async ({ state, installationId }, ctx) => {
@@ -357,9 +386,10 @@ export function registerSetup(registry: Registry) {
       .from(githubApps)
       .where(eq(githubApps.workspaceId, ctx.actor.workspaceId));
     if (
-      configured &&
-      configured.installationId !== installationId &&
-      returned?.installationId !== installationId
+      (returned && !returned.installationId) ||
+      (configured &&
+        configured.installationId !== installationId &&
+        returned?.installationId !== installationId)
     )
       throw new CommandError(
         "invalid_installation",

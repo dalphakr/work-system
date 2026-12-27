@@ -7,7 +7,7 @@ import {
   type GitHubSetupStep,
   WorkspaceGitHubSettings,
 } from "@work-system/ui/patterns/github/workspace-github-settings";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CommandError } from "../../api";
 import type { ScreenProps } from "../../feature";
 import { useAddressCopy } from "../account/copy-address";
@@ -20,6 +20,10 @@ import { isRereading, projectKey, useAction, useData } from "./data";
 import { connectAccount, setUpGitHubApp, useGitHubPopup } from "./github-flow";
 
 export function GitHubSettings(p: ScreenProps) {
+  return <GitHubSettingsView key={JSON.stringify(projectKey(p))} {...p} />;
+}
+
+function GitHubSettingsView(p: ScreenProps) {
   const canManage = p.session.member.role !== "member";
   const showAddresses = canManage && p.location.kind === "github-workspace";
   const extended = useData(
@@ -51,8 +55,43 @@ export function GitHubSettings(p: ScreenProps) {
     popup.failure instanceof CommandError &&
     popup.failure.inputIssues?.some((issue) => issue.path === "organization");
   const management = status.data?.management;
+  // A symbol identifies the callback until its first lookup finishes. Keep
+  // that result's timestamp so only a later lookup can confirm an empty list.
+  const [request, setRequest] = useState<symbol | number>();
+  const statusError =
+    status.error && !(request !== undefined && status.isRefetchError);
+  const [checking, setChecking] = useState(false);
+  const { refetch } = status;
+  useEffect(() => {
+    if (!showAddresses) return;
+    const check = () => void refetch({ cancelRefetch: false });
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [showAddresses, refetch]);
+  useEffect(() => {
+    if (
+      typeof request === "number" &&
+      status.isSuccess &&
+      status.dataUpdatedAt > request &&
+      management?.installationRequests
+    )
+      setRequest(undefined);
+  }, [
+    request,
+    status.isSuccess,
+    status.dataUpdatedAt,
+    management?.installationRequests,
+  ]);
+  async function checkRequests() {
+    setChecking(true);
+    try {
+      await refetch({ cancelRefetch: false });
+    } finally {
+      setChecking(false);
+    }
+  }
   const addresses =
-    showAddresses && !status.error ? status.data?.addressStatus : undefined;
+    showAddresses && !statusError ? status.data?.addressStatus : undefined;
   const noPublicAddress = Boolean(
     addresses && !addresses.callback.url && !addresses.webhook.url,
   );
@@ -61,6 +100,7 @@ export function GitHubSettings(p: ScreenProps) {
   const retry = () => void status.refetch();
   async function setup(next: GitHubSetupStep) {
     setStep(next);
+    let requested: symbol | undefined;
     const ok = await popup.launch(
       (target) =>
         setUpGitHubApp(
@@ -72,10 +112,23 @@ export function GitHubSettings(p: ScreenProps) {
             workspaceName: p.session.workspace.name,
           },
           target,
+          () => {
+            requested = Symbol("installation request");
+            setRequest(requested);
+          },
         ),
       next,
     );
-    if (ok) await refresh();
+    if (!ok) return;
+    if (requested) {
+      const result = await refetch();
+      // A second account may have requested approval during this lookup.
+      const nextRequest =
+        result.isSuccess && result.data.management?.installationRequests?.length
+          ? undefined
+          : result.dataUpdatedAt;
+      setRequest((current) => (current === requested ? nextRequest : current));
+    } else await refresh();
   }
   if (p.location.kind === "github-workspace") {
     return (
@@ -97,12 +150,17 @@ export function GitHubSettings(p: ScreenProps) {
           content={
             loading
               ? { state: "loading" }
-              : status.error || !management || management.error
+              : statusError || !management || management.error
                 ? { state: "error", onRetry: retry }
                 : {
                     state: "ready",
                     app: management.app,
                     installations: management.installations,
+                    installationRequests:
+                      request !== undefined
+                        ? undefined
+                        : management.installationRequests,
+                    installationRequested: request !== undefined,
                     delivery: management.delivery,
                     webhookUrl: management.webhook?.url,
                     webhookSecretConfigured:
@@ -141,6 +199,8 @@ export function GitHubSettings(p: ScreenProps) {
           onCancel={popup.cancel}
           onCreateApp={() => void setup("create-app")}
           onInstall={() => void setup("install")}
+          checkingRequests={checking}
+          onCheckRequests={() => void checkRequests()}
           onEditApp={() => {
             const url = management?.app?.editUrl;
             if (url) window.open(url, "_blank", "noopener,noreferrer");

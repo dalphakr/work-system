@@ -5,7 +5,7 @@ import {
   githubSetups,
 } from "@work-system/db/schema/projects";
 import { githubCommands } from "@work-system/protocol/projects";
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, eq, gt, isNull, lt } from "drizzle-orm";
 import { callbackAddressKey } from "../../github-webhook-state.ts";
 import {
   configuredHttpsOrigin,
@@ -63,8 +63,10 @@ export async function receiveGithubCallback(
   const code = query.get("code"),
     installationId = query.get("installation_id"),
     error = query.get("error");
+  const requested = query.get("setup_action") === "request" && !error;
   if (
-    (!error && !code && !installationId) ||
+    (requested && (code !== null || installationId !== null)) ||
+    (!requested && !error && !code && !installationId) ||
     (code && installationId) ||
     (code && !/^[A-Za-z0-9_-]{1,200}$/.test(code)) ||
     (installationId && !/^[1-9][0-9]{0,19}$/.test(installationId))
@@ -96,33 +98,52 @@ export async function receiveGithubCallback(
     const challenge = oauth ?? setup;
     if (
       !challenge ||
-      (!error && (installationId ? !setup?.appId : !!setup?.appId))
+      (!error && (installationId || requested ? !setup?.appId : !!setup?.appId))
     )
       return false;
     await tx.delete(githubReturns).where(lt(githubReturns.expiresAt, now));
-    await tx
-      .insert(githubReturns)
-      .values({
-        state,
-        workspaceId: challenge.workspaceId,
-        memberId: challenge.memberId,
-        code: error ? null : code,
-        installationId: error ? null : installationId,
-        callbackKey:
-          code &&
-          !error &&
-          key &&
-          challenge.addressKey === key &&
-          challenge.callback === receivedOrigin + "/github/callback" &&
-          configuredHttpsOrigin() === receivedOrigin
-            ? key
-            : null,
-        error: error ? "GitHub authorization was declined." : null,
-        expiresAt: challenge.expiresAt,
-      })
-      .onConflictDoNothing();
+    // A successful setup return without a code or installation ID is an
+    // approval request. Keep its existing state, actor and expiry bindings.
+    const receipt = tx.insert(githubReturns).values({
+      state,
+      workspaceId: challenge.workspaceId,
+      memberId: challenge.memberId,
+      code: error ? null : code,
+      installationId: error ? null : installationId,
+      callbackKey:
+        code &&
+        !error &&
+        key &&
+        challenge.addressKey === key &&
+        challenge.callback === receivedOrigin + "/github/callback" &&
+        configuredHttpsOrigin() === receivedOrigin
+          ? key
+          : null,
+      error: error ? "GitHub authorization was declined." : null,
+      expiresAt: challenge.expiresAt,
+    });
+    // Approval may return to the same setup. Only upgrade a pending receipt,
+    // never replace an OAuth code or a completed installation.
+    if (installationId && !error) {
+      await receipt.onConflictDoUpdate({
+        target: githubReturns.state,
+        set: { installationId },
+        setWhere: and(
+          eq(githubReturns.workspaceId, challenge.workspaceId),
+          eq(githubReturns.memberId, challenge.memberId),
+          isNull(githubReturns.installationId),
+          isNull(githubReturns.code),
+          isNull(githubReturns.error),
+        ),
+      });
+    } else await receipt.onConflictDoNothing();
     return true;
   });
+  if (ok && requested)
+    return new Response(
+      "Installation requested. An organization owner must approve the request. You may return to Work System.",
+      { status: 200, headers: responseHeaders },
+    );
   return new Response(
     ok
       ? "Return to Work System to finish. You may close this window."
@@ -178,6 +199,9 @@ export function registerGithubCallback(registry: Registry) {
       ready: true,
       code: result.code,
       installationId: result.installationId,
+      ...(!result.error && !result.code && !result.installationId
+        ? { installationRequested: true as const }
+        : {}),
       error: result.error,
     };
   });
