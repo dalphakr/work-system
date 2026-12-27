@@ -71,19 +71,57 @@ final class PhoneFlow: XCTestCase {
         prefs.launchArguments = ["-AppleLanguages","(en)","-AppleLocale","en_US"]
         prefs.launch()
         settle(1.3)
+        func scrollSettings(_ upward:Bool=true) {
+            let begin = prefs.coordinate(withNormalizedOffset:CGVector(dx:0.47,dy:upward ? 0.69:0.35))
+            let end = prefs.coordinate(withNormalizedOffset:CGVector(dx:0.47,dy:upward ? 0.35:0.69))
+            begin.press(forDuration:0.09,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.45)
+            settle(1.1)
+        }
+        func preferencesFrame(_ key:String){
+            let snap=XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            snap.name="settings-"+key
+            snap.lifetime = .keepAlways
+            add(snap)
+        }
         func pressRow(_ choices:[String]) -> Bool {
-            for _ in 0..<6 {
-                let match=NSPredicate(format:"label IN %@ OR identifier IN %@",choices,choices)
-                for query in [prefs.cells,prefs.staticTexts,prefs.buttons] {
+            let expected = choices.first!
+            let next = prefs.navigationBars.matching(NSPredicate(format:"identifier == %@ OR label == %@",expected,expected)).firstMatch
+            let match=NSPredicate(format:"label IN %@ OR identifier IN %@",choices,choices)
+            for i in 0..<9 {
+                var found:XCUIElement?
+                for query in [prefs.cells,prefs.buttons,prefs.staticTexts] {
                     let element=query.matching(match).firstMatch
                     if element.exists && element.isHittable {
-                        element.tap()
-                        settle(0.92)
-                        return true
+                        found=element
+                        break
                     }
                 }
-                prefs.swipeUp()
-                settle()
+                guard let row=found else {
+                    scrollSettings()
+                    continue
+                }
+                settle(0.75)
+                guard row.exists else { continue }
+                let bounds = prefs.frame, y=row.frame.midY
+                guard y < bounds.maxY-102 && y > bounds.minY+115 else {
+                    scrollSettings(y >= bounds.midY)
+                    continue
+                }
+                let pt=prefs.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0))
+                    .withOffset(CGVector(dx:0,dy:y-bounds.minY))
+                print("SETTINGS_TAP",expected, row.frame)
+                preferencesFrame(expected+"-"+String(i))
+                pt.tap()
+                if next.waitForExistence(timeout:4) {
+                    settle(0.7)
+                    return true
+                }
+                if !prefs.navigationBars["Settings"].exists && expected=="Accessibility"
+                    && prefs.staticTexts.matching(NSPredicate(format:"label CONTAINS[c] %@", "Display & Text Size")).firstMatch.exists { return true }
+                if expected=="Display & Text Size" && prefs.staticTexts.matching(
+                    NSPredicate(format:"label CONTAINS[c] %@", "Bold Text")).firstMatch.exists { return true }
+                preferencesFrame("after-"+expected+"-"+String(i))
+                if i>4 { break }
             }
             return false
         }
@@ -99,8 +137,7 @@ final class PhoneFlow: XCTestCase {
             if toggle.exists && toggle.isHittable { break }
             let row=prefs.cells.matching(match).firstMatch
             if row.exists && row.isHittable && row.switches.firstMatch.exists { break }
-            prefs.swipeUp()
-            settle()
+            scrollSettings()
         }
         let theSwitch = toggle.exists ? toggle : prefs.cells.matching(match).firstMatch.switches.firstMatch
         guard theSwitch.exists && theSwitch.isHittable else {
@@ -110,6 +147,9 @@ final class PhoneFlow: XCTestCase {
         }
         let changed = (theSwitch.value as? String) != "1"
         if changed { theSwitch.tap();settle(1.2) }
+        preferencesFrame("transparency")
+        print("SETTINGS_SWITCH",String(describing:theSwitch.value))
+        XCTAssertEqual(theSwitch.value as? String, "1")
         defer {
             if changed {
                 prefs.activate()
