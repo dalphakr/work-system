@@ -42,7 +42,7 @@ for f in d.glob('*-menu.json'):
     assert row['dark']==('-dark' in name)
     seen[name.split('-')[0]]=row['body']
 print(seen)
-assert sorted(f.name[:-10] for f in d.glob('*-menu.json'))==sorted(["larger-name-dark"])
+assert sorted(f.name[:-10] for f in d.glob('*-menu.json'))==sorted(["access-long-light","access-name-dark","access-name-dark-wide","access-name-light","access-name-light-wide","larger-long-light","larger-name-dark","larger-name-light","maximum-both-light","maximum-long-dark","maximum-long-dark-wide","maximum-long-light","maximum-long-light-wide","maximum-name-dark","maximum-name-dark-wide","maximum-name-light","maximum-name-light-wide","standard-long-light","standard-name-dark","standard-name-light"])
 assert all({"standard":17,"larger":23,"access":33,"maximum":53}[key]==v for key,v in seen.items())
 PY
 exit "$failed"

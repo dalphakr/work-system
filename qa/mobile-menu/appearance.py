@@ -35,9 +35,13 @@ class Theme(BaseHTTPRequestHandler):
         print("SETTINGS_APPEARANCE", mode, flush=True)
         setting = "appearance" if mode in ("light","dark") else "content_size"
         command = ["xcrun", "simctl", "ui", device, setting]
-        active = subprocess.run(command + [mode], timeout=30)
-        subprocess.run(command, timeout=10)
-        self.send_response(200 if active.returncode == 0 else 500)
+        # The app's window writes its live traits after every launch. A
+        # second simctl sampling call here can block a cold Simulator.
+        try:
+            status=subprocess.run(command+[mode], timeout=105).returncode
+        except subprocess.TimeoutExpired:
+            status=1
+        self.send_response(200 if status==0 else 500)
         self.send_header("Content-Length", "2")
         self.end_headers()
         self.wfile.write(b"OK")

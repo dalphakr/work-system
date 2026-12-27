@@ -14,12 +14,12 @@ final class PhoneFlow: XCTestCase {
             guard server.hasPrefix("http://127.0.0.1:") else {throw URLError(.badURL)}
             let url = try XCTUnwrap(URL(string:server+"/"+setting))
             let finished=expectation(description:setting)
-            URLSession.shared.dataTask(with:url){ _, res, error in
+            URLSession.shared.dataTask(with: URLRequest(url:url, timeoutInterval:125)){ _, res, error in
                 XCTAssertNil(error)
                 XCTAssertEqual((res as? HTTPURLResponse)?.statusCode,200)
                 finished.fulfill()
             }.resume()
-            wait(for:[finished],timeout:45)
+            wait(for:[finished],timeout:138)
             settle(0.8)
         }
         defer {device.orientation = .portrait}
@@ -71,7 +71,7 @@ final class PhoneFlow: XCTestCase {
            ("maximum","accessibility-extra-extra-extra-large"),
         ]
         var absent=[String]()
-        let retakes = Set(["larger-name-dark"])
+        let retakes = Set(["access-long-light","access-name-dark","access-name-dark-wide","access-name-light","access-name-light-wide","larger-long-light","larger-name-dark","larger-name-light","maximum-both-light","maximum-long-dark","maximum-long-dark-wide","maximum-long-light","maximum-long-light-wide","maximum-name-dark","maximum-name-dark-wide","maximum-name-light","maximum-name-light-wide","standard-long-light","standard-name-dark","standard-name-light"])
         for (id,size) in settings {
             if !retakes.contains(where: { $0.hasPrefix(id+"-") }) {continue}
             try configure(size)
