@@ -105,6 +105,8 @@ import {
 } from "./gateway";
 import captureInput from "./guest-input.js?raw";
 import { isIssueReference, readFileIssue } from "./issue-reference";
+import { type JobBinding, jobBinding, jobFile } from "./job-access.ts";
+import { jobSession } from "./job-session";
 import {
   classify,
   fileMetadataTarget,
@@ -1794,6 +1796,133 @@ export function mountBridge(
       presenting = false;
     }
   });
+  let watchingJobs = false;
+  const jobContext = () => {
+    activeFile();
+    const status = access.get();
+    if (
+      embedded ||
+      status.state !== "active" ||
+      !status.writable ||
+      observer?.get()?.state === "sourceChanged"
+    )
+      throw new CommandError(
+        "forbidden",
+        "Open the active writable file.",
+        403,
+      );
+    jobFile(view, target);
+  };
+  const jobSignal = (signal: AbortSignal) =>
+    AbortSignal.any([
+      signal,
+      controller.signal,
+      jobSession(view.hostContext.workspace.id, view.hostContext.member.id),
+    ]);
+  async function currentJobFile(active: AbortSignal) {
+    jobContext();
+    const uri = host.sourceUri();
+    const binding = await jobBinding(view, target, active, localCommand, {
+      documentUri: uri,
+    });
+    if (uri !== host.sourceUri())
+      throw new CommandError("conflict", "The open document changed.", 409);
+    jobContext();
+    return binding;
+  }
+  async function verifyJobs(active: AbortSignal, binding: JobBinding) {
+    const status = await verifyFile(active);
+    if (
+      !status.writable ||
+      (await currentJobFile(active)).scope !== binding.scope
+    )
+      throw new CommandError(
+        "forbidden",
+        "The active checkout or file permissions changed.",
+        403,
+      );
+  }
+  handle("work-system/jobs/list", async (params, signal) => {
+    parseCommandInput(z.strictObject({}), params);
+    const active = jobSignal(signal);
+    const binding = await currentJobFile(active);
+    const { listQueue, observeQueue } = await import("./background-jobs");
+    const rows = await listQueue(
+      binding.scope,
+      () => verifyJobs(active, binding),
+      active,
+    );
+    jobContext();
+    if (!watchingJobs) {
+      watchingJobs = true;
+      const life = jobSignal(controller.signal);
+      observeQueue(
+        binding.scope,
+        () => {
+          jobContext();
+          void extensions
+            .notification({
+              method: "work-system/notifications/jobs-changed",
+              params: {},
+            })
+            .catch(() => {});
+        },
+        () => verifyJobs(life, binding),
+        life,
+        rows,
+      );
+    }
+    return { jobs: rows };
+  });
+  handle("work-system/jobs/action", async (params, signal) => {
+    const command = parseCommandInput(
+      z.strictObject({
+        action: z.enum(["open", "save", "cancel"]),
+        id: z.uuid(),
+      }),
+      params,
+    );
+    jobContext();
+    const active = jobSignal(signal);
+    if (presenting)
+      throw new CommandError(
+        "forbidden",
+        "Finish the current operation first.",
+        403,
+      );
+    presenting = true;
+    try {
+      const binding = await currentJobFile(active);
+      const { commandQueue } = await import("./background-jobs");
+      await commandQueue(
+        binding.scope,
+        command,
+        active,
+        async () => (await takeInput()) && focused(),
+        async () => {
+          if (observer && (await observer.check())?.state === "sourceChanged")
+            throw new CommandError(
+              "conflict",
+              "The project changed. Reopen the file first.",
+              409,
+            );
+          await verifyJobs(active, binding);
+        },
+        () => {
+          jobContext();
+          if (!focused())
+            throw new CommandError(
+              "forbidden",
+              "Click the job in the active file.",
+              403,
+            );
+        },
+      );
+      return { accepted: true };
+    } finally {
+      presenting = false;
+    }
+  });
   handle("work-system/jobs/start", async (params, signal) => {
     const job = parseCommandInput(
       z.strictObject({
@@ -1811,31 +1940,22 @@ export function mountBridge(
       }),
       params,
     );
-    activeFile();
-    const active = AbortSignal.any([controller.signal, signal]);
-    if (
-      presenting ||
-      view.hostViewId ||
-      !attached?.writable ||
-      target.source !== "installed"
-    )
+    jobContext();
+    const active = jobSignal(signal);
+    if (presenting)
       throw new CommandError(
         "forbidden",
-        "Open the writable project to start a job.",
+        "Finish the current operation first.",
         403,
       );
     presenting = true;
     try {
+      const binding = await currentJobFile(active);
       const { schedule } = await import("./background-jobs");
       return {
-        accepted: await schedule(job, view, target, active, async () => {
-          if (!(await verifyFile(active)).writable)
-            throw new CommandError(
-              "forbidden",
-              "The file is no longer writable.",
-              403,
-            );
-        }),
+        accepted: await schedule(job, view, target, active, binding, () =>
+          verifyJobs(active, binding),
+        ),
       };
     } finally {
       presenting = false;

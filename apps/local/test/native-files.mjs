@@ -23,6 +23,7 @@ import test from "node:test";
 import { verifyProjectFileAccess } from "../src/file-access.ts";
 import { listen, maxExportBodyBytes, maxExportBytes } from "../src/http.ts";
 import { PluginFileScope } from "../src/plugins/file-scope.ts";
+import { PluginFiles } from "../src/plugins/files.ts";
 import { Projects } from "../src/projects.ts";
 import { Runtime } from "../src/runtime.ts";
 
@@ -694,3 +695,120 @@ if (registry)
     assert.equal(fs.existsSync(join(f.root, "Rejected")), false);
     assert.equal(await readFile(join(f.root, sourcePath), "utf8"), "original");
   });
+
+test("background jobs stay pinned across a switch, relink or replacement at the same path", async (t) => {
+  const f = await fixture(t);
+  const files = new PluginFiles(f.runtime.exportScope);
+  f.runtime.pluginFiles = files;
+  const doc = { viewId, uri };
+  const check = (expected) =>
+    f.runtime.command("local.plugin.jobSource", {
+      ...doc,
+      rootUri: uri,
+      expected,
+    });
+  await assert.rejects(check());
+  await f.runtime.command("local.plugin.read", doc);
+  const initial = await check();
+  assert.deepEqual(Object.keys(initial), ["checkout"]);
+  assert.match(initial.checkout, /^[a-f0-9]{64}$/);
+  const original = initial.checkout;
+  assert.deepEqual(await check(original), initial);
+  const deny = async () => {
+    await assert.rejects(check());
+    await assert.rejects(check(original));
+    await assert.rejects(f.export({ jobCheckout: original }));
+  };
+  f.branch = "review";
+  await deny();
+  // A newly opened view of the same document on this branch has its own
+  // valid read. Neither that view nor a lease is the old checkout.
+  const reopened = new PluginFiles(f.runtime.exportScope);
+  await reopened.command("local.plugin.read", doc);
+  const now = await reopened.command("local.plugin.jobSource", {
+    ...doc,
+    rootUri: uri,
+  });
+  assert.notEqual(now.checkout, original);
+  await assert.rejects(
+    reopened.command("local.plugin.jobSource", {
+      ...doc,
+      rootUri: uri,
+      expected: original,
+    }),
+  );
+  f.branch = "main";
+  assert.deepEqual(await check(), initial);
+  const other = join(f.base, "repo", "second");
+  await mkdir(other);
+  await writeFile(join(other, sourcePath), "original");
+  await f.map({ projectPath: "second" });
+  await deny();
+  await f.map({});
+  const saved = join(f.base, "saved");
+  await rename(f.root, saved);
+  await rename(other, f.root);
+  await deny();
+  assert.deepEqual(await readdir(f.root), [sourcePath]);
+  await rename(f.root, other);
+  await rename(saved, f.root);
+  assert.deepEqual(await check(), initial);
+  f.source.writable = false;
+  await assert.rejects(check());
+  await assert.rejects(check(original));
+  f.source.writable = true;
+  await f.export({ jobCheckout: original });
+  assert.deepEqual(await readFile(join(f.root, output.path)), contents);
+});
+
+test("a folder job requires its observed document and a lease on that exact checkout", async (t) => {
+  const f = await fixture(t);
+  const dir = "Story.video",
+    member = "timeline.fcproj";
+  const rootUri = "ws-file://DEMO/Story.video",
+    inner = `${rootUri}/${member}`;
+  await mkdir(join(f.root, dir));
+  await writeFile(join(f.root, dir, member), "initial");
+  const scope = f.runtime.exportScope;
+  const post = scope.post;
+  scope.post = async (name, params) => {
+    if (name !== "plugin.verifyView") return post(name, params);
+    assert.ok([inner, rootUri].includes(params.uri));
+    return {
+      ...f.source,
+      filePath: params.uri === inner ? `${dir}/${member}` : dir,
+      resourceUri: params.uri,
+      writeRoot: { kind: "folder", uri: rootUri },
+    };
+  };
+  const files = new PluginFiles(scope);
+  f.runtime.pluginFiles = files;
+  const innerRead = { viewId, uri: inner };
+  const request = { ...innerRead, rootUri };
+  const check = () => f.runtime.command("local.plugin.jobSource", request);
+  await f.runtime.command("local.plugin.read", { viewId, uri: rootUri });
+  await assert.rejects(check());
+  await f.runtime.command("local.plugin.readDraft", {
+    ...innerRead,
+    includeResource: true,
+  });
+  const { checkout } = await check();
+  await assert.rejects(
+    f.runtime.command("local.plugin.jobSource", { ...request, rootUri: inner }),
+  );
+  const lease = () =>
+    f.runtime.command("local.plugin.jobSource", {
+      viewId: "job",
+      uri: rootUri,
+      rootUri,
+      expected: checkout,
+    });
+  assert.deepEqual(await lease(), { checkout });
+  files.close(viewId);
+  await assert.rejects(check());
+  assert.deepEqual(await lease(), { checkout });
+  f.branch = "review";
+  await assert.rejects(lease());
+  f.branch = "main";
+  assert.deepEqual(await lease(), { checkout });
+});
