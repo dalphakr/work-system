@@ -42,6 +42,7 @@ export async function startIssueRace(
   expect(await pulls()).toHaveLength(0);
   expect(prior.status).toBe("todo");
   expect(scenario.issueResponses).toEqual([]);
+  expect(scenario.issueAttempts).toEqual([]);
   expect(await scenario.linkOnEdit(kind, state)).toBe("link-ready");
   const assertPullUnchanged = async () => {
     const linked = await pulls();
@@ -54,8 +55,19 @@ export async function startIssueRace(
   };
   return {
     status,
-    async verifyRefused() {
+    async verifyRefused(draft: Partial<typeof prior> = {}) {
       await expect.poll(() => scenario.issueResponses).toEqual([409]);
+      const attempt = issueCommands.update.input.parse(
+        scenario.issueAttempts[0],
+      );
+      expect(attempt).toMatchObject({
+        ...draft,
+        threadId,
+        status,
+        issueOnly: true,
+      });
+      expect(attempt).not.toHaveProperty("requestId");
+      expect(attempt).not.toHaveProperty("confirmMerges");
       const current = await get();
       for (const key of [
         "status",

@@ -144,7 +144,10 @@ function exerciseRecovery() {
 // the server processes the next edit. The normal command handler must decide
 // whether that edit would also change the files or data.
 function linkOnEdit({ projectId, channelId, authorId, issueId, kind, state }) {
-  server.beforeNextCommand("projects.issue.update", async () => {
+  server.beforeNextCommand("projects.issue.update", async (request) => {
+    // Inspect only the body of this disposable issue command. Leave the
+    // original request stream intact for normal parsing and authorization.
+    process.send?.({ issueAttempt: await request.clone().json() });
     const threadId = randomUUID();
     const title = "Update the June campaign";
     await host.db.transaction(async (db) => {

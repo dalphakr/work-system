@@ -9,20 +9,23 @@ for (const kind of ["files", "data", "mixed"] as const) {
   }) => {
     const { owner, threadId } = scenario;
     const race = await startIssueRace(scenario, kind);
+    const draft = {
+      priority: "low",
+      title: "Leave this in the draft",
+      dueDate: "2027-06-14",
+      assigneeId: scenario.peerId,
+    } as const;
     await expect(
       owner(issueCommands.update.name, {
         threadId,
         status: race.status,
         issueOnly: true,
-        priority: "low",
-        title: "Leave this in the draft",
-        dueDate: "2027-06-14",
-        assigneeId: scenario.peerId,
+        ...draft,
       }),
     ).rejects.toThrow(
       "409 This status would also change a linked pull request.",
     );
-    await race.verifyRefused();
+    await race.verifyRefused(draft);
     const status = kind === "files" ? "in_progress" : "need_review";
     const edit = issueCommands.update.output.parse(
       await owner(issueCommands.update.name, {

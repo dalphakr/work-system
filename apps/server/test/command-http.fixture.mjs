@@ -26,7 +26,7 @@ export async function listenToCommands(t, db, registry, secret) {
     const intercept = beforeCommand.get(c.req.path);
     if (intercept) {
       beforeCommand.delete(c.req.path);
-      const response = await intercept();
+      const response = await intercept(c.req.raw);
       if (response) return response;
     }
     await next();
