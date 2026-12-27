@@ -1,0 +1,57 @@
+name: iPhone workspace menu sizes
+on:
+  push:
+    branches: [test/mobile-system-controls]
+    paths: ["qa/mobile-menu/**", ".github/workflows/mobile-menu.yml"]
+permissions:
+  contents: read
+jobs:
+  study:
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        phone: [iPhone-16-Pro, iPhone-SE-3rd-generation]
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: study
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: design
+          ref: 2821d6ef1974599489781ae6763f78af8ef5c9cf
+          sparse-checkout: qa/native-controls
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: template
+          ref: 74827663096dbd05540a79691bc92714bc8160fe
+          sparse-checkout: apps/mobile/ios
+          persist-credentials: false
+      - name: Open the menu at four actual Dynamic Type settings
+        env:
+          STUDY_DEVICE: ${{ matrix.phone }}
+        run: bash study/qa/mobile-menu/capture.sh
+      - id: export
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.phone }}-menu
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ runner.temp }}/menu-screens
+      - name: Wait for artifact storage to recover
+        if: ${{ always() && steps.export.outcome == 'failure' }}
+        run: sleep 25
+      - name: Retry the failed phone upload once
+        if: ${{ always() && steps.export.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.phone }}-menu
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ runner.temp }}/menu-screens

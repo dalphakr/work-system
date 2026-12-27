@@ -1,0 +1,131 @@
+import XCTest
+
+final class PhoneFlow: XCTestCase {
+    @MainActor
+    func testWorkspaceMenu() throws {
+        continueAfterFailure = false
+        let app=XCUIApplication()
+        let device=XCUIDevice.shared
+        func settle(_ seconds:Double = 0.6) {
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:seconds))
+        }
+        func configure(_ setting:String) throws {
+            let server = try XCTUnwrap(ProcessInfo.processInfo.environment["MENU_SIMULATOR"])
+            guard server.hasPrefix("http://127.0.0.1:") else {throw URLError(.badURL)}
+            let url = try XCTUnwrap(URL(string:server+"/"+setting))
+            let finished=expectation(description:setting)
+            URLSession.shared.dataTask(with:url){ _, res, error in
+                XCTAssertNil(error)
+                XCTAssertEqual((res as? HTTPURLResponse)?.statusCode,200)
+                finished.fulfill()
+            }.resume()
+            wait(for:[finished],timeout:45)
+            settle(0.8)
+        }
+        defer {device.orientation = .portrait}
+        var names=["Profile","Settings","About Work System","Sign out"]
+        let buttons=app.descendants(matching:.any)
+        func item(_ name:String)->XCUIElement {
+            let byLabel=NSPredicate(format:"label BEGINSWITH[c] %@",name)
+            let choices=app.menuItems.matching(byLabel).firstMatch
+            if choices.exists {return choices}
+            let button=app.buttons.matching(byLabel).firstMatch
+            if button.exists {return button}
+            return buttons.matching(byLabel).firstMatch
+        }
+        func shot(_ tag:String){
+            let snap=XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            snap.name=tag
+            snap.lifetime = .keepAlways
+            add(snap)
+        }
+        func record(_ tag:String) {
+            shot(tag)
+            let result=names.map { name -> [String:Any] in
+                let entry=item(name)
+                guard let snap=try? entry.snapshot() else {return ["name":name,"exists":false]}
+                let f=snap.frame
+                return ["name":name,"exists":true,"label":snap.label,"value":String(describing:snap.value ?? ""),"hit":entry.isHittable,
+                        "frame":[f.minX,f.minY,f.width,f.height]]
+            }
+            let data:[String:Any]=["id":tag,"rows":result,"width":app.frame.width,"height":app.frame.height]
+            print("MENU_RESULT:", String(data:try! JSONSerialization.data(withJSONObject:data,options:.sortedKeys),encoding:.utf8)!)
+        }
+        let settings = [
+           ("standard","large"),
+           ("larger","extra-extra-extra-large"),
+           ("access","accessibility-large"),
+           ("maximum","accessibility-extra-extra-extra-large"),
+        ]
+        var absent=[String]()
+        for (id,size) in settings {
+            try configure(size)
+            for dark in [false,true] {
+                try configure(dark ? "dark":"light")
+                for wide in (id=="access" || id=="maximum" ? [false,true] : [false]) {
+                    var options: [(String,[String])] = [("profile",["-WorkspaceMenu","profile"])]
+                    if !dark && !wide && (id=="standard" || id=="access") {
+                        options += [("person",["-WorkspaceMenu","person"]),("v9",["-WorkspaceMenu","v9"]),
+                                    ("long",["-WorkspaceMenu","profile","-WorkspaceLong"])]
+                        if id=="standard" {
+                            options += [("address",["-WorkspaceMenu","profile","-WorkspaceTitle","address"]),
+                                        ("avatar",["-WorkspaceMenu","profile","-WorkspaceAvatar","24"])]
+                        }
+                    }
+                    for (variant,extra) in options {
+                        names[0] = (variant=="person" || variant=="v9") ? "Jinsu Choi" : "Profile"
+                        let name=id+"-"+variant+(dark ? "-dark":"-light")+(wide ? "-wide":"")
+                        device.orientation=wide ? .landscapeLeft : .portrait
+                        app.launchArguments = ["-AppleLanguages","(en)","-AppleLocale","en_US"] + extra
+                        app.launchEnvironment=["MENU_CASE":name]
+                        app.launch()
+                        settle(1)
+                        if (app.frame.width > app.frame.height) != wide {
+                            device.orientation = wide ? .landscapeLeft : .portrait
+                            settle(1.4)
+                        }
+                        if (app.frame.width > app.frame.height) != wide {absent.append(name+"-rotation")}
+                        let workspace=app.navigationBars.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@", "Northwind")).firstMatch
+                        guard workspace.waitForExistence(timeout:12) && workspace.isHittable else {
+                            shot(name+"-missing")
+                            print("MENU_FAILED",name,app.debugDescription.prefix(5000))
+                            absent.append(name)
+                            app.terminate()
+                            continue
+                        }
+                        shot(name+"-closed")
+                        workspace.tap()
+                        settle(0.85)
+                        record(name+"-open")
+                        if id=="standard" && !dark {print("MENU_TREE",name,app.debugDescription.prefix(4500))}
+                        let end=item("Sign out")
+                        if !end.exists || !end.isHittable {
+                            for index in 1...3 {
+                                let target=app.menus.firstMatch
+                                if target.exists { target.swipeUp() }
+                                else if item("Settings").exists {item("Settings").swipeUp()}
+                                else {break}
+                                settle(0.8)
+                                record(name+"-scroll"+String(index))
+                                if end.exists && end.isHittable {break}
+                            }
+                        }
+                        if end.exists && end.isHittable {
+                            // All actions in this stand-alone designer study are inert.
+                            end.tap()
+                            settle()
+                            shot(name+"-done")
+                            if item("Sign out").exists {absent.append(name+"-dismiss")}
+                        } else {
+                            print("MENU_FAILED",name,app.debugDescription.prefix(7200))
+                            absent.append(name)
+                        }
+                        app.terminate()
+                    }
+                }
+            }
+        }
+        print("MENU_INCOMPLETE",absent)
+        XCTAssertTrue(absent.isEmpty, String(describing:absent))
+    }
+}
