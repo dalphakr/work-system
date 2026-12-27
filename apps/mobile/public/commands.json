@@ -98,6 +98,7 @@
   "metric.list",
   "metricView.get",
   "metric.query",
+  "reader.documentData",
   "dataChannel.get",
   "context.getChannel",
   "context.getThread",

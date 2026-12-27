@@ -133,6 +133,7 @@ test("mobile has no path to private threads, device agents, community installs o
   ])
     assert.ok(allow.includes(name.name));
   for (const name of allow) {
+    if (name.startsWith("reader.")) assert.equal(name, "reader.documentData");
     // Data-only pulls have no GitHub URL. A phone can read the current
     // member's change summary, but cannot check, apply or review a pull.
     if (name === "pullRequest.getDataChanges") continue;
@@ -140,7 +141,7 @@ test("mobile has no path to private threads, device agents, community installs o
       assert.ok(["projects.pull.get", "projects.pull.list"].includes(name));
     assert.doesNotMatch(
       name,
-      /^(plugin|local|agent|data\.|dataBranch|dataDiff|sql|github\.|pullRequest|review)|private|publish/i,
+      /^(plugin|local|agent|data\.|dataBranch|dataDiff|sql|docQuery|github\.|pullRequest|review)|private|publish/i,
     );
     // Resolve a file's discussion at Send. No file content is written and
     // thread.create handles the actual comment under the member's authority.

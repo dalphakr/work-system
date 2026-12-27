@@ -18,7 +18,19 @@ const styles = registerHooks({
 });
 const { buildDocumentQueryChart } = await import("@work-system/markdown");
 styles.deregister();
-Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
+const endpoint = {
+  postMessage(_payload: string) {
+    throw new Error("Unexpected native request");
+  },
+};
+const phone = {
+  webkit: { messageHandlers: { workSystemMobile: endpoint } },
+  workSystemReceive(_message: string) {},
+};
+Object.defineProperty(globalThis, "window", {
+  value: phone,
+  configurable: true,
+});
 const { Workspace } = await import("../src/api.ts");
 const workspace = () => new Workspace("https://fixture.example.test", "ios");
 const now = "2026-12-27T00:00:00.000Z";
@@ -53,6 +65,30 @@ const response = readDocumentData.output.parse({
     resultAt: now,
     branch: "original",
   },
+});
+
+test("the native bridge reads only declared results from an identified revision", async (t) => {
+  const send = t.mock.method(endpoint, "postMessage", (payload: string) => {
+    const { id, op, name, body } = JSON.parse(payload);
+    assert.equal(op, "command");
+    assert.equal(name, "reader.documentData");
+    assert.deepEqual(body, { source, request: query });
+    queueMicrotask(() =>
+      phone.workSystemReceive(
+        JSON.stringify({ id, value: { status: 200, body: response } }),
+      ),
+    );
+  });
+  const api = workspace();
+  const signal = new AbortController().signal;
+  const result = await readDocument(api, source, query, signal);
+  assert.equal(result.kind, "query");
+  const extra = { ...query, sql: "select 1" };
+  await assert.rejects(readDocument(api, source, extra, signal), {
+    code: "invalid_input",
+  });
+  assert.equal(send.mock.callCount(), 1);
+  api.dispose();
 });
 
 test("only a visible posted revision or a remote Markdown blob is eligible", () => {
