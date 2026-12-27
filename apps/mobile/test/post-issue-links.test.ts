@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  canSaveIssue,
   currentDiscussion,
   issueAccess,
   issueDue,
@@ -159,4 +160,24 @@ test("channel posting and identity never grant project edits or removal", () => 
   assert.equal(standalone.status, true);
   assert.equal(standalone.edit, false);
   assert.equal(standalone.remove, false);
+});
+
+test("losing repository access never silently discards part of an issue patch", () => {
+  const full = { edit: true, status: true };
+  const limited = { edit: false, status: true };
+  const none = { edit: false, status: false };
+  assert.equal(canSaveIssue(limited, { status: "need_review" }), true);
+  assert.equal(canSaveIssue(none, { status: "need_review" }), false);
+  assert.equal(canSaveIssue(full, null), false);
+  for (const fields of [
+    { priority: "low" as const },
+    { assigneeId: null },
+    { dueDate: null },
+    { title: "Plans" },
+  ]) {
+    const patch = { status: "closed" as const, ...fields };
+    assert.equal(canSaveIssue(limited, fields), false);
+    assert.equal(canSaveIssue(limited, patch), false);
+    assert.equal(canSaveIssue(full, patch), true);
+  }
 });

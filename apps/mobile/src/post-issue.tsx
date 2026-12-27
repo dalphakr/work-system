@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { dataPullCommands } from "@work-system/protocol/data-pulls";
 import {
   type IssueStatus,
   issueCommands,
@@ -20,11 +19,13 @@ import { activePull, desktopEffect } from "./composer-issue-impact";
 import { useAppleContext } from "./ios";
 import { issueChanges, issueValues, saveIssueChanges } from "./issue-changes";
 import { consequences } from "./post-effects";
+import { canSaveIssue, issueAccess } from "./post-issue-links";
 import { Avatar, Confirm, Filter, Problem, State } from "./ui";
 import {
   useApp,
   useCommand,
   usePeople,
+  useProjects,
   useRead,
   useScreenState,
   useTask,
@@ -36,68 +37,6 @@ export function propertyName(value: string) {
   return value === "todo"
     ? "To do"
     : value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
-}
-
-export function PullSummary({
-  threadId,
-  standalone,
-}: {
-  threadId: string;
-  standalone: boolean;
-}) {
-  const file = useRead(pullCommands.get, { pullId: threadId }, !standalone);
-  const hasData =
-    standalone || (file.isSuccess && (file.data.dataVersion ?? 0) > 0);
-  const changes = useRead(
-    dataPullCommands.get,
-    { pullRequestId: threadId },
-    hasData,
-    "data",
-  );
-  if (!standalone && !file.isSuccess) return <State query={file} />;
-  return (
-    <section className="m-form">
-      {file.isSuccess && !standalone && (
-        <h3>
-          #{file.data.number} {file.data.title} ·{" "}
-          {propertyName(file.data.state)}
-        </h3>
-      )}
-      {hasData && (
-        <State query={changes}>
-          {changes.isSuccess &&
-            changes.data.databases.map((db) =>
-              db.access === "restricted" ? (
-                <p key="restricted">Restricted data changes</p>
-              ) : (
-                <div key={db.rdbId}>
-                  <strong>
-                    {db.displayName} · {propertyName(db.state)}
-                  </strong>
-                  {db.targets.map((target) => {
-                    const { added, modified, deleted } = target.rowCounts;
-                    const counts = [
-                      added && `${added} added`,
-                      modified && `${modified} modified`,
-                      deleted && `${deleted} deleted`,
-                      target.structureChanged && "Structure changed",
-                    ].filter(Boolean);
-                    return (
-                      <p key={target.targetId}>
-                        {[target.schemaName, target.name]
-                          .filter(Boolean)
-                          .join(".")}
-                        {counts.length ? ` · ${counts.join(", ")}` : ""}
-                      </p>
-                    );
-                  })}
-                </div>
-              ),
-            )}
-        </State>
-      )}
-    </section>
-  );
 }
 
 function RemoveIssue({ threadId }: { threadId: string }) {
@@ -379,7 +318,13 @@ function IssueForm({
     issueId: original.threadId,
     includeDataPull: true,
   });
+  const projects = useProjects();
+  const access = issueAccess(
+    issue,
+    projects.isSuccess ? projects.data.projects : undefined,
+  );
   const change = issueChanges(original, draft);
+  const maySave = canSaveIssue(access, change);
   const effects = consequences(
     change?.status,
     links.isSuccess ? links.data : undefined,
@@ -394,6 +339,9 @@ function IssueForm({
       ? "This status change affects a linked pull request."
       : "";
   const blocked = !!impact || unsupported;
+  const disabled = task.pending || !access.edit;
+  const cannotSave =
+    !maySave || blocked || task.pending || (access.edit && !draft.title.trim());
   const projectMembers = new Set(project.data?.members.map((m) => m.userId));
   const eligible = Array.from(members.people.values()).filter(
     (person) => person.active && projectMembers.has(person.id),
@@ -444,7 +392,7 @@ function IssueForm({
     );
   }
   function selectStatus(status: IssueStatus) {
-    if (status === draft.status || task.pending) return;
+    if (!access.status || status === draft.status || task.pending) return;
     const effect =
       status !== original.status &&
       links.isSuccess &&
@@ -525,7 +473,7 @@ function IssueForm({
       className="m-form m-compose-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!change || blocked || !draft.title.trim()) return;
+        if (cannotSave) return;
         task.run(async () => {
           try {
             await saveIssueChanges(ui.api, original, draft);
@@ -549,7 +497,7 @@ function IssueForm({
         <input
           required
           maxLength={200}
-          disabled={task.pending}
+          disabled={disabled}
           value={draft.title}
           onChange={(e) => set({ ...draft, title: e.target.value })}
         />
@@ -559,7 +507,7 @@ function IssueForm({
         <PriorityPicker
           id={priorityId}
           value={draft.priority}
-          disabled={task.pending}
+          disabled={disabled}
           change={(priority) => set((previous) => ({ ...previous, priority }))}
         />
       </label>
@@ -569,7 +517,7 @@ function IssueForm({
           id={statusId}
           value={draft.status}
           initial={original.status}
-          disabled={task.pending}
+          disabled={task.pending || !access.status}
           links={links.isSuccess ? links.data : undefined}
           select={selectStatus}
         />
@@ -591,7 +539,7 @@ function IssueForm({
             type="button"
             className="m-field m-issue-choice"
             aria-haspopup="dialog"
-            disabled={task.pending}
+            disabled={disabled}
             onClick={() =>
               ui.show(
                 "Assignee",
@@ -620,7 +568,7 @@ function IssueForm({
         <label>
           Assignee
           <select
-            disabled={task.pending}
+            disabled={disabled}
             value={current ?? ""}
             onChange={(e) =>
               set({ ...draft, assigneeId: e.target.value || null })
@@ -644,18 +592,26 @@ function IssueForm({
         Due date
         <input
           type="date"
-          disabled={task.pending}
+          disabled={disabled}
           value={draft.dueDate ?? ""}
           onChange={(e) => set({ ...draft, dueDate: e.target.value || null })}
         />
       </label>
+      {projects.isError && (
+        <Problem error={projects.error} retry={() => void projects.refetch()} />
+      )}
+      {projects.isSuccess && (!access.status || (change && !maySave)) && (
+        <p role="alert">
+          Your project access changed. These edits haven't been saved.
+        </p>
+      )}
       {!blocked && <Problem error={task.error} />}
       <div className="m-footer-actions">
-        {issue.canRemove && (
+        {access.remove && (
           <button
             type="button"
             className="m-ghost"
-            disabled={task.pending}
+            disabled={disabled}
             onClick={() =>
               ui.show(
                 android ? `Remove issue ${issue.identifier}?` : "Remove issue?",
@@ -667,11 +623,7 @@ function IssueForm({
             Remove issue
           </button>
         )}
-        <button
-          type="submit"
-          className="m-primary"
-          disabled={task.pending || !draft.title.trim() || !change || blocked}
-        >
+        <button type="submit" className="m-primary" disabled={cannotSave}>
           Save
         </button>
       </div>

@@ -48,7 +48,7 @@ import {
   publicThreads,
   type Route,
 } from "./navigation";
-import { PullSummary } from "./post-issue";
+import { PullSummary } from "./post-data-summary";
 import { IssueRow, ParentPost, Post, SharePost, usePostMenu } from "./posts";
 import { channelReadCursorOf, isPostAfterReadCursor } from "./read-cursor";
 import { useReadingPosition, useVisibleRead } from "./reading";
@@ -798,10 +798,12 @@ function Replies({
     threadId = post.id,
     summary = useSummary();
   const ui = useApp();
-  const [section, tab] = useScreenState<NonNullable<DetailRoute["section"]>>(
+  const showIssues = !!channel.projectId && post.type !== "pr";
+  const [selected, tab] = useScreenState<NonNullable<DetailRoute["section"]>>(
     "thread-section",
     route.section ?? "Replies",
   );
+  const section = selected === "Issues" && !showIssues ? "Replies" : selected;
   const projects = useProjects();
   const [entry] = useScreenState("reply-entry", detail.firstUnreadReplyId);
   const [latest, setLatest] = useScreenState("latest-replies", false);
@@ -818,7 +820,7 @@ function Replies({
       { ancestorId: threadId },
       [],
     ),
-    enabled: !!channel.projectId,
+    enabled: showIssues,
   });
   const files = useRead(c.listFiles, { threadId });
   const issue = useRead(issueCommands.get, { threadId }, !!post.isIssue);
@@ -935,11 +937,9 @@ function Replies({
   const title = useMemo(() => {
     if (deleted) return "Deleted thread";
     if (issue.isSuccess && !issue.data.isPrivate) return issue.data.identifier;
-    if (post.type === "pr") return "Pull request";
-    if (!post.body.trim()) return "Thread";
-    return Array.from(firstLine(visibleText(post.body, ui.api.origin)))
-      .slice(0, 80)
-      .join("");
+    const description = firstLine(visibleText(post.body, ui.api.origin)).trim();
+    if (!description) return post.type === "pr" ? "Pull request" : "Thread";
+    return Array.from(description).slice(0, 80).join("");
   }, [
     deleted,
     issue.data,
@@ -1057,19 +1057,21 @@ function Replies({
               ? issue.data.identifier
               : undefined
           }
+          pullSummary={
+            post.type === "pr" && !post.deletedAt ? (
+              <PullSummary
+                threadId={threadId}
+                standalone={!!detail.standaloneDataPull}
+              />
+            ) : undefined
+          }
         />
-        {post.type === "pr" && !post.deletedAt && (
-          <PullSummary
-            threadId={threadId}
-            standalone={!!detail.standaloneDataPull}
-          />
-        )}
         <LineTabs
           label="Thread sections"
           options={[
             { value: "Replies", label: "Replies", count: directCount },
             { value: "Shares", label: "Shares", count: post.shareCount },
-            ...(channel.projectId
+            ...(showIssues
               ? [
                   {
                     value: "Issues" as const,

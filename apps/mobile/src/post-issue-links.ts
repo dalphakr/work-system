@@ -136,3 +136,18 @@ export function issueAccess(
       !issue.isPrivate && current && !current.role ? current.name : undefined,
   };
 }
+
+/** A change in membership must never turn a combined update into a partial one. */
+export function canSaveIssue(
+  access: Pick<ReturnType<typeof issueAccess>, "edit" | "status">,
+  patch: Partial<
+    Pick<Issue, "title" | "status" | "assigneeId" | "priority" | "dueDate">
+  > | null,
+) {
+  if (!patch) return false;
+  const fields = ["title", "assigneeId", "priority", "dueDate"] as const;
+  const otherFields = fields.some((field) => patch[field] !== undefined);
+  if (otherFields && !access.edit) return false;
+  if (patch.status !== undefined) return access.status;
+  return otherFields;
+}
