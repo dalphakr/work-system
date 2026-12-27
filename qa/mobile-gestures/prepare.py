@@ -7,7 +7,7 @@ import shutil
 root = Path(sys.argv[1]).resolve()
 source = Path(__file__).resolve().parent
 study = source.parent / "native-controls" / "TabStudy.swift"
-assert sha256(study.read_bytes()).hexdigest() == "316f0417810d4a7ee0c67b1a5e8df6fd59059b304b69f1c9ef1779f674b76a3b"
+assert sha256(study.read_bytes()).hexdigest() == "cde4cb8682ef5cf08dd223834bbbafa90227f70c92063683f3484b98aa6553e2"
 mobile = root / "apps/mobile"
 if (mobile / "dist").exists():
     raise RuntimeError("Prepare only in a separate sparse template checkout")

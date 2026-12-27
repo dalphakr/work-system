@@ -31,13 +31,13 @@ final class StudyWindow: UIWindow {
         let chosen = root.selectedIndex
         let dark = root.traitCollection.userInterfaceStyle == .dark
         let reduced = UIAccessibility.isReduceTransparencyEnabled
-        let key = "\(chosen)/\(dark)/\(reduced)/\(root.layoutName)"
+        let key = "\(chosen)/\(dark)/\(reduced)/\(root.layoutName)/\(root.markStyleName)/\(root.edgeName)"
         guard key != lastKey else { return }
         lastKey = key
         let badges = root.badgeValues.map { $0 ?? "" }
         let values = root.spokenValues.map { $0 ?? "" }
         let entry: [String: Any] = [
-            "time": Date().timeIntervalSince1970, "selected":chosen, "layout":root.layoutName,
+            "time": Date().timeIntervalSince1970, "selected":chosen, "layout":root.layoutName, "style":root.markStyleName, "edge":root.edgeName,
             "dark":dark, "reduced":reduced, "badges":badges, "spokenValues":values,
             "indicators":root.indicators.map { $0 ?? "" },
         ]

@@ -146,6 +146,14 @@ final class PhoneFlow: XCTestCase {
         checkDirect("system-dark-landscape")
         device.orientation = .portrait
         checkDirect("system-dark-portrait")
+        // Repeat in the other direction with a same-tab tap first. A stable
+        // system bar keeps the same frames when that tap is delivered.
+        device.orientation = .landscapeRight
+        checkDirect("system-dark-right-landscape")
+        direct.tap()
+        checkDirect("system-dark-right-retap-landscape")
+        device.orientation = .portrait
+        checkDirect("system-dark-right-return")
         try appearance("light")
         checkDirect("system-light-portrait")
         let source = direct.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
