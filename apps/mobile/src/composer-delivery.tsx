@@ -1,6 +1,6 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
-import { CircleAlertIcon, RotateCwIcon } from "lucide-react";
+import { CircleAlertIcon, ListTodoIcon, RotateCwIcon } from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -14,6 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { messageOf, refreshChat, type Thread } from "./api";
+import { FileLabel } from "./composer-file-lines";
 import { tokens } from "./composer-text";
 import { failureReason } from "./composer-uploads-state";
 import { commentDestination, type Discussion } from "./discussion";
@@ -186,7 +187,11 @@ const PendingBody = memo(function PendingBody({
     parts.push(
       body.slice(at, t.start),
       <span data-kind={t.kind} key={t.start}>
-        {t.label}
+        {t.kind === "file" || t.kind === "attachment" ? (
+          <FileLabel name={t.label} />
+        ) : (
+          t.label
+        )}
       </span>,
     );
     at = t.end;
@@ -363,7 +368,9 @@ export function Deliveries({
         )}
       </span>
       {rows.map(({ item, until }, index) => {
-        const { id, body } = item.request;
+        const { id, body, issue, parentThreadId } = item.request;
+        const reasonId = `delivery-error-${id}`;
+        const issueId = `delivery-issue-${id}`;
         return (
           <Fragment key={id}>
             {previousReplyAt && (
@@ -399,9 +406,17 @@ export function Deliveries({
                     {!item.error && <small role="status">Sending…</small>}
                   </div>
                   <PendingBody body={body} origin={api.origin} />
+                  {item.error && issue && (
+                    <div className="m-delivery-issue" id={issueId}>
+                      <ListTodoIcon size={14} aria-hidden />
+                      {parentThreadId
+                        ? "New issue in this thread"
+                        : "New issue"}
+                    </div>
+                  )}
                   {item.error && (
                     <div className="m-delivery-error">
-                      <div role="status" id={`delivery-error-${id}`}>
+                      <div role="status" id={reasonId}>
                         <CircleAlertIcon
                           aria-hidden
                           size={14}
@@ -413,7 +428,9 @@ export function Deliveries({
                         <button
                           type="button"
                           className="m-outline"
-                          aria-describedby={`delivery-error-${id}`}
+                          aria-describedby={
+                            issue ? `${issueId} ${reasonId}` : reasonId
+                          }
                           onPointerDown={keepDraftFocus}
                           onMouseDown={keepDraftFocus}
                           onClick={() => {

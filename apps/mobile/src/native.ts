@@ -9,7 +9,20 @@ type NativeWindow = Window & {
 };
 
 export type Platform = "ios" | "android";
-export type StoredSession = { platform: Platform; origin: string | null };
+export type StoredSession = {
+  platform: Platform;
+  origin: string | null;
+  hasCamera?: boolean;
+};
+
+// Android builds its chooser in the web view. UIKit filters its own menu.
+// This is a hardware capability, independent of camera permission.
+export let hasCamera = true;
+export async function restoreDevice() {
+  const session = await native<StoredSession>("restore");
+  hasCamera = session.hasCamera !== false;
+  return session;
+}
 export type NativeEvent = {
   event:
     | "resume"

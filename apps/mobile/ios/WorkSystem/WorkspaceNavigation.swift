@@ -103,6 +103,11 @@ final class ConversationTitle: UIButton {
 /// The accessible DOM trigger owns taps unless UIKit needs a physical button
 /// on older systems. The presentation point never changes the hit region.
 final class WorkspaceMenuAnchor: UIButton {
+    static var hasCamera: Bool {
+        UIImagePickerController.isCameraDeviceAvailable(.rear) ||
+            UIImagePickerController.isCameraDeviceAvailable(.front)
+    }
+
     var receivesTouches = false
     private var attachment: CGPoint?
 
@@ -116,17 +121,21 @@ final class WorkspaceMenuAnchor: UIButton {
         preferredMenuElementOrder = composerTop == nil ? .automatic : .fixed
         guard let top = composerTop, let host = superview, let window,
               top.isFinite, top <= frame.minY else { return }
-        let anchor = CGPoint(x: frame.midX, y: top - 8)
+        var anchor = CGPoint(x: frame.midX, y: top - 8)
+        // A titled Attach menu has three or four rows and a section break.
+        // Keep the native button as the fallback for short screens and large text.
+        let rows: CGFloat = Self.hasCamera ? 4 : 3
+        let base = 82 + rows * 42
+        let height = UIFontMetrics(forTextStyle: .body).scaledValue(for: base, compatibleWith: traitCollection)
+        let reserve = max(base, height)
         let available = host.convert(anchor, to: window).y - window.safeAreaInsets.top
-        // Four native actions and the section break occupy about 250 pt at
-        // the default size. Let UIKit position a larger menu from the + button
-        // when there isn't room above the card, without dismissing the keyboard.
-        let height = UIFontMetrics(forTextStyle: .body).scaledValue(for: 250, compatibleWith: traitCollection)
-        guard available >= max(250, height) else { return }
+        guard available >= reserve else { return }
+        if #available(iOS 26.0, *) {
+            // A fixed-order menu opens down from the presentation point.
+            // Only move the noninteractive source. The real + keeps its hit area.
+            anchor.y -= reserve
+        }
         if !receivesTouches {
-            // A programmatic primary action on iOS 26 can use the source
-            // bounds instead of the attachment point. Only move the invisible
-            // presentation view. Legacy buttons must stay over the real +.
             frame = CGRect(x: frame.minX, y: anchor.y - 1, width: frame.width, height: 1)
         }
         attachment = convert(anchor, from: host)

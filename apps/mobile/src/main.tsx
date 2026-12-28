@@ -65,7 +65,7 @@ import {
   native,
   observe,
   type Platform,
-  type StoredSession,
+  restoreDevice,
 } from "./native";
 import {
   active,
@@ -715,7 +715,7 @@ function App() {
     try {
       setStage({ kind: "starting" });
       const [{ origin, platform }] = await Promise.all([
-        native<StoredSession>("restore"),
+        restoreDevice(),
         prepareDrafts(),
       ]);
       document.documentElement.dataset.platform = platform;

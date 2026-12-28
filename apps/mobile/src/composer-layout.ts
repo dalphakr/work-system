@@ -361,6 +361,8 @@ export function useComposerLayout(
       card.removeAttribute("data-more-above");
       card.removeAttribute("data-more-below");
       card.removeAttribute("data-wrap-fields");
+      card.removeAttribute("data-scroll-uploads");
+      card.removeAttribute("data-short-uploads");
       card.removeAttribute("data-pin-upload");
       root.removeAttribute("data-compact-tools");
       root.removeAttribute("data-compact-upload");
@@ -436,15 +438,34 @@ export function useComposerLayout(
       if (!line || space <= 0) return;
       const firstField = fields?.firstElementChild;
       const lastField = fields?.querySelector("label");
-      card.toggleAttribute(
-        "data-wrap-fields",
-        !!firstField &&
-          !!lastField &&
-          lastField.getBoundingClientRect().top >
-            firstField.getBoundingClientRect().top + 1,
-      );
       const listHeight = panel && list ? list.offsetHeight : 0;
       const extra = root.offsetHeight - card.offsetHeight - listHeight;
+      // The user must be able to scroll back to the full name and Remove,
+      // even when the keyboard leaves less than one tile above the draft.
+      const attached = uploads?.querySelector<HTMLElement>(".m-upload-list");
+      const free = space - extra - (tools?.offsetHeight ?? 0);
+      const shortUploads = !!attached && !pin && font < 24 && space < 330;
+      card.toggleAttribute("data-short-uploads", shortUploads);
+      const extras = fields ?? actions?.querySelector<HTMLElement>(".m-mirror");
+      const scrollUploads =
+        !!attached?.offsetHeight &&
+        !pin &&
+        attached.offsetHeight + (extras?.offsetHeight ?? 0) + line + 14 > free;
+      card.toggleAttribute("data-scroll-uploads", scrollUploads);
+      if (scrollUploads)
+        px(
+          card,
+          "--editor-room",
+          Math.max(line, free - (shortUploads ? 26 : 0)),
+        );
+      card.toggleAttribute(
+        "data-wrap-fields",
+        scrollUploads ||
+          (!!firstField &&
+            !!lastField &&
+            lastField.getBoundingClientRect().top >
+              firstField.getBoundingClientRect().top + 1),
+      );
       const rest = card.scrollHeight - editor.offsetHeight;
       const mentions = list?.classList.contains("m-mentions");
       const enlarged = font >= 24;
