@@ -337,11 +337,17 @@ function sourceRect(item: Element) {
   const top = Math.max(rect.top, port?.top ?? 0, oy);
   if (right <= left || bottom <= top) return;
   const scale = viewport?.scale ?? 1;
+  // Keep the actual trigger for taps. Only the attachment menu needs to
+  // clear a variable-height draft and its destination above the toolbar.
+  const card = item.matches(".m-compose-attach")
+    ? item.closest(".m-compose-card")?.getBoundingClientRect()
+    : undefined;
   return {
     x: (left - ox) * scale,
     y: (top - oy) * scale,
     w: (right - left) * scale,
     h: (bottom - top) * scale,
+    composerTop: card ? (card.top - oy) * scale : undefined,
     post:
       item.matches(liftableRow) && item.hasAttribute("data-apple-menu")
         ? {

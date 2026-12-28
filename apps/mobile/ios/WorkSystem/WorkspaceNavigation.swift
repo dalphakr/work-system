@@ -100,8 +100,34 @@ final class ConversationTitle: UIButton {
     }
 }
 
-/// The DOM button owns subsequent taps, including after the list has scrolled away.
+/// The accessible DOM trigger owns taps unless UIKit needs a physical button
+/// on older systems. The presentation point never changes the hit region.
 final class WorkspaceMenuAnchor: UIButton {
-    override var canBecomeFocused: Bool { false }
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
+    var receivesTouches = false
+    var composerTop: CGFloat? {
+        didSet {
+            preferredMenuElementOrder = composerTop == nil ? .automatic : .fixed
+        }
+    }
+    override var canBecomeFocused: Bool { receivesTouches && super.canBecomeFocused }
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        receivesTouches && super.point(inside: point, with: event)
+    }
+
+    override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
+        guard let top = composerTop, let host = superview, let window,
+              top.isFinite, top <= frame.minY else {
+            return super.menuAttachmentPoint(for: configuration)
+        }
+        let anchor = CGPoint(x: frame.midX, y: top - 8)
+        let available = host.convert(anchor, to: window).y - window.safeAreaInsets.top
+        // Four native actions and the section break occupy about 250 pt at
+        // the default size. Let UIKit position a larger menu from the + button
+        // when there isn't room above the card, without dismissing the keyboard.
+        let height = UIFontMetrics(forTextStyle: .body).scaledValue(for: 250, compatibleWith: traitCollection)
+        guard available >= max(250, height) else {
+            return super.menuAttachmentPoint(for: configuration)
+        }
+        return convert(anchor, from: host)
+    }
 }

@@ -27,6 +27,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let x, y, w, h: CGFloat
         let exclude: [[CGFloat]]
         let trigger: Bool?
+        let composerTop: CGFloat?
         struct Post: Decodable {
             let clippedTop, clippedBottom, fullGutter: Bool
         }
@@ -102,7 +103,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     private var areas: [Region] = []
     private var menuAnchor: UIButton?
     private var presentedToken: String?
-    private var legacyButtons: [String: UIButton] = [:]
+    private var legacyButtons: [String: WorkspaceMenuAnchor] = [:]
     private var hold: UIContextMenuInteraction?
     private var source: Region?
     private var lift: (configuration: UIContextMenuConfiguration, backdrop: UIVisualEffectView,
@@ -476,6 +477,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             let rect = CGRect(x: x, y: y, width: args["w"] as? Double ?? 1, height: args["h"] as? Double ?? 1)
             menuAnchor?.removeFromSuperview()
             let button = makeAnchor(rect, forActivation: true)
+            button.composerTop = (args["composerTop"] as? Double).map { CGFloat($0) }
             button.menu = menu(groups, token: bar.token, title: bar.title)
             menuAnchor = button
             if #available(iOS 17.4, *) {
@@ -783,14 +785,10 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         legacyButtons.removeAll()
     }
 
-    private func makeAnchor(_ rect: CGRect, forActivation: Bool = false) -> UIButton {
+    private func makeAnchor(_ rect: CGRect, forActivation: Bool = false) -> WorkspaceMenuAnchor {
         // Keep VoiceOver and keyboard activation on the original accessible DOM button.
-        let button: UIButton
-        if forActivation {
-            button = WorkspaceMenuAnchor(frame: .zero)
-        } else {
-            button = UIButton(type: .custom)
-        }
+        let button = WorkspaceMenuAnchor(frame: .zero)
+        button.receivesTouches = !forActivation
         button.isAccessibilityElement = false
         button.showsMenuAsPrimaryAction = true
         button.frame = rect.intersection(browser.bounds)
@@ -800,10 +798,11 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
 
     // Before performPrimaryAction(), the physical touch needs to land on the menu button.
     private func syncLegacyButtons() {
-        var current: [String: UIButton] = [:]
+        var current: [String: WorkspaceMenuAnchor] = [:]
         for region in areas where region.trigger == true {
             let button = legacyButtons.removeValue(forKey: region.token) ?? makeAnchor(region.rect)
             button.frame = region.rect.intersection(browser.bounds)
+            button.composerTop = region.composerTop
             button.menu = deferredMenu(region.token)
             current[region.token] = button
         }
