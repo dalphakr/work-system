@@ -6,11 +6,14 @@ import {
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { CommandContext } from "../../registry.js";
 import type { Post } from "./data.js";
+import { compactFact } from "./evidence-text.ts";
 import { candidates, project, selectEvidence } from "./grounded-memory.js";
 import { checkPosts, eligible, hash, lock, version } from "./memory-sources.js";
 
 const width = 24;
 const retained = 128;
+const leafLimit = 1600;
+const summaryLimit = 3000;
 type Range = { posts: Post[]; facts: ContextFact[]; hit: boolean };
 
 // Excerpts cite exactly one post. A narrower selection can reuse a leaf
@@ -61,7 +64,7 @@ async function ranges(ctx: CommandContext, rootId: string, posts: Post[]) {
     // If the original selection only cited a neighbour, rank the narrow
     // selection locally. Never substitute an out-of-scope quote.
     if (hit && !facts.length)
-      facts.push(...project(candidates(rows), 1600).facts);
+      facts.push(...project(candidates(rows), leafLimit).facts);
     result.push({ posts: rows, facts, hit });
     start = end;
   }
@@ -129,6 +132,36 @@ async function channelRanking(
   );
 }
 
+// Match project()'s compact branch at both stages. A leaf may already
+// have lost quotations in a broader selection. A raw gap starts a new
+// group, just as it does when segmentSummaries coalesces adjacent hits.
+function fullyQuoted(parts: Range[], missing: Range[]) {
+  const planned = new Set(missing);
+  let used = 0;
+  for (const part of parts) {
+    if (!part.hit && !planned.has(part)) {
+      used = 0;
+      continue;
+    }
+    const { posts, facts } = part;
+    if (
+      facts.length !== posts.length ||
+      !facts.every(
+        (f, i) =>
+          f.kind === "Discussion" &&
+          f.id === posts[i]?.id &&
+          f.quote === posts[i]?.body,
+      )
+    )
+      return false;
+    const length = facts.map(compactFact).join("\n").length;
+    if (length > leafLimit) return false;
+    used += length + (used ? 1 : 0);
+    if (used > summaryLimit) return false;
+  }
+  return true;
+}
+
 // Whole following summaries roll up these same leaves. A small uncovered
 // edge stays raw on partial selections, especially when merely appending.
 export async function rangeMemory(
@@ -138,6 +171,7 @@ export async function rangeMemory(
   deadline: number,
   full = false,
 ) {
+  const ids = new Set(selected.map((p) => p.id));
   if (
     !eligible(anchor) ||
     !selected.length ||
@@ -147,7 +181,7 @@ export async function rangeMemory(
         p.channelId !== anchor.channelId ||
         p.rootId !== anchor.rootId,
     ) ||
-    new Set(selected.map((p) => p.id)).size !== selected.length
+    ids.size !== selected.length
   )
     return [];
   const characters = selected.reduce((n, p) => n + p.body.length, 0);
@@ -162,9 +196,8 @@ export async function rangeMemory(
         r.posts.length >= 8 ||
         r.posts.some((p) => p.body.length > 6000)),
   );
-  const scope = selected.some((p) => p.id === anchor.id)
-    ? selected
-    : [anchor, ...selected];
+  const scope = ids.has(anchor.id) ? selected : [anchor, ...selected];
+  ids.add(anchor.id);
   const valid = (bound: CommandContext) =>
     checkPosts(bound, anchor.channelId, scope);
   if (
@@ -173,20 +206,37 @@ export async function rangeMemory(
     (await lock(ctx, `ranges:${anchor.rootId}`))
   ) {
     for (const r of missing) r.facts = candidates(r.posts);
-    const chosen =
-      (await channelRanking(ctx, anchor.channelId, missing)) ??
-      (missing.some((r) => r.facts.length) &&
-        (await selectEvidence(ctx, {
-          targetId: anchor.id,
-          purpose: "thread_context",
-          deadline,
-          sources: missing.flatMap((r) => r.facts),
-          validate: valid,
-        })));
+    let chosen = await channelRanking(ctx, anchor.channelId, missing);
+    if (!chosen && missing.some((r) => r.facts.length)) {
+      // An omitted parent proves this is a partial view. A complete tree
+      // or a whole-summary update (including manual edits) still needs
+      // its producer. Keep both source checks even without a model wait.
+      if (
+        !full &&
+        selected.some((p) => p.parentId && !ids.has(p.parentId)) &&
+        fullyQuoted(parts, missing)
+      ) {
+        if (
+          Date.now() < deadline &&
+          (await valid(ctx)) &&
+          Date.now() < deadline
+        )
+          chosen = new Set();
+      } else {
+        chosen =
+          (await selectEvidence(ctx, {
+            targetId: anchor.id,
+            purpose: "thread_context",
+            deadline,
+            sources: missing.flatMap((r) => r.facts),
+            validate: valid,
+          })) ?? undefined;
+      }
+    }
     if (chosen) {
       if (!(await valid(ctx))) return [];
       for (const r of missing) {
-        r.facts = project(r.facts, 1600, chosen).facts;
+        r.facts = project(r.facts, leafLimit, chosen).facts;
         r.hit = r.facts.length > 0;
       }
       await saveRanges(
@@ -228,6 +278,6 @@ export async function segmentSummaries(
     } else groups.push({ ids, facts: [...part.facts] });
   }
   return groups
-    .map(({ ids, facts }) => ({ ids, ...project(facts, 3000) }))
+    .map(({ ids, facts }) => ({ ids, ...project(facts, summaryLimit) }))
     .filter((r) => r.text);
 }
