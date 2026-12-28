@@ -266,6 +266,7 @@
   vertical-align: middle;
 }
 .m-markdown button.m-attachment:has(img) {
+  min-width: min(100%, var(--m-hit));
   padding: 0;
   display: flex;
   overflow: hidden;

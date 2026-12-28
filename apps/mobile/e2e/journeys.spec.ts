@@ -620,6 +620,55 @@ test("refresh belongs to the attachment visit and Back restores the exact card a
   expect(phone.commands).not.toContain(c.createThread.name);
 });
 
+test("a small image keeps a full touch target after its preview loads", async ({
+  phone,
+  page,
+  scenario,
+}) => {
+  await thread(page, scenario);
+  const data = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 4;
+    canvas.height = 2;
+    canvas.getContext("2d")?.fillRect(0, 0, 4, 2);
+    return canvas.toDataURL("image/png").split(",")[1] ?? "";
+  });
+  const id = randomUUID();
+  await scenario.guest(c.upload.name, {
+    id,
+    name: "photo.png",
+    size: Buffer.from(data, "base64").length,
+    offset: 0,
+    data,
+  });
+  await scenario.guest(c.createThread.name, {
+    parentThreadId: scenario.threadId,
+    body: `Check the marked image\n\n![photo.png](attachment://${id})`,
+  });
+  const target = button(page, "Open photo.png");
+  const image = target.locator("img");
+  await expect(image).toBeVisible();
+  await expect
+    .poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth))
+    .toBe(4);
+  for (const scale of [1, 2]) {
+    await phone.fontScale(scale);
+    expect(
+      await target.evaluate((el) => {
+        const hit = parseFloat(
+          getComputedStyle(el).getPropertyValue("--m-hit"),
+        );
+        const { width, height } = el.getBoundingClientRect();
+        return width >= hit && height >= hit;
+      }),
+    ).toBe(true);
+  }
+  await target.tap({ position: { x: 10, y: 10 } });
+  await expect(target).not.toBeVisible();
+  await button(page, "Back").tap();
+  await expect(image).toBeVisible();
+});
+
 test("the right copy reopens when filenames share a prefix and other attachments disappear", async ({
   page,
   scenario,
