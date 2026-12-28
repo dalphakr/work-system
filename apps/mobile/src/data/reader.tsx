@@ -80,6 +80,7 @@ export function MenuRows({ groups }: { groups: MenuItem[][] }) {
 }
 
 export function ReaderBar({
+  fixedHeader,
   title,
   context,
   discussion,
@@ -88,6 +89,7 @@ export function ReaderBar({
 }: {
   title: string;
   context?: string;
+  fixedHeader?: boolean;
   discussion?: ReturnType<typeof useReaderDiscussion>;
   menu?: { label: string; groups: MenuItem[][]; subtitle?: string };
   back?: () => void;
@@ -98,6 +100,7 @@ export function ReaderBar({
   const goBack = back ?? ui.back;
   useAppleBar({
     title,
+    fixedHeader,
     subtitle: context,
     back: goBack,
     actions: [

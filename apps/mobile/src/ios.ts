@@ -75,6 +75,7 @@ type Display = {
   menu?: MenuEntry[][];
 };
 type NavigationBar = {
+  fixedHeader?: boolean;
   aliases?: readonly string[];
   actions?: readonly Display[];
   title: string;
@@ -135,6 +136,7 @@ function encoded(
     title: bar.title,
     subtitle: bar.subtitle,
     root: bar.root,
+    fixedHeader: bar.fixedHeader,
     back: register("back", bar.back),
     cancel: bar.cancel,
     tap: register("tap", bar.tap),
