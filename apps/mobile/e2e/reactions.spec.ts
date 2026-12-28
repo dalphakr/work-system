@@ -18,8 +18,15 @@ test("switching the reaction list does not vote and the picker changes only my o
   const host = device ? undefined : await browserHost(p, client, s.origin);
   const snap = async (key: string) => {
     const path = info.outputPath(`${key}.png`);
-    if (device) await writeFile(path, device.grab());
-    else await p.screenshot({ path });
+    if (device) {
+      await p.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      await writeFile(path, device.grab());
+    } else await p.screenshot({ path });
   };
   p.setDefaultTimeout(9600);
   const fromPeer = async () =>
@@ -73,6 +80,7 @@ test("switching the reaction list does not vote and the picker changes only my o
     await expect(emoji("🎉")).toHaveAttribute("aria-pressed", "false");
     await expect(emoji("👍").locator(".m-emoji-check")).toBeVisible();
     await expect(emoji("🎉").locator(".m-emoji-check")).toHaveCount(0);
+    await expect(search).not.toBeFocused();
     await expect(emoji("⭐")).toBeInViewport({ ratio: 1 });
     await snap("35-emoji");
     await tap(search);
