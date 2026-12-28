@@ -13,7 +13,7 @@ s = s.replace("                address.typeText(origin)", """                add
                 XCTAssertNotEqual(trust.value as? String, "1")
                 XCTAssertFalse(wait(web.buttons["Continue"].firstMatch, "Continue").isEnabled)
                 capture("88-local-confirm")""")
-if os.environ.get("MOBILE_STUDY") in ("reader", "destination", "linked"):
+if os.environ.get("MOBILE_STUDY") in ("reader", "destination", "linked", "resting", "geometry"):
     # These studies verify signed-in tasks only. Do not take redundant
     # screenshots during the first keyboard and system WebView transitions.
     for name in ["01-connect", "02-sign-in", "88-local-confirm"]:
@@ -35,6 +35,13 @@ if os.environ.get("MOBILE_STUDY") == "destination":
     tests = Path(__file__).with_name("Destination.swift").read_text()
 if os.environ.get("MOBILE_STUDY") == "linked":
     tests = Path(__file__).with_name("LinkedIssue.swift").read_text()
+if os.environ.get("MOBILE_STUDY") == "resting":
+    # Reuse the existing signed-in draft with the keyboard down. The main
+    # suite checks the same native menu with the keyboard still visible.
+    draft = Path(__file__).with_name("Return.swift").read_text()
+    tests = draft[:draft.index("\n    }\n",draft.index("private func finishEditing"))+7] + draft[draft.index("    @MainActor\n    func testCReply"):]
+    for name in ["47-also-send","49-formatting","50-issue-settings","44-file-picker"]:
+        tests = tests.replace('        p.capture("'+name+'")\n', "")
 if public_record:
     tests = tests[:tests.index("    @MainActor\n    private func player")] + "}\n"
 if os.environ.get("MOBILE_STUDY") == "return":
@@ -57,6 +64,8 @@ if os.environ.get("MOBILE_STUDY") == "guide":
 if os.environ.get("MOBILE_STUDY") == "photo":
     guide = Path(__file__).with_name("Guide.swift").read_text()
     tests = "final class PhoneFlow: XCTestCase {\n"+guide[guide.rindex("    @MainActor"):]+"\n}\n"
+if os.environ.get("MOBILE_STUDY") == "geometry":
+    tests = Path(__file__).with_name("Geometry.swift").read_text()
 tests = tests.rstrip()[:-1] + "\n"+extra+"}\n"
 target.write_text(s[:s.index("final class PhoneFlow: XCTestCase")] + tests)
 script = root / "scripts/simulator.sh"
@@ -92,6 +101,8 @@ if os.environ.get("MOBILE_STUDY") == "return":
   expect(activeGroups.map(room => room.groupName)).toEqual(["Launch team"]);
   const rooms = c.listChannels.output.parse(await scenario.owner(c.listChannels.name, {}));
   for (const name of ["announcements","announcements-on-tour"]) expect(rooms.filter(room=>room.name===name)).toHaveLength(1);"""
+if os.environ.get("MOBILE_STUDY") == "resting":
+    checks = '  expect(replies.threads.filter((v)=>v.body==="Please confirm the changes.")).toHaveLength(1);expect(replies.threads.some(v=>v.body.includes("pair with"))).toBe(false);'
 if os.environ.get("MOBILE_STUDY") in ("guide", "photo"):
     assert 'app.get("/api/avatars/:id"' in Path("apps/server/test/command-http.fixture.mjs").read_text()
     if os.environ.get("MOBILE_STUDY") == "photo":
@@ -329,6 +340,38 @@ if os.environ.get("MOBILE_STUDY") == "linked":
   const room = c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:scenario.channelId}));
   expect(room.threads.some(v=>v.body.includes(title)||v.id===row.id)).toBe(false);
   expect(replies.threads.filter(v=>v.id===row.id)).toHaveLength(1);"""
+if os.environ.get("MOBILE_STUDY") == "geometry":
+    checks = '  expect(replies.threads.some(v=>v.body.includes("Confirm delivery dates"))).toBe(false);'
 probe.write_text(begin + "}) => {\n  test.setTimeout(1_650_000);\n" + setup + "\n"
                  + process + replies + checks + "\n});\n")
 subprocess.run(["git", "diff", "--exit-code", "--", "apps/mobile/src", "apps/mobile/ios/WorkSystem", "apps/mobile/public"],check=True)
+if os.environ.get("MOBILE_STUDY") == "geometry":
+    # Diagnostic iOS simulator trial only. Never distribute these experimental views.
+    chrome = root / "ios/WorkSystem/WorkspaceChrome.swift"
+    code = chrome.read_text()
+    original = '''            button.place(above: (args["composerTop"] as? Double).map { CGFloat($0) })
+            button.menu = menu(groups, token: bar.token, title: bar.title)'''
+    assert code.count(original) == 1
+    sample = '''            #if targetEnvironment(simulator)
+            let trial = menuTrial
+            menuTrial += 1
+            let inset: [CGFloat] = [0, 50, 100, 150, 190, 210, 242, 0, 0, 100, 190, 0]
+            let t = CGFloat(args["composerTop"] as? Double ?? -1)
+            let dy = inset[min(trial, inset.count - 1)]
+            let yTop = t - 8 - dy
+            button.place(above: t)
+            if trial == 7 || trial == 11 {
+                button.preferredMenuElementOrder = .automatic
+            }
+            if dy > 0 {
+                button.frame = CGRect(x: rect.minX, y: yTop - 1, width: rect.width, height: 1)
+            }
+            let position = button.convert(button.bounds, to: view.window)
+            let point = browser.convert(CGPoint(x: x, y: t), to: view.window)
+            let info = "Attach " + String(trial) + " " + String(Int(point.y)) + " " + String(Int(position.maxY))
+            button.menu = menu(groups, token: bar.token, title: info)
+            #else
+''' + original + '''
+            #endif'''
+    code = code.replace('    private var menuAnchor: UIButton?', '    private var menuTrial = 0\\n    private var menuAnchor: UIButton?')
+    chrome.write_text(code.replace(original,sample))
