@@ -13,6 +13,13 @@ s = s.replace("                address.typeText(origin)", """                add
                 XCTAssertNotEqual(trust.value as? String, "1")
                 XCTAssertFalse(wait(web.buttons["Continue"].firstMatch, "Continue").isEnabled)
                 capture("88-local-confirm")""")
+if os.environ.get("MOBILE_STUDY") in ("reader", "destination"):
+    # These studies verify signed-in tasks only. Do not take redundant
+    # screenshots during the first keyboard and system WebView transitions.
+    for name in ["01-connect", "02-sign-in", "88-local-confirm"]:
+        s = s.replace('if !alternate { capture("' + name + '") }', "")
+        s = s.replace('capture("' + name + '")', "")
+    s = "\n".join(line.rstrip() for line in s.splitlines()) + "\n"
 activity = os.environ.get("MOBILE_STUDY") == "activity"
 reading = os.environ.get("MOBILE_STUDY", "reading") == "reading"
 recording = os.environ.get("MOBILE_STUDY") == "recording"
