@@ -177,7 +177,14 @@ async function device(t, kind) {
     for (const [key, value] of Object.entries(original))
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
-    await rm(dir, { recursive: true, force: true });
+    // Adapter registration can finish an atomic cache rename during teardown.
+    // Retry transient filesystem errors and still fail on a persistent leak.
+    await rm(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
   });
   const calls = [];
   const server = {
