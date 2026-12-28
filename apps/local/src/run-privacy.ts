@@ -1,3 +1,5 @@
+import type { DatabaseSync } from "node:sqlite";
+import { isTrackedTool } from "@work-system/protocol/tracked-tools";
 import type { Fields } from "./codex.ts";
 import { isSecretKey } from "./secret-names.ts";
 
@@ -100,3 +102,28 @@ export function requestJournal(method: string, params: Fields) {
   if (out.mode === "openai/userVerification") delete out.challenge;
   return out;
 }
+
+// Older journals have no catalog. Built-in names are always protected.
+// Persist only additional names learned from this run's authenticated list.
+export function trackTools(
+  db: DatabaseSync,
+  runId: string,
+  names: readonly string[],
+) {
+  for (const name of names)
+    if (!isTrackedTool(name))
+      db.prepare(
+        "INSERT OR IGNORE INTO run_context_tool_names(run_id,name) VALUES(?,?)",
+      ).run(runId, name);
+}
+
+export function trackedTools(db: DatabaseSync, runId: string) {
+  return new Set(
+    db
+      .prepare("SELECT name FROM run_context_tool_names WHERE run_id=?")
+      .all(runId)
+      .map((row) => String(row.name)),
+  );
+}
+
+export { isTrackedTool as contextReadTool };

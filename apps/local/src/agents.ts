@@ -4,10 +4,6 @@ import { firstLine } from "@work-system/markdown/first-line";
 import { normalizeLocalMarkdownLinks } from "@work-system/markdown/local-links";
 import { subagentItemId } from "@work-system/protocol/agent-runs";
 import { localSetChosenChannelsInput } from "@work-system/protocol/cache";
-import {
-  contextCommands,
-  dataContextLocation,
-} from "@work-system/protocol/context";
 import { agentPostName } from "@work-system/protocol/conversations";
 import { pluginScreenContextsInput } from "@work-system/protocol/plugin-screen-context";
 import { isWorkspaceRowTool } from "@work-system/protocol/run-row-tools";
@@ -21,10 +17,12 @@ import {
 import { ModelBindings } from "./agent-model-bindings.ts";
 import {
   agentRegistrations,
+  readAgentPreferences,
   registeredActionApprovals,
   registeredAgentName,
+  registeredPermissionMode,
 } from "./agent-registrations.ts";
-import { mirrorAiThreads } from "./ai-thread-mirror.ts";
+import { mirrorAiThreads, reconcileAuthenticated } from "./ai-thread-mirror.ts";
 import {
   CLAUDE_CODE_MIN_VERSION,
   type ClaudeRewind,
@@ -51,7 +49,17 @@ import {
   readHarnessVersion,
 } from "./codex.ts";
 import { codexReviewActions, codexReviewTarget } from "./codex-review.ts";
+import { reportedWindow } from "./context-budget.ts";
 import type { CacheMessage, ConversationCache } from "./conversation-cache.ts";
+import {
+  type ContextPost,
+  DeviceContext,
+  deviceContextFields,
+  type PreparedStart,
+  prepareDeviceStart,
+  replayableRuns,
+  validateCheckpoint,
+} from "./device-context.ts";
 import {
   type EditRequest,
   editReceipt,
@@ -135,11 +143,7 @@ import {
   toolsUnavailable,
 } from "./run-failure.ts";
 import { type FileRestorer, RunFileRestores } from "./run-file-restore.ts";
-import {
-  type RunLocation,
-  runLocation,
-  withDataChannelLocation,
-} from "./run-location.ts";
+import { type RunLocation, runLocation } from "./run-location.ts";
 import {
   contextAssembledMethod,
   newSessionNoticeMessage,
@@ -170,6 +174,12 @@ import {
   sideInjectionHistory,
   truncateHistoryForInjection,
 } from "./side-conversation.ts";
+import {
+  checkedItems,
+  freezeSide,
+  PreparedSides,
+  reconcileHistory,
+} from "./side-snapshot.ts";
 import { SubagentHistory } from "./subagent-history.ts";
 import {
   defaultWorkspaceFolder,
@@ -192,6 +202,8 @@ function isCodexResumeRejected(message: string) {
 }
 
 type Active = {
+  context: DeviceContext;
+  compacted?: { summary: string; through: string | null };
   actions?: IssueActions;
   claude?: ClaudeRequests;
   closeMcp?: () => void;
@@ -217,25 +229,8 @@ const inputOptions = z.object({
   planMode: z.boolean().optional(),
   prompt: text,
   mcpToken: z.string().min(1).max(8192).optional(),
-  // 120,000 characters of assembled context plus the data channel location (04 8-6).
-  context: z.string().max(130000).optional(),
-  // What the assembled context holds, the run log's first entry (04 8-11).
-  contextComposition: z
-    .object({
-      characters: z.int().nonnegative(),
-      coveredUntil: z.string().nullable(),
-      eventCount: z.int().nonnegative(),
-      threadIds: z.array(z.uuid()).max(2000),
-      omitted: z.array(z.string().max(500)).max(200),
-    })
-    .optional(),
-  contextCursor: z
-    .object({ sequence: z.int().nonnegative(), asOf: z.string().max(64) })
-    .optional(),
-  // The app couldn't reach the server to assemble Context (04 13-5).
-  contextOffline: z.boolean().optional(),
+  ...deviceContextFields,
   pluginContexts: pluginScreenContextsInput.optional(),
-  contextLocation: dataContextLocation.optional(),
   effort: reasoningEffort.nullish(),
   model: z.string().min(1).max(150).nullish(),
   permissionMode: permissionMode.optional(),
@@ -313,6 +308,21 @@ export class Agents {
   // Stops the harness process of each running compaction, by request ID.
   private compactionStops = new Map<string, () => void>();
   private closed = false;
+  private readonly preparedSides = new PreparedSides();
+  private openingEpoch = 0;
+  // Reuse limits advertised by an already inspected native catalog. Do not
+  // infer a selected model's window from a different account or harness.
+  private readonly windows = new Map<string, number>();
+  private rememberWindows(connectionId: string, raw: unknown) {
+    for (const key of this.windows.keys())
+      if (key.startsWith(`${connectionId}/`)) this.windows.delete(key);
+    if (!Array.isArray(raw)) return;
+    for (const item of raw) {
+      const key = z.object({ model: z.string() }).safeParse(item).data;
+      const size = reportedWindow(item);
+      if (key && size) this.windows.set(`${connectionId}/${key.model}`, size);
+    }
+  }
   constructor(
     projects: Projects,
     server: string,
@@ -327,6 +337,24 @@ export class Agents {
     this.workspaceId = workspaceId;
     this.workspaceName = workspaceName;
     this.store = new PrivateStore(projects.dir);
+    this.store.delivery.onContextLost = (run) => {
+      const active = this.active.get(run.threadId);
+      if (active) this.finish(active, "interrupted");
+      if (!this.store.hasThread(run.threadId)) return;
+      this.store.transaction(() => {
+        const thread = this.store.thread(run.threadId);
+        this.store.retries.checkpoints.scrub(thread.id);
+        this.store.saveThread({ ...thread, sessionId: null }, false);
+        this.store.saveRun({
+          ...run,
+          answer: "",
+          summary: "",
+          state: "interrupted",
+          endedAt: run.endedAt ?? new Date().toISOString(),
+          error: "Conversation access changed before delivery.",
+        });
+      });
+    };
     this.executables = new HarnessExecutables(projects.dir, this.store.db);
     this.compactions = new RunCompactions(this.store.db);
     this.piSummaries = new PiSummaries(this.store.db);
@@ -576,7 +604,19 @@ export class Agents {
     );
     this.cacheTimer.unref();
   }
-  async command(name: string, input: unknown) {
+  private get canAssembleContext() {
+    const cache = this.cache;
+    return (
+      this.nativeSync &&
+      !this.closed &&
+      !!cache &&
+      !cache.closed &&
+      cache.owner === this.ownerId &&
+      !!this.workspaceId &&
+      cache.workspace === this.workspaceId
+    );
+  }
+  async command(name: string, input: unknown, request?: AbortSignal) {
     const expected = z
       .object({ expectedMemberId: id.optional() })
       .parse(input ?? {}).expectedMemberId;
@@ -585,6 +625,14 @@ export class Agents {
         "wrong_account",
         "The desktop account changed.",
         403,
+      );
+    if (name === "local.agent.prepareSide")
+      return this.preparedSides.prepare(
+        input,
+        this.store,
+        this.cache,
+        this.ownerId,
+        this.workspaceId,
       );
     const direct = directPluginReply(name, input);
     if (direct) {
@@ -634,12 +682,16 @@ export class Agents {
         defaultEffort,
       );
     }
-    if (name.startsWith("local.agent.registrations."))
-      return this.store.transaction(() =>
+    if (name.startsWith("local.agent.registrations.")) {
+      const state = this.store.transaction(() =>
         agentRegistrations(this.store.db, name, input, (h) =>
           this.connection(h),
         ),
       );
+      if (name === "local.agent.registrations.get" && this.canAssembleContext)
+        return { ...state, deviceContextAssembly: 1 as const };
+      return state;
+    }
     if (name === "local.agent.attachment.forLogImage") {
       const { runId, nativeThreadId, itemId } = z
         .object({
@@ -800,9 +852,23 @@ export class Agents {
       return { ok: true };
     }
     if (name === "local.agent.cacheClear") {
+      this.openingEpoch++;
+      this.preparedSides.clear();
       const { redownload } = z
         .object({ redownload: z.boolean().default(true) })
         .parse(input ?? {});
+      if (!redownload) {
+        for (const active of this.active.values())
+          this.finish(active, "interrupted");
+        for (const stop of this.compactionStops.values()) stop();
+        this.store.transaction(() => {
+          for (const t of this.store.list()) {
+            if (!this.store.retries.checkpoints.read(t.id)) continue;
+            this.store.retries.checkpoints.scrub(t.id);
+            this.store.saveThread({ ...t, sessionId: null }, false);
+          }
+        });
+      }
       if (redownload) {
         await this.cache?.clear();
         this.cacheUpdatedAt = undefined;
@@ -965,11 +1031,39 @@ export class Agents {
         .object({
           threadId: z.uuid(),
           answerId: z.uuid(),
-          after: z.number().int().nonnegative().default(0),
-          limit: z.number().int().min(1).max(200).default(100),
+          after: z.int().nonnegative().default(0),
+          limit: z.int().min(1).max(200).default(100),
+          includeContext: z.boolean().default(false),
         })
         .parse(input);
-      return this.store.delivery.view(p.threadId, p.answerId, p.after, p.limit);
+      const view = this.store.delivery.view(
+        p.threadId,
+        p.answerId,
+        p.after,
+        p.limit,
+        p.includeContext && p.after === 0 && p.limit === 1,
+      );
+      const context = view.items.find(
+        (row) =>
+          row.entry.kind === "context" &&
+          row.entry.method === contextAssembledMethod,
+      );
+      if (view.run && context) {
+        const cache = this.cache;
+        await this.store.retries.journal.describe(
+          context,
+          view.run,
+          p.includeContext,
+          cache,
+          () =>
+            !this.closed &&
+            this.cache === cache &&
+            cache?.owner === this.ownerId &&
+            (!cache.workspace || cache.workspace === this.workspaceId),
+        );
+        checkSession();
+      }
+      return view;
     }
     if (name === "local.agent.events")
       return this.store.events.page(eventPage.parse(input));
@@ -1215,7 +1309,15 @@ export class Agents {
           ? { aiModelId: selected.aiModelId }
           : {}),
         effort: edit.effort === undefined ? settings.effort : edit.effort,
-        permissionMode: edit.permissionMode ?? settings.permissionMode,
+        permissionMode:
+          edit.permissionMode ??
+          registeredPermissionMode(this.store.db, {
+            harness: parent.harness,
+            connectionId: parent.connectionId,
+            model,
+            aiModelId:
+              model === settings.model ? selected.aiModelId : undefined,
+          }),
         planMode: edit.planMode ?? settings.planMode,
       };
       name = "local.agent.startSide";
@@ -1227,11 +1329,68 @@ export class Agents {
       name === "local.agent.reply"
     ) {
       const options = inputOptions.parse(input);
+      const openingEpoch = this.openingEpoch;
+      if (options.contextAssembly) {
+        const scoped = z
+          .object({
+            expectedMemberId: id,
+            expectedWorkspaceId: id,
+            channelId: id,
+            parentThreadId: id.nullish(),
+            remoteThreadId: z.undefined().optional(),
+            parentAiThreadId: z.undefined().optional(),
+            reviewTarget: z.undefined().optional(),
+            pluginMessage: z.undefined().optional(),
+            threadId: z.undefined().optional(),
+            mcpToken: z.string().min(1),
+            context: z.undefined().optional(),
+            contextCursor: z.undefined().optional(),
+            contextOffline: z.undefined().optional(),
+            contextComposition: z.undefined().optional(),
+            contextLocation: z.undefined().optional(),
+          })
+          .parse(input);
+        if (
+          !this.canAssembleContext ||
+          queueing ||
+          name !== "local.agent.start" ||
+          scoped.expectedMemberId !== this.ownerId ||
+          scoped.expectedWorkspaceId !== this.workspaceId
+        )
+          throw new LocalError(
+            "context_unavailable",
+            "The selected device is no longer connected to this workspace.",
+            409,
+          );
+      }
       if (direct) options.prompt = direct.prompt;
       // Review sends the picked target to Codex review/start (04 4-15).
       const { reviewTarget } = z
         .object({ reviewTarget: codexReviewTarget.optional() })
         .parse(startSide ? {} : input);
+      const parentId = startSide
+        ? z
+            .object({
+              parentAiThreadId: z.uuid(),
+              parentThreadId: z.uuid(),
+              remoteThreadId: z.undefined().optional(),
+            })
+            .parse(input).parentAiThreadId
+        : undefined;
+      const handle = z
+        .object({ sideHandle: z.uuid().optional() })
+        .parse(input).sideHandle;
+      if (handle && !startSide)
+        throw new LocalError(
+          "invalid_input",
+          "A side handle requires a side conversation.",
+          400,
+        );
+      const frozen = handle
+        ? this.preparedSides.consume(input)
+        : parentId && !edit
+          ? freezeSide(this.store, parentId)
+          : undefined;
       const withMcp = !!options.mcpToken || (!!edit && !!this.actionAccess);
       const available =
         (withMcp || queueing || this.hasDeviceTools?.()) && this.toolOffer
@@ -1246,6 +1405,7 @@ export class Agents {
           : available;
       checkSession();
       let t: PrivateThread;
+      let restored: CacheMessage[] | undefined;
       if (startSide || name === "local.agent.start") {
         const p = z
           .object({
@@ -1262,14 +1422,20 @@ export class Agents {
           .object({ workspaceName: workspaceNameInput.optional() })
           .parse(input);
         this.rememberWorkspaceName(workspaceName);
-        this.cache?.recordUsedChannel(p.channelId);
-        this.scheduleCacheRefresh(250);
-        if (options.contextOffline && !options.context && this.cache)
-          options.context = await offlineContext(
-            this.cache,
-            p.channelId,
-            p.parentThreadId,
-          );
+        if (!options.contextAssembly) {
+          this.cache?.recordUsedChannel(p.channelId);
+          if (!options.contextOffline) this.scheduleCacheRefresh(250);
+        }
+        if (options.contextOffline) {
+          options.context = this.cache
+            ? await offlineContext(this.cache, p.channelId, p.parentThreadId, {
+                query: options.prompt,
+              })
+            : undefined;
+          options.contextCursor = undefined;
+          options.contextComposition = undefined;
+          options.contextLocation = undefined;
+        }
         if (this.connection(p.harness) !== p.connectionId)
           throw new LocalError(
             "invalid_connection",
@@ -1293,15 +1459,6 @@ export class Agents {
             "This private thread is unavailable.",
             404,
           );
-        const parentId = startSide
-          ? z
-              .object({
-                parentAiThreadId: z.uuid(),
-                parentThreadId: z.uuid(),
-                remoteThreadId: z.undefined().optional(),
-              })
-              .parse(input).parentAiThreadId
-          : undefined;
         const cache = this.cache;
         const restoreId =
           remote?.id ??
@@ -1310,6 +1467,7 @@ export class Agents {
           restoreId && cache
             ? await remoteConversation(cache, restoreId, p.channelId)
             : undefined;
+        if (remote) restored = source?.messages;
         let parent: PrivateThread | undefined;
         if (parentId) {
           if (this.store.hasThread(parentId))
@@ -1368,9 +1526,37 @@ export class Agents {
             "folder_changed",
             "Reconnect the parent conversation's original project folder.",
           );
-        const history = parent
-          ? (source?.messages ?? (await this.cache?.history(parent.id)) ?? [])
-          : [];
+        // A frozen boundary can outlive every native session. Never capture
+        // freshly revoked cache rows just because a file exists on disk.
+        const authorized =
+          source ??
+          (parent && cache && this.store.rootSynced(parent)
+            ? await remoteConversation(cache, parent.id, p.channelId)
+            : undefined);
+        if (parent && authorized) {
+          checkSession();
+          if (this.store.hasThread(parent.id)) {
+            reconcileAuthenticated(
+              this.store,
+              parent,
+              authorized.messages,
+              this.ownerId,
+            );
+            if (
+              edit &&
+              this.store.retries.checkpoints
+                .redacted(parent.id)
+                .has(edit.promptId)
+            )
+              throw new LocalError(
+                "prompt_unavailable",
+                "The original prompt is no longer available.",
+                409,
+              );
+          }
+          parent.side = authorized.side;
+        }
+        const history = parent ? (authorized?.messages ?? []) : [];
         if (parent) {
           const root = history.find(
             (row) => row.metadata.thread_id === parent.id,
@@ -1394,7 +1580,9 @@ export class Agents {
           side: parent
             ? edit
               ? beforePromptBoundary(this.store, parent, history, edit.promptId)
-              : captureBoundary(this.store, parent, history)
+              : frozen
+                ? frozen(parent, authorized?.messages)
+                : captureBoundary(this.store, parent, history)
             : source?.side,
           parentThreadId:
             remote && source ? source.root.parentThreadId : p.parentThreadId,
@@ -1402,9 +1590,30 @@ export class Agents {
           cwd,
           sessionId: null,
           imported: !!remote,
-          body: remote?.body ?? (startSide ? options.prompt : ""),
+          // Discovery can contain neutralized labels. Only the freshly
+          // authorized import is a source for the restored root body.
+          body:
+            remote && source
+              ? source.root.body
+              : startSide
+                ? options.prompt
+                : "",
           createdAt: remote?.createdAt ?? new Date().toISOString(),
         };
+        if (t.side && parent && !this.store.hasThread(parent.id)) {
+          const external = parent.side
+            ? parent.side.external
+            : {
+                channelId: parent.channelId,
+                threadId: parent.parentThreadId ?? undefined,
+                excludeThreadIds: [parent.id],
+              };
+          if (external)
+            t.side.external = {
+              ...external,
+              excludeThreadIds: [...external.excludeThreadIds, t.id],
+            };
+        }
       } else {
         t = this.store.thread(where.parse(input).threadId);
         if (
@@ -1434,15 +1643,41 @@ export class Agents {
       }
       checkSession();
       const fresh = name !== "local.agent.reply";
+      const switching = options.harness && t.harness !== options.harness;
       if (
-        (options.harness && t.harness !== options.harness) ||
+        switching &&
+        options.harness &&
+        !queueing &&
+        options.connectionId === this.connection(options.harness) &&
+        readAgentPreferences(this.store.db)?.agents.some(
+          (agent) =>
+            agent.harness === options.harness &&
+            agent.connectionId === options.connectionId &&
+            agent.model === options.model &&
+            agent.aiModelId === options.aiModelId,
+        )
+      ) {
+        // A different registered adapter must not inherit a native session,
+        // subscription, approval policy or plan mode from the previous one.
+        t = {
+          ...t,
+          harness: options.harness,
+          connectionId: options.connectionId,
+          sessionId: null,
+          model: options.model ?? null,
+          settings: undefined,
+          planMode: false,
+        };
+      } else if (
+        switching ||
         (options.connectionId && t.connectionId !== options.connectionId)
-      )
+      ) {
         throw new LocalError(
           "invalid_connection",
           "Choose this thread's harness connection.",
           403,
         );
+      }
       if (
         reviewTarget &&
         ((t.harness !== "codex" && t.harness !== "work-system") || queueing)
@@ -1561,6 +1796,47 @@ export class Agents {
         );
         if (accepted) return accepted;
       }
+      let opening: PreparedStart | undefined;
+      if (options.contextAssembly) {
+        const cache = this.cache;
+        const current = () => {
+          checkSession();
+          request?.throwIfAborted();
+          if (
+            !this.canAssembleContext ||
+            this.cache !== cache ||
+            this.openingEpoch !== openingEpoch
+          )
+            throw new LocalError(
+              "context_unavailable",
+              "The desktop account changed.",
+              409,
+            );
+        };
+        current();
+        if (!cache)
+          throw new LocalError(
+            "context_unavailable",
+            "This conversation is unavailable.",
+            409,
+          );
+        opening = await prepareDeviceStart(
+          cache,
+          t,
+          settings,
+          options.prompt,
+          options.pluginContexts,
+          aiModelId
+            ? undefined
+            : this.windows.get(
+                `${t.connectionId}/${settings.model ?? t.model}`,
+              ),
+          current,
+        );
+        current();
+        cache.recordUsedChannel(t.channelId);
+        this.scheduleCacheRefresh(250);
+      }
       const run = this.store.transaction(() => {
         // Decide at the commit that precedes startRun so earlier awaits cannot let two runs start.
         if (!direct && this.busy(t.id))
@@ -1595,7 +1871,7 @@ export class Agents {
               409,
             );
         }
-        if (fresh || options.planMode !== undefined)
+        if (fresh || switching || options.planMode !== undefined)
           this.store.saveThread(t, fresh && !t.imported);
         const next = this.store.newRun(
           t,
@@ -1615,6 +1891,9 @@ export class Agents {
           reservation,
           agentName,
         );
+        // Persist only the need to reassemble if setup is interrupted before
+        // the adapter opens. No text or receipt is committed at registration.
+        if (opening) this.store.retries.checkpoints.invalidate(t.id);
         if (reviewTarget) {
           next.reviewTarget = reviewTarget;
           this.store.saveRun(next);
@@ -1627,35 +1906,13 @@ export class Agents {
             .run(direct.requestId, direct.digest, next.id, next.promptId);
         this.store.delivery.widgets.freeze(next.id, t.connectionId, offer);
         if (edit) recordEdit(this.store.db, edit, next);
-        const location = options.contextLocation;
-        const context =
-          location?.channelId === t.channelId &&
-          location.rdbId === this.workspaceId
-            ? withDataChannelLocation(options.context, location)
-            : options.context;
         this.store.retries.remember(
           next,
-          context,
+          undefined,
           withMcp || !!offer?.tools.length,
-          options.contextOffline === true,
+          options.contextOffline,
         );
         this.store.retries.plugins.remember(next.id, options.pluginContexts);
-        if (options.contextCursor && !t.side)
-          this.store.retries.rememberContextCursor(t.id, options.contextCursor);
-        if (options.contextComposition && context)
-          this.store.events.append(
-            next,
-            "notification",
-            contextAssembledMethod,
-            {
-              characters: Array.from(context).length,
-              eventCount: options.contextComposition.eventCount,
-              coveredAt: options.contextComposition.coveredUntil,
-              threadIds: options.contextComposition.threadIds,
-              omitted: options.contextComposition.omitted,
-            },
-            { threadId: t.sessionId },
-          );
         if (review) {
           this.store.plans.record(review, next);
           this.store.events.append(
@@ -1680,19 +1937,15 @@ export class Agents {
             token: options.mcpToken,
           }
         : undefined;
-      // 04 8-8: a reply in the same session that brings no assembled context
-      // (a plugin's message, or a prompt the web sends to the existing
-      // thread) receives the changes since the session's last context.
-      const server =
-        (name === "local.agent.reply" || t.imported) &&
-        !options.context &&
-        !options.contextCursor
-          ? this.cache?.call
-          : undefined;
-      this.startRun(t, run, async () => {
-        if (server) await this.queuedUpdates(t, run, server);
-        return edit ? this.freshMcp(t) : mcp;
-      });
+      this.startRun(
+        t,
+        run,
+        async () => (edit ? this.freshMcp(t) : mcp),
+        options,
+        undefined,
+        restored,
+        opening,
+      );
       return edit
         ? {
             threadId: t.id,
@@ -1735,10 +1988,6 @@ export class Agents {
       });
       const original = this.store.retries.input(run);
       this.startRun(t, run, async () => {
-        // A stop while awaiting assembly leaves no input to replay. If the
-        // original did receive context (including an empty delta), reuse it.
-        if (t.imported && this.cache && !this.store.retries.hasContext(run))
-          await this.queuedUpdates(t, run, this.cache.call);
         return original.withMcp ? this.freshMcp(t) : undefined;
       });
       return {
@@ -1849,7 +2098,9 @@ export class Agents {
         skillsRevision: this.skillsRevision,
         compactions: this.compactions.list(t.id),
         fileRestores: this.fileRestores.list(t.id),
-        thread: { ...t, kind: t.side ? "side" : "main" },
+        // The private restore snapshot contains frozen references and an
+        // upload manifest. Neither belongs to the ordinary thread view.
+        thread: { ...t, side: undefined, kind: t.side ? "side" : "main" },
         history: t.imported
           ? ((await this.cache?.history(t.id)) ?? [])
           : this.store.remoteReplies(t.id).map((reply) => ({
@@ -2102,6 +2353,7 @@ export class Agents {
         };
       }
       const info = await inspectClaude(binary, this.projects.dir);
+      this.rememberWindows(connectionId, info.models);
       return {
         harness,
         path,
@@ -2132,6 +2384,7 @@ export class Agents {
           initializeVersion(init) ??
           (await readHarnessVersion(binary, this.projects.dir)))(),
       ]);
+      this.rememberWindows(connectionId, models.data);
       const planModeSupported = ["plan", "default"].every((mode) =>
         modes.some((m) => m.mode === mode),
       );
@@ -2241,8 +2494,19 @@ export class Agents {
       ? this.store.events.displayText(a.run.id, error).slice(0, 800)
       : null;
     this.store.transaction(() => {
-      if (state === "completed" && a.thread.imported)
-        this.store.retries.acceptCursor(a.run);
+      a.context.finish(state === "completed");
+      if (state === "completed") {
+        if (a.compacted)
+          this.piSummaries.save(
+            a.thread.id,
+            a.compacted.summary,
+            a.compacted.through,
+          );
+        if (a.thread.sessionId && !a.run.reviewTarget)
+          this.store.retries.plugins
+            .forRun(a.run.id, a.thread.id)
+            .sent(a.thread.sessionId);
+      }
       this.store.events.expire(a.run);
       this.steering.settle(a.run.id);
       a.run.endedAt = new Date().toISOString();
@@ -2293,8 +2557,25 @@ export class Agents {
     t: PrivateThread,
     run: Run,
     connect: () => Promise<Mcp | undefined>,
+    initial?: z.infer<typeof inputOptions>,
+    post?: ContextPost,
+    restored?: CacheMessage[],
+    opening?: PreparedStart,
   ) {
+    const context = new DeviceContext(
+      this.store,
+      t,
+      run,
+      () => !this.closed && this.active.get(t.id)?.run.id === run.id,
+      this.workspaceId,
+      this.cache,
+      initial,
+      post,
+      restored,
+      opening,
+    );
     const a: Active = {
+      context,
       thread: t,
       run,
       closed: false,
@@ -2303,7 +2584,16 @@ export class Agents {
     };
     this.active.set(t.id, a);
     void connect()
-      .then((mcp) => {
+      .then(async (mcp) => {
+        if (!a.closed && t.harness !== "work-system") {
+          const window = !run.aiModelId
+            ? this.windows.get(
+                `${t.connectionId}/${run.settings?.model ?? t.model}`,
+              )
+            : undefined;
+          await context.prepare(window);
+          context.checkReview();
+        }
         if (!a.closed)
           return this.launch(a, mcp, run.settings?.effort ?? undefined);
       })
@@ -2314,67 +2604,6 @@ export class Agents {
           e instanceof Error ? e.message : "Harness failed.",
         ),
       );
-  }
-  // 04 6-4, 8-8, 13-13: only the device knows whether this remote
-  // conversation is being restored or already has a local baseline.
-  private async queuedUpdates(
-    t: PrivateThread,
-    run: Run,
-    post: (name: string, input: unknown) => Promise<unknown>,
-  ) {
-    const retries = this.store.retries;
-    const cursor = retries.contextCursor(t.id);
-    if (!t.imported && (!cursor || t.side)) return;
-    const current = () => this.active.get(t.id)?.run.id === run.id;
-    const excluded = new Set([t.id]);
-    if (t.side) excluded.add(t.side.parentAiThreadId);
-    if (!cursor && this.cache) {
-      // Legacy histories may include ordinary replies. Exclude those posts
-      // on replay only. Later edits are changes, not replayed history.
-      const history = await this.cache.history(t.id);
-      if (!current()) return;
-      for (const { metadata } of history) excluded.add(metadata.thread_id);
-    }
-    const updates = contextCommands.assemble.output.safeParse(
-      await post("context.assemble", {
-        channelId: t.channelId,
-        ...(t.parentThreadId && { threadId: t.parentThreadId }),
-        ...(cursor && { cursor }),
-        excludeThreadIds: [...excluded].slice(0, 1000),
-      }).catch(() => undefined),
-    );
-    if (!updates.success || !current()) return;
-    const { location, composition } = updates.data;
-    // Older servers may return the replayed conversation in a full
-    // assembly. Keep the checkpoint without sending that conversation twice.
-    const repeated =
-      !cursor && composition.threadIds.some((id) => excluded.has(id));
-    const context = repeated
-      ? ""
-      : !cursor &&
-          location?.channelId === t.channelId &&
-          location.rdbId === this.workspaceId
-        ? withDataChannelLocation(updates.data.context, location)
-        : updates.data.context;
-    this.store.transaction(() => {
-      retries.rememberUpdates(run, context);
-      if (t.imported) retries.stageCursor(run, updates.data.cursor);
-      else retries.rememberContextCursor(t.id, updates.data.cursor);
-      if (!cursor && context)
-        this.store.events.append(
-          run,
-          "notification",
-          contextAssembledMethod,
-          {
-            characters: Array.from(context).length,
-            eventCount: composition.eventCount,
-            coveredAt: composition.coveredUntil,
-            threadIds: composition.threadIds,
-            omitted: composition.omitted,
-          },
-          { threadId: t.sessionId },
-        );
-    });
   }
   startQueued(
     t: PrivateThread,
@@ -2388,23 +2617,31 @@ export class Agents {
       this.store.checkpoint(t, run);
       return;
     }
-    this.startRun(t, run, async () => {
-      if (
-        t.projectId &&
-        (await this.projects.resolve(t.projectId)).root !== t.cwd
-      )
-        throw new Error("Reconnect the original project folder.");
-      if (this.active.get(t.id)?.run.id !== run.id)
-        throw new Error("This run has ended.");
-      await this.queuedUpdates(t, run, post);
-      const token = z
-        .object({ token: z.string().min(1) })
-        .parse(await post("auth.delegate", { agentId: t.connectionId })).token;
-      return { url: new URL("/mcp", this.serverOrigin).href, token };
-    });
+    this.startRun(
+      t,
+      run,
+      async () => {
+        if (
+          t.projectId &&
+          (await this.projects.resolve(t.projectId)).root !== t.cwd
+        )
+          throw new Error("Reconnect the original project folder.");
+        if (this.active.get(t.id)?.run.id !== run.id)
+          throw new Error("This run has ended.");
+        const token = z
+          .object({ token: z.string().min(1) })
+          .parse(
+            await post("auth.delegate", { agentId: t.connectionId }),
+          ).token;
+        return { url: new URL("/mcp", this.serverOrigin).href, token };
+      },
+      undefined,
+      post,
+    );
   }
   async launch(a: Active, mcp: Mcp | undefined, effort?: string) {
     const t = a.thread;
+    const delivery = a.context;
     const pluginContexts = this.store.retries.plugins.forRun(a.run.id, t.id);
     // 04 8-5 item 2: the place a new session works, read when the run starts.
     const location: RunLocation | undefined = await runLocation(t, {
@@ -2417,8 +2654,11 @@ export class Agents {
     const promptFor = (sessionId?: string | null) =>
       this.store.retries.input(
         a.run,
-        pluginContexts.text(sessionId),
-        sessionId || t.side ? undefined : location,
+        [pluginContexts.text(sessionId), delivery.reviewReference]
+          .filter(Boolean)
+          .join("\n"),
+        sessionId ? undefined : location,
+        delivery.text,
       ).prompt;
     // The <location> element already names the folder and the cache.
     const located = (text: string) =>
@@ -2445,7 +2685,7 @@ export class Agents {
       await verifyExistingDirectory(t.cwd);
       if (a.closed) return;
     }
-    const serverToken = mcp?.token;
+    const online = !!mcp;
     const dev = this.devWidgets && {
       widgets: this.devWidgets,
       tools: await this.devWidgets.offers(),
@@ -2473,7 +2713,9 @@ export class Agents {
         dev,
       );
       a.actions = actions;
-      const bridge = await openRunMcp(mcp, actions);
+      const bridge = await openRunMcp(mcp, actions, (names) => {
+        if (!a.closed) this.store.events.trackTools(a.run.id, names);
+      });
       if (a.closed) {
         bridge.close();
         return;
@@ -2522,6 +2764,8 @@ export class Agents {
         checkModelBinding,
       );
       if (a.closed) return;
+      await delivery.prepare(connection.model.contextWindow);
+      delivery.checkReview();
       const { piTurn } = await import("./pi-turn.ts");
       if (a.closed) return;
       const native = { threadId: t.id, turnId: a.run.id };
@@ -2552,7 +2796,7 @@ export class Agents {
       const actions = a.actions,
         access = this.actionAccess;
       const readAttachment =
-        t.projectId && serverToken && access && actions
+        t.projectId && online && access && actions
           ? (id: string) =>
               readAttachments({
                 id,
@@ -2563,7 +2807,9 @@ export class Agents {
                       "Attachment unavailable.",
                       404,
                     );
-                  return actions.withServerToken(serverToken, (credential) =>
+                  // Project attachment_get overrides the bridge. Delegate
+                  // only once a tool actually opens the attachment.
+                  return actions.withRunToken((credential) =>
                     access.call(credential, name, input, stop.signal),
                   );
                 },
@@ -2630,7 +2876,8 @@ export class Agents {
           },
         );
       };
-      const context = this.piContext(t, a.run);
+      const context = this.piContext(t, delivery.priorRuns);
+      if (delivery.reviewReference) context.planFor = () => undefined;
       const { workSystemTools } = await import("./pi-work-system-tools.ts");
       const { userMcpServers } = await import("./pi/user-mcp.ts");
       // The Work System MCP tools reach the model through the same run bridge as Codex's (04 9-7).
@@ -2649,27 +2896,30 @@ export class Agents {
         ...(workSystem?.(ctx) ?? []),
         ...userMcp.tools(ctx),
       ];
-      // A side conversation also carries the parent history up to its
-      // boundary, as the Codex and Claude Code paths inject it (04 4-13).
-      const sideHistory = t.side
-        ? await sideInjectionHistory(
-            t.side.history,
-            [],
-            t.side.parentAiThreadId,
-            t.id,
-            this.cache,
-          )
-            .then((history) => referenceText(history.parent))
-            .catch(async (error: unknown) => {
-              await userMcp.close();
-              throw error;
-            })
-        : "";
+      const side = delivery.side;
+      const imported = await sideInjectionHistory(
+        side?.history ?? [],
+        cachedHistory(delivery.messages),
+        side?.parentAiThreadId ?? t.id,
+        t.id,
+        delivery.historyCache,
+        delivery.historyOptions,
+      ).catch(async (error: unknown) => {
+        await userMcp.close();
+        throw error;
+      });
       if (a.closed) {
         await userMcp.close();
         return;
       }
       const turn = await piTurn(connection, {
+        beforeSend: async () => {
+          await delivery.beforeSend();
+          delivery.dispatch();
+        },
+        query: a.run.prompt,
+        sideHistory: side ? referenceText(imported.parent) : undefined,
+        importedHistory: referenceText(imported.child) || undefined,
         extraTools,
         prompt: attachments.lines.length
           ? prompt +
@@ -2679,16 +2929,10 @@ export class Agents {
         images: attachments.images,
         ask: (questions) => requests.ask(questions, stop.signal),
         readAttachment,
-        instructions: [
-          agentInstructions(a.run.settings, !!t.side),
-          sideHistory,
-          t.side && sideMarker,
-        ]
-          .filter(Boolean)
-          .join("\n\n"),
+        instructions: agentInstructions(a.run.settings, !!t.side),
         ...context,
         onCompacted: (summary, through) => {
-          if (!a.closed) this.piSummaries.save(t.id, summary, through);
+          if (!a.closed) a.compacted = { summary, through };
         },
         signal: stop.signal,
         onText: (text) => {
@@ -2814,10 +3058,7 @@ export class Agents {
       t.settings = a.run.settings;
       this.store.saveThread(t, false);
     };
-    const { runs, unstarted } = this.store.harnessHistory(t.id);
-    const priorRuns = runs.filter(
-      (r) => r.id !== a.run.id && r.answerId !== a.run.answerId,
-    );
+    let priorRuns = delivery.priorRuns;
     const draftRoot =
       !t.imported && !t.side && !t.body && !priorRuns.length ? t.id : undefined;
     const recordNewSessionNotice = (nativeThreadId: string | null) => {
@@ -2830,20 +3071,6 @@ export class Agents {
         { threadId: nativeThreadId },
       );
     };
-    const readPriorHistory = async () => {
-      // Realtime caching can already contain the root, prompt and answer
-      // placeholders for the run that is about to start.
-      if (!t.imported && !priorRuns.length) return [];
-      const messages = (await this.cache?.history(t.id)) ?? [];
-      return messages.filter(
-        ({ metadata }) =>
-          !unstarted.has(metadata.thread_id) &&
-          metadata.thread_id !== a.run.promptId &&
-          metadata.thread_id !== a.run.answerId,
-      );
-    };
-    const cached = !t.sessionId || t.imported ? await readPriorHistory() : [];
-    if (a.closed) return;
     if (t.harness === "claude") {
       const version = await readHarnessVersion(binary, this.projects.dir);
       if (a.closed) return;
@@ -2853,6 +3080,29 @@ export class Agents {
           claudeCodeMinVersionMessage,
           409,
         );
+      let claudeSkills: Skill[] | undefined;
+      const requiresCatalog =
+        (a.run.aiModelId && !direct) ||
+        skillReferences(a.run.prompt, "claude").length;
+      if (requiresCatalog || (!direct && delivery.needsWindow)) {
+        const catalog = await inspectClaude(binary, t.cwd).catch((error) => {
+          if (requiresCatalog) throw error;
+          return undefined;
+        });
+        if (a.closed) return;
+        if (catalog) {
+          checkModelBinding(catalog.account?.email);
+          claudeSkills = catalog.skills;
+          if (!direct) {
+            this.rememberWindows(t.connectionId, catalog.models);
+            await delivery.fitWindow(
+              catalog.models.find((m) => m.model === model)?.contextWindow,
+            );
+            priorRuns = delivery.priorRuns;
+          }
+        }
+      }
+      const cached = delivery.messages;
       let prompt = promptFor(t.sessionId);
       const withCacheDir = (text: string) =>
         this.cache && !located(text)
@@ -2864,11 +3114,24 @@ export class Agents {
         runs: Run[],
         cacheFilePath: string | null,
       ) => {
+        if (downloaded.length && runs.length) {
+          const { child } = await sideInjectionHistory(
+            [],
+            [...cachedHistory(downloaded), ...completedHistory(runs)],
+            t.id,
+            t.id,
+            delivery.historyCache,
+            delivery.historyOptions,
+          );
+          return `${referenceText(child)}\n\n${text}`;
+        }
         if (downloaded.length) {
           const { messages, omittedNotice } = truncateHistoryForInjection(
             downloaded,
             t.id,
             cacheFilePath,
+            delivery.historyOptions.maxCharacters,
+            a.run.prompt,
           );
           const header = omittedNotice ? `${omittedNotice}\n` : "";
           return (
@@ -2879,13 +3142,18 @@ export class Agents {
             text
           );
         }
-        const prior = await runInjectionHistory(runs, t.id, this.cache);
+        const prior = await runInjectionHistory(
+          runs,
+          t.id,
+          delivery.historyCache,
+          delivery.historyOptions,
+        );
         if (!prior.length) return text;
         return `${referenceText(prior)}\n\n${text}`;
       };
       if (!t.side && !t.sessionId) {
         const cacheFilePath = cached.length
-          ? ((await this.cache?.threadFilePath(t.id)) ?? null)
+          ? ((await delivery.historyCache?.threadFilePath(t.id)) ?? null)
           : null;
         prompt = await withMainHistory(
           prompt,
@@ -2895,17 +3163,17 @@ export class Agents {
         );
       }
       prompt = withCacheDir(prompt);
-      const boundary = t.side;
+      const boundary = delivery.side;
       const fork =
         !t.sessionId &&
+        delivery.allowFork &&
         boundary?.parentHarness === "claude" &&
         boundary.parentSessionId &&
         boundary.completedTurnId;
-      const history = cached.length
-        ? cachedHistory(cached).filter(
-            (p) => p.postId !== a.run.promptId && p.postId !== a.run.answerId,
-          )
-        : completedHistory(priorRuns);
+      const history = [
+        ...cachedHistory(cached),
+        ...completedHistory(priorRuns),
+      ];
       const preparedSide =
         boundary && !t.sessionId
           ? await sideInjectionHistory(
@@ -2913,30 +3181,23 @@ export class Agents {
               history,
               boundary.parentAiThreadId,
               t.id,
-              this.cache,
+              delivery.historyCache,
+              delivery.historyOptions,
             )
           : undefined;
       const fallbackSide =
-        boundary && fork && boundary.manifest?.beforePromptId
+        boundary && fork
           ? await sideInjectionHistory(
               boundary.history,
               history,
               boundary.parentAiThreadId,
               t.id,
-              this.cache,
+              delivery.historyCache,
+              delivery.historyOptions,
             )
           : undefined;
-      let claudeSkills: Skill[] | undefined;
-      if (
-        (a.run.aiModelId && !direct) ||
-        skillReferences(a.run.prompt, "claude").length
-      ) {
-        const catalog = await inspectClaude(binary, t.cwd);
-        if (a.closed) return;
-        checkModelBinding(catalog.account?.email);
-        claudeSkills = catalog.skills;
+      if (claudeSkills)
         prompt = claudeSkillPrompt(a.run.prompt, prompt, claudeSkills);
-      }
       // A viewed image is read from the canonical folder, as on the Codex path.
       const claudeRoot = await realpath(t.cwd);
       // Flags this installed Claude Code lacks are left out, which turns off only their features (04 1-12).
@@ -2981,38 +3242,22 @@ export class Agents {
       const resumeFallback = t.sessionId
         ? async () => {
             if (a.closed) return;
-            if (boundary && t.imported && t.sessionId && this.cache) {
-              const restored = await remoteConversation(
-                this.cache,
-                t.id,
-                t.channelId,
-              );
-              if (!restored.side)
-                throw new LocalError(
-                  "not_found",
-                  "The side conversation is unavailable.",
-                  404,
-                );
-              boundary.history = restored.side.history;
-            }
-            const downloaded = cached.length
-              ? cached
-              : await readPriorHistory();
+            await delivery.recover();
             if (a.closed) return;
+            const downloaded = delivery.messages;
+            const boundary = delivery.side;
             if (boundary) {
-              const fallbackChildHistory = downloaded.length
-                ? cachedHistory(downloaded).filter(
-                    (p) =>
-                      p.postId !== a.run.promptId &&
-                      p.postId !== a.run.answerId,
-                  )
-                : completedHistory(priorRuns);
+              const fallbackChildHistory = [
+                ...cachedHistory(downloaded),
+                ...completedHistory(delivery.priorRuns),
+              ];
               const restoredHistory = await sideInjectionHistory(
                 boundary.history,
                 fallbackChildHistory,
                 boundary.parentAiThreadId,
                 t.id,
-                this.cache,
+                delivery.historyCache,
+                delivery.historyOptions,
               );
               const nextPrompt = withCacheDir(promptFor());
               return {
@@ -3031,13 +3276,13 @@ export class Agents {
               };
             }
             const cacheFilePath = downloaded.length
-              ? ((await this.cache?.threadFilePath(t.id)) ?? null)
+              ? ((await delivery.historyCache?.threadFilePath(t.id)) ?? null)
               : null;
             const nextPrompt = withCacheDir(
               await withMainHistory(
                 promptFor(),
                 downloaded,
-                priorRuns,
+                delivery.priorRuns,
                 cacheFilePath,
               ),
             );
@@ -3060,12 +3305,11 @@ export class Agents {
         agentInstructions(a.run.settings, !!boundary, draftRoot, pluginSkills),
         {
           session: (id) => {
+            if (a.closed) return;
             session(id);
             void this.harnessProjects
               .openedClaude(t.projectId, claudeRoot)
               .catch(() => {});
-            if (t.imported && !a.closed) this.store.retries.acceptCursor(a.run);
-            pluginContexts.sent(id);
             if (needsNewSessionNotice) {
               needsNewSessionNotice = false;
               recordNewSessionNotice(id);
@@ -3268,6 +3512,8 @@ export class Agents {
           },
           item: (item, parent) => {
             if (a.closed) return;
+            if (!parent && item.type === "contextCompaction")
+              delivery.markCompacted();
             const visible = publicNotification("item/completed", { item });
             const threadId = parent ?? t.sessionId;
             this.store.transaction(() => {
@@ -3336,7 +3582,14 @@ export class Agents {
         resumeFallback,
         direct?.credential.apiKey,
         a.run.settings?.permissionMode === "full-access",
-        { readableDirs, images: attached.images },
+        {
+          readableDirs,
+          images: attached.images,
+          beforePrompt: async () => {
+            await delivery.beforeSend();
+            delivery.dispatch();
+          },
+        },
       );
       a.stop = turn.stop;
       a.interrupt = turn.interrupt;
@@ -3644,6 +3897,13 @@ export class Agents {
           .safeParse(params.item).data;
         if (item) rememberView(t.sessionId, item);
       }
+      if (
+        method === "thread/compacted" ||
+        z
+          .object({ type: z.literal("contextCompaction") })
+          .safeParse(params.item).success
+      )
+        delivery.markCompacted();
       params = native.display(params);
       const visible = publicNotification(method, params);
       if (visible)
@@ -3746,7 +4006,22 @@ export class Agents {
       } else return;
       this.store.checkpoint(t, a.run);
     };
-    await rpc.initialize();
+    const initialized = await rpc.initialize();
+    if (!direct && delivery.needsWindow) {
+      await delivery.fitWindow(reportedWindow(initialized));
+      if (delivery.needsWindow && model) {
+        const catalog = await rpc
+          .rpc("model/list", {}, 1000)
+          .catch(() => undefined);
+        if (a.closed) return;
+        if (catalog) this.rememberWindows(t.connectionId, catalog.data);
+        await delivery.fitWindow(
+          this.windows.get(`${t.connectionId}/${model}`),
+        );
+      }
+      if (a.closed) return;
+      priorRuns = delivery.priorRuns;
+    }
     if (a.run.aiModelId && !direct) {
       const acc = await rpc.rpc("account/read", { refreshToken: false });
       if (a.closed) return;
@@ -3782,9 +4057,10 @@ export class Agents {
     let opened: Fields;
     let forked = false;
     let resumeRejected = false;
-    const boundary = t.side;
+    let boundary = delivery.side;
     const canFork =
       !t.sessionId &&
+      delivery.allowFork &&
       boundary?.parentHarness === "codex" &&
       boundary.parentSessionId;
     const stillAtBoundary = () => {
@@ -3802,7 +4078,11 @@ export class Agents {
       );
     };
     const cutoff = boundary?.manifest?.beforePromptId;
-    if (canFork && (cutoff ? boundary.completedTurnId : stillAtBoundary())) {
+    if (
+      boundary &&
+      canFork &&
+      (cutoff ? boundary.completedTurnId : stillAtBoundary())
+    ) {
       try {
         opened = await rpc.rpc("thread/fork", {
           ...params,
@@ -3841,6 +4121,7 @@ export class Agents {
         if (
           !(error instanceof LocalError) ||
           error.code !== "harness_error" ||
+          nonResumeError.test(error.message) ||
           a.closed
         )
           throw error;
@@ -3866,6 +4147,29 @@ export class Agents {
       }
     }
     if (a.closed) return;
+    if (!fresh) {
+      const resumed = z
+        .object({
+          id: z.string(),
+          turns: z.array(z.object({ id: z.string() })).optional(),
+        })
+        .parse(opened.thread);
+      if (
+        resumed.id !== t.sessionId ||
+        (delivery.boundary &&
+          resumed.turns &&
+          resumed.turns.at(-1)?.id !== delivery.boundary)
+      ) {
+        opened = await rpc.rpc("thread/start", startParams);
+        fresh = true;
+        resumeRejected = true;
+      }
+    }
+    if (resumeRejected) {
+      await delivery.recover();
+      if (a.closed) return;
+      boundary = delivery.side;
+    }
     const sandboxPolicy = admittedSandbox(opened, permission);
     const nativeId = z.object({ id: z.string() }).parse(opened.thread).id;
     if (
@@ -3890,86 +4194,107 @@ export class Agents {
         .awaitProject(t.projectId ?? workspaceProject, nativeId)
         .catch(() => {});
     if (a.closed) return;
+    let injected = false;
     if (fresh) {
-      // Refresh authorization if a previously linked native session has disappeared.
-      if (boundary && t.imported && t.sessionId && this.cache) {
-        const restored = await remoteConversation(
-          this.cache,
-          t.id,
-          t.channelId,
-        );
-        if (!restored.side)
-          throw new LocalError(
-            "not_found",
-            "The side conversation is unavailable.",
-            404,
-          );
-        boundary.history = restored.side.history;
-      }
-      const downloaded = cached.length ? cached : await readPriorHistory();
-      const cacheFilePath = downloaded.length
-        ? ((await this.cache?.threadFilePath(t.id)) ?? null)
-        : null;
-      const truncated = downloaded.length
-        ? truncateHistoryForInjection(downloaded, t.id, cacheFilePath)
-        : undefined;
-      const restoredItems = truncated
-        ? [
-            ...(truncated.omittedNotice
-              ? [
-                  {
-                    type: "message" as const,
-                    role: "user" as const,
-                    content: [
-                      {
-                        type: "input_text" as const,
-                        text: truncated.omittedNotice,
-                      },
-                    ],
-                  },
-                ]
-              : []),
-            ...truncated.messages.map(({ type, role, content }) => ({
-              type,
-              role,
-              content,
-            })),
-          ]
-        : (await runInjectionHistory(priorRuns, t.id, this.cache)).map(
-            referenceItem,
-          );
-      const sideItems = async () => {
-        if (!boundary) return restoredItems;
-        const childHistory = downloaded.length
-          ? cachedHistory(downloaded).filter(
-              (p) => p.postId !== a.run.promptId && p.postId !== a.run.answerId,
+      const prepareHistory = async () => {
+        boundary = delivery.side;
+        const downloaded = delivery.messages;
+        const prior = delivery.priorRuns;
+        const cacheFilePath = downloaded.length
+          ? ((await delivery.historyCache?.threadFilePath(t.id)) ?? null)
+          : null;
+        const truncated = downloaded.length
+          ? truncateHistoryForInjection(
+              downloaded,
+              t.id,
+              cacheFilePath,
+              delivery.historyOptions.maxCharacters,
+              a.run.prompt,
             )
-          : completedHistory(priorRuns);
-        const side = await sideInjectionHistory(
-          forked ? [] : boundary.history,
-          childHistory,
-          boundary.parentAiThreadId,
-          t.id,
-          this.cache,
-        );
-        return [
-          ...side.parent.map(referenceItem),
-          {
-            type: "message",
-            role: "developer",
-            content: [{ type: "input_text", text: sideInstructions }],
-          },
-          {
-            type: "message",
-            role: "user",
-            content: [{ type: "input_text", text: sideMarker }],
-          },
-          ...side.child.map(referenceItem),
-        ];
+          : undefined;
+        const restoredItems = truncated
+          ? [
+              ...(truncated.omittedNotice
+                ? [
+                    {
+                      type: "message" as const,
+                      role: "user" as const,
+                      content: [
+                        {
+                          type: "input_text" as const,
+                          text: truncated.omittedNotice,
+                        },
+                      ],
+                    },
+                  ]
+                : []),
+              ...truncated.messages.map(({ type, role, content }) => ({
+                type,
+                role,
+                content,
+              })),
+            ]
+          : (
+              await runInjectionHistory(
+                prior,
+                t.id,
+                delivery.historyCache,
+                delivery.historyOptions,
+              )
+            ).map(referenceItem);
+        const sideItems = async () => {
+          const childHistory = [
+            ...cachedHistory(downloaded),
+            ...completedHistory(prior),
+          ];
+          if (!boundary) {
+            if (!downloaded.length || !prior.length) return restoredItems;
+            const { child } = await sideInjectionHistory(
+              [],
+              childHistory,
+              t.id,
+              t.id,
+              delivery.historyCache,
+              delivery.historyOptions,
+            );
+            return child.map(referenceItem);
+          }
+          const side = await sideInjectionHistory(
+            forked ? [] : boundary.history,
+            childHistory,
+            boundary.parentAiThreadId,
+            t.id,
+            delivery.historyCache,
+            delivery.historyOptions,
+          );
+          return [
+            ...side.parent.map(referenceItem),
+            {
+              type: "message",
+              role: "developer",
+              content: [{ type: "input_text", text: sideInstructions }],
+            },
+            {
+              type: "message",
+              role: "user",
+              content: [{ type: "input_text", text: sideMarker }],
+            },
+            ...side.child.map(referenceItem),
+          ];
+        };
+        return sideItems();
       };
-      const items = await sideItems();
-      if (items.length)
+      let items = await prepareHistory();
+      if (a.closed) return;
+      if (items.length && (await delivery.beforeSend(true))) {
+        items = await prepareHistory();
+        if (items.length) await delivery.beforeSend();
+      }
+      if (items.length) {
+        if (a.closed) return;
         await rpc.rpc("thread/inject_items", { threadId: nativeId, items });
+        injected = true;
+      }
       if (a.closed) return;
     }
     effectiveModel =
@@ -3992,56 +4317,74 @@ export class Agents {
         .catch(() => {});
     // Review runs Codex's own reviewer on the picked target (04 4-15).
     let start: Awaited<ReturnType<typeof rpc.rpc>>;
-    if (a.run.reviewTarget)
+    if (a.run.reviewTarget) {
+      await delivery.beforeSend();
+      if (a.closed) return;
       start = await rpc.rpc("review/start", {
         threadId: t.sessionId,
         target: a.run.reviewTarget,
         delivery: "inline",
       });
-    else {
-      let prompt = promptFor(fresh ? null : nativeId);
-      if (this.cache && !located(prompt))
-        prompt = `${t.projectId ? "Work System project directory" : "Work System workspace folder"}: ${t.cwd}\nRead-only Work System conversation cache: ${this.cache.dir}\n\n${prompt}`;
-      const collaborationMode =
-        a.run.planMode === undefined
-          ? undefined
-          : await rpc.turnMode(
-              a.run.planMode ? "plan" : "default",
-              model ?? z.string().min(1).safeParse(opened.model).data,
-              effort,
-            );
+    } else {
+      const prepareInput = async () => {
+        let prompt = promptFor(fresh ? null : nativeId);
+        if (this.cache && !located(prompt))
+          prompt = `${t.projectId ? "Work System project directory" : "Work System workspace folder"}: ${t.cwd}\nRead-only Work System conversation cache: ${this.cache.dir}\n\n${prompt}`;
+        const collaborationMode =
+          a.run.planMode === undefined
+            ? undefined
+            : await rpc.turnMode(
+                a.run.planMode ? "plan" : "default",
+                model ?? z.string().min(1).safeParse(opened.model).data,
+                effort,
+              );
+        if (a.closed) return;
+        const attachments = await this.store.attachments.inputs(
+          a.run.prompt,
+          prompt,
+          rpc,
+          model ?? z.string().safeParse(opened.model).data,
+          a.run.id,
+          this.cache
+            ? async (name, input) => {
+                const cache = this.cache;
+                if (!cache || a.closed)
+                  throw new LocalError(
+                    "not_found",
+                    "Attachment unavailable.",
+                    404,
+                  );
+                if (name === "attachment.get") await cache.authenticated();
+                return cache.call(name, input);
+              }
+            : undefined,
+          () => !a.closed,
+        );
+        if (a.closed) return;
+        const input = await skillInput(
+          a.run.prompt,
+          prompt,
+          attachments,
+          rpc,
+          t.cwd,
+          (path, name) => this.store.events.skillPath(a.run.id, path, name),
+        );
+        return { collaborationMode, input };
+      };
+      let prepared = await prepareInput();
+      if (!prepared || a.closed) return;
+      // A fresh, empty session can safely replace its unsent input on
+      // drift. Never send previously prepared attachments with a new proof.
+      if (await delivery.beforeSend(fresh && !injected && !forked)) {
+        if (a.closed) return;
+        session(nativeId);
+        prepared = await prepareInput();
+        if (!prepared || a.closed) return;
+        await delivery.beforeSend();
+      }
       if (a.closed) return;
-      const attachments = await this.store.attachments.inputs(
-        a.run.prompt,
-        prompt,
-        rpc,
-        model ?? z.string().safeParse(opened.model).data,
-        a.run.id,
-        this.cache
-          ? async (name, input) => {
-              const cache = this.cache;
-              if (!cache || a.closed)
-                throw new LocalError(
-                  "not_found",
-                  "Attachment unavailable.",
-                  404,
-                );
-              if (name === "attachment.get") await cache.authenticated();
-              return cache.call(name, input);
-            }
-          : undefined,
-        () => !a.closed,
-      );
-      if (a.closed) return;
-      const input = await skillInput(
-        a.run.prompt,
-        prompt,
-        attachments,
-        rpc,
-        t.cwd,
-        (path, name) => this.store.events.skillPath(a.run.id, path, name),
-      );
-      if (a.closed) return;
+      const { collaborationMode, input } = prepared;
+      delivery.dispatch();
       start = await rpc.rpc("turn/start", {
         ...(collaborationMode ? { collaborationMode } : {}),
         ...(model ? { model } : {}),
@@ -4053,8 +4396,6 @@ export class Agents {
       });
     }
     turnId = z.object({ id: z.string() }).parse(start.turn).id;
-    if (t.imported && !a.closed) this.store.retries.acceptCursor(a.run);
-    pluginContexts.sent(nativeId);
     native.currentTurn = turnId;
     if (effectiveModel && !a.run.modelUsage)
       observeUsage({ modelId: effectiveModel });
@@ -4065,6 +4406,7 @@ export class Agents {
   }
   close(closeStore = true) {
     this.closed = true;
+    this.preparedSides.clear();
     for (const stop of this.compactionStops.values()) stop();
     this.steering.closed = true;
     this.harnessProjects.close();
@@ -4234,29 +4576,53 @@ export class Agents {
    * The earlier runs a Work System harness turn replays, after the thread's
    * latest compaction summary (04 4-16).
    */
-  private piContext(t: PrivateThread, current?: Run) {
-    const { runs } = this.store.harnessHistory(t.id);
+  private piContext(t: PrivateThread, runs = replayableRuns(this.store, t.id)) {
     const saved = this.piSummaries.read(t.id);
     const through = runs.findIndex((r) => r.id === saved?.through);
-    // A summary whose runs were removed no longer describes this thread.
     const summary =
       saved && (saved.through === null || through >= 0)
         ? saved.summary
         : undefined;
     return {
       summary,
-      history: runs
-        .slice(through + 1)
-        .filter(
-          (r) =>
-            r.id !== current?.id &&
-            r.answerId !== current?.answerId &&
-            this.store.parentSyncState(r.promptId) !== "rejected" &&
-            this.store.parentSyncState(r.answerId) !== "rejected",
-        ),
+      coveredHistory: runs.slice(0, through + 1),
+      history: runs.slice(through + 1),
       planFor: (run: Run) =>
         run.planMode ? this.store.plans.read(run, false).plan?.text : undefined,
     };
+  }
+  private async authorizedContext(t: PrivateThread) {
+    if (this.store.retries.checkpoints.read(t.id))
+      await this.cache?.authenticated();
+    if (this.closed || this.cache?.closed) return false;
+    if (this.store.rootSynced(t)) {
+      if (!this.cache) return false;
+      const cache = this.cache;
+      const fresh = await remoteConversation(cache, t.id, t.channelId);
+      if (this.closed || this.cache !== cache || cache.closed) return false;
+      if (
+        reconcileAuthenticated(this.store, t, fresh.messages, cache.owner) ||
+        this.store.thread(t.id).sessionId !== t.sessionId
+      )
+        throw new LocalError(
+          "history_changed",
+          "The conversation changed. Send a new prompt before compacting.",
+          409,
+        );
+      if (
+        fresh.side?.parentAiThreadId !== t.side?.parentAiThreadId ||
+        (t.side &&
+          fresh.side &&
+          !reconcileHistory(t.side.history, fresh.side.history).intact)
+      )
+        return false;
+    }
+    if (
+      t.side &&
+      checkedItems(this.store, t.side, this.store.rootSynced(t)) !== t.side
+    )
+      return false;
+    return validateCheckpoint(this.store, t, this.cache?.call);
   }
   private async runCompaction(
     t: PrivateThread,
@@ -4268,12 +4634,58 @@ export class Agents {
     // A harness started after close() is stopped at once.
     const onStop = (stop: () => void) => {
       if (this.closed) stop();
-      else this.compactionStops.set(c.id, stop);
+      else
+        this.compactionStops.set(c.id, () => {
+          probe.abort();
+          stop();
+        });
     };
     onStop(() => probe.abort());
     const model = last?.settings?.model ?? t.model;
     let error: string | undefined;
     try {
+      const state = this.store.retries.checkpoints;
+      const revision = state.revision(t.id);
+      const reject = () => {
+        if (!this.closed && this.store.hasThread(t.id)) {
+          this.store.transaction(() => {
+            state.scrub(t.id);
+            this.store.saveThread(
+              { ...this.store.thread(t.id), sessionId: null },
+              false,
+            );
+          });
+        }
+        throw new LocalError(
+          "context_changed",
+          "Context changed. Send a new prompt before compacting.",
+          409,
+        );
+      };
+      const authorization = await this.authorizedContext(t);
+      if (!authorization) reject();
+      const beforeSend = async () => {
+        probe.signal.throwIfAborted();
+        if (typeof authorization === "function" && !(await authorization()))
+          reject();
+        probe.signal.throwIfAborted();
+        if (
+          this.closed ||
+          this.cache?.closed ||
+          !this.store.hasThread(t.id) ||
+          this.store.thread(t.id).sessionId !== t.sessionId ||
+          state.revision(t.id) !== revision
+        )
+          throw new LocalError(
+            "history_changed",
+            "The conversation changed before compaction.",
+            409,
+          );
+        // Invalidate only after proof, immediately before the native write.
+        if (t.harness !== "work-system" && state.read(t.id))
+          state.invalidate(t.id);
+      };
+      probe.signal.throwIfAborted();
       if (t.harness === "work-system") {
         const aiModelId = last?.aiModelId;
         const connection = await this.workSystemConnection(
@@ -4295,6 +4707,7 @@ export class Agents {
         const context = this.piContext(t);
         const summary = await piCompact(connection, {
           ...context,
+          beforeSend,
           signal: probe.signal,
         });
         if (!this.closed) {
@@ -4346,6 +4759,7 @@ export class Agents {
             model,
             onStop,
             direct?.credential.apiKey,
+            beforeSend,
           );
         } else {
           await this.store.sessions.prepareResume(
@@ -4376,6 +4790,7 @@ export class Agents {
             overrides,
             onStop,
             direct?.credential,
+            beforeSend,
           );
         }
       }

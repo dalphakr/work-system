@@ -1,0 +1,10 @@
+@reference "@work-system/ui/styles/globals.css";
+
+/* Preserve ThreadBody spacing inside MarkdownView's unlayered styles. */
+[data-slot="context-excerpt"]
+  > [data-slot="thread-body"]
+  > .work-markdown-body
+  > *
+  + * {
+  @apply mt-3.5;
+}

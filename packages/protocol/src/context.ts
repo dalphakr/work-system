@@ -72,35 +72,90 @@ const channel = z.object({
   events: z.array(activity),
   omittedEvents: z.number().int(),
 });
-const cursor = z.object({
+export const contextCursor = z.object({
   sequence: z.number().int().nonnegative(),
   asOf: date,
+  // Opaque delivery receipt. A cursor is never evidence of current access.
+  accessId: z.uuid().optional(),
+  receipt: z
+    .string()
+    .min(1)
+    .max(32768)
+    .regex(/^[A-Za-z0-9_-]+$/)
+    .optional(),
 });
 const saved = z.object({
   summary: z.string(),
   updatedAt: date,
   editedBy: z.string().nullable(),
 });
+const deliveredCount = z.number().int().min(0).max(4096);
+const partCounts = z.object({
+  asWritten: deliveredCount,
+  summarized: deliveredCount,
+  abridged: deliveredCount.optional(),
+  edited: z.boolean().optional(),
+  changesSinceEdit: deliveredCount.optional(),
+});
+export const contextComposition = z.object({
+  parts: z
+    .object({
+      earlier: partCounts.optional(),
+      body: partCounts.optional(),
+      replies: partCounts.optional(),
+    })
+    .optional(),
+  sharedOriginals: z.object({ included: deliveredCount }).optional(),
+  characters: z.number().int().nonnegative(),
+  coveredUntil: date.nullable(),
+  eventCount: z.number().int().nonnegative(),
+  threadIds: z.array(id).max(4096),
+  omitted: z.array(z.string()).max(4096),
+  summarizedThreadIds: z.array(id).max(4096).optional(),
+  abridgedThreadIds: z.array(id).max(4096).optional(),
+  leftOutCount: z.number().int().nonnegative().optional(),
+  mode: z.enum(["full", "delta", "rebuild"]).optional(),
+  sensitive: z.boolean().optional(),
+});
 const assembled = z.object({
-  context: z.string(),
+  context: z.string().max(120000),
   location: dataContextLocation.optional(),
   asOf: date,
-  cursor,
-  composition: z.object({
-    characters: z.number().int(),
-    coveredUntil: date.nullable(),
-    eventCount: z.number().int(),
-    threadIds: z.array(id),
-    omitted: z.array(z.string()),
-  }),
+  cursor: contextCursor,
+  unavailableAnswerIds: z.array(z.uuid()).max(8192).optional(),
+  composition: contextComposition,
 });
+export const contextExcerpt = z
+  .object({
+    kind: z.enum(["original", "summary", "edited", "change", "removed"]),
+    text: z.string(),
+    threadIds: z.array(id),
+    shared: z.boolean().optional(),
+    // Proven by the requested thread's own saved Earlier and its source diff.
+    afterEdit: z.literal(true).optional(),
+    private: z.boolean().optional(),
+    author: z.string().optional(),
+    at: z.string().optional(),
+  })
+  .refine(
+    (row) =>
+      !row.afterEdit ||
+      (!row.shared && (row.kind === "change" || row.kind === "removed")),
+  );
+export type ContextExcerpt = z.output<typeof contextExcerpt>;
 export const contextCommands = {
   assemble: defineCommand({
     name: "context.assemble",
     description: "Assemble the caller's authorized conversation context",
     input: target.safeExtend({
       since: date.optional(),
-      cursor: cursor.optional(),
+      cursor: contextCursor.optional(),
+      requireFull: z.boolean().optional(),
+      frozenItemAnswerIds: z.array(z.uuid()).max(4096).optional(),
+      replayAnswerIds: z.array(z.uuid()).max(4096).optional(),
+      maxCharacters: z.number().int().min(4096).max(120000).optional(),
+      // A side conversation inherits frozen history separately from live context.
+      excludeBranchIds: z.array(id).max(1000).optional(),
       excludeThreadIds: z.array(id).max(1000).default([]),
       agentId: id.optional(),
     }),
@@ -115,17 +170,60 @@ export const contextCommands = {
   }),
   getThread: defineCommand({
     name: "context.getThread",
-    description: "Read selected context parts of a visible thread",
+    description:
+      "Read selected thread context, or pass excerpt for one bounded original Markdown page only. For shares keep threadId on the destination and put the original post ID in excerpt.sourceThreadId. Continue with the same IDs, version and nextOffset as offset.",
     input: z.object({
       threadId: id,
       parts: z.array(part).min(1).default(["preceding", "body", "following"]),
+      // A member preview uses typed Markdown sections without delivery envelopes.
+      preview: z.literal(true).optional(),
+      excerpt: z
+        .strictObject({
+          sourceThreadId: id.max(200).optional(),
+          query: z
+            .string()
+            .min(1)
+            .max(128)
+            .describe("Exact text to find at or after offset")
+            .optional(),
+          offset: z
+            .int()
+            .nonnegative()
+            .describe("Zero-based UTF-16 offset in visible Markdown")
+            .optional(),
+          limit: z.int().min(1).max(4096).default(2048),
+          version: z
+            .string()
+            .regex(/^[A-Za-z0-9_-]{43}$/)
+            .optional(),
+        })
+        .optional(),
     }),
     output: z.object({
       threadId: id,
+      excerpt: z
+        .object({
+          sourceThreadId: id.max(200),
+          role: z.enum(["member", "agent"]),
+          version: z.string().length(43),
+          offset: z.int().nonnegative(),
+          matchOffset: z.int().nonnegative().nullable().optional(),
+          text: z.string().max(4096),
+          nextOffset: z.int().nonnegative().nullable(),
+          recovery: z.string().max(256),
+        })
+        .optional(),
       location: dataContextLocation.optional(),
       preceding: z.string().optional(),
       body: z.string().optional(),
       following: z.string().optional(),
+      sections: z
+        .object({
+          preceding: z.array(contextExcerpt).optional(),
+          body: z.array(contextExcerpt).optional(),
+          following: z.array(contextExcerpt).optional(),
+        })
+        .optional(),
       summaries: z.object({
         body: saved.nullable().optional(),
         following: saved.nullable().optional(),

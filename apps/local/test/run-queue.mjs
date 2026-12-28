@@ -282,7 +282,23 @@ test("normal local queue commands spend the web server claim before one installe
         name === "agentRun.claimQueued"
       )
         ack = await s.post(name, i);
-      else if (name === "auth.delegate") ack = { token: "fixture" };
+      else if (name === "thread.get") {
+        assert.equal(i.threadId, threadId);
+        ack = {
+          thread: {
+            id: threadId,
+            channelId: "room",
+            authorId: "owner",
+            authorAgent: null,
+            body: "",
+            parentThreadId: null,
+            isPrivate: true,
+            createdAt: new Date().toISOString(),
+            replyCount: 0,
+            deletedAt: null,
+          },
+        };
+      } else if (name === "auth.delegate") ack = { token: "fixture" };
       else if (name === "agentRun.update")
         ack = {
           runId: i.runId,

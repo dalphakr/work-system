@@ -22,6 +22,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   type CommandContext,
   CommandError,
+  isAgentActor,
   type Registry,
 } from "../../registry.ts";
 import {
@@ -29,6 +30,8 @@ import {
   type Thread,
   visiblePost,
 } from "../conversations/access.ts";
+
+import { unavailableAnswerIds } from "./context-access.ts";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const missing = () =>
@@ -143,6 +146,7 @@ async function postPassage(
   }
   return {
     kind: "post",
+    ...(run && { runId: run.id }),
     postId: post.id,
     role:
       post.agentPostKind === "answer" && run?.ownerId === ctx.actor.memberId
@@ -213,7 +217,7 @@ export async function saveSideHistory(
   side: SideManifest,
 ) {
   if (
-    ctx.actor.agentId ||
+    isAgentActor(ctx.actor) ||
     child.agentPostKind !== "thread" ||
     !child.parentThreadId ||
     child.authorId !== ctx.actor.memberId
@@ -289,12 +293,12 @@ export async function saveSideHistory(
       .from(sideBranches)
       .where(eq(sideBranches.childId, root.id));
     if (
-      nested ||
-      before.agentPostKind !== "prompt" ||
+      (before.agentPostKind !== "prompt" &&
+        !(nested && before.id === root.id)) ||
       before.authorId !== ctx.actor.memberId ||
       before.deletedAt
     )
-      throw invalid("Choose a prompt in the main AI conversation.");
+      throw invalid("Choose a prompt in this AI conversation.");
   }
   await ctx.db.insert(sideBranches).values({
     childId: child.id,
@@ -317,7 +321,12 @@ export async function saveSideHistory(
     if (
       source.post.deletedAt ||
       (before &&
-        Date.parse(source.post.createdAt) >= Date.parse(before.createdAt))
+        (before.id === root.id ||
+          source.post.id === before.id ||
+          Date.parse(source.post.createdAt) >= Date.parse(before.createdAt) ||
+          (ref.kind === "post" &&
+            source.run?.finishedAt &&
+            Date.parse(source.run.finishedAt) >= Date.parse(before.createdAt))))
     )
       continue;
     const passage =
@@ -337,35 +346,130 @@ export async function saveSideHistory(
       .insert(sidePassages)
       .values(entries.slice(offset, offset + 500));
 }
+// Resolve the route from the current posting path, never from a cached child
+// or from the contents of a frozen post. A missing link must not turn a side
+// into a request for the entire parent conversation.
+async function sideRoute(ctx: CommandContext, child: Thread) {
+  const path = [...child.path, child.id];
+  const rows = await ctx.db
+    .select({
+      id: threads.id,
+      parentId: threads.parentThreadId,
+      kind: threads.agentPostKind,
+      author: threads.authorId,
+      share: threads.sourceThreadId,
+      branch: sideBranches,
+    })
+    .from(threads)
+    .leftJoin(sideBranches, eq(sideBranches.childId, threads.id))
+    .where(
+      and(
+        inArray(threads.id, path),
+        eq(threads.channelId, child.channelId),
+        isNull(threads.deletedAt),
+        visiblePost(ctx.actor.memberId),
+      ),
+    );
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const branch = byId.get(child.id)?.branch;
+  if (byId.size !== path.length) throw missing();
+  if (!branch) return null;
+  const roots: string[] = [];
+  const parents = new Map<string, string>();
+  let previous: string | null = null;
+  let externalId: string | null = null;
+  let expected: string | undefined = child.id;
+  let readable = true;
+  for (const id of path.reverse()) {
+    const row = byId.get(id);
+    if (!row || (previous && byId.get(previous)?.parentId !== id))
+      throw missing();
+    previous = id;
+    // If a middle link has disappeared, treating it as the main root
+    // would expose the earlier owner's complete (unfrozen) conversation.
+    if (!expected && row.kind === "thread" && row.author === ctx.actor.memberId)
+      throw missing();
+    if (expected && row.kind === "thread") {
+      if (
+        row.id !== expected ||
+        row.author !== ctx.actor.memberId ||
+        roots.length >= 1000
+      )
+        throw missing();
+      roots.push(id);
+      expected = row.branch?.parentAiThreadId;
+      if (expected) parents.set(id, expected);
+      else externalId = row.parentId;
+    }
+    // The target share itself can stay visible after a source is withdrawn.
+    // Do not replay answers that could quote that source in such a case.
+    if (row.share) {
+      const seen = new Set<string>();
+      let sourceId: string | null = row.share;
+      while (sourceId) {
+        if (seen.has(sourceId)) throw missing();
+        seen.add(sourceId);
+        const source = await findThread(ctx, sourceId);
+        if (!source || source.deletedAt) {
+          readable = false;
+          break;
+        }
+        sourceId = source.sourceThreadId;
+      }
+    }
+  }
+  if (expected || !previous || byId.get(previous)?.parentId !== null)
+    throw missing();
+  const excludeThreadIds = roots.reverse();
+  return {
+    branch,
+    parents,
+    readable,
+    ancestry: excludeThreadIds.slice(1),
+    external: {
+      channelId: child.channelId,
+      ...(externalId && { threadId: externalId }),
+      excludeThreadIds,
+    },
+  };
+}
+
 export function registerSideHistory(registry: Registry) {
   registry.register(getSideHistory, async ({ aiThreadId }, ctx) => {
     const child = await findThread(ctx, aiThreadId);
     if (
-      ctx.actor.agentId ||
+      isAgentActor(ctx.actor) ||
       !child ||
       child.deletedAt ||
       child.authorId !== ctx.actor.memberId ||
       child.agentPostKind !== "thread"
     )
       throw missing();
-    const branches = await ctx.db
-      .select()
-      .from(sideBranches)
-      .where(inArray(sideBranches.childId, [...child.path, child.id]));
-    const byId = new Map(branches.map((b) => [b.childId, b]));
-    const branch = byId.get(child.id);
-    if (!branch) return { side: null };
-    const ancestry = [];
-    for (
-      let b: typeof branch | undefined = branch;
-      b;
-      b = byId.get(b.parentAiThreadId)
-    )
-      ancestry.unshift(b.childId);
+    const route = await sideRoute(ctx, child);
+    if (!route) return { side: null };
+    const { ancestry, branch, external, parents } = route;
     const rows = await ctx.db
-      .select({ childId: sidePassages.childId, passage: sidePassages.passage })
+      .select({
+        childId: sidePassages.childId,
+        passage: sidePassages.passage,
+        postId: threads.id,
+        generated: sql<boolean>`${threads.agentPostKind}='answer' or ${threads.authorCloudAgentId} is not null or ${threads.authorAgent} is not null`,
+        runId: agentRuns.id,
+        retryOf: agentRuns.retryOf,
+        state: agentRuns.state,
+        owner: agentRuns.ownerId,
+        root: agentRuns.threadId,
+      })
       .from(sidePassages)
       .innerJoin(threads, eq(threads.id, sidePassages.postId))
+      .leftJoin(
+        agentRuns,
+        and(
+          eq(agentRuns.answerId, threads.id),
+          eq(agentRuns.workspaceId, ctx.actor.workspaceId),
+          eq(agentRuns.retired, false),
+        ),
+      )
       .where(
         and(
           inArray(sidePassages.childId, ancestry),
@@ -375,32 +479,87 @@ export function registerSideHistory(registry: Registry) {
         ),
       )
       .orderBy(asc(sidePassages.position));
-    const pages = new Map<string, SidePassage[]>();
-    for (const row of rows) {
-      const page = pages.get(row.childId) ?? [];
-      page.push(sidePassage.parse(row.passage));
-      pages.set(row.childId, page);
-    }
     const [base] = branch.baseRunId
       ? await ctx.db
-          .select({ id: agentRuns.id })
+          .select({ id: agentRuns.id, answerId: agentRuns.answerId })
           .from(agentRuns)
           .innerJoin(threads, eq(threads.id, agentRuns.answerId))
           .where(
             and(
               eq(agentRuns.id, branch.baseRunId),
+              eq(agentRuns.retired, false),
+              eq(agentRuns.threadId, branch.parentAiThreadId),
+              eq(agentRuns.workspaceId, ctx.actor.workspaceId),
+              eq(agentRuns.ownerId, ctx.actor.memberId),
+              eq(threads.channelId, child.channelId),
               isNull(threads.deletedAt),
               visiblePost(ctx.actor.memberId),
             ),
           )
       : [];
+    const answers = new Set<string>();
+    const activeItems = new Set<string>();
+    const eligible = rows.flatMap((row) => {
+      const passage = sidePassage.parse(row.passage);
+      if (passage.postId !== row.postId) throw missing();
+      const sourceThreadId = parents.get(row.childId);
+      if (!sourceThreadId) throw missing();
+      if (passage.runId || passage.role === "assistant") {
+        // A retry can reuse the answer post. It cannot authorize an old
+        // result, even when it now points to an unrestricted successful run.
+        if (
+          !row.runId ||
+          row.owner !== ctx.actor.memberId ||
+          row.root !== sourceThreadId ||
+          (passage.runId ? row.runId !== passage.runId : !!row.retryOf)
+        )
+          return [];
+      }
+      const active =
+        passage.kind === "item" &&
+        (row.state === "running" ||
+          row.state === "waiting_approval" ||
+          row.state === "waiting_input");
+      if (active) activeItems.add(row.postId);
+      else if (row.generated || passage.role === "assistant") {
+        if (passage.role === "assistant" && row.state !== "completed")
+          return [];
+        answers.add(row.postId);
+      }
+      return [
+        {
+          childId: row.childId,
+          active,
+          passage: { ...passage, sourceThreadId },
+        },
+      ];
+    });
+    if (base) answers.add(base.answerId);
+    const denied =
+      answers.size && route.readable
+        ? await unavailableAnswerIds(ctx, [...answers])
+        : answers;
+    // A completed intermediate message has its own frozen revision. Checking
+    // access to it must never authorize the answer that is still streaming.
+    const blockedItems =
+      activeItems.size && route.readable
+        ? await unavailableAnswerIds(ctx, [...activeItems], "items")
+        : activeItems;
+    const pages = new Map<string, SidePassage[]>();
+    for (const { passage, childId, active } of eligible) {
+      if ((active ? blockedItems : denied).has(passage.postId)) continue;
+      const page = pages.get(childId) ?? [];
+      page.push(passage);
+      pages.set(childId, page);
+    }
     const before = branch.beforePromptId
       ? await findThread(ctx, branch.beforePromptId)
       : null;
     return {
       side: {
+        external,
         parentAiThreadId: branch.parentAiThreadId,
-        baseRunId: base?.id ?? null,
+        baseRunId: base && !denied.size && !blockedItems.size ? base.id : null,
         beforePromptId: before && !before.deletedAt ? before.id : null,
         history: ancestry.flatMap((id) => pages.get(id) ?? []),
       },

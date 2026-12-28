@@ -4,12 +4,8 @@ import {
   Agent,
   type AgentMessage,
   type AgentTool,
-  convertToLlm,
   DEFAULT_COMPACTION_SETTINGS,
   estimateContextTokens,
-  estimateTokens,
-  serializeConversation,
-  shouldCompact,
   type ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
 import {
@@ -26,12 +22,25 @@ import type { Fields } from "./codex.ts";
 import { LocalError } from "./http.ts";
 import { codingTools, type ToolOptions } from "./pi/coding-tools.ts";
 import type { PiRecorder, PiToolContext } from "./pi/context.ts";
+import {
+  compactionInput,
+  fitLive,
+  groundedSummary,
+  inputLimit,
+  instructionTokens,
+  messageTokens,
+  referenceMessages,
+  savedTokens,
+  summaryPrompt,
+  tooLarge,
+} from "./pi/memory.ts";
 import { projectContext } from "./pi/project-context.ts";
 import { renderReview, reviewRubric } from "./pi/review.ts";
 import { providerToolLimit, toolSearch } from "./pi/tool-search.ts";
 import { webFetchTool } from "./pi/web-tools.ts";
 import { piFailure } from "./pi-failure.ts";
 import type { Run } from "./private-store.ts";
+import { memoryPolicy } from "./thread-memory.ts";
 
 export type PiConnection = {
   model: Model<"openai-completions" | "openai-responses">;
@@ -41,31 +50,21 @@ export type PiConnection = {
 
 // Restore only the visible posts. The native journal may also contain private
 // thinking, tool input, credentials or approvals, which are not chat history.
-/**
- * The earlier runs as model messages. A stored compaction summary stands in
- * for the runs it covers. owners holds the run each message came from, or
- * null for the summary.
- */
 function priorMessages(
   runs: readonly Run[],
   connection: PiConnection,
   planFor?: (run: Run) => string | undefined,
-  summary?: string,
 ) {
   const messages: Message[] = [];
-  const owners: (string | null)[] = [];
-  if (summary) {
-    messages.push(summaryMessage(summary));
-    owners.push(null);
-  }
+  const starts: number[] = [];
   for (const run of runs) {
+    starts.push(messages.length);
     messages.push({
       role: "user",
       content: run.prompt,
       timestamp: Date.parse(run.createdAt),
     });
-    owners.push(run.id);
-    if (!run.answer) continue;
+    if (run.state !== "completed" || !run.answer) continue;
     const plan = planFor?.(run);
     messages.push({
       role: "assistant",
@@ -91,55 +90,38 @@ function priorMessages(
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       },
     });
-    owners.push(run.id);
   }
-  return { messages, owners };
-}
-
-function summaryMessage(summary: string): Message {
-  return {
-    role: "user",
-    content:
-      "The conversation so far was compacted. Summary of the earlier part:\n\n<summary>\n" +
-      summary +
-      "\n</summary>",
-    timestamp: Date.now(),
-  };
-}
-
-/**
- * Tokens in the context. Earlier runs replay without usage, so until the model
- * reports usage in this run every message is estimated.
- */
-function contextTokens(messages: AgentMessage[]) {
-  const estimate = estimateContextTokens(messages);
-  if (estimate.usageTokens) return estimate.tokens;
-  return messages.reduce((total, m) => total + estimateTokens(m), 0);
+  starts.push(messages.length);
+  return { messages, starts };
 }
 
 async function summarize(
   connection: PiConnection,
-  messages: AgentMessage[],
+  runs: readonly Run[],
   signal: AbortSignal,
-  previous?: string,
+  query: string,
+  planFor?: (run: Run) => string | undefined,
   countUsage?: (agent: Agent) => () => void,
+  beforeSend?: () => Promise<void>,
 ) {
+  signal.throwIfAborted();
+  const input = compactionInput(
+    runs,
+    query,
+    connection.model.contextWindow || fallbackContextWindow,
+    planFor,
+  );
   const summarizer = newAgent(connection, summaryPrompt, [], [], "off");
   const uncount = countUsage?.(summarizer);
   const stop = () => summarizer.abort();
   signal.addEventListener("abort", stop, { once: true });
   try {
-    await summarizer.prompt(
-      (previous
-        ? `<previous_summary>\n${previous}\n</previous_summary>\n\n`
-        : "") +
-        "<conversation>\n" +
-        serializeConversation(convertToLlm(messages)) +
-        "\n</conversation>",
-    );
+    await beforeSend?.();
+    signal.throwIfAborted();
+    await summarizer.prompt(input.prompt);
     signal.throwIfAborted();
     checkAnswer(summarizer, connection);
-    return lastText(summarizer);
+    return input.save(lastText(summarizer));
   } finally {
     signal.removeEventListener("abort", stop);
     uncount?.();
@@ -147,7 +129,11 @@ async function summarize(
 }
 
 export type PiCompactOptions = {
+  beforeSend?: () => Promise<void>;
   history: readonly Run[];
+  /** Authorized originals through the saved boundary, checked again at replay. */
+  coveredHistory?: readonly Run[];
+  query?: string;
   planFor?: (run: Run) => string | undefined;
   /** The thread's latest compaction summary, which covers the runs before history. */
   summary?: string;
@@ -156,18 +142,20 @@ export type PiCompactOptions = {
 
 /** Compact context from the composer's Context menu summarizes every earlier run (04 4-16). */
 export async function piCompact(connection: PiConnection, o: PiCompactOptions) {
-  const { messages } = priorMessages(
-    o.history,
+  return summarize(
     connection,
+    [...(o.coveredHistory ?? []), ...o.history],
+    o.signal,
+    o.query ?? "",
     o.planFor,
-    o.summary,
+    undefined,
+    o.beforeSend,
   );
-  return summarize(connection, messages, o.signal);
 }
 
-/** The estimated tokens a compaction summary takes in the next turn's context. */
+/** Estimated size of the compacted context, before observed usage is available. */
 export function compactedTokens(summary: string) {
-  return estimateTokens(summaryMessage(summary));
+  return savedTokens(summary);
 }
 
 const choice = Type.Object({
@@ -278,16 +266,19 @@ const proposedPlan = /<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>/;
 // Used when the provider's model list gives no context window, as pi coding agent does.
 const fallbackContextWindow = 128_000;
 
-const summaryPrompt =
-  "You summarize a conversation between a user and an AI coding agent so the agent can continue with less context. Do not continue the conversation or answer its questions. Reply only with the summary in this Markdown structure: ## Goal, ## Constraints and preferences, ## Progress (Done, In progress, Blocked), ## Key decisions, ## Next steps, ## Critical context (file paths, names, values and answers from the user that later work needs). Keep the user's own words for decisions and instructions.";
-
 export type PiTurnOptions = {
+  beforeSend?: () => Promise<void>;
   prompt: string;
   images: ImageContent[];
   ask: Ask;
   readAttachment?: ReadAttachment;
   instructions: string;
+  sideHistory?: string;
+  importedHistory?: string;
   history: readonly Run[];
+  /** Authorized originals through the saved boundary, checked again at replay. */
+  coveredHistory?: readonly Run[];
+  query?: string;
   /** The thread's latest compaction summary, which covers the runs before history. */
   summary?: string;
   /**
@@ -673,6 +664,8 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
       ". Use the read-only tools to read files and run git commands." +
       (await projectContext(ctx.cwd))
     : o.instructions +
+      "\n\n" +
+      memoryPolicy +
       "\n\nYou work in " +
       ctx.cwd +
       ". Use the tools to read, search and change files and to run commands. When you need the user to choose between options, call request_user_input and wait for their answer. Actions that need permission show the user an approval card. If the user denies one, do not try it another way." +
@@ -748,61 +741,6 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
   };
 
   const checks = new Set<() => Promise<void>>();
-  // Like Codex's review thread, the reviewer starts without the conversation.
-  const prior = o.review
-    ? { messages: [], owners: [] }
-    : priorMessages(o.history, connection, o.planFor, o.summary);
-  // Automatic compaction replaces older turns with a summary once the context
-  // nears the model's window (04 3-6 notices, Agent 실행 경험 기준 6-3).
-  let compacted: { upTo: number; text: string } | undefined;
-  const compact = async (messages: AgentMessage[]) => {
-    const start = compacted?.upTo ?? 0;
-    const view = () =>
-      compacted
-        ? [summaryMessage(compacted.text), ...messages.slice(compacted.upTo)]
-        : messages;
-    const window = connection.model.contextWindow || fallbackContextWindow;
-    if (
-      !shouldCompact(contextTokens(view()), window, DEFAULT_COMPACTION_SETTINGS)
-    )
-      return view();
-    // Keep the most recent turns whole. A kept part can't start with a tool result.
-    let kept = 0;
-    let cut = messages.length;
-    while (cut > start + 1) {
-      const message = messages[cut - 1];
-      if (!message) break;
-      kept += estimateTokens(message);
-      if (kept > DEFAULT_COMPACTION_SETTINGS.keepRecentTokens) break;
-      cut--;
-    }
-    while (cut < messages.length && messages[cut]?.role === "toolResult") cut++;
-    if (cut <= start) return view();
-    const id = randomUUID();
-    ctx.record.started({ id, type: "contextCompaction" });
-    const text = await summarize(
-      connection,
-      messages.slice(start, cut),
-      o.signal,
-      compacted?.text,
-      countUsage,
-    );
-    compacted = { upTo: cut, text };
-    // A review's summary covers only the review, so the thread keeps its own.
-    if (o.review) {
-      ctx.record.completed({ id, type: "contextCompaction" });
-      return view();
-    }
-    // Later runs start from the summary and the runs it doesn't cover.
-    const firstKept = prior.owners[cut];
-    const keptRun = o.history.findIndex((run) => run.id === firstKept);
-    const covered =
-      cut >= prior.owners.length ? o.history.length : Math.max(keptRun, 0);
-    o.onCompacted?.(text, o.history[covered - 1]?.id ?? null);
-    ctx.record.completed({ id, type: "contextCompaction" });
-    return view();
-  };
-
   // Codex's reviewer has no approvals, web search, plan or subagents.
   const builtIn: AgentTool[] = o.review
     ? codingTools(ctx, toolOptions)
@@ -828,11 +766,105 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
     ...(search ? [search.tool] : []),
     ...extra,
   ];
+  // Only whole prior runs enter durable compaction. Live messages (the
+  // expanded current request, attachments, steering and tool exchanges) stay
+  // outside it, so a later turn cannot inherit stale external instructions.
+  const runs = o.review ? [] : o.history;
+  const prior = priorMessages(runs, connection, o.planFor);
+  const covered = o.review ? [] : [...(o.coveredHistory ?? [])];
+  const query = o.query ?? o.prompt;
+  const window = connection.model.contextWindow || fallbackContextWindow;
+  const limitTokens = inputLimit(window);
+  const priorCosts = [0];
+  for (const m of prior.messages)
+    priorCosts.push((priorCosts.at(-1) ?? 0) + messageTokens(m));
+  let cut = 0;
+  let summary = o.summary;
+  // Reuse quotations only within this turn and for this exact covered
+  // prefix. A smaller budget always forces selection from the originals.
+  let grounded: { cut: number; message: Message; tokens: number } | undefined;
+  const compact = async (live: AgentMessage[]) => {
+    const available =
+      limitTokens -
+      instructionTokens(systemPrompt, search?.offered(tools) ?? tools);
+    const userTokens = live.reduce(
+      (n, m) => (m.role === "user" ? n + messageTokens(m) : n),
+      0,
+    );
+    if (available < userTokens) throw tooLarge();
+    const spare = available - userTokens;
+    const reserve =
+      runs.length || covered.length ? Math.min(4200, Math.floor(spare / 3)) : 0;
+    const references = o.review
+      ? []
+      : referenceMessages(
+          o.sideHistory,
+          o.importedHistory,
+          Math.floor((spare - reserve) * (live.length > 1 ? 0.5 : 1)),
+          query,
+        );
+    const afterRefs =
+      available - references.reduce((n, m) => n + messageTokens(m), 0);
+    const fitted = fitLive(live, afterRefs - reserve, query);
+    const room = afterRefs - fitted.reduce((n, m) => n + messageTokens(m), 0);
+    const measured = estimateContextTokens(live);
+    const pressure = measured.usageTokens > 0 && measured.tokens > limitTokens;
+    const originalCut = cut;
+    const suffixCost = () =>
+      (priorCosts.at(-1) ?? 0) - (priorCosts[prior.starts[cut] ?? 0] ?? 0);
+    const summaryRoom = () => Math.min(16000, room - suffixCost());
+    const keptBudget = Math.min(
+      DEFAULT_COMPACTION_SETTINGS.keepRecentTokens,
+      Math.floor(room * 0.4),
+    );
+    if (
+      cut < runs.length &&
+      (pressure || suffixCost() + (covered.length ? reserve : 0) > room)
+    ) {
+      do {
+        cut++;
+      } while (cut < runs.length && suffixCost() > keptBudget);
+      const newlyCovered = runs.slice(originalCut, cut);
+      covered.push(...newlyCovered);
+      const id = randomUUID();
+      ctx.record.started({ id, type: "contextCompaction" });
+      summary = await summarize(
+        connection,
+        covered,
+        o.signal,
+        query,
+        o.planFor,
+        countUsage,
+        o.beforeSend,
+      );
+      o.onCompacted?.(summary, newlyCovered.at(-1)?.id ?? null);
+      ctx.record.completed({ id, type: "contextCompaction" });
+    }
+    if (
+      covered.length &&
+      (grounded?.cut !== cut || grounded.tokens > summaryRoom())
+    ) {
+      const message = groundedSummary(
+        summary,
+        covered,
+        query,
+        summaryRoom(),
+        o.planFor,
+      );
+      if (message) grounded = { cut, message, tokens: messageTokens(message) };
+    }
+    return [
+      ...references,
+      ...(grounded ? [grounded.message] : []),
+      ...prior.messages.slice(prior.starts[cut]),
+      ...fitted,
+    ];
+  };
   const agent = newAgent(
     connection,
     systemPrompt,
     tools,
-    prior.messages,
+    [],
     level,
     // Codex's reviewer runs without web search.
     o.review
@@ -841,14 +873,21 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
     // Attach each original only to the model request that first consumes it.
     // Later tool continuations retain the text and answers without replaying bytes.
     async (messages) => {
-      if (messages.at(-1)?.role !== "toolResult") return compact(messages);
+      const prepare = async (batch: typeof messages) => {
+        const result = await compact(batch);
+        await o.beforeSend?.();
+        o.signal.throwIfAborted();
+        return result;
+      };
+      if (!messages.some((m) => m.role === "toolResult"))
+        return prepare(messages);
       // A separate question may have held this batch after the read finished.
       for (const verify of checks) await verify();
       checks.clear();
       const lastAssistant = messages.findLastIndex(
         (m) => m.role === "assistant",
       );
-      return compact(
+      return prepare(
         messages.map((m, i) => {
           if (i >= lastAssistant) return m;
           if (m.role === "toolResult")

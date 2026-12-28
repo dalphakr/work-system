@@ -52,13 +52,11 @@ test("only current prompt attachments reach pi while the project and parent rema
     const request = JSON.parse(Buffer.concat(body).toString());
     // Answers the key check that local.models.connect sends before saving the connection.
     if (!request.stream) {
-      res
-        .writeHead(200, { "Content-Type": "application/json" })
-        .end(
-          JSON.stringify({
-            choices: [{ message: { role: "assistant", content: "OK" } }],
-          }),
-        );
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "OK" } }],
+        }),
+      );
       return;
     }
     requests.push(request);
@@ -224,6 +222,12 @@ test("only current prompt attachments reach pi while the project and parent rema
     id: draft.id,
   });
   const pickedLink = `![${picked.name}](attachment://${picked.id})`;
+  const proof = {
+    sequence: 1,
+    receipt: "current_attachment",
+    asOf: new Date().toISOString(),
+    accessId: randomUUID(),
+  };
   rt.agents.cache = new ConversationCache(
     rt.projects.dir,
     "member",
@@ -233,6 +237,46 @@ test("only current prompt attachments reach pi while the project and parent rema
           workspace: { id: "ws" },
           member: { id: scenario === "account" && read ? "other" : "member" },
         };
+      if (name === "context.assemble") {
+        assert.equal(input.channelId, "channel");
+        assert.equal(
+          input.threadId,
+          scenario === "context-recent" ? undefined : parent,
+        );
+        const context = scenario === "no-context" ? "" : link;
+        return {
+          context,
+          asOf: proof.asOf,
+          cursor: proof,
+          composition: {
+            mode: "full",
+            sensitive: true,
+            coveredUntil: null,
+            characters: context.length,
+            eventCount: 0,
+            threadIds: context ? [parent] : [],
+            omitted: [],
+          },
+        };
+      }
+      if (name === "agentRun.checkPreparedContext") {
+        assert.equal(input.channelId, "channel");
+        assert.equal(
+          input.threadId,
+          scenario === "context-recent" ? undefined : parent,
+        );
+        assert.deepEqual(input.cursor, proof);
+        return {
+          allowed: ![
+            "revoked-before",
+            "revoked",
+            "changed",
+            "metadata",
+            "draft-changed",
+            "account",
+          ].includes(scenario),
+        };
+      }
       if (name === "channel.get")
         return {
           id: "channel",

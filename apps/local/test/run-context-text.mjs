@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { RunLog } from "../src/run-log.ts";
 
-test("the Context handed to the harness stays on the device row and out of the shared entry (04 3-6, 8-11)", () => {
+test("native input echoes never fill a journal receipt or a shared entry (04 3-6, 8-11)", () => {
   const log = new RunLog();
   const handed = "<channel_context>Launch notes</channel_context>";
   const row = log.apply({
@@ -27,7 +27,7 @@ test("the Context handed to the harness stays on the device row and out of the s
     },
   });
   assert.equal(row.entry.kind, "context");
-  assert.equal(row.contextText, `${handed}\n\nSummarize the thread.`);
+  assert.equal(row.contextText, undefined);
   assert.equal(JSON.stringify(row.entry).includes("Launch notes"), false);
 });
 
@@ -70,7 +70,7 @@ test("a context published before the first native message keeps its journal iden
     assert.deepEqual(entry.detail, first.detail);
     assert.ok(entry.revision > first.revision);
   }
-  assert.equal(completed.contextText, "private input");
+  assert.equal(completed.contextText, undefined);
   assert.equal(completed.entry.status, "completed");
   const steer = input(4, "item/completed", "next-input");
   assert.notEqual(steer.entry.seq, first.seq);

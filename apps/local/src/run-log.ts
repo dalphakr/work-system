@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type {
+  localRunJournal,
   RunLogItem,
   RunResolution,
 } from "@work-system/protocol/agent-runs";
@@ -9,8 +10,10 @@ import {
 } from "@work-system/protocol/agent-runs";
 import {
   isRowToolName,
+  publicRunResolution,
   publicRunRowItem,
 } from "@work-system/protocol/run-row-tools";
+import { isTrackedTool } from "@work-system/protocol/tracked-tools";
 import { z } from "zod";
 import { claudeApprovalMethod } from "./claude-requests.ts";
 import type { Fields } from "./codex.ts";
@@ -35,12 +38,18 @@ export const eventSchema = z.object({
   generatedAttachmentId: z.uuid().optional(),
   payload: z.record(z.string(), z.unknown()),
 });
-export type RunEvent = z.infer<typeof eventSchema>;
+export type RunEvent = z.infer<typeof eventSchema> & {
+  // Supplied only to this projection, never part of the persisted event.
+  registered?: ReadonlySet<string>;
+};
 type Row = {
   entry: RunLogItem;
   cursor: number;
   resolution: RunResolution | null;
-  /** The Context handed to the harness. It stays on this device (04 8-11). */
+  /** Filled only by an explicit owner-authorized local journal read. */
+  contextReceipt?: z.output<
+    typeof localRunJournal
+  >["items"][number]["contextReceipt"];
   contextText?: string;
 };
 const obj = (v: unknown): Fields =>
@@ -51,15 +60,6 @@ const text = (v: unknown) =>
   typeof v === "string" ? v : (JSON.stringify(v) ?? "");
 const strings = (v: unknown) =>
   Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];
-// Text parts of a user message's input list, in order.
-const inputText = (v: unknown) =>
-  Array.isArray(v)
-    ? v
-        .map((part) => (typeof part === "string" ? part : str(obj(part).text)))
-        .filter(Boolean)
-        .join("\n\n")
-    : text(v);
-
 function webSearchDetail(item: Fields) {
   const action = obj(item.action);
   const pages: { url: string; title?: string }[] = [];
@@ -252,6 +252,7 @@ export class RunLog {
               : {}),
           ...(p.feedback ? { feedback: str(p.feedback) } : {}),
         };
+        row.resolution = publicRunResolution(row.entry, row.resolution);
       } else row.resolution = { status: "expired", at: e.createdAt };
       row.cursor = e.seq;
       return row;
@@ -316,7 +317,7 @@ export class RunLog {
     )
       group = "notice";
     else group = "unknown";
-    if (m === contextAssembledMethod) this.composition = {};
+    if (m === contextAssembledMethod) this.composition ??= {};
     else if (
       type === "userMessage" &&
       this.composition &&
@@ -391,8 +392,8 @@ export class RunLog {
                 characters: Number(p.characters) || 0,
                 eventCount: Number(p.eventCount) || 0,
                 coveredAt: typeof p.coveredAt === "string" ? p.coveredAt : null,
-                threadIds: strings(p.threadIds),
-                omitted: strings(p.omitted),
+                threadIds: [],
+                omitted: [],
               }
             : composed && prior?.kind === "context"
               ? prior.detail
@@ -476,15 +477,23 @@ export class RunLog {
         prior?.kind === "tool_call"
           ? prior.detail
           : { name: "Tool", status: "running" };
+      const bare = str(i.tool) || str(i.name);
+      // A sparse completion can repeat a bare name without its server.
+      const name =
+        !i.server && d.name.startsWith("mcp__") && d.name.endsWith(`__${bare}`)
+          ? d.name
+          : bare || d.name;
+      const qualify =
+        typeof i.server === "string" &&
+        (isRowToolName(name) ||
+          (isTrackedTool(name, undefined, e.registered) &&
+            i.server !== "work_system"));
       entry = {
         ...base,
         kind: "tool_call",
         detail: {
           ...d,
-          name:
-            isRowToolName(i.tool) && typeof i.server === "string"
-              ? `mcp__${i.server}__${i.tool}`
-              : str(i.tool) || str(i.name) || d.name,
+          name: qualify ? `mcp__${i.server}__${name}` : name,
           status:
             str(i.status) || (m === "item/completed" ? "completed" : d.status),
           ...(i.arguments !== undefined
@@ -540,8 +549,6 @@ export class RunLog {
       this.rows.push(row);
       this.byItem.set(key, row);
     }
-    if (entry.kind === "context")
-      row.contextText = inputText(i.content ?? i.fragments);
     if (entry.kind === "request") this.byRequest.set(rpcKey, row);
     return row;
   }

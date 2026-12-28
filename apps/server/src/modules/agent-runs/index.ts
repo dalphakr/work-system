@@ -28,7 +28,10 @@ import {
   runResolution,
   subagentItemId,
 } from "@work-system/protocol/agent-runs";
-import { publicRunRowItem } from "@work-system/protocol/run-row-tools";
+import {
+  publicRunResolution,
+  publicRunRowItem,
+} from "@work-system/protocol/run-row-tools";
 import { and, asc, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { rewriteConversationLinksForPreview } from "../../agent-private-links.ts";
@@ -46,6 +49,11 @@ import { postThread } from "../conversations/threads.ts";
 import { registerRun } from "../plugins/widget-results.ts";
 import { requireProject } from "../projects/access.ts";
 import { registerActionApproval } from "./actions.ts";
+import {
+  bindRunAccess,
+  ownerContextAllowed,
+  preparedContextAllowed,
+} from "./context-bindings.ts";
 import { deviceHash, lockQueue, matchesDevice } from "./device.ts";
 import { boundImageIds } from "./images.ts";
 import { postingParent } from "./posting-parent.ts";
@@ -587,6 +595,7 @@ async function update(ctx: CommandContext, i: Update) {
       queued &&
       (r.state !== "queued" ||
         (i.state && i.state !== "queued") ||
+        i.contextAccessId !== undefined ||
         i.body !== undefined ||
         i.usage ||
         i.workLog?.length ||
@@ -596,9 +605,22 @@ async function update(ctx: CommandContext, i: Update) {
     )
       throw conflict("Claim the queued prompt before updating its run.");
   }
+  const guarded =
+    (i.contextAccessId ||
+      i.body !== undefined ||
+      i.workLog?.length ||
+      i.state === "completed") &&
+    (await bindRunAccess(ctx, r, i.contextAccessId));
   // Image entries in this update may reference attachments newly bound by its body.
   if (i.body !== undefined) await writeAnswer(ctx, r, i.updateSeq, i.body);
-  const journal = await writeLog(ctx, r, i.workLog ?? [], false);
+  // Do not project protected source IDs or omission hints into shared logs,
+  // including a retry from an older device that still sends them.
+  const entries = (i.workLog ?? []).map((entry) =>
+    guarded && entry.kind === "context"
+      ? { ...entry, detail: { ...entry.detail, threadIds: [], omitted: [] } }
+      : entry,
+  );
+  const journal = await writeLog(ctx, r, entries, false);
   const { lastSeq, newRequests } = journal;
   let cursor = journal.cursor;
   const now = new Date().toISOString();
@@ -868,6 +890,15 @@ async function list(ctx: CommandContext, state: "active" | "recent") {
   }
 }
 async function get(ctx: CommandContext, i: z.output<typeof c.get.input>) {
+  if (i.checkContextAccess) {
+    return {
+      run: null,
+      items: [],
+      nextCursor: 0,
+      hasMore: false,
+      ...(await ownerContextAllowed(ctx, i.answerId, i.checkContextAccess)),
+    };
+  }
   let answer = await findThread(ctx, i.answerId);
   if (!answer || answer.deletedAt) throw missing();
   const [r] = await ctx.db
@@ -909,12 +940,16 @@ async function get(ctx: CommandContext, i: z.output<typeof c.get.input>) {
         .orderBy(asc(log.cursor))
         .limit(i.limit + 1)
     : [];
-  const items = rows.slice(0, i.limit).map((row) => ({
-    entry: publicJournalEntry(runLogItem.parse(row.entry)),
-    resolution:
-      row.resolution === null ? null : runResolution.parse(row.resolution),
-    cursor: row.cursor,
-  }));
+  const items = rows.slice(0, i.limit).map((row) => {
+    const entry = publicJournalEntry(runLogItem.parse(row.entry));
+    const resolution =
+      row.resolution === null ? null : runResolution.parse(row.resolution);
+    return {
+      entry,
+      resolution: publicRunResolution(entry, resolution),
+      cursor: row.cursor,
+    };
+  });
   const images = await boundImageIds(
     ctx,
     r.answerId,
@@ -1011,6 +1046,9 @@ export function register(registry: Registry) {
   registry.register(c.bind, (i, ctx) => bind(ctx, i));
   registry.register(c.update, (i, ctx) => update(ctx, i));
   registry.register(c.get, (i, ctx) => get(ctx, i));
+  registry.register(c.checkPreparedContext, async (i, ctx) => ({
+    allowed: await preparedContextAllowed(ctx, i),
+  }));
   registry.register(c.respond, (i, ctx) => respond(ctx, i));
   registry.onVisibility("agentRun", async (tx, actor, id) => {
     const [r] = await tx

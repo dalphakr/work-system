@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { threadContexts } from "@work-system/db/schema/context";
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import type { CommandContext } from "../../registry.js";
 
 // 04 8-14: the earlier context is stored with the pieces it was built from, so
@@ -89,6 +89,7 @@ export async function rememberPreceding(
   ctx: CommandContext,
   threadId: string,
   pieces: PrecedingPiece[],
+  markdown: string,
 ) {
   const sources = precedingSources(pieces);
   const [saved] = await ctx.db
@@ -106,13 +107,17 @@ export async function rememberPreceding(
   )
     return saved?.builtAt ?? null;
   const values = {
-    preceding: pieces.map((p) => p.text).join("\n"),
+    preceding: markdown,
     precedingSources: sources,
     precedingBuiltAt: new Date(),
   };
   await ctx.db
     .insert(threadContexts)
     .values({ threadId, ...values })
-    .onConflictDoUpdate({ target: threadContexts.threadId, set: values });
+    .onConflictDoUpdate({
+      target: threadContexts.threadId,
+      set: values,
+      setWhere: isNull(threadContexts.precedingEditedBy),
+    });
   return values.precedingBuiltAt;
 }

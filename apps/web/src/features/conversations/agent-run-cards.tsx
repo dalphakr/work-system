@@ -1069,6 +1069,7 @@ export function workLogItems(
   deviceName: string,
   writable: boolean,
   images?: ReadonlyMap<number, RunImageView>,
+  renderContext?: (row: RunRecord) => ReactNode,
 ) {
   const topLevel: WorkLogItem[] = [];
   const children = new Map<string, WorkLogItem[]>();
@@ -1105,6 +1106,7 @@ export function workLogItems(
       childrenOfRow,
       images?.get(row.entry.seq),
     );
+    if (item.type === "context") item.content = renderContext?.(row);
     if (item.type === "tool-call")
       item.confirmation = twoStepConfirmation(rows, index);
     list.push(item);
@@ -1161,13 +1163,11 @@ export function logItem(
         type: "context",
         characters: entry.detail.characters,
         eventCount: entry.detail.eventCount,
-        postIds: entry.detail.threadIds,
-        omitted: entry.detail.omitted,
+        sourceCount: row.legacySourceCount,
         channelContextUpdatedAt: entry.detail.coveredAt
           ? formatExactDateTime(entry.detail.coveredAt)
           : undefined,
         offline: entry.detail.offline,
-        text: row.contextText,
       };
     case "message":
       if (entry.method === "plan")

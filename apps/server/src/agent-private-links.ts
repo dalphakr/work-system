@@ -1,22 +1,88 @@
 import {
   type Conversation,
   type ConversationSpan,
-  conversationAddressHint,
-  conversationSpans,
+  conversationSpans as parseSpans,
+  conversationAddressHintPattern as standardAddresses,
 } from "./conversation-link-spans.ts";
+import { delegatedRead } from "./delegated-posts.ts";
+import { rememberExcerptAccess } from "./modules/agent-runs/context-bindings.ts";
+import { linkedChannelIds } from "./modules/agent-runs/context-revisions.ts";
+import {
+  liveVersions,
+  requested,
+} from "./modules/agent-runs/context-sources.ts";
 import { findThread, visibleChannel } from "./modules/conversations/access.ts";
 import type { CommandContext } from "./registry.ts";
 
 export type { Conversation } from "./conversation-link-spans.ts";
-export {
-  conversationAddressHint,
+export const conversationAddressHintPattern = `${standardAddresses}|channel://`;
+export const conversationAddressHint = new RegExp(
   conversationAddressHintPattern,
-} from "./conversation-link-spans.ts";
+  "i",
+);
+
+function conversationSpans(source: string, found: Map<string, Conversation>) {
+  // The hash route is the same width. All ranges refer to the original Markdown.
+  return parseSpans(source.replace(/channel:\/\//gi, "#/channel/"), found);
+}
 
 const hiddenLabel = "Private conversation";
-type LabelRange = { start: number; end: number; key: string };
+type LabelRange = {
+  start: number;
+  end: number;
+  key: string;
+  span: ConversationSpan;
+};
 
-function conversationLabels(source: string, found: Map<string, Conversation>) {
+async function hiddenLinks(
+  ctx: CommandContext,
+  found: Map<string, Conversation>,
+  inScope?: (conversation: Conversation) => Promise<boolean>,
+) {
+  const access = delegatedRead(ctx);
+  const hidden = new Set<string>();
+  if (!access) {
+    for (const [key, target] of found)
+      if (
+        !(await visible(ctx, target)) ||
+        (inScope && !(await inScope(target)))
+      )
+        hidden.add(key);
+    return hidden;
+  }
+  const threads: string[] = [],
+    channels: string[] = [];
+  for (const [key, target] of found) {
+    if (!target.id || target.id.includes("\0") || target.id.length > 512)
+      hidden.add(key);
+    else (target.kind === "thread" ? threads : channels).push(target.id);
+  }
+  if (threads.length) await access.filter(requested(threads));
+  const live = await liveVersions(ctx, threads);
+  const readable = await linkedChannelIds(ctx, channels);
+  const dependencies: { kind: "channel"; id: string }[] = [];
+  for (const [key, target] of found) {
+    const { kind, id } = target;
+    const allowed =
+      kind === "thread"
+        ? !access.hidden(id) && live.get(id)?.version
+        : readable.has(id);
+    if (!allowed || (inScope && !(await inScope(target)))) hidden.add(key);
+    else if (kind === "thread") access.record(id);
+    else dependencies.push({ kind, id });
+  }
+  // The label itself may be quoted by a future answer, even when a channel
+  // has no posts. Bind the actual visible targets to this run only.
+  if (dependencies.length && ctx.actor.runId)
+    await rememberExcerptAccess(ctx, [], dependencies);
+  return hidden;
+}
+
+function conversationLabels(
+  source: string,
+  found: Map<string, Conversation>,
+  full: boolean,
+) {
   const ranges: LabelRange[] = [];
   for (const span of conversationSpans(source, found)) {
     if (
@@ -28,7 +94,15 @@ function conversationLabels(source: string, found: Map<string, Conversation>) {
         start: span.labelStart,
         end: span.labelEnd,
         key: span.key,
+        span,
       });
+    } else if (full) {
+      const key =
+        span.kind === "link"
+          ? span.key
+          : `${span.target.kind}:${span.target.id}`;
+      if (span.kind === "definition") found.set(key, span.target);
+      ranges.push({ start: span.start, end: span.end, key, span });
     }
   }
   return ranges;
@@ -81,13 +155,7 @@ export async function rewriteConversationLinksForPreview(
   }
   const rewritten = new Map<string, string>();
   if (!parsed.size) return rewritten;
-  const hidden = new Set<string>();
-  for (const [key, conversation] of found)
-    if (
-      !(await visible(ctx, conversation)) ||
-      (inScope && !(await inScope(conversation)))
-    )
-      hidden.add(key);
+  const hidden = await hiddenLinks(ctx, found, inScope);
   for (const [source, spans] of parsed) {
     let result = source;
     for (const span of spans.sort((a, b) => b.start - a.start)) {
@@ -128,7 +196,7 @@ export async function hidePrivateConversationLinks(
   const collect = (item: unknown) => {
     if (typeof item === "string") {
       if (!labels.has(item) && conversationAddressHint.test(item)) {
-        const ranges = conversationLabels(item, found);
+        const ranges = conversationLabels(item, found, !!delegatedRead(ctx));
         if (ranges.length) labels.set(item, ranges);
       }
     } else if (Array.isArray(item)) item.forEach(collect);
@@ -137,13 +205,7 @@ export async function hidePrivateConversationLinks(
   };
   collect(value);
   if (!labels.size) return value;
-  const hidden = new Set<string>();
-  for (const [key, conversation] of found)
-    if (
-      !(await visible(ctx, conversation)) ||
-      (inScope && !(await inScope(conversation)))
-    )
-      hidden.add(key);
+  const hidden = await hiddenLinks(ctx, found, inScope);
   if (!hidden.size) return value;
   const rewrite = (text: string) => {
     let result = text;
@@ -151,9 +213,32 @@ export async function hidePrivateConversationLinks(
     for (const range of [...(labels.get(text) ?? [])].sort(
       (a, b) => b.start - a.start,
     ))
-      if (hidden.has(range.key))
-        result =
-          result.slice(0, range.start) + hiddenLabel + result.slice(range.end);
+      if (hidden.has(range.key)) {
+        const target = found.get(range.key);
+        const read = delegatedRead(ctx);
+        // Run-bound material must not retain a hidden address or link title.
+        // Legacy delegates keep the original 04 9-6 label-only contract.
+        const denied =
+          read &&
+          (ctx.actor.runId ||
+            (target?.kind === "thread" && read.hidden(target.id)));
+        if (denied) {
+          const span = range.span;
+          result =
+            result.slice(0, span.start) +
+            (span.kind === "definition" ? "" : hiddenLabel) +
+            result.slice(span.end);
+        } else if (
+          range.span.kind === "link" &&
+          range.span.labelStart !== undefined &&
+          range.span.labelEnd !== undefined
+        ) {
+          result =
+            result.slice(0, range.start) +
+            hiddenLabel +
+            result.slice(range.end);
+        }
+      }
     return result;
   };
   const replace = (item: unknown): unknown => {

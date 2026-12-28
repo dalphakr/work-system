@@ -8,6 +8,7 @@ import type {
   ClaudePermission,
 } from "./claude-requests.ts";
 import type { Fields, Mcp } from "./codex.ts";
+import { reportedWindow, windowFields } from "./context-budget.ts";
 import {
   type HarnessExecutable,
   verifiedExecutable,
@@ -492,6 +493,7 @@ export type ClaudeImage = { mediaType: string; data: string };
 
 /** What a turn adds to the prompt and the folders Claude Code reads without asking (04 8-15, 13-14, 13-18). */
 export type ClaudeTurnExtras = {
+  beforePrompt?: () => Promise<void>;
   readableDirs?: readonly string[];
   images?: readonly ClaudeImage[];
 };
@@ -674,7 +676,22 @@ export function claudeTurn(
   const requestSetup = () => {
     const next = setupRequests[0];
     if (!next) {
-      sendPrompt();
+      if (!extras.beforePrompt) sendPrompt();
+      else
+        void extras
+          .beforePrompt()
+          .then(() => {
+            if (!stopped && !recovering && proc.stdin.writable) sendPrompt();
+          })
+          .catch((error) => {
+            if (!stopped)
+              actions.finish(
+                error instanceof Error
+                  ? error.message
+                  : "Conversation unavailable.",
+              );
+            stopProcessGroup(proc);
+          });
       return;
     }
     send({
@@ -840,6 +857,10 @@ export function claudeTurn(
         msg.subtype === "init" &&
         typeof msg.session_id === "string"
       ) {
+        if (session && session !== msg.session_id) {
+          actions.finish("Claude Code did not resume the requested session.");
+          return;
+        }
         if (side?.parentSessionId === msg.session_id) {
           actions.finish(
             "Claude did not open an independent side conversation.",
@@ -1474,9 +1495,10 @@ export function claudeTurn(
       !received &&
       code &&
       side?.fallbackPrefix &&
-      /unknown option ['"]?--(?:resume-session-at|fork-session)\b/i.test(
+      (/unknown option ['"]?--(?:resume-session-at|fork-session)\b/i.test(
         diagnostic,
-      )
+      ) ||
+        isResumeRejected(diagnostic))
     ) {
       actions.newSession?.();
       try {
@@ -1635,6 +1657,7 @@ export async function claudeCompact(
   model: string | null,
   onStop: (stop: () => void) => void,
   apiKey?: string,
+  beforeSend?: () => Promise<void>,
 ) {
   const args = [
     "-p",
@@ -1669,7 +1692,8 @@ export async function claudeCompact(
   const timer = setTimeout(() => stopProcessGroup(proc), 10 * 60 * 1000);
   try {
     await new Promise<void>((resolve, reject) => {
-      let compacted = false;
+      let compacted = false,
+        requested = false;
       proc.once("error", () =>
         reject(new Error("Claude Code could not start.")),
       );
@@ -1729,12 +1753,17 @@ export async function claudeCompact(
             );
             return;
           }
-          send({
-            type: "user",
-            message: { role: "user", content: "/compact" },
-            parent_tool_use_id: null,
-            session_id: session,
-          });
+          if (requested) return;
+          requested = true;
+          const write = () =>
+            send({
+              type: "user",
+              message: { role: "user", content: "/compact" },
+              parent_tool_use_id: null,
+              session_id: session,
+            });
+          if (beforeSend) void beforeSend().then(write, reject);
+          else write();
         }
         if (msg.type === "system" && msg.subtype === "compact_boundary")
           compacted = true;
@@ -1911,6 +1940,7 @@ export async function inspectClaude(binary: HarnessExecutable, cwd: string) {
         model: string;
         displayName: string;
         supportedReasoningEfforts: { reasoningEffort: string }[];
+        contextWindow?: number;
       }[];
     }>((resolve, reject) => {
       proc.once("error", reject);
@@ -1946,6 +1976,7 @@ export async function inspectClaude(binary: HarnessExecutable, cwd: string) {
                   models: z.array(
                     z.object({
                       value: z.string(),
+                      ...windowFields,
                       displayName: z.string(),
                       supportedEffortLevels: z.array(z.string()).nullish(),
                     }),
@@ -1974,6 +2005,7 @@ export async function inspectClaude(binary: HarnessExecutable, cwd: string) {
               })),
             models: models.map((m) => ({
               model: m.value,
+              ...(reportedWindow(m) && { contextWindow: reportedWindow(m) }),
               displayName: m.displayName,
               supportedReasoningEfforts: (m.supportedEffortLevels ?? []).map(
                 (reasoningEffort) => ({ reasoningEffort }),
