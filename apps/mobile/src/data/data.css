@@ -50,17 +50,16 @@
   margin: 4px var(--m-gutter);
   border-top: 1px solid var(--m-line);
 }
-.dr-title,
 .dr-mid {
   display: flex;
   min-width: 0;
 }
-:is(.dr-title, .dr-mid) > span:first-child {
+.dr-mid > span:first-child {
   min-width: 2ch;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-:is(.dr-title, .dr-mid) > span:last-child {
+.dr-mid > span:last-child {
   flex: none;
   max-width: 80%;
   overflow: hidden;

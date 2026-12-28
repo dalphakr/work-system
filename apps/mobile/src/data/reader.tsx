@@ -15,7 +15,7 @@ import { RequestError, unavailable } from "../api";
 import { type MenuEntry, useAppleBar } from "../ios";
 import { appleUI } from "../native";
 import { useReaderDiscussion } from "../reader-discussion";
-import { IconButton, Page, Problem } from "../ui";
+import { IconButton, Page, Problem, ReaderTitle } from "../ui";
 import { useApp } from "../workspace";
 
 // A retry after access is restored must recheck canPost independently.
@@ -101,6 +101,7 @@ export function ReaderBar({
   useAppleBar({
     title,
     fixedHeader,
+    middleTitle: true,
     subtitle: context,
     back: goBack,
     actions: [
@@ -127,8 +128,6 @@ export function ReaderBar({
     ],
   });
   if (appleUI) return null;
-  const chars = Array.from(title);
-  const tail = chars.length > 24 ? chars.slice(-19).join("") : "";
   return (
     <header className="f-appbar">
       <IconButton
@@ -142,16 +141,13 @@ export function ReaderBar({
         aria-label={[title, context].filter(Boolean).join(", ")}
       >
         <b>
-          {tail ? (
-            <span className="dr-title">
-              <span>{title.slice(0, -tail.length)}</span>
-              <span>{tail}</span>
-            </span>
-          ) : (
-            <span>{title}</span>
-          )}
+          <ReaderTitle text={title} />
         </b>
-        {context && <small>{context}</small>}
+        {context && (
+          <small>
+            <ReaderTitle text={context} />
+          </small>
+        )}
       </h1>
       {discussion && (
         <button

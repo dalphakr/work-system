@@ -36,7 +36,7 @@ import { messageOf, type Thread } from "./api";
 import { rememberAttachment, useAttachmentReturn } from "./attachment-return";
 import { MessagePerson } from "./channels";
 import { FileLabel } from "./composer-file-lines";
-import { fileCardName } from "./file-card-name";
+import { useFileNameFit } from "./file-card-name";
 import { postedSource, type ReaderSource } from "./files/document-data";
 import { inspect } from "./files/kinds";
 import { ReaderMarkdown } from "./files/report";
@@ -137,36 +137,8 @@ function LargeCardName({ name, names }: { name: string; names: FileNames }) {
   );
 }
 
-let fileMetrics: CanvasRenderingContext2D | null | undefined;
-
 function CardName({ name }: { name: string }) {
-  const element = useRef<HTMLElement>(null);
-  const [parts, setParts] = useState({ at: 0, wrap: false });
-  useLayoutEffect(() => {
-    const label = element.current;
-    if (!label?.closest(".m-post")) return;
-    fileMetrics ??= document.createElement("canvas").getContext("2d");
-    const canvas = fileMetrics;
-    if (!canvas) return;
-    const measure = (text: string) => canvas.measureText(text).width;
-    function fit() {
-      if (!label?.isConnected || !canvas || !label.clientWidth) return;
-      const style = getComputedStyle(label);
-      canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      const next = fileCardName(name, label.clientWidth - 0.5, measure);
-      setParts((old) =>
-        old.at === next.at && old.wrap === next.wrap ? old : next,
-      );
-    }
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(label);
-    document.fonts.addEventListener("loadingdone", fit);
-    return () => {
-      observer.disconnect();
-      document.fonts.removeEventListener("loadingdone", fit);
-    };
-  }, [name]);
+  const { element, parts } = useFileNameFit(name);
   return (
     <b
       ref={element}

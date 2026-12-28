@@ -20,7 +20,7 @@ final class ConversationTitle: UIButton {
     private let heading = UILabel()
     private let context = UILabel()
 
-    init(title: String, subtitle: String?, action: UIAction?) {
+    init(title: String, subtitle: String?, action: UIAction?, middleTitle: Bool) {
         super.init(frame: .zero)
         heading.text = title
         context.text = subtitle
@@ -33,7 +33,7 @@ final class ConversationTitle: UIButton {
         for label in [heading, context] {
             label.textAlignment = .center
             label.adjustsFontForContentSizeCategory = true
-            label.lineBreakMode = .byTruncatingTail
+            label.lineBreakMode = middleTitle ? .byTruncatingMiddle : .byTruncatingTail
             label.isAccessibilityElement = false
             addSubview(label)
         }

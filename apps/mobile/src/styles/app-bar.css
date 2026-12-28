@@ -140,3 +140,19 @@
 .f-appbar .ab-spacer {
   flex: 1;
 }
+
+.ab-title .ab-reader-name {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  white-space: pre;
+  overflow: hidden;
+}
+.f-appbar .ab-title .ab-reader-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.f-appbar .ab-title .ab-reader-name > span:last-child {
+  flex: none;
+  max-width: 75%;
+}

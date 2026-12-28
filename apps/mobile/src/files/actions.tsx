@@ -56,16 +56,20 @@ function SystemHeader({
   context,
   comments,
   items,
+  fixedHeader,
 }: {
   title: string;
   context: string;
   comments: ReturnType<typeof useReaderDiscussion>;
   items: FileAction[][];
+  fixedHeader: boolean;
 }) {
   const ui = useApp();
   useAppleBar({
     title,
     subtitle: context,
+    middleTitle: true,
+    fixedHeader,
     back: ui.back,
     actions: [
       ...(comments
@@ -227,10 +231,12 @@ export function FileHeader({
         context={context}
         comments={comments}
         items={groups}
+        fixedHeader={tools !== undefined}
       />
     );
   return (
     <Header
+      middleTitle
       title={title}
       context={context}
       action={

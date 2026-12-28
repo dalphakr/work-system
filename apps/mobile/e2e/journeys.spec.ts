@@ -1718,6 +1718,16 @@ test("the failed issue owns the retry even while a different reply is being writ
   await expect(label.locator("span:last-child")).toHaveText(/검토요청\.md$/);
   await card.tap();
   await expect(text(page, "June report")).toBeVisible();
+  const title = page.locator(".ab-title b .ab-reader-name");
+  await expect(title).toHaveText(keep);
+  await expect(title.locator("span:last-child")).toHaveText(/검토요청\.md$/);
+  await expect
+    .poll(() =>
+      title
+        .locator("span:last-child")
+        .evaluate((part) => part.scrollWidth <= part.clientWidth + 1),
+    )
+    .toBe(true);
   await button(page, "Back").tap();
   await expect(field(page)).toHaveText(next);
   await phone.fontScale(2.25);

@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef, useState } from "react";
+
 const segmenter =
   typeof Intl.Segmenter === "function"
     ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
@@ -48,4 +50,37 @@ export function fileCardName(
   const minPrefix = name.slice(0, Math.min(at, offsets[4] ?? at));
   const wrap = !at || measure(`${minPrefix}…${name.slice(at)}`) > width;
   return { at, wrap };
+}
+
+let fileMetrics: CanvasRenderingContext2D | null | undefined;
+
+export function useFileNameFit(name: string) {
+  const element = useRef<HTMLElement>(null);
+  const [parts, setParts] = useState({ at: 0, wrap: false });
+  useLayoutEffect(() => {
+    const label = element.current;
+    if (!label) return;
+    fileMetrics ??= document.createElement("canvas").getContext("2d");
+    const canvas = fileMetrics;
+    if (!canvas) return;
+    const measure = (text: string) => canvas.measureText(text).width;
+    function fit() {
+      if (!label?.isConnected || !canvas || !label.clientWidth) return;
+      const style = getComputedStyle(label);
+      canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const next = fileCardName(name, label.clientWidth - 0.5, measure);
+      setParts((old) =>
+        old.at === next.at && old.wrap === next.wrap ? old : next,
+      );
+    }
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(label);
+    document.fonts.addEventListener("loadingdone", fit);
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", fit);
+    };
+  }, [name]);
+  return { element, parts };
 }

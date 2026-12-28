@@ -22,6 +22,7 @@ import {
   useState,
 } from "react";
 import { messageOf } from "./api";
+import { useFileNameFit } from "./file-card-name";
 import { type MenuEntry, useAppleBar } from "./ios";
 import { appleUI, native } from "./native";
 import { useApp } from "./workspace";
@@ -350,8 +351,25 @@ const symbols: Record<string, string> = {
   "Table options": "ellipsis",
   "Show discussion": "bubble.left",
 };
+// Keep both ends of file and data names while retaining a single accessible title.
+export function ReaderTitle({ text }: { text: string }) {
+  const { element, parts } = useFileNameFit(text);
+  return (
+    <span ref={element} className="ab-reader-name" dir="auto">
+      {parts.at ? (
+        <>
+          <span>{text.slice(0, parts.at)}</span>
+          <span>{text.slice(parts.at)}</span>
+        </>
+      ) : (
+        text
+      )}
+    </span>
+  );
+}
 export function Header({
   title,
+  middleTitle,
   context,
   fixedHeader,
   icon: Icon,
@@ -363,6 +381,7 @@ export function Header({
 }: {
   title: string;
   context?: string;
+  middleTitle?: boolean;
   fixedHeader?: boolean;
   icon?: LucideIcon;
   action?: ReactNode;
@@ -387,6 +406,7 @@ export function Header({
     (typeof control?.children === "string" ? control.children : "More");
   useAppleBar({
     title,
+    middleTitle,
     fixedHeader,
     subtitle: context,
     back: onBack ?? back,
@@ -409,9 +429,11 @@ export function Header({
     <>
       <b>
         {Icon && <Icon size={16} aria-hidden />}
-        <span>{title}</span>
+        {middleTitle ? <ReaderTitle text={title} /> : <span>{title}</span>}
       </b>
-      {context && <small>{context}</small>}
+      {context && (
+        <small>{middleTitle ? <ReaderTitle text={context} /> : context}</small>
+      )}
     </>
   );
   return (

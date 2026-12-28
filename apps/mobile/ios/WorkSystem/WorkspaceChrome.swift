@@ -78,6 +78,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let subtitle: String?
         let root: Bool?
         let fixedHeader: Bool?
+        let middleTitle: Bool?
         let back: String?
         let cancel: Bool?
         let tap: String?
@@ -708,11 +709,12 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             button.accessibilityIdentifier = "mobile.back"
             item.leftBarButtonItem = button
         }
-        if bar.root != true && (bar.subtitle != nil || bar.tap != nil) {
+        if bar.root != true && (bar.subtitle != nil || bar.tap != nil || bar.middleTitle == true) {
             let action = bar.tap.map { key in
                 UIAction { [weak self] _ in self?.fire(token, key) }
             }
-            let title = ConversationTitle(title: bar.title, subtitle: bar.subtitle, action: action)
+            let title = ConversationTitle(title: bar.title, subtitle: bar.subtitle, action: action,
+                                          middleTitle: bar.middleTitle == true)
             title.accessibilityUserInputLabels = [bar.title] + (bar.aliases ?? [])
             item.titleView = title
         }
