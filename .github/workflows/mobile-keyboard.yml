@@ -1,58 +1,39 @@
-name: iPhone interaction study
+name: iPhone clean checkout
 on:
   push:
     branches: [test/mobile-system-controls]
-    paths: ["qa/mobile-keyboard/**", ".github/workflows/mobile-keyboard.yml"]
+    paths: [".github/workflows/mobile-keyboard.yml"]
 permissions:
   contents: read
 jobs:
-  keyboard:
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        study: [table, label]
+  resources:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          path: study
+          ref: e2e4446eef37ef41924761f4e9377e94d59d14bc
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          path: product
-          ref: e28d9616206fe01264e6649e652075e70e4b655d
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
-        with:
-          version: 12.23.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22.24.0
-      - name: Build the integrated client with a separate test driver
-        working-directory: product
-        env:
-          MOBILE_STUDY: ${{ matrix.study }}
+      - name: Check the starting state
         run: |
-          pnpm install --frozen-lockfile
-          pnpm --filter @work-system/mobile build
-          pnpm exec playwright install chromium
-          python3 ../study/qa/mobile-keyboard/orders.py
-      - name: Run the interaction scenario on the iPhone simulator
-        working-directory: product
-        env:
-          MOBILE_ARTIFACTS: ${{ runner.temp }}/screens
-          MOBILE_IPHONE_SUITE: ReaderFlow
-        run: bash apps/mobile/scripts/simulator.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
+          test ! -d node_modules
+          test ! -d apps/mobile/dist
+          node --version
+          npm --version
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
-          name: iPhone-interaction-${{ matrix.study }}
-          retention-days: 7
-          path: |
-            ${{ runner.temp }}/screens/attachments/manifest.json
-            ${{ runner.temp }}/screens/attachments/*.png
-            ${{ runner.temp }}/screens/attachments/*.jpg
-            ${{ runner.temp }}/screens/attachments/*.jpeg
-            ${{ runner.temp }}/screens/motion/*.mov
+          languages: swift
+          build-mode: autobuild
+      - uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+      - name: Verify the app resources and dependency lock
+        run: |
+          bundle="apps/mobile/ios/build/Release-iphoneos/Work System.app"
+          test -s "$bundle/Work System"
+          test -s "$bundle/dist/index.html"
+          test -s "$bundle/dist/notices.txt"
+          test -s "$bundle/dist/commands.json"
+          diff -rq apps/mobile/dist "$bundle/dist"
+          git diff --exit-code -- pnpm-lock.yaml
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          upload: never
