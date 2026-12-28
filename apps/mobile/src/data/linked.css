@@ -1,6 +1,7 @@
 .dr-linked {
   overflow-wrap: anywhere;
 }
+.dr-discussions::before,
 .dr-linked + .dr-linked::before {
   content: "";
   display: block;

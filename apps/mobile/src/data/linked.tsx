@@ -57,16 +57,20 @@ function Discussions({ detail }: { detail: Detail }) {
       ? posts.data.threads.map((post) => [post.id, post])
       : [],
   );
+  const visible = threads.filter(({ id }) => {
+    const post = byId.get(id);
+    if (post) return !post.isPrivate && !post.deletedAt;
+    return !posts.isSuccess || !!posts.data.nextBefore;
+  });
+  if (!visible.length) return null;
   return (
-    <section className="dr-linked" aria-label="Discussions">
-      {threads.map(({ id, firstLine: excerpt }) => {
+    <section className="dr-linked dr-discussions" aria-label="Discussions">
+      <h2 className="dr-section">
+        Discussions
+        <small>{visible.length}</small>
+      </h2>
+      {visible.map(({ id, firstLine: excerpt }) => {
         const post = byId.get(id);
-        if (
-          post?.isPrivate ||
-          post?.deletedAt ||
-          (!post && posts.isSuccess && !posts.data.nextBefore)
-        )
-          return null;
         const member =
           post?.authorId && directory.isSuccess
             ? directory.people.get(post.authorId)
