@@ -41,6 +41,7 @@ import { ReaderMarkdown } from "./files/report";
 import { internalLink, readerAddress } from "./links";
 import { firstLine, nameOf, type Route } from "./navigation";
 import { usePostedMentions } from "./posted-mentions";
+import { keepDraftFocus } from "./press";
 import { useOpenLink } from "./reader-navigation";
 import { useLargeReaderText } from "./reader-text";
 import {
@@ -540,6 +541,8 @@ export function DocumentBody({
     <div
       ref={body}
       className="m-markdown"
+      onPointerDownCapture={thread ? keepDraftFocus : undefined}
+      onMouseDownCapture={thread ? keepDraftFocus : undefined}
       data-posted-mentions={mention ? "" : undefined}
       onClickCapture={mention}
       data-large-files={largeFiles || undefined}
