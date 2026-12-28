@@ -110,16 +110,19 @@ export function suggestionRoom(
   return { tight, reserve: Math.max(0, Math.min(minimum, available)) };
 }
 
-// The single filtered match occupies the entire surface. In a group,
-// prefer a heading and one whole result over a cropped second result.
+// A filtered match fills its surface. Keep a third person only when the
+// whole row fits above the caret. Never take that space for the next group.
 export function mentionRoom(
   available: number,
   heading: number,
   first: number,
   second: number,
+  third = 0,
+  insets = 8,
 ) {
   if (!heading) return suggestionRoom(available, 0, first + 2);
-  const rows = first + second + 8;
+  const pair = first + second + insets;
+  const rows = available >= heading + pair + third ? pair + third : pair;
   if (available < first + heading)
     return suggestionRoom(available, heading, rows);
   return suggestionRoom(
@@ -210,17 +213,34 @@ function measureFields(fields: HTMLElement) {
   };
 }
 
+export function suggestionShift(
+  top: number,
+  height: number,
+  viewport: number,
+  heading: number,
+) {
+  if (top < heading || height > viewport - heading) return top - heading;
+  return Math.max(0, top + height - viewport);
+}
+
 export function revealSuggestion(list: HTMLElement, row: HTMLElement) {
   const bounds = list.getBoundingClientRect();
   const item = row.getBoundingClientRect();
   const heading = list.matches(".m-mentions:not([data-tight])")
-    ? (list.querySelector("h3")?.offsetHeight ?? 0)
+    ? (row.parentElement?.querySelector("h3")?.offsetHeight ?? 0)
     : 0;
-  const top = bounds.top + heading + list.clientTop;
-  if (item.top < top || item.height > list.clientHeight - heading)
-    list.scrollTop += item.top - top;
-  else if (item.bottom > bounds.bottom - list.clientTop)
-    list.scrollTop += item.bottom - bounds.bottom + list.clientTop;
+  const shift = suggestionShift(
+    item.top - bounds.top - list.clientTop,
+    item.height,
+    list.clientHeight,
+    heading,
+  );
+  if (shift) list.scrollTop += shift;
+
+  // Arrow keys keep focus and the marked range in the editor.
+  const current = list.querySelector<HTMLOutputElement>(".m-mention-current");
+  const name = row.getAttribute("aria-label");
+  if (current && name && current.value !== name) current.value = name;
 }
 
 // Only scroll the tool strip. scrollIntoView can also move the card and
@@ -424,19 +444,31 @@ export function useComposerLayout(
       const listHeight = panel && list ? list.offsetHeight : 0;
       const extra = root.offsetHeight - card.offsetHeight - listHeight;
       const rest = card.scrollHeight - editor.offsetHeight;
+      const mentions = list?.classList.contains("m-mentions");
+      const enlarged = font >= 24;
+      if (mentions) list?.toggleAttribute("data-enlarged", enlarged);
       const rows = list?.querySelectorAll<HTMLElement>(".m-row");
       const title = list?.querySelector("h3");
-      const heading = title
-        ? Number.parseFloat(getComputedStyle(title).lineHeight) + 12
+      const style = title && getComputedStyle(title);
+      // Even when hidden in tight space, use the normal heading metrics
+      // so we can bring it back on the next viewport or font change.
+      const heading = style
+        ? Number.parseFloat(style.lineHeight) +
+          Number.parseFloat(style.paddingTop) +
+          Number.parseFloat(style.paddingBottom)
         : 0;
       const aboveLine = space - extra - rest - line;
       const { reserve, tight } =
-        rows?.[0] && list?.classList.contains("m-mentions")
+        rows?.[0] && mentions
           ? mentionRoom(
               aboveLine,
               heading,
               rows[0].offsetHeight,
               rows[1]?.offsetHeight ?? 0,
+              rows[2]?.parentElement?.classList.contains("m-mention-people")
+                ? rows[2].offsetHeight
+                : 0,
+              enlarged ? 8 : 10,
             )
           : suggestionRoom(
               aboveLine,
@@ -548,7 +580,12 @@ export function useComposerLayout(
       contents.observe(tail, {
         attributeFilter: ["hidden", "data-delivery-keyboard"],
       });
-    if (list) contents.observe(list, { childList: true });
+    if (list)
+      contents.observe(list, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
     if (actions) contents.observe(actions, { childList: true });
     // Pinned uploads use display: contents. Their own box does not resize
     // when a blocked send adds a line inside the attachment tile.

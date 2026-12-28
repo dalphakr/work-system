@@ -1,11 +1,31 @@
-/* Only the visible picker owns this detent, including when editing a post. */
+/* The native top inset ends at the navigation bar. In the web shell
+   the app bar occupies its own row. The host already resizes for the IME. */
 .m-sheet:not(.f-dialog):has(
   > .m-sheet-panel > .m-sheet-body:not([hidden]) > .m-file-picker
 ) {
-  max-height: calc(100dvh - var(--safe-top) - 10px);
+  --picker-nav-end: var(--safe-top);
+  --picker-height: calc(100dvh - var(--picker-nav-end) - var(--m-gap));
+  max-height: var(--picker-height);
+}
+.m-shell:has(.f-appbar)
+  + .m-sheet:not(.f-dialog):has(
+    > .m-sheet-panel > .m-sheet-body:not([hidden]) > .m-file-picker
+  ) {
+  --picker-nav-end: calc(var(--safe-top) + var(--m-appbar));
+}
+/* Keep the bar under the scrim without exposing a strip of the transcript. */
+.m-sheet:has(
+  > .m-sheet-panel > .m-sheet-body:not([hidden]) > .m-file-picker
+)::backdrop {
+  background:
+    linear-gradient(var(--m-scrim) 0 0),
+    linear-gradient(
+      transparent var(--picker-nav-end),
+      var(--m-canvas) var(--picker-nav-end)
+    );
 }
 .m-sheet-panel[data-large]:has(> .m-sheet-body:not([hidden]) > .m-file-picker) {
-  height: calc(100dvh - var(--safe-top) - 10px);
+  height: var(--picker-height);
 }
 .m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .m-file-picker)
   > .m-sheet-grab {
@@ -31,8 +51,8 @@
   border-radius: 50%;
   background: radial-gradient(
     circle,
-    var(--m-press-raised) 14px,
-    transparent 15px
+    var(--m-press-raised) 14.5px,
+    transparent 15.5px
   );
 }
 

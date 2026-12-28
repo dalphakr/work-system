@@ -9,6 +9,7 @@ import {
   issueFieldFit,
   mentionRoom,
   suggestionRoom,
+  suggestionShift,
   uploadRoom,
 } from "../src/composer-layout.ts";
 
@@ -90,6 +91,28 @@ test("mention groups keep a sticky heading and the filtered result yields space 
   });
   assert.deepEqual(mentionRoom(110, 0, 56, 0), { tight: false, reserve: 58 });
   assert.deepEqual(mentionRoom(72, 36, 56, 56), { tight: true, reserve: 72 });
+});
+
+test("three people clear the caret and the compact list yields a whole row", () => {
+  assert.deepEqual(mentionRoom(235, 28, 48, 48, 48, 10), {
+    tight: false,
+    reserve: 182,
+  });
+  assert.equal(mentionRoom(182, 28, 48, 48, 48, 10).reserve, 182);
+  assert.equal(mentionRoom(181, 28, 48, 48, 48, 10).reserve, 134);
+  assert.equal(mentionRoom(196, 28, 48, 48, 70, 10).reserve, 134);
+  assert.equal(mentionRoom(156, 36, 56, 56, 56).reserve, 156);
+  assert.equal(mentionRoom(212, 36, 56, 56, 56).reserve, 212);
+});
+
+test("keyboard navigation clears the active group heading in both directions", () => {
+  assert.equal(suggestionShift(14, 44, 180, 20), -6);
+  assert.equal(suggestionShift(20, 44, 180, 20), 0);
+  assert.equal(suggestionShift(20, 48, 180, 28), -8);
+  assert.equal(suggestionShift(144, 44, 180, 20), 8);
+  assert.equal(suggestionShift(36, 114, 154, 36), 0);
+  assert.equal(suggestionShift(100, 140, 154, 36), 64);
+  assert.equal(suggestionShift(0, 56, 56, 0), 0);
 });
 
 test("a following draft gives the newest failure room without losing its last two lines", () => {
