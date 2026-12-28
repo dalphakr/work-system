@@ -139,6 +139,7 @@ test("reply pages exchange only the two positions of an inverted, verified turn"
   const key = entry(scoped, answerId).replayPromptKey;
   assert.ok(key);
   assert.equal(entry(scoped, promptId).replayPromptKey, key);
+  assert.doesNotMatch(JSON.stringify(scoped), /replayPromptEdited/);
   assert.equal(entry(scoped, middle).replayPromptKey, undefined);
   assert.deepEqual(
     scoped.posts.map((e) => e.post),
@@ -250,9 +251,59 @@ test("reply pages exchange only the two positions of an inverted, verified turn"
   assert.equal((await frozen()).replyPairs, undefined);
   const newer = await page(replay);
   assert.notEqual(entry(newer, promptId).replayPromptKey, key);
+  // A legacy revision increment alone cannot prove a body edit.
+  assert.doesNotMatch(JSON.stringify(newer), /replayPromptEdited/);
   assert.equal(
     entry(newer, answerId).replayPromptKey,
     entry(newer, promptId).replayPromptKey,
+  );
+  await call("thread.update", {
+    threadId: promptId,
+    body: "A revised schedule",
+  });
+  const edited = await page(replay);
+  assert.equal(entry(edited, promptId).replayPromptEdited, true);
+  assert.equal(entry(edited, answerId).replayPromptEdited, undefined);
+  assert.equal(entry(edited, promptId).post.edited_at, null);
+  const unscoped = await page();
+  assert.deepEqual(
+    edited.posts.map((e) => e.post),
+    unscoped.posts.map((e) => e.post),
+  );
+  assert.doesNotMatch(JSON.stringify(unscoped), /replayPromptEdited/);
+  assert.doesNotMatch(
+    JSON.stringify(await page({ replayThreadId: child })),
+    /replayPromptEdited/,
+  );
+  const other = await db.transaction((tx) =>
+    registry.commands
+      .get("cache.exportChannel")
+      .run(
+        { channelId, limit: 50, ...replay },
+        context(tx, { ...actor, memberId: peer, role: "member" }),
+      ),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(other),
+    /replayPromptEdited|A revised schedule/,
+  );
+  const live = await remoteConversation(device, threadId, channelId);
+  assert.deepEqual(
+    [...live.editedPrompts],
+    [[promptId, entry(edited, promptId).replayPromptKey]],
+  );
+  assert.doesNotMatch(
+    await readFile(await device.threadFilePath(threadId), "utf8"),
+    /replayPromptEdited|replayPromptKey|Edited prompt/,
+  );
+  const previous = await frozen();
+  assert.equal(
+    previous.history.find((p) => p.postId === promptId).text,
+    "Follow-up",
+  );
+  assert.doesNotMatch(
+    JSON.stringify(previous),
+    /A revised schedule|replayPromptEdited/,
   );
   await db
     .update(threads)
@@ -260,6 +311,7 @@ test("reply pages exchange only the two positions of an inverted, verified turn"
     .where(eq(threads.id, promptId));
   const removed = await page(replay);
   assert.equal(entry(removed, promptId), undefined);
+  assert.doesNotMatch(JSON.stringify(removed), /replayPromptEdited/);
   assert.equal(entry(removed, answerId).replayPromptKey, undefined);
   assert.equal((await frozen()).replyPairs, undefined);
 

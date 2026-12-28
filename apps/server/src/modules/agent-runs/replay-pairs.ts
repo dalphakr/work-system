@@ -125,8 +125,13 @@ export async function annotateReplay(
       entry.post.ai_thread_id !== threadId
     )
       continue;
-    if (row.agentPostKind === "prompt")
+    if (row.agentPostKind === "prompt") {
       entry.replayPromptKey = promptKey(ctx, threadId, row);
+      // Only the owner of this visible prompt needs the edit fact. Neither
+      // a sync counter nor an answer timestamp proves a change to its body.
+      if (row.bodyEditedAt && !row.sourceThreadId)
+        entry.replayPromptEdited = true;
+    }
     if (row.agentPostKind === "answer") answers.set(row.id, { entry, row });
   }
   for (const pair of await replayPairs(ctx, [...answers.keys()])) {

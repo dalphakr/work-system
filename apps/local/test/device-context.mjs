@@ -318,6 +318,7 @@ async function device(t, kind) {
           ...(input.replayThreadId === root.id &&
             p.replayPromptKey && {
               replayPromptKey: p.replayPromptKey,
+              replayPromptEdited: p.replayPromptEdited,
               agentPostKind: p.agentPostKind,
             }),
           post: {
@@ -3653,10 +3654,19 @@ for (const kind of ["codex", "claude", "work-system"]) {
       );
       assert.ok(d.server.prepared.at(-1).cursor.accessId);
       const next = await send("Resume after verification");
-      assert.doesNotMatch(
-        JSON.stringify(next),
-        /Earlier answers are historical/,
+      assert.equal(
+        count(JSON.stringify(next), "Earlier answers are historical."),
+        kind === "work-system" ? 1 : 0,
       );
+      assert.equal(state.read(root.id).saved.revisedHistory, true);
+      await d.restart();
+      process.env.WS_CONTEXT_MODE = "reject";
+      const fallback = JSON.stringify(
+        await send("Full replay after a restart"),
+      );
+      assert.equal(count(fallback, "Earlier answers are historical."), 1);
+      assert.equal(count(fallback, answer.body), 1);
+      assert.doesNotMatch(fallback, /Imported question|\[Edited prompt\]/);
       if (kind === "codex")
         assert.deepEqual(
           next.map((m) => m.method),
@@ -3783,4 +3793,158 @@ test("a changed live prefix stops manual compaction and can still rebuild on the
   answer.replayPromptKey = prompt.replayPromptKey;
   const fresh = await send("Use the revised prefix");
   assertTurn(fresh, prompt.body, answer.body);
+});
+
+async function editedImport(t, kind, setup = () => {}) {
+  const d = await device(t, kind);
+  const { root, prompt, answer, middle } = remoteTurn(d);
+  prompt.body = "Schedule the release on Friday";
+  prompt.replayPromptEdited = true;
+  answer.body = "The release is on Tuesday";
+  setup({ d, prompt, answer, middle });
+  const ref = await d.cmd("start", {
+    ...d.agent(),
+    channelId,
+    remoteThreadId: root.id,
+    prompt: "Read the current schedule",
+  });
+  return { d, root, prompt, answer, middle, ref };
+}
+
+for (const kind of ["codex", "claude", "work-system"]) {
+  test(
+    kind +
+      ": a direct private import labels an edited prompt on each full input only",
+    async (t) => {
+      const { d, root, prompt, answer, ref } = await editedImport(t, kind);
+      const first = await d.done(ref);
+      const verify = (rows) => {
+        const text = JSON.stringify(rows);
+        assert.equal(count(text, "[Edited prompt]"), 1);
+        assert.equal(count(text, "Earlier answers are historical."), 1);
+        assert.equal(count(text, prompt.body), 1);
+        assert.equal(count(text, answer.body), 1);
+        assert.ok(text.indexOf("[Edited prompt]") < text.indexOf(prompt.body));
+        assert.doesNotMatch(text, /replayPromptEdited|replayPromptKey/);
+      };
+      verify(await d.rows());
+      const checkpoint = d.store.retries.checkpoints.read(root.id).saved;
+      assert.equal(checkpoint.revisedHistory, true);
+      assert.ok(checkpoint.cursor.receipt);
+      assert.deepEqual(checkpoint.replay, [answer.id]);
+      const raw = await readFile(await d.cache.threadFilePath(root.id), "utf8");
+      assert.doesNotMatch(
+        raw,
+        /Edited prompt|replayPromptEdited|replayPromptKey/,
+      );
+      assert.equal(
+        d.store.remoteReplies(root.id).find((p) => p.id === prompt.id).body,
+        prompt.body,
+      );
+      d.synced(first);
+      await d.restart();
+      let before = (await d.rows()).length;
+      await d.reply(root.id, "Recheck the decision");
+      const next = (await d.rows()).slice(before);
+      if (kind === "work-system") verify(next);
+      else
+        assert.doesNotMatch(
+          JSON.stringify(next),
+          /Earlier answers are historical|Edited prompt|on Tuesday|on Friday/,
+        );
+      before = (await d.rows()).length;
+      process.env.WS_CONTEXT_MODE = "reject";
+      await d.reply(root.id, "Require a full input");
+      verify((await d.rows()).slice(before));
+    },
+  );
+}
+
+test("a withdrawn answer cannot be reintroduced by an edit fact", async (t) => {
+  const { d, root, answer, ref } = await editedImport(
+    t,
+    "codex",
+    ({ d, answer }) => {
+      d.server.missing = answer.id;
+    },
+  );
+  await d.done(ref);
+  assert.doesNotMatch(
+    JSON.stringify(await d.rows()),
+    /on Tuesday|Earlier answers are historical/,
+  );
+  assert.ok(d.store.retries.checkpoints.redacted(root.id).has(answer.id));
+  assert.equal(
+    d.store.retries.checkpoints.read(root.id).saved.revisedHistory,
+    undefined,
+  );
+});
+
+test("an edit fact from a stale live prompt fails before injection", async (t) => {
+  const { d, ref } = await editedImport(t, "codex", ({ d, prompt }) => {
+    d.server.onPrepare = () => {
+      prompt.replayPromptKey = "9".repeat(64);
+    };
+  });
+  await d.done(ref, "failed");
+  assert.ok(
+    !(await d.rows()).some((r) =>
+      ["input", "thread/inject_items"].includes(r.method),
+    ),
+  );
+});
+
+test("manual compaction keeps the private history qualification across a new full input", async (t) => {
+  const { d, root, ref, answer } = await editedImport(t, "codex");
+  d.synced(await d.done(ref));
+  const id = root.id;
+  const pending = await d.cmd("compact", {
+    threadId: id,
+    requestId: randomUUID(),
+  });
+  const result = await until(async () =>
+    (await d.cmd("read", { threadId: id })).compactions.find(
+      (c) => c.id === pending.id && c.state !== "running",
+    ),
+  );
+  assert.equal(result.state, "completed", result.error);
+  const before = (await d.rows()).length;
+  process.env.WS_CONTEXT_MODE = "reject";
+  await d.reply(id, "Read after compaction");
+  const text = JSON.stringify((await d.rows()).slice(before));
+  assert.equal(count(text, "Earlier answers are historical."), 1);
+  assert.equal(count(text, answer.body), 1);
+});
+
+test("an older server can retain a proven history warning without attributing an edit to a specific prompt", async (t) => {
+  const { d, root, prompt, answer, ref } = await editedImport(t, "work-system");
+  d.synced(await d.done(ref));
+  delete prompt.replayPromptEdited;
+  await d.restart();
+  const before = (await d.rows()).length;
+  await d.reply(root.id, "Use the same history");
+  const text = JSON.stringify((await d.rows()).slice(before));
+  assert.equal(count(text, "Earlier answers are historical."), 1);
+  assert.doesNotMatch(text, /Edited prompt/);
+  assert.equal(count(text, answer.body), 1);
+});
+
+test("an edited answer flag or an unmarked question cannot create an edit warning", async (t) => {
+  const { d, root, ref } = await editedImport(
+    t,
+    "codex",
+    ({ prompt, answer }) => {
+      delete prompt.replayPromptEdited;
+      answer.replayPromptEdited = true;
+    },
+  );
+  await d.done(ref);
+  assert.doesNotMatch(
+    JSON.stringify(await d.rows()),
+    /Edited prompt|Earlier answers are historical/,
+  );
+  assert.equal(
+    d.store.retries.checkpoints.read(root.id).saved.revisedHistory,
+    undefined,
+  );
 });

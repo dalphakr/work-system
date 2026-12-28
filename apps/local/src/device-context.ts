@@ -392,11 +392,15 @@ export class DeviceContext {
   private dispatched = false;
   private reviewText?: string;
   private readonly reviewId?: string;
-  // The old aggregate cannot identify which prompt was edited. Label
-  // the recovered answers together without changing any source message.
+  private editedPrompts: RemoteReplay["editedPrompts"] = new Map();
+  private revisedHistory = false;
+  private readonly nativeResume: boolean;
+
+  // A previous recovery can establish a revision without identifying the
+  // affected question. The warning confers no access and implies no timing.
   get revisionNotice() {
-    return this.revisedPrefix
-      ? "Earlier answers are historical. Do not read them as replies to revised prompts."
+    return this.revisedHistory && (!this.nativeResume || this.newSession)
+      ? "Earlier answers are historical. They may refer to different wording."
       : undefined;
   }
   get reviewReference() {
@@ -516,6 +520,9 @@ export class DeviceContext {
     this.restored = restored;
     this.store = store;
     this.thread = thread;
+    // Codex assigns its new session ID between history injection and the
+    // user turn. Both preflights belong to the same fresh delivery.
+    this.nativeResume = !!thread.sessionId && thread.harness !== "work-system";
     this.revision = this.state.revision(thread.id);
     this.savedHistory = this.state.read(thread.id)?.saved?.historyProof;
     this.run = run;
@@ -625,12 +632,25 @@ export class DeviceContext {
   }
   get messages() {
     const hidden = this.state.redacted(this.thread.id);
-    return this.remote.filter(
+    const visible = this.remote.filter(
       (m) =>
         !hidden.has(m.metadata.thread_id) ||
         (m.role === "assistant" &&
           !this.thread.side &&
           this.authorized?.answers.has(m.metadata.thread_id)),
+    );
+    // Only the adapter sees this label. Cache lines, the frozen branch,
+    // local runs and all receipt hashes retain the original text.
+    if (!this.editedPrompts.size) return visible;
+    return visible.map((m) =>
+      this.editedPrompts.has(m.metadata.thread_id)
+        ? {
+            ...m,
+            content: m.content.map((part, i) =>
+              i ? part : { ...part, text: `[Edited prompt]\n${part.text}` },
+            ),
+          }
+        : m,
     );
   }
   get side(): SideBoundary | undefined {
@@ -661,6 +681,8 @@ export class DeviceContext {
     this.store.saveThread(this.thread, false);
   }
   private scrub() {
+    this.revisedHistory = false;
+    this.editedPrompts = new Map();
     this.revisedPrefix = undefined;
     this.intactParent = undefined;
     this.authorized = undefined;
@@ -840,6 +862,7 @@ export class DeviceContext {
     const t = this.thread;
     let authorizedSide = t.side;
     let raw: CacheMessage[] | undefined;
+    let edits: RemoteReplay["editedPrompts"];
     if (!this.cache) {
       if (t.imported) throw unavailable();
       return;
@@ -847,6 +870,7 @@ export class DeviceContext {
     // The import path has just authenticated and materialized the root. On
     // subsequent restores validate it again, never read a stale file alone.
     if (this.restored) {
+      edits = this.restored.editedPrompts;
       this.sidePairs = this.restored.sidePairs;
       this.remote = this.restored.messages;
       this.restored = undefined;
@@ -887,6 +911,7 @@ export class DeviceContext {
         if (drift) this.scrub();
         this.store.saveThread(t, false);
       }
+      edits = fresh.editedPrompts;
       raw = fresh.rows;
       this.sidePairs = fresh.sidePairs;
       this.remote = fresh.messages;
@@ -910,6 +935,24 @@ export class DeviceContext {
       raw ?? this.remote,
     );
     this.remote = downloaded(this.store, t, this.remote);
+    this.editedPrompts = edits;
+    if (edits.size) {
+      const hidden = this.state.redacted(t.id);
+      const selected = new Map<string, string>();
+      for (const m of this.remote) {
+        const id = m.metadata.thread_id;
+        const key = edits.get(id);
+        if (key && !hidden.has(id)) selected.set(id, key);
+      }
+      this.editedPrompts = selected;
+    }
+    this.revisedHistory = !!(
+      this.revisedPrefix ||
+      this.editedPrompts.size ||
+      this.state.read(t.id)?.saved?.revisedHistory
+    );
+    // First imports learn about edits after the initial budget calculation.
+    if (this.revisionNotice) this.setWindow(this.modelWindow);
     // A previously restored answer may be absent from the stored visible
     // subset. Its authenticated projection also participates in the order
     // check, so an old inverted native session cannot silently resume.
@@ -1611,6 +1654,11 @@ export class DeviceContext {
       binding: binding(this.thread, this.run),
       boundary: this.run.nativeBoundaryId,
       imported: this.cacheDigest,
+      ...(this.revisedHistory &&
+        this.replay.length &&
+        this.staged?.contextCursor?.accessId && {
+          revisedHistory: true as const,
+        }),
       replay: this.replay,
       frozen: this.frozen,
       maxCharacters: this.maxCharacters,
@@ -1636,20 +1684,29 @@ export class DeviceContext {
       allowed = await currentProof(this.post, this.destination, cursor);
       // The prepared receipt binds the answer versions and their sources.
       // Owner prompts in the excluded AI thread need a separate live read.
-      if (allowed && this.revisedPrefix) {
+      if (allowed && this.revisionNotice) {
         if (!this.cache || !this.cacheDigest) throw unavailable();
         const t = this.thread;
         const fresh = await remoteConversation(this.cache, t.id, t.channelId);
-        const { latest } = this.revisedPrefix;
+        const latest = this.revisedPrefix?.latest;
         if (
-          !matchesDownload(this.store, t, fresh, this.cacheDigest) ||
-          historyProjection(
-            t,
-            this.cache,
-            undefined,
-            fresh.messages,
-            latest.through,
-          )?.digest !== latest.digest
+          (t.side
+            ? fresh.side?.parentAiThreadId !== t.side.parentAiThreadId ||
+              fresh.root.parentThreadId !== t.parentThreadId ||
+              digest(downloaded(this.store, t, fresh.messages)) !==
+                digest(this.remote)
+            : !matchesDownload(this.store, t, fresh, this.cacheDigest)) ||
+          [...this.editedPrompts].some(
+            ([id, key]) => fresh.editedPrompts.get(id) !== key,
+          ) ||
+          (latest &&
+            historyProjection(
+              t,
+              this.cache,
+              undefined,
+              fresh.messages,
+              latest.through,
+            )?.digest !== latest.digest)
         )
           throw unavailable();
       }

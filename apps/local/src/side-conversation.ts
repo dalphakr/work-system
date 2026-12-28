@@ -73,7 +73,11 @@ export const sideBoundary = z.object({
 });
 export type SideBoundary = z.infer<typeof sideBoundary>;
 
-export type RemoteReplay = { messages: CacheMessage[]; sidePairs: ReplyPair[] };
+export type RemoteReplay = {
+  messages: CacheMessage[];
+  sidePairs: ReplyPair[];
+  editedPrompts: ReadonlyMap<string, string>;
+};
 
 // Keep the uploaded and persisted boundary in its original order. A live
 // correction is a delivery projection of those exact posts only.
@@ -189,11 +193,12 @@ export async function remoteConversation(
         };
     }
     const rows = await view.history(id, channelId);
-    const pairs = order.pairs(rows, cache.owner);
+    const { pairs, editedPrompts } = order.evidence(rows, cache.owner);
     return {
       root,
       side,
       sidePairs,
+      editedPrompts,
       pairs,
       rows,
       messages: orderReplies(rows, pairs, (m) => m.metadata.thread_id),

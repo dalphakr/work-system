@@ -83,6 +83,7 @@ export const cacheExportEntry = z.object({
   authorId: id.nullable().optional(),
   agentPostKind: z.enum(["thread", "prompt", "answer"]).nullable().optional(),
   // Owner replay only. Never part of cachePostLine or a live event.
+  replayPromptEdited: z.literal(true).optional(),
   replayPromptKey: z
     .string()
     .regex(/^[0-9a-f]{64}$/)

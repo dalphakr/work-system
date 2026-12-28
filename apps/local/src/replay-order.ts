@@ -43,7 +43,7 @@ export class ReplayOrder {
   readonly threadId: string;
   private readonly keys = new Map<
     string,
-    { key: string; kind: "prompt" | "answer" }
+    { key: string; kind: "prompt" | "answer"; edited: boolean }
   >();
   constructor(threadId: string) {
     this.threadId = threadId;
@@ -58,9 +58,14 @@ export class ReplayOrder {
       key &&
       (kind === "prompt" || kind === "answer")
     )
-      this.keys.set(post.id, { key, kind });
+      this.keys.set(post.id, {
+        key,
+        kind,
+        edited: kind === "prompt" && entry.replayPromptEdited === true,
+      });
   }
-  pairs(messages: CacheMessage[], owner: string) {
+  evidence(messages: CacheMessage[], owner: string) {
+    const editedPrompts = new Map<string, string>();
     const groups = new Map<string, CacheMessage[]>();
     for (const message of messages) {
       const m = message.metadata;
@@ -76,6 +81,10 @@ export class ReplayOrder {
         m.thread_id === this.threadId
       )
         continue;
+      // An edit belongs to the prompt alone. Never infer an answer or
+      // change ordering from the edit flag.
+      if (evidence.edited && message.role === "user" && !m.agent)
+        editedPrompts.set(m.thread_id, evidence.key);
       const group = groups.get(evidence.key) ?? [];
       group.push(message);
       groups.set(evidence.key, group);
@@ -88,6 +97,6 @@ export class ReplayOrder {
       if (p && a && p.parent_id === a.parent_id && p.posted_at === a.posted_at)
         pairs.push({ promptId: p.thread_id, answerId: a.thread_id });
     }
-    return pairs;
+    return { pairs, editedPrompts };
   }
 }

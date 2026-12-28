@@ -17,6 +17,8 @@ export type HistoryProof = z.output<typeof historyProof>;
 
 const checkpoint = z.object({
   historyProof: historyProof.optional(),
+  // Presentation only. This never authorizes a post or a session.
+  revisedHistory: z.literal(true).optional(),
   cursor: contextCursor.optional(),
   sensitive: z.boolean(),
   ownerOnly: z.boolean().optional(),
