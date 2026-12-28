@@ -188,6 +188,11 @@ test("channel managers archive, restore and move channels and project owners cho
   )?.archivedAt;
   assert.ok(archiveTime, "the archived room has a recorded archive time");
   assert.equal(new Date(archiveTime).toISOString(), archiveTime);
+  assert.equal(archived.archivedAt, archiveTime);
+  const archivedDetails = await plain.run("channel.get", {
+    channelId: translation.id,
+  });
+  assert.equal(archivedDetails.archivedAt, archiveTime);
   assert.ok(
     directory
       .filter((room) => !room.archived)
@@ -249,6 +254,16 @@ test("channel managers archive, restore and move channels and project owners cho
   });
   assert.equal(restored.archived, false);
   assert.equal(restored.isMain, true);
+  assert.equal(Object.hasOwn(restored, "archivedAt"), false);
+  const activeDetails = await plain.run("channel.get", {
+    channelId: restored.id,
+  });
+  assert.equal(Object.hasOwn(activeDetails, "archivedAt"), false);
+  const activeInDirectory = (
+    await plain.run("channel.list", { archived: true })
+  ).find(({ id }) => id === restored.id);
+  assert.ok(activeInDirectory);
+  assert.equal(Object.hasOwn(activeInDirectory, "archivedAt"), false);
   assert.deepEqual(await updatedSince(before), [translation.id]);
   assert.deepEqual(
     await participants(translation.id),
