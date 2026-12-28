@@ -779,7 +779,7 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   gap: 6px;
   padding: 2px 10px;
   border-radius: 999px;
-  color: var(--m-ink-2);
+  color: color-mix(in srgb, var(--m-ink-2) 94%, var(--m-ink));
   font: var(--t-label);
   font-size: min(0.875rem, 21px);
   line-height: min(1.25rem, 30px);
@@ -1117,15 +1117,6 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 }
 .m-writing[data-short]::before {
   content: attr(data-short-placeholder);
-}
-.m-compose[data-issue] .m-compose-token[data-kind="file"] {
-  font-weight: inherit;
-  padding: 0;
-  box-shadow: none;
-  background: transparent;
-}
-.m-compose[data-issue] .m-compose-token[data-kind="file"]::before {
-  display: none;
 }
 /* The fallback keeps the dialog's accessible name. Nested pickers have
    their own live sheet body and keep their navigation controls. */

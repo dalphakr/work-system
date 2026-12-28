@@ -28,7 +28,6 @@ const {
 } = await import("../src/composer-delivery.tsx");
 const { UploadStrip } = await import("../src/composer-uploads.tsx");
 
-const origin = "https://workspace.example.test";
 function message(body: string): Delivery {
   return {
     id: randomUUID(),
@@ -50,7 +49,6 @@ test("each discarded send keeps its place as another post arrives and a retry fa
       body: `[@Rin](member://${randomUUID()}) please check this.`,
       files: [attachment],
     }),
-    origin,
   );
   const first = { request: message(original), error: "Offline." };
   const second = { request: message("Another reply"), error: "Offline." };

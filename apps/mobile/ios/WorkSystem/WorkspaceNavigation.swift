@@ -104,30 +104,35 @@ final class ConversationTitle: UIButton {
 /// on older systems. The presentation point never changes the hit region.
 final class WorkspaceMenuAnchor: UIButton {
     var receivesTouches = false
-    var composerTop: CGFloat? {
-        didSet {
-            preferredMenuElementOrder = composerTop == nil ? .automatic : .fixed
-        }
-    }
+    private var attachment: CGPoint?
+
     override var canBecomeFocused: Bool { receivesTouches && super.canBecomeFocused }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         receivesTouches && super.point(inside: point, with: event)
     }
 
-    override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
+    func place(above composerTop: CGFloat?) {
+        attachment = nil
+        preferredMenuElementOrder = composerTop == nil ? .automatic : .fixed
         guard let top = composerTop, let host = superview, let window,
-              top.isFinite, top <= frame.minY else {
-            return super.menuAttachmentPoint(for: configuration)
-        }
+              top.isFinite, top <= frame.minY else { return }
         let anchor = CGPoint(x: frame.midX, y: top - 8)
         let available = host.convert(anchor, to: window).y - window.safeAreaInsets.top
         // Four native actions and the section break occupy about 250 pt at
         // the default size. Let UIKit position a larger menu from the + button
         // when there isn't room above the card, without dismissing the keyboard.
         let height = UIFontMetrics(forTextStyle: .body).scaledValue(for: 250, compatibleWith: traitCollection)
-        guard available >= max(250, height) else {
-            return super.menuAttachmentPoint(for: configuration)
+        guard available >= max(250, height) else { return }
+        if !receivesTouches {
+            // A programmatic primary action on iOS 26 can use the source
+            // bounds instead of the attachment point. Only move the invisible
+            // presentation view. Legacy buttons must stay over the real +.
+            frame = CGRect(x: frame.minX, y: anchor.y - 1, width: frame.width, height: 1)
         }
-        return convert(anchor, from: host)
+        attachment = convert(anchor, from: host)
+    }
+
+    override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
+        attachment ?? super.menuAttachmentPoint(for: configuration)
     }
 }

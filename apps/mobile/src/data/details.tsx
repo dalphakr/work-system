@@ -11,7 +11,7 @@ import { useCloseOnAccessLoss } from "./access";
 import { LinkedRecords } from "./linked";
 import { displayCell } from "./read";
 import { DataState, useLookupFailure } from "./reader";
-import { RecordFields } from "./record";
+import { RecordFields, useRecordEdge } from "./record";
 import { useOpenRecord } from "./table";
 
 export { MetricPage } from "./metric";
@@ -57,6 +57,7 @@ export function EntityPage({
   const record = useOpenRecord(
     detail?.state === "ready" ? detail.linked.flatMap((link) => link.rows) : [],
   );
+  const edge = useRecordEdge(!!detail?.row);
   if (failure) return failure;
   const label =
     entity?.label_column && detail?.row
@@ -110,8 +111,10 @@ export function EntityPage({
   return (
     <Page
       className="dr-entity"
+      onScroll={edge.onScroll}
       header={
         <Header
+          fixedHeader={edge.fixedHeader}
           title={label || entity?.display_name || route.name}
           context={label ? entity?.display_name : "Entity"}
         />

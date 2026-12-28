@@ -477,7 +477,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             let rect = CGRect(x: x, y: y, width: args["w"] as? Double ?? 1, height: args["h"] as? Double ?? 1)
             menuAnchor?.removeFromSuperview()
             let button = makeAnchor(rect, forActivation: true)
-            button.composerTop = (args["composerTop"] as? Double).map { CGFloat($0) }
+            button.place(above: (args["composerTop"] as? Double).map { CGFloat($0) })
             button.menu = menu(groups, token: bar.token, title: bar.title)
             menuAnchor = button
             if #available(iOS 17.4, *) {
@@ -802,7 +802,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         for region in areas where region.trigger == true {
             let button = legacyButtons.removeValue(forKey: region.token) ?? makeAnchor(region.rect)
             button.frame = region.rect.intersection(browser.bounds)
-            button.composerTop = region.composerTop
+            button.place(above: region.composerTop)
             button.menu = deferredMenu(region.token)
             current[region.token] = button
         }

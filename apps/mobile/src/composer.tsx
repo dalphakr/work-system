@@ -801,7 +801,7 @@ function WritingArea({
       ui.toast("You can’t create an issue here.");
       return;
     }
-    const body = messageBody(value, origin);
+    const body = messageBody(value);
     if (body.length > 100000) {
       ui.toast("This message is too long.");
       return;

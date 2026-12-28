@@ -353,6 +353,7 @@ const symbols: Record<string, string> = {
 export function Header({
   title,
   context,
+  fixedHeader,
   icon: Icon,
   action,
   onBack,
@@ -362,6 +363,7 @@ export function Header({
 }: {
   title: string;
   context?: string;
+  fixedHeader?: boolean;
   icon?: LucideIcon;
   action?: ReactNode;
   onBack?: () => void;
@@ -385,6 +387,7 @@ export function Header({
     (typeof control?.children === "string" ? control.children : "More");
   useAppleBar({
     title,
+    fixedHeader,
     subtitle: context,
     back: onBack ?? back,
     cancel,
