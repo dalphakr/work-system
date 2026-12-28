@@ -462,10 +462,25 @@ test("a changed owner prompt after assembly prevents injecting the recovered inp
   assert.deepEqual(d.checkpoint().saved, first.saved);
 });
 
+// Instruction text includes installation-specific skill paths. Size the
+// ASCII snapshot against this follow-up so the remaining bytes stay fixed.
+function enlargedSnapshot(left) {
+  const budget = characterBudget(
+    8192,
+    follow,
+    agentInstructions(undefined, false),
+    "",
+  );
+  const bytes = budget - left;
+  assert.ok(bytes > Buffer.byteLength(external));
+  const chunk = "extended context ";
+  return chunk.repeat(Math.ceil(bytes / chunk.length)).slice(0, bytes);
+}
+
 test("a larger authenticated snapshot cannot trigger a loop or mark missing evidence as delivered", async (t) => {
   const d = await device(t, "codex");
   const first = await d.send(tight(190));
-  d.server.external = "extended context ".repeat(67);
+  d.server.external = enlargedSnapshot(190);
   const second = await d.send(follow);
   assert.equal(second.session, first.session);
   assert.deepEqual(
@@ -492,6 +507,45 @@ test("a larger authenticated snapshot cannot trigger a loop or mark missing evid
   );
   assert.match(recovered.text, /HOLD39/);
   assert.match(recovered.text, /GOAL17/);
+});
+
+test("a larger authenticated snapshot that fits both posts recovers them once on this turn", async (t) => {
+  const d = await device(t, "codex");
+  const first = await d.send(tight(190));
+  assert.ok(first.saved.historyProof);
+  assert.deepEqual(first.saved.nativeImport.rows, []);
+  assert.doesNotMatch(first.text, /GOAL17|HOLD39/);
+  d.server.external = enlargedSnapshot(707);
+  const second = await d.send(follow);
+  assert.equal(second.resumed, false);
+  assert.notEqual(second.session, first.session);
+  for (const marker of [original, response, d.server.external])
+    assert.equal(second.text.split(marker).length - 1, 1);
+  assert.equal(d.server.calls.length, 1);
+  const [call] = d.server.calls;
+  assert.equal(call.requireFull, true);
+  assert.deepEqual(call.cursor, first.saved.cursor);
+  assert.ok(call.replayAnswerIds.includes(d.answer));
+  assert.ok(call.replayAnswerIds.includes(first.run.answerId));
+  assert.ok(d.server.checks.length > 0);
+  assert.deepEqual(second.saved.historyProof, first.saved.historyProof);
+  assert.equal(
+    second.saved.nativeImport.externalBytes,
+    Buffer.byteLength(d.server.external),
+  );
+  assert.deepEqual(second.saved.nativeImport.rows, [
+    [0, false],
+    [1, false],
+  ]);
+  await d.restart();
+  const next = await d.send("Follow up on the same repair");
+  assert.ok(next.resumed);
+  assert.equal(next.session, second.session);
+  assert.deepEqual(
+    d.server.calls.map((c) => !!c.requireFull),
+    [false],
+  );
+  assert.doesNotMatch(next.text, /extended context|HOLD39|GOAL17/);
 });
 
 test("a shortened opening is never counted as a full post even if both ends were quoted", async (t) => {

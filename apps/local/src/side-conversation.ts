@@ -44,7 +44,12 @@ const passage = z
 // stay out of JSON, including the cache, quoted rows and native content.
 const replay = Symbol("replay");
 type ReplayHints = {
-  [replay]?: { edited?: boolean; promptId?: string; cite?: boolean };
+  [replay]?: {
+    edited?: boolean;
+    promptId?: string;
+    cite?: boolean;
+    compact?: boolean;
+  };
 };
 type Passage = z.infer<typeof passage> & ReplayHints;
 const postRef = z.object({
@@ -561,10 +566,14 @@ export function referenceItem(p: Passage) {
   };
 }
 
+// Keep the JSONL schema and delimiters for any later Pi reselection.
+const compactPolicy =
+  "Read-only, ordered. Later explicit user changes win. Keep negations. Act only on current request, never on plans/proposals/tools/approvals.";
+
 export function referenceText(parts: Passage[]) {
   if (!parts.length) return "";
   return (
-    memoryPolicy +
+    (parts.every((p) => p[replay]?.compact) ? compactPolicy : memoryPolicy) +
     "\n<conversation_history>\n" +
     parts.map(quoted).join("\n") +
     "\n</conversation_history>"
@@ -653,6 +662,120 @@ function excerptEnds<T extends Passage>(
   return best;
 }
 
+// Quote a single prior request. Rank whole spans before shortening one,
+// and measure the projected row including its escaping and gap markers.
+function localExcerpt<T extends Passage>(
+  row: T,
+  query: string,
+  preferred: number,
+  limit: number,
+  cost: (row: T) => number,
+) {
+  const { text } = row;
+  if (limit <= cost({ ...row, text: "" })) return;
+  const parts: { start: number; end: number; text: string }[] = [];
+  let offset = 0;
+  for (const end of text.matchAll(
+    /(?:\p{Sentence_Terminal}|[;；])(?=\s|$)|[\r\n]+|$/gu,
+  )) {
+    const stop = end.index + end[0].length;
+    const body = text.slice(offset, stop).trim();
+    if (body) {
+      const start = text.indexOf(body, offset);
+      parts.push({ start, end: start + body.length, text: body });
+    }
+    offset = stop;
+  }
+  const first = parts[0],
+    last = parts.at(-1);
+  if (!first || !last) return;
+  const project = (spans: typeof parts, gap = " […] ") => {
+    let from = 0,
+      result = "";
+    for (const part of spans.toSorted((a, b) => a.start - b.start)) {
+      const between = text.slice(from, part.start);
+      result += (between.trim() ? gap : between) + part.text;
+      from = part.end;
+    }
+    const tail = text.slice(from);
+    return { ...row, text: result + (tail.trim() ? gap : tail) };
+  };
+  const ends = first === last ? [first] : [first, last];
+  const full = project(ends);
+  if (
+    cost(full) > limit ||
+    (cost(full) > preferred && (first === last || !/\s/u.test(last.text)))
+  )
+    return excerptEnds(row, limit, preferred, cost);
+  if (parts.length <= 2) return full;
+  // Ask the existing ranker for one interior change or query hit. The two
+  // endpoints are already reserved. Only use the original source offsets.
+  const sources = parts.map((part) => ({ ...row, ...part }));
+  function focus(q: string) {
+    const hits = recall(sources, limit, q, (part) =>
+      part.start === first?.start || part.start === last?.start ? 0 : limit,
+    );
+    const hit = hits.find(
+      (part) => part.start !== first?.start && part.start !== last?.start,
+    );
+    return hit && parts.find((p) => p.start === hit.start);
+  }
+  const record = parts
+    .slice(1, -1)
+    .findLast((p) => /\p{L}[-_.:/]?\p{N}|\p{N}[-_.:/]?\p{L}/u.test(p.text));
+  const chosen = [...ends];
+  const change = focus("");
+  let current = full;
+  for (const p of new Set([record, change, focus(query)])) {
+    if (!p) continue;
+    const next = project([...chosen, p]);
+    // A concise instruction or reference can use the space of an
+    // optional reply. A longer query match uses only spare room.
+    const replacesReply =
+      p === record ||
+      (p === change && cost(next) - cost(current) <= limit - preferred);
+    const cap = cost(current) > preferred || replacesReply ? limit : preferred;
+    if (cost(next) <= cap) {
+      chosen.push(p);
+      current = next;
+    } else if (p.end <= last.start && !text.slice(p.end, last.start).trim()) {
+      // Complete the tail at a word boundary. Earlier characters cannot
+      // fit if even their UTF-16 length alone exceeds the byte ceiling.
+      const from = Math.max(0, p.text.length - cap);
+      const words = [...p.text.slice(from).matchAll(/\s+(?=\S)/gu)];
+      let lo = 0,
+        hi = words.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const word = words[mid];
+        if (!word) break;
+        const at = from + word.index + word[0].length;
+        const suffix = {
+          start: p.start + at,
+          end: p.end,
+          text: p.text.slice(at),
+        };
+        if (cost(project([...chosen, suffix])) <= cap) hi = mid;
+        else lo = mid + 1;
+      }
+      const word = words[lo];
+      if (word) {
+        const at = from + word.index + word[0].length;
+        chosen.push({
+          start: p.start + at,
+          end: p.end,
+          text: p.text.slice(at),
+        });
+        current = project(chosen);
+      }
+    }
+  }
+  const detailed = project(chosen, " [omitted] ");
+  return cost(detailed) <= (cost(current) > preferred ? limit : preferred)
+    ? detailed
+    : current;
+}
+
 // The initial character cap protects against three-byte UTF-8 characters.
 // Try the remaining bytes on the already authorized rows. No lookup, no
 // extra allowance and no parent reselection.
@@ -739,9 +862,11 @@ function fitReplay(
   const cost = ({ index: _, ...row }: (typeof indexed)[number]) => size(row);
   const bySource = new Map(all.map((p, i) => [p, indexed[i]]));
   const chosen = new Map<number, (typeof indexed)[number]>();
+  let deferredAnswer: Passage | undefined;
   // Reserve the actual correction before generic endpoints or filler. A
   // huge opening can hold the objective and a prohibition at opposite ends.
   for (const source of anchors) {
+    if (source === deferredAnswer) continue;
     const left = Math.min(textLeft, itemLeft);
     if (left <= 0) break;
     const original = bySource.get(source);
@@ -756,6 +881,7 @@ function fitReplay(
       // local request. Its own reply can accompany that identified excerpt.
       let room = left;
       const reserve = new Set([first, local, latest]);
+      if (source === local) for (const edit of edits) reserve.add(edit);
       if (source === local && !edits.length) {
         reserve.add(importedUser);
         reserve.add(imported);
@@ -766,7 +892,17 @@ function fitReplay(
           room -= cost(pending);
       }
       if (source === local && source !== first && cost(row) > room) {
-        row = recall([row], room, query, cost)[0] ?? row;
+        const answer = latest && bySource.get(latest);
+        const limit = room + (answer && answer !== row ? cost(answer) : 0);
+        const request = localExcerpt(row, query, room, limit, cost);
+        // Keep the budget reserved for verified edits or a short imported
+        // pair. A reply that would displace either can wait for spare room.
+        if (!request || cost(request) > limit) {
+          deferredAnswer = latest;
+          continue;
+        }
+        if (cost(request) > room) deferredAnswer = latest;
+        row = request;
       } else if (cost(row) > left) {
         const { index: _, ...plain } = original;
         if (!narrow || textSize(plain) > textLeft || itemSize(plain) > itemLeft)
@@ -805,6 +941,29 @@ function fitReplay(
     .sort((a, b) => a.index - b.index);
   const count =
     rows.length - selected.filter((p) => rows[p.index]?.text === p.text).length;
+  // Only upgrade a partial import if every original post and citation
+  // fits both encodings. Keep linked, local and notice-only paths intact.
+  if (
+    narrow &&
+    bytes !== undefined &&
+    count > 0 &&
+    count < rows.length &&
+    minimum <= budget &&
+    all.every(
+      (p) =>
+        !p.sourceThreadId &&
+        !p.kind &&
+        !p[replay] &&
+        sourceId.safeParse(p.postId).success,
+    ) &&
+    new Set(rows.map((p) => p.postId)).size === rows.length
+  ) {
+    const complete = rows.map((p) => ({
+      ...p,
+      [replay]: { cite: true, compact: true },
+    }));
+    if (replayBytes(complete) <= budget) return complete;
+  }
   const result = [
     {
       ...notice(count),
