@@ -40,6 +40,7 @@ import { inspect } from "./files/kinds";
 import { ReaderMarkdown } from "./files/report";
 import { internalLink, readerAddress } from "./links";
 import { firstLine, nameOf, type Route } from "./navigation";
+import { usePostedMentions } from "./posted-mentions";
 import { useOpenLink } from "./reader-navigation";
 import { useLargeReaderText } from "./reader-text";
 import {
@@ -403,6 +404,11 @@ export function DocumentBody({
     { people } = usePeople();
   const origin = ui.api.origin;
   const body = useAttachmentReturn(ui, thread?.id);
+  const mention = usePostedMentions(
+    body,
+    people,
+    !!thread && source.includes("member://"),
+  );
   const largeFiles = useLargeReaderText(
     !!thread && ui.route.kind !== "context" && /attachment:\/\//i.test(source),
   );
@@ -534,6 +540,8 @@ export function DocumentBody({
     <div
       ref={body}
       className="m-markdown"
+      data-posted-mentions={mention ? "" : undefined}
+      onClickCapture={mention}
       data-large-files={largeFiles || undefined}
     >
       <MarkdownFileProvider value={context}>

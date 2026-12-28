@@ -5,8 +5,10 @@
 .dr-table.has-grid .m-scroll {
   border-top: 1px solid var(--m-line);
   padding-bottom: 0;
-  scroll-snap-type: x mandatory;
   scroll-padding-top: calc(var(--m-hit) + 1px);
+}
+.dr-table.has-grid .m-scroll[data-grid-ready] {
+  scroll-snap-type: x mandatory;
 }
 /* A fixed-layout table in a grid track can keep its initial equal columns
    in WebKit after measurement. A non-shrinking flex item honors the colgroup.

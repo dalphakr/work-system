@@ -25,6 +25,7 @@ import {
 import { useApp } from "../workspace";
 import { cycleSort, displayCell, type Sort } from "./read";
 import {
+  alignColumnStops,
   baselineOffsets,
   edgeFade,
   fitColumns,
@@ -226,7 +227,7 @@ function useWidths(
         pair,
         prefix,
       );
-      const widths = fitColumns(
+      const preferred = fitColumns(
         columns,
         measured,
         viewport,
@@ -234,6 +235,7 @@ function useWidths(
         large,
         fit?.width,
       );
+      const widths = alignColumnStops(columns, preferred, viewport);
       const room =
         (widths[0] ?? 0) - gutter - (columns.length === 1 ? gutter : 12);
       const keyLayout: KeyLayout = (value) =>
@@ -468,8 +470,13 @@ export function Grid({
     if (measuredGrid) {
       screens.set(entryId, entry);
       const left = entry.get("grid-left");
-      if (entry.get("grid-columns") === columnNames && typeof left === "number")
-        wrap.scrollLeft = left;
+      // A skeleton can fit several columns that move when the first page
+      // arrives. Do not let WebKit carry its last snap into a new visit.
+      wrap.scrollLeft =
+        entry.get("grid-columns") === columnNames && typeof left === "number"
+          ? left
+          : 0;
+      wrap.setAttribute("data-grid-ready", "");
     }
     function remember() {
       if (!wrap || !measuredGrid || wrap.scrollWidth <= wrap.clientWidth)
@@ -484,7 +491,9 @@ export function Grid({
         lastEdge = edge;
         const fade = edgeFade(widths, edge);
         wrap.toggleAttribute("data-x", wrap.scrollLeft > 1);
-        wrap.toggleAttribute("data-more", edge < wrap.scrollWidth - 0.5);
+        // Scroll offsets are fractional on scaled displays, but both widths
+        // are rounded to CSS pixels. Use the same tolerance at either edge.
+        wrap.toggleAttribute("data-more", edge < wrap.scrollWidth - 1);
         wrap.style.setProperty("--dr-fade", `${fade}px`);
       }
       const focused = document.activeElement;
@@ -520,6 +529,7 @@ export function Grid({
       wrap.removeEventListener("scroll", remember);
       wrap.style.removeProperty("scroll-padding-left");
       wrap.style.removeProperty("--dr-fade");
+      wrap.removeAttribute("data-grid-ready");
       wrap.removeAttribute("data-x");
       wrap.removeAttribute("data-more");
       wrap.removeEventListener("scroll", position);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { OriginalRowsPage } from "@work-system/protocol/rdb-structure";
 import {
+  alignColumnStops,
   baselineOffsets,
   chipLayout,
   edgeFade,
@@ -84,6 +85,66 @@ test("the right edge fills a partial amount with adjacent text and retains text 
     fitColumns([id, label, label], [144, 196, 80], 320, 16),
     [144, 128, 108],
   );
+});
+
+test("the last stop fits whole fields and preserves the preceding amount", () => {
+  const columns = [id, label, label, money, label, label];
+  const preferred = [76, 122, 85, 86, 85, 220];
+  for (const viewport of [402, 412]) {
+    const widths = alignColumnStops(columns, preferred, viewport);
+    assert.deepEqual(widths, [76, 122, 85, 86, 85, viewport - 76 - 85]);
+    const end = widths.reduce((sum, w) => sum + w, 0) - viewport;
+    assert.equal(end, 293);
+    // Swiping back one column aligns the amount with the pinned key.
+    // Choosing Total in the sort menu also leaves the region in view.
+    assert.equal(end - (widths[3] ?? 0), 207);
+    assert.equal(sortOffset(widths, 3, end, viewport), 122);
+    assert.equal(sortOffset(widths, 5, 0, viewport), end);
+    assert.equal(edgeFade(widths, end + viewport), 0);
+  }
+  assert.equal(preferred[5], 220);
+  const large = [116, 204, 204, 148];
+  assert.deepEqual(
+    alignColumnStops(columns.slice(0, 4), large, 320),
+    [116, 204, 204, 204],
+  );
+  assert.deepEqual(
+    alignColumnStops([id, label, money], [76, 220, 220], 320),
+    [76, 244, 244],
+  );
+  assert.deepEqual(
+    alignColumnStops([id, money, money], [76, 80, 86], 402),
+    [76, 80, 86],
+  );
+});
+
+test("at each settled header the moving lane has no partial number", () => {
+  const columns = [id, label, money, money, label, money, label];
+  for (const viewport of [320, 360, 375, 402, 412, 710]) {
+    for (let count = 2; count <= columns.length; count++) {
+      const visible = columns.slice(0, count);
+      const sizes = fitColumns(
+        visible,
+        [48, 154, 128, 62, 183, 141, 112],
+        viewport,
+        16,
+      );
+      const widths = alignColumnStops(visible, sizes, viewport);
+      const lane = viewport - (widths[0] ?? 0);
+      const extent = widths.slice(1).reduce((sum, w) => sum + w, 0) - lane;
+      assert.equal(widths[0], sizes[0]);
+      let startAt = 0;
+      for (let i = 1; i < widths.length && startAt < extent; i++) {
+        let remaining = lane;
+        for (let j = i; j < widths.length && remaining > 0; j++) {
+          if (visible[j] === money) assert.ok((widths[j] ?? 0) <= remaining);
+          remaining -= widths[j] ?? 0;
+        }
+        startAt += widths[i] ?? 0;
+      }
+      if (extent > 0) assert.equal(startAt, extent);
+    }
+  }
 });
 
 test("a menu sort reveals the column once beside the key and leaves visible columns in place", () => {

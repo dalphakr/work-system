@@ -21,7 +21,6 @@ import {
 } from "react";
 import { messageOf, RequestError, type Thread, unavailable } from "./api";
 import { DocumentBody } from "./body";
-import { MessagePerson } from "./channels";
 import {
   canEditSummary,
   replySources,
@@ -37,6 +36,7 @@ import {
 } from "./context-summary";
 import { EmptyList } from "./foundation-list";
 import { internalLink, readerAddress } from "./links";
+import { usePostedMentions } from "./posted-mentions";
 import { useOpenLink } from "./reader-navigation";
 import { replyPages, visibleReplies } from "./reply-pages";
 import { useContextActions } from "./thread-context-actions";
@@ -90,25 +90,22 @@ const ContextText = memo(function ContextText({
   original?: string;
   thread: Thread;
 }) {
-  const { api, me, show, go } = useApp();
+  const { api, me, go } = useApp();
   const { people } = usePeople();
   const open = useOpenLink();
+  const root = useRef<HTMLDivElement>(null);
+  const mention = usePostedMentions(
+    root,
+    people,
+    !original && !replies && !!summary,
+  );
   if (!summary && !original && !replies?.length) return null;
   return (
     <div
+      ref={root}
       className="ctx-body m-markdown"
-      onClickCapture={(event) => {
-        const id =
-          event.target instanceof Element
-            ? event.target.closest<HTMLElement>("[data-member-mention]")
-                ?.dataset.memberMention
-            : undefined;
-        const member = id && people.get(id);
-        if (member) {
-          event.preventDefault();
-          show(member.name, <MessagePerson id={member.id} />);
-        }
-      }}
+      data-posted-mentions={mention ? "" : undefined}
+      onClickCapture={mention}
     >
       {original ? (
         <article>
