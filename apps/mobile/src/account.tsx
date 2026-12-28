@@ -1022,7 +1022,7 @@ export function Profile() {
               }
               ui.show(
                 "Profile photo",
-                <>
+                <div className="f-context-actions">
                   <MenuRow
                     label="Choose from library"
                     icon={ImageIcon}
@@ -1044,7 +1044,7 @@ export function Profile() {
                       />
                     </>
                   )}
-                </>,
+                </div>,
               );
             }}
           >
