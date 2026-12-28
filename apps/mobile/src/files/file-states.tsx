@@ -19,24 +19,21 @@ import { fileSize } from "../transfer";
 import { Problem } from "../ui";
 import { useApp, useCopy, useProjects, useRead } from "../workspace";
 import { fileIcon, ReaderState } from "./browser";
-import { inspect, nearestFolder } from "./kinds";
+import { nearestFolder } from "./kinds";
 
 type File = Extract<Route, { kind: "file" }>;
 export type Progress = { offset: number; total: number };
 export type Update = { branch?: string; accept: () => void };
 
 export function VersionNotice({
-  name,
   file,
   updated,
 }: {
-  name: string;
   file: File;
   updated?: Update;
 }) {
   const ui = useApp();
-  const markdown = inspect(name).kind === "markdown";
-  const stacked = useLargeReaderText(markdown && !!updated && !file.ref);
+  const stacked = useLargeReaderText(!!updated && !file.ref);
   if (file.ref)
     return (
       <div className="fr-notice">
@@ -68,14 +65,9 @@ export function VersionNotice({
       >
         <RefreshCwIcon size={16} strokeWidth={1.75} aria-hidden />
         <span>
-          {markdown ? "New version" : `A newer version of ${name} is`}{" "}
-          {updated.branch ? `on ${updated.branch}` : "available"}.
+          New version {updated.branch ? `on ${updated.branch}` : "available"}.
         </span>
-        <button
-          className={markdown ? "fr-button" : undefined}
-          type="button"
-          onClick={updated.accept}
-        >
+        <button className="fr-button" type="button" onClick={updated.accept}>
           Refresh
         </button>
       </div>

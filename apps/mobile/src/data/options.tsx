@@ -350,7 +350,7 @@ export function Filters({
               key={f.id}
               aria-label={`Filter ${i + 1}`}
             >
-              <legend>
+              <div className="dr-rule-heading">
                 <span>Filter {i + 1}</span>
                 <button
                   className="dr-link"
@@ -367,7 +367,7 @@ export function Filters({
                   <XIcon size={16} aria-hidden />
                   Remove
                 </button>
-              </legend>
+              </div>
               <Select
                 name="Column"
                 value={f.column}

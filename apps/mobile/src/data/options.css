@@ -110,25 +110,24 @@
 .dr-form .dr-filter {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 8px;
+  column-gap: 8px;
   align-items: end;
   padding-bottom: 16px;
 }
-.dr-filter legend {
+/* The fieldset has an accessible group name. Keep its visible heading
+   and Remove in a regular grid row so WebKit measures their full height. */
+.dr-rule-heading {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
   padding: 0;
-  margin-bottom: -6px;
+  gap: 8px;
+  overflow-wrap: anywhere;
   font: var(--t-row);
   font-weight: 600;
   color: var(--m-ink);
-  float: left;
-}
-:root[data-platform="ios"] .dr-filter legend {
-  margin-bottom: -18px;
 }
 .dr-link {
   font: var(--t-label);
@@ -201,6 +200,12 @@
   color: var(--destructive);
   margin-top: -6px;
 }
+.dr-filter > .dr-wide {
+  margin-top: 12px;
+}
+.dr-filter > .dr-error {
+  margin-top: 6px;
+}
 .dr-filters .m-scroll {
   scroll-padding-block: 16px;
 }
@@ -247,8 +252,8 @@ html[data-input="keyboard"] .dr-filter .dr-input[aria-invalid="true"]:focus {
   .dr-filter-help {
     display: block;
   }
-  :root[data-platform="ios"] .dr-filter legend {
-    margin-bottom: -6px;
+  .dr-filter > label + label {
+    margin-top: 12px;
   }
   .dr-filter .dr-link {
     min-height: var(--m-hit);

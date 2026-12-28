@@ -277,7 +277,7 @@ function Viewer({
     projectFile &&
     bytes?.length &&
     (file.kind === "markdown" || file.kind === "pdf") ? (
-      <VersionNotice file={projectFile} name={name} updated={updated} />
+      <VersionNotice file={projectFile} updated={updated} />
     ) : null;
   const empty = (
     <div className="fr-centered">

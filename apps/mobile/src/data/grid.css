@@ -207,7 +207,7 @@
 }
 /* Keep the name and the pinned key in the same native table row. Their
    natural height is shared by the remaining columns at every snap. */
-.dr-grid[data-paired] th:not([data-number]) button {
+.dr-grid:where([data-paired]) th:not([data-number]) button {
   font-size: min(0.875rem, 24px);
 }
 .dr-grid[data-paired] :is(th:nth-child(2) button, td[data-name]) {
