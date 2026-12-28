@@ -298,7 +298,9 @@ test("a synchronized snapshot keeps exact local posts and distinguishes complete
   };
   const cache = {
     owner: "owner",
-    serial: (fn) => fn(),
+    serial(fn) {
+      return fn(this);
+    },
     authenticated: async () => {},
     cacheThread: async () => ({
       id,

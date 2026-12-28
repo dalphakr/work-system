@@ -7,6 +7,7 @@ import test from "node:test";
 import { mirrorAiThreads } from "../src/ai-thread-mirror.ts";
 import { ConversationCache } from "../src/conversation-cache.ts";
 import { LocalError } from "../src/http.ts";
+import { postId } from "../src/post-id.ts";
 import { PrivateStore } from "../src/private-store.ts";
 import { remoteConversation } from "../src/side-conversation.ts";
 
@@ -113,6 +114,7 @@ async function fixture(t) {
       return { thread: state.requested ?? root(input.threadId) };
     }
     if (name === "cache.exportChannel") {
+      if (input.cursor && state.secondPage) await state.secondPage();
       if (state.unsupported)
         throw new LocalError("unknown_command", "Unknown command", 404);
       if (state.swap) state.owner = "other";
@@ -295,6 +297,189 @@ test("SQLite mirrors only scoped replies; removal, denied probes and channel los
   assert.equal(await cache.channelDirPath(channelId), null);
   assert.deepEqual(await cache.roots(), []);
   assert.ok(store.hasThread(child));
+});
+
+function holdSecondPage(state) {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  state.split = true;
+  state.secondPage = () => {
+    entered.resolve();
+    return release.promise;
+  };
+  return {
+    entered: entered.promise,
+    release: release.resolve,
+    reject: release.reject,
+  };
+}
+
+test("readers queued during an export see a complete projection including intervening deletions", async (t) => {
+  const { state, cache, read } = await fixture(t);
+  state.posts.find((r) => r.post.id === other).post.posted_at =
+    "2026-12-21T01:02:00Z";
+  const page = holdSecondPage(state);
+  const updating = read();
+  await page.entered;
+  const first = cache.history(child);
+  const second = cache.history(sibling);
+  state.changes.deletedPosts = [{ id: reply, channelId, rootId: parent }];
+  page.release();
+  const [remote, local, peer] = await Promise.all([updating, first, second]);
+  assert.deepEqual(texts(remote.messages), ["Prompt"]);
+  assert.deepEqual(texts(local), ["Prompt"]);
+  assert.deepEqual(texts(peer), ["Sibling", "Sibling answer"]);
+});
+
+test("tied local posts retain predecessor IDs and sequence when an export arrives out of order", async (t) => {
+  const { cache, state } = await fixture(t);
+  const id = postId(),
+    question = postId(),
+    answer = postId(),
+    follow = postId();
+  state.posts = [
+    entry(follow, id, "Follow-up", answer),
+    entry(answer, id, "Answer", question, { agent: "Test" }),
+    entry(question, id, "Question", id),
+    entry(id, id, "Start", parent),
+  ];
+  const fresh = await remoteConversation(cache, id, channelId);
+  for (const messages of [fresh.messages, await cache.history(id)]) {
+    assert.deepEqual(
+      messages.map((m) => m.metadata.thread_id),
+      [id, question, answer, follow],
+    );
+    assert.deepEqual(
+      messages.map((m) => m.metadata.parent_id),
+      [parent, id, question, answer],
+    );
+    assert.deepEqual(texts(messages), [
+      "Start",
+      "Question",
+      "Answer",
+      "Follow-up",
+    ]);
+  }
+});
+
+test("a refresh cannot replace the file between a history read and its metadata check", async (t) => {
+  const { state, cache } = await fixture(t);
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const read = cache.readChannelMeta.bind(cache);
+  const authenticate = cache.authenticated.bind(cache);
+  const order = [];
+  t.mock.method(cache, "readChannelMeta", async (id) => {
+    entered.resolve();
+    await release.promise;
+    return read(id);
+  });
+  t.mock.method(cache, "authenticated", () => {
+    order.push("refresh");
+    return authenticate();
+  });
+  const reading = cache.history(child).then((messages) => {
+    order.push("read");
+    return messages;
+  });
+  await entered.promise;
+  state.changes.deletedPosts = [{ id: reply, channelId, rootId: parent }];
+  const refreshing = cache.refresh();
+  release.resolve();
+  assert.deepEqual(texts(await reading), ["Prompt", "Only this answer"]);
+  await refreshing;
+  assert.equal(order[0], "read");
+  assert.deepEqual(texts(await cache.history(child)), ["Prompt"]);
+});
+
+test("a previously ready conversation waits for its own required resync", async (t) => {
+  const { state, cache } = await fixture(t);
+  const page = holdSecondPage(state);
+  state.changes.resyncChannelIds = [channelId];
+  const updating = cache.refresh();
+  await page.entered;
+  const view = cache.cachedThread(child);
+  state.changes.resyncChannelIds = [];
+  state.changes.deletedPosts = [{ id: reply, channelId, rootId: parent }];
+  page.release();
+  const [result] = await Promise.all([view, updating]);
+  assert.equal(result.thread.id, child);
+  assert.deepEqual(texts(result.messages), ["Prompt"]);
+});
+
+test("a queued read cannot recover a revoked channel from a previous export", async (t) => {
+  const { state, cache, read } = await fixture(t);
+  const page = holdSecondPage(state);
+  const updating = assert.rejects(read(), { code: "forbidden" });
+  await page.entered;
+  const history = cache.history(child);
+  const view = cache.cachedThread(child);
+  state.denied = true;
+  page.release();
+  await updating;
+  assert.deepEqual(await history, []);
+  assert.equal(await view, undefined);
+  assert.deepEqual(await cache.roots(), []);
+});
+
+test("a queued read cannot cross a member change during export", async (t) => {
+  const { state, cache, read } = await fixture(t);
+  const page = holdSecondPage(state);
+  const updating = assert.rejects(read(), { code: "wrong_account" });
+  await page.entered;
+  const history = assert.rejects(cache.history(child), {
+    code: "session_closed",
+  });
+  const view = assert.rejects(cache.cachedThread(child), {
+    code: "session_closed",
+  });
+  state.owner = "another account";
+  page.release();
+  await Promise.all([updating, history, view]);
+  assert.deepEqual(await cache.roots(), []);
+});
+
+test("sign-out cancels an in-flight local read even after the file has opened", async (t) => {
+  const { cache } = await fixture(t);
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const read = cache.readChannelMeta.bind(cache);
+  t.mock.method(cache, "readChannelMeta", async (id) => {
+    const meta = await read(id);
+    entered.resolve();
+    await release.promise;
+    return meta;
+  });
+  const opening = assert.rejects(cache.cachedThread(child), {
+    code: "session_closed",
+  });
+  await entered.promise;
+  const signOut = cache.clearForSignOut();
+  release.resolve();
+  await Promise.all([opening, signOut]);
+  assert.equal(await cache.size(), 0);
+});
+
+test("an interrupted export remains unreadable until a complete refresh succeeds", async (t) => {
+  const { state, cache } = await fixture(t);
+  const page = holdSecondPage(state);
+  const updating = cache.cacheThread(child);
+  await page.entered;
+  const waiting = cache.history(child);
+  const failed = assert.rejects(updating, /Disconnected/);
+  const incomplete = assert.rejects(waiting, { code: "cache_syncing" });
+  state.secondPage = undefined;
+  page.reject(new TypeError("Disconnected"));
+  await Promise.all([failed, incomplete]);
+  assert.deepEqual(cache.syncingChannelIds(), []);
+  await assert.rejects(cache.history(child), { code: "cache_syncing" });
+  await cache.refresh();
+  assert.deepEqual(texts(await cache.history(child)), [
+    "Prompt",
+    "Only this answer",
+  ]);
+  await writeFile(await cache.threadFilePath(child), "");
+  await assert.rejects(cache.history(child), { code: "cache_incomplete" });
 });
 
 test("revocation between pages removes an answer before the download becomes readable", async (t) => {

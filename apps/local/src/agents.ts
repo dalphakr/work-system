@@ -604,6 +604,27 @@ export class Agents {
     );
     this.cacheTimer.unref();
   }
+  private async readCache<T>(read: (cache: ConversationCache) => Promise<T>) {
+    const cache = this.cache;
+    if (!cache) return;
+    const epoch = this.openingEpoch;
+    const value = await read(cache);
+    checkSession();
+    if (
+      this.closed ||
+      cache.closed ||
+      cache !== this.cache ||
+      epoch !== this.openingEpoch ||
+      cache.owner !== this.ownerId ||
+      (cache.workspace && cache.workspace !== this.workspaceId)
+    )
+      throw new LocalError(
+        "wrong_account",
+        "The desktop account changed.",
+        403,
+      );
+    return value;
+  }
   private get canAssembleContext() {
     const cache = this.cache;
     return (
@@ -795,10 +816,12 @@ export class Agents {
     }
     if (name === "local.agent.cachedThread") {
       const threadId = where.parse(input).threadId;
-      const t = (await this.cache?.roots())?.find((r) => r.id === threadId);
-      if (!t)
+      const result = await this.readCache((cache) =>
+        cache.cachedThread(threadId),
+      );
+      if (!result)
         throw new LocalError("not_found", "Cached thread not found.", 404);
-      return { thread: t, messages: (await this.cache?.history(t.id)) ?? [] };
+      return result;
     }
     if (name === "local.agent.workspaceFolder.get") {
       const { workspaceName } = z
@@ -919,6 +942,7 @@ export class Agents {
           .filter((t) => this.store.syncState(t.id).state !== "synced").length,
       };
     if (name === "local.agent.list") {
+      const remote = await this.readCache((cache) => cache.roots());
       const own = this.store.list().map((t) => ({
         id: t.id,
         body: t.body,
@@ -931,7 +955,7 @@ export class Agents {
       const known = new Set(own.map((t) => t.id));
       return [
         ...own,
-        ...((await this.cache?.roots()) ?? [])
+        ...(remote ?? [])
           .filter((r) => !known.has(r.id))
           .map((r) => ({ ...r, remote: true })),
       ];
@@ -1105,7 +1129,9 @@ export class Agents {
           : undefined;
       const remote =
         p.threadId && !local
-          ? (await this.cache?.roots())?.find((t) => t.id === p.threadId)
+          ? (await this.readCache((cache) => cache.roots()))?.find(
+              (t) => t.id === p.threadId,
+            )
           : undefined;
       if (
         p.threadId &&
@@ -2082,27 +2108,41 @@ export class Agents {
       return this.store.sessions.list(t.id);
     if (name === "local.agent.respondSessionRequest")
       return this.store.sessions.respond(sessionResponse.parse(input));
-    const a = this.active.get(t.id);
-    if (name === "local.agent.steer")
-      return this.steering.submit(steerInput.parse(input), a?.steer);
-    if (name === "local.agent.read")
+    if (name === "local.agent.read") {
+      const history = t.imported
+        ? await this.readCache((cache) => cache.history(t.id, t.channelId))
+        : undefined;
+      // The export can outlive a run, compaction or deletion. Read the local
+      // fields together after waiting for the imported projection.
+      const current = t.imported ? this.store.thread(t.id) : t;
+      if (current.channelId !== t.channelId || current.imported !== t.imported)
+        throw new LocalError(
+          "not_found",
+          "This conversation is unavailable.",
+          404,
+        );
+      const a = this.active.get(t.id);
       return {
         ownerId: this.ownerId,
-        rootSynced: this.store.rootSynced(t),
+        rootSynced: this.store.rootSynced(current),
         pendingReplyIds: this.store.pendingReplyIds(t.id),
         sync: this.store.syncState(t.id),
         canSteer: !!a?.steer,
         // Compact context needs a harness session to compact (04 4-16).
-        canCompact: this.hasContext(t),
+        canCompact: this.hasContext(current),
         // The composer lists skills again after Codex reports a change (04 4-15).
         skillsRevision: this.skillsRevision,
         compactions: this.compactions.list(t.id),
         fileRestores: this.fileRestores.list(t.id),
         // The private restore snapshot contains frozen references and an
         // upload manifest. Neither belongs to the ordinary thread view.
-        thread: { ...t, side: undefined, kind: t.side ? "side" : "main" },
-        history: t.imported
-          ? ((await this.cache?.history(t.id)) ?? [])
+        thread: {
+          ...current,
+          side: undefined,
+          kind: current.side ? "side" : "main",
+        },
+        history: current.imported
+          ? (history ?? [])
           : this.store.remoteReplies(t.id).map((reply) => ({
               role: "user",
               metadata: {
@@ -2125,6 +2165,10 @@ export class Agents {
         ],
         approvals: a?.native?.approvals() ?? a?.claude?.approvals() ?? [],
       };
+    }
+    const a = this.active.get(t.id);
+    if (name === "local.agent.steer")
+      return this.steering.submit(steerInput.parse(input), a?.steer);
     if (name === "local.agent.respond") {
       const response = responseInput.parse(input);
       if (!a || a.run.id !== response.runId) throw expired();
@@ -2439,7 +2483,9 @@ export class Agents {
         .some((r) => r.promptId === parentId || r.answerId === parentId)
     )
       return;
-    const cached = history ?? (await this.cache?.history(t.id));
+    const cached =
+      history ??
+      (await this.readCache((cache) => cache.history(t.id, t.channelId)));
     if (cached?.some((row) => row.metadata.thread_id === parentId)) return;
     if (this.cache) {
       await this.cache.authenticated();
