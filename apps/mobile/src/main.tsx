@@ -20,6 +20,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -399,13 +400,36 @@ function Phone({
   );
   const [sheets, setSheets] = useState<SheetContent[]>([]);
   const leaving = useRef(false);
+  const entry = active(nav);
+  // A return to a retained reader is a new visit. Late copy, playback and
+  // refresh callbacks must not replace a notice on the destination screen.
+  const readerId =
+    entry.route.kind === "file" || entry.route.kind === "attachment"
+      ? entry.id
+      : undefined;
+  const visit = useMemo(
+    () => (readerId === undefined ? undefined : Symbol(String(readerId))),
+    [readerId],
+  );
+  const currentVisit = useRef(visit);
   const [notice, setNotice] = useState<{
     message: string;
     action?: { label: string; run: () => void };
+    visit?: symbol;
   }>();
-  const notify = useCallback<WorkspaceUI["toast"]>((message, action) => {
-    setNotice(message ? { message, action } : undefined);
-  }, []);
+  useLayoutEffect(() => {
+    currentVisit.current = visit;
+    setNotice((prior) =>
+      prior?.visit && prior.visit !== visit ? undefined : prior,
+    );
+  }, [visit]);
+  const notify = useCallback<WorkspaceUI["toast"]>(
+    (message, action) => {
+      if (visit && visit !== currentVisit.current) return;
+      setNotice(message ? { message, action, visit } : undefined);
+    },
+    [visit],
+  );
 
   const recent = useRef<string[]>([]);
   const scroll = useRef(new Map<number, number>());
@@ -422,7 +446,6 @@ function Phone({
     }
   }, [nav]);
   const touch = useRef<{ x: number; y: number } | undefined>(undefined);
-  const entry = active(nav);
   const isRoot = !nav.stacks[nav.tab].length;
   // Only Android draws its tabs inside the resizing WebView. UIKit owns
   // the iPhone tab bar and accounts for its safe area independently.
@@ -619,7 +642,7 @@ function Phone({
           </MessageDeletions>
         </Boundary>
         {hasTabs && !appleUI && <TabBar />}
-        {notice && (
+        {notice && (!notice.visit || notice.visit === visit) && (
           <div className="f-toast in" role="status">
             <span>{notice.message}</span>
             {notice.action && (
