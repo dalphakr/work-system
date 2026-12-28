@@ -571,7 +571,17 @@ export function Sheet({
   useLayoutEffect(() => {
     const el = layer.current;
     if (!el) return;
-    el.showModal();
+    // Android WebView can ignore autofocus on <dialog> and focus its
+    // first input. Keep search out of the initial focus traversal only.
+    const picker = el.querySelector<HTMLElement>(
+      ".m-sheet-body:not([hidden]) > .m-emoji-picker",
+    );
+    if (picker) picker.inert = true;
+    try {
+      el.showModal();
+    } finally {
+      if (picker) picker.inert = false;
+    }
     // After typing, showModal() can transfer the editor's focus indicator
     // to the first command. Touch opened the sheet, not that command.
     if (
