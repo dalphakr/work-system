@@ -228,9 +228,6 @@
     sans-serif;
   letter-spacing: -0.02em;
 }
-:root[data-platform="ios"] .m-delete-confirm .dlg-actions button::after {
-  content: none;
-}
 :root[data-platform="ios"] .m-delete-confirm .dlg-actions button[data-danger] {
   color: var(--alert-red);
   font-weight: 600;

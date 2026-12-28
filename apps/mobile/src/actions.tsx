@@ -130,14 +130,24 @@ export function useReaction(post: Thread, dismissPicker = false) {
 }
 
 export function PickReaction({
-  post,
+  post: initial,
   short = false,
 }: {
   post: Thread;
   short?: boolean;
 }) {
-  const ui = useApp(),
-    action = useReaction(post, true);
+  // A sheet retains the post from the tap that opened it. Observe this one
+  // thread while the picker is mounted so other devices can update both the
+  // check marks and the choice between adding and removing a reaction.
+  const ui = useApp();
+  const live = useRead(c.getThread, { threadId: initial.id });
+  const post = live.data?.thread ?? initial;
+  const action = useReaction(post, true);
+  const blocked = unavailable(live.error) || !!post.deletedAt || post.isPrivate;
+  useEffect(() => {
+    const node = action.picker.current;
+    if (blocked && node?.isConnected && !node.closest("[hidden]")) ui.close();
+  }, [blocked, action.picker, ui]);
   const [term, set] = useState("");
   const [limit, more] = useState(0);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -174,7 +184,7 @@ export function PickReaction({
                 : undefined
             }
             aria-pressed={selected.has(emoji)}
-            disabled={action.pending}
+            disabled={action.pending || blocked}
             onClick={() => action.toggle(emoji)}
           >
             {short ? emoji : <span>{emoji}</span>}
@@ -189,7 +199,7 @@ export function PickReaction({
           <button
             type="button"
             aria-label="Add reaction"
-            disabled={action.pending}
+            disabled={action.pending || blocked}
             onClick={() =>
               ui.show("Add reaction", <PickReaction post={post} />, {
                 large: true,

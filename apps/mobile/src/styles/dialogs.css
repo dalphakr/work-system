@@ -104,7 +104,9 @@
   margin: 16px -8px 0 0;
 }
 .f-dialog .dlg-actions button {
-  min-height: 40px;
+  /* The target must stay in flow. Extending it below the last row makes
+     a fitted dialog scroll and puts the fade over its active buttons. */
+  min-height: var(--m-hit);
   padding: 0 14px;
   white-space: nowrap;
   border-radius: var(--m-radius-sm);

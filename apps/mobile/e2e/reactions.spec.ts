@@ -83,6 +83,15 @@ test("switching the reaction list does not vote and the picker changes only my o
     await expect(search).not.toBeFocused();
     await expect(emoji("⭐")).toBeInViewport({ ratio: 1 });
     await snap("35-emoji");
+    // The owner also has the workspace open on another device. While the
+    // picker remains open its next tap must undo that device's reaction.
+    await s.owner(c.addReaction.name, { threadId: s.threadId, emoji: "⭐" });
+    await expect(emoji("⭐")).toHaveAttribute("aria-pressed", "true");
+    await tap(emoji("⭐"));
+    await expect(sheet).toBeHidden();
+    await expect.poll(fromPeer).toEqual(original);
+    await open.click();
+    await expect(emoji("⭐")).toHaveAttribute("aria-pressed", "false");
     await tap(search);
     if (device)
       await expect
