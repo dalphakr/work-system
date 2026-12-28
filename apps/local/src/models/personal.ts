@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type aiModel, modelCatalogItem } from "@work-system/protocol/ai-model";
 import { z } from "zod";
 import { Codex } from "../codex.ts";
+import { reportedWindow, windowFields } from "../context-budget.ts";
 import { HarnessExecutables } from "../harness-executable.ts";
 import { LocalError } from "../http.ts";
 import type { PiConnection } from "../pi-turn.ts";
@@ -59,6 +60,7 @@ async function catalog(
   c: Credential,
   scope: AbortSignal,
   imageModels?: Set<string>,
+  windows?: Map<string, number>,
 ) {
   const base = endpoint(c),
     models = new Map<string, z.infer<typeof modelCatalogItem>>(),
@@ -101,6 +103,7 @@ async function catalog(
             id: z.string().min(1).max(256),
             display_name: z.string().max(256).optional(),
             input_modalities: z.array(z.string()).optional(),
+            ...windowFields,
             efforts: modelCatalogItem.shape.efforts,
           }),
         ),
@@ -121,6 +124,9 @@ async function catalog(
           (effort) => !c.apiKey || !effort.includes(c.apiKey),
         ),
       });
+      const size = reportedWindow(m);
+      if (size) windows?.set(m.id, size);
+      else windows?.delete(m.id);
       if (m.input_modalities?.includes("image")) imageModels?.add(m.id);
       else imageModels?.delete(m.id);
       if (models.size >= 500) break;
@@ -329,7 +335,8 @@ export class PersonalModels {
         409,
       );
     const imageModels = new Set<string>();
-    const models = await catalog(c, this.scope, imageModels);
+    const windows = new Map<string, number>();
+    const models = await catalog(c, this.scope, imageModels, windows);
     this.scope.throwIfAborted();
     if (c.method === "local_llm") {
       const supported = await toolSupport(
@@ -342,9 +349,10 @@ export class PersonalModels {
         c,
         models: models.filter((m) => supported.has(m.id)),
         imageModels,
+        windows,
       };
     }
-    return { c, models, imageModels };
+    return { c, models, imageModels, windows };
   }
   async piCatalog(registrationId: string) {
     return (await this.piProvider(registrationId)).models;
@@ -353,7 +361,8 @@ export class PersonalModels {
     registrationId: string,
     modelId: string,
   ): Promise<PiConnection> {
-    const { c, models, imageModels } = await this.piProvider(registrationId);
+    const { c, models, imageModels, windows } =
+      await this.piProvider(registrationId);
     const selected = models.find((m) => m.id === modelId);
     if (!selected || (!c.apiKey && c.method !== "local_llm"))
       throw new LocalError(
@@ -375,7 +384,7 @@ export class PersonalModels {
         reasoning: false,
         input: imageModels.has(selected.id) ? ["text", "image"] : ["text"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 0,
+        contextWindow: windows.get(selected.id) ?? 0,
         maxTokens: 4096,
       },
     };

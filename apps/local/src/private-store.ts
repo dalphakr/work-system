@@ -125,6 +125,7 @@ export type RemotePost = {
   agent: string | null;
   visibility: "private" | "public";
   postedAt: string;
+  editedAt?: string | null;
 };
 /** A reply in an uploaded AI thread that this device did not write (04 13-8). */
 export type RemoteReply = Omit<RemotePost, "deleted"> & { id: string };
@@ -315,6 +316,12 @@ export class PrivateStore {
         this.db.prepare("DELETE FROM run_events WHERE run_id=?").run(run.id);
         this.db.prepare("DELETE FROM plan_reviews WHERE run_id=?").run(run.id);
       }
+      // Include retired attempts, which runs() intentionally omits.
+      this.db
+        .prepare(
+          "DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE thread_id=?)",
+        )
+        .run(threadId);
       this.retries.forgetThread(threadId);
       this.db.prepare("DELETE FROM runs WHERE thread_id=?").run(threadId);
       this.db
@@ -401,7 +408,7 @@ export class PrivateStore {
       .get(id);
   }
   /** Keep the device text when the cache echoes its exact shortened server copy. */
-  private remoteAnswer(run: Run, body: string) {
+  remoteAnswer(run: Run, body: string) {
     // Binding creates an empty server reply before delivery. A member edit cannot be empty.
     if (!body) return run.answer;
     if (body.length >= run.answer.length) return body;
@@ -469,29 +476,88 @@ export class PrivateStore {
         insert.run(reply.id, threadId, JSON.stringify(reply));
       if (JSON.stringify(this.remoteReplies(threadId)) !== before)
         changed = true;
-      for (const run of this.runs(threadId)) {
-        if (!run.endedAt) continue;
-        const prompt =
-          run.promptId === threadId ? undefined : take(run.promptId);
-        const answer = take(run.answerId);
-        const promptText = prompt && !prompt.deleted ? prompt.body : run.prompt;
-        const answerText = answer
-          ? answer.deleted
-            ? ""
-            : this.remoteAnswer(run, answer.body)
-          : run.answer;
-        if (promptText === run.prompt && answerText === run.answer) continue;
-        // The cache line leaves out the work summary block (04 13-10).
+      if (this.reconcilePosts(threadId, posts)) changed = true;
+    });
+    if (changed) this.onChange?.();
+  }
+  // Called transactionally by both background mirroring and the synchronous
+  // pre-dispatch barrier. Never write a cache correction back to the outbox.
+  reconcilePosts(
+    threadId: string,
+    posts: ReadonlyMap<
+      string,
+      Pick<RemotePost, "body" | "deleted" | "editedAt">
+    >,
+    authoritative = false,
+  ) {
+    let changed = false;
+    const state = this.retries.checkpoints;
+    const hidden = state.redacted(threadId);
+    const take = (id: string) =>
+      this.parentSyncState(id) === "synced" ? posts.get(id) : undefined;
+    for (const run of this.harnessHistory(threadId).runs) {
+      if (!run.endedAt) continue;
+      const prompt = take(run.promptId);
+      const finished = this.delivery.finished(run.id);
+      const answer =
+        !authoritative || finished ? take(run.answerId) : undefined;
+      let lost = false;
+      const hide = (id: string) => {
+        if (hidden.has(id)) return;
+        state.hide(threadId, id);
+        lost = true;
+      };
+      if (
+        prompt?.deleted ||
+        (authoritative &&
+          !prompt &&
+          this.parentSyncState(run.promptId) === "synced")
+      )
+        hide(run.promptId);
+      if (
+        answer?.deleted ||
+        (authoritative &&
+          finished &&
+          run.answer &&
+          !answer?.body &&
+          this.parentSyncState(run.answerId) === "synced")
+      )
+        hide(run.answerId);
+      const promptText = prompt && !prompt.deleted ? prompt.body : run.prompt;
+      const answerText = answer
+        ? answer.deleted
+          ? ""
+          : this.remoteAnswer(run, answer.body)
+        : run.answer;
+      const revised = state.observe(
+        run,
+        prompt?.editedAt,
+        answer?.editedAt,
+        promptText !== run.prompt,
+        answerText !== run.answer,
+        changed || lost,
+      );
+      if (promptText !== run.prompt || answerText !== run.answer)
         this.saveRun({
           ...run,
           prompt: promptText,
           answer: answerText,
           summary: answer?.deleted ? "" : run.summary,
         });
-        changed = true;
-      }
-    });
-    if (changed) this.onChange?.();
+      if (lost || revised) changed = true;
+    }
+    if (changed) this.invalidateHistory(threadId);
+    return changed;
+  }
+  private invalidateHistory(threadId: string) {
+    this.db
+      .prepare(
+        "UPDATE threads SET data=json_set(data,'$.sessionId',NULL) WHERE id=?",
+      )
+      .run(threadId);
+    const checkpoints = this.retries.checkpoints;
+    if (checkpoints.read(threadId)) checkpoints.invalidate(threadId);
+    checkpoints.discardMemory(threadId);
   }
   /** Replies of an uploaded AI thread that this device did not write, oldest first. */
   remoteReplies(threadId: string): RemoteReply[] {
@@ -515,10 +581,40 @@ export class PrivateStore {
       )
       .all(id, id)) {
       const run = runSchema.parse(JSON.parse(String(data)));
-      if (run.promptId === id && run.promptId !== run.threadId)
+      if (
+        run.promptId === id &&
+        run.promptId !== run.threadId &&
+        body !== run.prompt
+      ) {
+        this.retries.checkpoints.observe(
+          run,
+          undefined,
+          undefined,
+          true,
+          false,
+          false,
+        );
+        this.invalidateHistory(run.threadId);
         this.saveRun({ ...run, prompt: body });
+      }
       if (run.answerId === id) {
         const summary = workSummary.exec(body);
+        if (
+          this.remoteAnswer(
+            run,
+            summary ? body.slice(summary[0].length) : body,
+          ) !== run.answer
+        ) {
+          this.retries.checkpoints.observe(
+            run,
+            undefined,
+            undefined,
+            false,
+            true,
+            false,
+          );
+          this.invalidateHistory(run.threadId);
+        }
         this.saveRun({
           ...run,
           summary: summary?.[1] ?? run.summary,

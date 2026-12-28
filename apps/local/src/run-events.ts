@@ -4,7 +4,13 @@ import { z } from "zod";
 import type { Fields, RpcId } from "./codex.ts";
 import { LocalError } from "./http.ts";
 import type { Run } from "./private-store.ts";
-import { journalFields } from "./run-privacy.ts";
+import { contextAssembledMethod } from "./run-log.ts";
+import {
+  contextReadTool,
+  journalFields,
+  trackedTools,
+  trackTools,
+} from "./run-privacy.ts";
 import { rowLogPayload } from "./run-row-privacy.ts";
 
 export const eventPage = z.object({
@@ -23,6 +29,32 @@ export type EventKind =
   | "resolved"
   | "expired";
 
+// Enforce the same boundary for writes and legacy rows read from disk.
+// A native input echo is not proof that a stored receipt may be disclosed.
+export function journalProjection(method: string, payload: Fields): Fields {
+  if (method === contextAssembledMethod) {
+    const { characters, eventCount, coveredAt } = payload;
+    return {
+      ...(typeof characters === "number" && { characters }),
+      ...(typeof eventCount === "number" && { eventCount }),
+      ...(typeof coveredAt === "string" &&
+        z.iso.datetime({ offset: true }).safeParse(coveredAt).success && {
+          coveredAt,
+        }),
+    };
+  }
+  if (method === "turn/started" || method === "turn/completed") {
+    const turn = object(payload.turn);
+    if (turn?.items) {
+      const { items: _items, ...rest } = turn;
+      return { ...payload, turn: rest };
+    }
+  }
+  const item = object(payload.item);
+  if (item?.type === "userMessage" || item?.type === "hookPrompt")
+    return { item: { id: item.id, type: item.type } };
+  return payload;
+}
 // Native turn snapshots can contain prior items, including non-public reasoning.
 export function publicNotification(
   method: string,
@@ -108,6 +140,7 @@ export class RunEvents {
   }
   forgetSkillPaths(runId: string) {
     this.skillPaths.delete(runId);
+    this.registered.delete(runId);
   }
   displayText(runId: string, text: string) {
     for (const [path, uri] of this.skillPaths.get(runId) ?? [])
@@ -120,7 +153,23 @@ export class RunEvents {
     this.db.exec(`CREATE TABLE IF NOT EXISTS run_events(
       run_id TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL,
       PRIMARY KEY(run_id,seq)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS context_tool_runs(run_id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS run_context_tool_names(
+        run_id TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(run_id,name)
+      ) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS run_event_items ON run_events(run_id,json_extract(data,'$.itemId'),json_extract(data,'$.nativeThreadId'));`);
+  }
+  private readonly registered = new Map<string, ReadonlySet<string>>();
+  private toolNames(runId: string) {
+    const cached = this.registered.get(runId);
+    if (cached) return cached;
+    const names = trackedTools(this.db, runId);
+    this.registered.set(runId, names);
+    return names;
+  }
+  trackTools(runId: string, names: readonly string[]) {
+    trackTools(this.db, runId, names);
+    this.registered.set(runId, trackedTools(this.db, runId));
   }
   append(
     run: Run,
@@ -160,9 +209,16 @@ export class RunEvents {
           afterParentEnd: true,
         }),
       createdAt: new Date().toISOString(),
-      payload: journalFields(payload),
+      payload,
     };
-    data.payload = rowLogPayload(this.db, run.id, data);
+    const registered = this.toolNames(run.id);
+    const filtered = rowLogPayload(this.db, run.id, data, registered);
+    const item = object(filtered.item);
+    if (contextReadTool(item?.tool ?? item?.name, item?.server, registered))
+      this.db
+        .prepare("INSERT OR IGNORE INTO context_tool_runs VALUES(?)")
+        .run(run.id);
+    data.payload = journalFields(journalProjection(method, filtered));
     this.db
       .prepare(
         "INSERT INTO run_events(run_id,seq,data) SELECT ?,COALESCE(MAX(seq),0)+1,? FROM run_events WHERE run_id=?",
@@ -261,15 +317,24 @@ export class RunEvents {
         "SELECT seq,data FROM run_events WHERE run_id=? AND seq>? ORDER BY seq LIMIT ?",
       )
       .all(input.runId, input.afterSeq, input.limit);
+    const registered = trackedTools(this.db, input.runId);
     return {
       events: rows.map((r) => {
         const event = JSON.parse(String(r.data));
         return {
           ...event,
-          payload: rowLogPayload(this.db, input.runId, {
-            ...event,
-            seq: Number(r.seq),
-          }),
+          payload: journalProjection(
+            event.method,
+            rowLogPayload(
+              this.db,
+              input.runId,
+              {
+                ...event,
+                seq: Number(r.seq),
+              },
+              registered,
+            ),
+          ),
           seq: Number(r.seq),
         };
       }),

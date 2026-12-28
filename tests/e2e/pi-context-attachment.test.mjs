@@ -4,11 +4,11 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { createServer } from "node:http";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { Runtime } from "../../apps/local/src/runtime.ts";
 import { makeRegistry } from "../../apps/server/src/commands.ts";
 import { listenToCommands } from "../../apps/server/test/command-http.fixture.mjs";
 import { signup } from "../../apps/server/test/directory-session.fixture.mjs";
@@ -25,16 +25,54 @@ test("pi opens a Context attachment only on its explicit delegated call and resp
   skip: process.platform !== "darwin",
   timeout: 60000,
 }, async (t) => {
+  // Exercise the actual connect, save and reopen flow without ever loading
+  // the device credential adapter. This test process owns the in-memory store.
+  const vault = new URL(
+    "../../apps/local/src/models/keychain.ts",
+    import.meta.url,
+  );
+  const hooks = registerHooks({
+    load(url, context, next) {
+      if (url.split("?")[0] !== vault.href) return next(url, context);
+      return {
+        shortCircuit: true,
+        format: "module",
+        source: `
+          const entries = new Map();
+          export const operations = [];
+          export async function keychain(op, id, value, service = "Work System personal model") {
+            operations.push([service, op]);
+            const key = JSON.stringify([service, id]);
+            if (op === "read") return entries.get(key) ?? null;
+            if (op === "save") entries.set(key, value);
+            else if (op === "remove") entries.delete(key);
+            else throw new Error("Unexpected fixture operation.");
+            return null;
+          }
+        `,
+      };
+    },
+  });
+  t.after(() => hooks.deregister());
+  const { operations } = await import(vault.href);
+  assert.ok(
+    Array.isArray(operations),
+    "Only use the in-memory credential adapter",
+  );
+  const { Runtime } = await import("../../apps/local/src/runtime.ts");
   const dir = await mkdtemp(join(tmpdir(), "pi-attachment-get-"));
   const old = process.env.WORK_SYSTEM_LOCAL_DATA_DIR;
+  const oldServer = process.env.WORK_SYSTEM_DATA_DIR;
+  process.env.WORK_SYSTEM_DATA_DIR = join(dir, "server");
   process.env.WORK_SYSTEM_LOCAL_DATA_DIR = join(dir, "device");
   const runtime = new Runtime(),
     workspaceId = randomUUID(),
     projectId = randomUUID(),
     channelId = randomUUID(),
+    sourceChannelId = randomUUID(),
     modelId = randomUUID();
   const secret = randomBytes(32).toString("hex");
-  let host, provider, which;
+  let provider, which;
   const seen = [];
   const png =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lGQAAAAASUVORK5CYII=";
@@ -46,16 +84,24 @@ test("pi opens a Context attachment only on its explicit delegated call and resp
       await runtime.shutdown();
       provider?.closeAllConnections();
       provider?.close();
-      await host?.close();
-      if (old === undefined) delete process.env.WORK_SYSTEM_LOCAL_DATA_DIR;
-      else process.env.WORK_SYSTEM_LOCAL_DATA_DIR = old;
-      await rm(dir, { recursive: true, force: true });
     }
   });
-  host = await openDatabase(join(dir, "server"), undefined, {
+  const host = await openDatabase(join(dir, "server"), undefined, {
     release: "a".repeat(40),
   });
   const db = host.db;
+  const registry = makeRegistry();
+  // Stop the Runtime, drain its outstanding HTTP requests, then close
+  // PostgreSQL. listenToCommands registers the middle cleanup on this test.
+  const http = await listenToCommands(t, db, registry, secret);
+  t.after(async () => {
+    await host.close();
+    if (oldServer === undefined) delete process.env.WORK_SYSTEM_DATA_DIR;
+    else process.env.WORK_SYSTEM_DATA_DIR = oldServer;
+    if (old === undefined) delete process.env.WORK_SYSTEM_LOCAL_DATA_DIR;
+    else process.env.WORK_SYSTEM_LOCAL_DATA_DIR = old;
+    await rm(dir, { recursive: true, force: true });
+  });
   await db.insert(workspaces).values({ id: workspaceId, name: "Test" });
   const a = await signup(host, "Author", workspaceId, secret),
     b = await signup(host, "Reader", workspaceId, secret);
@@ -78,14 +124,11 @@ test("pi opens a Context attachment only on its explicit delegated call and resp
     repositoryId: "1",
     defaultBranch: "main",
   });
-  await db.insert(channels).values({
-    id: channelId,
-    workspaceId,
-    creatorId: a.id,
-    type: "project",
-    projectId,
-    name: "General",
-  });
+  const channel = { workspaceId, creatorId: a.id, type: "project", projectId };
+  await db.insert(channels).values([
+    { ...channel, id: channelId, name: "General" },
+    { ...channel, id: sourceChannelId, name: "Images" },
+  ]);
   await db.insert(projectMembers).values([
     { projectId, userId: a.id, role: "owner" },
     { projectId, userId: b.id, role: "member" },
@@ -98,10 +141,14 @@ test("pi opens a Context attachment only on its explicit delegated call and resp
       state: "granted",
     })),
   );
-  const http = await listenToCommands(t, db, makeRegistry(), secret);
   const invoke = http.invoke;
-  await invoke(a, "channel.join", { channelId });
-  await invoke(b, "channel.join", { channelId });
+  // Keep the on-demand source outside the initial delivery for the two
+  // withdrawal cases. Losing an initial dependency interrupts registration
+  // before the delegated attachment call can check the source itself.
+  for (const id of [channelId, sourceChannelId]) {
+    await invoke(a, "channel.join", { channelId: id });
+    await invoke(b, "channel.join", { channelId: id });
+  }
   let attachmentId, link, post;
   async function postImage() {
     attachmentId = randomUUID();
@@ -113,13 +160,13 @@ test("pi opens a Context attachment only on its explicit delegated call and resp
       data: png,
     });
     link = `![Original](attachment://${attachmentId})`;
-    post = await invoke(a, "thread.create", { channelId, body: link });
+    post = await invoke(a, "thread.create", {
+      channelId: which === "allowed" ? channelId : sourceChannelId,
+      body: link,
+    });
   }
-  const parent = await invoke(a, "thread.create", {
-    channelId,
-    body: "Discuss this image",
-  });
   let first;
+  let handshakes = 0;
   provider = createServer(async (req, res) => {
     if (req.url === "/v1/models") {
       res.writeHead(200, { "content-type": "application/json" }).end(
@@ -132,6 +179,21 @@ test("pi opens a Context attachment only on its explicit delegated call and resp
     const chunks = [];
     for await (const part of req) chunks.push(part);
     const request = JSON.parse(Buffer.concat(chunks).toString());
+    assert.equal(req.url, "/v1/chat/completions");
+    // verifyKey makes a non-streaming probe before a credential is saved.
+    if (!request.stream) {
+      assert.equal(request.model, "fixture");
+      assert.deepEqual(request.messages, [
+        { role: "user", content: "Reply with OK." },
+      ]);
+      handshakes++;
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "OK" } }],
+        }),
+      );
+      return;
+    }
     seen.push(request);
     if (first && which === "revoked")
       await invoke(a, "thread.delete", { threadId: post.id });
@@ -224,6 +286,13 @@ test("pi opens a Context attachment only on its explicit delegated call and resp
     modelId,
     connectionId: saved.connectionId,
   });
+  assert.equal(handshakes, 1);
+  assert.ok(
+    operations.some(
+      ([service, op]) =>
+        service === "Work System personal model" && op === "save",
+    ),
+  );
   const { connectionId } = await runtime.command("local.agent.inspect", {
     ...scope,
     harness: "work-system",
@@ -240,18 +309,42 @@ test("pi opens a Context attachment only on its explicit delegated call and resp
     agent: { ...agent, prefix: "WS", alias: "Fixture", efforts: [] },
   });
   const { token } = await invoke(b, "auth.delegate", { agentId: connectionId });
+  // Cache maintenance also calls attachment.get. Only the registered
+  // run's reads of the selected attachment determine this race.
+  const reads = [];
+  for (const name of ["attachment.get", "attachment.read"]) {
+    const entry = registry.commands.get(name);
+    const original = entry.run;
+    t.mock.method(entry, "run", async (input, ctx) => {
+      const { runId } = ctx.actor;
+      if (!runId || input.id !== attachmentId) return original(input, ctx);
+      const read = { name, runId };
+      reads.push(read);
+      if (
+        which === "before-delivery" &&
+        name === "attachment.get" &&
+        reads.filter((r) => r.name === name).length === 3
+      )
+        await invoke(a, "thread.delete", { threadId: post.id });
+      try {
+        return await original(input, ctx);
+      } catch (error) {
+        read.error = error.code;
+        throw error;
+      }
+    });
+  }
   for (which of ["allowed", "revoked", "before-delivery"]) {
     await postImage();
+    const parent =
+      which === "allowed"
+        ? post
+        : await invoke(a, "thread.create", {
+            channelId,
+            body: `Discuss the image with attachment ID ${attachmentId}`,
+          });
     await invoke(b, "attachment.get", { id: attachmentId });
-    if (which === "before-delivery") {
-      let checks = 0;
-      const revoke = async () => {
-        if (++checks === 3)
-          await invoke(a, "thread.delete", { threadId: post.id });
-        else http.beforeNextCommand("attachment.get", revoke);
-      };
-      http.beforeNextCommand("attachment.get", revoke);
-    }
+    reads.length = 0;
     first = true;
     const start = seen.length;
     const turn = await runtime.command("local.agent.start", {
@@ -260,7 +353,7 @@ test("pi opens a Context attachment only on its explicit delegated call and resp
       mcpToken: token,
       channelId,
       projectId,
-      parentThreadId: which === "allowed" ? post.id : parent.id,
+      parentThreadId: parent.id,
       context: link,
       prompt: "Open the attachment in the context.",
     });
@@ -272,6 +365,27 @@ test("pi opens a Context attachment only on its explicit delegated call and resp
       if (run?.endedAt) break;
       await delay(25);
     }
+    assert.ok(
+      JSON.stringify(seen[start].messages).includes(attachmentId),
+      which,
+    );
+    assert.deepEqual(
+      reads.map((r) => r.name),
+      which === "revoked"
+        ? ["attachment.get"]
+        : [
+            "attachment.get",
+            "attachment.read",
+            "attachment.get",
+            "attachment.get",
+          ],
+      which,
+    );
+    assert.ok(reads.every((r) => r.runId === turn.runId));
+    assert.deepEqual(
+      reads.flatMap((r) => r.error ?? []),
+      which === "allowed" ? [] : ["not_found"],
+    );
     if (which === "before-delivery") {
       assert.equal(run.state, "failed", run.error);
       assert.equal(seen.length, start + 1);

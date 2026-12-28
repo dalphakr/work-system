@@ -21,6 +21,9 @@ export class PiSummaries {
       .get(threadId);
     return found ? row.parse(found) : undefined;
   }
+  clear(threadId: string) {
+    this.db.prepare("DELETE FROM pi_summaries WHERE thread_id=?").run(threadId);
+  }
   /** A summary that covers no further run keeps the earlier boundary. */
   save(threadId: string, summary: string, through: string | null) {
     this.db

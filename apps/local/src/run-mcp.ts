@@ -11,6 +11,7 @@ import {
   toolApprovalMeta,
   toolCommandMeta,
 } from "@work-system/protocol/agent-runs";
+import { trackContextMeta } from "@work-system/protocol/tracked-tools";
 import { z } from "zod";
 import type { Mcp, RpcId } from "./codex.ts";
 import { LocalError } from "./http.ts";
@@ -71,9 +72,10 @@ function toolsForHarness(
   body: unknown,
   actions: IssueActions,
   approvalTools: Map<string, Command>,
-  readTools: Set<string>,
+  readTools: Map<string, "run" | "server">,
   firstPage: boolean,
   branchReads: ReturnType<IssueActions["branchReadTools"]>,
+  onTracked?: (names: readonly string[]) => void,
 ) {
   const parsed = list.safeParse(body);
   if (!parsed.success) return body;
@@ -86,6 +88,7 @@ function toolsForHarness(
       t.name !== attachmentUploadName &&
       t._meta?.[toolCommandMeta] !== "attachment.upload",
   );
+  const protectedNames = new Set<string>();
   for (const t of result.result.tools) {
     // The server also answers a tool by its command name with dots turned to
     // underscores, so that name takes the same path.
@@ -93,8 +96,14 @@ function toolsForHarness(
     const commandName = t._meta?.[toolCommandMeta];
     if (typeof commandName === "string")
       names.push(commandName.replaceAll(".", "_"));
-    if (t.annotations?.readOnlyHint === true)
-      for (const name of names) readTools.add(name);
+    if (t.annotations?.readOnlyHint === true) {
+      // Never downgrade a previously marked reader on a later catalog page.
+      const tracked = t._meta?.[trackContextMeta] === true;
+      if (tracked) for (const name of names) protectedNames.add(name);
+      for (const name of names)
+        if (tracked || !readTools.has(name))
+          readTools.set(name, tracked ? "run" : "server");
+    }
     // The runtime answers data branch reads with this device's changes
     // (04 9-12), so the Agent doesn't pass them.
     const branchRead = branchReads.find((read) => read.name === t.name);
@@ -119,6 +128,7 @@ function toolsForHarness(
         );
     }
   }
+  if (protectedNames.size) onTracked?.([...protectedNames]);
   if (firstPage) {
     for (const tool of actions.pluginTools()) {
       result.result.tools.push({ ...tool, inputSchema: tool.inputSchema });
@@ -166,12 +176,13 @@ function toolError(error: LocalError) {
 export async function openRunMcp(
   upstream: Mcp | undefined,
   actions: IssueActions,
+  onTracked?: (names: readonly string[]) => void,
 ) {
   const token = randomBytes(32).toString("base64url"),
     expected = Buffer.from(`Bearer ${token}`);
   const life = new AbortController();
   const approvalTools = new Map<string, Command>();
-  const readTools = new Set<string>();
+  const readTools = new Map<string, "run" | "server">();
   const branchReads = upstream ? actions.branchReadTools() : [];
   // 04 8-16: add where this device saved the attachment to the server's
   // answer, and the image itself when the attachment is one.
@@ -452,10 +463,24 @@ export async function openRunMcp(
         (actions.dataTools?.(true).length ?? 0) > 0) &&
       ["initialize", "tools/list", "ping"].includes(msg?.method ?? "");
     const toolName = msg?.params?.name;
-    const useRunToken =
-      msg?.method === "tools/call" &&
-      msg.id !== undefined &&
-      !(typeof toolName === "string" && readTools.has(toolName));
+    // Only a live delegation can identify the run whose future history
+    // depends on this read. Older catalogs may not yet mark excerpt reads.
+    const args = msg?.params?.arguments;
+    const readScope =
+      typeof toolName === "string" ? readTools.get(toolName) : undefined;
+    const excerpt =
+      (toolName === agentToolName("context.getThread") ||
+        toolName === "context_getThread") &&
+      args !== null &&
+      typeof args === "object" &&
+      Object.hasOwn(args, "excerpt");
+    const call = msg?.method === "tools/call";
+    if (call && msg?.id === undefined) {
+      res.writeHead(400).end();
+      return;
+    }
+    const tracked = call && (excerpt || readScope === "run");
+    const useRunToken = call && (tracked || readScope !== "server");
     const forward = async (token: string) => {
       headers.set("Authorization", `Bearer ${token}`);
       const sent = await fetch(upstream.url, {
@@ -482,11 +507,13 @@ export async function openRunMcp(
       const postBody = z
         .object({ body: z.string() })
         .safeParse(msg?.params?.arguments).data?.body;
-      if (useRunToken && postBody)
+      if (tracked && Object.hasOwn(args ?? {}, "runId"))
+        throw new LocalError("invalid_input", "Do not supply a run ID.", 400);
+      if (useRunToken && !tracked && postBody)
         await actions.uploadNamedAttachments(postBody);
       // A command the Agent calls runs as this run, so what it writes keeps
       // the run's Agent name (04 1-6). The tool list, handshake, ping and
-      // read-only calls keep the server credential so the harness sees the
+      // ordinary reads keep the server credential so the harness sees the
       // same tools and reads work while the run registers.
       response = useRunToken
         ? await actions.withRunToken(forward)
@@ -573,6 +600,7 @@ export async function openRunMcp(
           readTools,
           !msg.params?.cursor,
           branchReads,
+          onTracked,
         ),
       );
       return;

@@ -263,6 +263,22 @@ function createFakeWorkspaceServer() {
       const revokedChannelIds = requested.filter((id) =>
         state.revokedIds.has(id),
       );
+      // Each poll reauthorizes every readable share. An omitted link
+      // deliberately clears the corresponding cached source.
+      const sharedChanges = state.pendingChanges.sharedChanges.splice(0);
+      for (const channelId of requested) {
+        for (const { post, rootId } of state.posts.get(channelId) ?? []) {
+          const change = sharedChanges.find((item) => item.id === post.id);
+          if (change) post.shared_from = change.sharedFrom;
+          else if (post.shared_from && !state.revokedIds.has(channelId))
+            sharedChanges.push({
+              channelId,
+              rootId,
+              id: post.id,
+              sharedFrom: post.shared_from,
+            });
+        }
+      }
       const result = {
         cursor: state.sequence,
         revokedChannelIds,
@@ -271,7 +287,7 @@ function createFakeWorkspaceServer() {
         contexts: state.pendingChanges.contexts.splice(0),
         upsertPosts: state.pendingChanges.upsertPosts.splice(0),
         deletedPosts: state.pendingChanges.deletedPosts.splice(0),
-        sharedChanges: state.pendingChanges.sharedChanges.splice(0),
+        sharedChanges,
       };
       return ok(result);
     }
@@ -876,11 +892,13 @@ test("04 13-13: history over 80,000 characters keeps recent messages and emits e
     filePath,
     80_000,
   );
-  assert.equal(result.messages.length, 5);
-  assert.equal(result.messages[0].metadata.thread_id, "th_5");
-  assert.equal(
-    result.omittedNotice,
-    `[5 earlier messages are not included. They are in ${filePath}, on lines with "ai_thread_id":"th_20" before th_5.]`,
+  assert.equal(result.messages[0].metadata.thread_id, "th_0");
+  assert.equal(result.messages.at(-1).metadata.thread_id, "th_9");
+  assert.ok(result.omittedNotice.includes(filePath));
+  assert.match(result.omittedNotice, /"ai_thread_id":"th_20".*through "th_9"/);
+  assert.ok(
+    JSON.stringify(result.messages).length + result.omittedNotice.length <=
+      80000,
   );
 });
 
@@ -901,12 +919,14 @@ test("04 13-13: side history shares the budget and keeps the parent fork limit i
       threadFilePath: async (id) => `/cache/${id}.jsonl`,
     },
   );
-  assert.equal(result.parent.length, 1);
   assert.match(
     result.parent[0].text,
-    /2 earlier messages.*parent-ai.jsonl.*through fork/,
+    /parent-ai.jsonl.*through "fork".*Frozen parent/,
   );
-  assert.deepEqual(result.child, child);
+  assert.ok(result.parent.some((m) => m.postId === "first"));
+  assert.ok(result.parent.some((m) => m.postId === "fork"));
+  assert.ok(result.child.some((m) => m.postId === "reply"));
+  assert.ok(JSON.stringify(result).length <= 80000);
 });
 
 test("04 13-13: a single oversized post leaves its file pointer", () => {
@@ -920,10 +940,12 @@ test("04 13-13: a single oversized post leaves its file pointer", () => {
     "ai",
     "/cache/root.jsonl",
   );
-  assert.equal(result.messages.length, 0);
+  assert.equal(result.messages.length, 1);
+  assert.equal(result.messages[0].metadata.thread_id, "large");
+  assert.ok(result.messages[0].content[0].text.length < 80000);
   assert.match(
     result.omittedNotice,
-    /1 earlier messages.*root.jsonl.*through large/,
+    /1 messages omitted or excerpted.*root.jsonl.*through "large"/,
   );
 });
 
