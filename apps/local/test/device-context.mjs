@@ -90,6 +90,7 @@ createInterface({input:process.stdin}).on("line",line=>{
  if(m.method==="project/list")return reply({data:[],nextCursor:null});
  if(m.method==="turn/start"||m.method==="thread/compact/start"){
    log({method:"input",session,text:p.input});
+   if(mode==="refuse")return send({id:m.id,error:{code:-1,message:"Synthetic refusal"}});
    reply({turn:{id:turn}});
    notify("turn/started",{turn:{id:turn,status:"inProgress"}});
    if(mode==="hold")return;
@@ -4071,3 +4072,145 @@ for (const condition of [
     }
   });
 }
+
+for (const outcome of [
+  "refused",
+  "empty",
+  "partial",
+  "no edit",
+  "revoked",
+  "incomplete",
+  "tools",
+  "uncommitted",
+]) {
+  test(`interrupted replay after dispatch with ${outcome}`, async (t) => {
+    const { d, root, prompt, answer, first, last, send } =
+      await restartDelivery(t, "codex", { echoes: true });
+    const saved = d.store.retries.checkpoints.read(root.id).saved;
+    if (outcome !== "no edit") prompt.body = "Current private schedule";
+    process.env.WS_CONTEXT_MODE = outcome === "refused" ? "refuse" : "fail";
+    process.env.WS_CONTEXT_ANSWER =
+      outcome === "empty" ? "" : "Never carry partial output";
+    const failedInput = await send(
+      "Never repeat this attempted instruction",
+      "failed",
+    );
+    const failed = d.store.runs(root.id).at(-1);
+    assert.ok(failedInput.some((r) => r.method === "input"));
+    assert.equal(d.store.thread(root.id).sessionId, null);
+    const lost = d.store.retries.checkpoints.read(root.id);
+    assert.equal(lost.uncertain, true);
+    assert.deepEqual(lost.saved, saved);
+    assert.equal(
+      d.store.db
+        .prepare("SELECT 1 FROM context_log WHERE run_id=?")
+        .get(failed.id),
+      undefined,
+    );
+    if (outcome === "revoked") d.server.deniedRuns.add(last.id);
+    if (outcome === "incomplete") d.server.sources = [answer.id];
+    if (outcome === "tools")
+      d.store.db
+        .prepare("INSERT OR IGNORE INTO context_tool_runs VALUES(?)")
+        .run(failed.id);
+    if (outcome === "uncommitted")
+      d.store.db.prepare("DELETE FROM context_log WHERE run_id=?").run(last.id);
+    process.env.WS_CONTEXT_MODE = "";
+    process.env.WS_CONTEXT_ANSWER = "Successful new reply";
+    await d.restart();
+    const next = await send("A different new instruction");
+    assert.equal(next[0].method, "thread/start");
+    assert.notEqual(next[0].session, failedInput[0].session);
+    assert.ok(!next.some((r) => r.method === "thread/resume"));
+    assert.doesNotMatch(JSON.stringify(next), /Never repeat|Never carry/);
+    if (["refused", "empty", "partial", "no edit"].includes(outcome)) {
+      assertTurn(
+        next,
+        prompt.body,
+        answer.body,
+        first.answer,
+        last.answer,
+        "A different new instruction",
+      );
+      assert.equal(d.server.checks.at(-1).checkContextAccess.runId, last.id);
+      assert.deepEqual(
+        d.server.checks.at(-1).checkContextAccess.sourceThreadIds,
+        [answer.id, first.answerId],
+      );
+      assert.deepEqual(
+        d.store.retries.checkpoints.read(root.id).saved.excludedAttempts,
+        [failed.id],
+      );
+      assert.equal(
+        count(JSON.stringify(next), "Earlier answers are historical."),
+        outcome === "no edit" ? 0 : 1,
+      );
+      process.env.WS_CONTEXT_MODE = "reject";
+      const restored = await send("Recover again");
+      assert.doesNotMatch(JSON.stringify(restored), /Never repeat|Never carry/);
+      assertTurn(
+        restored,
+        answer.body,
+        first.answer,
+        last.answer,
+        "Successful new reply",
+      );
+    } else {
+      for (const value of [answer.body, first.answer, last.answer])
+        assert.ok(!JSON.stringify(next).includes(value), value);
+    }
+  });
+}
+
+test("history injection followed by cancellation detaches the native session without advancing delivery", async (t) => {
+  const { d, root, prompt, answer, last, send } = await restartDelivery(
+    t,
+    "codex",
+    { echoes: true },
+  );
+  const previous = d.store.retries.checkpoints.read(root.id);
+  prompt.body = "Revised wording for cancellation";
+  const ready = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  let checks = 0;
+  d.server.onPrepare = async () => {
+    if (++checks === 2) {
+      ready.resolve();
+      await release.promise;
+    }
+  };
+  const n = (await d.rows()).length;
+  const ref = await d.cmd("reply", {
+    threadId: root.id,
+    prompt: "Cancelled intent",
+  });
+  await ready.promise;
+  const written = (await d.rows()).slice(n);
+  try {
+    assert.deepEqual(
+      written.map((m) => m.method),
+      ["thread/start", "thread/inject_items"],
+    );
+    await d.cmd("stop", ref);
+    await d.done(ref, "interrupted");
+  } finally {
+    release.resolve();
+  }
+  delete d.server.onPrepare;
+  assert.equal(d.store.thread(root.id).sessionId, null);
+  assert.deepEqual(d.store.retries.checkpoints.read(root.id), previous);
+  await d.restart();
+  assert.equal(d.store.thread(root.id).sessionId, null);
+  assert.deepEqual(d.store.retries.checkpoints.read(root.id), previous);
+  const rows = await send("Independent after cancellation");
+  assert.equal(rows[0].method, "thread/start");
+  assert.notEqual(rows[0].session, written[0].session);
+  assertTurn(
+    rows,
+    prompt.body,
+    answer.body,
+    last.answer,
+    "Independent after cancellation",
+  );
+  assert.doesNotMatch(JSON.stringify(rows), /Cancelled intent/);
+});

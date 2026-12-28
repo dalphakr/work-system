@@ -228,6 +228,9 @@ export function replayableRuns(
   withheld?: ReadonlySet<string>,
 ) {
   const hidden = store.retries.checkpoints.redacted(id);
+  const excluded = new Set(
+    store.retries.checkpoints.read(id)?.saved?.excludedAttempts,
+  );
   const revised = store.retries.checkpoints.revised(id);
   return store
     .harnessHistory(id)
@@ -235,6 +238,10 @@ export function replayableRuns(
       (r) =>
         r.id !== current?.id &&
         r.answerId !== current?.answerId &&
+        !(
+          excluded.has(r.id) &&
+          (r.state === "failed" || r.state === "interrupted")
+        ) &&
         !hidden.has(r.promptId) &&
         store.parentSyncState(r.promptId) !== "rejected",
     )
@@ -606,7 +613,7 @@ export class DeviceContext {
       this.thread.id,
       this.run,
       this.withheld,
-    );
+    ).filter((r) => !this.skipped.has(r.id));
     if (this.authorized && !this.thread.side) {
       for (const [i, r] of runs.entries()) {
         const text = this.authorized.answers.get(r.answerId);
@@ -728,6 +735,9 @@ export class DeviceContext {
       this.reset();
     });
   }
+  private readonly skipped = new Set<string>();
+  private readonly excludedAnswers = new Set<string>();
+  private readonly excludedRuns = new Set<string>();
   private projection?: HistoryProjection;
   private revisedPrefix?: {
     prefix: HistoryProjection;
@@ -768,7 +778,7 @@ export class DeviceContext {
       if (prior?.digest === proof.digest)
         current = { ...prior, side: orderedSide(prior.side, this.sidePairs) };
     }
-    if (current && proof.digest === current.digest) {
+    if (current && proof.digest === current.digest && !this.skipped.size) {
       this.projection = latest;
       const hidden = this.state.redacted(t.id);
       const visibleIds = new Set(visible?.history.map((p) => p.postId));
@@ -811,8 +821,7 @@ export class DeviceContext {
       !proof.restored &&
       current &&
       latest &&
-      !this.state.redacted(t.id).size &&
-      !this.state.revised(t.id).size &&
+      this.cleanPrefix() &&
       this.remote.every(
         ({ metadata: m }) =>
           m.author === this.cache?.owner &&
@@ -821,10 +830,11 @@ export class DeviceContext {
           (m.thread_id === t.id || m.parent_id === t.id),
       )
     ) {
-      // This is a new live projection, never a regrant. Its aggregate hash
-      // cannot identify which posts changed. Require independent answer
-      // versions from the last delivery before sealing it.
+      // A changed prefix or interrupted session needs a fresh projection.
+      // Require the last completed delivery's full answer manifest even
+      // when the aggregate digest still matches.
       this.revisedPrefix = { prefix: current, latest };
+      this.revisedHistory = current.digest !== proof.digest;
       this.state.discardMemory(t.id);
       this.reset();
     }
@@ -873,6 +883,7 @@ export class DeviceContext {
     this.candidate = undefined;
     this.projection = undefined;
     this.revisedPrefix = undefined;
+    this.revisedHistory = false;
     this.intactParent = undefined;
     const t = this.thread;
     let authorizedSide = t.side;
@@ -962,7 +973,7 @@ export class DeviceContext {
       this.editedPrompts = selected;
     }
     this.revisedHistory = !!(
-      this.revisedPrefix ||
+      this.revisedHistory ||
       this.editedPrompts.size ||
       this.state.read(t.id)?.saved?.revisedHistory
     );
@@ -1082,43 +1093,118 @@ export class DeviceContext {
     if (!full) throw contextTooLarge();
     this.stage(full);
   }
-  // A failed preflight can leave a registered, empty attempt after
-  // the last accepted delivery. Dispatch would have invalidated the
-  // checkpoint. Also exclude any output, tool access or dispatch record
-  // before checking the exact completed attempt against the server again.
-  private priorDelivery(runs: Run[], proof?: HistoryProof) {
-    const last = runs.at(-1);
-    if (last?.state !== "failed" || !this.revisedPrefix || !proof) return last;
-    const index = runs.findLastIndex((r) => r.state === "completed");
-    const previous = runs[index];
+  // Only the completed delivery can supply history. Separate its failed
+  // successors before projecting any input. Keep their original records
+  // for the user. An explicit retry has a new run ID.
+  private separateAttempts(saved?: Checkpoint) {
+    const proof = saved?.historyProof;
     if (
-      !previous ||
-      previous.id !== proof.runId ||
-      previous.answerId !== proof.answerId
+      !proof?.through ||
+      proof.restored ||
+      this.thread.side ||
+      proof.accessId !== saved?.cursor?.accessId ||
+      !this.store.rootSynced(this.thread)
     )
       return;
-    const pending = runs.slice(index + 1);
-    const empty = this.store.db
-      .prepare(`SELECT r.id FROM runs r
-      JOIN run_delivery d ON d.run_id=r.id AND d.retired=0 AND d.rejection IS NULL
-      WHERE r.thread_id=? AND r.id IN (SELECT value FROM json_each(?))
-      AND json_extract(r.data,'$.state')='failed'
-      AND json_extract(r.data,'$.answer')='' AND json_extract(r.data,'$.summary')=''
-      AND NOT EXISTS(SELECT 1 FROM run_context_access WHERE run_id=r.id)
-      AND NOT EXISTS(SELECT 1 FROM context_tool_runs WHERE run_id=r.id)
-      AND NOT EXISTS(SELECT 1 FROM context_log WHERE run_id=r.id)`)
-      .all(this.thread.id, JSON.stringify(pending.map((r) => r.id)));
-    const ids = new Set(empty.map((r) => r.id));
+    const runs = this.store
+      .harnessHistory(this.thread.id)
+      .runs.filter(
+        (r) => r.id !== this.run.id && r.answerId !== this.run.answerId,
+      );
+    const excluded = new Set(saved.excludedAttempts);
+    for (const r of runs) {
+      if (
+        excluded.has(r.id) &&
+        r.endedAt &&
+        (r.state === "failed" || r.state === "interrupted")
+      ) {
+        this.excludedAnswers.add(r.answerId);
+        this.excludedRuns.add(r.id);
+      }
+    }
+    const index = runs.findLastIndex((r) => r.state === "completed");
     if (
-      pending.every(
-        (r) =>
-          r.endedAt &&
-          !r.nativeBoundaryId &&
-          !r.fileCheckpoint &&
-          ids.has(r.id),
+      runs[index]?.id !== proof.runId ||
+      runs[index]?.answerId !== proof.answerId
+    )
+      return;
+    const tail = runs.slice(index + 1);
+    if (
+      !tail.length ||
+      !tail.every(
+        (r) => r.endedAt && (r.state === "failed" || r.state === "interrupted"),
       )
     )
-      return previous;
+      return;
+    for (const r of tail) {
+      this.skipped.add(r.id);
+      this.excludedAnswers.add(r.answerId);
+      this.excludedRuns.add(r.id);
+    }
+    this.state.discardMemory(this.thread.id);
+    this.reset();
+  }
+
+  private cleanPrefix() {
+    const id = this.thread.id;
+    // Reconciliation can suppress a failed partial answer that the
+    // server deliberately omitted. Never remove that suppression.
+    return (
+      [...this.state.redacted(id)].every((post) =>
+        this.excludedAnswers.has(post),
+      ) &&
+      [...this.state.revised(id)].every((run) => this.excludedRuns.has(run))
+    );
+  }
+
+  private interruptedDelivery(
+    last: Run,
+    proof: HistoryProof,
+    uncertain: boolean,
+  ) {
+    if (
+      !this.newSession ||
+      this.thread.sessionId ||
+      !this.revisedPrefix ||
+      last.id !== proof.runId ||
+      last.answerId !== proof.answerId
+    )
+      return false;
+    // The original completed attempt must still have its own committed
+    // journal and exact access binding, independent of the failed tail.
+    const previous = this.store.db
+      .prepare(`SELECT 1 FROM context_log l
+      JOIN run_context_access a ON a.run_id=l.run_id
+      JOIN context_receipts c ON c.run_id=l.run_id
+      WHERE l.run_id=? AND a.access_id=? AND c.channel_id=? AND c.anchor_id IS ?`)
+      .get(
+        last.id,
+        proof.accessId,
+        this.thread.channelId,
+        this.thread.parentThreadId,
+      );
+    if (!previous) return false;
+    // Only a recorded dispatch explains uncertainty here. A failed turn
+    // may have produced output, but none of that attempt is ever replayed.
+    // A preflight-only attempt must be empty. Neither can have a committed
+    // context, pending tool evidence or a successful native boundary.
+    const rows = this.store.db
+      .prepare(`SELECT a.run_id IS NOT NULL AS sent FROM runs r
+      JOIN run_delivery d ON d.run_id=r.id AND d.retired=0 AND d.rejection IS NULL
+      LEFT JOIN run_context_access a ON a.run_id=r.id
+      WHERE r.thread_id=? AND r.id IN (SELECT value FROM json_each(?))
+      AND json_extract(r.data,'$.state') IN ('failed','interrupted')
+      AND json_extract(r.data,'$.nativeBoundaryId') IS NULL
+      AND json_extract(r.data,'$.fileCheckpoint') IS NULL
+      AND (d.last_state IS NULL OR d.last_state<>'completed')
+      AND (a.run_id IS NOT NULL OR (json_extract(r.data,'$.answer')='' AND json_extract(r.data,'$.summary')=''))
+      AND NOT EXISTS(SELECT 1 FROM context_tool_runs WHERE run_id=r.id)
+      AND NOT EXISTS(SELECT 1 FROM context_log WHERE run_id=r.id)`)
+      .all(this.thread.id, JSON.stringify([...this.skipped]));
+    return (
+      rows.length === this.skipped.size &&
+      rows.some((r) => r.sent === 1) === uncertain
+    );
   }
 
   // A process-local cursor may expire with the server. A rebuild always
@@ -1140,7 +1226,7 @@ export class DeviceContext {
       !this.canRead ||
       !this.store.rootSynced(t) ||
       !saved ||
-      checkpoint.uncertain ||
+      (checkpoint.uncertain && !this.skipped.size) ||
       saved.ownerOnly ||
       !cursor.receipt ||
       !cursor.accessId ||
@@ -1148,8 +1234,7 @@ export class DeviceContext {
       saved.cursor.accessId !== cursor.accessId ||
       (this.candidate && !independent) ||
       this.withheld.size ||
-      this.state.redacted(t.id).size ||
-      this.state.revised(t.id).size ||
+      !this.cleanPrefix() ||
       !saved.replay ||
       !saved.frozen ||
       (saved.historyProof
@@ -1160,7 +1245,18 @@ export class DeviceContext {
     const admitted = new Set(this.replay);
     const frozen = new Set(this.frozen);
     const runs = this.priorRuns;
-    const last = this.priorDelivery(runs, saved.historyProof);
+    const last = runs.at(-1);
+    if (
+      this.skipped.size &&
+      (!last ||
+        !saved.historyProof ||
+        !this.interruptedDelivery(
+          last,
+          saved.historyProof,
+          checkpoint.uncertain,
+        ))
+    )
+      return false;
     const parentIds = independent && [...independent.answers.keys()];
     if (parentIds) {
       const prior = new Set(saved.replay);
@@ -1359,6 +1455,7 @@ export class DeviceContext {
       return this.assemble(undefined, true);
     if (
       this.revisedPrefix ||
+      this.skipped.size ||
       composition.mode === "rebuild" ||
       (cursor && !full && composition.mode === "full")
     ) {
@@ -1445,6 +1542,7 @@ export class DeviceContext {
     this.inspectReplay();
     const prior = this.state.read(t.id);
     const saved = prior?.saved;
+    this.separateAttempts(saved);
     const last = this.priorRuns.at(-1);
     this.checkPrompt();
     if (this.initial?.contextAssembly) {
@@ -1724,7 +1822,12 @@ export class DeviceContext {
     this.compacted = true;
   }
   private checkpoint(): Checkpoint {
+    const excluded = new Set(
+      this.state.read(this.thread.id)?.saved?.excludedAttempts,
+    );
+    for (const id of this.skipped) excluded.add(id);
     return {
+      ...(excluded.size && { excludedAttempts: [...excluded] }),
       cursor: this.staged?.contextCursor,
       sensitive: this.restricted,
       ownerOnly: this.ownerOnly,
@@ -1762,7 +1865,7 @@ export class DeviceContext {
       allowed = await currentProof(this.post, this.destination, cursor);
       // The prepared receipt binds the answer versions and their sources.
       // Owner prompts in the excluded AI thread need a separate live read.
-      if (allowed && this.revisionNotice) {
+      if (allowed && (this.revisionNotice || this.revisedPrefix)) {
         if (!this.cache || !this.cacheDigest) throw unavailable();
         const t = this.thread;
         const fresh = await remoteConversation(this.cache, t.id, t.channelId);
@@ -1840,6 +1943,19 @@ export class DeviceContext {
       )
         this.state.invalidate(t.id);
       if (stage && this.sent) this.state.invalidate(t.id);
+      // History injection can finish before the current turn is sent.
+      // Detach that native session even when dispatch was never reached.
+      if (
+        !completed &&
+        stage &&
+        (this.sent || this.newSession || !this.nativeResume)
+      ) {
+        this.state.discardMemory(t.id);
+        if (t.sessionId && this.store.hasThread(t.id)) {
+          t.sessionId = null;
+          this.store.saveThread(t, false);
+        }
+      }
       return;
     }
     const text = this.external ?? "";

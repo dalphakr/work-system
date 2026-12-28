@@ -19,6 +19,9 @@ const checkpoint = z.object({
   historyProof: historyProof.optional(),
   // Presentation only. This never authorizes a post or a session.
   revisedHistory: z.literal(true).optional(),
+  // Never replay prompts or outputs from attempts skipped on recovery.
+  // These IDs can only narrow history. They are not delivery evidence.
+  excludedAttempts: z.array(z.uuid()).optional(),
   cursor: contextCursor.optional(),
   sensitive: z.boolean(),
   ownerOnly: z.boolean().optional(),
