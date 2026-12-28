@@ -215,6 +215,10 @@ if os.environ.get("MOBILE_STUDY") in ("first", "reader"):
         target.write_text(target.read_text().replace('"jinsu@example.test"', '"anna@example.test"'))
         setup = """  const { membership } = await publicReader(scenario);
   const switchVisibility = async (step:string) => {
+    if (step === "mention") {
+      await scenario.owner(c.createThread.name,{id:randomUUID(),channelId:scenario.channelId,parentThreadId:scenario.threadId,body:"Please confirm the launch budget [@Anna Park](member://"+scenario.peerId+")"});
+      return;
+    }
     if (step !== "private" && step !== "public") throw Error("Unknown visibility");
     await scenario.owner(rdb.update.name,{rdbId:scenario.database,visibility:step});
     const current = await membership();
@@ -222,7 +226,7 @@ if os.environ.get("MOBILE_STUDY") in ("first", "reader"):
     else expect(current?.my_role).toBeNull();
   };"""
         process = process.replace("scenario.password","scenario.peerPassword")
-        checks = '  expect(transitions).toEqual(["private","public"]);expect((await membership())?.my_role).toBeNull();'
+        checks = '  expect(transitions).toEqual(["private","public","mention"]);expect((await membership())?.my_role).toBeNull();expect(replies.threads.filter(r=>r.body.includes("Please confirm the launch budget"))).toHaveLength(1);expect(replies.threads.some(r=>r.body==="Checking the budget.")).toBe(false);'
     else:
         begin = 'import { fileCommentCommands as file } from "@work-system/protocol/file-comments";\nimport { dataChannelCommands as data } from "@work-system/protocol/data-channels";\nimport { tableCommands as tables } from "@work-system/protocol/rdb-structure";\n' + begin
         server=root/"e2e/server.mjs"
