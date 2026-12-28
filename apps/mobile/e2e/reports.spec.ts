@@ -215,7 +215,9 @@ test("a file and its posted copy show the applied market and keep independent fi
     await selected("Seoul");
     await expect(page.locator("[data-query-origin]")).toHaveCount(0);
     await expect
-      .poll(() => port.evaluate((el) => Math.abs(el.scrollTop - savedPosition)))
+      .poll(async () =>
+        Math.abs((await port.evaluate((el) => el.scrollTop)) - savedPosition),
+      )
       .toBeLessThan(2);
     expect((await read()).revision).toBe(source.revision);
     const mirror = await guest(conversationCommands.getThread.name, {
