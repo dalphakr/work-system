@@ -21,13 +21,21 @@ final class PhoneFlow: XCTestCase {
         p.capture("11-directs")
         p.tab("mobile.tab.home")
         p.thread()
-        p.text("The latest review date is in progress.")
+        let initial = p.text("The latest review date is in progress.")
+        if !initial.isHittable {
+            let origin = p.web.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.69))
+            origin.press(forDuration: 0.08, thenDragTo: origin.withOffset(CGVector(dx: 0, dy: -290)),
+                         withVelocity: .slow, thenHoldForDuration: 0.30)
+        }
+        XCTAssertTrue(initial.wait(for: \.isHittable, toEqual: true, timeout: 8))
         let composer = p.composer()
         p.wait(composer, "Reply field").tap()
         p.wait(p.app.keyboards.firstMatch, "Reply keyboard")
         let draft = "Keep this draft."
         composer.typeText(draft)
         RunLoop.current.run(until:Date(timeIntervalSinceNow:1.4))
+        p.capture("live-original-draft")
+        p.waitForDraft(draft)
         let endpoint=try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_EDIT_URL"])
         guard endpoint.hasPrefix("http://127.0.0.1:") else { throw URLError(.badURL) }
         var request=URLRequest(url:try XCTUnwrap(URL(string:endpoint)))
@@ -47,6 +55,8 @@ final class PhoneFlow: XCTestCase {
         XCTAssertFalse(p.web.staticTexts.matching(NSPredicate(format:"label CONTAINS %@","Updated to 15 June.")).firstMatch.exists)
         XCTAssertTrue(p.app.keyboards.firstMatch.exists)
         p.capture("140-live-edits")
+        XCTAssertTrue(last.isHittable, "Live edit remains visible while following the end")
+        p.waitForDraft(draft)
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(p.app.wait(for:.runningBackground,timeout:6) || p.app.state == .runningBackgroundSuspended)
         var reply = URLRequest(url:try XCTUnwrap(URL(string:endpoint+"/away")))
@@ -62,6 +72,8 @@ final class PhoneFlow: XCTestCase {
         p.text(finalText)
         p.text("The chart is available too.")
         let value = composer.value as? String ?? ""
+        p.capture("live-resumed-with-draft")
+        p.waitForDraft(draft)
         print("Resume after edits", value.contains(draft),p.app.keyboards.firstMatch.exists)
         if !p.button("Send").exists { composer.tap() }
         p.exact("Send")

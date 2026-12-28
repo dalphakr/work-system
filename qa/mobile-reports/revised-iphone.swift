@@ -45,6 +45,18 @@ final class PhoneFlow: XCTestCase {
         let first = p.control("market, Seoul")
         p.waitUntilLoaded()
         p.capture("161-markdown-report")
+        // Use the actual rectangle for the chart, even when its accessibility
+        // label is wrapped by WebKit in another group.
+        let chart = p.wait(p.web.buttons["orders actions"].firstMatch, "Market chart actions")
+        let band = chart.frame.intersection(p.web.frame.insetBy(dx: 12, dy: 86))
+        XCTAssertGreaterThan(band.height, 24)
+        let point = p.app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            .withOffset(CGVector(dx: band.midX, dy: band.midY))
+        point.tap()
+        p.wait(p.web.descendants(matching:.any).matching(NSPredicate(
+            format:"label CONTAINS[c] %@", "Seoul revenue")).firstMatch, "Seoul and its plotted measure")
+        p.capture("market-with-amount")
+        point.tap()
         first.tap()
         p.menu("Busan")
         p.control("market, Busan")
