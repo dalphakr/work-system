@@ -20,7 +20,7 @@
   border-radius: 50%;
   background: var(--m-fill);
   color: var(--m-ink-2);
-  font: 500 calc(var(--size) * 0.36) / 1 var(--m-font);
+  font: 500 max(11px, calc(var(--size) * 0.36)) / 1 var(--m-font);
   letter-spacing: 0.01em;
   overflow: hidden;
   -webkit-user-select: none;
@@ -47,6 +47,7 @@
   --size: 72px;
 }
 
+.f-avatar.person,
 .f-avatar.group {
   color: var(--m-ink-nav);
 }
