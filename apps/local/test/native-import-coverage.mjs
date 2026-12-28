@@ -496,7 +496,7 @@ test("a larger authenticated snapshot cannot trigger a loop or mark missing evid
 
 test("a shortened opening is never counted as a full post even if both ends were quoted", async (t) => {
   const d = await device(t, "codex");
-  const full = "GOAL17 " + "Inspection log. ".repeat(125) + "END77";
+  const full = `GOAL17 ${"Inspection log. ".repeat(125)}END77`;
   d.server.root.body = full;
   const first = await d.send("Check the initial goal.");
   assert.ok(!first.text.includes(full));
