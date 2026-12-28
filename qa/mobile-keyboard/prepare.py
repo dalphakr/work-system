@@ -24,6 +24,8 @@ tests = Path(__file__).with_name("Activity.swift" if activity else "Playback.swi
 extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ.get("EXTRA_SCREENS") else ""
 if os.environ.get("MOBILE_STUDY") in ("first", "reader"):
     tests = Path(__file__).with_name("First.swift").read_text()
+if os.environ.get("MOBILE_STUDY") == "destination":
+    tests = Path(__file__).with_name("Destination.swift").read_text()
 if public_record:
     tests = tests[:tests.index("    @MainActor\n    private func player")] + "}\n"
 if os.environ.get("MOBILE_STUDY") == "return":
@@ -284,6 +286,18 @@ if os.environ.get("MOBILE_STUDY") in ("first", "reader"):
 """
     process = process.replace("MOBILE_TEST_ORIGIN: scenario.origin,", 'MOBILE_TEST_ORIGIN: scenario.origin, MOBILE_TEST_PEER:"http://127.0.0.1:"+address.port+prefix,')
     process += '  } finally {listener.closeAllConnections();listener.close();}\n'
+if os.environ.get("MOBILE_STUDY") == "destination":
+    begin = 'import { issueCommands } from "@work-system/protocol/projects";\n' + begin
+    checks = """  const body = "## Confirm delivery dates";
+  const history = async () => c.listReplies.output.parse(await scenario.guest(c.listReplies.name, { threadId: scenario.threadId })).threads.filter(v=>v.body===body);
+  await expect.poll(async()=> (await history()).length).toBe(1);
+  const [row] = await history();
+  expect(row).toMatchObject({sendToChannel:false,parentThreadId:scenario.threadId});
+  const issue = issueCommands.get.output.parse(await scenario.guest(issueCommands.get.name, {threadId: row.id, excludePrivateThreads:true}));
+  expect(issue).toMatchObject({threadId:row.id,projectId:scenario.projectId,status:"todo"});
+  const room = c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:scenario.channelId}));
+  expect(room.threads.filter(v=>v.body===body||v.id===row.id)).toHaveLength(0);
+  expect(replies.threads.filter(v => v.body.includes("Confirm delivery dates"))).toHaveLength(1);"""
 probe.write_text(begin + "}) => {\n  test.setTimeout(1_650_000);\n" + setup + "\n"
                  + process + replies + checks + "\n});\n")
 subprocess.run(["git", "diff", "--exit-code", "--", "apps/mobile/src", "apps/mobile/ios/WorkSystem", "apps/mobile/public"],check=True)
