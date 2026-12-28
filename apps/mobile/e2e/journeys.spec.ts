@@ -546,6 +546,9 @@ test("sharing, editing, nested replies and deliberate deletion update the other 
   const separate = "I will check the totals after lunch.";
   await field(page).fill(separate);
   await actions();
+  const replyMenu = dialog(page).locator(".m-message-menu .f-menu-row");
+  await expect(replyMenu.first()).toHaveText("Edit");
+  await expect(replyMenu.last()).toHaveText("Delete");
   await button(page, "Edit").click();
   await expect(dialog(page)).toHaveCount(0);
   const editMessage = page.getByRole("textbox", {

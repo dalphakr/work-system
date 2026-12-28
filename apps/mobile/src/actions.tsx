@@ -664,7 +664,7 @@ export function useMessageMenu(
     });
   }
   if (own)
-    (appleUI && parent ? replyEdit : edit).push({
+    (parent ? replyEdit : edit).push({
       title: "Edit",
       icon: PencilIcon,
       image: "pencil",
@@ -706,7 +706,11 @@ export function useMessageMenu(
           dialog: true,
         }),
     });
-  const sections = [replyEdit, status, links, context, edit, remove].filter(
+  // Group context and issue actions on the compact iPhone reply menu.
+  // Keep Edit beside the quick actions and destructive actions separate.
+  const related =
+    appleUI && parent && own ? [[...context, ...edit]] : [context, edit];
+  const sections = [replyEdit, status, links, ...related, remove].filter(
     (group) => group.length,
   );
   let nativeGroups: MenuEntry[][] = [main, ...sections].filter(

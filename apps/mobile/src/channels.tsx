@@ -2190,7 +2190,12 @@ function useChannelChoices(
         page: true,
       });
     nav.push({
-      title: direct ? "Search in conversation" : "Search in channel",
+      title:
+        appleUI && ch.type === "dm"
+          ? "Search this chat"
+          : direct
+            ? "Search in conversation"
+            : "Search in channel",
       image: "magnifyingglass",
       icon: SearchIcon,
       run: () => ui.go({ kind: "search", channel: id }),

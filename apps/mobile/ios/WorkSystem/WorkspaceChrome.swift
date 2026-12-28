@@ -107,7 +107,10 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     private var lift: (configuration: UIContextMenuConfiguration, backdrop: UIVisualEffectView,
                        preview: UITargetedPreview)?
     private var overlay = false
-    private var deleteAlert = false
+    private enum NavigationCover: String {
+        case confirmation, sheet
+    }
+    private var navigationCover: NavigationCover?
     private var atRoot = false
     private var keyboardLimit: NSLayoutConstraint?
     private var keyboardGuide: NSLayoutConstraint?
@@ -230,7 +233,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             traits.accessibilityContrast != previous?.accessibilityContrast ||
             traits.legibilityWeight != previous?.legibilityWeight {
             configureTabs()
-            if deleteAlert { updateNavigationCover() }
+            if navigationCover != nil { updateNavigationCover() }
         }
     }
 
@@ -373,8 +376,14 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         guard let navigation = page?.navigationController?.navigationBar else { return }
         navigation.isUserInteractionEnabled = !overlay
         navigation.accessibilityElementsHidden = overlay
-        // Match the confirmation backdrop in message-menu.css over the native controls.
-        navigation.alpha = deleteAlert ? (traitCollection.userInterfaceStyle == .dark ? 0.55 : 0.78) : 1
+        // The sheet dims the web content. Apply its matching scrim to the
+        // native controls without resizing the conversation underneath.
+        let dark = traitCollection.userInterfaceStyle == .dark
+        switch navigationCover {
+        case .confirmation: navigation.alpha = dark ? 0.55 : 0.78
+        case .sheet: navigation.alpha = dark ? 0.40 : 0.68
+        case nil: navigation.alpha = 1
+        }
     }
 
     func reset() {
@@ -383,7 +392,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         updateMarks([:])
         clearMenus()
         overlay = false
-        deleteAlert = false
+        navigationCover = nil
         atRoot = false
         underlyingBar = nil
         showTabs(false)
@@ -411,14 +420,16 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                   let index = Self.destinations.firstIndex(where: { $0.0 == key }),
                   let root = args["root"] as? Bool else { throw MobileError.invalidResponse }
             let wasCovered = overlay
-            let wasDeleteAlert = deleteAlert
+            let previousCover = navigationCover
             let moved = selectedIndex != index
             let relayout = !active || moved || atRoot != root
             active = true
             atRoot = root
             overlay = args["overlay"] as? Bool ?? false
-            deleteAlert = overlay && !root && args["deleteAlert"] as? Bool == true
-            let coverChanged = wasCovered != overlay || wasDeleteAlert != deleteAlert
+            navigationCover = overlay && !root
+                ? (args["navigationCover"] as? String).flatMap(NavigationCover.init(rawValue:))
+                : nil
+            let coverChanged = wasCovered != overlay || previousCover != navigationCover
             if moved || coverChanged { clearMenus() }
             if selectedIndex != index { selectedIndex = index }
             tabBar.isUserInteractionEnabled = !overlay
@@ -433,9 +444,9 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             guard relayout || coverChanged else { return }
             showTabs(root && !overlay)
             installBrowser()
-            if overlay && !deleteAlert {
+            if overlay && navigationCover == nil {
                 page?.navigationController?.setNavigationBarHidden(true, animated: false)
-            } else if let bar = underlyingBar, !deleteAlert || wasCovered || relayout {
+            } else if let bar = underlyingBar, navigationCover == nil || wasCovered || relayout {
                 apply(bar)
             }
             updateNavigationCover()
@@ -446,12 +457,12 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
             underlyingBar = bar
             if !overlay { apply(bar) }
         case "hitAreas":
-            guard active, !deleteAlert, (args["overlay"] as? Bool ?? false) == overlay else { return }
+            guard active, navigationCover == nil, (args["overlay"] as? Bool ?? false) == overlay else { return }
             let raw = try JSONSerialization.data(withJSONObject: args["areas"] ?? [])
             areas = try JSONDecoder().decode([Region].self, from: raw)
             if #unavailable(iOS 17.4) { syncLegacyButtons() }
         case "presentMenu":
-            guard active, !deleteAlert, (args["overlay"] as? Bool ?? false) == overlay, let x = args["x"] as? Double, let y = args["y"] as? Double else {
+            guard active, navigationCover == nil, (args["overlay"] as? Bool ?? false) == overlay, let x = args["x"] as? Double, let y = args["y"] as? Double else {
                 throw MobileError.invalidResponse
             }
             let bar = try decodeBar(args)
@@ -479,7 +490,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
     }
 
     private func available(_ token: String) -> Bool {
-        active && !deleteAlert && (!overlay || presentedToken == token || legacyButtons[token] != nil)
+        active && navigationCover == nil && (!overlay || presentedToken == token || legacyButtons[token] != nil)
     }
 
     private func fire(_ token: String, _ key: String?) {
