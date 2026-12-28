@@ -786,8 +786,23 @@ export class DeviceContext {
           (p) => p.role === "user" && !visibleIds.has(p.postId),
         )
       ) {
-        if (missing) this.candidate = current;
-        else if (current.side && latest && !proof.restored)
+        if (missing) {
+          this.candidate = current;
+          // A parent can scrub its entire session for a change beyond
+          // this child's cutoff. Distinguish that filter from a loss in
+          // the child's own, independently sealed history.
+          if (
+            current.side &&
+            fresh &&
+            t.side &&
+            !hidden.size &&
+            !this.withheld.size &&
+            !t.side.activeHistory.length &&
+            t.side.history.length === current.side.history.length &&
+            reconcileHistory(t.side.history, fresh.history).intact
+          )
+            this.intactParent = current;
+        } else if (current.side && latest && !proof.restored)
           this.intactParent = current;
       }
     } else if (
@@ -1067,6 +1082,45 @@ export class DeviceContext {
     if (!full) throw contextTooLarge();
     this.stage(full);
   }
+  // A failed preflight can leave a registered, empty attempt after
+  // the last accepted delivery. Dispatch would have invalidated the
+  // checkpoint. Also exclude any output, tool access or dispatch record
+  // before checking the exact completed attempt against the server again.
+  private priorDelivery(runs: Run[], proof?: HistoryProof) {
+    const last = runs.at(-1);
+    if (last?.state !== "failed" || !this.revisedPrefix || !proof) return last;
+    const index = runs.findLastIndex((r) => r.state === "completed");
+    const previous = runs[index];
+    if (
+      !previous ||
+      previous.id !== proof.runId ||
+      previous.answerId !== proof.answerId
+    )
+      return;
+    const pending = runs.slice(index + 1);
+    const empty = this.store.db
+      .prepare(`SELECT r.id FROM runs r
+      JOIN run_delivery d ON d.run_id=r.id AND d.retired=0 AND d.rejection IS NULL
+      WHERE r.thread_id=? AND r.id IN (SELECT value FROM json_each(?))
+      AND json_extract(r.data,'$.state')='failed'
+      AND json_extract(r.data,'$.answer')='' AND json_extract(r.data,'$.summary')=''
+      AND NOT EXISTS(SELECT 1 FROM run_context_access WHERE run_id=r.id)
+      AND NOT EXISTS(SELECT 1 FROM context_tool_runs WHERE run_id=r.id)
+      AND NOT EXISTS(SELECT 1 FROM context_log WHERE run_id=r.id)`)
+      .all(this.thread.id, JSON.stringify(pending.map((r) => r.id)));
+    const ids = new Set(empty.map((r) => r.id));
+    if (
+      pending.every(
+        (r) =>
+          r.endedAt &&
+          !r.nativeBoundaryId &&
+          !r.fileCheckpoint &&
+          ids.has(r.id),
+      )
+    )
+      return previous;
+  }
+
   // A process-local cursor may expire with the server. A rebuild always
   // drops native state. Keep only a complete, freshly admitted replay whose
   // last delivery is still bound to this attempt and its exact live sources.
@@ -1077,6 +1131,10 @@ export class DeviceContext {
     const t = this.thread;
     const checkpoint = this.state.read(t.id);
     const saved = checkpoint?.saved;
+    // Only an intact child blocked by the parent's filter can combine
+    // its own prior deliveries with a separately verified frozen prefix.
+    const independent =
+      this.candidate === this.intactParent ? this.candidate : undefined;
     if (
       !this.post ||
       !this.canRead ||
@@ -1088,21 +1146,34 @@ export class DeviceContext {
       !cursor.accessId ||
       saved.cursor?.receipt !== cursor.receipt ||
       saved.cursor.accessId !== cursor.accessId ||
-      this.candidate ||
+      (this.candidate && !independent) ||
       this.withheld.size ||
       this.state.redacted(t.id).size ||
       this.state.revised(t.id).size ||
       !saved.replay ||
       !saved.frozen ||
       (saved.historyProof
-        ? !this.projection && !this.revisedPrefix
+        ? !this.projection && !this.revisedPrefix && !independent
         : saved.replay.length || saved.frozen.length)
     )
       return false;
     const admitted = new Set(this.replay);
     const frozen = new Set(this.frozen);
     const runs = this.priorRuns;
-    const last = runs.at(-1);
+    const last = this.priorDelivery(runs, saved.historyProof);
+    const parentIds = independent && [...independent.answers.keys()];
+    if (parentIds) {
+      const prior = new Set(saved.replay);
+      if (
+        saved.frozen.length ||
+        frozen.size ||
+        !saved.historyProof ||
+        !this.synced.has(saved.historyProof.answerId) ||
+        saved.historyProof.digest !== independent?.digest ||
+        parentIds.some((id) => !prior.has(id) || !admitted.has(id))
+      )
+        return false;
+    }
     if (
       last?.state !== "completed" ||
       !this.synced.has(last.answerId) ||
@@ -1154,7 +1225,8 @@ export class DeviceContext {
       if (proof.runId === last.id) {
         if (proof.accessId !== cursor.accessId) return false;
       } else {
-        if (!(await confirmHistory(this.post, target, proof))) return false;
+        if (!(await confirmHistory(this.post, target, proof, parentIds)))
+          return false;
         this.check();
       }
     }
@@ -1169,11 +1241,16 @@ export class DeviceContext {
         answerId: last.answerId,
         accessId: cursor.accessId,
       },
-      revised ? saved.replay : undefined,
+      revised ? saved.replay : proof?.runId === last.id ? parentIds : undefined,
     );
     this.check();
     if (!allowed || this.revision !== this.state.revision(t.id)) return false;
     if (revised) this.projection = revised.latest;
+    if (independent) {
+      this.projection = independent;
+      this.authorized = independent;
+      this.candidate = undefined;
+    }
     return true;
   }
 
@@ -1186,6 +1263,7 @@ export class DeviceContext {
     const saved = this.state.read(this.thread.id)?.saved;
     if (
       !parent ||
+      this.candidate ||
       !proof ||
       !saved?.replay ||
       !saved.cursor?.receipt ||

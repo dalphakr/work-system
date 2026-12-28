@@ -3948,3 +3948,126 @@ test("an edited answer flag or an unmarked question cannot create an edit warnin
     undefined,
   );
 });
+
+for (const condition of [
+  "intact",
+  "missing source",
+  "changed version",
+  "denied proof",
+  "child redaction",
+]) {
+  test(`isolated parent filter on a cold side with ${condition}`, async (t) => {
+    const { d, root, prompt, answer, first, last, send } =
+      await restartDelivery(t, "codex", { side: true });
+    const state = d.store.retries.checkpoints;
+    const parent = d.server.side.parentAiThreadId;
+    state.scrub(parent, [answer.id, randomUUID()]);
+    d.server.sources = condition === "missing source" ? [] : [answer.id];
+    if (condition === "changed version") d.server.side.history[0].revision++;
+    if (condition === "denied proof") d.server.deniedRuns.add(first.id);
+    if (condition === "child redaction") state.hide(root.id, last.answerId);
+    const rows = await send("Continue the sealed child");
+    assert.ok(state.redacted(parent).has(answer.id));
+    if (condition === "intact") {
+      assertTurn(
+        rows,
+        prompt.body,
+        answer.body,
+        sideMarker,
+        first.prompt,
+        first.answer,
+        last.prompt,
+        last.answer,
+        "Continue the sealed child",
+      );
+      assert.equal(state.redacted(root.id).size, 0);
+      assert.deepEqual(
+        d.server.checks.map((c) => c.checkContextAccess.runId),
+        [first.id, last.id],
+      );
+      assert.deepEqual(d.server.checks[0].checkContextAccess.sourceThreadIds, [
+        answer.id,
+      ]);
+      assert.deepEqual(
+        (await send("Next child turn")).map((m) => m.method),
+        ["thread/resume", "input"],
+      );
+    } else {
+      const text = JSON.stringify(rows);
+      for (const value of [answer.body, first.answer, last.answer])
+        assert.ok(!text.includes(value), value);
+    }
+  });
+}
+
+for (const condition of [
+  "empty",
+  "sent",
+  "output",
+  "uncertain",
+  "revoked",
+  "tool",
+]) {
+  test(`undelivered revised prompt followed by a separate request with ${condition} evidence`, async (t) => {
+    const { d, root, prompt, answer, first, last, send } =
+      await restartDelivery(t, "codex", { echoes: true });
+    const state = d.store.retries.checkpoints;
+    const saved = state.read(root.id);
+    prompt.body = "First revision before delivery";
+    d.server.onPrepare = () => {
+      prompt.body = "Second revision at preflight";
+    };
+    const stopped = await send("Check the first revision", "failed");
+    assert.ok(
+      !stopped.some((m) => ["thread/inject_items", "input"].includes(m.method)),
+    );
+    assert.deepEqual(state.read(root.id), saved);
+    assert.equal(d.store.retries.checkpoints.redacted(root.id).size, 0);
+    const failed = d.store.runs(root.id).at(-1);
+    assert.equal(failed.state, "failed");
+    assert.equal(failed.answer, "");
+    delete d.server.onPrepare;
+    if (condition === "sent")
+      d.store.delivery.contextAccess(failed.id, accessId);
+    if (condition === "output")
+      d.store.saveRun({ ...failed, answer: "A partial output" });
+    if (condition === "uncertain") state.invalidate(root.id);
+    if (condition === "revoked") d.server.deniedRuns.add(last.id);
+    if (condition === "tool")
+      d.store.db
+        .prepare("INSERT INTO context_tool_runs VALUES(?)")
+        .run(failed.id);
+    await d.restart();
+    const before = d.server.prepared.length;
+    const rows = await send("Check current wording");
+    const text = JSON.stringify(rows);
+    assert.ok(
+      !text.includes("First revision before delivery") &&
+        !text.includes("A partial output"),
+    );
+    if (condition === "empty") {
+      assertTurn(
+        rows,
+        prompt.body,
+        answer.body,
+        first.answer,
+        last.answer,
+        "Check current wording",
+      );
+      assert.deepEqual(
+        d.server.checks.at(-1).checkContextAccess.sourceThreadIds,
+        [answer.id, first.answerId],
+      );
+      assert.equal(d.server.checks.at(-1).checkContextAccess.runId, last.id);
+      assert.ok(d.server.prepared.length > before);
+      assert.equal(d.store.retries.checkpoints.redacted(root.id).size, 0);
+      assert.deepEqual(
+        (await send("Continue normally")).map((m) => m.method),
+        ["thread/resume", "input"],
+      );
+    } else {
+      for (const value of [answer.body, first.answer, last.answer])
+        assert.ok(!text.includes(value), value);
+    }
+  });
+}
