@@ -76,6 +76,8 @@ test("1315 migrates a pre-1315 installation with minimal anchor privileges while
   await cp(repoMigrationsDir, olderMigrations, { recursive: true });
   await rm(join(olderMigrations, `${anchorPrivilegesId}.sql`));
   await rm(join(olderMigrations, "20261202T1330_agent_mention_replies.sql"));
+  // The private Cloud delivery binding also references the missing 1330 table.
+  await rm(join(olderMigrations, "20261228T0640_agent_context_access.sql"));
   await rm(join(olderMigrations, "20261202T1345_metric_views.sql"));
   await rm(
     join(olderMigrations, "20261202T1745_cloud_agent_conversations.sql"),
@@ -173,6 +175,15 @@ test("1315 migrates a pre-1315 installation with minimal anchor privileges while
   const [mig] =
     await pg`select id, compat from work_system_internal.ws_migrations where id=${anchorPrivilegesId}`;
   assert.deepEqual(mig, { id: anchorPrivilegesId, compat: "additive" });
+  const [binding] = await pg`
+    select exists (
+      select from pg_constraint
+      where conrelid = 'work_system_internal.ws_context_binding'::regclass
+        and confrelid = 'work_system_internal.agent_mention_replies'::regclass
+        and contype = 'f' and convalidated
+    ) as mention_fk
+  `;
+  assert.equal(binding.mention_fk, true);
   assert.equal(await host.userSql.available(), true);
 
   // Existing original data and approval version are preserved intact.
