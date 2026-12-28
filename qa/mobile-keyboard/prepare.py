@@ -13,7 +13,7 @@ s = s.replace("                address.typeText(origin)", """                add
                 XCTAssertNotEqual(trust.value as? String, "1")
                 XCTAssertFalse(wait(web.buttons["Continue"].firstMatch, "Continue").isEnabled)
                 capture("88-local-confirm")""")
-if os.environ.get("MOBILE_STUDY") in ("reader", "destination"):
+if os.environ.get("MOBILE_STUDY") in ("reader", "destination", "linked"):
     # These studies verify signed-in tasks only. Do not take redundant
     # screenshots during the first keyboard and system WebView transitions.
     for name in ["01-connect", "02-sign-in", "88-local-confirm"]:
@@ -33,6 +33,8 @@ if os.environ.get("MOBILE_STUDY") in ("first", "reader"):
     tests = Path(__file__).with_name("First.swift").read_text()
 if os.environ.get("MOBILE_STUDY") == "destination":
     tests = Path(__file__).with_name("Destination.swift").read_text()
+if os.environ.get("MOBILE_STUDY") == "linked":
+    tests = Path(__file__).with_name("LinkedIssue.swift").read_text()
 if public_record:
     tests = tests[:tests.index("    @MainActor\n    private func player")] + "}\n"
 if os.environ.get("MOBILE_STUDY") == "return":
@@ -220,10 +222,19 @@ if os.environ.get("MOBILE_STUDY") in ("first", "reader"):
     peer = os.environ["MOBILE_STUDY"] == "reader"
     variant = "reader" if peer else "first"
     if peer:
-        begin = 'import { publicReader } from "./public-database";\nimport { rdbCommands as rdb } from "@work-system/protocol/rdb";\n' + begin
+        begin = 'import { tableCommands as tables } from "@work-system/protocol/rdb-structure";\nimport { publicReader } from "./public-database";\nimport { rdbCommands as rdb } from "@work-system/protocol/rdb";\n' + begin
         target.write_text(target.read_text().replace('"jinsu@example.test"', '"anna@example.test"'))
-        setup = """  const { membership } = await publicReader(scenario);
+        setup = """  const { membership, address: rowTarget } = await publicReader(scenario);
   const switchVisibility = async (step:string) => {
+    if (step === "longer") {
+      const rows=tables.rows.output.parse(await scenario.owner(tables.rows.name, rowTarget));
+      const anchor=rows.rows.find(record=>record.values.id==="1001")?.row_anchor;
+      if(!anchor) throw Error("Order 1001 was not available.");
+      for(let i=1;i<=9;i++){
+        await scenario.owner(c.createThread.name,{id:randomUUID(),data_channel:rowTarget,row_anchor:anchor,body:"Delivery update "+i+" for the next dispatch."});
+      }
+      return;
+    }
     if (step === "mention") {
       await scenario.owner(c.createThread.name,{id:randomUUID(),channelId:scenario.channelId,parentThreadId:scenario.threadId,body:"Please confirm the launch budget [@Anna Park](member://"+scenario.peerId+")"});
       return;
@@ -235,7 +246,7 @@ if os.environ.get("MOBILE_STUDY") in ("first", "reader"):
     else expect(current?.my_role).toBeNull();
   };"""
         process = process.replace("scenario.password","scenario.peerPassword")
-        checks = '  expect(transitions).toEqual(["private","public","mention"]);expect((await membership())?.my_role).toBeNull();expect(replies.threads.filter(r=>r.body.includes("Please confirm the launch budget"))).toHaveLength(1);expect(replies.threads.some(r=>r.body==="Checking the budget.")).toBe(false);'
+        checks = '  expect(transitions).toEqual(["private","public","longer","mention"]);expect((await membership())?.my_role).toBeNull();expect(replies.threads.filter(r=>r.body.includes("Please confirm the launch budget"))).toHaveLength(1);expect(replies.threads.some(r=>r.body==="Checking the budget.")).toBe(false);'
     else:
         begin = 'import { fileCommentCommands as file } from "@work-system/protocol/file-comments";\nimport { dataChannelCommands as data } from "@work-system/protocol/data-channels";\nimport { tableCommands as tables } from "@work-system/protocol/rdb-structure";\n' + begin
         server=root/"e2e/server.mjs"
@@ -306,6 +317,18 @@ if os.environ.get("MOBILE_STUDY") == "destination":
   expect(room.threads.filter(v=>v.body===body||v.id===row.id)).toHaveLength(0);
   expect(replies.threads.filter(v => v.body.includes("Confirm delivery dates"))).toHaveLength(1);
   expect(replies.threads.some(v => v.body.includes("courier") || v.body.includes("weight first."))).toBe(false);"""
+if os.environ.get("MOBILE_STUDY") == "linked":
+    begin = 'import { issueCommands } from "@work-system/protocol/projects";\n' + begin
+    checks = """  const title = "Check the corrected total in";
+  const history = c.listReplies.output.parse(await scenario.guest(c.listReplies.name, {threadId:scenario.threadId})).threads.filter(v=>v.body.includes(title));
+  expect(history).toHaveLength(1);
+  const [row] = history;
+  expect(row).toMatchObject({parentThreadId: scenario.threadId, isIssue: true, sendToChannel:false, file_mentions: [{projectId: scenario.projectId, path:"assets/Campaign.pdf"}]});
+  const issue = issueCommands.get.output.parse(await scenario.guest(issueCommands.get.name, {threadId:row.id,excludePrivateThreads:true}));
+  expect(issue).toMatchObject({threadId:row.id,projectId:scenario.projectId,status:"todo"});
+  const room = c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:scenario.channelId}));
+  expect(room.threads.some(v=>v.body.includes(title)||v.id===row.id)).toBe(false);
+  expect(replies.threads.filter(v=>v.id===row.id)).toHaveLength(1);"""
 probe.write_text(begin + "}) => {\n  test.setTimeout(1_650_000);\n" + setup + "\n"
                  + process + replies + checks + "\n});\n")
 subprocess.run(["git", "diff", "--exit-code", "--", "apps/mobile/src", "apps/mobile/ios/WorkSystem", "apps/mobile/public"],check=True)

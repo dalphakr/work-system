@@ -1,0 +1,32 @@
+final class PhoneFlow: XCTestCase {
+    @MainActor
+    func testProjectLinkInIssue() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.thread()
+        let editor = p.composer()
+        editor.tap()
+        p.wait(p.app.keyboards.firstMatch, "Compose an issue in the original thread")
+        editor.typeText("Check the corrected total in ")
+        p.mirror(enabled: true)
+        p.exact("Attach")
+        p.menu("Link a project file")
+        p.tap("Campaign.pdf")
+        p.wait(p.button("Send to thread and"), "Destination after selecting the file")
+        p.waitForDraft("Campaign.pdf")
+        p.capture("file-in-reply")
+        p.toggle("Issue", enabled: true)
+        p.wait(p.button("Send as issue"), "Issue instead of broadcast")
+        p.text("while Issue is on")
+        p.waitForDraft("Campaign.pdf")
+        p.capture("file-in-issue")
+        p.exact("Send as issue")
+        p.text("Check the corrected total in")
+        let attachment = p.control("Campaign.pdf")
+        p.capture("posted-file-reference")
+        attachment.tap()
+        p.wait(p.button("Go to page"), "The selected project PDF")
+        p.waitUntilLoaded()
+        p.capture("opened-linked-file")
+    }
+}
