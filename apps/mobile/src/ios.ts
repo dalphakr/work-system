@@ -273,9 +273,13 @@ export function useAppleTabs(
       ":scope > .m-delete-confirm",
     )
       ? "confirmation"
-      : activePanel?.querySelector(":scope > .m-file-picker")
-        ? "sheet"
-        : undefined;
+      : activePanel?.querySelector(":scope > .m-emoji-picker")
+        ? "picker"
+        : activePanel?.querySelector(
+              ":scope > :is(.m-file-picker, .m-reactors)",
+            )
+          ? "sheet"
+          : undefined;
     const state = JSON.stringify({
       tab,
       root,

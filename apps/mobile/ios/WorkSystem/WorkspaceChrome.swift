@@ -108,7 +108,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                        preview: UITargetedPreview)?
     private var overlay = false
     private enum NavigationCover: String {
-        case confirmation, sheet
+        case confirmation, sheet, picker
     }
     private var navigationCover: NavigationCover?
     private var atRoot = false
@@ -299,6 +299,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         default:
             guard keyboardPresented else { return }
         }
+        if navigationCover == .picker { updateNavigationCover() }
         let hiding = !keyboardPresented || notification.name == UIResponder.keyboardWillHideNotification
         keyboardFrame = hiding ? nil :
             (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
@@ -381,7 +382,9 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let dark = traitCollection.userInterfaceStyle == .dark
         switch navigationCover {
         case .confirmation: navigation.alpha = dark ? 0.55 : 0.78
-        case .sheet: navigation.alpha = dark ? 0.40 : 0.68
+        case .picker where keyboardPresented && view.bounds.width < 360:
+            navigation.alpha = 0
+        case .sheet, .picker: navigation.alpha = dark ? 0.40 : 0.68
         case nil: navigation.alpha = 1
         }
     }
