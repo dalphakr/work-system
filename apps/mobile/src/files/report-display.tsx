@@ -7,10 +7,11 @@ import {
 import { valueText } from "@work-system/ui/patterns/structured-data/data-grid";
 import { EvidenceChartPlot } from "@work-system/ui/patterns/structured-data/evidence-components";
 import { CodeXmlIcon, FunnelIcon, LockIcon, RefreshCwIcon } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
 import type { MenuItem } from "../data/reader";
 import { appleUI } from "../native";
 import { useHold } from "../press";
+import { ReportBars } from "./report-bars";
 import { QueryCard, type QueryInfo, useReportMenu } from "./report-screen";
 import { Placeholder, QueryFailure, ResultTable } from "./report-table";
 import { resultText } from "./report-values";
@@ -141,6 +142,14 @@ export function ReportDisplay({
       run: view,
     },
   ];
+  const spec = display.kind === "chart" ? display.chart : undefined;
+  const chart = useMemo(
+    () =>
+      spec && result.state === "ready"
+        ? buildDocumentQueryChart(result, spec)
+        : undefined,
+    [result, spec],
+  );
   if (display.kind === "query") return <QueryCard info={info} view={view} />;
   const ready = result.state === "ready" ? result : undefined;
   if (display.kind === "inline") {
@@ -167,10 +176,6 @@ export function ReportDisplay({
   const failure = (message: string) => (
     <QueryFailure name={name} kind={kind} message={message} view={view} />
   );
-  const chart =
-    display.kind === "chart" && ready
-      ? buildDocumentQueryChart(ready, display.chart)
-      : undefined;
   function body() {
     if (result.state === "no-access") {
       if (report && display.kind === "big")
@@ -223,12 +228,19 @@ export function ReportDisplay({
       return (
         <ContextArea title={display.chart.title || name} actions={actions}>
           <div data-slot="evidence-component">
-            <EvidenceChartPlot
-              {...chart}
-              type={display.chart.type}
-              barLayout={{ barCategoryGap: "21%", maxBarSize: 40 }}
-              title={report ? undefined : display.chart.title}
-            />
+            {display.chart.type === "bar" ? (
+              <ReportBars
+                chart={chart}
+                result={ready}
+                title={display.chart.title}
+              />
+            ) : (
+              <EvidenceChartPlot
+                {...chart}
+                type={display.chart.type}
+                title={report ? undefined : display.chart.title}
+              />
+            )}
           </div>
         </ContextArea>
       );
@@ -246,13 +258,15 @@ export function ReportDisplay({
   const output = body();
   if (kind === "values") return output;
   if (kind === "chart" && display.kind === "chart") {
-    if (report)
+    if (report || display.chart.type === "bar")
       return (
         <figure className="fr-result-chart">
           {(display.chart.title ||
-            (result.state !== "no-access" && filters.length > 0)) && (
+            (report && result.state !== "no-access" && filters.length > 0)) && (
             <figcaption>
-              {result.state !== "no-access" && <ScopeNote filters={filters} />}
+              {report && result.state !== "no-access" && (
+                <ScopeNote filters={filters} />
+              )}
               {display.chart.title}
             </figcaption>
           )}

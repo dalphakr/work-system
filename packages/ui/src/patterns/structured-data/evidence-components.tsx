@@ -30,15 +30,22 @@ import {
   EllipsisIcon,
   RotateCwIcon,
 } from "lucide-react";
-import { type ComponentProps, type ReactNode, useId } from "react";
+import {
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+  useId,
+} from "react";
 import {
   Area,
   AreaChart,
   Bar,
   BarChart,
+  type BarShapeProps,
   CartesianGrid,
   Line,
   LineChart,
+  Rectangle,
   XAxis,
   YAxis,
 } from "recharts";
@@ -278,11 +285,24 @@ export function EvidenceChartPlot({
   x,
   series,
   barLayout,
+  barPresentation,
 }: Omit<EvidenceChartProps, "status" | "onMenuAction"> & {
   barLayout?: Pick<
     ComponentProps<typeof BarChart>,
-    "barCategoryGap" | "maxBarSize"
+    "barCategoryGap" | "maxBarSize" | "margin"
   >;
+  /** A reader with its own accessible selection and readout can supply the axes and wrap each mark. */
+  barPresentation?: {
+    xAxis: Pick<
+      ComponentProps<typeof XAxis>,
+      "interval" | "tick" | "height" | "tickSize"
+    >;
+    yAxis: Pick<
+      ComponentProps<typeof YAxis>,
+      "ticks" | "domain" | "tickMargin" | "tickSize" | "interval"
+    >;
+    renderBar: (index: number, mark: ReactElement) => ReactElement;
+  };
 }) {
   const config: ChartConfig = Object.fromEntries(
     series.map((item, index) => [
@@ -290,6 +310,7 @@ export function EvidenceChartPlot({
       { label: item.label, color: `var(--chart-${(index % 5) + 1})` },
     ]),
   );
+  const presentation = type === "bar" ? barPresentation : undefined;
   const axes = [
     <CartesianGrid key="grid" vertical={false} />,
     <XAxis
@@ -298,6 +319,7 @@ export function EvidenceChartPlot({
       tickLine={false}
       axisLine={false}
       tickMargin={8}
+      {...presentation?.xAxis}
     />,
     <YAxis
       key="y"
@@ -305,8 +327,11 @@ export function EvidenceChartPlot({
       axisLine={false}
       width={40}
       tickFormatter={(value: number) => compactNumber.format(value)}
+      {...presentation?.yAxis}
     />,
-    <ChartTooltip key="tooltip" content={<ChartTooltipContent />} />,
+    !presentation && (
+      <ChartTooltip key="tooltip" content={<ChartTooltipContent />} />
+    ),
   ];
   let chart: ReactNode;
   if (type === "line") {
@@ -331,6 +356,7 @@ export function EvidenceChartPlot({
         data={data}
         margin={{ left: 0, right: 8, top: 8 }}
         {...barLayout}
+        {...(presentation && { accessibilityLayer: false })}
       >
         {axes}
         {series.map((item) => (
@@ -339,6 +365,27 @@ export function EvidenceChartPlot({
             dataKey={item.key}
             fill={chartColor(item.key)}
             radius={4}
+            {...(presentation && {
+              isAnimationActive: false,
+              shape: ({
+                originalDataIndex,
+                x,
+                y,
+                width,
+                height,
+              }: BarShapeProps) =>
+                presentation.renderBar(
+                  originalDataIndex,
+                  <Rectangle
+                    x={x}
+                    y={y}
+                    width={width}
+                    height={height}
+                    fill={chartColor(item.key)}
+                    radius={[4, 4, 0, 0]}
+                  />,
+                ),
+            })}
           />
         ))}
       </BarChart>
