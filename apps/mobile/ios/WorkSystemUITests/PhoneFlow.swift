@@ -327,6 +327,28 @@ private final class Phone {
         control("Replies")
     }
 
+    func checkpoint(_ path: String = "", timeout: TimeInterval = 20) throws {
+        let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
+        let url = try XCTUnwrap(URL(string: endpoint + (path.isEmpty ? "" : "/" + path)))
+        guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        let done = test.expectation(description: "Workspace checkpoint: " + path)
+        URLSession.shared.dataTask(with: request) { _, response, error in
+            XCTAssertNil(error)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
+            done.fulfill()
+        }.resume()
+        test.wait(for: [done], timeout: timeout)
+    }
+
+    func openOrders() throws -> XCUIElement {
+        try checkpoint("next-rows")
+        tap("orders")
+        try checkpoint("rows", timeout: 85)
+        return firstOrder()
+    }
+
     func firstOrder() -> XCUIElement {
         // Resolve the pinned row by its exact accessible label. A general
         // predicate snapshots every cell while the first page is loading.
@@ -678,9 +700,8 @@ final class PhoneFlow: XCTestCase {
         p.tap("sales")
         p.wait(p.button("orders"), "Available tables")
         p.capture("66-schema")
-        p.tap("orders")
         // Each row has one action, named by its position and pinned key.
-        let firstOrder = p.firstOrder()
+        let firstOrder = try p.openOrders()
         p.capture("67-table")
         firstOrder.tap()
         p.wait(p.button("Customers"), "Open entity from the current row")
@@ -841,18 +862,7 @@ final class PhoneFlow: XCTestCase {
         let p = Phone(self)
         try p.launch()
         p.timelineDiscussion()
-        let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
-        let url = try XCTUnwrap(URL(string: endpoint + "/interrupt"))
-        guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
-        var control = URLRequest(url: url)
-        control.httpMethod = "POST"
-        let armed = expectation(description: "One send interrupted before write")
-        URLSession.shared.dataTask(with: control) { _, response, error in
-            XCTAssertNil(error)
-            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
-            armed.fulfill()
-        }.resume()
-        wait(for: [armed], timeout: 15)
+        try p.checkpoint("interrupt")
 
         let first = "Retry from the phone after a restart."
         let second = "More to come tomorrow."
@@ -903,8 +913,7 @@ final class PhoneFlow: XCTestCase {
         p.capture("64-data-dark")
         p.tap("Warehouse")
         p.tap("sales")
-        p.tap("orders")
-        _ = p.firstOrder()
+        _ = try p.openOrders()
         p.capture("67-table-dark")
         p.back()
         p.back()
@@ -947,18 +956,7 @@ final class PhoneFlow: XCTestCase {
         try p.launch()
         p.thread()
         p.waitUntilLoaded()
-        let link = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
-        let url = try XCTUnwrap(URL(string: link))
-        guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        let reply = expectation(description: "Another member replied to the open thread")
-        URLSession.shared.dataTask(with: request) { _, response, error in
-            XCTAssertNil(error)
-            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
-            reply.fulfill()
-        }.resume()
-        wait(for: [reply], timeout: 15)
+        try p.checkpoint()
         // Faster than the polling interval, without reopening the thread.
         p.text("The schedule is confirmed.")
         p.capture("live-reply-with-parent-draft-dark")
@@ -990,20 +988,6 @@ final class PhoneFlow: XCTestCase {
         let p = Phone(self)
         try p.launch()
         p.thread()
-        let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
-        func checkpoint(_ path: String) throws {
-            let url = try XCTUnwrap(URL(string: endpoint + "/" + path))
-            guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            let done = expectation(description: "Issue checkpoint: " + path)
-            URLSession.shared.dataTask(with: req) { _, response, error in
-                XCTAssertNil(error)
-                XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
-                done.fulfill()
-            }.resume()
-            wait(for: [done], timeout: 20)
-        }
         // WebKit can report an aria-haspopup control as a pop-up button.
         // Match the actual issue title and both visible field values across roles.
         let heading = p.web.descendants(matching: .any).matching(NSPredicate(
@@ -1016,11 +1000,11 @@ final class PhoneFlow: XCTestCase {
         p.control("Status: To-do").tap()
         p.menuAction("Completed").tap()
         p.control("Status: Completed")
-        try checkpoint("mixed")
+        try p.checkpoint("mixed")
         p.exact("Save")
         p.text("pull requests changed")
         p.capture("171-mixed-refusal")
-        try checkpoint("rejected")
+        try p.checkpoint("rejected")
         p.exact("OK")
         p.control("Status: To-do")
         p.control("Priority: Low")

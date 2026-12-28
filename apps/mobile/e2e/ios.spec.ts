@@ -59,7 +59,34 @@ test("the native iPhone app talks to the same workspace as Android", async ({
   let race: Awaited<ReturnType<typeof startIssueRace>> | undefined;
   let verifiedRefusal = false;
   const edit = { priority: "low" } as const;
+  let startRows: number | undefined;
   const peer = createServer(async (request, response) => {
+    // Wait for this visit's table response before querying the large
+    // accessibility tree. The simulator must still find the actual first row.
+    if (request.method === "POST" && request.url === `${path}/next-rows`) {
+      startRows = scenario.rowResponses.length;
+      response.writeHead(204).end();
+      return;
+    }
+    if (
+      request.method === "POST" &&
+      request.url === `${path}/rows` &&
+      startRows !== undefined
+    ) {
+      const index = startRows;
+      startRows = undefined;
+      try {
+        await expect
+          .poll(() => scenario.rowResponses[index], { timeout: 75000 })
+          .toBeDefined();
+        response
+          .writeHead(scenario.rowResponses[index] === 200 ? 204 : 500)
+          .end();
+      } catch {
+        response.writeHead(504).end();
+      }
+      return;
+    }
     if (request.method === "POST" && request.url === `${path}/mixed` && !race) {
       try {
         race = await startIssueRace(scenario, "mixed");

@@ -59,6 +59,7 @@ export interface Scenario {
   sendResponses: number[];
   issueAttempts: unknown[];
   mediaResponses: number[];
+  rowResponses: number[];
   owner: Sender;
   guest: Sender;
   email: string;
@@ -320,6 +321,7 @@ export const test = base.extend<{ scenario: Scenario }>({
     const workspaceURL = await receive();
     const mediaResponses: number[] = [];
     const issueResponses: number[] = [];
+    const rowResponses: number[] = [];
     const sendResponses: number[] = [];
     const issueAttempts: unknown[] = [];
     child.on("message", (event: unknown) => {
@@ -339,6 +341,13 @@ export const test = base.extend<{ scenario: Scenario }>({
         typeof event.mediaStatus === "number"
       )
         mediaResponses.push(event.mediaStatus);
+      if (
+        event &&
+        typeof event === "object" &&
+        "rowsStatus" in event &&
+        typeof event.rowsStatus === "number"
+      )
+        rowResponses.push(event.rowsStatus);
       if (
         event &&
         typeof event === "object" &&
@@ -579,6 +588,7 @@ export const test = base.extend<{ scenario: Scenario }>({
           return result;
         },
         mediaResponses,
+        rowResponses,
         sendResponses,
         issueResponses,
         issueAttempts,

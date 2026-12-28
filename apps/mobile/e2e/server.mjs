@@ -44,7 +44,9 @@ server.server.on("request", (req, response) => {
         ? "issueStatus"
         : req.url === "/api/commands/thread.create"
           ? "sendStatus"
-          : null;
+          : req.url === "/api/commands/table.rows"
+            ? "rowsStatus"
+            : null;
   if (!kind) return;
   response.once("finish", () => {
     if (process.connected) process.send?.({ [kind]: response.statusCode });
