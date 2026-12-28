@@ -29,8 +29,9 @@ if context:
     tests = "final class PhoneFlow: XCTestCase {\n" + tests[tests.index("    @MainActor\n    func testDEditContext"):]
     tests = tests.replace('if ProcessInfo.processInfo.environment["MOBILE_CONTEXT_RESET"] == "1" {', 'do {')
 if reading and os.environ.get("STUDY_RETAKES"):
-    for name in ["BDirect", "CDirectDraft", "DEmoji", "FShare", "ILongPress"]:
+    for name in ["BDirect", "CDirectDraft", "FShare", "GMembership", "HMention", "ILongPress", "JFiltersWithTwoRules", "KReadAttribution", "CFeedActions", "DGroup"]:
         tests = tests.replace("func test" + name + "(", "func prior" + name + "(")
+        extra = extra.replace("func test" + name + "(", "func prior" + name + "(")
 if os.environ.get("MOBILE_STUDY") == "guide":
     tests = tests[:tests.index('        phone.capture("06-delivered")')] + '        phone.capture("06-delivered")\n' + Path(__file__).with_name("Guide.swift").read_text() + "\n}\n"
 if os.environ.get("MOBILE_STUDY") == "photo":

@@ -134,6 +134,11 @@ final class PhoneFlow: XCTestCase {
                 return
             }
             item.tap()
+            let until = Date(timeIntervalSinceNow: 3)
+            while Date() < until && !(editor.value as? String ?? "").contains(step.1) {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.12))
+            }
+            settle()
             phone.capture("05-compose-" + String(i))
             let actual = editor.value as? String
             print("Step", i, "expected", step.1, "accessibility", actual ?? "<unreported>")

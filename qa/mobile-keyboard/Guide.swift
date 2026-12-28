@@ -1,3 +1,11 @@
+        if keyboard.exists {
+            let done=app.buttons["Done"].firstMatch
+            if done.exists && done.isHittable { done.tap() }
+            if keyboard.waitForNonExistence(timeout: 5) {
+                phone.text("한글")
+                phone.capture("delivery-keyboard-down")
+            }
+        }
         // Continue from a real keyboard delivery, then start a new WebKit
         // page with the same selected keyboard and the same GitHub fixture.
         app.terminate()
@@ -25,6 +33,9 @@
         for (i, step) in keys.prefix(5).enumerated() {
             let active = phone.wait(key(step.0),"Korean Find key " + step.0.first!)
             active.tap()
+            let end=Date(timeIntervalSinceNow:5)
+            while Date() < end && (search.value as? String) != step.1 { settle() }
+            settle()
             phone.capture(i == 2 ? "106-pdf-korean-ime" : "guide-search-"+String(i))
             let value = search.value as? String
             print("GUIDE_FIND",i,step.1,value ?? "<unknown>")

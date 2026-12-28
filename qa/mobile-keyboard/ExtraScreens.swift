@@ -4,8 +4,12 @@
         try p.launch()
         p.native("mobile.workspace")
         p.native("Sign out")
-        p.wait(p.web.buttons["Sign out"].firstMatch, "Confirm sign out")
+        let confirm = p.app.alerts["Sign out of Northwind?"].firstMatch
+        p.wait(confirm.buttons["Sign out"], "Confirm sign out")
         p.capture("89-sign-out")
+        confirm.buttons["Cancel"].tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 7))
+        p.wait(p.button("Threads"), "Signed in after cancelling")
     }
 
     @MainActor
@@ -17,8 +21,12 @@
         p.wait(p.button(", unread"), "Unread activity")
         p.capture("90-activity-unread")
         p.native("mobile.action.0")
-        p.text("on all your devices")
+        let confirm = p.app.alerts["Mark everything as read?"].firstMatch
+        p.wait(confirm.buttons["Mark all as read"], "Mark all as read")
         p.capture("91-read-all")
+        confirm.buttons["Cancel"].tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 7))
+        p.wait(p.button(", unread"), "Cancel keeps unread activity")
     }
 
     @MainActor
@@ -71,12 +79,24 @@
         field.typeText("bookkeeping")
         p.text("No messages match")
         p.capture("96-search-empty")
+        let keyboard = p.app.keyboards.firstMatch
+        if keyboard.exists {
+            let done = p.app.buttons["Done"].firstMatch
+            if done.exists && done.isHittable { done.tap() }
+        }
         p.back()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 10))
         p.tap("campaign-files")
         p.tap("Campaign.pdf")
         p.wait(p.button("Go to page"), "PDF")
         p.waitUntilLoaded()
-        p.exact("Find in PDF")
+        let action = p.wait(p.web.buttons["Find in PDF"].firstMatch, "PDF search toolbar")
+        guard action.wait(for: \.isHittable, toEqual: true, timeout: 12) else {
+            p.capture("pdf-toolbar-unreachable")
+            XCTFail("The file was loaded but search was unavailable.")
+            return
+        }
+        action.tap()
         let search = p.wait(p.web.searchFields.firstMatch, "Find in PDF")
         search.tap()
         p.wait(p.app.keyboards.firstMatch, "Keyboard")
