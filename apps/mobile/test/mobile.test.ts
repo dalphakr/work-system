@@ -5,6 +5,7 @@ import { contextCommands } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { listFileActivity } from "@work-system/protocol/file-activity";
 import { issuePullEffect, issueStatus } from "@work-system/protocol/projects";
+import { rdbCommands } from "@work-system/protocol/rdb";
 import { isPostAfterReadCursor as desktopPosition } from "../../web/src/features/conversations/read-cursor.ts";
 import { parseWorkspaceLink } from "../src/address.ts";
 import type { Session } from "../src/api.ts";
@@ -130,6 +131,7 @@ test("mobile has no path to private threads, device agents, community installs o
     c.createThread,
     c.listReplies,
     c.mentionableAgents,
+    rdbCommands.listMembers,
     c.addReaction,
     c.shareThread,
     contextCommands.editChannel,
@@ -147,6 +149,8 @@ test("mobile has no path to private threads, device agents, community installs o
       name,
       /^(plugin|local|agent|data\.|dataBranch|dataDiff|sql|docQuery|github\.|pullRequest|review)|private|publish/i,
     );
+    // The first comment uses the database roster before a channel exists.
+    if (name === rdbCommands.listMembers.name) continue;
     // Resolve a file's discussion at Send. No file content is written and
     // thread.create handles the actual comment under the member's authority.
     if (name === "fileChannel.ensure" || name === listFileActivity.name)

@@ -389,7 +389,6 @@ function FirstMentions({
   term: string;
   insert: (text: string) => void;
 }) {
-  const { me } = useApp();
   const people = useRead(c.mentionable, { channelId: source ?? "" }, !!source);
   const file = target.kind === "file";
   const project = useRead(
@@ -412,15 +411,25 @@ function FirstMentions({
     "members",
   );
   const privateDb = !file && db.isSuccess && db.data.visibility === "private";
+  // A private table may not have a discussion channel until the first send.
+  // Its member list is scoped by the database, not the workspace directory.
+  const roster = useRead(
+    rdbCommands.listMembers,
+    { rdbId: file ? "" : target.data.rdb },
+    !source && privateDb,
+    "data",
+  );
   const query = source
     ? people
-    : !scope.isSuccess || privateDb
+    : !scope.isSuccess
       ? scope
-      : directory;
+      : privateDb
+        ? roster
+        : directory;
   const candidates = source
     ? people.data
     : privateDb
-      ? [me.member]
+      ? roster.data?.members
       : directory.data?.members.filter(
           (person) =>
             person.active &&
@@ -429,11 +438,10 @@ function FirstMentions({
               project.data?.members.some((m) => m.userId === person.id)),
         );
   const needle = term.normalize().toLocaleLowerCase();
+  const personLabel = (person: { name: string; email?: string | null }) =>
+    person.email ? `${person.name}, ${person.email}` : person.name;
   const matches = candidates?.filter((person) =>
-    `${person.name} ${person.email}`
-      .normalize()
-      .toLocaleLowerCase()
-      .includes(needle),
+    personLabel(person).normalize().toLocaleLowerCase().includes(needle),
   );
   return (
     <section className="m-suggestions m-mentions" aria-label="Mentions">
@@ -445,7 +453,7 @@ function FirstMentions({
               <Row
                 key={person.id}
                 label={person.name}
-                aria-label={`${person.name}, ${person.email}`}
+                aria-label={personLabel(person)}
                 prefix={<Avatar name={person.name} size={40} />}
                 onClick={() =>
                   insert(

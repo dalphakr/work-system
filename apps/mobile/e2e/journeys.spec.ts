@@ -1488,6 +1488,59 @@ test("typing the first table comment does not create a discussion and a late rec
   );
 });
 
+test("the first comment on a table in a private database mentions a database member without inviting other colleagues", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  const { database: rdbId, owner, peerId, minaId } = scenario;
+  const roster = async () =>
+    rdbCommands.listMembers.output.parse(
+      await owner(rdbCommands.listMembers.name, { rdbId }),
+    ).members;
+  await owner(rdbCommands.update.name, { rdbId, visibility: "private" });
+  if ((await roster()).some((p) => p.id === minaId))
+    await owner(rdbCommands.removeMember.name, { rdbId, memberId: minaId });
+  if (!(await roster()).some((p) => p.id === peerId))
+    await owner(rdbCommands.addMembers.name, { rdbId, memberIds: [peerId] });
+  const initial = await roster();
+  await signIn(page, scenario);
+  await page.getByRole("tab", { name: "Data" }).click();
+  for (const step of ["Warehouse", "sales", "orders"])
+    await text(page, step).click();
+  await page
+    .getByRole("button", { name: /^Discussion(,|$)/ })
+    .first()
+    .click();
+  await expect(text(page, "No comments yet")).toBeVisible();
+  await field(page).fill("Could you review this @");
+  const choices = page.getByRole("region", { name: "Mentions" });
+  const peer = choices.getByRole("button", { name: /Anna Park/ });
+  await expect(peer).toBeVisible();
+  await expect(choices.getByText("Mina Kim")).toHaveCount(0);
+  await peer.tap();
+  await expect(field(page)).toContainText("Anna Park");
+  const address = { rdb: rdbId, schema: "sales", table: "orders" };
+  const read = async () =>
+    dataChannelCommands.get.output.parse(
+      await owner(dataChannelCommands.get.name, address),
+    );
+  expect((await read()).channelId).toBeNull();
+  await button(page, "Send").tap();
+  await expect.poll(async () => (await read()).threadCount).toBe(1);
+  const { channelId } = await read();
+  if (!channelId) throw Error("The table discussion was not created");
+  const peerPosts = c.listThreads.output.parse(
+    await scenario.guest(c.listThreads.name, { channelId }),
+  ).threads;
+  expect(peerPosts).toHaveLength(1);
+  expect(peerPosts[0]?.body).toContain(`member://${peerId}`);
+  expect(peerPosts[0]?.isPrivate).toBe(false);
+  expect(await roster()).toEqual(initial);
+  expect(phone.commands).not.toContain(rdbCommands.addMembers.name);
+  expect(phone.commands).not.toContain(rdbCommands.join.name);
+});
+
 test("loss of database visibility clears a linked entity and retry never joins the database", async ({
   page,
   phone,
