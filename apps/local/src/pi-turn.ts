@@ -28,6 +28,7 @@ import {
   groundedSummary,
   inputLimit,
   instructionTokens,
+  limitReplayOutput,
   messageTokens,
   referenceMessages,
   savedTokens,
@@ -429,6 +430,7 @@ function newAgent(
   transformContext?: (messages: AgentMessage[]) => Promise<AgentMessage[]>,
   /** The tools each model request carries, when the run holds back some of its tools. */
   offered?: (tools: Tool[]) => Tool[],
+  replayWindow?: number,
 ) {
   const plan = connection.chatGPTPlan ? turn : undefined;
   const searches = plan?.record;
@@ -513,7 +515,9 @@ function newAgent(
             };
           },
         }
-      : {}),
+      : replayWindow
+        ? { onPayload: (raw: unknown) => limitReplayOutput(raw, replayWindow) }
+        : {}),
   });
 }
 
@@ -905,6 +909,7 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
       );
     },
     search?.offered,
+    !o.review && o.importedHistory ? connection.model.contextWindow : undefined,
   );
   const abort = () => agent.abort();
   o.signal.addEventListener("abort", abort, { once: true });

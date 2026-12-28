@@ -36,6 +36,41 @@ function estimateText(s: string) {
   const bytes = Buffer.byteLength(s);
   return Math.ceil(s.length / 3 + (bytes - s.length) * 0.85);
 }
+
+// A model can advertise a larger completion ceiling than the space left
+// after importing history. Inspect the final provider shape, including the
+// actual tool schemas and escaped text. Inline images have a separate cost
+// in messageTokens. Their base64 data is not ordinary prompt text.
+export function limitReplayOutput(raw: unknown, window: number) {
+  if (!window || typeof raw !== "object" || raw === null) return raw;
+  const body = raw as Record<string, unknown>;
+  const field = [
+    "max_tokens",
+    "max_completion_tokens",
+    "max_output_tokens",
+  ].find((key) => typeof body[key] === "number");
+  if (!field) return raw;
+  const maximum = body[field];
+  if (typeof maximum !== "number" || maximum <= 0) return raw;
+  let images = 0;
+  const text = JSON.stringify(body, (key, value: unknown) => {
+    if (
+      (key === "url" || key === "image_url") &&
+      typeof value === "string" &&
+      value.startsWith("data:image/")
+    ) {
+      images += Math.max(1200, Math.ceil(value.length / 1024));
+      return "";
+    }
+    return value;
+  });
+  // Keep the framing allowance from instructionTokens. This is still an
+  // estimate and is never returned as measured usage.
+  const remaining = window - estimateText(text) - images - 64;
+  if (remaining < window - inputLimit(window)) throw tooLarge();
+  return maximum > remaining ? { ...body, [field]: remaining } : raw;
+}
+
 export function instructionTokens(system: string, tools: Tool[]) {
   return (
     estimateText(system) +

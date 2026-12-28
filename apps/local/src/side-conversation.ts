@@ -559,15 +559,110 @@ function historyNotice(
   return `[${count} messages omitted or excerpted. ${where}${through}. ${read} ${memoryPolicy}]`;
 }
 
+// Charge the larger provider representation, including Claude's two
+// newlines before the next block. Empty groups contribute no separator.
+function replayBytes(rows: Passage[]) {
+  if (!rows.length) return 0;
+  return Math.max(
+    Buffer.byteLength(referenceText(rows)) + 2,
+    Buffer.byteLength(JSON.stringify(rows.map(referenceItem))),
+  );
+}
+
+// The initial character cap protects against three-byte UTF-8 characters.
+// If it discarded an endpoint, try the remaining *bytes* on the already
+// authorized rows. No lookup, no extra allowance and no parent reselection.
+function fitReplay(
+  all: Passage[],
+  kept: Passage[],
+  id: string,
+  query: string,
+  bytes?: number,
+) {
+  if (bytes === undefined || bytes <= framing || !all.length) return;
+  const budget = Math.min(maxHistory, bytes);
+  const anchors = new Set(
+    [
+      all.find((p) => p.role === "user"),
+      // Native recovery can append this device's completed turns after an
+      // imported prefix. Preserve the last exchange from each side of it.
+      all.findLast((p) => !p.sourceThreadId && p.role === "user"),
+      all.findLast((p) => !p.sourceThreadId),
+      all.findLast((p) => p.role === "user"),
+      all.at(-1),
+    ].filter((p): p is Passage => !!p),
+  );
+  if ([...anchors].every((p) => kept.some((row) => row.postId === p.postId)))
+    return;
+  // Check a lower bound before constructing either complete encoding.
+  let minimum = framing;
+  for (const row of all) {
+    minimum += Buffer.byteLength(row.text) + Buffer.byteLength(row.postId);
+    if (minimum > budget) break;
+  }
+  if (minimum <= budget && replayBytes(all) <= budget) return all;
+  // Retain the citation, role and literal text even when optional metadata
+  // and the usual cache pointer would displace the conversation itself.
+  const rows = all.map(({ postId, role, text }) => ({ postId, role, text }));
+  if (minimum <= budget && replayBytes(rows) <= budget) return rows;
+  const notice = (count: number): Passage => ({
+    postId: id,
+    role: "user",
+    text: `[${count} messages omitted or excerpted. Use only authorized post reads.]`,
+  });
+  const size = (p: Passage) =>
+    1 +
+    Math.max(
+      Buffer.byteLength(quoted(p)),
+      Buffer.byteLength(quoted(referenceItem(p))),
+    );
+  const available = budget - 2 - framing - size(notice(rows.length));
+  if (available < 0) return;
+  // Reserve both user ends and the last reply as a group when possible.
+  // Rank the rest by the current query, then restore original source order.
+  const indexed = rows.map((p, index) => ({ ...p, index }));
+  const ends = indexed.filter(({ index }) => {
+    const original = all[index];
+    return original && anchors.has(original);
+  });
+  const cost = ({ index: _, ...row }: (typeof indexed)[number]) => size(row);
+  const extra = available - ends.reduce((n, p) => n + cost(p), 0);
+  const candidates =
+    extra >= 0 ? indexed.filter((p) => !ends.includes(p)) : indexed;
+  const chosen = recall(
+    candidates,
+    extra >= 0 ? extra : available,
+    query,
+    cost,
+  );
+  if (extra >= 0) chosen.push(...ends);
+  // Keep a useful existing selection if a replacement would just trade
+  // one absent endpoint for another.
+  if (
+    kept.length &&
+    !ends.every((p) => chosen.some((r) => r.index === p.index))
+  )
+    return;
+  const count =
+    rows.length - chosen.filter((p) => rows[p.index]?.text === p.text).length;
+  const selected = chosen
+    .sort((a, b) => a.index - b.index)
+    .map(({ index: _, ...row }) => row);
+  const result = [notice(count), ...selected];
+  return replayBytes(result) <= budget ? result : undefined;
+}
+
 export function truncateHistoryForInjection(
   messages: readonly CacheMessage[],
   aiThreadId: string,
   filePath: string | null,
   maxChars = maxHistory,
   query = "",
-): { messages: CacheMessage[]; omittedNotice?: string } {
+  maxBytes?: number,
+): { messages: CacheMessage[]; omittedNotice?: string; compact?: Passage[] } {
   const budget = limit(maxChars);
-  const all = cachedHistory(messages).map((row, index) => ({ ...row, index }));
+  const inputs = cachedHistory(messages);
+  const all = inputs.map((row, index) => ({ ...row, index }));
   const restore = (row: (typeof all)[number]): CacheMessage => {
     const message = messages[row.index];
     if (!message) throw new Error("Missing history source");
@@ -593,6 +688,8 @@ export function truncateHistoryForInjection(
     query,
     size,
   );
+  const compact = fitReplay(inputs, chosen, aiThreadId, query, maxBytes);
+  if (compact) return { messages: [], compact };
   const count =
     messages.length -
     chosen.filter((p) => all[p.index]?.text === p.text).length;
@@ -670,7 +767,7 @@ async function passageGroup(
   if (!all.length) return [];
   if (fullSize(all) <= budget) return all;
   if (frozen && budget < 1600) return compactParent(all, budget, bytes);
-  if (budget <= framing) return [];
+  if (budget <= framing) return fitReplay(all, [], id, query, bytes) ?? [];
   const path = (await cache?.threadFilePath(id)) ?? null;
   const notice = (count: number): Passage => ({
     postId: id,
@@ -678,10 +775,19 @@ async function passageGroup(
     text: historyNotice(count, id, path, all, frozen),
   });
   const available = budget - framing - encodedSize(notice(all.length));
-  if (available <= 0) return frozen ? compactParent(all, budget, bytes) : [];
-  const sources = all.map((p, index) => ({ ...p, index }));
-  const chosen = recall(sources, available, query, encodedSize);
+  const chosen =
+    available > 0
+      ? recall(
+          all.map((p, index) => ({ ...p, index })),
+          available,
+          query,
+          encodedSize,
+        )
+      : [];
   if (!chosen.length && frozen) return compactParent(all, budget, bytes);
+  const compact = !frozen && fitReplay(all, chosen, id, query, bytes);
+  if (compact) return compact;
+  if (available <= 0) return [];
   const count =
     all.length - chosen.filter((p) => p.text === all[p.index]?.text).length;
   return [notice(count), ...chosen.map(({ index: _, ...p }) => p)];
@@ -691,7 +797,7 @@ export async function runInjectionHistory(
   runs: Run[],
   id: string,
   cache?: ConversationCache,
-  options: RecallOptions = {},
+  options: RecallOptions & { maxBytes?: number } = {},
 ) {
   return passageGroup(
     completedHistory(runs),
@@ -700,6 +806,7 @@ export async function runInjectionHistory(
     limit(options.maxCharacters),
     options.query ?? "",
     false,
+    options.maxBytes,
   );
 }
 
@@ -730,6 +837,7 @@ export async function sideInjectionHistory(
       ? undefined
       : Math.min(options.maxBytes, parentBudget * 3),
   );
+  if (!child.length) return { parent: earlier, child: [] };
   const later = await passageGroup(
     child,
     childId,
@@ -737,6 +845,9 @@ export async function sideInjectionHistory(
     budget - fullSize(earlier),
     query,
     false,
+    options.maxBytes === undefined
+      ? undefined
+      : options.maxBytes - replayBytes(earlier),
   );
   return { parent: earlier, child: later };
 }

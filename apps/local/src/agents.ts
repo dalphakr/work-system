@@ -3181,13 +3181,16 @@ export class Agents {
           return `${referenceText(child)}\n\n${text}`;
         }
         if (downloaded.length) {
-          const { messages, omittedNotice } = truncateHistoryForInjection(
-            downloaded,
-            t.id,
-            cacheFilePath,
-            delivery.historyOptions.maxCharacters,
-            a.run.prompt,
-          );
+          const { messages, omittedNotice, compact } =
+            truncateHistoryForInjection(
+              downloaded,
+              t.id,
+              cacheFilePath,
+              delivery.historyOptions.maxCharacters,
+              a.run.prompt,
+              delivery.historyOptions.maxBytes,
+            );
+          if (compact) return `${referenceText(compact)}\n\n${text}`;
           const header = omittedNotice ? `${omittedNotice}\n` : "";
           return (
             "Previous Work System conversation (read-only history):\n" +
@@ -4265,8 +4268,13 @@ export class Agents {
               cacheFilePath,
               delivery.historyOptions.maxCharacters,
               a.run.prompt,
+              !boundary && !prior.length
+                ? delivery.historyOptions.maxBytes
+                : undefined,
             )
           : undefined;
+        if (!boundary && !prior.length && truncated?.compact)
+          return truncated.compact.map(referenceItem);
         const restoredItems = truncated
           ? [
               ...(truncated.omittedNotice
