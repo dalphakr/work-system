@@ -989,7 +989,9 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   font-size: min(0.75rem, 20px);
   line-height: min(1rem, 24px);
 }
-.m-mentions:not([data-enlarged]) :where(.m-mention-agents, .m-mention-teams) h3 {
+.m-mentions:not([data-enlarged])
+  :where(.m-mention-agents, .m-mention-teams)
+  h3 {
   padding-block: 2px;
 }
 .m-suggestions[data-tight] h3 {
@@ -1082,6 +1084,16 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 .m-mentions .m-row:is([data-current], :active) :is(.f-avatar, .m-avatar) {
   background: var(--m-raised);
 }
+.m-mentions:is([data-single], [data-tight]) {
+  scroll-padding-top: 0;
+}
+.m-mentions[data-single] {
+  padding: 0;
+}
+.m-mentions[data-single] .m-row {
+  padding-inline: 16px;
+  border-radius: 0;
+}
 .m-mentions[data-enlarged] .m-row:is([data-current], :active) {
   background: color-mix(in srgb, var(--m-ink) 7%, var(--m-raised));
 }
@@ -1098,16 +1110,6 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   inset: 0 12px auto calc(var(--avatar) + 24px);
   height: 1px;
   background: var(--m-line);
-}
-.m-mentions:is([data-single], [data-tight]) {
-  scroll-padding-top: 0;
-}
-.m-mentions[data-single] {
-  padding: 0;
-}
-.m-mentions[data-single] .m-row {
-  padding-inline: 16px;
-  border-radius: 0;
 }
 .m-mirror span:first-child svg {
   width: min(0.875rem, 21px);

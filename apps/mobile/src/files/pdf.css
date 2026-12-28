@@ -291,6 +291,10 @@
   padding: 0 14px 0 16px;
   border-radius: 24px;
 }
+.m-file-pdf .fr-notice-dock svg {
+  width: 1rem;
+  height: 1rem;
+}
 :root[data-platform="android"] .m-pdf-find .fr-dock-field > svg {
   width: 20px;
   height: 20px;
@@ -405,10 +409,6 @@
 }
 .m-file-pdf .fr-notice-dock > .fr-notice {
   padding: 6px 6px 6px 12px;
-}
-.m-file-pdf .fr-notice-dock svg {
-  width: 1rem;
-  height: 1rem;
 }
 .m-file-pdf .fr-notice-dock button {
   min-height: var(--m-control-sm);
