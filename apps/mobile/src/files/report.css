@@ -660,3 +660,96 @@ html[data-text="large"] .fr-query-head .fr-result-meta {
 html[data-text="large"] .fr-query-head .fr-result-meta > span {
   display: inline;
 }
+
+/* Posted queries share the platform sheet and its safe-area padding. Only
+   the content between the fixed title and the bottom inset can scroll. */
+.m-sheet:not(.f-dialog):has(
+  > .m-sheet-panel > .m-sheet-body:not([hidden]) > .fr-posted-query
+) {
+  max-height: calc(100dvh - var(--fr-bar-end, var(--safe-top)) - var(--m-gap));
+}
+.m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .fr-posted-query) {
+  overflow: hidden;
+}
+.m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .fr-posted-query) > header {
+  min-height: 36px;
+  gap: 8px;
+  padding: 0 var(--m-gutter);
+  touch-action: none;
+}
+.fr-posted-query .fr-result-body h2:first-child {
+  min-height: 32px;
+}
+.m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .fr-posted-query)
+  > header
+  h2 {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.m-sheet-body:not([hidden]):has(> .fr-posted-query) {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  padding: 0;
+  overflow: visible;
+  mask-image: none;
+}
+.fr-posted-query {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 8px;
+  scrollbar-width: thin;
+  padding-bottom: 16px;
+}
+.fr-posted-query[data-scrolled] {
+  box-shadow: 0 -1px var(--m-line);
+}
+.fr-posted-query[data-more] {
+  mask-image: linear-gradient(black calc(100% - 16px), transparent);
+}
+.fr-posted-query .fr-result-body {
+  --fr-indent-limit: 25%;
+  padding: 0 var(--m-gutter);
+}
+.fr-posted-query .fr-sql-number {
+  box-sizing: content-box;
+  padding-left: 1px;
+}
+.fr-posted-query .fr-no-result[data-kind="table"] {
+  min-height: 64px;
+}
+.fr-posted-query .fr-table-scroll table {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.fr-posted-query .fr-table-scroll thead {
+  position: relative;
+  z-index: 4;
+  transform: translateY(var(--fr-pin, 0px));
+}
+.fr-posted-query .fr-table-scroll :is(th, td) {
+  background: var(--m-raised);
+}
+.fr-posted-query .fr-table-scroll :is(th, td):last-child:not([data-after]) {
+  padding-right: 12px;
+}
+.fr-posted-query .fr-table-scroll span.fr-field {
+  padding-block: 0;
+}
+
+/* Clip whole blocks inside the existing stream. Containing their paint
+   prevents a positive translation from extending the timeline's scroll range. */
+.m-stream[data-query-origin] {
+  contain: paint;
+  clip-path: var(--fr-whole, inset(100%));
+}
+.m-stream[data-query-origin] > * {
+  translate: 0 var(--fr-shift, 0px);
+}
+.m-stream[data-query-origin] > :is(.m-floating-day, .m-line-tabs),
+.m-timeline:has(.m-stream[data-query-origin]) > .m-jump {
+  visibility: hidden;
+}
