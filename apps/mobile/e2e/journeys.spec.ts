@@ -6,7 +6,9 @@ import {
   attachmentChunkBytes,
   conversationCommands as c,
 } from "@work-system/protocol/conversations";
+import { dataChannelCommands } from "@work-system/protocol/data-channels";
 import { dataPullCommands } from "@work-system/protocol/data-pulls";
+import { getEntity } from "@work-system/protocol/entities";
 import { fileCommands, issueCommands } from "@work-system/protocol/projects";
 import { rdbCommands } from "@work-system/protocol/rdb";
 import { browserHost } from "./host";
@@ -1401,6 +1403,8 @@ test("a public database is readable on a phone without joining or acquiring writ
   await page.screenshot({ path: info.outputPath("public-customer.png") });
   await post.click();
   await expect(posted(page, "Please check the delivery status.")).toBeVisible();
+  await expect(text(page, "You can't reply to this thread.")).toBeVisible();
+  await expect(button(page, "Join channel")).toHaveCount(0);
   await expect(field(page)).toHaveCount(0);
   await button(page, "Back").click();
   await expect(post).toHaveCount(1);
@@ -1421,6 +1425,122 @@ test("a public database is readable on a phone without joining or acquiring writ
   expect((await membership())?.my_role).toBeNull();
   expect(phone.commands).not.toContain("rdb.join");
   expect(phone.commands).not.toContain("channel.join");
+});
+
+test("typing the first table comment does not create a discussion and a late receipt keeps the next draft", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  const target = { rdb: scenario.database, schema: "sales", table: "orders" };
+  const address = async () =>
+    dataChannelCommands.get.output.parse(
+      await scenario.owner(dataChannelCommands.get.name, target),
+    );
+  await signIn(page, scenario);
+  await page.getByRole("tab", { name: "Data" }).click();
+  for (const row of ["Warehouse", "sales", "orders"])
+    await text(page, row).click();
+  await expect(text(page, "1001")).toBeVisible();
+  const open = page.getByRole("button", { name: /^Discussion(,|$)/ }).first();
+  await open.click();
+  await expect(text(page, "No comments yet")).toBeVisible();
+  const message = "Can we deliver both orders on Friday?";
+  const next = "I'll ask the drivers.";
+  const editor = field(page);
+  await expect(editor).toHaveAccessibleName("Comment on orders");
+  await editor.fill(message);
+  await expect(text(page, "Start the first thread.")).toBeHidden();
+  await button(page, "Back").click();
+  expect((await address()).channelId).toBeNull();
+  expect(phone.commands).not.toContain(c.createThread.name);
+  await open.click();
+  await expect(editor).toHaveText(message);
+  await editor.focus();
+  const receipt = phone.delayNext(c.createThread.name);
+  try {
+    await button(page, "Send").tap();
+    await expect.poll(() => receipt.received).toBe(true);
+    await expect(editor).toBeEmpty();
+    await editor.fill(next);
+  } finally {
+    receipt.release();
+  }
+  await expect(posted(page, message)).toBeVisible();
+  await expect(editor).toHaveText(next);
+  await expect(editor).toBeFocused();
+  await button(page, "Back").click();
+  await expect(open).toHaveAccessibleName(/1 thread/);
+  await open.click();
+  await expect(editor).toHaveText(next);
+  await expect(
+    page.getByRole("article").getByText(message, { exact: true }),
+  ).toHaveCount(1);
+  const { channelId, threadCount } = await address();
+  expect(threadCount).toBe(1);
+  if (!channelId) throw Error("No table discussion after sending.");
+  const saved = c.listThreads.output.parse(
+    await scenario.owner(c.listThreads.name, { channelId }),
+  ).threads;
+  expect(saved.map((t) => t.body)).toEqual([message]);
+  expect(phone.commands.filter((k) => k === c.createThread.name)).toHaveLength(
+    1,
+  );
+});
+
+test("loss of database visibility clears a linked entity and retry never joins the database", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  const { membership, post } = await publicReader(scenario);
+  await signIn(page, {
+    ...scenario,
+    email: scenario.peerEmail,
+    password: scenario.peerPassword,
+  });
+  await page.getByRole("tab", { name: "Data" }).click();
+  for (const row of ["Warehouse", "sales", "orders", "1001"])
+    await text(page, row).click();
+  await button(page, "Customers").click();
+  const discussions = page.getByRole("region", { name: "Discussions" });
+  await expect(discussions).toContainText(post.body);
+  const change = async (visibility: "public" | "private") =>
+    scenario.owner(rdbCommands.update.name, {
+      rdbId: scenario.database,
+      visibility,
+    });
+  await change("private");
+  await expect(text(page, "Couldn't load this entity")).toBeVisible();
+  await expect(text(page, "Anna Park")).toHaveCount(0);
+  await expect(text(page, "1001")).toHaveCount(0);
+  await expect(discussions).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /customers/i })).toHaveCount(
+    0,
+  );
+  expect(await membership()).toBeUndefined();
+  const count = () => phone.commands.filter((k) => k === getEntity.name).length;
+  const prior = count();
+  const retry = button(page, "Try again");
+  const pending = phone.delayNext(getEntity.name);
+  try {
+    await retry.click();
+    await expect.poll(() => pending.received).toBe(true);
+    await expect(retry).toBeDisabled();
+    await expect(text(page, "Anna Park")).toHaveCount(0);
+    await expect(discussions).toHaveCount(0);
+    expect(count()).toBe(prior + 1);
+  } finally {
+    pending.release();
+  }
+  await expect(retry).toBeEnabled();
+  await change("public");
+  await expect.poll(async () => (await membership())?.my_role).toBeNull();
+  if (await retry.isVisible()) await retry.click();
+  await expect(discussions).toContainText(post.body);
+  await expect(field(page)).toHaveCount(0);
+  expect(phone.commands).not.toContain("rdb.join");
+  expect(phone.commands).not.toContain(c.joinChannel.name);
 });
 
 test("a storage outage during launch cannot restore a discarded reply or lose the following draft", async ({
