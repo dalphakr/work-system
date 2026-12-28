@@ -129,6 +129,25 @@ export function readingEnd(
   return port.scrollHeight - port.clientHeight - port.scrollTop <= 1;
 }
 
+// WebKit can clamp the offset at an intermediate, taller viewport and
+// deliver only a scroll event once the composer has its original size.
+export function readingChange(
+  before: { top: number; height: number; extent: number },
+  port: Pick<HTMLElement, "scrollHeight" | "clientHeight" | "scrollTop">,
+  composerFrame: boolean,
+) {
+  if (!port.clientHeight) return "none";
+  if (
+    before.height !== port.clientHeight ||
+    before.extent !== port.scrollHeight
+  )
+    return "resize";
+  if (before.top === port.scrollTop) return "none";
+  if (composerFrame && port.scrollTop < before.top && !readingEnd(port))
+    return "clamp";
+  return "scroll";
+}
+
 // Keep the lower reading edge stable as the dock changes size. Zero is an
 // intentional stop at the beginning of the stream, even on short screens.
 export function readingTop(

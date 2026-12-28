@@ -9,6 +9,8 @@ import {
   discussionFile,
   firstIncomingReply,
   passageLine,
+  readingChange,
+  readingEnd,
   relatedFiles,
   sectionTop,
   tabOffset,
@@ -229,4 +231,57 @@ test("a large-text tab retains its gutter in both directions and does not recent
   assert.equal(tabOffset(files, 320, 150, 72, 16), files);
   assert.equal(tabOffset(files, 320, 16, 90, 16), 0);
   assert.equal(tabOffset(0, 412, 322, 74, 16), 0);
+});
+
+test("replacing marked text can clamp a followed reply without a net resize", () => {
+  const before = { top: 415, height: 218, extent: 633 };
+  for (const row of [44, 48]) {
+    const port = {
+      scrollTop: before.top,
+      clientHeight: before.height,
+      scrollHeight: before.extent,
+    };
+    assert.equal(readingEnd(port), true);
+    // The mirror row disappears and returns before the next resize sample.
+    port.clientHeight += row;
+    port.scrollTop = port.scrollHeight - port.clientHeight;
+    port.clientHeight -= row;
+    assert.equal(readingEnd(port), false);
+    assert.equal(readingChange(before, port, true), "clamp");
+    port.scrollTop = before.top;
+    assert.equal(readingChange(before, port, true), "none");
+    assert.equal(readingEnd(port), true);
+  }
+});
+
+test("scrollback takes precedence after reader input or when the composer frame ends", () => {
+  const before = { top: 415, height: 218, extent: 633 };
+  for (const distance of [2, 16, 44, 48, 415]) {
+    const port = {
+      scrollTop: before.top - distance,
+      clientHeight: before.height,
+      scrollHeight: before.extent,
+    };
+    assert.equal(readingChange(before, port, false), "scroll");
+    assert.equal(readingEnd(port), false);
+  }
+});
+
+test("keyboard, tools, picker and live content changes keep normal resize handling", () => {
+  const before = { top: 415, height: 218, extent: 633 };
+  for (const [clientHeight, scrollHeight] of [
+    [174, 633],
+    [262, 633],
+    [560, 633],
+    [218, 721],
+    [218, 542],
+  ] as const) {
+    const port = {
+      clientHeight,
+      scrollHeight,
+      scrollTop: Math.min(before.top, scrollHeight - clientHeight),
+    };
+    assert.equal(readingChange(before, port, true), "resize");
+    assert.equal(readingChange(before, port, false), "resize");
+  }
 });
