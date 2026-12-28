@@ -18,6 +18,7 @@ import {
   FileTextIcon,
   FolderClosedIcon,
   FolderIcon,
+  Heading2Icon,
   ImagesIcon,
   ItalicIcon,
   LinkIcon,
@@ -132,7 +133,7 @@ const options = [
     icon: SquareCodeIcon,
   },
   { name: "Checklist", text: "- [ ] ", icon: ListChecksIcon },
-  { name: "Heading", text: "## ", icon: TypeIcon },
+  { name: "Heading", text: "## ", icon: Heading2Icon },
 ];
 
 // Only show whole formatting targets. A swipe or the last control pages the
