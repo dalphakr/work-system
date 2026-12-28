@@ -56,7 +56,7 @@
 :root[data-platform="ios"] .m-message-share > header {
   grid-template-columns: minmax(44px, 1fr) auto minmax(max-content, 1fr);
   gap: 8px;
-  padding: 0 var(--m-gutter) 8px;
+  padding: 0 var(--m-gutter) var(--share-bar-bottom, 8px);
 }
 :root[data-platform="ios"] .m-message-share > header h2 {
   font: var(--t-row);
@@ -110,21 +110,71 @@ html:not([data-input="keyboard"]) .m-message-share > header button:focus {
 :root[data-platform="ios"] .m-message-share > .f-searchrow {
   margin-top: 0;
 }
+:root[data-platform="ios"][data-keyboard] .m-message-share[data-compact] {
+  --share-bar-bottom: 4px;
+  --share-form-top: 4px;
+  --share-section-gap: 12px;
+  --share-target-height: 48px;
+  --share-target-gap: 4px;
+  --share-field-gap: 4px;
+  --share-field-padding: 8px;
+}
+:root[data-platform="ios"] .m-message-share > .m-share-review {
+  flex: 1;
+  padding-block: var(--share-form-top, 8px) 16px;
+}
+:root[data-platform="ios"] .m-message-share > .m-share-review[data-more-below] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+}
+:root[data-platform="ios"] .m-message-share .m-share-review > * {
+  margin-bottom: var(--share-section-gap, 20px);
+}
+:root[data-platform="ios"] .m-message-share .m-share-review > :last-child {
+  margin-bottom: 0;
+}
+:root[data-platform="ios"] .m-message-share .m-share-review .m-share-target {
+  min-height: var(--share-target-height, 56px);
+  margin-top: var(--share-target-gap, 6px);
+}
+:root[data-platform="ios"] .m-message-share .m-shared {
+  gap: 4px;
+}
+:root[data-platform="ios"] .m-message-share .m-shared .f-avatar {
+  color: var(--m-ink-nav);
+  /* biome-ignore lint/complexity/noImportantStyles: The shared Avatar sets its initials size inline. */
+  font-size: 11px !important;
+}
+:root[data-platform="ios"] .m-message-share .m-shared strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-platform="ios"] .m-message-share .m-shared .m-ellipsis {
+  flex: 1;
+  min-width: 0;
+}
 :root[data-platform="ios"] .m-message-share .m-share-review .m-focus-field {
   display: block;
-  margin-top: 12px;
-  padding: 10px 16px;
+  margin-top: var(--share-field-gap, 12px);
+  padding: var(--share-field-padding, 10px) 16px;
   border: none;
   border-radius: 22px;
   background: var(--m-fill);
 }
 :root[data-platform="ios"] .m-message-share .m-share-review textarea {
   display: block;
+  field-sizing: content;
   min-height: 72px;
   max-height: 168px;
   color: var(--m-ink);
   caret-color: var(--m-ink);
   outline: none;
+}
+:root[data-platform="ios"][data-keyboard]
+  .m-message-share
+  .m-share-review
+  textarea {
+  min-height: 3rem;
 }
 .m-message-share textarea::placeholder {
   color: var(--m-ink-2);
