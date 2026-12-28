@@ -1492,7 +1492,7 @@ test("a public database is readable on a phone without joining or acquiring writ
   phone,
 }, info) => {
   await page.setViewportSize({ width: 402, height: 874 });
-  const { membership } = await publicReader(scenario);
+  const { membership, post: original } = await publicReader(scenario);
   await signIn(page, {
     ...scenario,
     email: scenario.peerEmail,
@@ -1574,6 +1574,16 @@ test("a public database is readable on a phone without joining or acquiring writ
   await expect(text(page, "You can't reply to this thread.")).toBeVisible();
   await expect(button(page, "Join channel")).toHaveCount(0);
   await expect(field(page)).toHaveCount(0);
+  // An empty reaction strip would pull the tabs up by its negative hit inset.
+  await expect(page.locator(".m-post[data-root] .m-reactions")).toHaveCount(0);
+  const reaction = { threadId: original.id, emoji: "👍" };
+  await scenario.owner(c.addReaction.name, reaction);
+  await button(page, "Back").click();
+  await post.click();
+  await expect(button(page, "👍 1")).toBeVisible();
+  await expect(button(page, "Add reaction")).toHaveCount(0);
+  await expect(field(page)).toHaveCount(0);
+  await scenario.owner(c.removeReaction.name, reaction);
   await button(page, "Back").click();
   await expect(post).toHaveCount(1);
   await button(page, "Back").click();
