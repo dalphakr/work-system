@@ -46,6 +46,8 @@ pnpm --filter @work-system/mobile check
 
 ### iPhone
 
+Xcode reuses the prepared client in `apps/mobile/dist`. A direct build from a clean checkout needs Node.js and npm or pnpm on the build path. If the client is missing, Xcode installs the mobile dependencies from the frozen lockfile on an empty checkout and builds the client before copying resources. After editing the client, run the build above again.
+
 Open [WorkSystem.xcodeproj](ios/WorkSystem.xcodeproj) in Xcode 26 or later. Select **WorkSystem** and an iPhone simulator. The deployment target is iOS 16.4. On iOS 26, the app uses the system’s Liquid Glass navigation, tab bar and menus. For a physical phone, configure signing with your development team and select that device. The simulator build cannot be installed on a phone.
 
 ### Android
