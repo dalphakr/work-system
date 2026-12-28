@@ -49,6 +49,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     body: "Attached to this thread",
   });
   expect(await scenario.exerciseRecovery()).toBe("recovery-ready");
+  const seededSends = scenario.sendResponses.length;
   // The test sends one reply from the other account only after the
   // simulator has opened the thread. A cached first page cannot pass.
   const path = `/${randomUUID()}`;
@@ -60,6 +61,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
   let verifiedRefusal = false;
   const edit = { priority: "low" } as const;
   let startRows: number | undefined;
+  let checkedRows = false;
   const peer = createServer(async (request, response) => {
     // Wait for this visit's table response before querying the large
     // accessibility tree. The simulator must still find the actual first row.
@@ -79,9 +81,8 @@ test("the native iPhone app talks to the same workspace as Android", async ({
         await expect
           .poll(() => scenario.rowResponses[index], { timeout: 75000 })
           .toBeDefined();
-        response
-          .writeHead(scenario.rowResponses[index] === 200 ? 204 : 500)
-          .end();
+        checkedRows = scenario.rowResponses[index] === 200;
+        response.writeHead(checkedRows ? 204 : 500).end();
       } catch {
         response.writeHead(504).end();
       }
@@ -165,6 +166,14 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     );
     const [code] = await once(child, "exit");
     expect.soft(code).toBe(0);
+    if (process.env.MOBILE_IPHONE_SUITE === "PhoneFlow") {
+      // Browsing must not publish anything. Requiring the table checkpoint
+      // also prevents an accidentally empty XCTest selection from passing.
+      expect(checkedRows).toBe(true);
+      expect(posted || interrupted || verifiedRefusal).toBe(false);
+      expect(scenario.sendResponses).toHaveLength(seededSends);
+      return;
+    }
     expect.soft(posted).toBe(true);
     expect.soft(interrupted).toBe(true);
     // The pre-commit interruption and the user-initiated retry must be

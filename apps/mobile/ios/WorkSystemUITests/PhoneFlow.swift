@@ -590,35 +590,6 @@ final class PhoneFlow: XCTestCase {
     }
 
     @MainActor
-    func test08Reply() throws {
-        let p = Phone(self)
-        try p.launch()
-        p.thread()
-        let input = p.composer()
-        input.tap()
-        input.typeText("Please confirm the changes.")
-        p.capture("46-draft")
-        p.mirror(enabled: true)
-        p.capture("47-also-send")
-        p.mirror(enabled: false)
-        p.exact("Send")
-        p.text("Please confirm the changes.")
-        let keyboard = p.app.keyboards.firstMatch
-        if keyboard.exists {
-            p.capture("reply-sent-typing")
-            let done = p.app.buttons["Done"].firstMatch
-            if done.exists && done.isHittable { done.tap() }
-        }
-        if keyboard.waitForNonExistence(timeout: 4) {
-            p.text("Please confirm the changes.")
-            p.capture("52-reply-sent")
-        }
-        p.app.terminate()
-        try p.launch()
-        p.capture("77-home-read")
-    }
-
-    @MainActor
     func test09Repository() throws {
         let p = Phone(self)
         try p.launch()
@@ -784,6 +755,39 @@ final class PhoneFlow: XCTestCase {
         p.wait(p.button("Go to page"), "PDF in the conversation")
         p.waitUntilLoaded()
         p.capture("59-pdf")
+    }
+}
+
+// Keep every delivery, restart and workspace transition on one device. CI
+// can then isolate these from the long WebKit navigation and reader suite.
+final class RecoveryFlow: XCTestCase {
+    @MainActor
+    func test08Reply() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.thread()
+        let input = p.composer()
+        input.tap()
+        input.typeText("Please confirm the changes.")
+        p.capture("46-draft")
+        p.mirror(enabled: true)
+        p.capture("47-also-send")
+        p.mirror(enabled: false)
+        p.exact("Send")
+        p.text("Please confirm the changes.")
+        let keyboard = p.app.keyboards.firstMatch
+        if keyboard.exists {
+            p.capture("reply-sent-typing")
+            let done = p.app.buttons["Done"].firstMatch
+            if done.exists && done.isHittable { done.tap() }
+        }
+        if keyboard.waitForNonExistence(timeout: 4) {
+            p.text("Please confirm the changes.")
+            p.capture("52-reply-sent")
+        }
+        p.app.terminate()
+        try p.launch()
+        p.capture("77-home-read")
     }
 
     @MainActor

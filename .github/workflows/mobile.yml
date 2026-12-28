@@ -25,6 +25,10 @@ concurrency:
 
 jobs:
   iphone:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [PhoneFlow, RecoveryFlow]
     runs-on: macos-26
     timeout-minutes: 55
     steps:
@@ -42,11 +46,12 @@ jobs:
         run: bash apps/mobile/scripts/simulator.sh
         env:
           MOBILE_ARTIFACTS: ${{ runner.temp }}/mobile-artifacts
+          MOBILE_IPHONE_SUITE: ${{ matrix.suite }}
       - name: Collect simulator app and screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Work-System-iPhone-Simulator
+          name: ${{ matrix.suite == 'PhoneFlow' && 'Work-System-iPhone-Simulator' || 'Work-System-iPhone-Recovery' }}
           retention-days: 7
           path: |
             ${{ runner.temp }}/mobile-artifacts/*.zip

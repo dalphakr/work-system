@@ -18,6 +18,9 @@ targets = [
 ]
 if not targets:
     raise ValueError("No simulator UI test targets were built")
+suite = os.environ.get("MOBILE_IPHONE_SUITE")
+if suite and suite not in ("PhoneFlow", "RecoveryFlow"):
+    raise ValueError("Unknown iPhone test suite")
 fixture = {key: os.environ.pop(key) for key in [
     "MOBILE_TEST_ORIGIN", "MOBILE_TEST_PASSWORD",
     "MOBILE_OTHER_ORIGIN", "MOBILE_OTHER_PASSWORD",
@@ -39,6 +42,7 @@ try:
             "platform=iOS Simulator,id=" + os.environ["MOBILE_SIMULATOR_ID"],
             "-parallel-testing-enabled",
             "NO",
+            *([f"-only-testing:WorkSystemUITests/{suite}"] if suite else []),
             "-resultBundlePath",
             os.environ["MOBILE_RESULTS"],
         ],
