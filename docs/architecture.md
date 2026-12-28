@@ -83,6 +83,13 @@ The work log describes what the device sent for one answer. The Context row grou
 
 `Show sent context` requests the workspace discussion text for that answer on the originating device. This view excludes the prompt, agent history, instructions, plugin data and attachments. The application checks the owner and current source versions before returning the text. Source links use current post previews. The ordinary journal query excludes the private text and previews. Closing the detail or losing access discards the temporary view. Publishing a conversation leaves the private delivery record with its owner.
 
+In this example, Rachel edited Earlier and then updated the original post to require anonymized parcel IDs. The preview shows both versions. The work log shows how the agent received the discussion, including a summary of 36 replies. Both versions use the same synthetic conversation.
+
+| View | Current | Previous |
+| --- | --- | --- |
+| Thread context | [Edit and later correction](assets/thread-context/earlier-after.png) | [Serialized discussion](assets/thread-context/earlier-before.png) |
+| Work log | [Delivery by section](assets/thread-context/work-log-after.png) | [Post identifiers](assets/thread-context/work-log-before.png) |
+
 ## 데이터
 
 08 DE-14의 `data.apply`는 리뷰를 꺼 둔 기본 RDB의 구성원이 원본 브랜치에서 선택한 행 변경을 요청 ID와 함께 받는다. 제한된 쓰기 역할로 원본을 반영하고 요청 결과와 이력을 한 트랜잭션에 저장한다. 충돌 시 원본 변경을 모두 취소하고 충돌 결과를 보존한다. 기기는 성공 응답의 변경 ID와 버전이 같은 기록만 정리한다. 응답이 유실돼 그 버전이 기기에 남아 있어도 원본 브랜치 미리보기는 같은 회원·RDB의 성공 영수증에 있는 정확한 버전을 다시 적용하지 않는다. Agent 기록은 기기에서 변경을 합친 뒤 실행 위임으로 `data.attestRecordedChange`를 호출해 증명을 받는다. 서버는 워크스페이스·회원·실행·확정된 DataChange를 결속하며, 반영 시점에는 현재 구성원의 권한과 제출된 기록 증명을 각각 확인한다. 사람 기록에는 증명이 필요 없다.
