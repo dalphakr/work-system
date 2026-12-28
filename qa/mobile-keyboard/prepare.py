@@ -13,7 +13,7 @@ s = s.replace("                address.typeText(origin)", """                add
                 XCTAssertNotEqual(trust.value as? String, "1")
                 XCTAssertFalse(wait(web.buttons["Continue"].firstMatch, "Continue").isEnabled)
                 capture("88-local-confirm")""")
-if os.environ.get("MOBILE_STUDY") in ("reader", "destination", "linked", "resting", "proposal", "received"):
+if os.environ.get("MOBILE_STUDY") in ("reader", "destination", "linked", "resting", "proposal", "received", "larger"):
     # These studies verify signed-in tasks only. Do not take redundant
     # screenshots during the first keyboard and system WebView transitions.
     for name in ["01-connect", "02-sign-in", "88-local-confirm"]:
@@ -35,6 +35,8 @@ if os.environ.get("MOBILE_STUDY") == "destination":
     tests = Path(__file__).with_name("Destination.swift").read_text()
 if os.environ.get("MOBILE_STUDY") == "linked":
     tests = Path(__file__).with_name("LinkedIssue.swift").read_text()
+if os.environ.get("MOBILE_STUDY") == "larger":
+    tests = Path(__file__).with_name("Larger.swift").read_text()
 if os.environ.get("MOBILE_STUDY") == "received":
     tests = Path(__file__).with_name("Received.swift").read_text()
 if os.environ.get("MOBILE_STUDY") == "resting":
@@ -375,7 +377,7 @@ import { tableCommands } from "@work-system/protocol/rdb-structure";
     checks = """  expect(await proposal()).toEqual(original);
   expect((await orders()).rows).toEqual(baseline.rows);
   expect((await membership())?.my_role).toBeNull();"""
-if os.environ.get("MOBILE_STUDY") == "received":
+if os.environ.get("MOBILE_STUDY") in ("received", "larger"):
     setup = r"""  const fileId = randomUUID();
   const issueId = randomUUID();
   const report = "JuneBudget2026Drop2FinalPresentation서울캠페인현장비용및지역별최종집행금액상세검토요청.md";
@@ -395,6 +397,34 @@ if os.environ.get("MOBILE_STUDY") == "received":
   expect(delivery[0].body.match(/attachment:\\/\\//g)).toHaveLength(1);
   expect(delivery[0].sendToChannel).toBe(false);
   console.log("Received one linked Issue and returned one photo to the same thread.");"""
+if os.environ.get("MOBILE_STUDY") == "larger":
+    # Font preference belongs only to this test's disposable simulator.
+    begin = begin.replace("import { spawn }", "import { spawn, execFileSync }")
+    setup += r"""
+  const prefix = "/"+randomUUID();
+  let scaled=false;
+  const listener=createServer((req,res)=>{
+    if (req.method!=="POST"||req.url!==prefix+"/large"||scaled) {res.writeHead(404).end();return;}
+    try {
+      const device=process.env.MOBILE_SIMULATOR_ID;
+      if(!device)throw Error("No isolated iPhone");
+      execFileSync("xcrun",["simctl","ui",device,"content_size","accessibility-large"]);
+      console.log("Simulated preference",execFileSync("xcrun",["simctl","ui",device,"content_size"],{encoding:"utf8"}));
+      scaled=true;res.writeHead(204).end();
+    }catch(e){console.error(e);res.writeHead(500).end()}
+  });
+  listener.listen(0,"127.0.0.1");await once(listener,"listening");
+  const address=listener.address();
+  if(!address||typeof address==="string")throw Error("Missing loopback port");
+  try {
+"""
+    process=process.replace("MOBILE_TEST_ORIGIN: scenario.origin,", 'MOBILE_TEST_ORIGIN: scenario.origin, MOBILE_TEST_PEER:"http://127.0.0.1:"+address.port+prefix,')
+    process+='  } finally {listener.closeAllConnections();listener.close();}\n'
+    checks="""  expect(scaled).toBe(true);
+  const posted=replies.threads.filter(row=>row.id===issueId);
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toMatchObject({body:message,isIssue:true,sendToChannel:false,file_mentions:[{projectId:scenario.projectId,path:'assets/Campaign.pdf'}]});
+  expect(replies.threads.some(row=>row.body.includes("Unsaved copy"))).toBe(false);"""
 probe.write_text(begin + "}) => {\n  test.setTimeout(1_650_000);\n" + setup + "\n"
                  + process + replies + checks + "\n});\n")
 subprocess.run(["git", "diff", "--exit-code", "--", "apps/mobile/src", "apps/mobile/ios/WorkSystem", "apps/mobile/public"],check=True)

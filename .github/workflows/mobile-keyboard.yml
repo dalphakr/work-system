@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        study: [received]
+        study: [larger]
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: product
-          ref: 32c835de275b8172943d8cd68c9e8ac4d73e04eb
+          ref: 44364c02148da8934324123f00d78afd51d34ecf
           persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
