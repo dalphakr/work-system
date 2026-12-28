@@ -25,12 +25,17 @@ import {
 import { useApp } from "../workspace";
 import { cycleSort, displayCell, type Sort } from "./read";
 import {
+  baselineOffsets,
   edgeFade,
   fitColumns,
   groupDigits,
   keyLines,
+  keyParts,
+  labelFit,
+  nameParts,
   numeric,
   sortOffset,
+  textLabel,
 } from "./values";
 
 type Column = OriginalTableDescription["columns"][number];
@@ -61,20 +66,31 @@ function refIcon(ref?: ProductCellReference) {
 
 type KeyLayout = (value: string) => ReturnType<typeof keyLines>;
 
-function KeyValue({ text, layout }: { text: string; layout?: KeyLayout }) {
-  const lines = layout?.(text);
+function KeyValue({
+  text,
+  layout,
+  parts,
+}: {
+  text: string;
+  layout?: KeyLayout;
+  parts?: ReturnType<typeof keyParts>;
+}) {
+  const lines = parts ?? layout?.(text);
   if (lines)
     return (
       <span className="dr-key-lines" title={text}>
         <span>{lines.prefix}</span>
-        <span>{lines.suffix}</span>
+        <span>
+          {lines.suffix}
+          {parts && <Baseline />}
+        </span>
       </span>
     );
   if (text.length < 14) return <span>{text}</span>;
-  const parts = text.split("-");
-  const end = parts.length > 2 ? parts.slice(-2).join("-") : "";
+  const tokens = text.split("-");
+  const end = tokens.length > 2 ? tokens.slice(-2).join("-") : "";
   const tail =
-    (end.length > 10 ? parts.at(-1) : end) ||
+    (end.length > 10 ? tokens.at(-1) : end) ||
     Array.from(text).slice(-8).join("");
   return (
     <span className="dr-mid" title={text}>
@@ -82,6 +98,53 @@ function KeyValue({ text, layout }: { text: string; layout?: KeyLayout }) {
       <span>{tail}</span>
     </span>
   );
+}
+
+function Baseline() {
+  return <span className="dr-baseline" aria-hidden />;
+}
+
+function PairedName({ text }: { text: string }) {
+  const parts = nameParts(text);
+  if (!parts) return <span>{text}</span>;
+  return (
+    <span className="dr-name-lines" aria-hidden>
+      <span>{parts.qualifier}</span>
+      <span>
+        <Baseline />
+        {parts.name}
+      </span>
+    </span>
+  );
+}
+
+// Each marker is relative to its own unshifted content box. Moving that
+// box in normal flow reserves room for all lines, including offscreen cells.
+// Read the whole page before writing margins. No work is needed on pan.
+function baseline(box: HTMLElement | null) {
+  const marker = box?.querySelector(".dr-baseline");
+  if (!box || !marker) return;
+  return marker.getBoundingClientRect().top - box.getBoundingClientRect().top;
+}
+
+function alignPairs(table: HTMLTableElement) {
+  const shifts = new Map<HTMLElement, number>();
+  for (const row of table.querySelectorAll("tr[data-pair]")) {
+    const key = row.querySelector<HTMLElement>(".dr-key-lines");
+    const at = baseline(key);
+    if (!key || at === undefined) continue;
+    const name = row.querySelector<HTMLElement>(".dr-name-lines");
+    const next = row.querySelector<HTMLElement>(".dr-next-label");
+    const offsets = baselineOffsets(at, baseline(name), baseline(next));
+    shifts.set(key, offsets.key);
+    if (name) shifts.set(name, offsets.name);
+    if (next) shifts.set(next, offsets.next);
+  }
+  for (const [box, shift] of shifts) {
+    const margin = `${shift}px`;
+    if (box.style.getPropertyValue("--dr-shift") !== margin)
+      box.style.setProperty("--dr-shift", margin);
+  }
 }
 
 // Only sample the first page. Paging, live events and the sort cycle must
@@ -97,6 +160,8 @@ function useWidths(
     font?: string;
     keySize?: number;
     keyLayout?: KeyLayout;
+    paired?: boolean;
+    compact?: boolean;
   }>({ widths: [] });
   useLayoutEffect(() => {
     const table = ref.current,
@@ -105,7 +170,7 @@ function useWidths(
     const context = document.createElement("canvas").getContext("2d");
     if (!context) return;
     let active = true;
-    const update = () => {
+    const update = (fontsChanged = false) => {
       if (!active || !wrap.clientWidth) return;
       const style = getComputedStyle(table);
       const font = `${style.fontSize} ${style.fontFamily}`;
@@ -144,9 +209,6 @@ function useWidths(
         if (first.length) cache.set(key, size);
         return size;
       });
-      const widths = fitColumns(columns, measured, viewport, gutter, large);
-      const room =
-        (widths[0] ?? 0) - gutter - (columns.length === 1 ? gutter : 12);
       const keyFont = `500 ${keySize}px ${style.fontFamily}`;
       const prefixFont = `500 ${(fontSize * 12) / 14}px ${style.fontFamily}`;
       const measure = (face: string) => (value: string) => {
@@ -155,31 +217,59 @@ function useWidths(
       };
       const pair = measure(keyFont),
         prefix = measure(prefixFont);
+      const fit = labelFit(
+        columns,
+        first,
+        viewport,
+        gutter,
+        large,
+        pair,
+        prefix,
+      );
+      const widths = fitColumns(
+        columns,
+        measured,
+        viewport,
+        gutter,
+        large,
+        fit?.width,
+      );
+      const room =
+        (widths[0] ?? 0) - gutter - (columns.length === 1 ? gutter : 12);
       const keyLayout: KeyLayout = (value) =>
         keyLines(value, room, pair, prefix);
       set((old) =>
+        !fontsChanged &&
+        old.paired === !!fit &&
+        old.compact === fit?.compact &&
         old.font === font &&
         old.keySize === keySize &&
         old.widths.length === widths.length &&
         old.widths.every((w, i) => w === widths[i])
           ? old
-          : { widths, font, keySize, keyLayout: large ? keyLayout : undefined },
+          : {
+              widths,
+              font,
+              keySize,
+              paired: !!fit,
+              compact: fit?.compact,
+              keyLayout: large ? keyLayout : undefined,
+            },
       );
     };
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver(() => update());
     observer.observe(wrap);
     const label = table.querySelector("th span");
     if (label) observer.observe(label);
     if (table.tHead) observer.observe(table.tHead);
     update();
-    if (document.fonts?.status === "loading")
-      void document.fonts.ready.then(() => {
-        if (active) {
-          cache.clear();
-          update();
-        }
-      });
+    const loaded = () => {
+      cache.clear();
+      update(true);
+    };
+    document.fonts?.addEventListener("loadingdone", loaded);
     return () => {
+      document.fonts?.removeEventListener("loadingdone", loaded);
       active = false;
       observer.disconnect();
     };
@@ -223,29 +313,49 @@ const GridRow = memo(function GridRow({
   index,
   columns,
   keyLayout,
+  paired,
   open,
 }: {
   row: Row;
   keyLayout?: KeyLayout;
+  paired?: boolean;
   index: number;
   columns: Column[];
   open: (index: number) => void;
 }) {
+  const key = columns[0];
+  const parts =
+    paired && key && !row.references?.[key.name]
+      ? keyParts(row.values[key.name] ?? "")
+      : undefined;
   return (
     // The first cell owns the keyboard action. A tap anywhere in this row
     // opens the same record, including when the key column is pinned.
-    <tr onClick={() => open(index)}>
+    <tr data-pair={!!parts || undefined} onClick={() => open(index)}>
       {columns.map((column, i) => {
         const ref = row.references?.[column.name],
           raw = row.values[column.name];
         const val = shown(column, row);
         const muted = ref ? ref.state !== "visible" : raw == null || raw === "";
         const Icon = refIcon(ref);
+        const name = !!parts && i === 1 && !ref && !muted;
+        const next = !!parts && i === 2 && !ref && !muted && textLabel(column);
         const content = (
           <>
             {Icon && <Icon aria-hidden size={14} strokeWidth={2} />}
             {!i && !muted ? (
-              <KeyValue text={val} layout={ref ? undefined : keyLayout} />
+              <KeyValue
+                text={val}
+                layout={ref ? undefined : keyLayout}
+                parts={parts}
+              />
+            ) : name ? (
+              <PairedName text={val} />
+            ) : next ? (
+              <span className="dr-next-label">
+                <Baseline />
+                {val}
+              </span>
             ) : (
               <span>{val}</span>
             )}
@@ -254,6 +364,8 @@ const GridRow = memo(function GridRow({
         return (
           <td
             key={column.name}
+            data-name={name || undefined}
+            aria-label={name ? val : undefined}
             data-number={
               (!muted && columns.length > 1 && numeric(column.type)) ||
               undefined
@@ -311,7 +423,12 @@ export function Grid({
 }) {
   const table = useRef<HTMLTableElement>(null),
     ring = useRef<HTMLDivElement>(null);
-  const { widths, keyLayout } = useWidths(table, columns, first, measured);
+  const layout = useWidths(table, columns, first, measured);
+  const { widths, keyLayout, paired, compact } = layout;
+  useLayoutEffect(() => {
+    if (table.current && layout.paired && rows.length && columns.length > 1)
+      alignPairs(table.current);
+  }, [layout, rows, columns]);
   // A workspace update can replace the navigation callback while all cells
   // stay identical. Keep the row props stable and use the last committed route.
   const currentOpen = useRef(open);
@@ -420,6 +537,8 @@ export function Grid({
       >
         <table
           className="dr-grid"
+          data-paired={paired || undefined}
+          data-compact-name={compact || undefined}
           ref={table}
           aria-label={`${name} rows`}
           aria-rowcount={total === undefined ? -1 : total + 1}
@@ -499,6 +618,7 @@ export function Grid({
                   index={i}
                   columns={columns}
                   keyLayout={keyLayout}
+                  paired={paired}
                   open={openRow}
                 />
               ))}
