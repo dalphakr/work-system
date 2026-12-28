@@ -125,6 +125,16 @@ export async function annotateReplay(
       entry.post.ai_thread_id !== threadId
     )
       continue;
+    // A side's own first prompt is its root. Private edits can reset
+    // editedAt to null, so only attest an untouched first revision.
+    if (
+      row.agentPostKind === "thread" &&
+      row.id === threadId &&
+      row.syncRevision === 1 &&
+      !row.bodyEditedAt &&
+      !row.sourceThreadId
+    )
+      entry.replayPromptKey = promptKey(ctx, threadId, row);
     if (row.agentPostKind === "prompt") {
       entry.replayPromptKey = promptKey(ctx, threadId, row);
       // Only the owner of this visible prompt needs the edit fact. Neither

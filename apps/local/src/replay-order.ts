@@ -43,7 +43,7 @@ export class ReplayOrder {
   readonly threadId: string;
   private readonly keys = new Map<
     string,
-    { key: string; kind: "prompt" | "answer"; edited: boolean }
+    { key: string; kind: "prompt" | "answer" | "thread"; edited: boolean }
   >();
   constructor(threadId: string) {
     this.threadId = threadId;
@@ -56,13 +56,24 @@ export class ReplayOrder {
       !post.deleted &&
       post.visibility === "private" &&
       key &&
-      (kind === "prompt" || kind === "answer")
+      (kind === "prompt" ||
+        kind === "answer" ||
+        (kind === "thread" && post.id === this.threadId))
     )
       this.keys.set(post.id, {
         key,
         kind,
-        edited: kind === "prompt" && entry.replayPromptEdited === true,
+        edited: entry.replayPromptEdited === true,
       });
+  }
+  originalPrompt(id: string) {
+    const entry = this.keys.get(id);
+    if (
+      entry &&
+      !entry.edited &&
+      entry.kind === (id === this.threadId ? "thread" : "prompt")
+    )
+      return entry.key;
   }
   evidence(messages: CacheMessage[], owner: string) {
     const editedPrompts = new Map<string, string>();

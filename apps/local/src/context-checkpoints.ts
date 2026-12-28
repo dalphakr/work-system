@@ -33,6 +33,14 @@ const checkpoint = z.object({
   // Never replay prompts or outputs from attempts skipped on recovery.
   // These IDs can only narrow history. They are not delivery evidence.
   excludedAttempts: z.array(z.uuid()).optional(),
+  // A content-free lookup hint. Never an access grant or a native cursor.
+  regrant: z
+    .object({
+      version: z.literal(1),
+      size: z.int().min(2).max(4096),
+      fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .optional(),
   cursor: contextCursor.optional(),
   sensitive: z.boolean(),
   ownerOnly: z.boolean().optional(),

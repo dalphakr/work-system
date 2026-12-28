@@ -208,6 +208,7 @@ export async function remoteConversation(
       editedPrompts,
       pairs,
       rows,
+      order,
       messages: orderReplies(rows, pairs, (m) => m.metadata.thread_id),
     };
   });

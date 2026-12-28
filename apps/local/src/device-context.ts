@@ -25,6 +25,7 @@ import {
 import type { CacheMessage, ConversationCache } from "./conversation-cache.ts";
 import { LocalError } from "./http.ts";
 import type { PrivateStore, PrivateThread, Run } from "./private-store.ts";
+import { observeLoss, type Regrant, recoverPosts } from "./regrant.ts";
 import { withDataChannelLocation } from "./run-location.ts";
 import { contextAssembledMethod } from "./run-log.ts";
 import { formatPluginScreenContext } from "./run-plugin-context.ts";
@@ -622,9 +623,11 @@ export class DeviceContext {
       this.run,
       this.withheld,
     ).filter((r) => !this.skipped.has(r.id));
-    if (this.authorized && !this.thread.side) {
+    if (this.regrant || (this.authorized && !this.thread.side)) {
       for (const [i, r] of runs.entries()) {
-        const text = this.authorized.answers.get(r.answerId);
+        const text =
+          this.regrant?.answers.get(r.answerId) ??
+          (!this.thread.side && this.authorized?.answers.get(r.answerId));
         if (
           text &&
           !r.answer &&
@@ -685,7 +688,10 @@ export class DeviceContext {
     this.setWindow(this.modelWindow);
     this.store.saveThread(this.thread, false);
   }
+  private regrant?: Regrant;
+  private loss?: ReturnType<typeof observeLoss>;
   private scrub() {
+    this.regrant = undefined;
     this.revisedHistory = false;
     this.editedPrompts = new Map();
     this.revisedPrefix = undefined;
@@ -877,6 +883,12 @@ export class DeviceContext {
     return before && { ...before, restored: false };
   }
   private async readRemote() {
+    this.regrant = undefined;
+    this.loss = undefined;
+    // A restored side can itself invalidate the native cursor below. Only
+    // accept a completed checkpoint that was certain on entry.
+    const prior = this.state.read(this.thread.id);
+    let download: Awaited<ReturnType<typeof remoteConversation>> | undefined;
     this.authorized = undefined;
     this.candidate = undefined;
     this.projection = undefined;
@@ -911,6 +923,15 @@ export class DeviceContext {
       this.check();
       if (fresh.side?.parentAiThreadId !== t.side?.parentAiThreadId)
         throw unavailable();
+      download = fresh;
+      this.loss = observeLoss(
+        this.store,
+        t,
+        this.run,
+        prior?.saved,
+        fresh,
+        this.cache.owner,
+      );
       if (t.side && fresh.side) {
         authorizedSide = fresh.side;
         const { history, intact } = reconcileHistory(
@@ -990,6 +1011,55 @@ export class DeviceContext {
       this.remote,
       ordered === basis ? undefined : ordered,
     );
+    const saved = prior?.saved;
+    if (saved?.regrant) {
+      const target = scope(this.store, t);
+      const post = this.post;
+      if (
+        target &&
+        post &&
+        download &&
+        !prior?.uncertain &&
+        !this.skipped.size &&
+        !this.withheld.size &&
+        !this.revisedPrefix &&
+        this.store.rootSynced(t) &&
+        (!t.side || restoringSide)
+      ) {
+        const base = restoringSide
+          ? restoringSide.history
+              .filter((p) => p.role === "assistant")
+              .map((p) => p.postId)
+          : this.messages
+              .filter((m) => m.role === "assistant")
+              .map((m) => m.metadata.thread_id);
+        this.regrant = await recoverPosts(
+          this.store,
+          t,
+          this.run,
+          saved,
+          download,
+          this.cache.owner,
+          base,
+          async (proof, ids) => {
+            const ok = await confirmHistory(post, target, proof, ids);
+            this.check();
+            return ok;
+          },
+        );
+      }
+      // A denial, a new recovery or a smaller admitted set invalidates
+      // anything the previous native session might still remember.
+      const hidden = this.state.redacted(t.id);
+      const previous = saved.replay?.filter((id) => hidden.has(id)) ?? [];
+      if (
+        previous.length !== (this.regrant?.answers.size ?? 0) ||
+        previous.some((id) => !this.regrant?.answers.has(id))
+      ) {
+        this.state.discardMemory(t.id);
+        this.reset();
+      }
+    }
     this.canRead = true;
   }
   private replayIds() {
@@ -1013,6 +1083,7 @@ export class DeviceContext {
     for (const id of this.synced) ids.add(id);
     for (const id of this.state.redacted(this.thread.id)) ids.delete(id);
     for (const id of this.candidate?.answers.keys() ?? []) ids.add(id);
+    for (const id of this.regrant?.answers.keys() ?? []) ids.add(id);
     this.frozen = [...frozen];
     if (ids.size + frozen.size > 4096) {
       this.frozen = [];
@@ -1571,6 +1642,19 @@ export class DeviceContext {
         (this.replay.length && next.receipt))
     )
       throw unavailable();
+    // A child-only refusal must not remove the independently proven
+    // parent. Never retry a malformed receipt or suppress a wider denial.
+    if (
+      this.regrant &&
+      next.accessId &&
+      next.receipt &&
+      unavailableAnswerIds?.length &&
+      unavailableAnswerIds.every((id) => this.regrant?.answers.has(id))
+    ) {
+      this.regrant = undefined;
+      this.reset();
+      return this.assemble(cursor, true);
+    }
     if (unavailableAnswerIds?.length) {
       if (cursor && next.receipt && this.isolateParent(unavailableAnswerIds))
         return this.assemble(undefined, true);
@@ -1634,6 +1718,7 @@ export class DeviceContext {
       } else {
         this.candidate = undefined;
         this.authorized = undefined;
+        this.regrant = undefined;
         this.state.discardMemory(this.thread.id);
         this.reset();
         return this.assemble(undefined, true);
@@ -2008,7 +2093,10 @@ export class DeviceContext {
       // Owner prompts in the excluded AI thread need a separate live read.
       if (
         allowed &&
-        (this.revisionNotice || this.revisedPrefix || this.recoveringImport)
+        (this.regrant ||
+          this.revisionNotice ||
+          this.revisedPrefix ||
+          this.recoveringImport)
       ) {
         if (!this.cache || !this.cacheDigest) throw unavailable();
         const t = this.thread;
@@ -2042,6 +2130,7 @@ export class DeviceContext {
         const prior = links(this.pairs);
         const live = links(fresh.pairs);
         if (
+          (this.regrant && !(await this.regrant.recheck(fresh))) ||
           (t.side
             ? fresh.side?.parentAiThreadId !== t.side.parentAiThreadId ||
               fresh.root.parentThreadId !== t.parentThreadId ||
@@ -2161,6 +2250,13 @@ export class DeviceContext {
       ...this.checkpoint(),
       historyProof: this.historyProof(),
       nativeImport: this.nativeImport,
+      regrant:
+        this.state.read(t.id)?.saved?.regrant ??
+        (!this.replay.length &&
+        !this.frozen.length &&
+        stage.contextCursor?.receipt
+          ? this.loss
+          : undefined),
     });
     if (
       this.compacted ||
