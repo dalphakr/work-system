@@ -32,6 +32,7 @@ import {
   sql,
 } from "drizzle-orm";
 import type { z } from "zod";
+import { delegatedRead } from "../../delegated-posts.ts";
 import { postedAt } from "../../post-times.ts";
 import {
   type CommandContext,
@@ -58,6 +59,7 @@ import {
   requireThread,
   shareDestination,
   type Thread,
+  visibleChannel,
   visiblePost,
 } from "./access.ts";
 import { notify, onPost, reactionNotice } from "./activity.ts";
@@ -432,6 +434,26 @@ async function listPage(
     ).length
   )
     missing();
+  const readAccess = delegatedRead(ctx);
+  if (cursor) await readAccess?.require(cursor.id);
+  const permitted = await readAccess?.filter(
+    or(
+      and(
+        eq(threads.channelId, channelId),
+        parentId
+          ? eq(threads.parentThreadId, parentId)
+          : or(isNull(threads.parentThreadId), eq(threads.sendToChannel, true)),
+      ),
+      children &&
+        and(
+          inArray(
+            threads.channelId,
+            ctx.db.select({ id: children.id }).from(children),
+          ),
+          publicChildRoot,
+        ),
+    ),
+  );
   const swaps = parentId ? swappedReplyIds(ctx, parentId) : undefined;
   const orderId = swaps
     ? sql`coalesce(${swaps.orderId}, ${threads.id})`
@@ -500,6 +522,7 @@ async function listPage(
           visiblePost(ctx.actor.memberId),
           hasVisibleContent(ctx.actor.memberId),
           anchorPredicate,
+          permitted,
           bound(side),
         ),
       )
@@ -541,6 +564,7 @@ async function listPage(
     read,
     (row) => row.id,
   );
+  for (const row of rows) if (row.event) readAccess?.record(row.event.threadId);
   const items = rows.flatMap((row) => row.thread ?? []);
   const views = await threadViews(ctx, items);
   const broadcastReplies = parentId
@@ -782,11 +806,22 @@ export function registerThreads(
   );
   registry.register(c.listReplies, async ({ threadId, before, limit }, ctx) => {
     const t = await requireThread(ctx, threadId);
+    await delegatedRead(ctx)?.require(t.id);
     return listPage(ctx, t.channelId, t.id, { before }, limit);
   });
   registry.register(c.getThread, async ({ threadId }, ctx) => {
-    const observed = await detailNoticeKeys(ctx, threadId);
     const t = await requireThread(ctx, threadId);
+    const access = delegatedRead(ctx);
+    await access?.require(t.id);
+    const allowed = await access?.filter(
+      t.isPrivate
+        ? and(
+            eq(threads.channelId, t.channelId),
+            sql`${t.id}=any(${threads.path})`,
+          )
+        : eq(threads.parentThreadId, t.id),
+    );
+    const observed = await detailNoticeKeys(ctx, threadId);
     const ancestors = t.path.length
       ? await ctx.db
           .select()
@@ -806,6 +841,7 @@ export function registerThreads(
           eq(threads.channelId, t.channelId),
           eq(threads.authorId, ctx.actor.memberId),
           eq(threads.isPrivate, true),
+          allowed,
           visiblePost(ctx.actor.memberId),
           t.isPrivate
             ? and(
@@ -968,6 +1004,7 @@ export function registerThreads(
   }
   registry.register(c.listReactions, async ({ threadId }, ctx) => {
     const t = await requireThread(ctx, threadId);
+    await delegatedRead(ctx)?.require(threadId);
     const agent = await actingCloudAgent(ctx);
     if (agent) await requireCloudAgentRead(ctx, agent, t);
     return (await threadReactionGroups(ctx, [t.id]))(t.id).map(
@@ -1061,19 +1098,25 @@ export function registerThreads(
   );
   registry.register(c.listShares, async ({ threadId }, ctx) => {
     await requireThread(ctx, threadId);
+    await delegatedRead(ctx)?.require(threadId);
     const shares = await ctx.db
-      .select({ id: threads.id })
+      .select()
       .from(threads)
       .where(
-        and(eq(threads.sourceThreadId, threadId), isNull(threads.deletedAt)),
+        and(
+          eq(threads.sourceThreadId, threadId),
+          isNull(threads.deletedAt),
+          visiblePost(ctx.actor.memberId),
+        ),
       )
       .orderBy(desc(threads.createdAt));
-    const visible: Thread[] = [];
-    for (const share of shares) {
-      const row = await findThread(ctx, share.id);
-      if (row) visible.push(row);
-    }
-    return threadViews(ctx, visible);
+    const visible = new Set<string>();
+    for (const id of new Set(shares.map((row) => row.channelId)))
+      if (await visibleChannel(ctx.db, ctx.actor, id)) visible.add(id);
+    return threadViews(
+      ctx,
+      shares.filter((row) => visible.has(row.channelId)),
+    );
   });
   registry.register(
     c.markRead,

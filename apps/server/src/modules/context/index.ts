@@ -1,10 +1,16 @@
-import { contextCommands as c } from "@work-system/protocol/context";
+import {
+  type ContextExcerpt,
+  contextCommands as c,
+} from "@work-system/protocol/context";
 import { CommandError, type Registry } from "../../registry.js";
 import { requireChannel, requireThread } from "../conversations/access.js";
 import { assemble, channelInfo, parts, precedingMaterial } from "./assemble.js";
 import { loadPosts, watermark } from "./data.js";
-import { dataChannelLocation } from "./location.ts";
+import { readExcerpt } from "./excerpt.ts";
+import { excerptLinks } from "./excerpt-links.ts";
+
 import { rememberPreceding } from "./preceding.ts";
+import { earlierMarkdown, excerpts, renderPieces } from "./representation.ts";
 import {
   bodySummary,
   covered,
@@ -22,11 +28,13 @@ export function register(registry: Registry) {
       ctx,
       await requireChannel(ctx, channelId),
       (await watermark(ctx)).cursor,
+      "direct",
     ),
   );
   registry.register(
     c.getThread,
-    async ({ threadId, parts: requested }, ctx) => {
+    async ({ threadId, parts: requested, excerpt }, ctx) => {
+      if (excerpt) return readExcerpt(ctx, threadId, excerpt);
       const thread = await requireThread(ctx, threadId);
       const channel = await requireChannel(ctx, thread.channelId);
       const info =
@@ -34,12 +42,16 @@ export function register(registry: Registry) {
           ? await channelInfo(ctx, channel, (await watermark(ctx)).cursor)
           : undefined;
       const deadline = Date.now() + 20000;
-      const { result, summaries, edited } = await parts(
+      const { result, summaries, edited, material, location } = await parts(
         ctx,
         channel,
         threadId,
         deadline,
-        { coveredUntil: info?.coveredUntil },
+        {
+          coveredUntil: info?.coveredUntil,
+          requested: new Set(requested),
+          viewing: true,
+        },
       );
       let preceding: {
         summary: string;
@@ -49,16 +61,15 @@ export function register(registry: Registry) {
         changesSinceEdit: number;
       } | null = null;
       if (requested.includes("preceding")) {
-        const material = await precedingMaterial(
-          ctx,
-          channel,
-          threadId,
-          deadline,
-        );
         const sources = [...new Set(material.flatMap((p) => p.ids))];
         const builtAt = edited
           ? null
-          : await rememberPreceding(ctx, threadId, material);
+          : await rememberPreceding(
+              ctx,
+              threadId,
+              material,
+              earlierMarkdown(material),
+            );
         preceding = edited
           ? {
               summary: edited.row.text,
@@ -68,7 +79,7 @@ export function register(registry: Registry) {
               changesSinceEdit: edited.changes,
             }
           : {
-              summary: material.map((p) => p.text).join("\n"),
+              summary: earlierMarkdown(material),
               editedBy: null,
               updatedAt: (builtAt ?? new Date()).toISOString(),
               sources,
@@ -77,16 +88,18 @@ export function register(registry: Registry) {
       }
       const output: {
         threadId: string;
-        location: Awaited<ReturnType<typeof dataChannelLocation>>;
+        location: typeof location;
         preceding?: string;
         body?: string;
         following?: string;
+        sections: Partial<Record<(typeof requested)[number], ContextExcerpt[]>>;
         summaries: Partial<typeof summaries> & {
           preceding?: typeof preceding;
         };
       } = {
         threadId,
-        location: await dataChannelLocation(ctx, channel),
+        location,
+        sections: {},
         summaries: {
           ...(requested.includes("body") ? { body: summaries.body } : {}),
           ...(requested.includes("following")
@@ -95,8 +108,15 @@ export function register(registry: Registry) {
           ...(requested.includes("preceding") ? { preceding } : {}),
         },
       };
-      for (const key of requested)
-        output[key] = result[key].map((p) => p.text).join("\n");
+      for (const key of requested) {
+        output[key] = renderPieces(result[key]);
+        output.sections[key] = excerpts(
+          result[key],
+          key === "preceding" && edited?.row.threadId === threadId
+            ? threadId
+            : undefined,
+        );
+      }
       return output;
     },
   );
@@ -116,7 +136,7 @@ export function register(registry: Registry) {
             Date.now() + 20000,
           )
         : [];
-    return editThread(
+    const saved = await editThread(
       ctx,
       channel,
       input.threadId,
@@ -125,6 +145,8 @@ export function register(registry: Registry) {
       input.summary,
       material,
     );
+    const projected = await excerptLinks(ctx, saved.summary);
+    return { ...saved, summary: projected.text };
   });
   registry.register(c.editChannel, async ({ channelId, summary }, ctx) => {
     const channel = await requireChannel(ctx, channelId, true);

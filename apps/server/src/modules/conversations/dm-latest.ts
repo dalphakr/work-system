@@ -13,6 +13,7 @@ import {
   type Conversation,
   rewriteConversationLinksForPreview,
 } from "../../agent-private-links.ts";
+import { delegatedRead } from "../../delegated-posts.ts";
 import type { CommandContext } from "../../registry.ts";
 import {
   direct,
@@ -108,7 +109,9 @@ function scopedConversation(ctx: CommandContext, scope: SQL) {
 // see are relabeled before the Markdown becomes words (01 T-10, D-45).
 async function preview(ctx: CommandContext, post: Thread, scope?: SQL) {
   const inScope = scope ? scopedConversation(ctx, scope) : undefined;
+  const access = delegatedRead(ctx);
   let source = post;
+  access?.record(post.id, post.body);
   for (let depth = 0; !source.body.trim() && source.sourceThreadId; depth++) {
     // A share without added words shows the original only to its readers.
     const original =
@@ -121,6 +124,9 @@ async function preview(ctx: CommandContext, post: Thread, scope?: SQL) {
       (inScope && !(await inScope({ kind: "thread", id: original.id })))
     )
       return "Shared a thread";
+    await access?.check([original.id]);
+    if (access?.hidden(original.id)) return "Shared a thread";
+    access?.record(original.id, original.body);
     source = original;
   }
   const previews = await rewriteConversationLinksForPreview(

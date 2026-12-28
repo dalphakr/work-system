@@ -2,6 +2,7 @@ import { threads } from "@work-system/db/schema/conversations";
 import { firstLine } from "@work-system/markdown/first-line";
 import { and, inArray } from "drizzle-orm";
 import { rewriteConversationLinksForPreview } from "../../agent-private-links.ts";
+import { delegatedRead } from "../../delegated-posts.ts";
 import type { CommandContext } from "../../registry.ts";
 import { hasVisibleContent, type Thread, visiblePost } from "./access.ts";
 
@@ -35,6 +36,7 @@ export async function replyParents(ctx: CommandContext, replies: Thread[]) {
           ...new Set(replies.map((r) => r.channelId)),
         ]),
         inArray(threads.id, [...parentIds]),
+        delegatedRead(ctx)?.condition(),
         visiblePost(ctx.actor.memberId),
         hasVisibleContent(ctx.actor.memberId),
       ),
@@ -48,6 +50,7 @@ export async function replyParents(ctx: CommandContext, replies: Thread[]) {
   for (const reply of replies) {
     const parent = reply.parentThreadId && byId.get(reply.parentThreadId);
     if (parent && parent.channelId === reply.channelId) {
+      if (!parent.deletedAt) delegatedRead(ctx)?.record(parent.id, parent.body);
       const body = previews.get(parent.body) ?? parent.body;
       result.set(reply.id, {
         parentFirstLine: parent.deletedAt

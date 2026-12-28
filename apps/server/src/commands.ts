@@ -14,6 +14,7 @@ import {
 import { hidePrivateConversationLinks } from "./agent-private-links.ts";
 import { checkAgentToolNotes } from "./agent-tool-notes.ts";
 import { afterRollback, commandContext } from "./context.js";
+import { beginDelegatedRead } from "./delegated-posts.ts";
 import { registerWebhookSecret } from "./github-webhook-secret.ts";
 import { principal, type RequestState } from "./modules/account/auth.js";
 import { deliverInvitation } from "./modules/account/invitation-delivery.ts";
@@ -334,6 +335,7 @@ export async function execute(
     const ctx = { ...commandContext(db, tx, actor, rollbacks), textStream };
     if (name === "thread.syncPrivate") await checkRunAnswer(ctx, args);
     const request: ReturnType<typeof currentRequest> = { ...state, sessionId };
+    const read = agent && !runWrite ? beginDelegatedRead(ctx, name) : undefined;
     const result = await requests.run(request, () =>
       actor.agentId && delegatedActionName.safeParse(name).success
         ? executeDelegatedAction(
@@ -349,9 +351,11 @@ export async function execute(
     createdInvitation = request.createdInvitation;
     // 04 9-6: what the Agent reads hides links to conversations the owner
     // can't see. Device runtime writes keep the stored text.
-    return agent && !runWrite
-      ? hidePrivateConversationLinks(ctx, result)
-      : result;
+    if (!agent || runWrite) return result;
+    const projected = read ? await read.result(result) : result;
+    const output = await hidePrivateConversationLinks(ctx, projected);
+    await read?.finish();
+    return output;
   };
   // An MCP process or remote endpoint cannot roll back with our SQL transaction.
   // Persist the dispatch claim before sending, even if the response is lost.

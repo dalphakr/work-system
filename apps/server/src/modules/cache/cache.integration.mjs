@@ -162,10 +162,11 @@ test("cache.exportChannel and cache.listChanges follow 04 13-10~13-12 with two m
     body: "File comment on guide",
   });
 
-  // Add channel context for #general
+  // A member-authored channel note can have no automatic source IDs.
   await db.insert(channelContexts).values({
     channelId: general.id,
     summary: "Team discussed Tuesday dashboard launch.",
+    editedBy: owner.memberId,
     coveredUntil: new Date("2026-12-06T12:00:00.000Z"),
     updatedAt: new Date("2026-12-06T12:05:00.000Z"),
     state: "ready",

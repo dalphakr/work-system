@@ -16,6 +16,7 @@ import type {
 import { and, eq, not, or, sql } from "drizzle-orm";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
+import { delegatedRead } from "../../delegated-posts.ts";
 import {
   type CommandContext,
   CommandError,
@@ -417,6 +418,9 @@ export async function loadWidget(
   if (saved.postId) {
     const post = await findThread(ctx, saved.postId);
     if (!post || post.deletedAt) throw missing();
+    const access = delegatedRead(ctx);
+    await access?.require(post.id);
+    access?.record(post.id, post.body);
   } else if (
     run.memberId !== ctx.actor.memberId ||
     unboundDeadline(saved.createdAt) <= Date.now()

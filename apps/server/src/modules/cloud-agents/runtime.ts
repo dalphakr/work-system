@@ -38,6 +38,10 @@ import {
 } from "../../registry.ts";
 import { hash, type RequestState } from "../account/auth.ts";
 import { requests } from "../account/request.ts";
+import {
+  mentionPolicy,
+  rememberMention,
+} from "../agent-runs/context-mentions.ts";
 import { assemble } from "../context/assemble.ts";
 import { findThread, requireChannel } from "../conversations/access.ts";
 import { replyTargets } from "../conversations/agent-mention-reply.ts";
@@ -345,7 +349,7 @@ export function registerCloudAgentRuntime(registry: Registry) {
         : null;
     if (!request || !thread || !scope)
       throw new CommandError("not_found", "Mention not found.", 404);
-    const mentioner = await mentionerContext(ctx, thread.authorId);
+    const source = mentionPolicy(ctx, thread, scope.scope === "self");
     const assembled = await assemble(
       ctx,
       { threadId: thread.id, excludeThreadIds: [] },
@@ -353,12 +357,15 @@ export function registerCloudAgentRuntime(registry: Registry) {
         channelContext: scope.scope === "public",
         post: (p) =>
           p.public && (scope.scope === "public" || p.rootId === scope.rootId),
-        source: async (source) =>
-          scope.scope === "public" &&
-          (await cloudAgentCanRead(ctx, agent, source))?.scope === "public" &&
-          mentioner !== null &&
-          (await findThread(mentioner, source.id)) !== null,
+        source,
       },
+    );
+    await rememberMention(
+      ctx,
+      requestId,
+      thread,
+      assembled.cursor.accessId,
+      source,
     );
     return {
       requestId,
@@ -455,30 +462,4 @@ export function registerCloudAgentRuntime(registry: Registry) {
       ),
     };
   });
-}
-
-// The mentioning member's own reach, used so the Agent never reads a shared
-// source the member who called it can't read.
-async function mentionerContext(ctx: CommandContext, memberId: string | null) {
-  if (!memberId) return null;
-  const [row] = await ctx.db
-    .select()
-    .from(members)
-    .where(
-      and(
-        eq(members.id, memberId),
-        eq(members.workspaceId, ctx.actor.workspaceId),
-        eq(members.active, true),
-      ),
-    );
-  return row
-    ? {
-        ...ctx,
-        actor: {
-          workspaceId: row.workspaceId,
-          memberId: row.id,
-          role: row.role,
-        },
-      }
-    : null;
 }

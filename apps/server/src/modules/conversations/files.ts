@@ -3,6 +3,7 @@ import { channels, threads } from "@work-system/db/schema/conversations";
 import { threadFileMentions as mentions } from "@work-system/db/schema/file-comments";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { and, desc, eq, exists, isNull, notExists, or, sql } from "drizzle-orm";
+import { delegatedRead } from "../../delegated-posts.ts";
 import type { Registry } from "../../registry.ts";
 import { requireProject } from "../projects/access.ts";
 import { requireThread, visiblePost } from "./access.ts";
@@ -13,6 +14,8 @@ import { threadViews } from "./views.ts";
 export function registerFileMentions(registry: Registry) {
   registry.register(c.listFiles, async ({ threadId }, ctx) => {
     const root = await requireThread(ctx, threadId);
+    const access = delegatedRead(ctx);
+    await access?.require(root.id);
     const rows = await ctx.db
       .select({
         id: threads.id,
@@ -31,12 +34,18 @@ export function registerFileMentions(registry: Registry) {
           or(eq(threads.id, root.id), sql`${root.id}=any(${threads.path})`),
         ),
       );
-    const resolved = await readableFileMentions(ctx, rows, true);
+    await access?.check(rows.map((r) => r.id));
+    const resolved = await readableFileMentions(
+      ctx,
+      rows.filter((r) => !access?.hidden(r.id)),
+      true,
+    );
     const files = new Map<
       string,
       { projectId: string; project: string; path: string; mentionCount: number }
     >();
     for (const row of rows) {
+      if (resolved.has(row.id)) access?.record(row.id, row.body);
       const seen = new Set<string>();
       for (const file of resolved.get(row.id) ?? []) {
         const key = JSON.stringify([file.projectId, file.path]);

@@ -1,6 +1,9 @@
 import type { Database } from "@work-system/db";
 import { events, members } from "@work-system/db/schema/account";
-import { channelContexts } from "@work-system/db/schema/context";
+import {
+  channelContexts,
+  contextSegments,
+} from "@work-system/db/schema/context";
 import { channelMembers, channels } from "@work-system/db/schema/conversations";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { context } from "../../context.js";
@@ -20,6 +23,11 @@ export async function refreshPending(
   const cutoff = new Date(now);
   cutoff.setHours(4, 0, 0, 0);
   if (cutoff > now) cutoff.setDate(cutoff.getDate() - 1);
+  // Expiry must also reclaim abandoned branches. Keep each scan bounded
+  // and leave any range being replaced by another transaction alone.
+  await db.execute(sql`delete from ${contextSegments} where key in (
+    select key from ${contextSegments} where created_at < now() - interval '30 days'
+    order by created_at limit 256 for update skip locked)`);
   const active = await db
     .select({
       id: channels.id,
@@ -30,11 +38,12 @@ export async function refreshPending(
     .where(
       and(
         eq(channels.archived, false),
+        sql`${channels.type} in ('workspace','project','file') and ${channels.rdbId} is null`,
         sql`exists (
           select 1 from ${events} e
           join ${channels} child on child.id = case when e.audience->>'type'='thread' then e.payload->>'channelId' else e.audience->>'id' end
           where e.workspace_id::text = ${channels.workspaceId} and e.audience->>'type' in ('channel','thread')
-            and e.type in ('thread.created','thread.published','thread.deleted','context.channelUpdated')
+            and e.type in ('thread.created','thread.published','thread.updated','thread.deleted','context.channelUpdated')
             and e.sequence > coalesce((select covered_sequence from ${channelContexts} where channel_id=${channels.id}),0)
             and (
               (child.id=${channels.id} and e.type<>'context.channelUpdated') or

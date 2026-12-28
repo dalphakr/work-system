@@ -1,5 +1,6 @@
 import { events, user, workspaces } from "@work-system/db/schema/account";
-import { channelContexts } from "@work-system/db/schema/context";
+import { contextBindings } from "@work-system/db/schema/agent-context-access";
+import { agentRuns } from "@work-system/db/schema/agent-runs";
 import {
   attachmentRefs,
   attachments,
@@ -12,13 +13,31 @@ import {
   projects,
 } from "@work-system/db/schema/projects";
 import { issueIdentifier } from "@work-system/protocol/projects";
-import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
-import { rewriteConversationLinksForPreview } from "../../agent-private-links.ts";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  sql,
+} from "drizzle-orm";
 import type { CommandContext } from "../../registry.js";
-import { type Channel, visiblePost } from "../conversations/access.js";
+import { unavailableAnswerIds } from "../agent-runs/context-access.ts";
+import type { SourcePolicy } from "../agent-runs/context-sources.ts";
+import {
+  type Channel,
+  type Thread,
+  visiblePost,
+} from "../conversations/access.js";
 import { projectFolderMains } from "../conversations/folder-main.ts";
-
-import { firstLine } from "./first-line.ts";
+import { cachedChannel as validatedChannel } from "./channel-cache.ts";
+import { type LinkRange, neutralMarkdown } from "./conversation-content.ts";
+import { projectLinks } from "./excerpt-links.ts";
+import { linkPreview } from "./link-preview.ts";
 
 export const iso = (s: string | Date | number) => new Date(s).toISOString();
 export async function watermark(ctx: CommandContext) {
@@ -68,13 +87,18 @@ export async function channelScope(ctx: CommandContext, channel: Channel) {
   ];
 }
 // Cached public summaries may be reused by readers outside the review's RDB.
-const publicTree = sql<boolean>`${threads.dataReviewRdbId} is null and not ${threads.isPrivate} and not exists (select 1 from ${threads} a where a.id=any(${threads.path}) and a.is_private)`;
+const publicTree = sql<boolean>`${threads.dataReviewRdbId} is null and not ${threads.isPrivate} and not exists (select 1 from ${threads} a where a.id=any(${threads.path}) and (a.is_private or a.data_review_rdb_id is not null))`;
 export async function loadPosts(
   ctx: CommandContext,
   channel: Channel,
-  filter: { rootIds?: string[]; publicOnly?: boolean; ids?: string[] } = {},
+  filter: {
+    rootIds?: string[];
+    publicOnly?: boolean;
+    ids?: string[];
+    policy?: (source: Thread) => Promise<boolean>;
+  } = {},
 ) {
-  return ctx.db
+  const loaded = await ctx.db
     .select({
       id: threads.id,
       channelId: threads.channelId,
@@ -87,12 +111,16 @@ export async function loadPosts(
       editedAt: threads.editedAt,
       deletedAt: threads.deletedAt,
       sourceThreadId: threads.sourceThreadId,
+      syncRevision: threads.syncRevision,
+      dataReviewRdbId: threads.dataReviewRdbId,
       authorId: threads.authorId,
       author: user.name,
       agent: threads.authorAgent,
+      cloudAgentId: threads.authorCloudAgentId,
       kind: threads.agentPostKind,
       type: threads.type,
       public: publicTree,
+      isPrivate: threads.isPrivate,
       issueTitle: projectIssues.title,
       issueStatus: projectIssues.status,
       issueNumber: projectIssues.number,
@@ -133,6 +161,27 @@ export async function loadPosts(
     .orderBy(
       asc(sql`coalesce(${threads.publishedAt},${threads.createdAt})`),
       asc(threads.id),
+    );
+  // A published answer can still quote content from another channel. Its
+  // public visibility in the UI does not make it reusable in workspace memory.
+  const rows = loaded.map(({ cloudAgentId: _, isPrivate, ...row }) => ({
+    ...row,
+    ...(isPrivate &&
+      row.authorId === ctx.actor.memberId && { viewerPrivate: true }),
+  }));
+  const answers = loaded
+    .filter((p) => p.agent || p.kind === "answer" || p.cloudAgentId)
+    .map((p) => p.id);
+  if (!answers.length) return rows;
+  const restricted = await unavailableAnswerIds(ctx, answers, "public");
+  if (filter.publicOnly) return rows.filter((p) => !restricted.has(p.id));
+  const denied = await unavailableAnswerIds(ctx, answers, filter.policy);
+  return rows
+    .filter((p) => !denied.has(p.id))
+    .map((p) =>
+      restricted.has(p.id)
+        ? { ...p, protectedPublic: p.public, public: false }
+        : p,
     );
 }
 export type Post = Awaited<ReturnType<typeof loadPosts>>[number];
@@ -180,13 +229,36 @@ export async function recentRoots(
 // 04 8-8, 13-13: an AI root represents the session already replayed by the
 // device. Keep ordinary discussion under its answers, but no side branch.
 // Resolve from visible ancestry, even for events outside the ten recent roots.
+export async function ownAgentPosts(
+  ctx: CommandContext,
+  channelId: string,
+  agentId: string,
+  after: number,
+) {
+  const rows = await ctx.db
+    .select({ id: threads.id })
+    .from(threads)
+    .where(
+      and(
+        eq(threads.channelId, channelId),
+        eq(threads.authorId, ctx.actor.memberId),
+        eq(threads.authorAgent, agentId),
+        visiblePost(ctx.actor.memberId),
+        ctx.pluginPosts,
+        sql`greatest(${threads.createdAt},${threads.publishedAt},${threads.editedAt}) >= ${new Date(after).toISOString()}::timestamptz`,
+      ),
+    );
+  return rows.map((r) => r.id);
+}
+
 export async function replayExclusions(
   ctx: CommandContext,
   channelId: string,
   ids: string[],
+  branches: string[] = [],
 ) {
-  const excluded = new Set(ids);
-  if (!ids.length) return excluded;
+  const excluded = new Set([...ids, ...branches]);
+  if (!excluded.size) return excluded;
   const rows = await ctx.db
     .select({
       id: threads.id,
@@ -200,9 +272,10 @@ export async function replayExclusions(
         eq(threads.channelId, channelId),
         visiblePost(ctx.actor.memberId),
         ctx.pluginPosts,
-        sql`(${inArray(threads.id, ids)} or ${threads.path} && array(select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)))`,
+        sql`(${inArray(threads.id, [...excluded])} or ${threads.path} && array(select jsonb_array_elements_text(${JSON.stringify([...excluded])}::jsonb)))`,
       ),
     );
+  const closed = new Set(branches);
   const sessions = new Set(
     rows
       .filter(
@@ -222,6 +295,7 @@ export async function replayExclusions(
   );
   for (const r of rows) {
     if (
+      r.path.some((id) => closed.has(id)) ||
       (r.kind && r.path.some((id) => sessions.has(id))) ||
       r.path.some((id) => sides.has(id))
     )
@@ -240,6 +314,7 @@ export async function activity(
   until: number,
   limit?: number,
   excluded?: ReadonlySet<string>,
+  plannedRootId?: string,
 ) {
   const ids = scope.map((c) => c.id);
   // 04 8-3: an event line names the channel, not its ID.
@@ -252,9 +327,13 @@ export async function activity(
       "thread.deleted",
     ]),
     publicTree,
+    ctx.pluginPosts,
     excluded?.size
       ? sql`${threads.id} <> all(array(select jsonb_array_elements_text(${JSON.stringify([...excluded])}::jsonb)))`
       : undefined,
+    // Filter before the 200-event window. A busy planned discussion must
+    // neither hide unrelated channel updates nor duplicate its own posts.
+    plannedRootId ? sql`${threads.rootId} <> ${plannedRootId}` : undefined,
     // 05 DM-16: a thread from before a participant's start doesn't exist for them.
     visiblePost(ctx.actor.memberId),
     sql`${eventChannel}=${threads.channelId}`,
@@ -271,9 +350,16 @@ export async function activity(
   const terms = childEvent
     ? sql`(${threadEvent} or ${childEvent})`
     : threadEvent;
+  const window = and(
+    eq(events.workspaceId, ctx.actor.workspaceId),
+    gt(events.sequence, after),
+    lte(events.sequence, until),
+    sql`${events.audience}->>'type' in ('channel','thread') and ${eventChannel} in ${ids}`,
+    terms,
+  );
+  const join = sql`${threads.id}=${events.payload}->>'threadId'`;
   const q = ctx.db
     .select({
-      total: sql<number>`count(*) over()::integer`,
       sequence: events.sequence,
       type: events.type,
       payload: events.payload,
@@ -287,21 +373,41 @@ export async function activity(
       parentId: threads.parentThreadId,
     })
     .from(events)
-    .leftJoin(threads, sql`${threads.id}=${events.payload}->>'threadId'`)
+    .leftJoin(threads, join)
     .leftJoin(user, eq(user.id, threads.authorId))
-    .where(
-      and(
-        eq(events.workspaceId, ctx.actor.workspaceId),
-        gt(events.sequence, after),
-        lte(events.sequence, until),
-        sql`${events.audience}->>'type' in ('channel','thread') and ${eventChannel} in ${ids}`,
-        terms,
-      ),
-    )
+    .where(window)
     .orderBy(desc(events.sequence));
-  const rows = await (limit ? q.limit(limit) : q);
+  const rows = await (limit ? q.limit(limit + 1) : q);
+  let older = 0;
+  if (limit && rows.length > limit) {
+    rows.pop();
+    const oldest = rows.at(-1);
+    if (!oldest) return [];
+    // Count only events the viewer could have received. SQL groups ordinary
+    // activity into one number and returns only candidate assistant IDs for
+    // the same live authorization used for snippets. No older body is loaded.
+    const guarded = sql<string | null>`case when
+      ${threads.authorAgent} is not null or ${threads.authorCloudAgentId} is not null
+      or ${threads.agentPostKind} = 'answer'
+      or exists (select from ${agentRuns} r where r.answer_id=${threads.id} and not r.retired)
+      or exists (select from ${contextBindings} b where b.answer_id=${threads.id})
+      then ${threads.id} end`;
+    const counts = await ctx.db
+      .select({ id: guarded, count: sql<number>`count(*)::integer` })
+      .from(events)
+      .leftJoin(threads, join)
+      .where(and(window, lt(events.sequence, oldest.sequence)))
+      .groupBy(guarded);
+    const denied = await unavailableAnswerIds(
+      ctx,
+      counts.flatMap((row) => (row.id ? [row.id] : [])),
+      "public",
+    );
+    for (const { id, count } of counts)
+      if (!id || !denied.has(id)) older += count;
+  }
   return rows.reverse().map((r) => ({
-    total: r.total,
+    total: rows.length + older,
     sequence: r.sequence,
     at: iso(
       r.type === "context.channelUpdated"
@@ -328,7 +434,28 @@ export async function activity(
   }));
 }
 type Fact = Awaited<ReturnType<typeof activity>>[number];
-export async function describeEvents(ctx: CommandContext, facts: Fact[]) {
+export async function describeEvents(
+  ctx: CommandContext,
+  source: Fact[],
+  live?: Set<string>,
+  eventLinks?: Map<number, LinkRange[]>,
+  policy?: SourcePolicy,
+  excluded?: ReadonlySet<string>,
+) {
+  const protectedIds = await unavailableAnswerIds(
+    ctx,
+    [
+      ...new Set(
+        source.flatMap((e) =>
+          [e.threadId, e.parentId].filter((id): id is string => !!id),
+        ),
+      ),
+    ],
+    "public",
+  );
+  const facts = source.filter(
+    (e) => !e.threadId || !protectedIds.has(e.threadId),
+  );
   const ids = [
     ...new Set(
       facts.flatMap((e) =>
@@ -374,6 +501,7 @@ export async function describeEvents(ctx: CommandContext, facts: Fact[]) {
             eq(channels.workspaceId, ctx.actor.workspaceId),
             isNull(threads.deletedAt),
             publicTree,
+            ctx.pluginPosts,
             visiblePost(ctx.actor.memberId),
           ),
         )
@@ -418,12 +546,15 @@ export async function describeEvents(ctx: CommandContext, facts: Fact[]) {
       title: string | null;
       titlePrefix: string | null;
       preview: string;
+      links: LinkRange[];
     }
   >();
   // 01 D-45: rewrite conversation links before the body becomes plain text.
-  const previews = await rewriteConversationLinksForPreview(
+  const project = await projectLinks(
     ctx,
-    posts.map((p) => p.body),
+    posts.flatMap((p) => [p.body, p.title ?? ""]),
+    policy,
+    excluded,
   );
   for (const p of posts) {
     // 04 8-3: an Issue or a pull request line starts with its type and number.
@@ -433,13 +564,16 @@ export async function describeEvents(ctx: CommandContext, facts: Fact[]) {
         : p.issueNumber !== null && p.projectIdentifier
           ? `issue ${issueIdentifier(p.projectIdentifier, p.issueNumber)}`
           : null;
+    const title = p.title ? project(p.title) : undefined;
+    const { preview, links } = linkPreview(project(p.body), (id) =>
+      references.get(fileKey(p.id, id)),
+    );
     snippets.set(p.id, {
       channelId: p.channelId,
-      title: p.title,
-      titlePrefix: p.title ? titlePrefix : null,
-      preview: firstLine(previews.get(p.body) ?? p.body, (id) =>
-        references.get(fileKey(p.id, id)),
-      ),
+      title: title?.text ?? null,
+      titlePrefix: title?.text ? titlePrefix : null,
+      preview,
+      links: [...links, ...(title?.links ?? [])],
     });
   }
   return facts.map((e) => {
@@ -448,8 +582,15 @@ export async function describeEvents(ctx: CommandContext, facts: Fact[]) {
         ? snippets.get(e.threadId)
         : undefined;
     const visible = post?.channelId === e.channelId ? post : undefined;
+    if (visible && e.threadId) live?.add(e.threadId);
+    if (visible?.links.length) eventLinks?.set(e.sequence, visible.links);
     return {
       ...e,
+      parentId:
+        e.parentId &&
+        (protectedIds.has(e.parentId) || excluded?.has(e.parentId))
+          ? null
+          : e.parentId,
       preview: visible?.preview ?? "",
       title: visible?.title ?? null,
       titlePrefix: visible?.titlePrefix ?? null,
@@ -457,56 +598,10 @@ export async function describeEvents(ctx: CommandContext, facts: Fact[]) {
   });
 }
 export type Activity = Awaited<ReturnType<typeof describeEvents>>[number];
+// Device exports are reusable outside this command. An editor's permissions
+// must not become an offline reader's authorization to reuse a link label.
 export async function cachedChannel(ctx: CommandContext, scope: Channel[]) {
-  const id = scope[0]?.id;
-  if (!id) return null;
-  const [row] = await ctx.db
-    .select()
-    .from(channelContexts)
-    .where(eq(channelContexts.channelId, id));
-  if (!row?.sourceIds.length) return row ?? null;
-  const [live] = await ctx.db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(threads)
-    .where(
-      and(
-        inArray(
-          threads.channelId,
-          scope.map((c) => c.id),
-        ),
-        sql`${threads.id}=any(array(select jsonb_array_elements_text(${JSON.stringify(row.sourceIds)}::jsonb)))`,
-        publicTree,
-        isNull(threads.deletedAt),
-      ),
-    );
-  return live?.n === row.sourceIds.length ? row : null;
-}
-
-export async function changedIds(
-  ctx: CommandContext,
-  after: number,
-  until: number,
-  posts: Map<string, Post>,
-) {
-  if (!posts.size) return new Set<string>();
-  const allowed = [...posts.keys()];
-  const rows = await ctx.db
-    .selectDistinct({ id: sql<string>`${events.payload}->>'threadId'` })
-    .from(events)
-    .where(
-      and(
-        eq(events.workspaceId, ctx.actor.workspaceId),
-        gt(events.sequence, after),
-        lte(events.sequence, until),
-        inArray(events.type, [
-          "thread.created",
-          "thread.published",
-          "thread.updated",
-          "thread.deleted",
-        ]),
-        sql`(${events.audience}->>'type' in ('channel','thread') or (${events.audience}->>'type'='member' and ${events.audience}->>'id'=${ctx.actor.memberId}))`,
-        sql`${events.payload}->>'threadId' in(select jsonb_array_elements_text(${JSON.stringify(allowed)}::jsonb))`,
-      ),
-    );
-  return new Set(rows.map((r) => r.id));
+  const saved = await validatedChannel(ctx, scope);
+  if (!saved) return null;
+  return { ...saved, summary: neutralMarkdown(saved.summary) };
 }

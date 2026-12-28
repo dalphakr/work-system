@@ -5,6 +5,7 @@ import {
   threads,
 } from "@work-system/db/schema/conversations";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { delegatedRead } from "../../delegated-posts.ts";
 import { postedAt } from "../../post-times.ts";
 import type { CommandContext } from "../../registry.ts";
 import {
@@ -52,6 +53,7 @@ function detailTargets(ctx: CommandContext, threadId: string) {
         inArray(notifications.threadId, answers),
       ),
     ),
+    delegatedRead(ctx)?.condition(),
     visiblePost(ctx.actor.memberId),
     visibleNotification(
       ctx.actor.memberId,
