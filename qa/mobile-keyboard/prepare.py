@@ -13,7 +13,7 @@ s = s.replace("                address.typeText(origin)", """                add
                 XCTAssertNotEqual(trust.value as? String, "1")
                 XCTAssertFalse(wait(web.buttons["Continue"].firstMatch, "Continue").isEnabled)
                 capture("88-local-confirm")""")
-if os.environ.get("MOBILE_STUDY") in ("reader", "destination", "linked", "resting", "geometry"):
+if os.environ.get("MOBILE_STUDY") in ("reader", "destination", "linked", "resting", "proposal"):
     # These studies verify signed-in tasks only. Do not take redundant
     # screenshots during the first keyboard and system WebView transitions.
     for name in ["01-connect", "02-sign-in", "88-local-confirm"]:
@@ -64,8 +64,8 @@ if os.environ.get("MOBILE_STUDY") == "guide":
 if os.environ.get("MOBILE_STUDY") == "photo":
     guide = Path(__file__).with_name("Guide.swift").read_text()
     tests = "final class PhoneFlow: XCTestCase {\n"+guide[guide.rindex("    @MainActor"):]+"\n}\n"
-if os.environ.get("MOBILE_STUDY") == "geometry":
-    tests = Path(__file__).with_name("Geometry.swift").read_text()
+if os.environ.get("MOBILE_STUDY") == "proposal":
+    tests = Path(__file__).with_name("Proposals.swift").read_text()
 tests = tests.rstrip()[:-1] + "\n"+extra+"}\n"
 target.write_text(s[:s.index("final class PhoneFlow: XCTestCase")] + tests)
 script = root / "scripts/simulator.sh"
@@ -340,38 +340,39 @@ if os.environ.get("MOBILE_STUDY") == "linked":
   const room = c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:scenario.channelId}));
   expect(room.threads.some(v=>v.body.includes(title)||v.id===row.id)).toBe(false);
   expect(replies.threads.filter(v=>v.id===row.id)).toHaveLength(1);"""
-if os.environ.get("MOBILE_STUDY") == "geometry":
-    checks = '  expect(replies.threads.some(v=>v.body.includes("Confirm delivery dates"))).toBe(false);'
+if os.environ.get("MOBILE_STUDY") == "proposal":
+    server = root / "e2e/server.mjs"
+    setupFile = root / "e2e/samples.ts"
+    server.write_text(server.read_text().replace('function linkOnEdit({', 'function linkOnEdit({\n  proposals,').replace('          changes: [', '          changes: proposals ?? [',1))
+    text = setupFile.read_text()
+    at = text.index("        linkOnEdit(kind, state) {")
+    end = text.index("\n              projectId,", at)
+    setupFile.write_text(text[:at] + "        async linkOnEdit(kind, state) {\n          const proposals = [];\n          const common={rdb:database,branch:\"original\",local_changes:[]};\n          for(const [cmd,args] of [\n            [\"schema.create\",{schema:\"marketing\"}],\n            [\"comment.set\",{schema:\"sales\",table:\"orders\",description:\"Sale orders by campaign\"}],\n            [\"entity.save\",{name:\"customers\",definition:{display_name:\"Customers\",description:\"Buyers from active campaigns\",synonyms:[],key_schema:\"sales\",key_table:\"orders\",key_columns:[\"id\"],label_column:\"customer\"}}],\n            [\"metricView.save\",{name:\"Monthly revenue\",yaml:\"base: sales.orders\\ndimensions:\\n  region: region\\nmetrics:\\n  revenue:\\n    label: Net revenue\\n    sql: sum(total)\\n\"}],\n          ] as const){\n           const {changes}=await owner(cmd,{...common,...args});\n           for(const {branch,...entry} of changes){\n             proposals.push({...entry,id:id(),targetId:entry.targetId??id(),seq:proposals.length+1,version:1,recordedBy:memberId,recordedAgent:null,recordedAt:new Date().toISOString()});\n           }\n          }\n          console.log(\"Unapplied server proposals\",proposals.map(entry=>[entry.op,entry.name]));\n          const result = receive();\n          child.send({\n            linkOnEdit: {\n              proposals," + text[end:])
+    begin = """import { publicReader } from "./public-database";
+import { dataPullCommands } from "@work-system/protocol/data-pulls";
+import { issueCommands, pullCommands } from "@work-system/protocol/projects";
+import { tableCommands } from "@work-system/protocol/rdb-structure";
+""" + begin
+    target.write_text(target.read_text().replace('"jinsu@example.test"', '"anna@example.test"'))
+    process = process.replace("scenario.password","scenario.peerPassword")
+    setup = """  const s = scenario;
+  const {membership} = await publicReader(s);
+  const orders=async()=>tableCommands.rows.output.parse(await s.guest(tableCommands.rows.name,{rdb:s.database,schema:"sales",table:"orders",excludePrivateThreads:true}));
+  const baseline=await orders();
+  expect(await s.linkOnEdit("data","open")).toBe("link-ready");
+  await expect(s.owner(issueCommands.update.name,{threadId:s.threadId,status:"closed",issueOnly:true})).rejects.toThrow(/409/);
+  const {dataPull}=pullCommands.list.output.parse(await s.owner(pullCommands.list.name,{issueId:s.threadId,includeDataPull:true}));
+  if(!dataPull)throw Error("Missing data pull");
+  const proposal=async()=>dataPullCommands.get.output.parse(await s.guest(dataPullCommands.get.name,{pullRequestId:dataPull.threadId,includeConflicts:true,includeReviewState:true}));
+  const original = await proposal();
+  const db = original.databases[0];
+  if(db?.access!=="visible") throw Error("Expected a readable public database");
+  expect(db.targets.map(t=>t.targetKind).sort()).toEqual(["entity","metric_view","schema","table"]);
+  expect(db.targets.every(t=>t.structureChanged)).toBe(true);
+"""
+    checks = """  expect(await proposal()).toEqual(original);
+  expect((await orders()).rows).toEqual(baseline.rows);
+  expect((await membership())?.my_role).toBeNull();"""
 probe.write_text(begin + "}) => {\n  test.setTimeout(1_650_000);\n" + setup + "\n"
                  + process + replies + checks + "\n});\n")
 subprocess.run(["git", "diff", "--exit-code", "--", "apps/mobile/src", "apps/mobile/ios/WorkSystem", "apps/mobile/public"],check=True)
-if os.environ.get("MOBILE_STUDY") == "geometry":
-    # Diagnostic iOS simulator trial only. Never distribute these experimental views.
-    chrome = root / "ios/WorkSystem/WorkspaceChrome.swift"
-    code = chrome.read_text()
-    original = '''            button.place(above: (args["composerTop"] as? Double).map { CGFloat($0) })
-            button.menu = menu(groups, token: bar.token, title: bar.title)'''
-    assert code.count(original) == 1
-    sample = '''            #if targetEnvironment(simulator)
-            let trial = menuTrial
-            menuTrial += 1
-            let inset: [CGFloat] = [0, 50, 100, 150, 190, 210, 242, 0, 0, 100, 190, 0]
-            let t = CGFloat(args["composerTop"] as? Double ?? -1)
-            let dy = inset[min(trial, inset.count - 1)]
-            let yTop = t - 8 - dy
-            button.place(above: t)
-            if trial == 7 || trial == 11 {
-                button.preferredMenuElementOrder = .automatic
-            }
-            if dy > 0 {
-                button.frame = CGRect(x: rect.minX, y: yTop - 1, width: rect.width, height: 1)
-            }
-            let position = button.convert(button.bounds, to: view.window)
-            let point = browser.convert(CGPoint(x: x, y: t), to: view.window)
-            let info = "Attach " + String(trial) + " " + String(Int(point.y)) + " " + String(Int(position.maxY))
-            button.menu = menu(groups, token: bar.token, title: info)
-            #else
-''' + original + '''
-            #endif'''
-    code = code.replace('    private var menuAnchor: UIButton?', '    private var menuTrial = 0\n    private var menuAnchor: UIButton?')
-    chrome.write_text(code.replace(original,sample))
