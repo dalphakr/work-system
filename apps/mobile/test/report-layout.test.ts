@@ -6,6 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   barTicks,
+  postedRange,
   reportColumns,
   valueTicks,
 } from "../src/files/report-layout.ts";
@@ -69,6 +70,31 @@ test("every snap exposes complete fields including the final amount and status",
       });
     }
   }
+});
+
+test("a short sheet reveals the whole query and only complete preceding posts", () => {
+  // The query originally ends below the sheet. Its chart and the older
+  // message at the channel edge must both stay outside the painted range.
+  const ends = [220, 316, 364, 426, 642];
+  const range = postedRange(404, 166, ends, [76, 10]);
+  assert.deepEqual(range, { first: 76, last: 426, shift: -40 });
+  assert.deepEqual(postedRange(200, 166, ends, [76]), {
+    first: 166,
+    last: 316,
+    shift: -130,
+  });
+});
+
+test("a partially scrolled source returns as a whole heading or leaves only the bar", () => {
+  const ends = [72, 206, 285];
+  assert.deepEqual(postedRange(114, -20, ends, []), {
+    first: -20,
+    last: 72,
+    shift: 32,
+  });
+  assert.equal(postedRange(113, -20, ends, []), null);
+  assert.equal(postedRange(12, 200, [254], []), null);
+  assert.equal(postedRange(350, 180, [], []), null);
 });
 
 const ready: Extract<QueryBlockResult, { state: "ready" }> = {
@@ -139,9 +165,14 @@ test("query detail numbers SQL source lines once and uses only the authorized re
     const { ResultBody } = await import("../src/files/report-screen.tsx");
     const sourceSql =
       "select region, revenue\n  from sales.orders\n where region is not null";
-    const render = (time?: string) =>
+    const render = (
+      time?: string,
+      result: QueryBlockResult = ready,
+      posted = false,
+    ) =>
       renderToStaticMarkup(
         createElement(ResultBody, {
+          posted,
           info: {
             block: {
               name: "totals",
@@ -150,7 +181,7 @@ test("query detail numbers SQL source lines once and uses only the authorized re
               dependencies: [],
               requiresCompilation: false,
             },
-            result: ready,
+            result,
             time,
             refresh: () => assert.fail("Unexpected query refresh"),
           },
@@ -166,6 +197,33 @@ test("query detail numbers SQL source lines once and uses only the authorized re
     const stamped = render(time);
     assert.ok(stamped.includes(time));
     assert.match(stamped, /3 rows · /);
+    const single = { ...ready, rowCount: 1, rows: ready.rows.slice(1, 2) };
+    const posted = render(time, single, true);
+    assert.match(posted, /1 row · /);
+    assert.ok(posted.includes(time));
+    assert.match(posted, /1,240\.00/);
+    assert.equal(posted.match(/class="fr-sql-number"/g)?.length, 3);
+    assert.doesNotMatch(render(undefined, single, true), /<time| · /);
+    const empty = render(undefined, { ...ready, rows: [], rowCount: 0 }, true);
+    assert.match(empty, /0 rows/);
+    assert.match(empty, /No results/);
+    assert.doesNotMatch(empty, /<table|<time| · /);
+    const failure = render(
+      time,
+      { state: "error", message: "Column not found" },
+      true,
+    );
+    assert.match(failure, /The query failed: Column not found\./);
+    assert.match(failure, /fix the query on desktop/);
+    const denied = render(time, { state: "no-access" }, true);
+    assert.match(denied, /No access/);
+    for (const status of [
+      failure,
+      denied,
+      render(time, { state: "loading" }, true),
+    ]) {
+      assert.doesNotMatch(status, /<table|<time|fr-result-meta|1,240/);
+    }
   } finally {
     Reflect.deleteProperty(globalThis, "window");
     styles.deregister();

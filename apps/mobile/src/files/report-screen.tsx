@@ -3,6 +3,7 @@ import type { QueryBlockResult } from "@work-system/ui/patterns/structured-data/
 import {
   ChevronDownIcon,
   ChevronRightIcon,
+  CodeXmlIcon,
   CopyIcon,
   DatabaseIcon,
   EllipsisIcon,
@@ -14,6 +15,7 @@ import {
 import {
   createContext,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
   useId,
@@ -98,6 +100,10 @@ export function useResultPage() {
   };
 }
 
+export const PostedOrigin = createContext<RefObject<HTMLElement | null> | null>(
+  null,
+);
+
 export function useReportMenu(
   title: string,
   groups: MenuItem[][],
@@ -105,6 +111,7 @@ export function useReportMenu(
   available = true,
 ) {
   const ui = useApp();
+  const origin = useContext(PostedOrigin);
   const sheet = useRef<HTMLDivElement>(null);
   const close = useRef(ui.close);
   close.current = ui.close;
@@ -118,6 +125,7 @@ export function useReportMenu(
   return {
     token: system.token,
     open: (target: HTMLElement) => {
+      if (origin) origin.current = target;
       if (system.token) system.present(target);
       else if (available)
         ui.show(
@@ -198,9 +206,11 @@ function actions(info: QueryInfo, copy: (s: string) => void): MenuItem[] {
 
 export function Result({
   info,
+  posted,
   viewAll,
 }: {
   info: QueryInfo;
+  posted?: boolean;
   viewAll?: () => void;
 }) {
   const { result, block } = info;
@@ -222,6 +232,7 @@ export function Result({
         name={block.name}
         kind="table"
         message={message}
+        posted={posted}
         view={viewAll}
       />
     );
@@ -244,19 +255,29 @@ export function QueryCard({
   view: () => void;
 }) {
   const [expanded, set] = useState(false);
+  const posted = useContext(PostedOrigin) !== null;
   const { block, result, database, time, branch } = info;
   const menu = useReportMenu(
     block.name,
     [
       actions(info, useCopy()),
       [
-        {
-          title: "View result",
-          icon: Table2Icon,
-          image: "tablecells",
-          run: view,
-          disabled: result.state !== "ready",
-        },
+        posted
+          ? {
+              title: "View query",
+              icon: CodeXmlIcon,
+              image: "chevron.left.forwardslash.chevron.right",
+              subtitle: block.name,
+              code: true,
+              run: view,
+            }
+          : {
+              title: "View result",
+              icon: Table2Icon,
+              image: "tablecells",
+              run: view,
+              disabled: result.state !== "ready",
+            },
       ],
     ],
     database,
@@ -304,15 +325,21 @@ export function QueryCard({
   );
 }
 
-export function ResultBody({ info }: { info: QueryInfo }) {
+export function ResultBody({
+  info,
+  posted = false,
+}: {
+  info: QueryInfo;
+  posted?: boolean;
+}) {
   const { result, time } = info;
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    heading.current?.focus({ preventScroll: true });
-  }, []);
+    if (!posted) heading.current?.focus({ preventScroll: true });
+  }, [posted]);
   return (
     <div className="fr-result-body">
-      <h2 ref={heading} tabIndex={-1}>
+      <h2 ref={heading} tabIndex={posted ? undefined : -1}>
         SQL
       </h2>
       <Sql text={info.block.sourceSql} />
@@ -320,7 +347,7 @@ export function ResultBody({ info }: { info: QueryInfo }) {
         Result
         {result.state === "ready" && <Metadata time={time} result={result} />}
       </h2>
-      <Result info={info} />
+      <Result info={info} posted={posted} />
     </div>
   );
 }

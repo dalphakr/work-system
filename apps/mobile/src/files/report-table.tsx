@@ -35,7 +35,7 @@ export function Sql({ text }: { text: string }) {
               </span>
               <span
                 style={{
-                  paddingLeft: `min(50%, ${indent.replaceAll("\t", "  ").length}ch)`,
+                  paddingLeft: `min(var(--fr-indent-limit, 50%), ${indent.replaceAll("\t", "  ").length}ch)`,
                 }}
               >
                 {line.trim() ? tokens(line.slice(indent.length)) : " "}
@@ -294,11 +294,13 @@ export function QueryFailure({
   message,
   kind,
   name,
+  posted,
   view,
 }: {
   message: string;
   kind: "chart" | "table" | "values";
   name: string;
+  posted?: boolean;
   view?: () => void;
 }) {
   const target = kind === "values" ? "these values" : `this ${kind}`;
@@ -319,7 +321,11 @@ export function QueryFailure({
           </>
         ) : (
           <>
-            <p>The query failed. {message}</p>
+            <p>
+              {posted ? "The query failed: " : "The query failed. "}
+              {message}
+              {posted && !/[.!?]\s*$/.test(message) && "."}
+            </p>
             <small>The report's author can fix the query on desktop.</small>
           </>
         )}

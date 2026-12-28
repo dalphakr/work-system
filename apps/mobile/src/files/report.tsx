@@ -1,4 +1,9 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   type DocumentDropdownOption,
   type DocumentMetricBigValue,
@@ -11,7 +16,13 @@ import { documentDropdownDefaults } from "@work-system/markdown/document-queries
 import { rdbCommands } from "@work-system/protocol/rdb";
 import type { QueryBlockResult } from "@work-system/ui/patterns/structured-data/query-block";
 import { CodeXmlIcon, RefreshCwIcon } from "lucide-react";
-import { type ComponentProps, useLayoutEffect, useMemo, useState } from "react";
+import {
+  type ComponentProps,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { RequestError } from "../api";
 import { groupDigits } from "../data/values";
 import { useApp, useRead } from "../workspace";
@@ -20,9 +31,15 @@ import {
   type ReaderSource,
   readDocument,
 } from "./document-data";
+import { PostedSheet } from "./posted-result";
 import { type Display, ReportDisplay, ValueCard } from "./report-display";
 import { ReportAccess, ReportInputs } from "./report-inputs";
-import { QueryPage, ResultBody, useResultPage } from "./report-screen";
+import {
+  PostedOrigin,
+  QueryPage,
+  ResultBody,
+  useResultPage,
+} from "./report-screen";
 import { Placeholder } from "./report-table";
 import "./report.css";
 
@@ -50,11 +67,10 @@ type QueryProps = {
   variables: DocumentQueryVariables;
 };
 
-function useResult({
-  context: { scope, source },
-  block,
-  variables,
-}: QueryProps) {
+function useResult(
+  { context: { scope, source }, block, variables }: QueryProps,
+  observeOnly = false,
+) {
   const ui = useApp();
   const online = ui.connection === "online";
   const result = useQuery({
@@ -74,7 +90,7 @@ function useResult({
       if (value.kind !== "query") throw Error("Unexpected query response.");
       return value;
     },
-    enabled: online,
+    enabled: online && !observeOnly,
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -94,11 +110,10 @@ function useResult({
   };
 }
 
-// Posted results keep the conversation's presentation and observe the same
-// authorized result as the post while the sheet is open.
+// A second, passive observer also preserves an existing failure on open.
+// Only the post can start or refresh the authorized read.
 function PostedResult(props: QueryProps) {
-  const info = useResult(props);
-  return <ResultBody info={info} />;
+  return <ResultBody info={useResult(props, true)} posted />;
 }
 
 function NamedResult(
@@ -112,22 +127,56 @@ function NamedResult(
   const ui = useApp();
   const page = useResultPage();
   const info = { ...useResult(props), database: props.database };
+  const { source } = props.context;
+  const origin = useRef<HTMLElement>(null);
+  const sheet = useRef<HTMLElement>(null);
+  // A revision, lost post or changed authorized inputs retire this observer.
+  // Never leave a detached result open after its source has gone away.
+  const binding =
+    source.kind === "thread"
+      ? hashKey([props.context.scope, props.block.name, props.variables])
+      : null;
+  const live = useRef(binding);
+  const close = useRef(ui.close);
+  close.current = ui.close;
+  useLayoutEffect(() => {
+    if (!binding) return;
+    live.current = binding;
+    return () => {
+      live.current = null;
+      if (sheet.current?.isConnected) close.current();
+    };
+  }, [binding]);
   const view =
     page.view ??
-    (() =>
-      ui.show(props.block.name, <PostedResult {...props} />, { large: true }));
+    (() => {
+      if (source.kind !== "thread" || live.current !== binding) return;
+      ui.show(
+        props.block.name,
+        <PostedSheet
+          ref={sheet}
+          threadId={source.threadId}
+          name={props.block.name}
+          opener={origin.current}
+        >
+          <PostedResult {...props} />
+        </PostedSheet>,
+      );
+    });
   return (
     <>
       {props.refreshReport && info.result.state === "no-access" && (
         <ReportAccess database={info.database} refresh={props.refreshReport} />
       )}
-      <ReportDisplay
-        report={props.context.source.kind === "file"}
-        info={info}
-        display={props.display}
-        view={view}
-        filters={props.filters}
-      />
+      <PostedOrigin.Provider value={source.kind === "thread" ? origin : null}>
+        <ReportDisplay
+          report={source.kind === "file"}
+          info={info}
+          display={props.display}
+          view={view}
+          filters={props.filters}
+        />
+      </PostedOrigin.Provider>
       {page.render(<QueryPage info={info} back={page.close} />)}
     </>
   );

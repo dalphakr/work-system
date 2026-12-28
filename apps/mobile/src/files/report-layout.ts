@@ -83,3 +83,31 @@ export function reportColumns(width: number, widths: number[]) {
   }
   return { sizes, starts };
 }
+
+// Coordinates are relative to the unshifted transcript viewport. Leave the
+// channel edge and the rounded top of the sheet clear of partial blocks.
+export function postedRange(
+  space: number,
+  author: number,
+  blockEnds: Iterable<number>,
+  earlierAuthors: Iterable<number>,
+) {
+  const start = 12;
+  const end = space - 10;
+  let last = author;
+  for (const bottom of blockEnds) {
+    if (bottom - author > end - start) break;
+    last = Math.max(last, bottom);
+  }
+  if (last === author) return null;
+  let first = author;
+  for (const top of earlierAuthors) {
+    if (last - top > end - start || top < start - 1) break;
+    first = top;
+  }
+  const shift = Math.max(
+    start - first,
+    Math.min(0, end - last, start + 24 - first),
+  );
+  return { first, last, shift: Math.round(shift) };
+}
