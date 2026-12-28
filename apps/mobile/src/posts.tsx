@@ -346,7 +346,7 @@ function Actions({
     return null;
   return (
     <>
-      {(post.reactions.length > 0 || root) && !post.deletedAt && (
+      {(post.reactions.length > 0 || (root && writable)) && !post.deletedAt && (
         <ReactionBar post={post} writable={writable} />
       )}
       {(replies || (!root && (!!post.shareCount || !!linked))) && (
