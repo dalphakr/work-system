@@ -20,6 +20,13 @@ Project files come from the workspace’s GitHub App. You can leave your compute
 
 File and database views are read-only. If you have permission to post, you can discuss a file, table or metric without changing it. You can send direct messages to people and groups. The Private Thread feature stays on desktop. The app receives workspace events while it is open and catches up after reconnecting. It does not register the phone for background push notifications.
 
+## Work in a thread
+
+- **Read new replies at your pace.** While you are reading older messages, use **New replies** to return to the latest one. Your unsent text stays in the composer.
+- **Choose who sees a reply.** Use **Also send to** to share that reply with the channel. The next reply stays in the thread unless you select the option again.
+- **See who reacted.** Hold a reaction, then switch between emoji to see the people behind each count. Tap a reaction on the message to add or remove your own. Checked emoji in **Add reaction** are yours.
+- **Find the source of a number.** Open the query menu in a posted report and choose **View query** to see the SQL, result rows and the time returned by the server when available. Dismiss the sheet to return to the same post. The copy of the report in Files keeps its own filters.
+
 To reset an edited summary, open **View context**, choose the section and confirm the reset. If someone changed the summary in the meantime, reopen it to see their edit. A reset applies only to the version you confirmed and leaves the conversation intact.
 
 ### When a status change affects a pull request
@@ -58,8 +65,8 @@ Run these from the repository root after building. Local WebKit and Chromium run
 
 ```sh
 pnpm exec playwright install chromium webkit
-pnpm exec playwright test -c apps/mobile/playwright.config.ts chat.spec.ts journeys.spec.ts
-pnpm exec playwright test -c apps/mobile/playwright.config.ts issue-guard.spec.ts discussions.spec.ts --project=chromium
+pnpm exec playwright test -c apps/mobile/playwright.config.ts chat.spec.ts journeys.spec.ts arrivals.spec.ts reactions.spec.ts
+pnpm exec playwright test -c apps/mobile/playwright.config.ts issue-guard.spec.ts issue-pages.spec.ts discussions.spec.ts --project=chromium
 MOBILE_CAPTURE=1 pnpm exec playwright test -c apps/mobile/playwright.config.ts baseline.spec.ts
 MOBILE_MEDIA_LIMITS=1 pnpm exec playwright test -c apps/mobile/playwright.config.ts limits.spec.ts --project=chromium
 ```
@@ -70,6 +77,14 @@ On a dedicated Android emulator, install and open a fresh debug app before start
 
 ```sh
 MOBILE_ANDROID_SERIAL=emulator-5554 pnpm exec playwright test -c apps/mobile/playwright.config.ts '/android\.spec\.ts$' --project=chromium
+```
+
+To check delivery between two devices, open fresh debug installations on two dedicated emulators. The test holds the response after the server stores the message and then checks for a single copy on the other phone.
+
+```sh
+MOBILE_ANDROID_SERIAL=emulator-5554 MOBILE_PEER_SERIAL=emulator-5556 \
+  pnpm exec playwright test -c apps/mobile/playwright.config.ts peers.spec.ts \
+  --project=chromium -g 'an attachment reaches a suspended second phone'
 ```
 
 The suites create temporary accounts, a Git repository, PostgreSQL data and test GitHub responses. Production servers, personal accounts and real GitHub App secrets are unnecessary. The [Mobile workflow](../../.github/workflows/mobile.yml) builds both targets and retains its test artifacts for seven days.
