@@ -12,6 +12,7 @@ import { ConversationCache } from "../../../../local/src/conversation-cache.ts";
 import { remoteConversation } from "../../../../local/src/side-conversation.ts";
 import { makeRegistry } from "../../commands.ts";
 import { context } from "../../context.ts";
+import { fixture } from "../agent-runs/context-access.fixture.mjs";
 
 test("reply pages exchange only the two positions of an inverted, verified turn", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ws-reply-order-"));
@@ -374,4 +375,127 @@ test("reply pages exchange only the two positions of an inverted, verified turn"
       assert.equal(answer.replayPromptKey, undefined);
     } else assert.equal(answer.replayPromptKey, marker);
   }
+});
+
+test("only the owner's scoped replay marks an untouched private side root", async (t) => {
+  const f = await fixture(t);
+  const channelId = await f.channel("Side roots");
+  const publicPost = await f.post(channelId, "Visible to both readers");
+  const page = (replayThreadId, reader = f.owner) =>
+    f.invoke(reader, "cache.exportChannel", { channelId, replayThreadId });
+  const { cursor } = await page();
+  const body = "Which repair is first?";
+  const createdAt = "2026-12-27T12:00:00.000Z";
+  const sync = (parentThreadId, extra = {}) =>
+    f.call("thread.syncPrivate", {
+      id: randomUUID(),
+      channelId,
+      parentThreadId,
+      body,
+      kind: "thread",
+      revision: 1,
+      createdAt,
+      ...extra,
+    });
+  const parent = await sync();
+  const child = await sync(parent.id, {
+    side: {
+      parentAiThreadId: parent.id,
+      baseRunId: null,
+      history: [{ kind: "post", postId: parent.id, text: body }],
+    },
+  });
+  const other = await sync(publicPost.id);
+  const unbound = await sync(child.id, {
+    kind: "answer",
+    agentName: "Assistant",
+  });
+  const entry = (rows, id) => rows.find((r) => r.post.id === id);
+  const marked = (rows) =>
+    rows.filter((r) => r.replayPromptKey).map((r) => r.post.id);
+  const raw = await page();
+  assert.doesNotMatch(
+    JSON.stringify(raw),
+    /replayPromptKey|replayPromptEdited/,
+  );
+  const scoped = await page(child.id);
+  const root = entry(scoped.posts, child.id);
+  assert.equal(root.post.body, body);
+  assert.equal(root.post.parent_id, parent.id);
+  assert.equal(root.post.ai_thread_id, child.id);
+  assert.equal(root.post.visibility, "private");
+  assert.match(root.replayPromptKey, /^[0-9a-f]{64}$/);
+  // A lookalike reply at the same instant has no confirmed turn binding.
+  const answer = entry(scoped.posts, unbound.id);
+  assert.equal(answer.post.posted_at, root.post.posted_at);
+  assert.equal(answer.replayPromptKey, undefined);
+  assert.deepEqual(
+    scoped.posts,
+    raw.posts.map((r) =>
+      r.post.id === child.id
+        ? { ...r, replayPromptKey: root.replayPromptKey }
+        : r,
+    ),
+  );
+  const sibling = await page(other.id);
+  assert.deepEqual(marked(sibling.posts), [other.id]);
+  assert.notEqual(
+    entry(sibling.posts, other.id).replayPromptKey,
+    root.replayPromptKey,
+  );
+  assert.deepEqual(marked((await page(parent.id)).posts), []);
+  const peer = await page(child.id, f.member);
+  assert.equal(entry(peer.posts, publicPost.id).post.body, publicPost.body);
+  assert.ok(!JSON.stringify(peer).includes(child.id));
+  assert.doesNotMatch(
+    JSON.stringify(peer),
+    /replayPromptKey|replayPromptEdited/,
+  );
+
+  const changes = (replayThreadId) =>
+    f.call("cache.listChanges", {
+      cursor,
+      channelIds: [channelId],
+      replayThreadId,
+    });
+  assert.deepEqual(marked((await changes()).upsertPosts), []);
+  const delta = (await changes(child.id)).upsertPosts;
+  assert.deepEqual(marked(delta), [child.id]);
+  assert.deepEqual(entry(delta, child.id), root);
+
+  const unmarked = async (id) => {
+    const result = await page(id);
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /replayPromptKey|replayPromptEdited/,
+    );
+    return entry(result.posts, id).post;
+  };
+  // A private edit can leave edited_at null, even after restoring the text.
+  await f.call("thread.update", { threadId: other.id, body: "Replacement" });
+  await f.call("thread.update", { threadId: other.id, body });
+  const reverted = await unmarked(other.id);
+  assert.equal(reverted.body, body);
+  assert.equal(reverted.edited_at, null);
+  const revision = await sync(publicPost.id);
+  await sync(publicPost.id, { id: revision.id, revision: 2 });
+  assert.equal((await unmarked(revision.id)).body, body);
+
+  // Sharing cannot create a private AI root. Seed just the forwarding
+  // provenance, then read it through the same authenticated cache command.
+  const forwarded = await sync(publicPost.id);
+  const source = await f.post(channelId, "Shared source");
+  await f.db
+    .update(threads)
+    .set({ sourceThreadId: source.id })
+    .where(eq(threads.id, forwarded.id));
+  assert.equal((await unmarked(forwarded.id)).shared_from, source.id);
+  const published = await sync(publicPost.id);
+  await f.call("thread.publish", { threadId: published.id });
+  assert.equal((await unmarked(published.id)).visibility, "public");
+  // The surviving reply keeps the deleted root visible as a tombstone.
+  await f.call("thread.delete", { threadId: child.id });
+  const deleted = await unmarked(child.id);
+  assert.equal(deleted.deleted, true);
+  assert.equal(deleted.body, "");
 });
