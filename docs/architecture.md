@@ -83,6 +83,20 @@ Conversation panes for one account share an event connection. Resizing a pane ke
 
 The Threads count and the Unread and All pages use the same visible branches. A branch needs a readable reply. A counted notice on the followed post itself can qualify the branch for Unread. A delegated read checks the sources behind generated answers before using them in counts, ordering or unread markers. A readable reply keeps its own notice even if its parent answer is unavailable.
 
+### Restoring a private conversation
+
+The device stores the authorized replies before an imported conversation can open a side chat. The side chat can then use the same history immediately or after a refresh. It keeps the original cutoff even when the parent later changes.
+
+A question and its answer can have the same timestamp. The server can confirm the pair from a queued prompt or a bound prompt reservation and its origin. It checks ownership, the thread, the completed attempt, its parent and the visible revisions. The device matches the pair across pages and updates. If the answer came first, the device exchanges just those two positions for replay. It also checks the frozen versions in a side chat. Missing or ambiguous evidence leaves the order alone. The cache file and its paging cursor keep their original order.
+
+A server restart can invalidate a receipt while all of its sources remain available. Before carrying answers into a new session, the device checks the saved delivery, the earlier answer versions and the frozen passages against the current authorized view. When the latest answer and the imported history refer to different attempts, each needs its own evidence. An unavailable child answer does not invalidate an independently verified parent. An older client may have already lost the evidence for some answers. Membership alone cannot restore them.
+
+Editing a private question changes the combined history even if every earlier answer is unchanged. The live parent can rebuild from the current questions if the answer versions match the last completed delivery and its final answer matches the synchronized copy. A revision notice tells the agent that an earlier answer may refer to the previous wording. The device drops the old automatic summary and rechecks the questions before dispatch. If this happens during manual compaction, compaction stops and the next ordinary turn can rebuild.
+
+A failed attempt may have a record of which sources it received. That record cannot advance the checkpoint. The device detaches the incomplete session. It can recover an earlier completed delivery only after checking its own journal, scope, sources and answer versions again. The failed attempts stay in the user's records but their requests and unfinished answers stay out of this replay. Unresolved tool activity or an ambiguous delivery prevents this recovery.
+
+On a small model window, the device checks how many bytes the authorized history actually needs in each adapter. When the whole history cannot fit, it prioritizes the original purpose and the latest imported and local exchanges, then selects relevant passages within the remaining space. It counts omissions and excerpts. The frozen parent consumes its share first. The built-in harness also checks explicit reply limits on supported direct requests against the estimated space left after serializing the input and tool definitions.
+
 ### Inspecting a conversation
 
 `View context` reads the current discussion. Earlier shows how the selected branch began. Body and Replies show the selected post and the discussion below it. A saved edit affects other authorized readers in the indicated scope. Reset rebuilds only that section. Each tab holds its own unsaved draft. Automatic updates keep the edit separate from later changes. Record personal instructions in a private conversation. Saving an edit to a shared summary would also change what other readers receive.
