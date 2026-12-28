@@ -32,6 +32,7 @@ import {
   rewriteConversationLinksForPreview,
   stripConversationLinks,
 } from "../../agent-private-links.ts";
+import { delegatedRead } from "../../delegated-posts.ts";
 import type { CommandContext } from "../../registry.ts";
 import { visiblePost } from "../conversations/access.ts";
 import { cloudAgentAuthors } from "../conversations/cloud-agent-access.ts";
@@ -234,6 +235,25 @@ export async function findThreads(
       demotedIds.push(row.id);
     }
   }
+  // Remove protected hits before computing ranks, counts and offsets. A
+  // filtered snippet alone still exposes a match through search totals.
+  const access = delegatedRead(ctx);
+  if (access) {
+    const candidates = await ctx.db
+      .with(searchable, matching)
+      .select({ id: matching.id })
+      .from(matching)
+      .where(
+        or(
+          eq(matching.agentPostKind, "answer"),
+          isNotNull(matching.authorAgent),
+          isNotNull(matching.authorCloudAgentId),
+        ),
+      );
+    const ids = candidates.map((row) => row.id);
+    await access.check(ids);
+    excludedIds.push(...ids.filter((id) => access.hidden(id)));
+  }
   const excluded = excludedIds.length
     ? notInArray(matching.id, excludedIds)
     : undefined;
@@ -265,9 +285,16 @@ export async function findThreads(
   ]);
 
   const page = rows.slice(0, searchPageSize);
+  await access?.check(
+    page.flatMap((row) => (row.parentId ? [row.parentId] : [])),
+  );
   const previewSources: string[] = [];
   for (const result of page) {
     previewSources.push(result.rawBody);
+    if (access?.hidden(result.parentId)) {
+      result.parentId = null;
+      result.rawParentBody = null;
+    }
     if (result.rawParentBody !== null)
       previewSources.push(result.rawParentBody);
   }
@@ -317,6 +344,9 @@ export async function findThreads(
         ? firstLine(rewrittenParent, undefined, Number.POSITIVE_INFINITY) ||
           "Deleted thread"
         : result.parentLine.trim() || "Deleted thread";
+    access?.record(result.id, result.rawBody);
+    if (result.rawParentBody !== null)
+      access?.record(result.parentId, result.rawParentBody);
     results.push({
       id: result.id,
       authorId: result.authorId,

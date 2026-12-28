@@ -136,6 +136,34 @@ metrics:
     return input;
   }
 
+  function expectSharedOrigin(content, table, xmlRdb) {
+    const lines = content.split("\n");
+    const opening = `<shared_from thread="${tablePost.id}" shared_into="current" via="${shared.id}">`;
+    assert.deepEqual(
+      lines.filter((line) => line.startsWith("<shared_from")),
+      [opening],
+    );
+    const start = lines.indexOf(opening);
+    const end = lines.indexOf("</shared_from>");
+    assert.ok(end > start);
+    const original = lines.slice(start + 1, end);
+    const location = original.find((line) => line.startsWith("<location "));
+    assert.ok(location);
+    assert.ok(location.includes(`channel_id="${tablePost.channelId}"`));
+    assert.ok(location.includes('channel_type="table"'));
+    assert.ok(location.includes(`rdb_id="${rdb}"`));
+    assert.ok(location.includes(`rdb="${xmlRdb}"`));
+    assert.ok(location.includes('schema="public"'));
+    assert.ok(location.includes(`table="${table}"`));
+    const header = original.indexOf(
+      `<channel_context channel="${table}" status="ready">`,
+    );
+    assert.ok(header >= 0);
+    assert.equal(original[header + 1], summary);
+    assert.equal(original[header + 2], "</channel_context>");
+    assert.ok(original.includes(tablePost.body));
+  }
+
   async function sharedContext(who, { table, xmlRdb }) {
     const direct = await invoke(who, "context.getThread", {
       threadId: shared.id,
@@ -150,21 +178,7 @@ metrics:
         assert.ok(!content.includes(tablePost.channelId));
         continue;
       }
-      const original = content.match(
-        /<shared_from thread="([^"]+)">([\s\S]*?)<\/shared_from>/,
-      );
-      assert.equal(original?.[1], tablePost.id);
-      const location = original[2]
-        .split("\n")
-        .find((line) => line.startsWith("<location "));
-      assert.ok(location);
-      assert.ok(location.includes(`channel_id="${tablePost.channelId}"`));
-      assert.ok(location.includes(`rdb="${xmlRdb}"`));
-      assert.ok(location.includes(`table="${table}"`));
-      assert.match(
-        original[2],
-        /<channel_context[\s\S]*Intake discussion summary/,
-      );
+      expectSharedOrigin(content, table, xmlRdb);
     }
     assert.match(direct.body, /Review note for the workspace/);
   }
@@ -509,7 +523,8 @@ metrics:
     sharedRoom,
     "Explain the discussion after invitation",
   );
-  assert.ok(allowed.includes(`<shared_from thread="${tablePost.id}">`));
+  expectSharedOrigin(allowed, "order_log", "Current records");
+  assert.ok(allowed.includes(shared.body));
   assert.match(allowed, /<location [^>]*table="order_log"/);
   assert.ok(!allowed.includes(privateRow));
   await invoke(b, "rdb.leave", { rdbId: rdb });

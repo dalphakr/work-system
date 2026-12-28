@@ -19,11 +19,25 @@ import {
   issueIdentifier,
   type issueStatus,
 } from "@work-system/protocol/projects";
-import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { z } from "zod";
 import { postTimes } from "../../post-times.ts";
 import type { CommandContext, Registry } from "../../registry.ts";
-import { watermark } from "../context/data.ts";
+import { requested } from "../agent-runs/context-sources.ts";
+import { cachedChannel } from "../context/channel-cache.ts";
+import { hasAddress } from "../context/conversation-content.ts";
+import { channelScope, watermark } from "../context/data.ts";
+import { projectLinks } from "../context/excerpt-links.ts";
 import { dataChannelLocation } from "../context/location.ts";
 import {
   type Channel,
@@ -46,6 +60,7 @@ import {
   schemaChannelId,
   storedTableChannelAddress,
 } from "../structured-data/channel-hierarchy.ts";
+import { deniedAnswers, dependentPosts } from "./access.ts";
 
 const statusLabels: Record<z.infer<typeof issueStatus>, string> = {
   backlog: "Backlog",
@@ -61,7 +76,7 @@ const maxChangesEvents = 2000;
 function stripLegacyWorkSummary(body: string, isAnswer: boolean) {
   return isAnswer
     ? body.replace(
-        /^<details><summary>Work summary<\/summary>\n\n[\s\S]*?\n\n<\/details>(?:\n\n)?/,
+        /^<details><summary>Work summary<\/summary>[\s\S]*?<\/details>(?:\r?\n\r?\n)?/,
         "",
       )
     : body;
@@ -169,10 +184,9 @@ async function buildChannelContext(
   ctx: CommandContext,
   channelId: string,
 ): Promise<CacheChannelContext | null> {
-  const [row] = await ctx.db
-    .select()
-    .from(channelContexts)
-    .where(eq(channelContexts.channelId, channelId));
+  const channel = await visibleChannel(ctx.db, ctx.actor, channelId);
+  if (!channel) return null;
+  const row = await cachedChannel(ctx, await channelScope(ctx, channel));
   if (!row) return null;
   return {
     summary: row.summary,
@@ -180,6 +194,22 @@ async function buildChannelContext(
     updatedAt: row.updatedAt.toISOString(),
     state: row.state,
   };
+}
+
+// Only change the fresh wire objects, never a stored post or manual note.
+// Resolve distinct targets together, including links in assistant replies.
+async function projectCacheLinks(
+  ctx: CommandContext,
+  entries: CacheExportEntry[],
+  contexts: (CacheChannelContext | null)[],
+) {
+  const project = await projectLinks(ctx, [
+    ...entries.map(({ post }) => post.body),
+    ...contexts.flatMap((note) => (note ? [note.summary] : [])),
+  ]);
+  for (const { post } of entries) post.body = project(post.body).text;
+  for (const note of contexts)
+    if (note) note.summary = project(note.summary).text;
 }
 
 async function resolveReadableSources(
@@ -194,19 +224,24 @@ async function resolveReadableSources(
     .select({
       id: threads.id,
       channelId: threads.channelId,
-      deletedAt: threads.deletedAt,
+      agentPostKind: threads.agentPostKind,
+      authorAgent: threads.authorAgent,
+      authorCloudAgentId: threads.authorCloudAgentId,
     })
     .from(threads)
     .where(
       and(
         inArray(threads.id, unique),
+        ctx.pluginPosts,
         visiblePost(ctx.actor.memberId),
         isNull(threads.deletedAt),
       ),
     );
   const channelCache = new Map<string, Channel | null>();
   const locationCache = new Map<string, DataContextLocation | undefined>();
+  const denied = await deniedAnswers(ctx, sourceRows);
   for (const source of sourceRows) {
+    if (denied.has(source.id)) continue;
     let ch = channelCache.get(source.channelId);
     if (ch === undefined) {
       ch = await visibleChannel(ctx.db, ctx.actor, source.channelId);
@@ -225,8 +260,32 @@ async function resolveReadableSources(
 
 async function buildExportEntries(
   ctx: CommandContext,
-  rows: readonly Thread[],
+  candidates: readonly Thread[],
 ): Promise<CacheExportEntry[]> {
+  // A page or delta can contain a readable reply without its parent.
+  // Check those parents together with this page, without loading their text.
+  const missingParents = new Set(
+    candidates.flatMap((row) =>
+      row.parentThreadId ? [row.parentThreadId] : [],
+    ),
+  );
+  for (const row of candidates) missingParents.delete(row.id);
+  const parents = missingParents.size
+    ? await ctx.db
+        .select({
+          id: threads.id,
+          agentPostKind: threads.agentPostKind,
+          authorAgent: threads.authorAgent,
+          authorCloudAgentId: threads.authorCloudAgentId,
+        })
+        .from(threads)
+        .where(and(requested([...missingParents]), isNull(threads.deletedAt)))
+    : [];
+  const denied = await deniedAnswers(ctx, [
+    ...candidates.filter((row) => !row.deletedAt),
+    ...parents,
+  ]);
+  const rows = candidates.filter((r) => !denied.has(r.id));
   if (!rows.length) return [];
 
   const authorIds = [
@@ -289,7 +348,12 @@ async function buildExportEntries(
   return rows.map((row) => {
     const deleted = row.deletedAt !== null;
     const cloud = cloudAuthors(row.authorCloudAgentId, row.authorAgent);
-    const agent = cloud.authorAgent;
+    const isAnswer = row.agentPostKind === "answer";
+    const agent = isAnswer
+      ? (cloud.authorAgent ?? "Agent")
+      : row.agentPostKind
+        ? null
+        : cloud.authorAgent;
     const author = cloud.authorCloudAgent
       ? (cloud.authorAgent ?? "Agent")
       : row.authorId
@@ -306,13 +370,17 @@ async function buildExportEntries(
       !deleted && row.sourceThreadId
         ? readableSources.get(row.sourceThreadId)
         : undefined;
-    const isAnswer = row.agentPostKind === "answer";
-    const body = deleted ? "" : stripLegacyWorkSummary(row.body, isAnswer);
+    const body = deleted
+      ? ""
+      : stripLegacyWorkSummary(row.body, isAnswer || !!agent);
 
     // 04 13-10: `body` MUST be the last field in the serialized JSON line.
     const post = {
       id: row.id,
-      parent_id: row.parentThreadId,
+      parent_id:
+        row.parentThreadId && denied.has(row.parentThreadId)
+          ? null
+          : row.parentThreadId,
       channel_id: row.channelId,
       author,
       agent,
@@ -382,6 +450,7 @@ export function register(registry: Registry) {
             eq(threads.channelId, channel.id),
             visiblePost(ctx.actor.memberId),
             hasVisibleContent(ctx.actor.memberId),
+            ctx.pluginPosts,
             cursorClause,
           ),
         )
@@ -391,10 +460,16 @@ export function register(registry: Registry) {
       const hasMore = rawRows.length > limit;
       const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
       const entries = await buildExportEntries(ctx, pageRows);
-      const last = entries.at(-1);
+      await projectCacheLinks(ctx, entries, [context]);
+      // The final row (or the entire page) may have failed the dependency
+      // check. Advance past the rows scanned, never past only those returned.
+      const last = pageRows.at(-1);
       const nextCursor =
         hasMore && last
-          ? { postedAt: last.post.posted_at, id: last.post.id }
+          ? {
+              postedAt: new Date(postTimes(last).posted_at).toISOString(),
+              id: last.id,
+            }
           : null;
 
       return {
@@ -587,22 +662,57 @@ export function register(registry: Registry) {
       }
     }
 
+    // A change in an answer's dependencies can change its direct replies'
+    // parent_id without changing the replies, the destination or its cursor.
+    const dependent = await dependentPosts(ctx, readableIds);
+    for (const { id } of dependent) candidateThreadIds.add(id);
+    const replies = dependent.length
+      ? inArray(
+          threads.parentThreadId,
+          ctx.db
+            .select({ id: threads.id })
+            .from(threads)
+            .where(
+              and(
+                requested(dependent.map((row) => row.id)),
+                or(
+                  eq(threads.agentPostKind, "answer"),
+                  isNotNull(threads.authorCloudAgentId),
+                  and(
+                    isNotNull(threads.authorAgent),
+                    isNull(threads.agentPostKind),
+                  ),
+                ),
+              ),
+            ),
+        )
+      : undefined;
+
     const visibleRows = candidateThreadIds.size
       ? await ctx.db
           .select()
           .from(threads)
           .where(
             and(
-              inArray(threads.id, [...candidateThreadIds]),
+              or(requested([...candidateThreadIds]), replies),
               inArray(threads.channelId, readableIds),
               visiblePost(ctx.actor.memberId),
               hasVisibleContent(ctx.actor.memberId),
+              ctx.pluginPosts,
             ),
           )
+          .orderBy(
+            asc(sql`coalesce(${threads.publishedAt}, ${threads.createdAt})`),
+            asc(threads.id),
+          )
       : [];
-    const visibleIdSet = new Set(visibleRows.map((r) => r.id));
-
     const upsertPosts = await buildExportEntries(ctx, visibleRows);
+    const visibleIdSet = new Set(upsertPosts.map((entry) => entry.post.id));
+    for (const row of visibleRows)
+      if (!visibleIdSet.has(row.id)) {
+        candidateThreadIds.add(row.id);
+        dbMetaById.set(row.id, row);
+      }
     const deletedPosts: Array<{
       channelId: string;
       rootId: string | null;
@@ -635,15 +745,18 @@ export function register(registry: Registry) {
         and(
           inArray(threads.channelId, readableIds),
           isNotNull(threads.sourceThreadId),
+          ctx.pluginPosts,
           isNull(threads.deletedAt),
           visiblePost(ctx.actor.memberId),
         ),
       );
+    const deletedIds = new Set(deletedPosts.map((post) => post.id));
+    const currentShares = sharedRows.filter((row) => !deletedIds.has(row.id));
     const readableSources = await resolveReadableSources(
       ctx,
-      sharedRows.map((r) => r.sourceThreadId as string),
+      currentShares.map((r) => r.sourceThreadId as string),
     );
-    const sharedChanges = sharedRows.map((r) => {
+    const sharedChanges = currentShares.map((r) => {
       const source = readableSources.get(r.sourceThreadId as string);
       return {
         channelId: r.channelId,
@@ -663,16 +776,35 @@ export function register(registry: Registry) {
       if (ch) updatedChannels.push(await buildChannelMeta(ctx, ch));
     }
 
+    // A dependency may be withdrawn without a channel event. Send an
+    // explicit removal on idle polls as well. A linked note can regain
+    // visibility without an edit, so recheck its original Markdown too.
+    const stored = await ctx.db
+      .select({ id: channelContexts.channelId })
+      .from(channelContexts)
+      .where(inArray(channelContexts.channelId, readableIds));
     const updatedContexts: Array<{
       channelId: string;
       context: CacheChannelContext | null;
     }> = [];
-    for (const chId of touchedContextChannels) {
-      updatedContexts.push({
-        channelId: chId,
-        context: await buildChannelContext(ctx, chId),
-      });
+    const contextIds = new Set([
+      ...touchedContextChannels,
+      ...stored.map((r) => r.id),
+    ]);
+    for (const channelId of contextIds) {
+      const context = await buildChannelContext(ctx, channelId);
+      if (
+        !context ||
+        touchedContextChannels.has(channelId) ||
+        hasAddress(context.summary)
+      )
+        updatedContexts.push({ channelId, context });
     }
+    await projectCacheLinks(
+      ctx,
+      upsertPosts,
+      updatedContexts.map((item) => item.context),
+    );
 
     return {
       cursor: mark.cursor,

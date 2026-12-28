@@ -12,7 +12,7 @@ const post = (id, parent, postedAt, body, extra = {}) =>
   JSON.stringify({
     id,
     parent_id: parent,
-    channel_id: "11111111-1111-4111-8111-111111111111",
+    channel_id: "channel",
     author: "Anna",
     agent: null,
     ai_thread_id: null,
@@ -61,6 +61,7 @@ test("without the server the run Context comes from the session cache and the wo
     ].join("\n"),
   );
   const cache = {
+    readChannelMeta: async (id) => ({ id, status: "ready", type: "workspace" }),
     channelDirPath: async (id) => (id === "channel" ? channelDir : null),
     threadFilePath: async (id) =>
       [ids[0], reply, nested].includes(id)
@@ -147,6 +148,7 @@ test("an offline Context keeps to 120,000 characters the way the server's does (
     `${post(long, null, "2026-11-30T00:00:00Z", `Start ${"y".repeat(150000)} End`)}\n`,
   );
   const cache = {
+    readChannelMeta: async (id) => ({ id, status: "ready", type: "workspace" }),
     channelDirPath: async () => dir,
     threadFilePath: async (id) =>
       id === long ? join(threads, "long.jsonl") : null,
@@ -170,4 +172,67 @@ test("an offline Context keeps to 120,000 characters the way the server's does (
       `<omitted read="thread_get">\\d+ characters from ${long}</omitted>`,
     ),
   );
+});
+
+test("offline selection checks the whole chain and never imports private history or another channel", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ws offline isolation "));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "posts.jsonl");
+  const cache = {
+    channelDirPath: async () => dir,
+    threadFilePath: async () => file,
+    readChannelMeta: async (id) => ({ id, status: "ready", type: "workspace" }),
+  };
+  const time = "2026-12-01T00:00:00Z";
+  const rows = Array.from({ length: 1000 }, (_, i) =>
+    post(
+      String(i),
+      i ? String(i - 1) : null,
+      time,
+      i === 0
+        ? "First objective."
+        : i === 355
+          ? "Decision changed to quartz."
+          : i === 999
+            ? "Current </thread>"
+            : "Discussion ".repeat(20),
+    ),
+  );
+  await writeFile(file, rows.join("\n"));
+  const result = await offlineContext(cache, "channel", "999", {
+    query: "quartz",
+    maxCharacters: 4096,
+  });
+  assert.ok(result.length <= 4096);
+  assert.match(result, /First objective/);
+  assert.match(result, /changed to quartz/);
+  assert.match(result, /Current &lt;\/thread&gt;/);
+  for (const extra of [
+    { visibility: "private" },
+    { ai_thread_id: "other" },
+    { shared_from: "x" },
+    { deleted: true },
+    { channel_id: "wrong" },
+    { parent_id: "999" },
+  ]) {
+    await writeFile(
+      file,
+      [...rows, post("2", "1", time, "private", extra)].join("\n"),
+    );
+    assert.equal(await offlineContext(cache, "channel", "999"), undefined);
+  }
+  await writeFile(file, rows.join("\n"));
+  for (const type of ["dm", "group_dm", "self", "project", "table"]) {
+    assert.equal(
+      await offlineContext(
+        {
+          ...cache,
+          readChannelMeta: async (id) => ({ id, type, status: "ready" }),
+        },
+        "channel",
+        "999",
+      ),
+      undefined,
+    );
+  }
 });

@@ -22,7 +22,7 @@ async function until(check) {
   }
   assert.fail("Timed out waiting for fixture");
 }
-test("private turns persist first, retry sync and resume behind a user approval", async (t) => {
+test("private turns persist first, retry sync and refuse offline reuse of synchronized external history", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "private threads "));
   t.after(() => rm(dir, { recursive: true, force: true }));
   process.env.WORK_SYSTEM_CODEX_PATH = fileURLToPath(
@@ -139,7 +139,7 @@ test("private turns persist first, retry sync and resume behind a user approval"
   };
   const { threadId, runId } = await rt.command("local.agent.start", payload);
   const view = () => rt.command("local.agent.read", { threadId });
-  let a = await until(async () => (await view()).approvals[0]);
+  const a = await until(async () => (await view()).approvals[0]);
   const session = { member: { id: "owner" } };
   const first = await view();
   const projected = projectAgentThread(session, first);
@@ -288,12 +288,17 @@ test("private turns persist first, retry sync and resume behind a user approval"
     ...payload,
     remoteThreadId: threadId,
     parentThreadId: first.runs[0].answerId,
+    // The first usage fixture advertises just 1000 tokens. Select a
+    // different model so this request exercises source access itself.
+    model: "other-fixture",
     prompt: "Continue",
   });
-  a = await until(async () => (await view()).approvals[0]);
-  await rt.command("local.agent.stop", { threadId });
+  // The nested reply stays in the outbox. No new approval or model input
+  // can use a synchronized answer while the current source is unreachable.
+  await until(async () => (await view()).runs[1]?.state === "failed");
   const continued = await view();
-  assert.equal(continued.runs[1].state, "interrupted");
+  assert.deepEqual(continued.approvals, []);
+  assert.match(continued.runs[1].error, /verify this conversation/);
   assert.equal(continued.rootSynced, true);
   assert.deepEqual(
     projectAgentThread(
@@ -873,6 +878,11 @@ test("each prompt keeps its model, effort and admitted permission settings", asy
   });
   const reply = (params) =>
     rt.command("local.agent.reply", { threadId, prompt: "Next", ...params });
+  // Changing models starts an independent session with the prior messages.
+  process.env.WS_FIXTURE_EXPECT_REPLY = first.answer;
+  t.after(() => {
+    delete process.env.WS_FIXTURE_EXPECT_REPLY;
+  });
   const sent = await reply({
     model: "personal-2",
     effort: "high",

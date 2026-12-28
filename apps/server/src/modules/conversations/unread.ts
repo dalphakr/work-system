@@ -6,6 +6,7 @@ import {
 } from "@work-system/db/schema/conversations";
 import { and, asc, eq, isNull, ne, type SQLWrapper, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { delegatedRead } from "../../delegated-posts.ts";
 import { postedAt } from "../../post-times.ts";
 import type { CommandContext } from "../../registry.ts";
 import { type Thread, visibleNotification, visiblePost } from "./access.ts";
@@ -64,6 +65,7 @@ export async function firstUnreadReplyId(ctx: CommandContext, root: Thread) {
     .where(
       and(
         eq(parent.id, root.id),
+        delegatedRead(ctx)?.condition(),
         visiblePost(memberId),
         isNull(threads.deletedAt),
         unreadDirect(memberId, true),

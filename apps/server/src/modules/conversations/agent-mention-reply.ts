@@ -3,6 +3,10 @@ import { agentMentionReplies as requests } from "@work-system/db/schema/agent-me
 import { cloudAgents } from "@work-system/db/schema/cloud-agents";
 import { and, eq } from "drizzle-orm";
 import { type CommandContext, CommandError } from "../../registry.ts";
+import {
+  checkMentionAccess,
+  finishMention,
+} from "../agent-runs/context-mentions.ts";
 import { threadIsPublic } from "../agent-runs/public-actions.ts";
 import { cloudAgentRole } from "../cloud-agents/index.ts";
 import {
@@ -123,6 +127,34 @@ export async function postAgentMentionReply(
     .for("update");
   if (!receipt || receipt.threadId !== binding.threadId || receipt.cancelledAt)
     missing();
+  // A cloud Agent answers only while connected and still able to read the post
+  // (04 9-17); a request it lost access to is cancelled, never answered.
+  let recheck: (() => Promise<void>) | undefined;
+  if (isCloudAgentId(agentId)) {
+    const [agent] = await ctx.db
+      .select()
+      .from(cloudAgents)
+      .where(
+        and(
+          eq(cloudAgents.id, agentId),
+          eq(cloudAgents.workspaceId, workspaceId),
+        ),
+      );
+    if (agent) {
+      const thread = await requireThread(ctx, binding.threadId);
+      const read =
+        agent.status === "connected" &&
+        (await cloudAgentCanRead(ctx, agent, thread, true));
+      if (!read) missing();
+      recheck = await checkMentionAccess(
+        ctx,
+        requestId,
+        thread,
+        read.scope === "self",
+        receipt.replyId,
+      );
+    }
+  }
   if (receipt.completed) {
     if (!receipt.replyId) missing();
     const reply = await requireThread(ctx, receipt.replyId);
@@ -137,27 +169,6 @@ export async function postAgentMentionReply(
       missing();
     return reply;
   }
-  if (receipt.cancelledAt) missing();
-  // A cloud Agent answers only while connected and still able to read the post
-  // (04 9-17); a request it lost access to is cancelled, never answered.
-  if (isCloudAgentId(agentId)) {
-    const [agent] = await ctx.db
-      .select()
-      .from(cloudAgents)
-      .where(
-        and(
-          eq(cloudAgents.id, agentId),
-          eq(cloudAgents.workspaceId, workspaceId),
-        ),
-      );
-    const thread = await requireThread(ctx, binding.threadId);
-    if (
-      agent &&
-      (agent.status !== "connected" ||
-        !(await cloudAgentCanRead(ctx, agent, thread, true)))
-    )
-      missing();
-  }
   const publication = inline
     ? await prepareInlineReviewReply(ctx, {
         id: receipt.deliveryId,
@@ -171,9 +182,19 @@ export async function postAgentMentionReply(
     id: receipt.deliveryId,
     requireNew: true,
     body: publication?.body ?? body,
-    publishReviewReply: publication?.publish,
+    // Preparation can wait for an inline review or a concurrent writer.
+    // Recheck before any external send. For a local post the uncommitted
+    // insert and its events are still reversible at onCreated.
+    publishReviewReply: publication
+      ? async () => {
+          await recheck?.();
+          return publication.publish();
+        }
+      : undefined,
+    onCreated: publication ? undefined : recheck,
     authorAgent: verified.name,
   });
+  await finishMention(ctx, requestId, reply.id);
   await ctx.db
     .update(requests)
     .set({ completed: true, replyId: reply.id })

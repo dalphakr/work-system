@@ -14,6 +14,7 @@ import {
   rememberAgentChoice,
   sendAgentPrompt,
 } from "../../web/src/features/local/composer.ts";
+import { ConversationCache } from "../src/conversation-cache.ts";
 import { listen } from "../src/http.ts";
 import { Runtime } from "../src/runtime.ts";
 
@@ -192,7 +193,60 @@ test("registered agents and the original reply survive gateway changes while eac
     .split("\n")
     .map(JSON.parse);
   assert.equal(events.filter((e) => e.method === "turn/start").length, 2);
-  assert.equal(events.filter((e) => e.method === "thread/resume").length, 1);
+  // No proof survived the offline gateway change. Keep the owner prompt,
+  // not an unchecked native history. A confirmed session can resume again.
+  assert.equal(events.filter((e) => e.method === "thread/start").length, 2);
+  assert.equal(events.filter((e) => e.method === "thread/resume").length, 0);
+  const injected = events.filter((e) => e.method === "thread/inject_items");
+  assert.equal(injected.length, 1);
+  assert.deepEqual(
+    injected[0].params.items.map((item) => item.role),
+    ["user"],
+  );
+  assert.equal(
+    injected[0].params.items[0].content[0].text.split("\n").at(-1),
+    args.prompt,
+  );
+  const snapshots = [];
+  second.rt.agents.cache = new ConversationCache(
+    second.rt.projects.dir,
+    "owner",
+    async (name, input) => {
+      if (name === "me.get") return session;
+      if (name !== "context.assemble") throw Error(name);
+      snapshots.push(input);
+      const asOf = new Date().toISOString();
+      return {
+        context: "",
+        asOf,
+        cursor: { sequence: 1, asOf, receipt: "registration" },
+        composition: {
+          mode: input.cursor ? "delta" : "full",
+          characters: 0,
+          eventCount: 0,
+          threadIds: [],
+          omitted: [],
+          coveredUntil: null,
+        },
+      };
+    },
+    "workspace",
+  );
+  for (const prompt of ["Reconnect", "Continue the verified session"]) {
+    const run = await second.rt.command("local.agent.reply", {
+      threadId: first.threadId,
+      prompt,
+    });
+    await ended(second.rt, run.runId);
+  }
+  assert.equal(snapshots[0].cursor, undefined);
+  assert.equal(snapshots[1].cursor.receipt, "registration");
+  const verified = (await readFile(trace, "utf8"))
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
+  assert.equal(verified.filter((e) => e.method === "thread/resume").length, 1);
+  assert.equal(verified.filter((e) => e.method === "turn/start").length, 4);
   for (const [who, origin] of [
     [session, "https://other.example.test"],
     [{ ...session, member: { id: "other" } }, undefined],

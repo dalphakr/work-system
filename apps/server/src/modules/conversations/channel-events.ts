@@ -8,8 +8,19 @@ import { externalRdbs } from "@work-system/db/schema/external-rdb";
 import { externalTableChannels } from "@work-system/db/schema/table-comments";
 import { firstLine } from "@work-system/markdown/first-line";
 import type { ChannelEventItem } from "@work-system/protocol/conversations";
-import { and, asc, count, desc, eq, isNull, ne, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  sql,
+} from "drizzle-orm";
 import { rewriteConversationLinksForPreview } from "../../agent-private-links.ts";
+import { delegatedRead } from "../../delegated-posts.ts";
 import type { CommandContext } from "../../registry.ts";
 import { dataEventParents } from "../structured-data/channel-hierarchy.ts";
 import { type Thread, visiblePost } from "./access.ts";
@@ -283,6 +294,15 @@ export async function channelEventPage(
     side === "after" || side === "from"
       ? [asc(channelEvents.createdAt), asc(channelEvents.id)]
       : [desc(channelEvents.createdAt), desc(channelEvents.id)];
+  const permitted = await delegatedRead(ctx)?.filter(
+    inArray(
+      threads.id,
+      ctx.db
+        .select({ id: channelEvents.threadId })
+        .from(channelEvents)
+        .where(eq(channelEvents.channelId, channelId)),
+    ),
+  );
   const source = sql`source_channel`;
   const rows = await ctx.db
     .select({
@@ -311,6 +331,7 @@ export async function channelEventPage(
         isNull(threads.deletedAt),
         visiblePost(ctx.actor.memberId),
         visibleEventSource,
+        permitted,
         bound,
       ),
     )
@@ -355,7 +376,11 @@ export async function channelEventKey(
   eventId: string,
 ): Promise<FeedKey | undefined> {
   const [row] = await ctx.db
-    .select({ id: channelEvents.id, createdAt: channelEvents.createdAt })
+    .select({
+      id: channelEvents.id,
+      createdAt: channelEvents.createdAt,
+      threadId: channelEvents.threadId,
+    })
     .from(channelEvents)
     .innerJoin(threads, eq(threads.id, channelEvents.threadId))
     .where(
@@ -368,5 +393,6 @@ export async function channelEventKey(
         visibleEventSource,
       ),
     );
+  if (row) await delegatedRead(ctx)?.require(row.threadId);
   return row && { time: row.createdAt, created: row.createdAt, id: row.id };
 }

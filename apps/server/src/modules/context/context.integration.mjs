@@ -1049,11 +1049,17 @@ test("context summaries, incremental handoff and delegated reads respect convers
           .editedBy,
         null,
       );
-      assert.ok(
-        prompts.some(
-          (p) => p.includes(manual.summary) && p.includes("New public body."),
-        ),
-      );
+      // A changed source must not feed an obsolete human edit back to the
+      // workspace model. Its provenance stays recoverable on the saved row.
+      const [revised] = await db
+        .select()
+        .from(threadContexts)
+        .where(eq(threadContexts.threadId, threadId));
+      assert.equal(revised.bodyManual.text, manual.summary);
+      assert.equal(revised.bodyManual.by, b.memberId);
+      assert.equal(delta.composition.mode, "rebuild");
+      assert.ok(prompts.some((p) => p.includes("New public body.")));
+      assert.ok(prompts.every((p) => !p.includes(manual.summary)));
       fail = true;
       try {
         await call(a, "context.editThread", {

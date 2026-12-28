@@ -179,6 +179,20 @@ test("the mobile bridge requests matching list and badge filters without changin
     api.call(context.getThread, { threadId, summariesOnly: true }),
   );
   assert.equal(messages.at(-1)?.body.summariesOnly, true);
+  const part = "preceding" as const;
+  const edit = { threadId, part, summary: "Updated project brief" };
+  const reset = {
+    editedBy: randomUUID(),
+    updatedAt: at,
+    summary: edit.summary,
+  };
+  for (const mutation of [edit, { threadId, part, reset }]) {
+    await rejected(api.call(context.editThread, mutation));
+    assert.deepEqual(messages.at(-1)?.body, {
+      ...mutation,
+      excludePrivateThreads: true,
+    });
+  }
   for (const request of messages.slice(start)) {
     assert.equal(request.body.excludePrivateThreads, true);
     assert.equal(request.body.excludeRunEvents, undefined);

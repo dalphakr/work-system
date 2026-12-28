@@ -1,3 +1,4 @@
+export * from "./agent-context-access.ts";
 export * from "./agent-mention-replies.ts";
 export * from "./builtin-rdb.ts";
 export * from "./channel-directory.ts";

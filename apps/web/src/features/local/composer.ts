@@ -79,13 +79,14 @@ function prefKey(s: Session) {
 function unavailable(e: unknown) {
   return serverUnreachable(e) || (e instanceof CommandError && e.status >= 500);
 }
-export async function delegation(agentId: string) {
+export async function delegation(agentId: string, signal?: AbortSignal) {
   try {
     return (
       await requestCommandOutput(
         z.object({ token: z.string() }),
         "auth.delegate",
         { agentId },
+        signal,
       )
     ).token;
   } catch (e) {
@@ -102,6 +103,8 @@ const choice = z.object({
 });
 export type AgentChoice = z.infer<typeof choice>;
 const prefs = z.object({
+  // A response-only capability of this bound device, never saved as an Agent preference.
+  deviceContextAssembly: z.literal(1).optional().catch(undefined),
   agents: z.array(agent),
   selected: choice.nullable(),
   harnessPrefixes: z.partialRecord(harness, z.string()).optional(),
@@ -476,6 +479,46 @@ type ComposeInput = AgentChoice & {
 const assembledContext = contextCommands.assemble.output
   .pick({ context: true, location: true, composition: true, cursor: true })
   .partial({ composition: true, cursor: true });
+// A server predating context.assemble can only supply the visible raw path.
+// Preserve both the original request and the chosen target. Never claim that
+// this partial fallback is a verified baseline for a later session.
+function legacyContext(rows: { id: string; body: string }[]) {
+  const posts = [...new Map(rows.map((p) => [p.id, p])).values()];
+  const selected = posts.length > 100 ? [posts[0], ...posts.slice(-99)] : posts;
+  const limit = Math.floor(100000 / Math.max(1, selected.length));
+  const omitted: string[] = posts.length > 100 ? ["Older path entries"] : [];
+  const threadIds: string[] = [];
+  const context = selected
+    .flatMap((p) => {
+      if (!p) return [];
+      const head = `[${p.id}] `;
+      const notice = '\n<omitted read="thread_get" />\n';
+      const half = Math.floor((limit - head.length - notice.length - 2) / 2);
+      if (half <= 0) return [];
+      threadIds.push(p.id);
+      if (p.body.length + head.length + 2 <= limit) return [head + p.body];
+      omitted.push(`Abridged ${p.id}`);
+      return [
+        head +
+          p.body.slice(0, half).replace(/[\uD800-\uDBFF]$/, "") +
+          notice +
+          p.body.slice(-half).replace(/^[\uDC00-\uDFFF]/, ""),
+      ];
+    })
+    .join("\n\n");
+  return {
+    context,
+    composition: {
+      characters: context.length,
+      coveredUntil: null,
+      eventCount: 0,
+      threadIds,
+      omitted,
+      sensitive: true,
+    },
+  };
+}
+
 async function context(
   input: ComposeInput,
 ): Promise<
@@ -488,11 +531,26 @@ async function context(
       threadId: input.parentThreadId ?? undefined,
     });
     const found = assembledContext.safeParse(assembled);
-    if (found.success) return found.data;
+    if (!found.success)
+      throw new CommandError(
+        "invalid_response",
+        "Could not verify conversation context.",
+        409,
+      );
+    return found.data;
   } catch (e) {
     // Without the server the device assembles Context from its caches (04 13-5).
     if (unavailable(e)) return { offline: true };
-    if (!(e instanceof CommandError) || !(e.status === 404 || e.status === 400))
+    // A guarded post may still be readable in the ordinary conversation UI.
+    // Only downgrade if the command itself is absent, never on a target 404.
+    if (
+      !(e instanceof CommandError) ||
+      e.status !== 404 ||
+      !(
+        e.code === "command_not_found" ||
+        (e.code === "not_found" && e.message === "Command not found.")
+      )
+    )
       throw e;
   }
   try {
@@ -503,30 +561,61 @@ async function context(
         "thread.get",
         { threadId: input.parentThreadId },
       );
-      return {
-        context: [...p.ancestors, p.thread]
-          .map((t) => `[${t.id}] ${t.body}`)
-          .join("\n\n")
-          .slice(0, 100000),
-      };
+      return legacyContext([...p.ancestors, p.thread]);
     }
     const p = await requestCommandOutput(
       z.object({ threads: z.array(body) }),
       "thread.listInChannel",
       { channelId: input.channelId, limit: 10 },
     );
-    return {
-      context: p.threads
-        .map((t) => `[${t.id}] ${t.body}`)
-        .join("\n\n")
-        .slice(0, 100000),
-    };
+    return legacyContext(p.threads);
   } catch (e) {
     if (unavailable(e)) return { offline: true };
     throw e;
   }
 }
-export async function sendAgentPrompt(session: Session, input: ComposeInput) {
+async function prepareSide(
+  parentAiThreadId: string,
+  channelId: string,
+  account: ReturnType<typeof scope>,
+  signal: AbortSignal,
+) {
+  try {
+    const result = await localCommand(
+      "local.agent.prepareSide",
+      {
+        ...account,
+        channelId,
+        parentAiThreadId,
+        // The previous dispatcher looks up threadId before it can report an
+        // unknown command. Supply only the same registered parent, never a time.
+        threadId: parentAiThreadId,
+      },
+      signal,
+    );
+    return z.object({ handle: z.uuid() }).parse(result).handle;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (
+      error instanceof LocalCommandError &&
+      (error.code === "unknown_command" ||
+        error.code === "command_not_found" ||
+        (error.code === "not_found" &&
+          (error.message === "Unknown command." ||
+            error.message === "Unknown command or finished turn.")))
+    )
+      return undefined;
+    throw error;
+  }
+}
+
+export async function sendAgentPrompt(
+  session: Session,
+  request: ComposeInput,
+  signal?: AbortSignal,
+) {
+  const input = { ...request };
+  signal?.throwIfAborted();
   if (
     input.pluginMessage &&
     (!input.remoteThreadId ||
@@ -535,12 +624,58 @@ export async function sendAgentPrompt(session: Session, input: ComposeInput) {
       input.parentAiThreadId)
   )
     throw new Error("Open your original private Agent thread on this device.");
-  const matching = (await agentPreferences(session)).agents.filter(
+  const account = scope(session);
+  if (!input.parentAiThreadId)
+    return dispatchAgentPrompt(session, input, account, signal);
+
+  // P-109: sending is the boundary. Do not start preference lookup,
+  // delegation or any other async setup until the device has frozen it.
+  const lifetime = new AbortController();
+  const stop = () => lifetime.abort();
+  const active = signal
+    ? AbortSignal.any([signal, lifetime.signal])
+    : lifetime.signal;
+  window.addEventListener?.("work-system:unauthenticated", stop);
+  try {
+    const handle = await prepareSide(
+      input.parentAiThreadId,
+      input.channelId,
+      account,
+      active,
+    );
+    return await dispatchAgentPrompt(session, input, account, active, handle);
+  } finally {
+    window.removeEventListener?.("work-system:unauthenticated", stop);
+  }
+}
+
+async function dispatchAgentPrompt(
+  session: Session,
+  input: ComposeInput,
+  account: ReturnType<typeof scope>,
+  signal?: AbortSignal,
+  sideHandle?: string,
+) {
+  const check = () => {
+    signal?.throwIfAborted();
+    if (
+      session.member.id !== account.expectedMemberId ||
+      session.workspace.id !== account.expectedWorkspaceId
+    )
+      throw new LocalCommandError(
+        "wrong_account",
+        "The desktop account changed.",
+      );
+  };
+  check();
+  const preferences = await agentPreferences(session);
+  const matching = preferences.agents.filter(
     (v) =>
       v.connectionId === input.connectionId &&
       v.model === input.model &&
       input.aiModelId === v.aiModelId,
   );
+  check();
   const a = matching.length === 1 ? matching[0] : undefined;
   if (!a) throw new Error("Choose a registered agent.");
   const effort =
@@ -549,15 +684,31 @@ export async function sendAgentPrompt(session: Session, input: ComposeInput) {
     null;
   if (effort && !a.efforts.includes(effort))
     throw new Error("Choose a supported reasoning effort.");
-  const [mcpToken, assembled] = await Promise.all([
-    delegation(a.connectionId),
-    context(input),
+  const capable =
+    preferences.deviceContextAssembly === 1 &&
+    !input.remoteThreadId &&
+    !input.parentAiThreadId &&
+    !input.pluginMessage &&
+    input.reviewTarget === undefined;
+  const [mcpToken, assembledByWeb] = await Promise.all([
+    delegation(a.connectionId, signal),
+    capable ? undefined : context(input),
   ]);
+  check();
+  // Offline, retain the established cache path. A capable online device
+  // assembles once with its actual model limits and the selected anchor.
+  const device = capable && !!mcpToken;
+  const assembled = capable && !device ? await context(input) : assembledByWeb;
+  const contextAssembly: "device-v1" | undefined = device
+    ? "device-v1"
+    : undefined;
+  check();
   await rememberAgentChoice(session, {
     ...input,
     aiModelId: a.aiModelId,
     effort: effort ?? "",
   });
+  check();
   const result = z.object({ threadId: z.uuid(), runId: z.uuid() }).parse(
     await localCommand(
       input.pluginMessage
@@ -570,7 +721,8 @@ export async function sendAgentPrompt(session: Session, input: ComposeInput) {
         ...(input.pluginMessage
           ? { threadId: input.remoteThreadId }
           : { workspaceName: session.workspace.name }),
-        ...scope(session),
+        ...account,
+        sideHandle,
         aiModelId: a.aiModelId,
         harness: a.harness,
         agentName: input.agentName ?? agentPostName(a),
@@ -578,6 +730,7 @@ export async function sendAgentPrompt(session: Session, input: ComposeInput) {
           input.permissionMode ??
           (input.remoteThreadId ? undefined : a.permissionMode),
         effort,
+        contextAssembly,
         context: assembled?.context,
         contextOffline: assembled?.offline,
         contextLocation: assembled?.location,
@@ -587,7 +740,18 @@ export async function sendAgentPrompt(session: Session, input: ComposeInput) {
         contextCursor: assembled?.cursor,
         mcpToken,
       },
-    ),
+      signal,
+    ).catch((error: unknown) => {
+      // The bridge keeps the code but drops HTTP status. Preserve the
+      // composer's missing-origin contract on the device assembly route.
+      if (
+        device &&
+        error instanceof LocalCommandError &&
+        error.code === "not_found"
+      )
+        throw new CommandError("not_found", error.message, 404);
+      throw error;
+    }),
   );
   return result;
 }

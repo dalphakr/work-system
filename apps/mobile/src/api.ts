@@ -100,6 +100,7 @@ function mobileInput(name: string, input: unknown, scopedDiscussions: boolean) {
     case "thread.listFiles":
     case "file.listMentions":
     case "context.getThread":
+    case "context.editThread":
     case "thread.listSentChannels":
     case "later.savedCount":
     case "search.threads":

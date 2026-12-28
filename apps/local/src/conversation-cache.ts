@@ -8,7 +8,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -27,6 +27,11 @@ import {
 } from "@work-system/protocol/context";
 import { dataChannelIdPrefixes } from "@work-system/protocol/data-channels";
 import { z } from "zod";
+import {
+  conversationLines,
+  hasCacheAddress,
+  offlineMarkdown,
+} from "./cache-conversation.ts";
 import { LocalError } from "./http.ts";
 import { hash } from "./projects.ts";
 import type { RealtimeEvent } from "./realtime-events.ts";
@@ -36,11 +41,12 @@ const post = z.object({
   channelId: z.string(),
   parentThreadId: z.string().nullable(),
   rootId: z.string().optional(),
-  authorId: z.string(),
+  authorId: z.string().nullable(),
   authorName: z.string().optional(),
   authorAgent: z.string().nullable(),
   body: z.string(),
   createdAt: z.string(),
+  publishedAt: z.string().nullish(),
   editedAt: z.string().nullish(),
   deletedAt: z.string().nullable(),
   isPrivate: z.boolean(),
@@ -61,6 +67,12 @@ const root = z.object({
 });
 export type RemoteRoot = z.infer<typeof root>;
 
+// Root discovery is a raw member read. Only the subsequent, authenticated
+// channel export can authorize link labels in the actual replay.
+function discoveryRoot(item: RemoteRoot): RemoteRoot {
+  return { ...item, body: offlineMarkdown(item.body) };
+}
+
 const legacyRecord = z.object({
   type: z.literal("message"),
   role: z.enum(["user", "assistant"]),
@@ -73,6 +85,7 @@ const legacyRecord = z.object({
     author: z.string(),
     agent: z.string().nullable(),
     posted_at: z.string(),
+    edited_at: z.string().nullable().optional(),
     visibility: z.enum(["private", "public"]),
     kind: z.string(),
     channel_location: dataContextLocation.optional(),
@@ -85,6 +98,10 @@ export type CacheMessage = z.infer<typeof legacyRecord>;
 // A readable source need not be among this device's downloaded channels.
 // Keep its viewer-specific location alongside channel metadata, never in JSONL.
 const storedChannel = cacheChannelMeta.extend({
+  // Older projections can contain answers or summaries with no dependency
+  // check. Replace them once before applying incremental changes.
+  projection: z.literal(1).optional(),
+  shared_roots: z.record(z.string(), z.string()).optional(),
   shared_locations: z
     .record(
       z.string(),
@@ -97,6 +114,11 @@ const storedChannel = cacheChannelMeta.extend({
 });
 type StoredChannel = z.infer<typeof storedChannel>;
 type SharedLocations = NonNullable<StoredChannel["shared_locations"]>;
+type Download = {
+  byRoot: Map<string, Map<string, CachePostLine>>;
+  context: CacheChannelContext | null;
+  authors: Map<string, string>;
+};
 
 type Call = (name: string, input: unknown) => Promise<unknown>;
 type Locations = Map<string, Promise<DataContextLocation | undefined>>;
@@ -113,9 +135,15 @@ this account can read on this device.
 
 - Do not edit files here. Changes are never synced to the server and will be
   overwritten on the next refresh.
-- Contents may lag a few seconds behind the server. When current state matters
-  or a post is missing, use the Work System MCP tools (\`thread_get\`,
-  \`thread_list_replies\`, \`search_threads\`).
+- For current authorized context use Work System MCP \`context_get_thread\`
+  with \`threadId\` and \`parts\` (\`preceding\`, \`body\`, or \`following\`).
+  For the original Markdown use \`excerpt: { query }\` or \`excerpt: { offset }\`.
+  For a share keep the destination post as \`threadId\` and set
+  \`excerpt.sourceThreadId\` to the original post. Continue with the same IDs,
+  \`version\` and \`nextOffset\` as \`offset\`. If access fails or a version changes,
+  do not recover the missing text from cached files or raw conversation tools.
+- The mirror may lag behind the server. Read only ready channels. For a session,
+  restrict lines to the requested \`ai_thread_id\` and its authorized cutoff.
 
 ## Layout
 
@@ -152,6 +180,10 @@ newlines), ordered by \`posted_at\`, with \`body\` always last:
 - \`deleted\`: Deleted posts with remaining replies stay as placeholders with \`"deleted":true\` and \`"body":""\`. Deleted posts without replies are omitted.
 - Agent answers contain only the final answer text (work logs, tool results, and approvals are omitted).
 `;
+
+function unavailable() {
+  return new LocalError("not_found", "The conversation is unavailable.", 404);
+}
 
 function accessLost(error: unknown) {
   return error instanceof LocalError && [403, 404].includes(error.status);
@@ -193,7 +225,10 @@ function replaceInvalidPathChars(raw: string) {
 }
 
 export function safePathSegment(raw: string) {
-  const cleaned = replaceInvalidPathChars(raw).replace(/^\.+/, "").trim();
+  const cleaned = replaceInvalidPathChars(raw)
+    .trim()
+    .replace(/^\.+/, "")
+    .trim();
   return cleaned || "default";
 }
 
@@ -302,17 +337,17 @@ function postLineFromLegacyPost(
     id: p.id,
     parent_id: p.parentThreadId,
     channel_id: p.channelId,
-    author: p.authorName ?? p.authorId,
+    author: p.authorName ?? p.authorId ?? "Unknown",
     agent: p.authorAgent ?? (assistant ? "Agent" : null),
     ai_thread_id: aiThreadId,
-    posted_at: isoDate(p.createdAt),
+    posted_at: isoDate(p.publishedAt ?? p.createdAt),
     edited_at: p.editedAt ? isoDate(p.editedAt) : null,
     visibility: p.isPrivate ? "private" : "public",
     type: p.type ?? "thread",
     issue: null,
     shared_from: deleted ? null : sourceId,
     deleted,
-    body,
+    body: offlineMarkdown(body),
   };
 }
 
@@ -321,6 +356,7 @@ function cacheMessageFromPostLine(
   targetAiThreadId: string,
   hasRepliesInThread: boolean,
   channel: StoredChannel | null,
+  authorId: string,
 ): CacheMessage {
   const shared = channel?.shared_locations?.[line.id];
   // 04 13-13: agent replies in this AI thread are assistant; owner's root/prompts
@@ -338,9 +374,10 @@ function cacheMessageFromPostLine(
     metadata: {
       thread_id: line.id,
       parent_id: line.parent_id,
-      author: line.author,
+      author: authorId,
       agent: line.agent,
       posted_at: line.posted_at,
+      edited_at: line.edited_at,
       visibility: line.visibility,
       kind: assistant
         ? "answer"
@@ -414,6 +451,15 @@ export class ConversationCache {
   private inMemoryMigrated = false;
   private lastAutomaticIds = new Set<string>();
   private syncingIds = new Set<string>();
+  // IDs for the just-authorized replay only. A JSONL author is a display
+  // name and must never establish the identity of an AI session owner.
+  private readonly replayAuthors = new Map<
+    string,
+    { version: string; id: string }
+  >();
+  // Disk alone, including a copied device profile, cannot grant link access.
+  // Retain only digests of link-bearing lines from the last successful read.
+  private readonly linkedVersions = new Map<string, string>();
   private threadFiles = new Map<string, string>();
   private channelDirs = new Map<string, string>();
   private onProtocolReady?: () => void;
@@ -593,6 +639,7 @@ export class ConversationCache {
         }
       }
     }
+    if (this.isMigrated()) return null;
     const legacy = join(this.legacyDir, `${hash(threadId)}.jsonl`);
     if ((await stat(legacy).catch(() => null))?.isFile()) return legacy;
     return null;
@@ -636,36 +683,64 @@ export class ConversationCache {
     const newPath = join(this.dir, ".roots.json");
     const raw = await readFile(newPath, "utf8").catch(() => null);
     if (raw !== null) {
-      return z.array(root).parse(JSON.parse(raw));
+      return z.array(root).parse(JSON.parse(raw)).map(discoveryRoot);
     }
+    if (this.isMigrated()) return [];
     // Upgrade fallback: before first refresh completes, preserve legacy roots.
     const legacyRaw = await readFile(
       join(this.legacyDir, "roots.json"),
       "utf8",
     ).catch(() => "[]");
-    return z.array(root).parse(JSON.parse(legacyRaw));
+    const candidates = z
+      .array(root)
+      .parse(JSON.parse(legacyRaw))
+      .map(discoveryRoot);
+    const verified: RemoteRoot[] = [];
+    for (const item of candidates) {
+      const [first] = await this.history(item.id);
+      if (
+        first?.metadata.thread_id === item.id &&
+        first.content[0]?.text === item.body
+      )
+        verified.push(item);
+    }
+    return verified;
   }
 
   private async listRemoteRoots() {
-    return z
-      .object({ threads: z.array(root) })
-      .parse(await this.call("thread.listAgentRoots", {})).threads;
+    const result = z
+      .object({
+        threads: z.array(root.extend({ authorId: z.string().nullish() })),
+      })
+      .parse(await this.call("thread.listAgentRoots", {}));
+    return result.threads
+      .filter((t) => t.authorId === undefined || t.authorId === this.owner)
+      .map((t) => discoveryRoot(root.parse(t)));
   }
 
   async remoteRoot(id: string) {
-    const cached = (await this.roots()).find((thread) => thread.id === id);
-    if (cached) return cached;
     return this.serial(async () => {
       await this.authenticated();
-      return (await this.listRemoteRoots()).find((thread) => thread.id === id);
+      const current = (await this.listRemoteRoots()).find(
+        (thread) => thread.id === id,
+      );
+      if (!current) await this.forgetConversation(id);
+      return current;
     });
   }
 
+  // Local projection only. Imported runs call authenticated + cacheThread
+  // inside one serial operation before reading; a failed fetch must propagate.
   async history(id: string): Promise<CacheMessage[]> {
     const filePath = await this.threadFilePath(id);
     if (!filePath) return [];
-    const raw = await readFile(filePath, "utf8").catch(() => "");
-    if (!raw.trim()) return [];
+    const raw = await readFile(filePath, "utf8");
+    if (!raw.trim())
+      throw new LocalError(
+        "cache_incomplete",
+        "Conversation download is incomplete.",
+        409,
+      );
     const lines = raw.split("\n").filter(Boolean);
 
     const parsedNew: CachePostLine[] = [];
@@ -688,29 +763,68 @@ export class ConversationCache {
       }
     }
 
-    const first = parsedNew[0];
-    if (first) {
-      const hasAiTag = parsedNew.some((l) => l.ai_thread_id === id);
-      const relevant = parsedNew
-        .filter((l) => {
-          if (l.deleted) return false;
-          if (hasAiTag) return l.ai_thread_id === id || l.id === id;
-          return true;
-        })
+    if (parsedNew.length) {
+      if (dirname(filePath) === this.legacyDir) return [];
+      const selected = conversationLines(parsedNew, id);
+      const root = selected.find((line) => line.id === id);
+      if (!root || root.deleted) return [];
+      const meta = await this.readChannelMeta(root.channel_id);
+      if (
+        !meta ||
+        dirname(dirname(filePath)) !== (await this.channelDirPath(meta.id))
+      )
+        throw unavailable();
+      if (meta.status !== "ready")
+        throw new LocalError(
+          "cache_syncing",
+          "Conversation download is incomplete.",
+          409,
+        );
+      const relevant = selected
+        .filter((line) => !line.deleted)
         .sort(comparePostLines);
-      const hasReplies = relevant.some((l) => l.id !== id);
-      const meta = await this.readChannelMeta(first.channel_id);
-      return relevant.map((l) =>
-        cacheMessageFromPostLine(
-          l,
+      return relevant.map((line) => {
+        const identity = this.replayAuthors.get(line.id);
+        const linked = hasCacheAddress(line.body);
+        const version = identity || linked ? hash(serializePostLine(line)) : "";
+        const authorId = identity?.version === version ? identity.id : "";
+        if (linked && this.linkedVersions.get(line.id) !== version)
+          line.body = offlineMarkdown(line.body);
+        return cacheMessageFromPostLine(
+          line,
           id,
-          hasReplies,
-          meta?.id === l.channel_id && meta.status === "ready" ? meta : null,
-        ),
-      );
+          relevant.length > 1,
+          meta,
+          authorId,
+        );
+      });
     }
 
-    return parsedLegacy.sort(compareMessages);
+    // Before migration the per-account store used one file per root. Never
+    // replay unverified assistant content or attach an unrelated legacy file.
+    const initial = parsedLegacy.find((m) => m.metadata.thread_id === id);
+    if (!initial || initial.metadata.parent_id || initial.role !== "user")
+      return [];
+    const allowed = new Set([id]);
+    return parsedLegacy.sort(compareMessages).filter((message) => {
+      const m = message.metadata;
+      if (
+        message.role !== "user" ||
+        m.agent ||
+        m.shared_from ||
+        m.shared_from_location ||
+        (m.thread_id !== id &&
+          (!m.parent_id || !allowed.has(m.parent_id) || m.kind === "thread"))
+      )
+        return false;
+      // Old account-local records remain available offline for display.
+      // Their author field has no authenticated identity semantics.
+      m.author = "";
+      for (const part of message.content)
+        part.text = offlineMarkdown(part.text);
+      allowed.add(m.thread_id);
+      return true;
+    });
   }
 
   async size(): Promise<number> {
@@ -730,14 +844,20 @@ export class ConversationCache {
   }
 
   serial<T>(fn: () => Promise<T>): Promise<T> {
-    const task = this.work.then(() => {
-      if (this.closed)
-        throw new LocalError(
-          "session_closed",
-          "The desktop session has ended.",
-        );
-      return fn();
-    });
+    const task = this.work
+      .then(() => {
+        if (this.closed)
+          throw new LocalError(
+            "session_closed",
+            "The desktop session has ended.",
+          );
+        return fn();
+      })
+      .catch(async (error: unknown) => {
+        this.linkedVersions.clear();
+        if (isUnauthenticated(error)) await this.clearProjection();
+        throw error;
+      });
     this.work = task.then(
       () => {},
       () => {},
@@ -769,13 +889,63 @@ export class ConversationCache {
         (error instanceof LocalError && error.code === "wrong_account")
       ) {
         // 04 13-12: remove session cache when signed out or account changed.
-        await rm(this.dir, { recursive: true, force: true }).catch(() => {});
-        await rm(this.legacyDir, { recursive: true, force: true }).catch(
-          () => {},
-        );
+        await this.clearProjection();
       }
       throw error;
     }
+  }
+
+  private async clearProjection() {
+    this.replayAuthors.clear();
+    this.linkedVersions.clear();
+    this.threadFiles.clear();
+    this.channelDirs.clear();
+    this.syncingIds.clear();
+    this.lastAutomaticIds.clear();
+    this.db?.prepare("DELETE FROM remote_replies").run();
+    this.saveState(0, null, true);
+    await rm(this.dir, { recursive: true, force: true });
+    await rm(this.legacyDir, { recursive: true, force: true });
+  }
+
+  private async forgetRoots(remove: (root: RemoteRoot) => boolean) {
+    const roots = await this.roots();
+    const kept = roots.filter((row) => !remove(row));
+    if (kept.length !== roots.length)
+      await writeAtomic(join(this.dir, ".roots.json"), JSON.stringify(kept));
+  }
+
+  private async forgetConversation(id: string) {
+    this.db
+      ?.prepare("DELETE FROM remote_replies WHERE thread_id=? OR id=?")
+      .run(id, id);
+    await this.forgetRoots((row) => row.id === id);
+    const file = await this.threadFilePath(id);
+    if (!file) return;
+    if (dirname(file) === this.legacyDir) {
+      await rm(file, { force: true });
+      return;
+    }
+    const lines = await this.readThreadLines(file);
+    const scoped = new Set(conversationLines(lines, id).map((line) => line.id));
+    const keep = lines.filter(
+      (line) =>
+        line.id !== id && line.ai_thread_id !== id && !scoped.has(line.id),
+    );
+    if (keep.length === lines.length) return;
+    const dir = dirname(dirname(file));
+    const meta = await this.readChannelMeta(lines[0]?.channel_id ?? "");
+    if (!meta || (await this.channelDirPath(meta.id)) !== dir) return;
+    this.dropDownloadedReplies([...scoped]);
+    const keptIds = new Set(keep.map((line) => line.id));
+    for (const line of lines)
+      if (!keptIds.has(line.id)) {
+        delete meta.shared_locations?.[line.id];
+        delete meta.shared_roots?.[line.id];
+      }
+    await this.writeThreadLines(dir, basename(file, ".jsonl"), keep);
+    if (meta.status === "ready")
+      await this.writeReadyMeta(dir, meta, meta.shared_locations ?? {});
   }
 
   private async ensureReadme() {
@@ -815,6 +985,12 @@ export class ConversationCache {
   }
 
   private async removeChannelDir(channelId: string) {
+    await this.forgetRoots((row) => row.channelId === channelId);
+    this.db
+      ?.prepare(
+        "DELETE FROM remote_replies WHERE thread_id IN (SELECT id FROM threads WHERE json_extract(data, '$.channelId')=?)",
+      )
+      .run(channelId);
     const suffix = `--${safePathSegment(channelId)}`;
     const folders = await readdir(this.channelsDir).catch(() => []);
     for (const folder of folders) {
@@ -840,20 +1016,19 @@ export class ConversationCache {
       "threads",
       `${safePathSegment(rootId)}.jsonl`,
     );
+    if (!lines.length || this.threadFiles.has(rootId)) {
+      for (const [tid, path] of this.threadFiles)
+        if (path === filePath) this.threadFiles.delete(tid);
+    }
     if (!lines.length) {
       await rm(filePath, { force: true });
-      for (const [tid, path] of this.threadFiles) {
-        if (path === filePath) this.threadFiles.delete(tid);
-      }
       return;
     }
     const sorted = [...lines].sort(comparePostLines);
     const content = `${sorted.map(serializePostLine).join("\n")}\n`;
     await writeAtomic(filePath, content);
-    this.threadFiles.set(rootId, filePath);
     for (const line of sorted) {
       this.threadFiles.set(line.id, filePath);
-      if (line.ai_thread_id) this.threadFiles.set(line.ai_thread_id, filePath);
     }
   }
 
@@ -889,7 +1064,22 @@ export class ConversationCache {
     );
   }
 
-  private async exportChannelFull(channelId: string): Promise<number | null> {
+  private validateEntry(entry: CacheExportEntry, channelId: string) {
+    const { post, authorId } = entry;
+    if (
+      post.channel_id !== channelId ||
+      (post.visibility === "private" &&
+        authorId !== undefined &&
+        authorId !== this.owner)
+    )
+      throw new LocalError(
+        "cache_mismatch",
+        "Unexpected conversation scope.",
+        409,
+      );
+  }
+
+  private async exportChannelFull(channelId: string, expected?: Post) {
     if (this.closed) return null;
     this.syncingIds.add(channelId);
     let cursor: { postedAt: string; id: string } | undefined;
@@ -897,19 +1087,32 @@ export class ConversationCache {
     let lastContext: CacheChannelContext | null = null;
     let changeCursor: number | null = null;
     const shared: SharedLocations = {};
+    const sharedRoots: Record<string, string> = {};
     const byRoot = new Map<string, Map<string, CachePostLine>>();
+    const authors = new Map<string, string>();
     const seenCursors = new Set<string>();
 
     try {
       do {
         if (this.closed) return null;
-        const page = cacheCommands.exportChannel.output.parse(
-          await this.call(cacheCommands.exportChannel.name, {
+        const request = cacheCommands.exportChannel;
+        const page = request.output.parse(
+          await this.call(request.name, {
             channelId,
             ...(cursor ? { cursor } : {}),
             limit: 200,
+          }).catch(async (error: unknown) => {
+            if (
+              accessLost(error) &&
+              !isCommandUnsupported(error, request.name)
+            ) {
+              await this.removeChannelDir(channelId);
+              this.removeChosenChannel(channelId);
+            }
+            throw error;
           }),
         );
+        if (page.channel.id !== channelId) throw unavailable();
         if (!lastMeta) {
           lastMeta = page.channel;
           changeCursor = page.cursor;
@@ -924,12 +1127,39 @@ export class ConversationCache {
         }
         lastContext = page.context;
         for (const entry of page.posts) {
+          this.validateEntry(entry, channelId);
+          if (
+            expected?.id === entry.post.id &&
+            (entry.post.deleted ||
+              (entry.authorId !== undefined &&
+                entry.authorId !== expected.authorId) ||
+              (entry.agentPostKind !== undefined &&
+                entry.agentPostKind !== (expected.agentPostKind ?? null)) ||
+              (expected.rootId && entry.rootId !== expected.rootId) ||
+              (expected.agentPostKind === "thread" &&
+                entry.post.ai_thread_id !== expected.id))
+          )
+            throw unavailable();
           let map = byRoot.get(entry.rootId);
           if (!map) {
             map = new Map();
             byRoot.set(entry.rootId, map);
           }
           map.set(entry.post.id, entry.post);
+          if (
+            expected &&
+            (entry.post.ai_thread_id === expected.id ||
+              entry.post.id === expected.id)
+          ) {
+            const author =
+              entry.authorId ??
+              (entry.post.id === expected.id ? expected.authorId : null);
+            if (author) authors.set(entry.post.id, author);
+            else authors.delete(entry.post.id);
+          }
+          delete shared[entry.post.id];
+          if (entry.post.shared_from) sharedRoots[entry.post.id] = entry.rootId;
+          else delete sharedRoots[entry.post.id];
           if (entry.post.shared_from && entry.sharedFromLocation) {
             shared[entry.post.id] = {
               source: entry.post.shared_from,
@@ -945,16 +1175,42 @@ export class ConversationCache {
         }
       } while (cursor);
 
-      if (!lastMeta || this.closed) return changeCursor;
-      const chDir = await this.ensureChannelDir(lastMeta);
+      if (!lastMeta || this.closed || changeCursor === null) return null;
+      const meta: StoredChannel = {
+        ...lastMeta,
+        projection: 1,
+        shared_roots: sharedRoots,
+        shared_locations: shared,
+      };
+      const download: Download = { byRoot, context: lastContext, authors };
+      // An earlier page may already be stale by the time the last arrives.
+      // Reconcile dependencies from the start cursor before marking it ready.
+      if (seenCursors.size) {
+        const applied = await this.applyChanges(
+          new Map([[channelId, meta]]),
+          changeCursor,
+          download,
+        );
+        if (applied.revoked.includes(channelId)) throw unavailable();
+        if (applied.resync.length)
+          throw new LocalError(
+            "cache_syncing",
+            "Conversation changed during download.",
+            409,
+          );
+        changeCursor = applied.cursor;
+      } else await this.authenticated();
+      const chDir = await this.ensureChannelDir(meta);
+      for (const [id, path] of this.threadFiles)
+        if (path.startsWith(`${chDir}/`)) this.threadFiles.delete(id);
       await writeAtomic(
         join(chDir, "context.md"),
-        formatContextMd(lastContext),
+        formatContextMd(download.context),
       );
 
       const keepFiles = new Set<string>();
       for (const [rootId, map] of byRoot) {
-        if (this.closed) return changeCursor;
+        if (this.closed) return null;
         const lines = [...map.values()];
         await this.writeThreadLines(chDir, rootId, lines);
         keepFiles.add(`${safePathSegment(rootId)}.jsonl`);
@@ -969,16 +1225,117 @@ export class ConversationCache {
         }
       }
 
-      await this.writeReadyMeta(chDir, lastMeta, shared);
-      return changeCursor;
+      this.pruneDownloadedReplies(channelId, byRoot);
+      await this.writeReadyMeta(chDir, meta, meta.shared_locations ?? {});
+      for (const group of byRoot.values())
+        for (const line of group.values()) this.acceptLinks(line);
+      if (expected) {
+        const current = expected.rootId
+          ? byRoot.get(expected.rootId)?.get(expected.id)
+          : [...byRoot.values()]
+              .map((group) => group.get(expected.id))
+              .find(Boolean);
+        if (
+          !current ||
+          current.deleted ||
+          (expected.agentPostKind === "thread" &&
+            current.ai_thread_id !== expected.id)
+        )
+          throw unavailable();
+        const group =
+          byRoot.get(expected.rootId ?? expected.id) ??
+          [...byRoot.values()].find((group) => group.has(expected.id));
+        if (group) this.setReplayAuthors(expected.id, group.values(), authors);
+        return { cursor: changeCursor, current };
+      }
+      return { cursor: changeCursor, current: undefined };
     } finally {
       this.syncingIds.delete(channelId);
     }
   }
 
+  private acceptLinks(line: CachePostLine) {
+    if (!line.deleted && hasCacheAddress(line.body))
+      this.linkedVersions.set(line.id, hash(serializePostLine(line)));
+  }
+
+  private setReplayAuthors(
+    id: string,
+    lines: Iterable<CachePostLine>,
+    authors: ReadonlyMap<string, string>,
+  ) {
+    for (const line of lines) {
+      const author = authors.get(line.id);
+      if (
+        author &&
+        !line.deleted &&
+        (line.id === id || line.ai_thread_id === id)
+      )
+        this.replayAuthors.set(line.id, {
+          id: author,
+          version: hash(serializePostLine(line)),
+        });
+    }
+  }
+
+  // A direct restore may finish without the background SQLite mirror running.
+  // Prune withdrawn copies immediately, without touching local prompts or runs.
+  private pruneDownloadedReplies(
+    channelId: string,
+    byRoot: Download["byRoot"],
+  ) {
+    if (!this.db) return;
+    const replies = this.db
+      .prepare(`SELECT id, thread_id, json_extract(data,'$.body') AS body FROM remote_replies WHERE thread_id IN
+      (SELECT id FROM threads WHERE json_extract(data, '$.channelId')=?)`)
+      .all(channelId);
+    if (!replies.length) return;
+    const remove = new Map(replies.map((row) => [String(row.id), row]));
+    const kept: CachePostLine[] = [];
+    for (const group of byRoot.values())
+      for (const line of group.values())
+        if (
+          !line.deleted &&
+          remove.get(line.id)?.thread_id === line.ai_thread_id &&
+          remove.get(line.id)?.body === line.body &&
+          group.has(line.ai_thread_id ?? "")
+        ) {
+          remove.delete(line.id);
+          kept.push(line);
+        }
+    this.dropDownloadedReplies([...remove.keys()]);
+    this.updateDownloadedParents(kept);
+  }
+
+  // A withdrawn parent does not withdraw an independently readable reply.
+  // Only reconcile existing copies in this exact AI session, never local runs.
+  private updateDownloadedParents(lines: CachePostLine[]) {
+    if (!this.db || !lines.length) return;
+    this.db
+      .prepare(`UPDATE remote_replies
+      SET data = json_set(data, '$.parentId', json_extract(p.value, '$[2]'))
+      FROM json_each(?) AS p
+      WHERE remote_replies.id = json_extract(p.value, '$[0]')
+      AND remote_replies.thread_id = json_extract(p.value, '$[1]')
+      AND json_extract(data, '$.parentId') IS NOT json_extract(p.value, '$[2]')`)
+      .run(
+        JSON.stringify(lines.map((p) => [p.id, p.ai_thread_id, p.parent_id])),
+      );
+  }
+
+  private dropDownloadedReplies(ids: string[]) {
+    if (!ids.length || !this.db) return;
+    this.db
+      .prepare(
+        "DELETE FROM remote_replies WHERE id IN (SELECT value FROM json_each(?))",
+      )
+      .run(JSON.stringify(ids));
+  }
+
   private async applyChanges(
     ready: Map<string, StoredChannel>,
     cursor: number,
+    download?: Download,
   ): Promise<{ cursor: number; revoked: string[]; resync: string[] }> {
     const result = cacheCommands.listChanges.output.parse(
       await this.call(cacheCommands.listChanges.name, {
@@ -987,59 +1344,113 @@ export class ConversationCache {
       }),
     );
 
+    await this.authenticated();
     for (const chId of result.revokedChannelIds) {
+      if (!ready.has(chId)) continue;
       ready.delete(chId);
       await this.removeChannelDir(chId);
       this.removeChosenChannel(chId);
     }
 
-    // A source can be renamed or become unreadable with no destination post edit.
-    const updates = new Map(result.channels.map((meta) => [meta.id, meta]));
-    function change(
-      channelId: string,
-      id: string,
-      source: string | null,
-      location?: DataContextLocation,
-    ) {
-      const meta = ready.get(channelId);
-      if (!meta) return;
-      const current = meta.shared_locations?.[id];
-      if (source && location) {
-        if (
-          current?.source === source &&
-          isDeepStrictEqual(current.location, location)
-        )
-          return;
-        meta.shared_locations ??= {};
-        meta.shared_locations[id] = { source, location };
-      } else {
-        if (!current) return;
-        delete meta.shared_locations?.[id];
-      }
-      if (!updates.has(channelId)) updates.set(channelId, meta);
+    // sharedChanges is a snapshot of the visible share links, even on an
+    // idle poll. Reconcile removed edges as well as explicit nulls.
+    const updates = new Set<string>();
+    for (const next of result.channels) {
+      const meta = ready.get(next.id);
+      if (!meta) continue;
+      delete meta.location;
+      Object.assign(meta, next);
+      updates.add(next.id);
     }
-    for (const del of result.deletedPosts) change(del.channelId, del.id, null);
-    for (const { post, sharedFromLocation } of result.upsertPosts)
-      change(post.channel_id, post.id, post.shared_from, sharedFromLocation);
-    for (const sc of result.sharedChanges)
-      change(sc.channelId, sc.id, sc.sharedFrom, sc.sharedFromLocation);
-
-    for (const meta of updates.values()) {
-      if (this.closed) break;
-      const current = ready.get(meta.id);
-      if (!current) continue;
-      const dir = await this.ensureChannelDir(meta);
-      await this.writeReadyMeta(dir, meta, current.shared_locations ?? {});
+    const links = new Map(result.sharedChanges.map((sc) => [sc.id, sc]));
+    for (const entry of result.upsertPosts) {
+      const { post, rootId, sharedFromLocation } = entry;
+      if (!ready.has(post.channel_id)) continue;
+      this.validateEntry(entry, post.channel_id);
+      if (download) {
+        if (entry.authorId) download.authors.set(post.id, entry.authorId);
+        else download.authors.delete(post.id);
+      }
+      if (!links.has(post.id) && post.shared_from)
+        links.set(post.id, {
+          id: post.id,
+          rootId,
+          channelId: post.channel_id,
+          sharedFrom: post.shared_from,
+          sharedFromLocation,
+        });
+    }
+    for (const meta of ready.values()) {
+      if (result.resyncChannelIds.includes(meta.id)) continue;
+      for (const [id, rootId] of Object.entries(meta.shared_roots ?? {})) {
+        if (!links.has(id))
+          links.set(id, { id, channelId: meta.id, rootId, sharedFrom: null });
+      }
+    }
+    for (const {
+      channelId,
+      rootId,
+      id,
+      sharedFrom,
+      sharedFromLocation,
+    } of links.values()) {
+      const meta = ready.get(channelId);
+      if (!meta) continue;
+      const next =
+        sharedFrom && sharedFromLocation
+          ? { source: sharedFrom, location: sharedFromLocation }
+          : undefined;
+      if (
+        meta.shared_roots?.[id] === (sharedFrom ? rootId : undefined) &&
+        isDeepStrictEqual(meta.shared_locations?.[id], next)
+      )
+        continue;
+      if (sharedFrom) {
+        meta.shared_roots ??= {};
+        meta.shared_roots[id] = rootId;
+      } else delete meta.shared_roots?.[id];
+      if (next) {
+        meta.shared_locations ??= {};
+        meta.shared_locations[id] = next;
+      } else delete meta.shared_locations?.[id];
+      updates.add(channelId);
     }
 
     for (const item of result.contexts) {
       if (this.closed) break;
+      if (!ready.has(item.channelId)) continue;
+      if (download) {
+        download.context = item.context;
+        continue;
+      }
       const chDir = await this.channelDirPath(item.channelId);
       if (!chDir) continue;
-      await writeAtomic(
-        join(chDir, "context.md"),
-        formatContextMd(item.context),
-      );
+      const file = join(chDir, "context.md");
+      const content = formatContextMd(item.context);
+      if ((await readFile(file, "utf8").catch(() => null)) !== content)
+        await writeAtomic(file, content);
+    }
+
+    // A newly hidden link changes the body, not the ID. A downloaded reply
+    // from an earlier grant must not outlive the projected replacement.
+    if (this.db && !download) {
+      const replies = result.upsertPosts
+        .map((entry) => entry.post)
+        .filter(
+          (p) =>
+            !p.deleted &&
+            p.ai_thread_id &&
+            p.id !== p.ai_thread_id &&
+            ready.has(p.channel_id),
+        );
+      if (replies.length) {
+        this.db
+          .prepare(`DELETE FROM remote_replies WHERE id IN (
+          SELECT r.id FROM json_each(?) p JOIN remote_replies r ON r.id=json_extract(p.value,'$[0]')
+          WHERE json_extract(r.data,'$.body') IS NOT json_extract(p.value,'$[1]'))`)
+          .run(JSON.stringify(replies.map((p) => [p.id, p.body])));
+        this.updateDownloadedParents(replies);
+      }
     }
 
     // Group post mutations by (channelId, rootId).
@@ -1051,6 +1462,14 @@ export class ConversationCache {
       upsertsByGroup.set(key, list);
     }
 
+    this.dropDownloadedReplies([
+      ...result.deletedPosts
+        .filter((del) => ready.has(del.channelId))
+        .map((del) => del.id),
+      ...result.upsertPosts
+        .filter(({ post }) => ready.has(post.channel_id) && post.deleted)
+        .map(({ post }) => post.id),
+    ]);
     const deletesByGroup = new Map<string, Set<string>>();
     const deletesWithoutRoot = new Map<string, Set<string>>();
     for (const del of result.deletedPosts) {
@@ -1067,7 +1486,7 @@ export class ConversationCache {
     }
 
     const sharedByGroup = new Map<string, Map<string, string | null>>();
-    for (const sc of result.sharedChanges) {
+    for (const sc of links.values()) {
       const key = `${sc.channelId}\0${sc.rootId}`;
       const map = sharedByGroup.get(key) ?? new Map();
       map.set(sc.id, sc.sharedFrom);
@@ -1085,6 +1504,7 @@ export class ConversationCache {
       const sep = key.indexOf("\0");
       const channelId = key.slice(0, sep);
       const rootId = key.slice(sep + 1);
+      if (!ready.has(channelId)) continue;
       const chDir = await this.channelDirPath(channelId);
       if (!chDir) continue;
 
@@ -1093,8 +1513,9 @@ export class ConversationCache {
         "threads",
         `${safePathSegment(rootId)}.jsonl`,
       );
-      const existing = await this.readThreadLines(filePath);
-      const byId = new Map(existing.map((l) => [l.id, l]));
+      const byId = download
+        ? (download.byRoot.get(rootId) ?? new Map<string, CachePostLine>())
+        : new Map((await this.readThreadLines(filePath)).map((l) => [l.id, l]));
       let dirty = false;
 
       for (const delId of deletesByGroup.get(key) ?? []) {
@@ -1102,8 +1523,10 @@ export class ConversationCache {
       }
 
       for (const entry of upsertsByGroup.get(key) ?? []) {
-        byId.set(entry.post.id, entry.post);
-        dirty = true;
+        if (!isDeepStrictEqual(byId.get(entry.post.id), entry.post)) {
+          byId.set(entry.post.id, entry.post);
+          dirty = true;
+        }
       }
 
       for (const [postId, nextSharedFrom] of sharedByGroup.get(key) ?? []) {
@@ -1115,13 +1538,20 @@ export class ConversationCache {
       }
 
       if (dirty) {
-        await this.writeThreadLines(chDir, rootId, [...byId.values()]);
+        if (download) download.byRoot.set(rootId, byId);
+        else await this.writeThreadLines(chDir, rootId, [...byId.values()]);
       }
     }
 
     // Handle deletes where rootId was unknown (e.g. hard-deleted row).
     for (const [channelId, ids] of deletesWithoutRoot) {
       if (this.closed) break;
+      if (!ready.has(channelId)) continue;
+      if (download) {
+        for (const group of download.byRoot.values())
+          for (const id of ids) group.delete(id);
+        continue;
+      }
       const chDir = await this.channelDirPath(channelId);
       if (!chDir) continue;
       const files = await readdir(join(chDir, "threads")).catch(() => []);
@@ -1137,6 +1567,15 @@ export class ConversationCache {
       }
     }
 
+    for (const id of updates) {
+      const meta = ready.get(id);
+      if (!meta || this.closed || this.syncingIds.has(id)) continue;
+      const dir = await this.ensureChannelDir(meta);
+      await this.writeReadyMeta(dir, meta, meta.shared_locations ?? {});
+    }
+    if (!download && !this.closed)
+      for (const { post } of result.upsertPosts)
+        if (ready.has(post.channel_id)) this.acceptLinks(post);
     return {
       cursor: result.cursor,
       revoked: result.revokedChannelIds,
@@ -1191,30 +1630,75 @@ export class ConversationCache {
   }
 
   async cacheThread(id: string, locations?: Locations) {
-    const { thread } = z
-      .object({ thread: post })
-      .parse(await this.call("thread.get", { threadId: id }));
-    // An AI side thread can live inside a different top-level JSONL file.
-    // Use the canonical export so restoring the side cannot overwrite its siblings.
-    if (this.workspace && !locations) {
-      try {
-        await this.exportChannelFull(thread.channelId);
-        return thread;
-      } catch (error) {
-        if (!isCommandUnsupported(error, cacheCommands.exportChannel.name))
-          throw error;
+    this.replayAuthors.clear();
+    this.linkedVersions.clear();
+    try {
+      const { thread } = z
+        .object({ thread: post })
+        .parse(await this.call("thread.get", { threadId: id }));
+      // Reading a public discussion is independent of who posted it. Only
+      // its author can restore an AI session or read a private post.
+      const mine = thread.authorId === this.owner;
+      if (
+        thread.id !== id ||
+        thread.deletedAt ||
+        (thread.isPrivate && !mine) ||
+        (!locations &&
+          (thread.agentPostKind
+            ? thread.agentPostKind !== "thread" || !mine
+            : thread.authorAgent && !mine))
+      )
+        throw unavailable();
+
+      // A side can live in another root's JSONL. The export, not thread.get
+      // or a raw reply list, authorizes projected answers.
+      if (!locations && (this.workspace || thread.rootId)) {
+        try {
+          const snapshot = await this.exportChannelFull(
+            thread.channelId,
+            thread,
+          );
+          if (!snapshot?.current || this.closed)
+            throw new LocalError(
+              "session_closed",
+              "The desktop session has ended.",
+            );
+          // A source can be withdrawn between thread.get and the export.
+          const { current } = snapshot;
+          return {
+            ...thread,
+            parentThreadId: current.parent_id,
+            body: current.body,
+            source:
+              current.shared_from === thread.source?.id ? thread.source : null,
+          };
+        } catch (error) {
+          if (!isCommandUnsupported(error, cacheCommands.exportChannel.name))
+            throw error;
+        }
       }
+      return await this.legacyThread(thread, locations ?? new Map());
+    } catch (error) {
+      this.linkedVersions.clear();
+      if (isUnauthenticated(error)) await this.clearProjection();
+      else if (accessLost(error)) await this.forgetConversation(id);
+      throw error;
     }
-    locations ??= new Map();
+  }
+
+  private async legacyThread(thread: Post, locations: Locations) {
+    const id = thread.id;
     const posts = new Map<string, Post>([[id, thread]]);
     const parents = thread.replyCount ? [id] : [];
     for (const parent of parents) {
       for (const child of await this.page("thread.listReplies", {
         threadId: parent,
       })) {
-        if (posts.has(child.id)) continue;
         if (
-          thread.agentPostKind === "thread" &&
+          posts.has(child.id) ||
+          child.parentThreadId !== parent ||
+          child.channelId !== thread.channelId ||
+          (child.isPrivate && child.authorId !== this.owner) ||
           child.agentPostKind === "thread"
         )
           continue;
@@ -1225,10 +1709,22 @@ export class ConversationCache {
     const location = await this.channelLocation(thread.channelId, locations);
     const existingMeta = await this.readChannelMeta(thread.channelId);
     const shared = { ...existingMeta?.shared_locations };
+    // Raw legacy replies have no dependency receipts. A server with workspace
+    // or tree metadata cannot establish their safety through listReplies.
+    const unverified = !!(
+      this.workspace ||
+      thread.rootId ||
+      [...posts.values()].some((p) => p.shared || p.source)
+    );
     const lines: CachePostLine[] = [];
     for (const p of posts.values()) {
       delete shared[p.id];
-      if (p.deletedAt) continue;
+      if (
+        p.deletedAt ||
+        (unverified &&
+          (p.agentPostKind === "answer" || (!p.agentPostKind && p.authorAgent)))
+      )
+        continue;
       let sourceId: string | null = null;
       if (p.shared && p.source) {
         try {
@@ -1246,8 +1742,9 @@ export class ConversationCache {
       const aiTag = thread.agentPostKind === "thread" ? thread.id : null;
       lines.push(postLineFromLegacyPost(p, aiTag, sourceId));
     }
-    lines.sort(comparePostLines);
-    if (this.closed) return thread;
+    if (this.closed)
+      throw new LocalError("session_closed", "The desktop session has ended.");
+    if (this.workspace) await this.authenticated();
     await this.ensureReadme();
     const meta: CacheChannelMeta = existingMeta ?? {
       id: thread.channelId,
@@ -1259,16 +1756,44 @@ export class ConversationCache {
       updated_at: new Date().toISOString(),
     };
     const chDir = await this.ensureChannelDir(meta);
-    if (
-      !existingMeta ||
-      !isDeepStrictEqual(meta.location, location) ||
-      !isDeepStrictEqual(existingMeta.shared_locations ?? {}, shared)
-    ) {
-      await this.writeReadyMeta(chDir, { ...meta, location }, shared);
-    }
     const rootId = thread.rootId ?? thread.id;
+    const file = join(chDir, "threads", `${safePathSegment(rootId)}.jsonl`);
+    const previous = await this.readThreadLines(file);
+    const nextIds = new Set(lines.map((line) => line.id));
+    this.dropDownloadedReplies(
+      conversationLines(previous, id, thread.channelId)
+        .filter((line) => !nextIds.has(line.id))
+        .map((line) => line.id),
+    );
+    // A partial refresh may replace only its own session. Never overwrite a
+    // sibling or keep a removed answer inside the replaced branch.
+    for (const line of previous) {
+      if (
+        line.id === id ||
+        line.ai_thread_id === id ||
+        posts.has(line.id) ||
+        (rootId === id && !line.ai_thread_id)
+      ) {
+        if (!posts.has(line.id)) delete shared[line.id];
+      } else lines.push(line);
+    }
     await this.writeThreadLines(chDir, rootId, lines);
-    return thread;
+    await rm(join(chDir, "context.md"), { force: true });
+    await this.writeReadyMeta(
+      chDir,
+      { ...meta, location, projection: undefined, shared_roots: undefined },
+      shared,
+    );
+    this.setReplayAuthors(
+      id,
+      lines,
+      new Map(
+        [...posts.values()].flatMap((p) =>
+          p.authorId ? [[p.id, p.authorId] as const] : [],
+        ),
+      ),
+    );
+    return { ...thread, body: offlineMarkdown(thread.body) };
   }
 
   private async legacyRefresh(used: string[], latest: RemoteRoot[]) {
@@ -1292,10 +1817,16 @@ export class ConversationCache {
       // location index only from the posts this account can still download.
       const channelId = channelIdFromFolderName(folder);
       const meta = channelId && (await this.readChannelMeta(channelId));
-      if (meta && (meta.location || meta.shared_locations)) {
+      await rm(join(this.channelsDir, folder, "context.md"), { force: true });
+      if (meta) {
         await this.writeReadyMeta(
           join(this.channelsDir, folder),
-          { ...meta, location: undefined },
+          {
+            ...meta,
+            location: undefined,
+            projection: undefined,
+            shared_roots: undefined,
+          },
           {},
         );
       }
@@ -1304,9 +1835,16 @@ export class ConversationCache {
       for (const file of files) {
         if (!file.endsWith(".jsonl")) continue;
         const tid = file.slice(0, -".jsonl".length);
-        if (!allowed.has(tid)) {
-          await rm(join(threadsDir, file), { force: true });
-        }
+        const rows = await this.readThreadLines(join(threadsDir, file));
+        const retained = rows.filter((row) =>
+          allowed.has(row.ai_thread_id ?? tid),
+        );
+        if (retained.length !== rows.length || !retained.length)
+          await this.writeThreadLines(
+            join(this.channelsDir, folder),
+            tid,
+            retained,
+          );
       }
     }
 
@@ -1317,8 +1855,7 @@ export class ConversationCache {
         await this.cacheThread(id, locations);
       } catch (e) {
         if (!accessLost(e)) throw e;
-        const existingFile = await this.threadFilePath(id);
-        if (existingFile) await rm(existingFile, { force: true });
+        // cacheThread removed just this inaccessible conversation.
       }
     }
     await rm(this.legacyDir, { recursive: true, force: true }).catch(() => {});
@@ -1373,6 +1910,8 @@ export class ConversationCache {
 
   async refresh(used: string[] = []) {
     return this.serial(async () => {
+      this.replayAuthors.clear();
+      this.linkedVersions.clear();
       await this.authenticated();
       const latest = await this.listRemoteRoots();
 
@@ -1394,6 +1933,7 @@ export class ConversationCache {
       // Probe whether server supports `cache.exportChannel` / `cache.listChanges`.
       let supportsNewProtocol = true;
       let protocolConfirmed = false;
+      await this.authenticated();
       await this.ensureReadme();
       await writeAtomic(join(this.dir, ".roots.json"), JSON.stringify(latest));
 
@@ -1403,7 +1943,7 @@ export class ConversationCache {
 
       for (const chId of targets) {
         const meta = await this.readChannelMeta(chId);
-        if (meta && meta.status === "ready") ready.set(chId, meta);
+        if (meta?.projection && meta.status === "ready") ready.set(chId, meta);
         else needsExport.push(chId);
       }
 
@@ -1447,7 +1987,8 @@ export class ConversationCache {
       for (const chId of needsExport) {
         if (this.closed) return;
         try {
-          const exportCursor = await this.exportChannelFull(chId);
+          const exportCursor =
+            (await this.exportChannelFull(chId))?.cursor ?? null;
           protocolConfirmed = true;
           if (exportCursor !== null) {
             minExportCursor =
@@ -1545,14 +2086,7 @@ export class ConversationCache {
   }
 
   clear() {
-    return this.serial(async () => {
-      await rm(this.dir, { recursive: true, force: true });
-      await rm(this.legacyDir, { recursive: true, force: true });
-      this.threadFiles.clear();
-      this.channelDirs.clear();
-      this.syncingIds.clear();
-      this.saveState(0, null, true);
-    });
+    return this.serial(() => this.clearProjection());
   }
 
   resumeAfterFailedSignOut() {
@@ -1564,11 +2098,6 @@ export class ConversationCache {
     this.closed = true;
     // Finish any in-flight atomic rename before removing the account directory.
     await this.work;
-    await rm(this.dir, { recursive: true, force: true });
-    await rm(this.legacyDir, { recursive: true, force: true });
-    this.threadFiles.clear();
-    this.channelDirs.clear();
-    this.syncingIds.clear();
-    this.saveState(0, null, true);
+    await this.clearProjection();
   }
 }

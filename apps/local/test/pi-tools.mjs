@@ -525,12 +525,14 @@ test("Plan mode proposes a plan with read-only tools and the next run implements
   const implemented = await finished(implement.runId);
   assert.equal(implemented.answer, "Implemented.");
   const history = requests[1].messages.map((m) => [m.role, m.content]);
-  assert.ok(
-    history.some(
-      ([role, content]) =>
-        role === "assistant" &&
-        String(content).includes("<proposed_plan>\n1. Create plan.txt"),
-    ),
+  const reviewedReference = history.filter(([, content]) =>
+    JSON.stringify(content).includes("1. Create plan.txt"),
+  );
+  assert.equal(reviewedReference.length, 1);
+  assert.equal(reviewedReference[0][0], "user");
+  assert.match(
+    JSON.stringify(reviewedReference[0][1]),
+    /Implement the approved plan/,
   );
   assert.ok(requests[1].tools.some((tool) => tool.function.name === "write"));
   const system = requests[1].messages[0].content;
@@ -832,34 +834,32 @@ test("the Work System harness compacts older context past the model's window and
   const summaryOf = (request) =>
     request.messages.map(said).find((text) => text.includes("<summary>"));
 
-  // 1. Usage reported in the run passes the window. The summary replaces the
-  // first prompt and the recent tool call stays whole.
+  // A large usage reading inside a tool loop cannot retire the active
+  // request. Only completed prior runs may enter a durable summary.
   const first = await finished(runId);
   assert.equal(first.state, "completed", first.error);
   assert.equal(first.answer, "Done.");
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 2);
   assert.deepEqual(
-    requests[2].messages.slice(1).map((m) => m.role),
+    requests[1].messages.slice(1).map((m) => m.role),
     ["user", "assistant", "tool"],
   );
-  assert.match(summaryOf(requests[2]), /<summary>\nSummary 1\.\n<\/summary>/);
+  assert.equal(said(requests[1].messages[1]), "List the folder");
+  assert.equal(summaries, 0);
+  await reply("Say a lot");
+  assert.equal(requests.length, 3);
+  assert.ok(requests[2].messages.some((m) => said(m) === "List the folder"));
+
+  const auto = await reply("Continue");
   const view = await rt.command("local.agent.getRun", {
     threadId,
-    answerId: first.answerId,
+    answerId: auto.answerId,
   });
   assert.ok(view.items.some((i) => i.entry.method === "contextCompaction"));
-
-  // 2. The next run starts from the saved summary.
-  await reply("Say a lot");
-  assert.equal(requests.length, 4);
-  assert.match(summaryOf(requests[3]), /Summary 1\./);
-
-  // 3. A long replayed history passes the window before the model reports usage.
-  // Every earlier run is summarized and the new prompt stays.
-  await reply("Continue");
-  assert.equal(summaries, 2);
+  assert.equal(summaries, 1);
   const continued = requests.at(-1);
-  assert.match(summaryOf(continued), /Summary 2\./);
+  assert.match(summaryOf(continued), /Summary 1\./);
+  assert.match(summaryOf(continued), /List the folder/);
   assert.deepEqual(
     continued.messages.slice(1).map((m) => [m.role, said(m).slice(0, 8)]),
     [
@@ -887,17 +887,24 @@ test("the Work System harness compacts older context past the model's window and
     (await read()).compactions.find((c) => c.id === compaction.id)?.state,
     "completed",
   );
-  assert.equal(summaries, 3);
+  assert.equal(summaries, 2);
   // The composer's context size drops to the summary until the next run.
   const compacted = (await read()).runs.at(-1).contextUsage;
-  assert.ok(compacted.last.totalTokens < 100, JSON.stringify(compacted));
+  assert.equal(compacted.modelContextWindow, null);
+  assert.equal(compacted.remainingPercent, null);
+  assert.ok(
+    compacted.last.totalTokens > 0 &&
+      compacted.last.totalTokens < auto.contextUsage.last.totalTokens,
+    JSON.stringify(compacted),
+  );
   await reply("Final");
   const final = requests.at(-1);
   assert.deepEqual(
     final.messages.slice(1).map((m) => m.role),
     ["user", "user"],
   );
-  assert.match(summaryOf(final), /Summary 3\./);
+  assert.match(summaryOf(final), /Summary 2\./);
+  assert.match(summaryOf(final), /List the folder/);
   assert.equal(said(final.messages.at(-1)), "Final");
 });
 

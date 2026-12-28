@@ -1,237 +1,295 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   MarkdownFileProvider,
   MarkdownView,
   useMarkdownFiles,
 } from "@work-system/markdown";
-import { firstLine } from "@work-system/markdown/first-line";
 import { contextCommands } from "@work-system/protocol/context";
-import { conversationCommands } from "@work-system/protocol/conversations";
-import { Button } from "@work-system/ui/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-} from "@work-system/ui/components/ui/dialog";
-import { relativeTime } from "@work-system/ui/lib/date-time";
+import { Dialog } from "@work-system/ui/components/ui/dialog";
 import {
   ThreadContextDialogContent,
+  ThreadContextDiscardDialog,
   type ThreadContextPart,
   type ThreadContextPartData,
-} from "@work-system/ui/patterns/agent/index";
-import { useEffect, useMemo, useState } from "react";
-import { CommandError } from "../../api";
-import type { ScreenProps } from "../../feature";
-import { key, usePeople } from "./data";
+} from "@work-system/ui/patterns/agent/thread-context-dialog";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ScreenLocation } from "../../feature";
+import { workspaceOrigin } from "../../registered-workspaces";
 import { memberMentionResolver } from "./markdown-helpers";
+import {
+  accessDenied,
+  type ContextProps,
+  useContextReads,
+} from "./thread-context-access";
+import { presentContext, sections } from "./thread-context-preview";
+import "./thread-context.css";
 
-const parts = {
-  earlier: "preceding",
-  body: "body",
-  replies: "following",
-} as const;
+type ByPart<T> = Partial<Record<ThreadContextPart, T>>;
+type Draft = { value: string; original: string; generation: number };
+type Operation = "save" | "reset" | "refresh";
+type Action = { operation: Operation; failed?: boolean };
+const tabs: ThreadContextPart[] = ["earlier", "body", "replies"];
 
-export function ThreadContext(
-  p: Pick<ScreenProps, "command" | "session" | "navigate"> & {
-    threadId: string;
-    channelId: string;
-    onClose: () => void;
-  },
-) {
+export function ThreadContext(p: ContextProps) {
+  const [closed, setClosed] = useState(false);
+  const { onClose } = p;
+  const close = useCallback(() => {
+    setClosed(true);
+    onClose();
+  }, [onClose]);
+  const { member, workspace } = p.session;
+  const scope = JSON.stringify([
+    workspaceOrigin(),
+    workspace.id,
+    member.id,
+    member.role,
+    p.location?.kind,
+    p.location?.id,
+    p.channelId,
+    p.thread?.rootId,
+    p.thread?.parentThreadId,
+    p.threadId,
+  ]);
+  if (closed) return null;
+  return <ContextSession key={scope} {...p} scope={scope} onClose={close} />;
+}
+
+function ContextSession(p: ContextProps & { scope: string }) {
   const [part, setPart] = useState<ThreadContextPart>("earlier");
-  const selected = parts[part];
-  const people = usePeople(p);
+  const [drafts, setDrafts] = useState<ByPart<Draft>>({});
+  const [actions, setActions] = useState<ByPart<Action>>({});
+  const [discard, setDiscard] = useState<{ destination?: ScreenLocation }>();
+  const requests = useRef(new Map<ThreadContextPart, AbortController>());
+  const { onClose: close, command, threadId, navigate } = p;
+  useLayoutEffect(() => {
+    const pending = requests.current;
+    return () => {
+      for (const request of pending.values()) request.abort();
+      pending.clear();
+    };
+  }, []);
+  const { preview, access, members, lost, generation, reload } =
+    useContextReads(p, part, p.scope, close);
   const files = useMarkdownFiles();
   const resolveMemberMention = useMemo(
-    () => memberMentionResolver(people.data?.members, p.session.member),
-    [people.data?.members, p.session.member],
+    () => memberMentionResolver(members, p.session.member),
+    [members, p.session.member],
   );
-  const scope = [...key(p), "thread-context", p.threadId];
-  const context = useQuery({
-    queryKey: [...scope, selected],
-    queryFn: ({ signal }) =>
-      p.command(
-        contextCommands.getThread,
-        { threadId: p.threadId, parts: [selected] },
-        signal,
-      ),
-    retry: false,
-  });
-  const root = useQuery({
-    queryKey: [...key(p), "thread", p.threadId],
-    queryFn: ({ signal }) =>
-      p.command(
-        conversationCommands.getThread,
-        { threadId: p.threadId },
-        signal,
-      ),
-    enabled: part === "earlier",
-    retry: false,
-  });
-  const channel = useQuery({
-    queryKey: [...key(p), "channel", p.channelId],
-    queryFn: ({ signal }) =>
-      p.command(
-        conversationCommands.getChannel,
-        { channelId: p.channelId },
-        signal,
-      ),
-    retry: false,
-  });
-  const [editingDraft, setEditingDraft] = useState<{
-    part: ThreadContextPart;
-    value: string;
-  } | null>(null);
-  const saveEdit = useMutation({
-    mutationFn: async (draft: { part: ThreadContextPart; value: string }) => {
-      await p.command(contextCommands.editThread, {
-        threadId: p.threadId,
-        part: parts[draft.part],
-        summary: draft.value,
-      });
-      await context.refetch();
-    },
-    onSuccess: (_, submitted) =>
-      setEditingDraft((current) => (current === submitted ? null : current)),
-  });
-  // 04 8-14: Reset discards the edit and the next read rebuilds the part.
-  const reset = useMutation({
-    mutationFn: async (target: ThreadContextPart) => {
-      await p.command(contextCommands.editThread, {
-        threadId: p.threadId,
-        part: parts[target],
-        reset: true,
-      });
-      await context.refetch();
-    },
-  });
-  const canEdit =
-    !!channel.data?.joined &&
-    !!channel.data.canPost &&
-    !channel.data.archived &&
-    !!context.data?.summaries[selected] &&
-    (selected === "preceding" || !!context.data.summaries[selected]?.summary);
-  const refresh = useMutation({
-    mutationFn: async (_action: "refresh" | "retry") => {
-      const result = await p.command(contextCommands.refresh, {
-        threadId: p.threadId,
-      });
-      if (result.state === "unavailable")
-        throw Error("Couldn't update the summary.");
-      await context.refetch();
-    },
-  });
-  const { onClose } = p;
-  const accessLost =
-    root.data?.thread.deletedAt ||
-    [context.error, root.error, channel.error].some(
-      (error) =>
-        error instanceof CommandError && [401, 403, 404].includes(error.status),
-    );
-  useEffect(() => {
-    if (accessLost) onClose();
-  }, [accessLost, onClose]);
-  if (accessLost) return null;
 
-  const data = (tab: ThreadContextPart): ThreadContextPartData => {
-    if (tab !== part) return {};
-    const summary = context.data?.summaries[selected];
-    const body = context.data?.[selected];
-    return {
-      state:
-        refresh.isPending || reset.isPending
+  const writable =
+    access.isSuccess && access.data.writable && p.writable !== false;
+  const canEdit = writable && preview.isSuccess;
+  const saved = preview.data?.saved;
+  const current = drafts[part];
+  const changedAccess = current && current.generation !== generation;
+  const invalidDraft =
+    current &&
+    preview.isSuccess &&
+    (!saved || (changedAccess && current.original !== saved.summary));
+  const draft = canEdit && !invalidDraft ? current : undefined;
+  const action = actions[part];
+  const pending = action && !action.failed ? action.operation : undefined;
+  const saving = pending === "save";
+  const dirty = tabs.filter(
+    (tab) => drafts[tab]?.value !== drafts[tab]?.original,
+  );
+
+  useLayoutEffect(() => {
+    if (access.isSuccess && !writable) {
+      for (const [target, request] of requests.current) {
+        if (actions[target]?.operation === "refresh") continue;
+        request.abort();
+        requests.current.delete(target);
+        setActions((previous) => ({ ...previous, [target]: undefined }));
+      }
+      if (Object.keys(drafts).length) setDrafts({});
+      setDiscard(undefined);
+    } else if (invalidDraft) {
+      setDrafts((previous) => ({ ...previous, [part]: undefined }));
+      setDiscard(undefined);
+    }
+  }, [access.isSuccess, writable, drafts, part, invalidDraft, actions]);
+
+  const leave = useCallback(
+    (destination?: ScreenLocation) => {
+      close();
+      if (destination) navigate(destination);
+    },
+    [close, navigate],
+  );
+  const requestClose = useCallback(
+    (destination?: ScreenLocation) => {
+      if (saving || discard) return;
+      if (dirty.length) setDiscard({ destination });
+      else leave(destination);
+    },
+    [saving, discard, dirty.length, leave],
+  );
+
+  const presentation = useMemo<ThreadContextPartData>(
+    () =>
+      preview.isSuccess && access.isSuccess
+        ? presentContext(
+            preview.data,
+            part,
+            threadId,
+            (id) => resolveMemberMention(id)?.name,
+            (markdown) => (
+              <MarkdownView source={markdown} requireSelectedFiles />
+            ),
+            (id) => requestClose({ kind: "thread", id }),
+          )
+        : {},
+    [
+      preview.isSuccess,
+      preview.data,
+      access.isSuccess,
+      part,
+      threadId,
+      resolveMemberMention,
+      requestClose,
+    ],
+  );
+
+  if (lost) return null;
+
+  function setAction(next?: Action) {
+    setActions((previous) => ({ ...previous, [part]: next }));
+  }
+  function setDraft(next?: Draft) {
+    setDrafts((previous) => ({ ...previous, [part]: next }));
+  }
+  async function run(operation: Operation) {
+    const active = requests.current;
+    if (active.has(part) || !preview.isSuccess || !access.isSuccess) return;
+    if (operation !== "refresh" && !canEdit) return;
+    if (operation === "save" && !draft?.value.trim()) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    active.set(part, controller);
+    setAction({ operation });
+    try {
+      const target = { threadId, part: sections[part] };
+      if (operation === "save" && draft) {
+        await command(
+          contextCommands.editThread,
+          { ...target, summary: draft.value },
+          signal,
+        );
+      } else if (operation === "reset") {
+        await command(
+          contextCommands.editThread,
+          { ...target, reset: true },
+          signal,
+        );
+      } else {
+        const update = await command(
+          contextCommands.refresh,
+          { threadId },
+          signal,
+        );
+        if (update.state === "unavailable") throw Error("Summary unavailable.");
+      }
+      if (signal.aborted) return;
+      // The response to the write is not a preview. Re-read the same part,
+      // including changes and replies outside the saved summary.
+      await reload(part);
+      if (signal.aborted) return;
+      if (operation === "save") setDraft();
+      setAction();
+    } catch (error) {
+      if (signal.aborted) return;
+      if (accessDenied(error)) close();
+      else setAction({ operation, failed: true });
+    } finally {
+      if (active.get(part) === controller) active.delete(part);
+    }
+  }
+
+  const data = { ...presentation };
+  data.state =
+    preview.isError || access.isError
+      ? "error"
+      : preview.isPending || access.isPending
+        ? "loading"
+        : pending && !saving
           ? "updating"
-          : refresh.isError || reset.isError
+          : action?.operation === "refresh" && action.failed
             ? "failed"
-            : context.isPending
-              ? "loading"
-              : "ready",
-      content: body ? (
-        <MarkdownFileProvider value={{ ...files, resolveMemberMention }}>
-          <MarkdownView source={body} />
-        </MarkdownFileProvider>
-      ) : undefined,
-      updatedAt: summary ? relativeTime(summary.updatedAt) : undefined,
-      editedBy: summary?.editedBy
-        ? people.data?.members.find((member) => member.id === summary.editedBy)
-            ?.name
-        : undefined,
-    };
-  };
-  const sources = root.data?.ancestors.length
-    ? root.data.ancestors.map((thread) => ({
-        label: firstLine(thread.body) || "Thread",
-        onOpen: () => p.navigate({ kind: "thread", id: thread.id }),
-      }))
-    : channel.data
-      ? [
-          {
-            label: channel.data.name,
-            onOpen: () => p.navigate({ kind: "channel", id: p.channelId }),
-          },
-        ]
-      : [];
+            : "ready";
+  data.resetFailed = action?.operation === "reset" && action.failed;
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      {context.isError ? (
-        <DialogContent>
-          <DialogTitle>Thread context</DialogTitle>
-          <p role="alert">Couldn't load the context.</p>
-          <Button variant="outline" onClick={() => void context.refetch()}>
-            Try again
-          </Button>
-        </DialogContent>
-      ) : (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) requestClose();
+      }}
+    >
+      <MarkdownFileProvider value={{ ...files, resolveMemberMention }}>
         <ThreadContextDialogContent
           part={part}
           onPartChange={(next) => {
-            refresh.reset();
-            saveEdit.reset();
-            reset.reset();
-            setEditingDraft(null);
-            setPart(next);
+            if (!saving) setPart(next);
           }}
           earlier={{
-            ...data("earlier"),
-            builtFrom: sources,
-            changesSinceEdit:
-              context.data?.summaries.preceding?.changesSinceEdit ?? 0,
+            ...(part === "earlier" ? data : {}),
+            builtFrom:
+              access.data?.sources.map(({ id, kind, label }) => ({
+                id,
+                label,
+                onOpen: () => requestClose({ kind, id }),
+              })) ?? [],
           }}
-          body={data("body")}
-          replies={data("replies")}
+          body={part === "body" ? data : {}}
+          replies={part === "replies" ? data : {}}
           canEdit={canEdit}
-          onEdit={(targetPart) => {
-            const summary = context.data?.summaries[parts[targetPart]]?.summary;
-            if (summary === undefined) return;
-            saveEdit.reset();
-            setEditingDraft({ part: targetPart, value: summary });
+          dirtyParts={dirty}
+          onEdit={() => {
+            if (!canEdit || !saved || pending) return;
+            setAction();
+            setDraft({
+              original: saved.summary,
+              value: saved.summary,
+              generation,
+            });
           }}
           editing={
-            editingDraft && editingDraft.part === part
+            draft
               ? {
-                  value: editingDraft.value,
-                  saving: saveEdit.isPending,
-                  error: saveEdit.error?.message,
-                  onValueChange: (value) =>
-                    setEditingDraft((current) =>
-                      current ? { ...current, value } : null,
-                    ),
-                  onSave: () => {
-                    if (!saveEdit.isPending && editingDraft.value.trim())
-                      saveEdit.mutate(editingDraft);
+                  value: draft.value,
+                  saving,
+                  error:
+                    action?.operation === "save" && action.failed
+                      ? "Your draft is still here."
+                      : undefined,
+                  onValueChange(value) {
+                    setAction();
+                    setDraft({ ...draft, value });
                   },
-                  onCancel: () => {
-                    saveEdit.reset();
-                    setEditingDraft(null);
+                  onSave: () => void run("save"),
+                  onCancel() {
+                    setAction();
+                    setDraft();
                   },
                 }
               : undefined
           }
-          onReset={(targetPart) => reset.mutate(targetPart)}
-          onRefresh={() => refresh.mutate("refresh")}
-          retrying={refresh.isPending && refresh.variables === "retry"}
-          onRetry={() => refresh.mutate("retry")}
+          onReset={() => void run("reset")}
+          onRefresh={() => void run("refresh")}
+          onRetry={() => {
+            if (data.state === "failed") void run("refresh");
+            else {
+              if (access.isError) void access.refetch();
+              if (preview.isError) void preview.refetch();
+            }
+          }}
+        />
+      </MarkdownFileProvider>
+      {discard && (
+        <ThreadContextDiscardDialog
+          parts={dirty}
+          onKeepEditing={() => setDiscard(undefined)}
+          onDiscard={() => leave(discard.destination)}
         />
       )}
     </Dialog>

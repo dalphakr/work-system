@@ -1322,6 +1322,13 @@ function Pane(p: TimelineProps) {
     runViews.set(run.answerId, {
       run,
       own: row?.authorId === p.session.member.id,
+      contextOnOtherDevice:
+        !hasLocalRuntime() ||
+        (local.error instanceof LocalCommandError &&
+          local.error.code === "not_found") ||
+        (local.isSuccess &&
+          !!localRead &&
+          !localRead.runs.some((item) => item.id === run.runId)),
       items: query.data.items,
     });
   }
@@ -1333,8 +1340,17 @@ function Pane(p: TimelineProps) {
       p.session,
       setActionError,
     )) {
+      const remote = runViews.get(view.run.answerId);
       if (
-        runViews.has(view.run.answerId) ||
+        remote &&
+        view.local &&
+        (!remote.own ||
+          remote.run.runId !== view.run.runId ||
+          !remote.run.logsVisible)
+      )
+        view.local.contextOwner = undefined;
+      if (
+        remote ||
         (post && (view.run.parentThreadId ?? view.run.threadId) === post.id)
       )
         runViews.set(view.run.answerId, view);
@@ -2045,6 +2061,14 @@ function Pane(p: TimelineProps) {
         key={run.runId}
         p={p}
         view={view}
+        contextReader={runPane.contextReader}
+        contextVisible={
+          serverAvailable &&
+          !accessDenied &&
+          !missingLocation &&
+          local.isSuccess &&
+          (!row || (!row.deletedAt && row.authorId === p.session.member.id))
+        }
         source={source}
         bodyLink={
           source &&

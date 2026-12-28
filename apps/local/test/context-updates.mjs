@@ -9,6 +9,7 @@ import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Runtime } from "../src/runtime.ts";
+import { conversationSnapshot } from "./fixtures/conversation-snapshot.mjs";
 
 async function until(check) {
   for (let i = 0; i < 200; i++) {
@@ -46,7 +47,7 @@ test("a reply without assembled context receives the session's updates once", as
     const cmd = req.url.split("/").at(-1);
     let data = "";
     for await (const chunk of req) data += chunk;
-    const p = JSON.parse(data);
+    const p = data ? JSON.parse(data) : {};
     const send = (x, status = 200) =>
       res
         .writeHead(status, { "Content-Type": "application/json" })
@@ -55,15 +56,20 @@ test("a reply without assembled context receives the session's updates once", as
       return send({ member: { id: member }, workspace: { id: workspace } });
     if (cmd === "thread.listAgentRoots" || cmd === "thread.listInChannel")
       return send({ threads: [], nextBefore: null });
+    if (cmd === "thread.get" || cmd === "cache.exportChannel")
+      return send(
+        conversationSnapshot(rt.agents.store, cmd, p, member, channelId),
+      );
     if (cmd === "context.assemble") {
       assembles.push(p);
       if (failAssemble)
         return send({ error: { code: "internal", message: "Down" } }, 500);
-      const sequence = p.cursor.sequence + 1;
+      const sequence = (p.cursor?.sequence ?? 4) + 1;
       return send({
         context: `<work_system_updates>update ${sequence}</work_system_updates>`,
         asOf: new Date().toISOString(),
         cursor: { sequence, asOf: new Date().toISOString() },
+        ...(p.replayAnswerIds && { unavailableAnswerIds: [] }),
         composition: {
           characters: 1,
           coveredUntil: null,
@@ -129,10 +135,12 @@ test("a reply without assembled context receives the session's updates once", as
       () =>
         runs().length === count &&
         runs().at(-1).state === "completed" &&
+        rt.agents.store.delivery.finished(runs().at(-1).id) &&
         !rt.agents.active.has(threadId),
     );
   await settled(1);
-  assert.equal(assembles.length, 0);
+  assert.equal(assembles.length, 1);
+  assert.equal(assembles[0].cursor, undefined);
   const turns = async () =>
     (await readFile(trace, "utf8"))
       .trim()
@@ -154,6 +162,7 @@ test("a reply without assembled context receives the session's updates once", as
     channelId,
     cursor: { sequence: 5, asOf: assembles.at(-1).cursor.asOf },
     excludeThreadIds: [threadId],
+    replayAnswerIds: [runs()[0].answerId],
   });
   assert.match((await turns()).at(-1), /update 6/);
 
@@ -167,22 +176,32 @@ test("a reply without assembled context receives the session's updates once", as
   assert.match((await turns()).at(-1), /update 7/);
   assert.doesNotMatch((await turns()).at(-1), /update 6/);
 
-  // A reply that brings its own context does not ask again.
+  // A web delta does not authorize earlier synchronized tool results.
   await rt.command("local.agent.reply", {
     threadId,
     prompt: "Fourth request",
     context: "<work_system_updates>from the web</work_system_updates>",
   });
   await settled(4);
-  assert.equal(assembles.length, 2);
+  assert.equal(assembles.length, 4);
+  assert.match((await turns()).at(-1), /update 8/);
+  assert.doesNotMatch((await turns()).at(-1), /from the web/);
+  assert.deepEqual(
+    new Set(assembles.at(-1).replayAnswerIds),
+    new Set(
+      runs()
+        .slice(0, 3)
+        .map((r) => r.answerId),
+    ),
+  );
 
-  // When the server can't answer, the run goes with its prompt alone.
+  // An outage cannot authorize a native session with synchronized answers.
   failAssemble = true;
   await rt.command("local.agent.reply", { threadId, prompt: "Fifth request" });
-  await settled(5);
-  assert.equal(assembles.length, 3);
-  assert.match((await turns()).at(-1), /Fifth request/);
-  assert.doesNotMatch((await turns()).at(-1), /work_system_updates/);
+  await until(() => runs().length === 5 && runs().at(-1).state === "failed");
+  assert.equal(assembles.length, 5);
+  assert.equal((await turns()).length, 4);
+  assert.equal(rt.agents.store.retries.contextCursor(threadId).sequence, 8);
 });
 
 // The old device supplied the root and answer. The new Runtime owns a fresh

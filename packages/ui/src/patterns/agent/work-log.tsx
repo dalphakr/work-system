@@ -14,7 +14,6 @@ import { DescribedTooltip } from "@work-system/ui/patterns/thread/described-tool
 import { ThreadBody } from "@work-system/ui/patterns/thread/thread-body";
 import {
   ArrowRightLeftIcon,
-  BookOpenIcon,
   BrainIcon,
   CircleAlertIcon,
   ClockIcon,
@@ -48,8 +47,11 @@ import {
 } from "./extended-work";
 import type { RequestStatus } from "./request-frame";
 import {
+  WorkLogContextEntry,
+  type WorkLogContextEntryProps,
+} from "./work-log-context";
+import {
   CommandDetails,
-  DetailList,
   ToolCallDetails,
   WorkLogPayload,
 } from "./work-log-details";
@@ -73,20 +75,16 @@ interface WorkLogItemBase {
   truncated?: WorkLogTruncation;
 }
 
-export interface WorkLogContextItem extends WorkLogItemBase {
+export interface WorkLogContextItem
+  extends WorkLogItemBase,
+    WorkLogContextEntryProps {
   type: "context";
-  characters: number;
-  channelContextUpdatedAt?: string;
-  eventCount?: number;
-  postIds: ReadonlyArray<string>;
+  /** The app binds this row to its own, short-lived access check. */
+  content?: React.ReactNode;
+  /** Legacy callers can still supply these. Never render their private values. */
+  postIds?: ReadonlyArray<string>;
   omitted?: ReadonlyArray<string>;
-  /** The text handed over. Only the device that ran the Agent has it. */
   text?: string;
-  /**
-   * The server couldn't be reached, so the device built the Context from its local
-   * conversation store and session cache (04 13-5). Shows `Offline` after the size.
-   */
-  offline?: boolean;
 }
 
 export interface WorkLogMessageItem extends WorkLogItemBase {
@@ -215,7 +213,6 @@ export interface WorkLogPlanItem extends WorkLogItemBase {
 }
 
 type WorkLogTraceItem =
-  | WorkLogContextItem
   | WorkLogReasoningItem
   | WorkLogHiddenReasoningItem
   | WorkLogCommandItem
@@ -226,6 +223,7 @@ type WorkLogTraceItem =
   | WorkLogUnknownItem;
 
 export type WorkLogItem =
+  | WorkLogContextItem
   | WorkLogTraceItem
   | WorkLogPlanItem
   | WorkLogMessageItem
@@ -473,6 +471,20 @@ function renderEntry(
   diff: AgentDiffControls,
 ): React.ReactNode {
   switch (item.type) {
+    case "context":
+      return (
+        item.content ?? (
+          <WorkLogContextEntry
+            {...item}
+            sourceCount={
+              item.sourceCount ?? (item.postIds?.length || undefined)
+            }
+            sent={
+              item.sent ?? (item.offline ? { state: "unavailable" } : undefined)
+            }
+          />
+        )
+      );
     case "request":
       return item.card;
     case "message":
@@ -576,38 +588,6 @@ function describe(
   detail?: React.ReactNode;
 } {
   switch (item.type) {
-    case "context":
-      return {
-        icon: <BookOpenIcon />,
-        title: "Context",
-        meta: (
-          <>
-            <Muted>{item.characters.toLocaleString("en-US")} characters</Muted>
-            {item.offline && <Muted>Offline</Muted>}
-          </>
-        ),
-        detail: (
-          <div className="flex flex-col gap-2">
-            <DetailList
-              rows={[
-                {
-                  label: "Channel context",
-                  value:
-                    item.channelContextUpdatedAt &&
-                    `Updated ${item.channelContextUpdatedAt}`,
-                },
-                {
-                  label: "Events since",
-                  value: item.eventCount?.toLocaleString("en-US"),
-                },
-                { label: "Posts", value: item.postIds.join(", ") },
-                { label: "Left out", value: item.omitted?.join(", ") },
-              ]}
-            />
-            {item.text && <WorkLogPayload label="Context" value={item.text} />}
-          </div>
-        ),
-      };
     case "reasoning": {
       const title = reasoningTitle(item);
       const hasDetail =

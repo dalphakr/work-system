@@ -13,6 +13,10 @@ import {
   toolApprovalMeta,
   toolCommandMeta,
 } from "@work-system/protocol/agent-runs";
+import {
+  trackContextMeta,
+  tracksContext,
+} from "@work-system/protocol/tracked-tools";
 import { z } from "zod";
 import { agentCommands } from "./agent-commands.ts";
 import { agentTool } from "./agent-tool-notes.ts";
@@ -91,6 +95,9 @@ export async function mcpResponse(
         inputSchema: { ...schema, type: "object" },
         _meta: {
           [toolCommandMeta]: definition.name,
+          ...(tracksContext(definition.name) && {
+            [trackContextMeta]: true,
+          }),
           ...(access === "approval" && { [toolApprovalMeta]: "preview" }),
         },
       };
@@ -104,6 +111,11 @@ export async function mcpResponse(
     );
     try {
       if (!tool) throw new CommandError("not_found", "Tool not found.", 404);
+      if (
+        tracksContext(tool.definition.name) &&
+        Object.hasOwn(params.arguments ?? {}, "runId")
+      )
+        throw new CommandError("invalid_input", "Do not supply a run ID.");
       const value = await execute(
         db,
         registry,
