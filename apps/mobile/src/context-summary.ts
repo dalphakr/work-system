@@ -1,5 +1,5 @@
 import { contextCommands } from "@work-system/protocol/context";
-import type { Channel, CommandOutput } from "./api";
+import type { Channel, CommandOutput, Thread } from "./api";
 import { type Caret, tokens } from "./composer-text";
 
 export type ThreadSummary = CommandOutput<typeof contextCommands.getThread>;
@@ -117,6 +117,52 @@ export function summaryMarkdown({ text, references }: SummaryDraft) {
     at = ref.end;
   }
   return source + text.slice(at);
+}
+
+// The public Earlier material has its own explicit source list. A missing
+// summary, absent bylines or a blank post alone say nothing about that list.
+export function emptyEarlier(data: ThreadSummary | undefined) {
+  const earlier = data?.summaries.preceding;
+  return (
+    data?.preceding === undefined &&
+    earlier?.editedBy === null &&
+    earlier.summary === "" &&
+    earlier.sources?.length === 0 &&
+    !earlier.bylines?.length &&
+    earlier.changesSinceEdit === 0
+  );
+}
+
+export function earlierSource(
+  thread: Pick<Thread, "channelId" | "parentThreadId">,
+  channel: Pick<Channel, "id" | "type" | "name">,
+) {
+  if (thread.parentThreadId !== null || channel.id !== thread.channelId) return;
+  const name = channel.name.trim();
+  if (!name) return;
+  return {
+    id: channel.id,
+    label:
+      channel.type === "workspace" || channel.type === "project"
+        ? `# ${name}`
+        : name,
+  };
+}
+
+export function replySources<
+  T extends Pick<
+    Thread,
+    "channelId" | "parentThreadId" | "deletedAt" | "isPrivate" | "type"
+  >,
+>(thread: Pick<Thread, "id" | "channelId">, replies: readonly T[]) {
+  return replies.filter(
+    (reply) =>
+      !reply.isPrivate &&
+      !reply.deletedAt &&
+      reply.type !== "activity" &&
+      reply.parentThreadId === thread.id &&
+      reply.channelId === thread.channelId,
+  );
 }
 
 // Offsets describe the original Markdown, including blank lines and links.

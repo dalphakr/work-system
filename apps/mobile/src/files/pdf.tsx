@@ -29,6 +29,13 @@ import { type Match, pageMatches, pdfSearchTerm } from "./find";
 import { FindDock, GoToPage, PagePill, Password } from "./pdf-controls";
 import { pageLayout } from "./pdf-layout";
 import { content, PdfPage } from "./pdf-page";
+import {
+  isDoubleTap,
+  type PaperTap,
+  type PdfView,
+  pageStart,
+  reflowTop,
+} from "./pdf-viewport";
 import { useReaderSurface } from "./reader-surface";
 import "./pdf.css";
 
@@ -121,6 +128,8 @@ function Reader({
   const [dock, setDock] = useState<"find" | "go">();
   useReaderSurface(dock ? undefined : "media");
   const port = useRef<HTMLDivElement>(null);
+  const stack = useRef<HTMLDivElement>(null);
+  const showCue = zoom === 1 && !dock;
   const [width, size] = useState(0);
   const [ratios, setRatios] = useState(() => new Map<number, number>());
   const measure = useCallback((number: number, ratio: number) => {
@@ -136,14 +145,16 @@ function Reader({
   const anchor = useRef<
     | {
         n: number;
-        top: number;
+        clientY: number;
         left: number;
         fraction: number;
         horizontal: number;
       }
     | undefined
   >(undefined);
-  const previous = useRef<typeof layout | undefined>(undefined);
+  const previous = useRef<PdfView | undefined>(undefined);
+  const overview = useRef<PdfView | undefined>(undefined);
+  const requested = useRef<number | undefined>(undefined);
   const [range, setRange] = useState({
     first: start.current,
     last: start.current,
@@ -151,24 +162,52 @@ function Reader({
   const { current, pages, error, props } = useFind(doc);
   const track = useCallback(() => {
     const frame = port.current;
-    if (!frame || !layout.width) return;
+    const paper = stack.current;
+    if (!frame || !paper || !layout.width) return;
+    const inset = paper.offsetTop;
+    const top = frame.scrollTop;
+    const y = top - inset;
     const { first, last, current } = layout.windowAt(
-      frame.scrollTop,
+      y,
       frame.clientHeight,
       activePage.current,
     );
+    previous.current = {
+      layout,
+      page: current,
+      zoom,
+      top,
+      left: frame.scrollLeft,
+      inset,
+    };
     activePage.current = current;
+    // The soft edge starts only once paper has scrolled under the notice.
+    if (
+      document.documentElement.hasAttribute("data-apple") &&
+      frame.previousElementSibling?.classList.contains("fr-notice-dock")
+    ) {
+      const depth = Math.max(
+        0,
+        Math.min(y - layout.top(1), frame.clientHeight),
+      );
+      if (frame.style.getPropertyValue("--pdf-overlap") !== `${depth}px`)
+        frame.style.setProperty("--pdf-overlap", `${depth}px`);
+    }
     setRange((old) =>
       old.first === first && old.last === last ? old : { first, last },
     );
     select(current);
-  }, [layout, select]);
+  }, [layout, select, zoom]);
   const jump = useCallback(
     (number: number) => {
       const frame = port.current;
       if (!frame || !layout.width) return;
       activePage.current = number;
-      frame.scrollTop = layout.top(number) - 8;
+      frame.scrollTop = pageStart(
+        layout,
+        number,
+        stack.current?.offsetTop ?? 0,
+      );
       frame.scrollLeft = 0;
       track();
     },
@@ -184,75 +223,110 @@ function Reader({
     if (!frame) return;
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
-      size(Math.max(1, entry.contentRect.width - 24));
-      track();
+      const next = Math.max(1, entry.contentRect.width - 24);
+      if (next !== width) size(next);
+      else track();
     });
     observer.observe(frame);
     return () => observer.disconnect();
-  }, [track]);
+  }, [track, width]);
   useLayoutEffect(() => {
     const frame = port.current;
-    if (!layout.width || !frame) return;
+    if (!layout.width || !frame || !stack.current) return;
+    const inset = dock ? 0 : stack.current.offsetTop;
     const old = previous.current;
-    previous.current = layout;
-    if (!old) {
-      jump(start.current);
-      return;
-    }
-    if (old.turn !== layout.turn) {
-      jump(activePage.current);
-      return;
-    }
+    const target = requested.current;
+    requested.current = undefined;
     const focus = anchor.current;
-    if (focus) {
-      anchor.current = undefined;
+    anchor.current = undefined;
+    if (!old || target !== undefined || old.layout.turn !== turn) {
+      overview.current = undefined;
+      jump(target ?? activePage.current);
+      return;
+    }
+    if (old.zoom === 1 && zoom > 1) overview.current = old;
+    if (old.zoom > 1 && zoom === 1) {
+      const saved = overview.current;
+      overview.current = undefined;
+      if (!saved || saved.page !== old.page) {
+        jump(old.page);
+        return;
+      }
+      frame.scrollTop = reflowTop(saved, layout, inset);
+      frame.scrollLeft = 0;
+    } else if (focus) {
       frame.scrollTop =
+        inset +
         layout.top(focus.n) +
         focus.fraction * layout.height(focus.n) -
-        focus.top;
+        (focus.clientY - frame.getBoundingClientRect().top);
       frame.scrollLeft = 12 + focus.horizontal * layout.width - focus.left;
-      track();
-      return;
+    } else {
+      frame.scrollTop = reflowTop(old, layout, inset);
+      frame.scrollLeft = old.left * (layout.width / old.layout.width);
     }
-    // Keep the same position in the first visible page as a mixed-size
-    // document reports actual dimensions, and on width or scale changes.
-    const n = old.at(frame.scrollTop + 8);
-    const fraction = (frame.scrollTop + 8 - old.top(n)) / old.height(n);
-    frame.scrollTop = layout.top(n) + fraction * layout.height(n) - 8;
-    frame.scrollLeft *= layout.width / old.width;
     track();
-  }, [layout, track, jump]);
+  }, [layout, track, jump, turn, zoom, dock]);
   useEffect(() => {
     const frame = port.current;
-    if (!frame) return;
+    const paper = stack.current;
+    if (!frame || !paper || !layout.width) return;
     const zoomAt = (next: number, x: number, y: number) => {
       if (next === zoom) return;
       const bounds = frame.getBoundingClientRect();
       const left = x - bounds.left;
       const top = y - bounds.top;
-      const n = layout.at(frame.scrollTop + top);
+      const yOnStack = frame.scrollTop + top - paper.offsetTop;
+      const n = layout.at(yOnStack);
       anchor.current = {
         n,
-        top,
+        clientY: y,
         left,
-        fraction: (frame.scrollTop + top - layout.top(n)) / layout.height(n),
+        fraction: (yOnStack - layout.top(n)) / layout.height(n),
         horizontal: (frame.scrollLeft + left - 12) / layout.width,
       };
       scale(next);
     };
-    const double = (event: MouseEvent) => {
+    let tap: PaperTap | undefined;
+    const onClick = (event: MouseEvent) => {
+      const first = tap;
+      tap = undefined;
       if (
-        !(event.target instanceof Element && event.target.closest("a")) &&
-        !window.getSelection()?.toString()
+        !event.detail ||
+        !(event.target instanceof Element) ||
+        !event.target.closest(".m-pdf-paper") ||
+        event.target.closest("a, button, input, [role=button]") ||
+        window.getSelection()?.toString()
       )
+        return;
+      // Touch WebViews can emit two single clicks without a dblclick.
+      if (event.detail === 2 || isDoubleTap(first, event))
         zoomAt(zoom > 1 ? 1 : 2, event.clientX, event.clientY);
+      else
+        tap = {
+          timeStamp: event.timeStamp,
+          clientX: event.clientX,
+          clientY: event.clientY,
+        };
     };
     let pinch:
       | { x: number; y: number; distance: number; next: number }
       | undefined;
-    function touch(event: TouchEvent) {
-      const [a, b] = Array.from(event.touches);
-      if (!a || !b || event.touches.length !== 2) return;
+    const touch = (event: TouchEvent) => {
+      if (event.touches.length !== 2) return;
+      const [a, b] = event.touches;
+      if (
+        !a ||
+        !b ||
+        !(a.target instanceof Element) ||
+        !(b.target instanceof Element) ||
+        !frame.contains(a.target) ||
+        !frame.contains(b.target) ||
+        a.target.closest("a, button, input") ||
+        b.target.closest("a, button, input")
+      )
+        return;
+      tap = undefined;
       if (event.cancelable) event.preventDefault();
       const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
       if (!pinch) {
@@ -267,29 +341,27 @@ function Reader({
           1,
           Math.min(4, (zoom * distance) / pinch.distance),
         );
-        const stack = frame?.firstElementChild;
-        if (stack instanceof HTMLElement && frame) {
-          const rect = frame.getBoundingClientRect();
-          stack.style.transformOrigin = `${pinch.x - rect.left + frame.scrollLeft}px ${pinch.y - rect.top + frame.scrollTop}px`;
-          stack.style.transform = `scale(${pinch.next / zoom})`;
-        }
+        const rect = frame.getBoundingClientRect();
+        const x = pinch.x - rect.left + frame.scrollLeft;
+        const y = pinch.y - rect.top + frame.scrollTop - paper.offsetTop;
+        paper.style.transformOrigin = `${x}px ${y}px`;
+        paper.style.transform = `scale(${pinch.next / zoom})`;
       }
-    }
-    function finish(e?: TouchEvent) {
+    };
+    const finish = (e?: TouchEvent) => {
       if (!pinch) return;
-      const stack = frame?.firstElementChild;
-      if (stack instanceof HTMLElement) stack.style.transform = "";
+      paper.style.transform = "";
       if (e?.type === "touchend") zoomAt(pinch.next, pinch.x, pinch.y);
       pinch = undefined;
-    }
-    frame.addEventListener("dblclick", double);
+    };
+    frame.addEventListener("click", onClick);
     frame.addEventListener("touchstart", touch, { passive: false });
     frame.addEventListener("touchmove", touch, { passive: false });
     frame.addEventListener("touchend", finish);
     frame.addEventListener("touchcancel", finish);
     return () => {
       finish();
-      frame.removeEventListener("dblclick", double);
+      frame.removeEventListener("click", onClick);
       frame.removeEventListener("touchstart", touch);
       frame.removeEventListener("touchmove", touch);
       frame.removeEventListener("touchend", finish);
@@ -309,7 +381,10 @@ function Reader({
   const close = useCallback(() => {
     // Dismiss WebKit's input accessory before unmounting the find field.
     const input = document.activeElement;
-    if (input instanceof HTMLInputElement && input.closest(".fr-dock"))
+    if (
+      input instanceof HTMLInputElement &&
+      input.closest(".fr-dock")?.parentElement === port.current?.parentElement
+    )
       input.blur();
     setDock(undefined);
     props.change("");
@@ -322,7 +397,18 @@ function Reader({
       close();
     };
     const keyboard = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.isComposing) back(event);
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented)
+        return;
+      const target = event.target;
+      const frame = port.current;
+      if (!frame || !(target instanceof Element) || target.closest("dialog"))
+        return;
+      if (
+        frame.contains(target) ||
+        target.closest(".fr-dock")?.parentElement === frame.parentElement ||
+        (target === document.body && !document.querySelector("dialog[open]"))
+      )
+        back(event);
     };
     window.addEventListener("reader-back", back);
     window.addEventListener("keydown", keyboard);
@@ -372,8 +458,18 @@ function Reader({
   return (
     <>
       <div className="m-pdf-port" ref={port} onScroll={track}>
+        {showCue && (
+          <div
+            className="fr-pdf-cue"
+            data-last={page === doc.numPages || undefined}
+          >
+            <ZoomInIcon size="0.875rem" aria-hidden />
+            Double-tap to zoom
+          </div>
+        )}
         {width > 0 && (
           <div
+            ref={stack}
             className="fr-pdf-stack"
             style={{ width: layout.width + 24, height: layout.end }}
           >
@@ -405,18 +501,24 @@ function Reader({
         <GoToPage
           current={page}
           count={doc.numPages}
-          jump={jump}
+          jump={(number) => {
+            // Measure the destination with the restored cue and no page dock.
+            requested.current = number;
+          }}
           close={close}
         />
       ) : (
-        <PagePill
-          current={page}
-          count={doc.numPages}
-          zoom={zoom}
-          reset={() => scale(1)}
-          find={() => setDock("find")}
-          go={() => setDock("go")}
-        />
+        width > 0 && (
+          <PagePill
+            port={port}
+            current={page}
+            count={doc.numPages}
+            zoom={zoom}
+            reset={() => scale(1)}
+            find={() => setDock("find")}
+            go={() => setDock("go")}
+          />
+        )
       )}
     </>
   );

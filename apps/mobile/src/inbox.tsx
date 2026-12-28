@@ -5,6 +5,7 @@ import { issueCommands, issueStatus } from "@work-system/protocol/projects";
 import {
   searchCommands,
   searchDate,
+  searchQueryLimit,
   searchSort,
   searchType,
   type ThreadSearchResult,
@@ -53,12 +54,13 @@ import {
   Fragment,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import type { Channel, CommandInput, FeedPost, Notice } from "./api";
-import { messageOf, refreshChat } from "./api";
+import type { Channel, FeedPost, Notice } from "./api";
+import { messageOf, RequestError, refreshChat } from "./api";
 import { MessagePerson } from "./channels";
 import { draftKey, loadDraft } from "./drafts";
 import {
@@ -89,8 +91,16 @@ import {
 } from "./navigation";
 import { IssueRow } from "./posts";
 import { useHold } from "./press";
+import {
+  directoryMatcher,
+  groupContext,
+  hasSearchFilters,
+  type SearchConditions,
+  searchInput,
+} from "./search-state";
 import { SentFileLink } from "./sent-chips";
 import { sentPreview } from "./sent-files";
+import { tabOffset } from "./timeline-state";
 import {
   Avatar,
   Confirm,
@@ -1402,10 +1412,6 @@ export function Issues({ projectId }: { projectId?: string }) {
     </Page>
   );
 }
-type Conditions = Omit<
-  CommandInput<typeof searchCommands.threads>,
-  "query" | "offset"
->;
 type Item = {
   title: string;
   selected?: boolean;
@@ -1743,23 +1749,104 @@ const sorts = {
   newest: "Newest first",
   oldest: "Oldest first",
 };
+function SearchStrip({
+  children,
+  layout,
+}: {
+  children: ReactNode;
+  layout?: "scope" | "default" | "applied";
+}) {
+  const strip = useRef<HTMLElement>(null);
+  const bind = (row: HTMLElement | null) => {
+    strip.current = row;
+  };
+  useLayoutEffect(() => {
+    const row = strip.current;
+    if (!row) return;
+    const markEdges = () => {
+      const end = row.scrollWidth - row.clientWidth;
+      row.toggleAttribute("data-more-start", end > 1 && row.scrollLeft > 1);
+      row.toggleAttribute("data-more-end", end > 1 && row.scrollLeft < end - 1);
+    };
+    const reveal = (button: HTMLElement) => {
+      if (row.scrollWidth <= row.clientWidth) return;
+      row.scrollLeft = tabOffset(
+        row.scrollLeft,
+        row.clientWidth,
+        button.offsetLeft,
+        button.offsetWidth,
+        Number.parseFloat(getComputedStyle(row).paddingLeft),
+      );
+    };
+    const focus = (event: FocusEvent) => {
+      if (event.target instanceof HTMLButtonElement) reveal(event.target);
+    };
+    const resize = new ResizeObserver(markEdges);
+    resize.observe(row);
+    for (const child of row.children) resize.observe(child);
+    const selected =
+      !layout && row.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (selected) reveal(selected);
+    row.addEventListener("focusin", focus);
+    row.addEventListener("scroll", markEdges, { passive: true });
+    markEdges();
+    return () => {
+      resize.disconnect();
+      row.removeEventListener("focusin", focus);
+      row.removeEventListener("scroll", markEdges);
+    };
+  }, [layout]);
+  return layout ? (
+    <section
+      ref={bind}
+      className="search-strip filters"
+      aria-label="Search filters"
+      data-layout={layout}
+    >
+      {children}
+    </section>
+  ) : (
+    <div
+      ref={bind}
+      className="search-strip f-tabs"
+      role="tablist"
+      aria-label="Results"
+    >
+      {children}
+    </div>
+  );
+}
+
 function SearchFilters({
   filter,
   set,
   full,
+  applied,
 }: {
-  filter: Conditions;
-  set: (next: Conditions) => void;
+  filter: SearchConditions;
+  set: (next: SearchConditions) => void;
   full: boolean;
+  applied: boolean;
 }) {
   const ui = useApp(),
     people = usePeople(),
     channels = useChannels(),
     directs = useDirects(),
     projects = useProjects();
-  const place = [...(channels.data ?? []), ...(directs.data ?? [])].find(
-    (ch) => ch.id === filter.channel,
+  const known =
+    (channels.isSuccess
+      ? channels.data.find((ch) => ch.id === filter.channel)
+      : undefined) ??
+    (directs.isSuccess
+      ? directs.data.find((ch) => ch.id === filter.channel)
+      : undefined);
+  // A conversation can be readable without being in the joined directory.
+  const other = useRead(
+    c.getChannel,
+    { channelId: filter.channel ?? "" },
+    !!filter.channel && !known && !channels.isPending && !directs.isPending,
   );
+  const place = known ?? (other.isSuccess ? other.data : undefined);
   const label = place
     ? nameOf(place, ui.me.member.id)
     : projects.data?.projects.find((p) => p.id === filter.project)?.name;
@@ -1773,7 +1860,7 @@ function SearchFilters({
     });
   if (!full && !filter.channel && !filter.project) return null;
   return (
-    <div className="filters">
+    <SearchStrip layout={!full ? "scope" : applied ? "applied" : "default"}>
       <ChoiceChip name="In" value={label} pick={() => pick("in")} />
       {full && (
         <>
@@ -1829,9 +1916,19 @@ function SearchFilters({
               })),
             ]}
           />
+          {applied && (
+            <button
+              type="button"
+              className="f-btn ghost dim sm"
+              aria-label="Clear search filters"
+              onClick={() => set({})}
+            >
+              Clear
+            </button>
+          )}
         </>
       )}
-    </div>
+    </SearchStrip>
   );
 }
 function highlight(snippet: string, spans: ThreadSearchResult["highlights"]) {
@@ -1846,6 +1943,51 @@ function highlight(snippet: string, spans: ThreadSearchResult["highlights"]) {
     from = end;
   }
   return [...parts, snippet.slice(from)];
+}
+
+function SearchGroup({
+  group,
+  room,
+  pending,
+  match,
+  open,
+}: {
+  group: { id: string; name: string };
+  room?: Channel;
+  pending: boolean;
+  match: ReturnType<typeof directoryMatcher>;
+  open: () => void;
+}) {
+  const ui = useApp();
+  const { source, visible } = useVisibleRow<HTMLButtonElement>();
+  // A closed group can match even though it is absent from dm.list.
+  const detail = useRead(
+    c.getChannel,
+    { channelId: group.id },
+    visible && !pending && !room,
+  );
+  const names = groupContext(
+    group,
+    room ?? (detail.isSuccess ? detail.data : undefined),
+    ui.me.member.id,
+  );
+  return (
+    <button ref={source} type="button" className="f-row2" onClick={open}>
+      <span className="slot">
+        <UsersRoundIcon size={20} strokeWidth={1.75} aria-hidden />
+      </span>
+      <span className="text">
+        <span className="l1">
+          <b>{highlight(group.name, match(group.name))}</b>
+        </span>
+        {names && (
+          <span className="l2">
+            <span>{highlight(names, match(names))}</span>
+          </span>
+        )}
+      </span>
+    </button>
+  );
 }
 
 function SearchIssue({
@@ -1897,11 +2039,57 @@ export function Search({
     "section",
     "threads",
   );
-  const [criteria, update] = useScreenState<Conditions>("filters", {
+  const [criteria, update] = useScreenState<SearchConditions>("filters", {
     channel: route.channel,
   });
-  const query = useDebounced(term.trim());
-  const valid = !!query && query.length <= 500;
+  // Filter focuses on changes to initial. Clearing via Cancel must not rearm it.
+  const [initial] = useState(() => !term);
+  const [composing, setComposing] = useState(false);
+  const [large, setLarge] = useState(false);
+  const field = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const input = field.current?.querySelector("input");
+    if (!input) return;
+    const mark = () =>
+      input.toggleAttribute("data-scrolled", input.scrollLeft > 1);
+    const measure = () => {
+      setLarge(Number.parseFloat(getComputedStyle(input).fontSize) >= 24);
+      mark();
+    };
+    const start = () => setComposing(true);
+    const finish = () => setComposing(false);
+    const observer = new ResizeObserver(measure);
+    observer.observe(input);
+    input.addEventListener("compositionstart", start);
+    input.addEventListener("compositionend", finish);
+    input.addEventListener("blur", finish);
+    input.addEventListener("scroll", mark, { passive: true });
+    measure();
+    return () => {
+      observer.disconnect();
+      input.removeEventListener("compositionstart", start);
+      input.removeEventListener("compositionend", finish);
+      input.removeEventListener("blur", finish);
+      input.removeEventListener("scroll", mark);
+    };
+  }, []);
+  const settled = useDebounced(composing ? "" : term.trim());
+  const { query, searching, tooLong } = searchInput(term, settled, composing);
+  const valid = !!query;
+  const match = useMemo(() => directoryMatcher(query), [query]);
+  const resetScroll = () => {
+    if (list.current) list.current.scrollTop = 0;
+  };
+  const changeTerm = (next: string) => {
+    if (!next) setComposing(false);
+    set(next);
+    resetScroll();
+  };
+  const changeFilter = (next: SearchConditions) => {
+    update(next);
+    resetScroll();
+  };
   const results = useInfiniteQuery({
     queryKey: ["search", "messages", query, criteria],
     queryFn: ({ pageParam, signal }) =>
@@ -1916,16 +2104,20 @@ export function Search({
   });
   const channels = useRead(searchCommands.channels, { query }, valid, "search");
   const people = useRead(searchCommands.members, { query }, valid, "search");
-  const rows = unique(
-    results.data?.pages
-      .flatMap((page) => page.results)
-      .filter((v) => !v.isPrivate) ?? [],
+  const rows = useMemo(
+    () =>
+      unique(
+        results.data?.pages
+          .flatMap((page) => page.results)
+          .filter((v) => !v.isPrivate) ?? [],
+      ),
+    [results.data],
   );
   const directory = usePeople();
   const [recent, setRecent] = useState(() => ui.recent);
   const remember = () => {
     const value = term.trim();
-    if (!value || value.length > 500) return;
+    if (!value || value.length > searchQueryLimit) return;
     ui.recent.splice(
       0,
       ui.recent.length,
@@ -1934,22 +2126,45 @@ export function Search({
     );
     setRecent([...ui.recent]);
   };
-  const groups = people.isSuccess ? people.data.groups : [];
+  // A lost transport may interrupt a refresh. A server denial must always
+  // take precedence over cached results, even while reconnecting.
+  const keepRows = (error: unknown) =>
+    ui.connection !== "online" && !(error instanceof RequestError);
+  const members =
+    people.isSuccess || keepRows(people.error) ? people.data : undefined;
+  const groups = members?.groups ?? [];
+  const directs = useRead(
+    c.listDirect,
+    {},
+    section === "channels" && groups.length > 0,
+  );
+  const rooms = useMemo(() => {
+    const index = new Map<string, Channel>();
+    if (directs.isSuccess) {
+      for (const room of directs.data) index.set(room.id, room);
+    }
+    return index;
+  }, [directs.isSuccess, directs.data]);
   const channelCount = (channels.data?.count ?? 0) + groups.length;
   const counts = {
-    threads: results.data?.pages[0],
+    threads:
+      results.isSuccess || keepRows(results.error)
+        ? results.data?.pages[0]
+        : undefined,
     channels:
-      channels.isSuccess && people.isSuccess
+      channels.data &&
+      (channels.isSuccess || keepRows(channels.error)) &&
+      members
         ? {
             count: Math.min(channelCount, 100),
             countCapped:
               channels.data.countCapped ||
               channelCount > 100 ||
-              (people.data.countCapped && groups.length > 0),
+              (members.countCapped && groups.length > 0),
           }
         : undefined,
-    people: people.isSuccess
-      ? { count: people.data.members.length, countCapped: false }
+    people: members
+      ? { count: members.members.length, countCapped: false }
       : undefined,
   };
   const active =
@@ -1958,40 +2173,37 @@ export function Search({
       : section === "channels"
         ? channels
         : people;
-  const filtered =
-    section === "threads" &&
-    Object.values(criteria).some(
-      (v) => v && v !== "all" && v !== "any" && v !== "relevance",
-    );
+  const filtered = section === "threads" && hasSearchFilters(criteria);
   const noMatches =
     section === "threads"
       ? !rows.length && !results.hasNextPage
       : section === "channels"
-        ? !channels.data?.results.length && people.isSuccess && !groups.length
-        : !people.data?.members.length;
-  const current = term.trim() === query;
+        ? !channels.data?.results.length && !!members && !groups.length
+        : !members?.members.length;
   return (
     <Page
+      className={large ? "m-search-page enlarged" : "m-search-page"}
+      scrollRef={list}
       header={
         <>
           <Header title="Search" />
-          <div className="search-top">
+          <div className="search-top" ref={field}>
             <Filter
               value={term}
-              onChange={set}
-              initial={!term}
+              onChange={changeTerm}
+              initial={initial}
               label="Search"
               placeholder={
-                route.channel
-                  ? "Search workspace"
+                large || route.channel
+                  ? "Search"
                   : `Search ${ui.me.workspace.name}`
               }
               onSubmit={remember}
             />
           </div>
-          {valid && (
-            <div className="f-tabs" role="tablist" aria-label="Results">
-              {sections.map(({ value, label }) => {
+          {searching && (
+            <SearchStrip>
+              {sections.map(({ value, label }, index) => {
                 const item = counts[value];
                 return (
                   <button
@@ -1999,10 +2211,35 @@ export function Search({
                     role="tab"
                     aria-selected={section === value}
                     key={value}
-                    onClick={() => choose(value)}
+                    tabIndex={section === value ? 0 : -1}
+                    onKeyDown={(event) => {
+                      const next =
+                        event.key === "ArrowRight"
+                          ? (index + 1) % sections.length
+                          : event.key === "ArrowLeft"
+                            ? (index + sections.length - 1) % sections.length
+                            : event.key === "Home"
+                              ? 0
+                              : event.key === "End"
+                                ? sections.length - 1
+                                : -1;
+                      if (next < 0) return;
+                      event.preventDefault();
+                      const tab =
+                        event.currentTarget.parentElement?.querySelectorAll(
+                          "button",
+                        )[next];
+                      tab?.focus({ preventScroll: true });
+                      tab?.click();
+                    }}
+                    onClick={() => {
+                      if (section === value) return;
+                      choose(value);
+                      resetScroll();
+                    }}
                   >
                     {label}
-                    {current && item && (
+                    {valid && item && (
                       <small>
                         {item.count}
                         {item.countCapped ? "+" : ""}
@@ -2011,18 +2248,27 @@ export function Search({
                   </button>
                 );
               })}
-            </div>
+            </SearchStrip>
           )}
           {section === "threads" &&
-            (valid || criteria.channel || criteria.project) && (
-              <SearchFilters full={valid} filter={criteria} set={update} />
+            !tooLong &&
+            (searching || criteria.channel || criteria.project) && (
+              <SearchFilters
+                full={searching}
+                applied={filtered}
+                filter={criteria}
+                set={changeFilter}
+              />
             )}
         </>
       }
     >
-      {!valid ? (
-        query ? (
-          <Empty icon={SearchIcon}>Use up to 500 characters.</Empty>
+      {!searching ? (
+        tooLong ? (
+          <EmptyList
+            icon={SearchIcon}
+            title={`Use up to ${searchQueryLimit} characters.`}
+          />
         ) : recent.length ? (
           <>
             <div className="f-section">
@@ -2030,7 +2276,11 @@ export function Search({
             </div>
             {recent.map((v) => (
               <div className="f-flex" key={v}>
-                <button className="f-row" type="button" onClick={() => set(v)}>
+                <button
+                  className="f-row"
+                  type="button"
+                  onClick={() => changeTerm(v)}
+                >
                   <span className="slot">
                     <HistoryIcon size={20} strokeWidth={1.75} aria-hidden />
                   </span>
@@ -2053,7 +2303,7 @@ export function Search({
         ) : (
           <p className="scope-hint">Search messages, channels and people.</p>
         )
-      ) : !current || active.isPending ? (
+      ) : !valid || active.isPending ? (
         <div aria-busy="true">
           <span className="f-sr">Searching</span>
           {[1, 2, 3].map((id) => (
@@ -2073,7 +2323,13 @@ export function Search({
             </div>
           ))}
         </div>
-      ) : active.isError ? (
+      ) : active.isError &&
+        !(active.data && keepRows(active.error)) &&
+        !(
+          section === "threads" &&
+          results.isFetchNextPageError &&
+          !(results.error instanceof RequestError)
+        ) ? (
         <LoadError
           title="Couldn’t search."
           error={active.error}
@@ -2090,7 +2346,7 @@ export function Search({
                   <button
                     type="button"
                     className="f-btn outlined"
-                    onClick={() => update({})}
+                    onClick={() => changeFilter({})}
                   >
                     Clear filters
                   </button>
@@ -2168,16 +2424,15 @@ export function Search({
                   </span>
                   <span className="text">
                     <span className="l1">
-                      <b>{v.name}</b>
+                      <b>{highlight(v.name, match(v.name))}</b>
                     </span>
                     <span className="l2">
                       <span>
                         {v.project?.name || "Workspace"} ·{" "}
-                        {v.joined
-                          ? "Joined"
-                          : v.memberCount === 1
-                            ? "1 member"
-                            : `${v.memberCount} members`}
+                        {v.memberCount === 1
+                          ? "1 member"
+                          : `${v.memberCount} members`}
+                        {v.joined && " · Joined"}
                       </span>
                     </span>
                   </span>
@@ -2189,30 +2444,21 @@ export function Search({
                     <h2>Direct messages</h2>
                   </div>
                   {groups.map((group) => (
-                    <button
+                    <SearchGroup
                       key={group.id}
-                      type="button"
-                      className="f-row"
-                      onClick={() => {
+                      group={group}
+                      room={rooms.get(group.id)}
+                      pending={directs.isPending}
+                      match={match}
+                      open={() => {
                         remember();
                         ui.go({ kind: "channel", id: group.id });
                       }}
-                    >
-                      <span className="slot">
-                        <span className="f-avatar group s24">
-                          <UsersRoundIcon
-                            size={14}
-                            strokeWidth={1.75}
-                            aria-hidden
-                          />
-                        </span>
-                      </span>
-                      <span className="label">{group.name}</span>
-                    </button>
+                    />
                   ))}
                 </>
               )}
-              {people.isError && (
+              {people.isError && !members && (
                 <Problem
                   error={people.error}
                   retry={() => void people.refetch()}
@@ -2220,43 +2466,40 @@ export function Search({
               )}
             </>
           )}
-          {section === "people" && (
-            <State query={people}>
-              {people.data?.members.map((v) => {
-                const member = directory.people.get(v.id);
-                const inactive = member?.active === false;
-                return (
-                  <button
-                    type="button"
-                    className="f-row2 a32"
-                    key={v.id}
-                    disabled={inactive}
-                    onClick={() => {
-                      remember();
-                      ui.show(v.name, <MessagePerson id={v.id} />, {
-                        subtitle: v.email,
-                      });
-                    }}
-                  >
-                    <Avatar name={v.name} url={member?.avatar} size={32} />
-                    <span className="text">
-                      <span className="l1">
-                        <b>
-                          {v.name}
-                          {v.id === ui.me.member.id && (
-                            <span className="you"> (you)</span>
-                          )}
-                        </b>
-                      </span>
-                      <span className="l2">
-                        <span>{inactive ? "Deactivated" : v.email}</span>
-                      </span>
+          {section === "people" &&
+            members?.members.map((v) => {
+              const member = directory.people.get(v.id);
+              const inactive = member?.active === false;
+              return (
+                <button
+                  type="button"
+                  className="f-row2 a32"
+                  key={v.id}
+                  disabled={inactive}
+                  onClick={() => {
+                    remember();
+                    ui.show(v.name, <MessagePerson id={v.id} />, {
+                      subtitle: v.email,
+                    });
+                  }}
+                >
+                  <Avatar name={v.name} url={member?.avatar} size={32} />
+                  <span className="text">
+                    <span className="l1">
+                      <b>
+                        {v.name}
+                        {v.id === ui.me.member.id && (
+                          <span className="you"> (you)</span>
+                        )}
+                      </b>
                     </span>
-                  </button>
-                );
-              })}
-            </State>
-          )}
+                    <span className="l2">
+                      <span>{inactive ? "Deactivated" : v.email}</span>
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
         </section>
       )}
     </Page>

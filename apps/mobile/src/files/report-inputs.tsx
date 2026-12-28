@@ -33,7 +33,7 @@ export function ReportAccess({
         </b>
         <p>
           {database && "This report's numbers come from it. "}
-          Ask a workspace admin for access, then refresh.
+          Ask a database admin for access, then refresh.
         </p>
         <button type="button" onClick={refresh}>
           <RefreshCwIcon aria-hidden size={16} strokeWidth={1.75} />

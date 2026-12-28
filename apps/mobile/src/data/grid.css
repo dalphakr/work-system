@@ -106,6 +106,7 @@
 }
 .dr-key-lines {
   display: block;
+  min-width: 0;
   font-size: min(0.875rem, 28px);
   line-height: 1.25rem;
 }
@@ -115,6 +116,16 @@
 .dr-key-lines > :where(span:first-child) {
   font-size: 0.75rem;
   line-height: 1rem;
+  color: var(--m-ink-2);
+}
+.dr-name-lines,
+.dr-next-label,
+.dr-name-lines > span {
+  display: block;
+  min-width: 0;
+}
+.dr-name-lines > :where(span:first-child) {
+  font: var(--t-caption);
   color: var(--m-ink-2);
 }
 .dr-grid th button > span {
@@ -191,6 +202,63 @@
     font-size: min(0.875rem, 24px);
   }
   .dr-key-lines {
+    line-height: 1rem;
+  }
+}
+/* Keep the name and the pinned key in the same native table row. Their
+   natural height is shared by the remaining columns at every snap. */
+.dr-grid:where([data-paired]) th:not([data-number]) button {
+  font-size: min(0.875rem, 24px);
+}
+.dr-grid[data-paired] :is(th:nth-child(2) button, td[data-name]) {
+  padding-right: var(--m-gutter);
+}
+.dr-grid[data-compact-name] :is(th:nth-child(2) button, td[data-name]) {
+  padding-left: 8px;
+}
+.dr-grid td[data-name] {
+  vertical-align: middle;
+}
+.dr-grid :where(tr[data-pair]) td:first-child,
+.dr-grid td:has(> .dr-name-lines, > .dr-next-label) {
+  vertical-align: top;
+}
+.dr-grid :where(tr[data-pair]) td:first-child button {
+  display: flex;
+  align-items: flex-start;
+  height: auto;
+  padding-block: 8px;
+  min-height: var(--m-hit);
+}
+.dr-grid tr[data-pair] .dr-key-lines,
+.dr-grid td[data-name],
+.dr-grid td:has(> .dr-next-label) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+.dr-grid td[data-name],
+.dr-grid td:has(> .dr-next-label) {
+  padding-block: 8px;
+}
+.dr-grid tr[data-pair] :is(.dr-key-lines, .dr-name-lines, .dr-next-label) {
+  margin-top: var(--dr-shift, 0px);
+}
+.dr-grid tr[data-pair] .dr-key-lines {
+  width: 100%;
+}
+.dr-grid tr[data-pair] .dr-key-lines > span:first-child {
+  text-wrap: balance;
+}
+.dr-baseline {
+  display: inline-block;
+  vertical-align: baseline;
+  width: 0;
+  height: 0;
+}
+@container dr-view (width < 360px) {
+  .dr-grid td[data-name] {
+    font-size: min(0.875rem, 24px);
     line-height: 1rem;
   }
 }

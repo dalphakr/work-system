@@ -970,8 +970,12 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   border: 0;
 }
 .m-mentions {
-  padding: 0 4px 6px;
+  padding: 4px;
   scroll-padding-top: calc(min(1rem, 24px) + 12px);
+  overflow-anchor: none;
+}
+.m-mentions[data-enlarged] {
+  padding: 0 4px 6px;
 }
 .m-mentions h3 {
   position: sticky;
@@ -985,6 +989,11 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   font-size: min(0.75rem, 20px);
   line-height: min(1rem, 24px);
 }
+.m-mentions:not([data-enlarged])
+  :where(.m-mention-agents, .m-mention-teams)
+  h3 {
+  padding-block: 2px;
+}
 .m-suggestions[data-tight] h3 {
   position: absolute;
   width: 1px;
@@ -996,9 +1005,17 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 .m-mentions h3 :where(span) {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  color: var(--m-ink-nav);
   font-size: min(0.75rem, 17px);
   font-weight: 400;
+}
+.m-mentions h3 .lucide {
+  width: min(0.875rem, 18px);
+  height: min(0.875rem, 18px);
+}
+.m-mentions[data-enlarged] h3 :where(span) {
+  color: var(--m-ink-2);
 }
 .m-mentions:is(:not([data-more]), [data-scrolled]) h3 :where(span) {
   visibility: hidden;
@@ -1012,11 +1029,23 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   line-height: var(--name-line);
   border-radius: var(--m-radius);
 }
-.m-mentions .m-row-label {
+.m-mentions :is(.m-mention-agents, .m-mention-teams) .m-row {
+  min-height: var(--m-hit);
+  align-items: center;
+  padding-block: 3px;
+}
+.m-mentions[data-enlarged] :where(.m-mention-agents, .m-mention-teams) .m-row {
+  align-items: flex-start;
+  padding-block: 4px;
+}
+.m-mentions .m-row .m-row-label {
   gap: 0;
   padding-block: max(0px, (var(--avatar) - var(--name-line)) / 2);
   justify-content: flex-start;
   min-height: 0;
+}
+.m-mentions :is(.m-mention-agents, .m-mention-teams) .m-row-label {
+  padding-block: 0;
 }
 .m-mentions .m-row-label > :is(span, small) {
   white-space: normal;
@@ -1037,6 +1066,13 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   max-height: var(--avatar);
   color: var(--m-ink-nav);
 }
+.m-mentions .f-avatar {
+  /* biome-ignore lint/complexity/noImportantStyles: The shared avatar sets its initials size inline. Match its constrained diameter. */
+  font-size: calc(var(--avatar) * 0.36) !important;
+}
+.m-mentions .m-mention-agents .m-avatar {
+  color: var(--m-ink);
+}
 .m-mentions .m-avatar svg {
   width: min(1rem, 22px);
   height: min(1rem, 22px);
@@ -1045,13 +1081,28 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 .m-suggestions .m-row:is([data-current], :active) {
   background: var(--m-press-raised);
 }
-.m-mentions .m-row:is([data-current], :active) {
+.m-mentions .m-row:is([data-current], :active) :is(.f-avatar, .m-avatar) {
+  background: var(--m-raised);
+}
+.m-mentions:is([data-single], [data-tight]) {
+  scroll-padding-top: 0;
+}
+.m-mentions[data-single] {
+  padding: 0;
+}
+.m-mentions[data-single] .m-row {
+  padding-inline: 16px;
+  border-radius: 0;
+}
+.m-mentions[data-enlarged] .m-row:is([data-current], :active) {
   background: color-mix(in srgb, var(--m-ink) 7%, var(--m-raised));
 }
-.m-mentions .m-row:is([data-current], :active) :is(.f-avatar, .m-avatar) {
+.m-mentions[data-enlarged]
+  .m-row:is([data-current], :active)
+  :is(.f-avatar, .m-avatar) {
   background: color-mix(in srgb, var(--m-ink) 14%, var(--m-fill));
 }
-.m-mentions
+.m-mentions[data-enlarged]
   .m-row:not([data-current], :active)
   + .m-row:not([data-current], :active)::after {
   content: "";
@@ -1059,14 +1110,6 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   inset: 0 12px auto calc(var(--avatar) + 24px);
   height: 1px;
   background: var(--m-line);
-}
-.m-mentions[data-single] {
-  padding: 0;
-  scroll-padding-top: 0;
-}
-.m-mentions[data-single] .m-row {
-  padding-inline: 16px;
-  border-radius: 0;
 }
 .m-mirror span:first-child svg {
   width: min(0.875rem, 21px);

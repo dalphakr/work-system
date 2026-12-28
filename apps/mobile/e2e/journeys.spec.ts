@@ -546,6 +546,9 @@ test("sharing, editing, nested replies and deliberate deletion update the other 
   const separate = "I will check the totals after lunch.";
   await field(page).fill(separate);
   await actions();
+  const replyMenu = dialog(page).locator(".m-message-menu .f-menu-row");
+  await expect(replyMenu.first()).toHaveText("Edit");
+  await expect(replyMenu.last()).toHaveText("Delete");
   await button(page, "Edit").click();
   await expect(dialog(page)).toHaveCount(0);
   const editMessage = page.getByRole("textbox", {
@@ -611,6 +614,17 @@ test("opening a reply notification preserves the parent and sends at the intende
   await expect(
     page.getByRole("article").filter({ hasText: needle }),
   ).toBeVisible();
+  const mention = page
+    .getByRole("article")
+    .filter({ hasText: needle })
+    .locator("[data-member-mention-self]")
+    .first();
+  await expect(mention).toBeVisible();
+  const textColor = await mention.evaluate(
+    (el) => getComputedStyle(el.closest("p") ?? document.body).color,
+  );
+  await expect(mention).toHaveCSS("color", textColor);
+  await expect(mention).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await page.screenshot({
     path: info.outputPath("89-notification-target.png"),
   });
@@ -2599,4 +2613,70 @@ test("opening a closed group and then creating one with the same people keeps th
   await page.getByRole("button", { name: /^Open Launch team/ }).click();
   await expect(posted(page, "Original group only")).toBeVisible();
   await expect(posted(page, "New group only")).toHaveCount(0);
+});
+
+test("compact search retains the issue filter across people and channel results until cleared", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await signIn(page, scenario);
+  await button(page, "Search").click();
+  const query = page.getByRole("searchbox").first();
+  await query.fill("dashboard");
+  const filters = page.getByRole("region", { name: "Search filters" });
+  await expect(filters).toHaveAttribute("data-layout", "default");
+  const fits = () =>
+    filters.evaluate((el) =>
+      Array.from(el.querySelectorAll("button")).every((button) => {
+        const r = button.getBoundingClientRect();
+        return r.left >= 0 && r.right <= innerWidth + 0.5;
+      }),
+    );
+  await expect.poll(fits).toBe(true);
+  await filters.getByRole("button", { name: /^Type/ }).click();
+  await dialog(page).getByText("Issues", { exact: true }).click();
+  await expect(filters).toHaveAttribute("data-layout", "applied");
+  await expect.poll(fits).toBe(true);
+  const messages = page.getByRole("tab", { name: /^Messages/ });
+  await messages.press("End");
+  await expect(page.getByRole("tab", { name: /^People/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await query.fill("Anna");
+  await expect(
+    page.getByRole("button", { name: /Anna Park/ }).first(),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: /^People/ }).press("ArrowLeft");
+  await query.fill("discussion");
+  const room = page
+    .getByRole("button")
+    .filter({ hasText: "discussion" })
+    .first();
+  await expect(room).toContainText("Dashboard");
+  await expect(room.locator("mark").first()).toHaveText("discussion");
+  await query.fill("Launch");
+  const group = page
+    .getByRole("button")
+    .filter({ hasText: "Launch team" })
+    .first();
+  await expect(group).toContainText("Mina Kim");
+  await group.click();
+  await expect(field(page)).toBeVisible();
+  await button(page, "Back").click();
+  await expect(query).toHaveValue("Launch");
+  await messages.click();
+  await expect(
+    filters.getByRole("button", { name: /Type.*Issues/ }),
+  ).toBeVisible();
+  await button(page, "Clear search filters").click();
+  await expect(filters).toHaveAttribute("data-layout", "default");
+  await expect(button(page, "Clear search filters")).toHaveCount(0);
+  await query.fill("dashboard");
+  await expect(
+    page.locator(".f-result:not([aria-hidden])").first(),
+  ).toBeVisible();
+  expect(phone.commands).not.toContain(c.createGroup.name);
 });

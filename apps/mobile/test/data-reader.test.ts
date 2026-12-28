@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { OriginalRowsPage } from "@work-system/protocol/rdb-structure";
 import {
+  baselineOffsets,
   chipLayout,
   edgeFade,
   fitColumns,
@@ -9,6 +10,9 @@ import {
   holdRows,
   includesRecord,
   keyLines,
+  keyParts,
+  labelFit,
+  nameParts,
   numeric,
   periodBounds,
   sortOffset,
@@ -147,6 +151,99 @@ test("large pinned keys drop whole leading tokens while keeping distinct suffixe
   }
   assert.equal(keyLines("0000000000000004", 10, measure), undefined);
   assert.equal(keyLines("M-345", 4, measure), undefined);
+});
+
+test("paired keys keep the complete prefix and names split only at a spaced separator", () => {
+  const value = "NORTH-008-04-PARK-007";
+  const parts = keyParts(value);
+  assert.ok(parts);
+  assert.deepEqual(parts, { prefix: "NORTH-008-04-", suffix: "PARK-007" });
+  assert.equal(parts.prefix + parts.suffix, value);
+  assert.deepEqual(nameParts("West · Trail · Upper"), {
+    qualifier: "West",
+    name: "Trail · Upper",
+  });
+  for (const name of ["West·East", "West · ", " · East", "Winter park"])
+    assert.equal(nameParts(name), undefined);
+});
+
+test("the name and its header borrow four units only when a qualifier then fits", () => {
+  const key = { ...label, name: "trail_id" };
+  const title = { ...label, name: "trail" };
+  const row: OriginalRowsPage["rows"][number] = {
+    rowKey: null,
+    thread_count: 0,
+    branch_status: null,
+    values: { trail_id: "PINE-009-03-LAKE-01", trail: "Upper valley · North" },
+  };
+  const measure = (text: string) => text.length * 15;
+  const caption = (text: string) => text.length * 14;
+  const fit = (width: number, item = row, name = title) =>
+    labelFit([key, name], [item], width, 16, true, measure, caption);
+  // Both captions measure 168. The identifier needs 196 including padding.
+  assert.deepEqual(fit(392), { width: 196, compact: false });
+  assert.deepEqual(fit(391), { width: 196, compact: true });
+  assert.deepEqual(fit(388), { width: 196, compact: true });
+  assert.deepEqual(fit(387), { width: 196, compact: false });
+  assert.deepEqual(fit(320), { width: 140, compact: false });
+  assert.equal(fit(392, row, { ...title, name: "notes" }), undefined);
+  assert.equal(
+    fit(392, { ...row, references: { trail: { state: "restricted" } } }),
+    undefined,
+  );
+  assert.equal(
+    fit(392, { ...row, references: { trail_id: { state: "deleted" } } }),
+    undefined,
+  );
+  assert.equal(
+    fit(392, { ...row, values: { ...row.values, trail: "Evergreen" } })?.width,
+    196,
+  );
+});
+
+test("the final suffix baseline anchors wrapped and unqualified neighbors", () => {
+  for (const [key, name, next] of [
+    [58, 58, 26],
+    [58, 90, 26],
+    [88, 56, 26],
+    [88.5, undefined, 26.75],
+  ] as const) {
+    const offsets = baselineOffsets(key, name, next);
+    const line = key + offsets.key;
+    assert.equal(next + offsets.next, line);
+    if (name === undefined) assert.equal(offsets.name, 0);
+    else assert.equal(name + offsets.name, line);
+    assert.equal(Math.min(offsets.key, offsets.name), 0);
+  }
+});
+
+test("both name and next label snap beside the same key without exposing a sliver", () => {
+  const columns = [id, label, label, label];
+  for (const [viewport, large, pin] of [
+    [320, true, 171],
+    [402, true, 206],
+    [412, true, 206],
+    [402, false, 181],
+  ] as const) {
+    const lane = viewport - pin;
+    const widths = fitColumns(
+      columns,
+      [450, 600, lane - 24 - 47, 200],
+      viewport,
+      16,
+      large,
+      pin,
+    );
+    assert.deepEqual(widths.slice(0, 3), [pin, lane, lane]);
+    assert.equal(edgeFade(widths, viewport), 0);
+    assert.equal(edgeFade(widths, viewport + lane), 0);
+    assert.equal(sortOffset(widths, 2, 0, viewport), lane);
+    assert.equal(sortOffset(widths, 1, lane, viewport), 0);
+  }
+  assert.deepEqual(
+    fitColumns(columns, [450, 600, 124, 200], 402, 16, true, 206),
+    [206, 196, 148, 220],
+  );
 });
 
 test("metric periods include the local day and send an exclusive end across leap year boundaries", () => {

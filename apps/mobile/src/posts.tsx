@@ -24,7 +24,7 @@ import {
   UserMinusIcon,
   UserPlusIcon,
 } from "lucide-react";
-import { memo, type ReactNode, useState } from "react";
+import { memo, type ReactNode, useId, useState } from "react";
 import {
   PickReaction,
   PostActions,
@@ -144,51 +144,90 @@ function ReactionPeople({ id, emoji }: { id: string; emoji: string }) {
     { people } = usePeople();
   const { me } = useApp();
   const [selected, set] = useState(emoji);
-  const list = query.data?.find((v) => v.emoji === selected) ?? query.data?.[0];
+  const panel = useId();
+  const choices = query.data ?? [];
+  const active = Math.max(
+    0,
+    choices.findIndex((v) => v.emoji === selected),
+  );
+  const list = choices[active];
   return (
-    <State query={query} empty={!list?.people?.length && "No reactions yet."}>
-      <div className="m-reactors">
-        <div>
-          {query.data?.map((r) => (
+    <div className="m-reactors">
+      <State query={query} empty={!list?.people?.length && "No reactions yet."}>
+        <div
+          className="m-reactor-filters"
+          role="tablist"
+          aria-label="Reactions"
+        >
+          {choices.map((r, index) => (
             <button
               key={r.emoji}
               type="button"
-              aria-pressed={r.emoji === list?.emoji}
+              role="tab"
+              id={`${panel}-tab-${index}`}
+              aria-selected={index === active}
+              aria-controls={panel}
+              tabIndex={index === active ? 0 : -1}
+              onKeyDown={(event) => {
+                const next = {
+                  ArrowRight: index + 1,
+                  ArrowLeft: index - 1,
+                  Home: 0,
+                  End: choices.length - 1,
+                }[event.key];
+                if (next === undefined) return;
+                event.preventDefault();
+                const target = (next + choices.length) % choices.length;
+                const choice = choices[target];
+                if (choice) {
+                  document.getElementById(`${panel}-tab-${target}`)?.focus();
+                  set(choice.emoji);
+                }
+              }}
               onClick={() => set(r.emoji)}
             >
-              <span className="m-reaction-label">
-                {r.emoji} {r.count}
-              </span>
+              <span>{r.emoji}</span> {r.count}
             </button>
           ))}
         </div>
-        {list?.people?.map((v) => {
-          const member = people.get(v.memberId);
-          const name = v.agent ?? member?.name ?? "Former member";
-          return (
-            <div
-              className="m-reactor"
-              key={v.cloudAgent?.id ?? v.memberId + v.agent}
-            >
-              {v.agent ? (
-                <span className="f-avatar">
-                  <BotIcon size={16} />
-                </span>
-              ) : (
-                <Avatar name={name} url={member?.avatar} size={32} />
-              )}
-              <div>
-                {name}
-                {v.agent && (
-                  <span className="f-badge m-agent-label">Agent</span>
+        <div
+          role="tabpanel"
+          id={panel}
+          aria-labelledby={`${panel}-tab-${active}`}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to reach this scrollable tab panel of names.
+          tabIndex={0}
+          key={list?.emoji}
+        >
+          {list?.people?.map((v) => {
+            const member = people.get(v.memberId);
+            const name = v.agent ?? member?.name ?? "Former member";
+            return (
+              <div
+                className="m-reactor"
+                key={v.cloudAgent?.id ?? v.memberId + v.agent}
+              >
+                {v.agent ? (
+                  <span className="f-avatar">
+                    <BotIcon size={16} />
+                  </span>
+                ) : (
+                  <Avatar name={name} url={member?.avatar} size={32} />
                 )}
-                {!v.agent && v.memberId === me.member.id && <small>You</small>}
+                <div>
+                  {name}
+                  {v.agent && (
+                    <span className="f-badge m-agent-label">Agent</span>
+                  )}
+                  {!v.agent && v.memberId === me.member.id && (
+                    <small>You</small>
+                  )}
+                </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
-    </State>
+            );
+          })}
+        </div>
+      </State>
+    </div>
   );
 }
 function Reaction({

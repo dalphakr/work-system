@@ -74,6 +74,68 @@ function DestinationLabel({ item }: { item: Destination }) {
   );
 }
 
+function fitMessage(input: HTMLTextAreaElement) {
+  input.style.height = "auto";
+  input.style.height = `${input.scrollHeight}px`;
+}
+
+function watchShareReview(
+  page: HTMLElement,
+  review: HTMLElement,
+  input: HTMLTextAreaElement,
+) {
+  const field = input.parentElement;
+  if (!field) return;
+  // UIKit has already shortened the WebView by the keyboard and accessory.
+  // Select the compact layout using the screen, then measure only the form.
+  const layout = () => {
+    page.toggleAttribute("data-compact", window.screen.height <= 700);
+    if (!CSS.supports("field-sizing", "content")) fitMessage(input);
+  };
+  const edge = () => {
+    review.toggleAttribute(
+      "data-more-below",
+      review.scrollHeight - review.clientHeight - review.scrollTop > 2,
+    );
+  };
+  let frame = 0;
+  const reveal = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (document.activeElement === input) {
+        const port = review.getBoundingClientRect();
+        const box = field.getBoundingClientRect();
+        const top = port.top + 4;
+        const bottom = port.bottom - 16;
+        if (box.bottom > bottom)
+          review.scrollTop += Math.ceil(box.bottom - bottom);
+        else if (box.top < top && box.height <= bottom - top)
+          review.scrollTop -= Math.ceil(top - box.top);
+      }
+      edge();
+    });
+  };
+  layout();
+  window.addEventListener("resize", layout);
+  const resize = new ResizeObserver(reveal);
+  resize.observe(review);
+  for (const section of review.children) resize.observe(section);
+  input.addEventListener("focus", reveal);
+  input.addEventListener("input", reveal);
+  // Reading the thread while the note still has focus must not pull it back.
+  review.addEventListener("scroll", edge, { passive: true });
+  return () => {
+    cancelAnimationFrame(frame);
+    resize.disconnect();
+    window.removeEventListener("resize", layout);
+    input.removeEventListener("focus", reveal);
+    input.removeEventListener("input", reveal);
+    review.removeEventListener("scroll", edge);
+    page.removeAttribute("data-compact");
+  };
+}
+
 export function MessageShareDialog({ post }: { post: Thread }) {
   const ui = useApp(),
     action = useCommand(),
@@ -82,7 +144,9 @@ export function MessageShareDialog({ post }: { post: Thread }) {
   const targets = useRead(c.shareTargets, { threadId: post.id });
   const room = useRead(c.getChannel, { channelId: post.channelId });
   const [message, write] = useState("");
+  const ios = ui.api.platform === "ios";
   const messageField = useRef<HTMLTextAreaElement>(null);
+  const review = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const [filter, search] = useState("");
   const [choice, pick] = useState<string>();
@@ -162,9 +226,26 @@ export function MessageShareDialog({ post }: { post: Thread }) {
   const selected = options.find((item) => item.id === choice);
   const picked = selected?.id;
   useLayoutEffect(() => {
-    if (picked) messageField.current?.focus({ preventScroll: true });
-  }, [picked]);
+    const input = messageField.current;
+    if (!picked || !input) return;
+    input.focus({ preventScroll: true });
+    if (ios && page.current && review.current)
+      return watchShareReview(page.current, review.current, input);
+  }, [ios, picked]);
   const source = room.isSuccess ? room.data : undefined;
+  const sourceTime = useMemo(() => {
+    const date = new Date(
+      ios ? (post.publishedAt ?? post.createdAt) : post.createdAt,
+    );
+    const day =
+      ios && date.toDateString() !== new Date().toDateString()
+        ? `${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, `
+        : "";
+    return (
+      day +
+      date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+    );
+  }, [ios, post.createdAt, post.publishedAt]);
   const author =
     post.authorAgent ||
     post.githubAuthor?.login ||
@@ -295,7 +376,7 @@ export function MessageShareDialog({ post }: { post: Thread }) {
           </div>
         </>
       ) : (
-        <div className="m-share-review">
+        <div className="m-share-review" ref={review}>
           <div>
             Share to
             <div className="m-share-target">
@@ -325,15 +406,15 @@ export function MessageShareDialog({ post }: { post: Thread }) {
             Message
             <span className="m-focus-field">
               <textarea
-                rows={3}
+                rows={ios ? 2 : 3}
                 ref={messageField}
                 placeholder="Add a message (optional)"
                 maxLength={100000}
                 value={message}
                 disabled={action.pending}
                 onChange={(e) => {
-                  e.target.style.height = "auto";
-                  e.target.style.height = `${e.target.scrollHeight}px`;
+                  if (!ios || !CSS.supports("field-sizing", "content"))
+                    fitMessage(e.target);
                   write(e.target.value);
                   resetAttempt();
                 }}
@@ -357,10 +438,7 @@ export function MessageShareDialog({ post }: { post: Thread }) {
                 <span className="m-ellipsis">
                   {source &&
                     `${(isDirect(source) ? "" : "# ") + nameOf(source, me)} · `}
-                  {new Date(post.createdAt).toLocaleTimeString("en-US", {
-                    hour: "numeric",
-                    minute: "2-digit",
-                  })}
+                  {sourceTime}
                 </span>
               </small>
               <span className="m-share-snippet">{excerpt}</span>

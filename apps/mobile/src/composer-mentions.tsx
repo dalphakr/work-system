@@ -1,3 +1,4 @@
+import { cloudAgentServiceNames } from "@work-system/protocol/cloud-agent-author";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { githubCommands } from "@work-system/protocol/projects";
 import { ArrowDownIcon, BotIcon, UsersIcon } from "lucide-react";
@@ -11,7 +12,7 @@ import {
 import type { Channel } from "./api";
 import { revealSuggestion } from "./composer-layout";
 import { escapeText } from "./composer-text";
-import { Avatar, Problem, Row, useDebounced } from "./ui";
+import { Avatar, Problem, Row } from "./ui";
 import { useRead } from "./workspace";
 
 export function Mentions({
@@ -33,36 +34,42 @@ export function Mentions({
     { ...input, withBlocked: true },
     !direct,
   );
-  const query = useDebounced(term);
-  const teams = useRead(
-    githubCommands.teams,
-    { query },
-    !direct && query.length <= 100,
-  );
-  const needle = term.toLocaleLowerCase();
-  const matches = (name: string) => name.toLocaleLowerCase().includes(needle);
+  // The command filters the same directory after fetching it from GitHub.
+  // Reuse one workspace read across keystrokes and filter committed text.
+  const teams = useRead(githubCommands.teams, { query: "" }, !direct);
+  const needle = term.normalize().toLocaleLowerCase();
+  const matches = (name: string) =>
+    name.normalize().toLocaleLowerCase().includes(needle);
   const avatars = useMemo(
     () =>
       new Map(channel.participants.map((person) => [person.id, person.avatar])),
     [channel.participants],
   );
-  const members = people.data?.filter((p) => matches(`${p.name} ${p.email}`));
-  const bots = agents.data?.filter(
-    (a) => a.status !== "disconnected" && matches(a.alias),
-  );
-  function agentDetail(agent: NonNullable<typeof bots>[number]) {
+  const members = people.isSuccess
+    ? people.data.filter((p) => matches(`${p.name} ${p.email}`))
+    : [];
+  const bots =
+    !direct && agents.isSuccess
+      ? agents.data.filter(
+          (a) => a.status !== "disconnected" && matches(a.alias),
+        )
+      : [];
+  function agentDetail(agent: (typeof bots)[number]) {
     return agent.blocked
       ? "Unavailable in this conversation"
       : agent.status === "connected"
-        ? "ChatGPT Dot"
+        ? cloudAgentServiceNames[agent.service]
         : "Not connected yet";
   }
-  const groups = teams.data?.teams.filter((t) =>
-    matches(`${t.organization}/${t.slug} ${t.name}`),
-  );
+  const groups =
+    !direct && teams.isSuccess
+      ? teams.data.teams.filter(
+          (t) => matches(`${t.organization}/${t.slug}`) || matches(t.name),
+        )
+      : [];
   const upcoming = [
-    (direct || bots?.length) && "Agents",
-    !direct && groups?.length && "Teams",
+    (direct || bots.length) && "Agents",
+    groups.length && "Teams",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -70,7 +77,7 @@ export function Mentions({
     !direct &&
     !people.error &&
     !agents.error &&
-    (members?.length ?? 0) + (bots?.length ?? 0) + (groups?.length ?? 0) === 1;
+    members.length + bots.length + groups.length === 1;
   const list = useRef<HTMLElement>(null);
   const previousTerm = useRef(term);
   // Some WebViews move the selection or omit the compatibility click when
@@ -176,13 +183,23 @@ export function Mentions({
     };
     const resize = new ResizeObserver(measure);
     resize.observe(el);
-    el.addEventListener("scroll", measure);
+    for (const group of el.children) resize.observe(group);
+    el.addEventListener("scroll", measure, { passive: true });
     measure();
     return () => {
       resize.disconnect();
       el.removeEventListener("scroll", measure);
     };
-  }, [term, people.data, agents.data, teams.data]);
+  }, [
+    term,
+    direct,
+    people.data,
+    people.isSuccess,
+    agents.data,
+    agents.isSuccess,
+    teams.data,
+    teams.isSuccess,
+  ]);
   useLayoutEffect(() => {
     if (list.current) list.current.scrollTop = 0;
   }, [term]);
@@ -193,76 +210,91 @@ export function Mentions({
       aria-label="Mentions"
       data-single={single || undefined}
     >
-      {!single && !!members?.length && (
-        <h3>
-          People
-          {upcoming && (
-            <span aria-hidden>
-              {upcoming}
-              <ArrowDownIcon size={18} />
-            </span>
-          )}
-        </h3>
-      )}
-      {members?.map((p) => (
-        <Row
-          key={p.id}
-          label={p.name}
-          aria-label={`${p.name}, ${p.email}`}
-          prefix={<Avatar name={p.name} size={40} url={avatars.get(p.id)} />}
-          {...choice(`[@${escapeText(p.name)}](member://${p.id}) `)}
-        />
-      ))}
-      {!single && (direct || !!bots?.length) && <h3>Agents</h3>}
-      {direct ? (
-        <p>Cloud agents can't be called in direct messages.</p>
-      ) : (
-        bots?.map((a) => (
-          <Row
-            key={a.id}
-            prefix={
-              <span className="m-avatar" aria-hidden>
-                <BotIcon size={16} />
-              </span>
-            }
-            label={a.alias}
-            aria-label={`${a.alias} Agent, ${agentDetail(a)}`}
-            detail={agentDetail(a)}
-            disabled={a.status !== "connected" || !!a.blocked}
-            {...choice(`[@${escapeText(a.alias)}](agent://${a.id}) `)}
-          />
-        ))
-      )}
-      {!single && !direct && !!groups?.length && <h3>Teams</h3>}
-      {!direct &&
-        groups?.map((team) => {
-          const name = `@${team.organization}/${team.slug}`;
-          return (
-            <Row
-              key={name}
-              prefix={
-                <span className="m-avatar" aria-hidden>
-                  <UsersIcon size={16} />
+      <output className="f-sr m-mention-current" key={term} />
+      {/* Each heading sticks only inside its own group. */}
+      {members.length > 0 && (
+        <div className="m-mention-people">
+          {!single && (
+            <h3>
+              People
+              {upcoming && (
+                <span aria-hidden>
+                  {upcoming}
+                  <ArrowDownIcon size={18} strokeWidth={1.75} />
                 </span>
+              )}
+            </h3>
+          )}
+          {members.map((p) => (
+            <Row
+              key={p.id}
+              label={p.name}
+              aria-label={`${p.name}, ${p.email}`}
+              prefix={
+                <Avatar name={p.name} size={40} url={avatars.get(p.id)} />
               }
-              aria-label={name}
-              label={
-                <>
-                  @{team.organization}
-                  <wbr />/{team.slug}
-                </>
-              }
-              {...choice(`${name} `)}
+              {...choice(`[@${escapeText(p.name)}](member://${p.id}) `)}
             />
-          );
-        })}
+          ))}
+        </div>
+      )}
+      {(direct || bots.length > 0) && (
+        <div className="m-mention-agents">
+          {!single && <h3>Agents</h3>}
+          {direct ? (
+            <p>Cloud agents can't be called in direct messages.</p>
+          ) : (
+            bots.map((a) => (
+              <Row
+                key={a.id}
+                prefix={
+                  <span className="m-avatar" aria-hidden>
+                    <BotIcon size={16} />
+                  </span>
+                }
+                label={a.alias}
+                aria-label={`${a.alias} Agent, ${agentDetail(a)}`}
+                detail={agentDetail(a)}
+                disabled={a.status !== "connected" || !!a.blocked}
+                {...choice(`[@${escapeText(a.alias)}](agent://${a.id}) `)}
+              />
+            ))
+          )}
+        </div>
+      )}
+      {groups.length > 0 && (
+        <div className="m-mention-teams">
+          {!single && <h3>Teams</h3>}
+          {groups.map((team) => {
+            const name = `@${team.organization}/${team.slug}`;
+            return (
+              <Row
+                key={name}
+                prefix={
+                  <span className="m-avatar" aria-hidden>
+                    <UsersIcon size={16} />
+                  </span>
+                }
+                aria-label={name}
+                label={
+                  <>
+                    @{team.organization}
+                    <wbr />/{team.slug}
+                  </>
+                }
+                {...choice(`${name} `)}
+              />
+            );
+          })}
+        </div>
+      )}
       {people.isSuccess &&
         !direct &&
         !agents.isPending &&
         !teams.isFetching &&
-        !members?.length &&
-        !bots?.length &&
-        !groups?.length && <p>No matches</p>}
+        !members.length &&
+        !bots.length &&
+        !groups.length && <p>No matches</p>}
       <Problem error={people.error} retry={people.refetch} />
       {!direct && <Problem error={agents.error} retry={agents.refetch} />}
     </section>

@@ -265,16 +265,26 @@ export function useAppleTabs(
     if (!appleUI) return;
     // Read the committed top panel. Its showModal effect can run after this
     // one, and a different sheet can replace it without changing overlay.
-    const deleteAlert =
-      overlay &&
-      !!document.querySelector(
-        "dialog.f-dialog .m-sheet-body:not([hidden]) > .m-delete-confirm",
-      );
+    const activePanel =
+      overlay && !root
+        ? document.querySelector("dialog.m-sheet .m-sheet-body:not([hidden])")
+        : null;
+    const navigationCover = activePanel?.querySelector(
+      ":scope > .m-delete-confirm",
+    )
+      ? "confirmation"
+      : activePanel?.querySelector(":scope > .m-emoji-picker")
+        ? "picker"
+        : activePanel?.querySelector(
+              ":scope > :is(.m-file-picker, .m-reactors)",
+            )
+          ? "sheet"
+          : undefined;
     const state = JSON.stringify({
       tab,
       root,
       overlay,
-      deleteAlert,
+      navigationCover,
       ...(typeof badges.home === "number" ? { badges } : { marks: badges }),
     });
     if (state === lastState.current) return;

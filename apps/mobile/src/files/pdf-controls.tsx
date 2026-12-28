@@ -7,7 +7,13 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { IconButton } from "../ui";
 import { pageNumber } from "./pdf-layout";
 
@@ -232,6 +238,7 @@ export function FindDock({
 }
 
 export function PagePill({
+  port,
   current,
   count,
   zoom,
@@ -239,6 +246,7 @@ export function PagePill({
   find,
   go,
 }: {
+  port: RefObject<HTMLDivElement | null>;
   current: number;
   count: number;
   zoom: number;
@@ -246,9 +254,56 @@ export function PagePill({
   find: () => void;
   go: () => void;
 }) {
+  const controls = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const nav = controls.current;
+    const frame = port.current;
+    const stack = frame?.querySelector(".fr-pdf-stack");
+    if (!frame || !nav || !stack) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const wake = () => {
+      clearTimeout(timer);
+      nav.removeAttribute("data-idle");
+      timer = setTimeout(() => {
+        if (nav.contains(document.activeElement) || nav.matches(":active"))
+          return;
+        // The end margin is outside the stack. Measure only at rest, never
+        // on the scroll path, and leave the controls up in that margin.
+        if (
+          stack.getBoundingClientRect().bottom > nav.getBoundingClientRect().top
+        )
+          nav.setAttribute("data-idle", "");
+      }, 3000);
+    };
+    const events = new AbortController();
+    const options = { signal: events.signal, passive: true };
+    // Reveal on the completed tap. Restoring hit targets on touchstart can
+    // send that same tap to a previously hidden button.
+    for (const event of ["click", "scroll", "focusin"])
+      frame.addEventListener(event, wake, options);
+    frame.addEventListener(
+      "touchstart",
+      (event) => {
+        if (event.touches.length === 2) wake();
+      },
+      options,
+    );
+    for (const event of ["focusin", "focusout", "pointerdown", "pointerup"])
+      nav.addEventListener(event, wake, options);
+    const observer = new ResizeObserver(wake);
+    observer.observe(stack);
+    observer.observe(frame);
+    observer.observe(nav);
+    wake();
+    return () => {
+      clearTimeout(timer);
+      events.abort();
+      observer.disconnect();
+    };
+  }, [port]);
   const percent = Math.round(zoom * 100);
   return (
-    <nav className="fr-pdf-float" aria-label="PDF controls">
+    <nav ref={controls} className="fr-pdf-float" aria-label="PDF controls">
       <div>
         <button type="button" aria-label="Find in PDF" onClick={find}>
           <SearchIcon size={18} aria-hidden />
@@ -259,7 +314,9 @@ export function PagePill({
           aria-label={`Page ${current} of ${count}. Go to page`}
           onClick={go}
         >
-          {current} / {count}
+          <span>
+            {current} / {count}
+          </span>
         </button>
       </div>
       {zoom > 1 && (
@@ -268,7 +325,8 @@ export function PagePill({
           aria-label={`Zoom ${percent} percent. Fit width`}
           onClick={reset}
         >
-          {percent}%<XIcon size={14} strokeWidth={2.4} aria-hidden />
+          <span>{percent}%</span>
+          <XIcon size={14} strokeWidth={2.4} aria-hidden />
         </button>
       )}
     </nav>

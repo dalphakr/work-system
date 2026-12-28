@@ -58,7 +58,6 @@ import { DeliveryHost } from "./composer-delivery";
 import { visibleText } from "./composer-text";
 import { distinctIssues, issuePages } from "./issue-pages";
 import { useMessageEdits } from "./message-edit";
-import { observe } from "./native";
 import { firstLine, nameOf, publicThreads, type Route } from "./navigation";
 import { ParentIssue, useThreadPull } from "./post-issue-panel";
 import { IssueRow, ParentPost, Post, SharePost, usePostMenu } from "./posts";
@@ -66,11 +65,11 @@ import { channelReadCursorOf, isPostAfterReadCursor } from "./read-cursor";
 import { useReadingPosition, useVisibleRead } from "./reading";
 import { postedAt, ReplyDay, replyDay } from "./reply-day";
 import { replyPages, visibleReplies } from "./reply-pages";
+import { countLabel, sectionCount } from "./thread-counts";
 import { loadingThread, threadContext, threadPlace } from "./thread-loading";
 import {
   canSuggestIssue,
   discussionFile,
-  firstIncomingReply,
   passageLine,
   type Related,
   relatedFiles,
@@ -134,19 +133,19 @@ export function LineTabs<T extends string>({
   select,
   label,
   disabledDescription,
-  showZero = false,
+  reserveCounts = false,
 }: {
   options: readonly {
     value: T;
     label: string;
-    count?: number;
+    count?: number | "loading";
     disabled?: boolean;
   }[];
   current: T;
   select: (next: T) => void;
   label: string;
   disabledDescription?: string;
-  showZero?: boolean;
+  reserveCounts?: boolean;
 }) {
   const strip = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -195,16 +194,11 @@ export function LineTabs<T extends string>({
       { root: row.closest(".m-scroll"), threshold: [0, 0.5, 1] },
     );
     edge.observe(row);
-    const stop = observe((event) => {
-      if (event.event === "insets" && typeof event.keyboard === "number")
-        row.toggleAttribute("data-keyboard", event.keyboard > 0);
-    });
     reveal();
     return () => {
       resize.disconnect();
       edge.disconnect();
       row.removeEventListener("scroll", mark);
-      stop();
     };
   }, [current, options.length]);
   return (
@@ -221,6 +215,8 @@ export function LineTabs<T extends string>({
           type="button"
           role="tab"
           disabled={tab.disabled}
+          aria-label={countLabel(tab.label, tab.count)}
+          aria-busy={tab.count === "loading" || undefined}
           aria-describedby={tab.disabled ? disabledDescription : undefined}
           aria-selected={tab.value === current}
           aria-controls="m-thread-panel"
@@ -248,14 +244,34 @@ export function LineTabs<T extends string>({
           onClick={() => select(tab.value)}
         >
           {tab.label}
-          {tab.count !== undefined && (showZero || tab.count > 0) && (
-            <span className="m-count">{tab.count}</span>
+          {reserveCounts && (
+            <span className="m-count" aria-hidden>
+              {typeof tab.count === "number" ? tab.count : null}
+            </span>
           )}
         </button>
       ))}
     </div>
   );
 }
+function ArrivalJump({ label, move }: { label: string; move: () => void }) {
+  return (
+    <div className="m-jump">
+      <button
+        type="button"
+        onPointerDown={(event) => {
+          if (event.isPrimary && event.button === 0) event.preventDefault();
+        }}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={move}
+      >
+        <ArrowDownIcon size={18} strokeWidth={2} aria-hidden />
+        {label}
+      </button>
+    </div>
+  );
+}
+
 function Jump({
   initial,
   move,
@@ -685,27 +701,41 @@ function Conversation({
     !waiting &&
     !posts.isPlaceholderData &&
     !(fileFeed && files.isPlaceholderData);
-  const first = rows.find((row) =>
+  const dateAnchor =
     start && route.at
-      ? row.at >= Date.parse(start)
-      : row.kind === "post" &&
-        !row.post.deletedAt &&
-        isChannelReadPost(row.post, id) &&
-        isPostAfterReadCursor(row.post, cursor),
-  );
+      ? rows.find((row) => row.at >= Date.parse(start))
+      : undefined;
+  const readable: Thread[] = [];
+  const visibleIds: string[] = [];
+  for (const row of rows) {
+    if (row.kind !== "post") continue;
+    visibleIds.push(row.post.id);
+    if (!row.post.subChannel && isChannelReadPost(row.post, id))
+      readable.push(row.post);
+  }
   const [firstUnread, freeze] = useScreenState<string | null | undefined>(
     "channel-divider",
     undefined,
   );
   const anchor =
-    firstUnread === undefined ? first && itemId(first) : firstUnread;
-  useEffect(() => {
-    if (ready && firstUnread === undefined && (anchor || !later))
-      freeze(anchor ?? null);
-  }, [ready, firstUnread, anchor, later, freeze]);
+    firstUnread === undefined && !route.at
+      ? readable.find(
+          (row) => !row.deletedAt && isPostAfterReadCursor(row, cursor),
+        )?.id
+      : firstUnread;
   const lastRow = rows.at(-1);
   const last = lastRow && itemId(lastRow);
-  const view = useReadingPosition(ready, last, "end", rows.length);
+  const view = useReadingPosition(
+    ready,
+    last,
+    "end",
+    ready && !later && (readable.length || !earlier) ? readable : undefined,
+  );
+  useLayoutEffect(() => {
+    if (!ready) return;
+    if (firstUnread === undefined && (anchor || !later)) freeze(anchor ?? null);
+    else if (!firstUnread && view.newer) freeze(view.newer);
+  }, [ready, firstUnread, anchor, later, freeze, view.newer]);
   const hold = useVisibleRead(
     view.el,
     { kind: "channel", id, enabled: ready && (channel.joined || !ordinary) },
@@ -734,8 +764,7 @@ function Conversation({
     } else {
       // A send at the end stays on this query. Jumping across a gap keeps
       // the current rows until the fresh window is available.
-      if (start) setStart(null);
-      freeze(null);
+      if (start && later) setStart(null);
       view.bottom();
     }
   };
@@ -774,12 +803,10 @@ function Conversation({
       discussion={discussion}
       edits={edits}
       canPost={canPost}
-      visibleIds={rows.flatMap((row) =>
-        row.kind === "post" ? [row.post.id] : [],
-      )}
+      visibleIds={visibleIds}
       onPending={view.bottom}
       onSent={() => {
-        if (!edits.editing) move();
+        if (!edits.editing && view.following()) move();
       }}
     />
   ) : denied ? null : (
@@ -795,16 +822,10 @@ function Conversation({
       footer={
         <>
           {(view.newer || later) && (
-            <div className="m-jump">
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => move()}
-              >
-                <ArrowDownIcon size={18} aria-hidden />
-                {later ? "Jump to latest" : "New messages"}
-              </button>
-            </div>
+            <ArrivalJump
+              label={later ? "Jump to latest" : "New messages"}
+              move={() => move()}
+            />
           )}
           <DeliveryHost value={deliveryHost}>{composer}</DeliveryHost>
         </>
@@ -843,7 +864,7 @@ function Conversation({
           !(fileFeed && files.isError) && (
             <div className="m-chat-state">
               {ordinary ? (
-                <HashIcon size={24} strokeWidth={1.75} />
+                !channel.joined && <HashIcon size={24} strokeWidth={1.75} />
               ) : (
                 <MessagesSquareIcon size={24} strokeWidth={1.75} />
               )}
@@ -851,7 +872,11 @@ function Conversation({
                 {ordinary ? "No threads yet" : "No messages yet."}
               </strong>
               {canPost && ordinary && (
-                <span>Start the first thread in # {name}.</span>
+                <span>
+                  {channel.joined
+                    ? "Start the first thread."
+                    : `Start the first thread in # ${name}.`}
+                </span>
               )}
             </div>
           )}
@@ -864,8 +889,8 @@ function Conversation({
           return (
             <Fragment key={key}>
               {day && <DateDivider date={date} move={move} />}
-              {key === anchor &&
-                (route.at ? <div data-anchor="" /> : <NewDivider />)}
+              {row === dateAnchor && <div data-anchor="" />}
+              {key === anchor && <NewDivider />}
               {row.kind === "post" ? (
                 <div
                   data-day={row.at}
@@ -1095,7 +1120,9 @@ function Replies({
     placeholderData: keepPreviousData,
     enabled: section === "Replies",
   });
-  const shares = useRead(c.listShares, { threadId }, section === "Shares");
+  // shareCount includes destinations the viewer cannot open. Resolve the
+  // accessible list alongside the other tabs, even before selecting Shares.
+  const shares = useRead(c.listShares, { threadId });
   const issues = useInfiniteQuery({
     ...issuePages(
       (input, signal) => ui.api.call(issueCommands.list, input, signal),
@@ -1146,46 +1173,12 @@ function Replies({
     ready,
     reading ? last : undefined,
     "top",
-    reading ? list.length : 0,
+    ready && reading && !replies.hasPreviousPage ? list : undefined,
     reading ? route.target : undefined,
   );
-  // Only a change to the live tail can start a new group. Paging around
-  // a target, switching sections and refreshing an edit are not arrivals.
-  const tail = useRef<string | undefined>(undefined);
-  const anchor = useRef<{ row: Element; top: number } | undefined>(undefined);
-  const liveTail =
-    ready && reading && !replies.hasPreviousPage ? last : undefined;
   useLayoutEffect(() => {
-    const previous = tail.current;
-    tail.current = liveTail;
-    if (!previous || !liveTail || previous === liveTail || view.newer) return;
-    const incoming = firstIncomingReply(list, previous, ui.me.member.id);
-    const port = view.el.current;
-    // The reading hook has already followed the end if it was in view.
-    if (
-      incoming &&
-      port &&
-      port.scrollHeight - port.clientHeight - port.scrollTop > 1
-    ) {
-      const row = port.querySelector(
-        ".m-thread-panel > .m-new",
-      )?.nextElementSibling;
-      if (
-        row &&
-        row.getBoundingClientRect().top <= port.getBoundingClientRect().top
-      )
-        anchor.current = { row, top: row.getBoundingClientRect().top };
-      setDivider(incoming);
-    }
-  }, [liveTail, list, ui.me.member.id, view.el, view.newer, setDivider]);
-  useLayoutEffect(() => {
-    if (!divider || !anchor.current) return;
-    const { row, top } = anchor.current;
-    anchor.current = undefined;
-    const port = view.el.current;
-    if (port?.contains(row))
-      port.scrollTop += row.getBoundingClientRect().top - top;
-  }, [divider, view.el]);
+    if (reading && !divider && view.newer) setDivider(view.newer);
+  }, [reading, divider, view.newer, setDivider]);
   useVisibleRead(
     view.el,
     {
@@ -1241,7 +1234,7 @@ function Replies({
       if (restore.current === "end") view.bottom();
       else {
         port.scrollTop = restore.current;
-        view.onScroll(port);
+        view.remember(port);
       }
       restore.current = undefined;
       return;
@@ -1262,10 +1255,10 @@ function Replies({
       : top > port.clientHeight - 120
         ? top - 96
         : 0;
-    view.onScroll(port);
+    view.remember(port);
   }, [view, ready, section, ui.entryId, ui.scroll]);
   function showLatest() {
-    if (target) setLatest(true);
+    if (target && replies.hasPreviousPage) setLatest(true);
     select("Replies", true);
   }
   const edits = useMessageEdits(
@@ -1396,9 +1389,7 @@ function Replies({
         // A delayed acknowledgement can arrive while reading another
         // section or after scrolling back through older replies.
         if (!reading || edits.editing) return;
-        const port = view.el.current;
-        if (port && port.scrollHeight - port.clientHeight - port.scrollTop < 42)
-          showLatest();
+        if (view.following()) showLatest();
       }}
     />
   ) : (
@@ -1426,15 +1417,7 @@ function Replies({
       footer={
         <>
           {view.newer && section === "Replies" && (
-            <div className="m-jump">
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={showLatest}
-              >
-                <ArrowDownIcon size={18} aria-hidden /> New replies
-              </button>
-            </div>
+            <ArrivalJump label="New replies" move={showLatest} />
           )}
           <DeliveryHost value={deliveryHost}>{composer}</DeliveryHost>
         </>
@@ -1471,26 +1454,34 @@ function Replies({
         />
         <LineTabs
           label="Thread sections"
-          showZero={fullSections}
+          reserveCounts
           options={[
             { value: "Replies", label: "Replies", count: directCount },
-            { value: "Shares", label: "Shares", count: post.shareCount },
+            {
+              value: "Shares",
+              label: "Shares",
+              count: sectionCount(shares.status, shared.length),
+            },
             ...(showIssues
               ? [
                   {
                     value: "Issues" as const,
                     label: "Issues",
-                    count:
-                      issues.isSuccess && !issues.hasNextPage
-                        ? linked.length
+                    count: sectionCount(
+                      issues.status,
+                      linked.length,
+                      issues.hasNextPage,
+                      ui.me.supportsDiscussionScope
+                        ? post.linkCounts?.issues
                         : undefined,
+                    ),
                   },
                 ]
               : []),
             {
               value: "Files",
               label: "Files",
-              count: files.isSuccess ? mentions.length : undefined,
+              count: sectionCount(files.status, mentions.length),
             },
           ]}
           current={section}
@@ -1739,6 +1730,7 @@ function ThreadLoading({
             aria-selected={label === "Replies"}
           >
             {label}
+            <span className="m-count" aria-hidden />
           </button>
         ))}
       </div>

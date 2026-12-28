@@ -4,7 +4,8 @@
 .dr-metric .dr-chips {
   min-height: 52px;
 }
-.dr-metric .dr-chips[data-more]:not(:has(:focus-visible)) {
+.dr-metric:not(.dr-metric-compact)
+  .dr-chips[data-more]:not(:has(:focus-visible)) {
   mask-image: linear-gradient(to left, transparent, black 32px);
 }
 .dr-metric .dr-chip {
@@ -131,4 +132,68 @@
   padding: 0 var(--m-gutter) 12px;
   font: var(--t-secondary);
   overflow-wrap: anywhere;
+}
+
+.dr-metric-compact .m-scroll {
+  padding-top: 16px;
+}
+.dr-metric-compact .dr-chips {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.dr-metric-compact .dr-chip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  min-height: var(--m-hit);
+  max-width: 100%;
+  padding-block: 4px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dr-metric-compact .dr-chip small {
+  align-self: start;
+  margin-top: 0.125rem;
+}
+.dr-metric-compact .dr-chip > span {
+  overflow: visible;
+}
+.dr-metric-compact .dr-chip svg,
+.dr-metric-compact .dr-state svg {
+  width: 1rem;
+  height: 1rem;
+  stroke-width: 1.75;
+}
+.dr-metric-compact .dr-chips + .dr-description {
+  padding-top: 12px;
+}
+.dr-metric-compact .dr-state {
+  display: block;
+  margin-inline: var(--m-gutter);
+  border-top: 1px solid var(--m-line);
+  padding: 12px 0;
+}
+.dr-metric-compact .dr-chips + .dr-state {
+  margin-top: 12px;
+}
+.dr-metric-compact .dr-state > svg {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 0 8px 0 0;
+}
+.dr-metric-compact .dr-state b {
+  vertical-align: middle;
+}
+.dr-metric-compact .dr-state p {
+  margin: 4px auto 0;
+  max-width: none;
+}
+.dr-metric-compact .dr-state .dr-button {
+  display: flex;
+  width: fit-content;
+  min-height: var(--m-hit);
+  margin: 12px auto 0;
+}
+.dr-metric-compact .dr-disclose {
+  min-height: var(--m-row-2);
 }

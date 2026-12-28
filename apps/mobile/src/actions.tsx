@@ -9,6 +9,7 @@ import {
   BookmarkMinusIcon,
   BookOpenTextIcon,
   CalendarIcon,
+  CheckIcon,
   ChevronRightIcon,
   CopyIcon,
   CornerLeftUpIcon,
@@ -139,7 +140,11 @@ export function PickReaction({
     action = useReaction(post, true);
   const [term, set] = useState("");
   const [limit, more] = useState(0);
+  const gridRef = useRef<HTMLDivElement>(null);
   const favorites = useMemo(recent, []);
+  const selected = new Set(
+    post.reactions.filter((r) => r.mine).map((r) => r.emoji),
+  );
   const options = useMemo(() => {
     if (short || (!limit && !term.trim())) return [];
     const parts = term.trim().toLowerCase().split(/\s+/);
@@ -168,13 +173,16 @@ export function PickReaction({
                 ? `React with ${emojiLookup.get(emoji)?.label ?? emoji}`
                 : undefined
             }
-            aria-pressed={post.reactions.some(
-              (r) => r.emoji === emoji && r.mine,
-            )}
+            aria-pressed={selected.has(emoji)}
             disabled={action.pending}
             onClick={() => action.toggle(emoji)}
           >
-            {emoji}
+            {short ? emoji : <span>{emoji}</span>}
+            {!short && selected.has(emoji) && (
+              <span aria-hidden className="m-emoji-check">
+                <CheckIcon strokeWidth={3} size={11} />
+              </span>
+            )}
           </button>
         ))}
         {short && (
@@ -207,32 +215,35 @@ export function PickReaction({
         placeholder="Search emoji"
         value={term}
         onChange={(v) => {
+          if (gridRef.current) gridRef.current.scrollTop = 0;
           set(v);
           more(v.trim() ? 84 : 0);
         }}
       />
-      {!term.trim() ? (
-        <>
-          <h3 className="m-emoji-title">Recent</h3>
-          {grid(favorites)}
-          <h3 className="m-emoji-title">Smileys</h3>
-          {grid(smileys)}
-          <h3 className="m-emoji-title">Objects</h3>
-          {grid(objects)}
-        </>
-      ) : !options.length ? (
-        <p role="status">No emoji found</p>
-      ) : null}
-      {limit > 0 && grid(options.slice(0, limit))}
-      {(!limit || options.length > limit) && (
-        <button
-          type="button"
-          className="m-more"
-          onClick={() => more(limit + 140)}
-        >
-          Show more
-        </button>
-      )}
+      <div className="m-emoji-results" ref={gridRef}>
+        {!term.trim() ? (
+          <>
+            <h3 className="m-emoji-title">Recent</h3>
+            {grid(favorites)}
+            <h3 className="m-emoji-title">Smileys</h3>
+            {grid(smileys)}
+            <h3 className="m-emoji-title">Objects</h3>
+            {grid(objects)}
+          </>
+        ) : !options.length ? (
+          <p role="status">No emoji found</p>
+        ) : null}
+        {limit > 0 && grid(options.slice(0, limit))}
+        {(!limit || options.length > limit) && (
+          <button
+            type="button"
+            className="m-more"
+            onClick={() => more(limit + 140)}
+          >
+            Show more
+          </button>
+        )}
+      </div>
       <Problem error={action.error} />
     </div>
   );
@@ -664,7 +675,7 @@ export function useMessageMenu(
     });
   }
   if (own)
-    (appleUI && parent ? replyEdit : edit).push({
+    (parent ? replyEdit : edit).push({
       title: "Edit",
       icon: PencilIcon,
       image: "pencil",
@@ -706,7 +717,11 @@ export function useMessageMenu(
           dialog: true,
         }),
     });
-  const sections = [replyEdit, status, links, context, edit, remove].filter(
+  // Group context and issue actions on the compact iPhone reply menu.
+  // Keep Edit beside the quick actions and destructive actions separate.
+  const related =
+    appleUI && parent && own ? [[...context, ...edit]] : [context, edit];
+  const sections = [replyEdit, status, links, ...related, remove].filter(
     (group) => group.length,
   );
   let nativeGroups: MenuEntry[][] = [main, ...sections].filter(

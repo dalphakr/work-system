@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { RequestError } from "../api";
 import type { Route } from "../navigation";
+import { useLargeReaderText } from "../reader-text";
 import { fileSize } from "../transfer";
 import { Problem } from "../ui";
 import { useApp, useCopy, useProjects, useRead } from "../workspace";
@@ -25,15 +26,14 @@ export type Progress = { offset: number; total: number };
 export type Update = { branch?: string; accept: () => void };
 
 export function VersionNotice({
-  name,
   file,
   updated,
 }: {
-  name: string;
   file: File;
   updated?: Update;
 }) {
   const ui = useApp();
+  const stacked = useLargeReaderText(!!updated && !file.ref);
   if (file.ref)
     return (
       <div className="fr-notice">
@@ -58,13 +58,16 @@ export function VersionNotice({
   if (!updated) return null;
   return (
     <div className="fr-notice-dock">
-      <div className="fr-notice" role="status">
+      <div
+        className="fr-notice"
+        role="status"
+        data-stacked={stacked || undefined}
+      >
         <RefreshCwIcon size={16} strokeWidth={1.75} aria-hidden />
         <span>
-          A newer version of {name} is{" "}
-          {updated.branch ? `on ${updated.branch}` : "available"}.
+          New version {updated.branch ? `on ${updated.branch}` : "available"}.
         </span>
-        <button type="button" onClick={updated.accept}>
+        <button className="fr-button" type="button" onClick={updated.accept}>
           Refresh
         </button>
       </div>

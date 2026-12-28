@@ -122,15 +122,14 @@ test("a file and its posted copy show the applied market and keep independent fi
     // The chart can replace the first SVG as its font and container settle.
     // Sample only the live path, never a detached node's empty style.
     await expect(bar).toHaveCSS("fill", "rgb(245, 73, 0)");
-    // Read the live axis label and mark together. Recharts puts its text
-    // in a separate SVG layer and repeats the category in the tooltip.
+    // Measure a live category tick, independent of the selected value overlay.
     await expect
       .poll(() =>
         chart.evaluate((root, name) => {
           const shape = root
             .querySelector(".recharts-bar-rectangle path")
             ?.getBoundingClientRect();
-          const tick = Array.from(root.querySelectorAll("svg text"))
+          const tick = Array.from(root.querySelectorAll("svg text.fr-bar-tick"))
             .find((node) => node.textContent === name)
             ?.getBoundingClientRect();
           if (!shape || !tick) return;
@@ -144,6 +143,21 @@ test("a file and its posted copy show the applied market and keep independent fi
         }, city),
       )
       .toEqual({ width: 40, centered: true });
+    const point = chart.locator(".fr-bar[data-mark]").first();
+    const value = city === "Seoul" ? "1,240.00" : "2,185.00";
+    const label = `${city} revenue ${value}`;
+    const readout = page.locator(".fr-bar-readout").last();
+    await expect(point).toHaveAccessibleName(label);
+    await expect(point).toHaveAttribute("aria-pressed", "false");
+    await bar.click();
+    await expect(readout).toHaveText(label);
+    await expect(point).toHaveAttribute("aria-pressed", "true");
+    await point.press("Escape");
+    await expect(readout).toBeEmpty();
+    await point.press("Enter");
+    await expect(readout).toHaveText(label);
+    await point.press("Space");
+    await expect(readout).toBeEmpty();
   };
   try {
     await login(page, scenario.origin, scenario.password, scenario.email);

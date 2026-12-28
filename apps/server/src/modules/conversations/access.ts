@@ -1,4 +1,5 @@
 import type { Transaction } from "@work-system/db";
+import { channelArchiveTimes } from "@work-system/db/schema/channel-directory";
 import {
   channelAgents,
   channelMembers,
@@ -464,6 +465,26 @@ export function unreadChannelNotification(
   );
 }
 
+// Only look up authorized, currently archived rooms. A missing record
+// means the archive date is unknown, including for older workspaces.
+export async function recordedArchiveTimes(
+  ctx: CommandContext,
+  rooms: readonly Pick<Channel, "id" | "archived">[],
+) {
+  const ids = rooms.filter((room) => room.archived).map((room) => room.id);
+  const times = new Map<string, string>();
+  if (!ids.length) return times;
+  const rows = await ctx.db
+    .select()
+    .from(channelArchiveTimes)
+    .where(
+      sql`${channelArchiveTimes.channelId} = any(${sql.param(ids)}::text[])`,
+    );
+  for (const row of rows)
+    times.set(row.channelId, row.archivedAt.toISOString());
+  return times;
+}
+
 export async function channelView(
   ctx: CommandContext,
   channel: Channel,
@@ -524,6 +545,9 @@ export async function channelView(
         )
     : [];
   return channelProjection(ctx, channel, {
+    archivedAt: channel.archived
+      ? (await recordedArchiveTimes(ctx, [channel])).get(channel.id)
+      : undefined,
     member,
     readCursor,
     project,
@@ -547,6 +571,7 @@ export function channelProjection(
   {
     member,
     readCursor = member,
+    archivedAt,
     project,
     isMain,
     joined = !!member,
@@ -558,6 +583,7 @@ export function channelProjection(
   }: {
     member: typeof channelMembers.$inferSelect | undefined;
     readCursor?: ChannelReadCursor;
+    archivedAt?: string;
     project: Awaited<ReturnType<typeof readProject>> | null;
     isMain: boolean;
     joined?: boolean;
@@ -571,6 +597,7 @@ export function channelProjection(
   const separateReads = usesSeparateChannelReads(channel.type);
   return {
     ...channel,
+    ...(channel.archived && archivedAt && { archivedAt }),
     name: channelDisplayName(channel, people, ctx.actor.memberId),
     ...(channel.type === "group_dm" && { groupName: channel.name }),
     isMain,

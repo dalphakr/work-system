@@ -1,31 +1,77 @@
 import { valueText } from "@work-system/ui/patterns/structured-data/data-grid";
 import type { QueryBlockResult } from "@work-system/ui/patterns/structured-data/query-block";
 import {
+  ChevronDownIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   CircleAlertIcon,
   CodeXmlIcon,
   LockIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { reportColumns } from "./report-layout";
+import { reportMeasure, useReportMeasure } from "./report-measure";
 import { numericResult, resultHeading, resultText } from "./report-values";
 import { tokens } from "./source";
 
 type Ready = Extract<QueryBlockResult, { state: "ready" }>;
 
 export function Sql({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/);
   return (
     <pre className="fr-sql">
       <code>
-        {text.split("\n").map((line, i) => {
-          const indent = line.match(/^\s*/)?.[0].length ?? 0;
+        {lines.map((line, i) => {
+          const indent = line.match(/^\s*/)?.[0] ?? "";
           return (
-            <span key={i} style={{ paddingLeft: `min(50%, ${indent + 2}ch)` }}>
-              {line ? tokens(line.slice(indent)) : " "}
+            <span key={i} className="fr-sql-line">
+              <span
+                aria-hidden
+                className="fr-sql-number"
+                style={{ width: `${String(lines.length).length}ch` }}
+              >
+                {i + 1}
+              </span>
+              <span
+                style={{
+                  paddingLeft: `min(50%, ${indent.replaceAll("\t", "  ").length}ch)`,
+                }}
+              >
+                {line.trim() ? tokens(line.slice(indent.length)) : " "}
+              </span>
             </span>
           );
         })}
       </code>
     </pre>
+  );
+}
+
+function FieldName({ name, shortened }: { name: string; shortened: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (!shortened) return <span className="fr-field">{name}</span>;
+  const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
+  const [first, last] = resultHeading(name);
+  return (
+    <button
+      className="fr-field"
+      type="button"
+      aria-label={name}
+      aria-expanded={open}
+      onClick={() => setOpen(!open)}
+    >
+      <span>
+        {first}
+        {last && (
+          <>
+            <wbr />
+            {last}
+          </>
+        )}
+      </span>
+      <Chevron aria-hidden size={14} strokeWidth={1.75} />
+    </button>
   );
 }
 
@@ -42,28 +88,42 @@ export function ResultTable({
   const [limit, setLimit] = useState(100);
   const more = useRef<HTMLTableRowElement>(null);
   const count = viewAll ? 10 : limit;
-  const rows = data.rows.slice(0, count);
-  useLayoutEffect(() => {
+  const rows = useMemo(() => data.rows.slice(0, count), [count, data.rows]);
+  const { probe, size } = useReportMeasure();
+  const { headings, starts, sizes } = useMemo(() => {
+    const title = reportMeasure(size, 500, 12);
+    const cell = reportMeasure(size, 400, 14);
+    const headings = data.columns.map((col) => Math.ceil(title(col.name)));
+    const widths = data.columns.map((col, i) => {
+      const pad = size.width < 320 ? 14 : 20;
+      let extent = Math.min(headings[i] ?? 0, 120);
+      const numeric = numericResult(col);
+      for (const row of rows) {
+        const value = resultText(col, valueText(row.values[col.name] ?? null));
+        extent = Math.max(
+          extent,
+          cell(numeric ? value.replace(/\d/g, "0") : value),
+        );
+        if (extent >= size.width) break;
+      }
+      return Math.max(48, Math.ceil(extent) + pad + (i === 0 ? 8 : 0));
+    });
+    return { headings, ...reportColumns(size.width, widths) };
+  }, [size, data.columns, rows]);
+  const key = sizes[0] ?? 0;
+  const pane = size.width - key;
+  const pages = starts.length;
+  const pageAt = new Map(starts.map((i, page) => [i, page]));
+  const move = (page: number) => {
     const el = scroll.current;
     if (!el) return;
-    function sync() {
-      if (!el) return;
-      el.toggleAttribute("data-x", el.scrollLeft > 0);
-      el.toggleAttribute(
-        "data-more",
-        el.scrollWidth - el.scrollLeft - el.clientWidth > 1,
-      );
-    }
-    const observer = new ResizeObserver(sync);
-    observer.observe(el);
-    if (el.firstElementChild) observer.observe(el.firstElementChild);
-    sync();
-    el.addEventListener("scroll", sync, { passive: true });
-    return () => {
-      observer.disconnect();
-      el.removeEventListener("scroll", sync);
-    };
-  }, []);
+    el.scrollLeft = page * pane;
+    const direction = page === 0 ? ".fr-next" : ".fr-previous";
+    const target = el.querySelector<HTMLButtonElement>(
+      `${direction}[data-from="${page}"]`,
+    );
+    target?.focus({ preventScroll: true });
+  };
   useLayoutEffect(() => {
     const last = more.current;
     if (!last || viewAll || data.rows.length <= limit) return;
@@ -77,29 +137,68 @@ export function ResultTable({
     return () => observer.disconnect();
   }, [limit, viewAll, data]);
   return (
-    <div className="fr-table">
-      <div className="fr-table-scroll" ref={scroll}>
+    <div className="fr-table" data-narrow={size.width < 320 || undefined}>
+      <span aria-hidden className="fr-measure" ref={probe} />
+      <div
+        className="fr-table-scroll"
+        ref={scroll}
+        style={{ scrollPaddingInlineStart: key }}
+      >
         <table
           aria-label={`${name} result`}
           aria-rowcount={data.rows.length + 1}
+          style={{ width: key + pane * pages || "100%" }}
         >
+          <colgroup>
+            {data.columns.map((column, i) => (
+              <col key={column.name} style={{ width: sizes[i] }} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
-              {data.columns.map((column) => {
-                const [first, last] = resultHeading(column.name);
+              {data.columns.map((column, i) => {
+                const page = pageAt.get(i) ?? -1;
+                const next = pageAt.get(i + 1) ?? -1;
+                const before = page > 0;
+                const after = next > 0;
+                const reserved = (before ? 34 : 0) + (after ? 34 : 0);
+                const padding =
+                  (size.width < 320 ? 14 : 20) + (i === 0 ? 8 : 0);
+                const shortened =
+                  size.width > 0 &&
+                  (headings[i] ?? 0) > (sizes[i] ?? 0) - reserved - padding;
                 return (
                   <th
                     key={column.name}
                     scope="col"
                     aria-label={column.name}
                     data-number={numericResult(column) || undefined}
+                    data-page={page >= 0 ? page : undefined}
+                    data-before={before || undefined}
+                    data-after={after || undefined}
                   >
-                    {first}
-                    {last && (
-                      <>
-                        <br />
-                        {last}
-                      </>
+                    {before && (
+                      <button
+                        type="button"
+                        className="fr-page fr-previous"
+                        data-from={page}
+                        aria-label="Previous columns"
+                        onClick={() => move(page - 1)}
+                      >
+                        <ChevronLeftIcon size={18} aria-hidden />
+                      </button>
+                    )}
+                    <FieldName name={column.name} shortened={shortened} />
+                    {after && (
+                      <button
+                        type="button"
+                        className="fr-page fr-next"
+                        data-from={next - 1}
+                        aria-label="Next columns"
+                        onClick={() => move(next)}
+                      >
+                        <ChevronRightIcon size={18} aria-hidden />
+                      </button>
                     )}
                   </th>
                 );
@@ -112,7 +211,7 @@ export function ResultTable({
                 key={row.key}
                 ref={index === rows.length - 1 ? more : undefined}
               >
-                {data.columns.map((column) => {
+                {data.columns.map((column, i) => {
                   const raw = row.values[column.name] ?? null;
                   const value = resultText(column, valueText(raw));
                   return (
@@ -121,6 +220,8 @@ export function ResultTable({
                       key={column.name}
                       data-null={raw === null || undefined}
                       data-number={numericResult(column) || undefined}
+                      data-before={(pageAt.get(i) ?? 0) > 0 || undefined}
+                      data-after={(pageAt.get(i + 1) ?? 0) > 0 || undefined}
                     >
                       {value}
                     </td>

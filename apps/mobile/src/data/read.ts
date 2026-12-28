@@ -102,6 +102,7 @@ export function linkedPreview(
     "values" | "references" | "row_anchor"
   >,
   groups: string[][] = [],
+  large = false,
 ) {
   const names = Object.keys(row.values);
   const keys = row.row_anchor?.columns.map((c) => c.name) ?? names.slice(0, 1);
@@ -109,19 +110,37 @@ export function linkedPreview(
   function cell(name: string) {
     return displayCell(row.values[name], row.references?.[name]);
   }
-  return {
-    title: keys.map(cell).join(", "),
-    summary: names
-      .filter((name) => !omit.has(name))
-      .slice(0, 3)
-      .map((name) => {
-        const text = cell(name);
-        return !row.references?.[name] &&
-          !/(^|_)id$/i.test(name) &&
-          text.includes(".")
-          ? groupDigits(text)
-          : text;
-      })
-      .join(" · "),
-  };
+  const title = keys.map(cell).join(", ");
+  const fields = names.filter((name) => !omit.has(name)).slice(0, 3);
+  const parts = fields.map((name) => {
+    const text = cell(name);
+    return !row.references?.[name] &&
+      !/(^|_)id$/i.test(name) &&
+      text.includes(".")
+      ? groupDigits(text)
+      : text;
+  });
+  // Native dictionaries may deliver the date before either of the other
+  // values. Keep the original ISO day literal and never parse a masked cell.
+  if (large && fields.length === 3) {
+    const dateIndex = fields.findIndex(
+      (name) =>
+        !row.references?.[name] && /^\d{4}-\d{2}-\d{2}$/.test(cell(name)),
+    );
+    const amountIndex = fields.findIndex(
+      (name) =>
+        !row.references?.[name] &&
+        !/(^|_)id$/i.test(name) &&
+        /^-?\d+(?:\.\d+)?$/.test(cell(name)),
+    );
+    if (dateIndex >= 0 && amountIndex >= 0) {
+      const status = parts.find((_, i) => i !== dateIndex && i !== amountIndex);
+      return {
+        title,
+        summary: [parts[amountIndex], status].join(" · "),
+        date: parts[dateIndex],
+      };
+    }
+  }
+  return { title, summary: parts.join(" · ") };
 }

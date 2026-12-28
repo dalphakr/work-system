@@ -80,8 +80,11 @@ private final class Phone {
     func launch(alternate: Bool = false) throws {
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
+        let workspace = app.navigationBars.buttons["mobile.workspace"].firstMatch
+        // On a restored session the native bar is the first stable route.
+        // Leave WebKit accessibility to the controls used by this scenario.
+        if !alternate, workspace.waitForExistence(timeout: 5) { return }
         wait(web, "Bundled workspace")
-        let workspace = app.navigationBars.buttons["mobile.workspace"]
         // The WebView is visible before the bundled app has resolved its session.
         // Wait for an actual route, even on a cold installation.
         let deadline = Date(timeIntervalSinceNow: 45)
@@ -196,10 +199,8 @@ private final class Phone {
                 if !button("discussion").exists { capture("80-home-loading") }
             }
         }
-        wait(app.navigationBars.buttons["mobile.workspace"], "Workspace menu")
-        // A full WebKit predicate during initial list hydration can block the
-        // simulator's accessibility process. Wait for an exact, stable control.
-        wait(web.buttons[alternate ? "# general" : "More for Dashboard"].firstMatch, "Home directory")
+        wait(workspace, "Workspace menu")
+        if alternate { wait(web.buttons["# general"].firstMatch, "Alternate workspace directory") }
     }
 
     func composer() -> XCUIElement {
@@ -319,6 +320,7 @@ final class PhoneFlow: XCTestCase {
     func test01Account() throws {
         let p = Phone(self)
         try p.launch()
+        p.wait(p.web.buttons["More for Dashboard"].firstMatch, "Home directory")
         p.capture("03-home")
         let list = p.web
         let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.76))

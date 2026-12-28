@@ -811,3 +811,102 @@ test("a suspended recipient returns to an added default channel while a delayed 
     await owner.close();
   }
 });
+
+test("a second phone keeps its draft in the original group when the same members start another", async ({
+  scenario: s,
+}, info) => {
+  test.setTimeout(156000);
+  if (!sender || !receiver || sender === receiver)
+    throw Error("Use different disposable devices.");
+  const owner = await androidDriver(sender, s.origin);
+  let peer: Phone | undefined;
+  const button = (p: Page, name: string) =>
+    p.getByRole("button", { name, exact: true }).first();
+  const tab = (p: Page) => p.getByRole("tab", { name: "DMs" }).click();
+  const oldDraft = "원래 대화의 답변입니다.";
+  const update = "Please use the new budget in this room.";
+  const second = "Budget review";
+  try {
+    peer = await androidDriver(receiver, s.origin);
+    const a = owner.page,
+      b = peer.page;
+    await login(a, s.origin, s.password, s.email);
+    await login(b, s.origin, s.peerPassword, s.peerEmail);
+    // Until its first message only the creator has the new group in their inbox.
+    const originalNote = "Please review the original plan first.";
+    await tab(a);
+    await text(a, "Launch team").click();
+    await input(a).fill(originalNote);
+    await press(owner, button(a, "Send"));
+    await expect(text(a, originalNote)).toBeVisible();
+    await button(a, "Back").click();
+    await tab(b);
+    await text(b, "Launch team").click();
+    await expect(text(b, originalNote)).toBeVisible();
+    await input(b).fill(oldDraft);
+    await expect.poll(() => value(b)).toBe(oldDraft);
+    await button(a, "New message").click();
+    await text(a, "Anna Park").click();
+    await text(a, "Mina Kim").click();
+    await button(a, "Next").click();
+    const existing = a.getByRole("button", { name: /^Open Launch team/ });
+    await expect(existing).toBeVisible();
+    await writeFile(info.outputPath("group-choices.png"), owner.grab());
+    await a.getByLabel("New group name").fill(second);
+    await press(owner, button(a, "Create new group"));
+    await input(a).fill(update);
+    await press(owner, button(a, "Send"));
+    await expect(text(a, update)).toBeVisible();
+    const matches = async () =>
+      c.listDirect.output.parse(
+        await s.owner(c.listDirect.name, { memberIds: [s.peerId, s.minaId] }),
+      );
+    const opened = await matches();
+    expect(opened).toHaveLength(2);
+    const original = opened.find((v) => v.groupName === "Launch team");
+    const added = opened.find((v) => v.groupName === second);
+    if (!original || !added || original.id === added.id)
+      throw Error("Group identities changed");
+    const history = async (channelId: string) =>
+      c.listThreads.output
+        .parse(await s.guest(c.listThreads.name, { channelId }))
+        .threads.map((post) => post.body);
+    await expect.poll(() => history(added.id)).toEqual([update]);
+    await expect.poll(() => value(b)).toBe(oldDraft);
+    await expect(text(b, update)).toHaveCount(0);
+    await button(b, "Back").click();
+    await text(b, second).click();
+    await expect(text(b, update)).toBeVisible();
+    await expect.poll(() => value(b)).toBe("");
+    await button(b, "Back").click();
+    await text(b, "Launch team").click();
+    await expect.poll(() => value(b)).toBe(oldDraft);
+    await press(peer, button(b, "Send"));
+    await expect
+      .poll(async () => (await history(original.id)).sort())
+      .toEqual([oldDraft, originalNote].sort());
+    await expect(text(a, oldDraft)).toHaveCount(0);
+    await button(a, "Back").click();
+    await button(a, "New message").click();
+    await text(a, "Mina Kim").click();
+    await text(a, "Anna Park").click();
+    await button(a, "Next").click();
+    await expect(
+      a.getByRole("button", { name: /^Open Budget review/ }),
+    ).toBeVisible();
+    await expect(existing).toBeVisible();
+    await writeFile(info.outputPath("two-existing.png"), owner.grab());
+    await existing.click();
+    await expect(text(a, oldDraft)).toBeVisible();
+    await expect(text(a, update)).toHaveCount(0);
+    expect(await history(added.id)).toEqual([update]);
+    expect(await matches()).toHaveLength(2);
+  } catch (error) {
+    await writeFile(info.outputPath("owner.png"), owner.grab());
+    if (peer) await writeFile(info.outputPath("peer.png"), peer.grab());
+    throw error;
+  } finally {
+    await peer?.close();
+    await owner.close();
+  }
+});
