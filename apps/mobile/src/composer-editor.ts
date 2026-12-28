@@ -1,3 +1,4 @@
+import { fitFileLines } from "./composer-file-lines";
 import { type Caret, tokens } from "./composer-text";
 
 function raw(node: Node) {
@@ -197,5 +198,6 @@ export function paintEditor(
     fragment.appendChild(tail);
   }
   root.replaceChildren(fragment);
+  if (chips.length) fitFileLines(root);
   if (caret) selectEditor(root, caret);
 }

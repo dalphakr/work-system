@@ -1492,7 +1492,7 @@ test("a project file remains linked when a reply becomes an issue", async ({
   phone,
 }) => {
   await thread(page, scenario);
-  const subject = "Check the corrected total in";
+  const subject = "Confirm the cost of the launch materials.";
   await field(page).fill(`${subject} `);
   await page.getByRole("checkbox", { name: /Also send/ }).check();
   await button(page, "Attach").tap();
@@ -1500,13 +1500,26 @@ test("a project file remains linked when a reply becomes an issue", async ({
   await text(page, "Campaign.pdf").click();
   await expect(field(page)).toContainText("Campaign.pdf");
   const file = field(page).locator('[data-kind="file"]');
-  const fileIcon = () =>
-    file.evaluate((el) => getComputedStyle(el, "::before").display);
-  await expect(file).toHaveText("Campaign.pdf");
-  expect(await fileIcon()).toBe("inline-block");
+  const expectLinkedFile = async () => {
+    await expect(file).toHaveText("Campaign.pdf");
+    const bounds = await file.evaluate((el) => {
+      const icon = getComputedStyle(el, "::before");
+      return {
+        glyph:
+          icon.content !== "none" &&
+          icon.display !== "none" &&
+          parseFloat(icon.width) > 0,
+        boxes: el.getClientRects().length,
+        lines: Math.round(
+          el.clientHeight / parseFloat(getComputedStyle(el).lineHeight),
+        ),
+      };
+    });
+    expect(bounds).toEqual({ glyph: true, boxes: 1, lines: 1 });
+  };
+  await expectLinkedFile();
   await button(page, "Issue").click();
-  await expect(file).toHaveText("Campaign.pdf");
-  expect(await fileIcon()).toBe("inline-block");
+  await expectLinkedFile();
   await button(page, "Send as issue").click();
 
   const received = async () =>
@@ -1526,9 +1539,15 @@ test("a project file remains linked when a reply becomes an issue", async ({
       { projectId: scenario.projectId, path: "assets/Campaign.pdf" },
     ],
   });
-  await text(page, "Campaign.pdf").click();
+  const next = "I’ll check the invoice next.";
+  await field(page).fill(next);
+  await expect(field(page)).toBeFocused();
+  await button(page, "Campaign.pdf").tap();
   await expect(page.locator(".m-pdf-paper canvas").first()).toBeVisible();
   await expect.poll(() => phone.mediaResponses.includes(200)).toBe(true);
+  await button(page, "Back").tap();
+  await expect(field(page)).toHaveText(next);
+  expect(await received()).toHaveLength(1);
 });
 
 test("a public database is readable on a phone without joining or acquiring write access", async ({

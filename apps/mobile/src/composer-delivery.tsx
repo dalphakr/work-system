@@ -4,7 +4,6 @@ import { CircleAlertIcon, RotateCwIcon } from "lucide-react";
 import {
   createContext,
   Fragment,
-  type MouseEvent,
   memo,
   useContext,
   useEffect,
@@ -28,6 +27,7 @@ import {
 } from "./drafts";
 import { withFailureTitle } from "./failure-text";
 import { observe } from "./native";
+import { keepDraftFocus } from "./press";
 import { ReplyDay } from "./reply-day";
 import { Avatar } from "./ui";
 import { useApp } from "./workspace";
@@ -246,19 +246,6 @@ export function restoreDelivery(place: string, row: Discard) {
 export const DeliveryHost = createContext<HTMLDivElement | null | undefined>(
   undefined,
 );
-
-// The outbox is portalled outside the writing area. Keep a tap on its
-// controls from blurring the next draft before the click reaches its target.
-function keepDraftFocus(event: MouseEvent<HTMLButtonElement>) {
-  const button = event.currentTarget;
-  const active = button.ownerDocument.activeElement;
-  if (
-    event.button === 0 &&
-    active?.matches(".m-writing[contenteditable=true]") &&
-    active.closest(".m-page") === button.closest(".m-page")
-  )
-    event.preventDefault();
-}
 
 export function Deliveries({
   items,

@@ -6,6 +6,21 @@ import {
 } from "react";
 import { isForeground } from "./native";
 
+// Dismissing the keyboard on pointer down can move a post or an outbox
+// action before UIKit delivers the click. Navigation will blur the editor.
+export function keepDraftFocus(event: ReactMouseEvent<HTMLElement>) {
+  const host = event.currentTarget;
+  const active = host.ownerDocument.activeElement;
+  if (
+    event.button === 0 &&
+    active?.matches(".m-writing[contenteditable=true]") &&
+    active.closest(".m-page") === host.closest(".m-page") &&
+    event.target instanceof Element &&
+    event.target.closest("button, a[href]")
+  )
+    event.preventDefault();
+}
+
 export function useHold(
   open: () => void,
   exclude = "a,input,video,audio,textarea,select",
