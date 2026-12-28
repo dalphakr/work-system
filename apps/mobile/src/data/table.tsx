@@ -552,6 +552,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
   const header = (
     <>
       <ReaderBar
+        fixedHeader
         title={route.table}
         context={
           accessError

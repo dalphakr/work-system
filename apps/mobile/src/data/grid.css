@@ -8,24 +8,25 @@
   scroll-snap-type: x mandatory;
   scroll-padding-top: calc(var(--m-hit) + 1px);
 }
-/* The edge shares the table's grid track. It scrolls away with the last
-   row, even when the only row is the sticky header. */
+/* A fixed-layout table in a grid track can keep its initial equal columns
+   in WebKit after measurement. A non-shrinking flex item honors the colgroup.
+   Overlay the edge on the table only, including its header and loading rows. */
 .dr-grid-frame {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  --dr-edge-size: 32px;
   --dr-edge-shadow: rgb(0 0 0 / 18%);
 }
 .dark .dr-grid-frame {
   --dr-edge-shadow: rgb(0 0 0 / 60%);
 }
 .dr-grid-edge {
-  grid-area: 1 / 1;
-  justify-self: end;
+  flex: none;
+  margin-left: calc(-1 * var(--dr-edge-size));
   position: sticky;
   right: 0;
   z-index: 4;
   pointer-events: none;
-  width: 32px;
+  width: var(--dr-edge-size);
 }
 .dr-table .m-scroll[data-more] .dr-grid-edge::after {
   content: "";
@@ -46,7 +47,7 @@
   );
 }
 .dr-grid {
-  grid-area: 1 / 1;
+  flex: none;
   width: 100%;
   min-width: 0;
   border-collapse: separate;

@@ -76,6 +76,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let title: String
         let subtitle: String?
         let root: Bool?
+        let fixedHeader: Bool?
         let back: String?
         let cancel: Bool?
         let tap: String?
@@ -391,6 +392,7 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
 
     func reset() {
         setReaderSurface("page")
+        if #available(iOS 26.0, *) { browser.scrollView.topEdgeEffect.isHidden = false }
         active = false
         updateMarks([:])
         clearMenus()
@@ -676,6 +678,11 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         let token = bar.token
         let item = page.navigationItem
         page.navigationController?.setNavigationBarHidden(false, animated: false)
+        // A fixed header sits above its own scrollable content. The outer
+        // web view's scroll edge must not wash out those stationary labels.
+        if #available(iOS 26.0, *) {
+            browser.scrollView.topEdgeEffect.isHidden = bar.fixedHeader == true
+        }
         item.title = bar.root == true ? nil : bar.title
         item.titleView = nil
         item.leftBarButtonItem = nil

@@ -1434,6 +1434,7 @@ test("a public database is readable on a phone without joining or acquiring writ
   scenario,
   phone,
 }, info) => {
+  await page.setViewportSize({ width: 402, height: 874 });
   const { membership } = await publicReader(scenario);
   await signIn(page, {
     ...scenario,
@@ -1453,6 +1454,23 @@ test("a public database is readable on a phone without joining or acquiring writ
   await expect
     .poll(() => grid.evaluate((el) => el.scrollWidth - el.clientWidth))
     .toBeGreaterThan(0);
+  // The pinned key and the snap origin must agree after the first page
+  // replaces the loading rows. Check the visible cells, not just the colgroup.
+  await expect(grid).toHaveJSProperty("scrollLeft", 0);
+  const cells = await grid
+    .locator("tbody tr")
+    .first()
+    .locator("td")
+    .evaluateAll((row) =>
+      row.map((cell) => {
+        const { left, right } = cell.getBoundingClientRect();
+        return { left, right };
+      }),
+    );
+  const [id, customer, , total] = cells;
+  if (!id || !customer || !total) throw Error("Missing order fields");
+  expect(customer.left).toBeCloseTo(id.right, 0);
+  expect(total.right).toBeLessThanOrEqual(402);
   const distance = await grid.evaluate((el) => {
     el.scrollLeft = 96;
     return el.scrollLeft;

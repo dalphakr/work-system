@@ -196,7 +196,8 @@
   }
 }
 
-.dr-row .m-scroll {
+.dr-row .m-scroll,
+.dr-entity .m-scroll:has(> .dr-record-fields) {
   padding-top: 8px;
   padding-bottom: calc(var(--bottom) + 12px);
 }
