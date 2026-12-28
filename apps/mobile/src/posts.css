@@ -704,6 +704,7 @@
   background: color-mix(in srgb, var(--m-ink) 6%, transparent);
 }
 .m-stream .m-post .work-markdown-mention[data-member-mention-self] {
+  color: var(--m-ink);
   background: color-mix(in srgb, var(--badge-amber) 18%, transparent);
 }
 

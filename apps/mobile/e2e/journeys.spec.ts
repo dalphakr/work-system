@@ -611,6 +611,17 @@ test("opening a reply notification preserves the parent and sends at the intende
   await expect(
     page.getByRole("article").filter({ hasText: needle }),
   ).toBeVisible();
+  const mention = page
+    .getByRole("article")
+    .filter({ hasText: needle })
+    .locator("[data-member-mention-self]")
+    .first();
+  await expect(mention).toBeVisible();
+  const textColor = await mention.evaluate(
+    (el) => getComputedStyle(el.closest("p") ?? document.body).color,
+  );
+  await expect(mention).toHaveCSS("color", textColor);
+  await expect(mention).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await page.screenshot({
     path: info.outputPath("89-notification-target.png"),
   });
