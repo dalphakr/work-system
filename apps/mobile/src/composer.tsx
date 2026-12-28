@@ -988,6 +988,32 @@ function WritingArea({
       />,
     );
   }
+  function formatFromToolbar(option: (typeof options)[number]) {
+    if (!marked.current) return format(option);
+    const editor = input.current;
+    if (!editor || busy || !active()) return;
+    // Android can mark an existing word again just to suggest corrections.
+    // A toolbar tap commits that range. Blur can move the caret to the end,
+    // so reuse the tapped range only for the exact text we saw on the tap.
+    const { body, caret: selection } = readEditor(editor);
+    if (!selection || body !== shadow.current.body) return;
+    const apply = () => {
+      if (
+        marked.current ||
+        !active() ||
+        input.current !== editor ||
+        shadow.current.body !== body ||
+        (document.activeElement !== document.body &&
+          document.activeElement !== editor)
+      )
+        return;
+      caret.current = selection;
+      format(option);
+    };
+    editor.blur();
+    if (marked.current) requestAnimationFrame(apply);
+    else apply();
+  }
   function format(option: (typeof options)[number], token?: string) {
     if (busy || !active() || marked.current) return;
     const { start, end } = caret.current;
@@ -1473,6 +1499,9 @@ function WritingArea({
                     key={v.name}
                     label={v.name}
                     icon={v.icon}
+                    className={
+                      v.icon === Heading2Icon ? "m-format-heading" : undefined
+                    }
                     disabled={busy}
                     aria-pressed={
                       v.name === "Code block" || v.name === "Link"
@@ -1482,7 +1511,7 @@ function WritingArea({
                     onFocus={(event) => revealTool(event.currentTarget)}
                     onClick={(event) => {
                       revealTool(event.currentTarget);
-                      format(v);
+                      formatFromToolbar(v);
                     }}
                   />
                 ))}

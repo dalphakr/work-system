@@ -346,6 +346,80 @@ test("the keyboard may mark a settled name again while a colleague edits the thr
   expect(phone.commands).not.toContain(c.createThread.name);
 });
 
+test("a toolbar tap commits a reselected word without formatting a later edit", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  await thread(page, scenario);
+  const editor = field(page);
+  const original = "Review the column layout today.";
+  await editor.fill(original);
+  await button(page, "Formatting").click();
+  const pager = button(page, "More formatting tools");
+  if (await pager.isVisible()) await pager.click();
+  const heading = button(page, "Heading");
+  await expect(heading).toBeVisible();
+  const mark = async (replace: boolean) => {
+    await editor.focus();
+    await editor.evaluate((el, replace) => {
+      const node = el.firstChild;
+      const selection = window.getSelection();
+      if (!node || !selection) throw Error("Missing selection in the draft");
+      const range = document.createRange();
+      range.setStart(node, 13);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      el.dispatchEvent(
+        new CompositionEvent("compositionstart", {
+          data: "column",
+          bubbles: true,
+        }),
+      );
+      el.addEventListener(
+        "blur",
+        () => {
+          // Installed keyboards settle the marked range during blur. Simulate
+          // both the no-op case and an autocorrection in the same event.
+          if (replace) {
+            node.textContent = "Review the section layout today.";
+            el.dispatchEvent(
+              new InputEvent("input", {
+                data: "section",
+                bubbles: true,
+                isComposing: true,
+                inputType: "insertCompositionText",
+              }),
+            );
+          }
+          el.dispatchEvent(
+            new CompositionEvent("compositionend", {
+              data: replace ? "section" : "column",
+              bubbles: true,
+            }),
+          );
+        },
+        { once: true },
+      );
+    }, replace);
+  };
+  await mark(false);
+  await heading.tap();
+  await expect(editor).toHaveText(`## ${original}`);
+  await expect(editor).toBeFocused();
+  await expect
+    .poll(() => editor.evaluate(() => window.getSelection()?.anchorOffset))
+    .toBe(16);
+  await heading.tap();
+  await expect(editor).toHaveText(original);
+  await mark(true);
+  await heading.tap();
+  await expect(editor).toHaveText("Review the section layout today.");
+  await expect(heading).toHaveAttribute("aria-pressed", "false");
+  expect(phone.commands).not.toContain(c.createThread.name);
+});
+
 test("a connected Cloud Agent is mentioned once and answers live in the same conversation", async ({
   page,
   scenario,
