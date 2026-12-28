@@ -35,6 +35,7 @@ import type { CommandContext } from "./registry.ts";
 const reads = new WeakMap<CommandContext, DelegatedRead>();
 const rawReads = new Set([
   ...trackedPostCommands,
+  "unread.getSummary",
   "later.savedCount",
   "channel.get",
   "channel.list",
@@ -49,7 +50,7 @@ export function beginDelegatedRead(ctx: CommandContext, name: string) {
   return read;
 }
 
-const generated = or(
+export const generatedPost = or(
   eq(threads.agentPostKind, "answer"),
   isNotNull(threads.authorCloudAgentId),
   and(isNotNull(threads.authorAgent), isNull(threads.agentPostKind)),
@@ -65,6 +66,17 @@ class DelegatedRead {
   constructor(ctx: CommandContext, name: string) {
     this.ctx = ctx;
     this.name = name;
+  }
+
+  // Most callers only use a channel's display name. Avoid collecting badge
+  // evidence for those internal lookups.
+  get channelBadges() {
+    return (
+      this.name === "unread.getSummary" ||
+      this.name === "channel.get" ||
+      this.name === "channel.list" ||
+      this.name === "dm.list"
+    );
   }
 
   // Avoid inspecting unrelated conversations for a personal feed.
@@ -92,15 +104,6 @@ class DelegatedRead {
             .where(eq(savedThreads.userId, actor.memberId)),
         );
         break;
-      case "thread.listFollowed":
-        subset = inArray(
-          threads.id,
-          db
-            .select({ id: threadFollows.threadId })
-            .from(threadFollows)
-            .where(eq(threadFollows.userId, actor.memberId)),
-        );
-        break;
       case "thread.listSent":
         subset = eq(threads.authorId, actor.memberId);
         break;
@@ -108,6 +111,33 @@ class DelegatedRead {
         return;
     }
     return this.filter(and(scope, subset));
+  }
+
+  // The followed post and its descendants can both qualify a branch.
+  // Limit candidate discovery to this reader's active roots and paths.
+  async followed(scope: SQL | undefined) {
+    const { db, actor } = this.ctx;
+    const roots = db
+      .select({ id: threads.rootId })
+      .from(threadFollows)
+      .innerJoin(threads, eq(threads.id, threadFollows.threadId))
+      .where(
+        and(
+          eq(threadFollows.userId, actor.memberId),
+          eq(threadFollows.following, true),
+        ),
+      );
+    return this.filter(
+      and(
+        scope,
+        inArray(threads.rootId, roots),
+        sql`exists (
+          select 1 from ${threadFollows} f
+          where f.user_id = ${actor.memberId} and f.following
+          and f.thread_id = any(array_append(${threads.path}, ${threads.id}))
+        )`,
+      ),
+    );
   }
 
   // Check IDs only, before loading snippets or computing counts. Limit the
@@ -120,7 +150,7 @@ class DelegatedRead {
       .where(
         and(
           scope,
-          generated,
+          generatedPost,
           isNull(threads.deletedAt),
           visiblePost(this.ctx.actor.memberId),
           this.ctx.pluginPosts,

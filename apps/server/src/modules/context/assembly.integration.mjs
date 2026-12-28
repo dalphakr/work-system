@@ -1602,9 +1602,17 @@ test("thread scope, source provenance and verified delivery", {
         [4982, "Pending: book the evening crane."],
         [total - 1, "Prepare the incoming foreman for tomorrow."],
       ]);
-      const now = Date.now();
+      // A fast run must not place the nested question before its own parent.
+      // Reserve a millisecond per post and leave later edits on the live clock.
+      const start = Date.now() - total - 1000;
+      const stamp = (i) => {
+        const at = new Date(start + i).toISOString();
+        return { createdAt: at, publishedAt: at };
+      };
+      const place = (row, i) =>
+        db.update(threads).set(stamp(i)).where(eq(threads.id, row.id));
+      await place(root, 0);
       const rows = Array.from({ length: total }, (_, i) => {
-        const stamp = new Date(now + i).toISOString();
         return {
           id: randomUUID(),
           channelId: channel,
@@ -1612,8 +1620,7 @@ test("thread scope, source provenance and verified delivery", {
           path: [root.id],
           parentThreadId: root.id,
           authorId: owner.memberId,
-          createdAt: stamp,
-          publishedAt: stamp,
+          ...stamp(i + 1),
           isPrivate: false,
           body:
             history.get(i) ??
@@ -1659,10 +1666,26 @@ test("thread scope, source provenance and verified delivery", {
       for (const id of clipped.composition.summarizedThreadIds)
         assert.ok(clipped.context.includes(id));
       const branch = await post(channel, "Check the packing order.", latest.id);
+      await place(branch, total + 1);
       const evidence = await post(
         channel,
         "The loading bay is ready.",
         branch.id,
+      );
+      await place(evidence, total + 2);
+      const expected = [root, ...rows, branch, evidence];
+      const timeline = await db
+        .select({ id: threads.id, at: threads.publishedAt })
+        .from(threads)
+        .where(eq(threads.rootId, root.id))
+        .orderBy(threads.publishedAt);
+      assert.equal(timeline.length, expected.length);
+      assert.ok(
+        timeline.every(
+          (row, i) =>
+            row.id === expected[i].id && Date.parse(row.at) === start + i,
+        ) && start + total + 2 < Date.now(),
+        "The root, replies, nested question and evidence must precede the edits in order.",
       );
       const nested = await read(branch.id, { maxCharacters: 8192 });
       for (const row of [root, latest, branch, evidence])

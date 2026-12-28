@@ -36,6 +36,7 @@ import {
 } from "../structured-data/table-comments.ts";
 import {
   type Channel,
+  channelContributors,
   channelProjection,
   channelView,
   denied,
@@ -46,6 +47,7 @@ import {
   requireChannel,
   unreadChannelNotification,
   visibleChannel,
+  visibleChannelTotals,
   visiblePost,
 } from "./access.ts";
 import { managesChannel, requireChannelManager } from "./channel-manager.ts";
@@ -300,7 +302,11 @@ export function registerChannels(registry: Registry) {
       .groupBy(channelMembers.channelId);
     const memberCounts = new Map(members.map((row) => [row.id, row.total]));
     const mentions = await ctx.db
-      .select({ id: threads.channelId, total: count() })
+      .select({
+        id: threads.channelId,
+        total: count(),
+        ...channelContributors(ctx),
+      })
       .from(notifications)
       .innerJoin(threads, eq(threads.id, notifications.threadId))
       .where(
@@ -310,7 +316,10 @@ export function registerChannels(registry: Registry) {
         ),
       )
       .groupBy(threads.channelId);
-    const mentionCounts = new Map(mentions.map((row) => [row.id, row.total]));
+    const visibleCount = await visibleChannelTotals(ctx, mentions);
+    const mentionCounts = new Map(
+      mentions.map((row) => [row.id, visibleCount(row)]),
+    );
 
     // Resolve each folder against the full project, including unjoined rooms.
     const folders = new Map<string, Set<string>>();
