@@ -171,6 +171,41 @@ button:disabled {
 :is(input, textarea, select, [contenteditable="true"]):focus-visible {
   outline: none;
 }
+/* Android WebView may pair dark selected glyphs with a dark highlight.
+   Set both colors together, leaving system contrast modes in control. */
+@media (forced-colors: none) {
+  :root[data-platform="android"] {
+    --m-selection-blue: #3f6ea4;
+    --m-selection-ink: var(--m-canvas);
+    --m-selection-fill: color-mix(
+      in srgb,
+      var(--m-selection-blue) 82%,
+      var(--m-ink)
+    );
+  }
+  :root[data-platform="android"].dark {
+    --m-selection-fill: color-mix(
+      in srgb,
+      var(--m-selection-blue) 55%,
+      var(--m-ink)
+    );
+  }
+  :root[data-platform="android"]
+    :where(
+      .m-writing[contenteditable="true"],
+      .m-writing[contenteditable="true"] *,
+      textarea,
+      input:not([type]),
+      input[type="text"],
+      input[type="search"],
+      input[type="email"],
+      input[type="tel"],
+      input[type="url"]
+    )::selection {
+    color: var(--m-selection-ink);
+    background-color: var(--m-selection-fill);
+  }
+}
 html[data-input="keyboard"] .m-focus-field:focus-within {
   box-shadow:
     0 0 0 2px var(--m-focus-gap),
