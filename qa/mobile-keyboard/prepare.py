@@ -76,7 +76,11 @@ replies = old[old.index("  const replies ="):old.index("  expect(\n    replies")
 setup = ""
 checks = '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);'
 if os.environ.get("MOBILE_STUDY") == "return":
-    checks = '  expect(replies.threads.filter((v)=>v.body==="Please confirm the changes.")).toHaveLength(1);'
+    checks = """  expect(replies.threads.filter((v)=>v.body==="Please confirm the changes.")).toHaveLength(1);
+  const activeGroups = c.listDirect.output.parse(await scenario.owner(c.listDirect.name, {memberIds:[scenario.peerId,scenario.minaId]}));
+  expect(activeGroups.map(room => room.groupName)).toEqual(["Launch team"]);
+  const rooms = c.listChannels.output.parse(await scenario.owner(c.listChannels.name, {}));
+  for (const name of ["announcements","announcements-on-tour"]) expect(rooms.filter(room=>room.name===name)).toHaveLength(1);"""
 if os.environ.get("MOBILE_STUDY") in ("guide", "photo"):
     assert 'app.get("/api/avatars/:id"' in Path("apps/server/test/command-http.fixture.mjs").read_text()
     if os.environ.get("MOBILE_STUDY") == "photo":

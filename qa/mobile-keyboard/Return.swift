@@ -1,12 +1,16 @@
 final class PhoneFlow: XCTestCase {
     @MainActor
-    private func finishEditing(_ p: Phone) {
+    private func finishEditing(_ p: Phone, useReturn: Bool = false) {
         let keyboard = p.app.keyboards.firstMatch
         if keyboard.waitForExistence(timeout: 1.5) {
-            let done = p.wait(p.app.buttons["Done"].firstMatch, "Finish typing")
+            let done = p.wait(useReturn ? keyboard.buttons["Done"].firstMatch :
+                              p.app.buttons["Done"].firstMatch, "Finish typing")
             XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 4))
             done.tap()
-            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 7))
+            if !keyboard.waitForNonExistence(timeout: 8) {
+                p.capture("Keyboard still active")
+                XCTFail("Done must leave the user in the same screen without the keyboard")
+            }
         }
     }
 
@@ -30,8 +34,10 @@ final class PhoneFlow: XCTestCase {
         finishEditing(p)
         XCTAssertEqual(name.value as? String, "announcements")
         p.capture("channel-duplicate")
-        name.tap()
+        name.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
+        p.wait(p.app.keyboards.firstMatch, "Correct the duplicate")
         name.typeText("-on-tour")
+        XCTAssertEqual(name.value as? String, "announcements-on-tour")
         finishEditing(p)
         create.tap()
         _ = p.composer()
@@ -46,22 +52,22 @@ final class PhoneFlow: XCTestCase {
         p.tab("Messages")
         p.native("mobile.action.0")
         _ = p.personChoice("Mina Kim")
-        finishEditing(p)
+        finishEditing(p, useReturn: true)
         p.capture("12-compose-dm")
         p.personChoice("Anna Park").tap()
         p.wait(p.button("Remove Anna"), "Selected recipient")
-        finishEditing(p)
+        finishEditing(p, useReturn: true)
         p.capture("121-compose-one")
         p.personChoice("Mina Kim").tap()
         let next = p.wait(p.web.buttons["Next"].firstMatch, "Review this pair")
-        finishEditing(p)
+        finishEditing(p, useReturn: true)
         p.capture("13-compose-group")
         next.tap()
         p.wait(p.button("Open Launch team"), "An existing group")
         let name = p.wait(p.web.textFields["New group name"].firstMatch,"New group name")
         name.tap()
         name.typeText("Separate meeting")
-        finishEditing(p)
+        finishEditing(p, useReturn: true)
         p.capture("group-proposal")
         p.tap("Open Launch team")
         _ = p.composer()
