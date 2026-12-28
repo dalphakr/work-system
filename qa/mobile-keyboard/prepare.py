@@ -26,6 +26,8 @@ if os.environ.get("MOBILE_STUDY") in ("first", "reader"):
     tests = Path(__file__).with_name("First.swift").read_text()
 if public_record:
     tests = tests[:tests.index("    @MainActor\n    private func player")] + "}\n"
+if os.environ.get("MOBILE_STUDY") == "return":
+    tests = Path(__file__).with_name("Return.swift").read_text()
 if os.environ.get("MOBILE_STUDY") == "rooms":
     tests = Path(__file__).with_name("Rooms.swift").read_text()
 if recording:
@@ -73,6 +75,8 @@ process = "".join(line for line in process.splitlines(True)
 replies = old[old.index("  const replies ="):old.index("  expect(\n    replies")]
 setup = ""
 checks = '  expect(replies.threads.filter((v)=>v.body==="한글")).toHaveLength(1);'
+if os.environ.get("MOBILE_STUDY") == "return":
+    checks = '  expect(replies.threads.filter((v)=>v.body==="Please confirm the changes.")).toHaveLength(1);'
 if os.environ.get("MOBILE_STUDY") in ("guide", "photo"):
     assert 'app.get("/api/avatars/:id"' in Path("apps/server/test/command-http.fixture.mjs").read_text()
     if os.environ.get("MOBILE_STUDY") == "photo":
@@ -190,8 +194,16 @@ if os.environ.get("MOBILE_STUDY") in ("first", "reader"):
     const start=Date.now();
     await next();
     console.log("Phone reader response",path,c.res.status,Date.now()-start,"ms");
+    if (path === "table.rows" && c.res.ok) process.send?.({gridReceipt:true});
   });
 """ + marker, 1))
+    sample = root/"e2e/samples.ts"
+    source = sample.read_text()
+    assert '    const mediaResponses: number[] = [];' in source
+    source = source.replace('    const mediaResponses: number[] = [];', '''    const gridReceipts:number[] = [];
+    child.on("message", (event:any)=>{if (event?.gridReceipt) gridReceipts.push(Date.now())});
+    const mediaResponses: number[] = [];''')
+    sample.write_text(source.replace("        origin: workspaceURL,", "        origin: workspaceURL, gridReceipts,"))
     peer = os.environ["MOBILE_STUDY"] == "reader"
     variant = "reader" if peer else "first"
     if peer:
@@ -240,12 +252,17 @@ if os.environ.get("MOBILE_STUDY") in ("first", "reader"):
   };"""
         checks = '  expect(transitions).toEqual(["file-writing","file-committed","table-writing","table-committed"]);'
     setup += """
+  const initialPages = scenario.gridReceipts.length;
   const transitions:string[]=[];
   const prefix="/" + randomUUID() + "/"""+variant+"""";
   const listener = createServer(async(req,res)=>{
     if(req.method!=="POST"||!req.url?.startsWith(prefix + "/")){res.writeHead(404).end();return}
     const step=req.url.slice(prefix.length+1);
     try{
+      if(step==="grid"){
+        await expect.poll(()=>scenario.gridReceipts.length,{timeout:75000}).toBeGreaterThan(initialPages);
+        res.writeHead(204).end();return;
+      }
       await """+("switchVisibility" if peer else "check")+"""(step);
       transitions.push(step);console.log("Peer observed",step);
       res.writeHead(204).end();

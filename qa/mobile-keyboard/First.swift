@@ -5,13 +5,14 @@ final class PhoneFlow: XCTestCase {
         guard endpoint.hasPrefix("http://127.0.0.1:") else { throw URLError(.badURL) }
         var request = URLRequest(url: try XCTUnwrap(URL(string: endpoint + "/" + step)))
         request.httpMethod = "POST"
+        request.timeoutInterval = step == "grid" ? 82 : 25
         let done = expectation(description: "Peer " + step)
         URLSession.shared.dataTask(with: request) { _, response, error in
             XCTAssertNil(error)
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
             done.fulfill()
         }.resume()
-        wait(for: [done], timeout: 25)
+        wait(for: [done], timeout: step == "grid" ? 86 : 30)
     }
 
     @MainActor
@@ -25,6 +26,7 @@ final class PhoneFlow: XCTestCase {
             p.tap("sales")
             p.tap("orders")
             p.wait(p.app.navigationBars.buttons["mobile.action.0"].firstMatch, "Current discussion authorized")
+            try handoff("grid")
             p.capture("public-grid")
             p.firstOrder().tap()
             p.tap("Customers")
@@ -110,6 +112,7 @@ final class PhoneFlow: XCTestCase {
         p.tap("sales")
         p.tap("orders")
         p.wait(p.app.navigationBars.buttons["mobile.action.0"].firstMatch, "Ready to comment")
+        try handoff("grid")
         p.capture("table-grid")
         _ = p.firstOrder()
         try comment("table", "Which order arrived first?")
