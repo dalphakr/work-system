@@ -40,7 +40,13 @@ const passage = z
       postRevision: p.revision ?? p.postRevision,
     };
   });
-type Passage = z.infer<typeof passage>;
+// Delivery hints live only on the authorized in-memory projection. Symbols
+// stay out of JSON, including the cache, quoted rows and native content.
+const replay = Symbol("replay");
+type ReplayHints = {
+  [replay]?: { edited?: boolean; promptId?: string; cite?: boolean };
+};
+type Passage = z.infer<typeof passage> & ReplayHints;
 const postRef = z.object({
   kind: z.literal("post"),
   postId: z.uuid(),
@@ -75,6 +81,7 @@ export type SideBoundary = z.infer<typeof sideBoundary>;
 
 export type RemoteReplay = {
   messages: CacheMessage[];
+  pairs: ReplyPair[];
   sidePairs: ReplyPair[];
   editedPrompts: ReadonlyMap<string, string>;
 };
@@ -206,6 +213,36 @@ export async function remoteConversation(
   });
 }
 
+// A label in the body cannot establish an edit or link two posts. Only
+// use the authenticated facts from this read, after visibility filtering.
+export function editedHistory(
+  visible: CacheMessage[],
+  edits: RemoteReplay["editedPrompts"],
+  pairs: readonly ReplyPair[],
+): (CacheMessage & ReplayHints)[] {
+  if (!edits.size) return visible;
+  const replies = new Map(
+    pairs
+      .filter((p) => edits.has(p.promptId))
+      .map((p) => [p.answerId, p.promptId]),
+  );
+  return visible.map((m) => {
+    const id = m.metadata.thread_id;
+    if (m.role === "user" && edits.has(id))
+      return {
+        ...m,
+        [replay]: { edited: true },
+        content: m.content.map((part, i) =>
+          i ? part : { ...part, text: `[Edited prompt]\n${part.text}` },
+        ),
+      };
+    const promptId = replies.get(id);
+    return promptId && m.role === "assistant"
+      ? { ...m, [replay]: { promptId } }
+      : m;
+  });
+}
+
 export function completedHistory(runs: readonly Run[]): Passage[] {
   return runs.flatMap((r) => [
     {
@@ -219,6 +256,7 @@ export function completedHistory(runs: readonly Run[]): Passage[] {
       ? [
           {
             postId: r.answerId,
+            [replay]: { promptId: r.promptId },
             role: "assistant" as const,
             text: r.answer,
             createdAt: r.endedAt ?? r.createdAt,
@@ -229,9 +267,12 @@ export function completedHistory(runs: readonly Run[]): Passage[] {
   ]);
 }
 
-export function cachedHistory(messages: readonly CacheMessage[]): Passage[] {
+export function cachedHistory(
+  messages: readonly (CacheMessage & ReplayHints)[],
+): Passage[] {
   return messages.map((m) => ({
     postId: m.metadata.thread_id,
+    ...(m[replay] && { [replay]: m[replay] }),
     role: m.role,
     authorId: m.metadata.author,
     createdAt: m.metadata.posted_at,
@@ -501,6 +542,7 @@ function labeled(p: Passage) {
     "Side conversation boundary.",
     "[quoted boundary]",
   );
+  if (p[replay]?.cite) return `[${p.postId}]\n${text}`;
   return p.role === "user" && p.createdAt
     ? `[${p.authorId ?? "user"} · ${p.createdAt} · ${p.postId}]\n${text}`
     : text;
@@ -529,6 +571,7 @@ export function referenceText(parts: Passage[]) {
 }
 
 const maxHistory = 80_000;
+const compactThreshold = 1600;
 const limit = (value = maxHistory) =>
   Math.min(maxHistory, Math.max(0, Math.floor(value)));
 const encodedSize = (p: Passage) =>
@@ -569,31 +612,92 @@ function replayBytes(rows: Passage[]) {
   );
 }
 
+// JSONL already carries postId. Add it to compact native items only after
+// the evidence fits, using the exact remaining bytes of that encoding.
+const sourceId = z.uuid();
+function cited(rows: Passage[], budget: number) {
+  let spare =
+    budget - Buffer.byteLength(JSON.stringify(rows.map(referenceItem)));
+  return rows.map((p) => {
+    if (!p.postId || !sourceId.safeParse(p.postId).success) return p;
+    const cost = Buffer.byteLength(JSON.stringify(`[${p.postId}]\n`)) - 2;
+    if (cost > spare) return p;
+    spare -= cost;
+    return { ...p, [replay]: { cite: true } };
+  });
+}
+
+// Keep both ends of an oversized objective or correction. Read at most
+// 160 UTF-16 units per edge for 80 complete code points, even on a long post.
+function excerptEnds<T extends Passage>(
+  source: T,
+  available: number,
+  preferred: number,
+  cost: (row: T) => number,
+) {
+  const head = Array.from(source.text.slice(0, 160));
+  const tail = Array.from(source.text.slice(-160));
+  let best = source;
+  for (const width of [80, 64, 48, 40, 32, 24]) {
+    const start = head.slice(0, width).join("");
+    const end = tail.slice(-width).join("");
+    if (start.length + end.length >= source.text.length) continue;
+    const part = { ...source, text: `${start} […] ${end}` };
+    const bytes = cost(part);
+    if (bytes <= available) {
+      best = part;
+      if (bytes <= preferred) break;
+    }
+  }
+  return best;
+}
+
 // The initial character cap protects against three-byte UTF-8 characters.
-// If it discarded an endpoint, try the remaining *bytes* on the already
-// authorized rows. No lookup, no extra allowance and no parent reselection.
+// Try the remaining bytes on the already authorized rows. No lookup, no
+// extra allowance and no parent reselection.
 function fitReplay(
   all: Passage[],
   kept: Passage[],
   id: string,
   query: string,
+  characters: number,
   bytes?: number,
 ) {
-  if (bytes === undefined || bytes <= framing || !all.length) return;
-  const budget = Math.min(maxHistory, bytes);
+  if (!all.length) return;
+  const edits = all.filter((p) => p[replay]?.edited).reverse();
+  // With no byte allowance, a revision can still use a conservative
+  // encoding within the original character limit. Never enlarge it.
+  if (bytes === undefined && !edits.length) return;
+  const budget = Math.min(maxHistory, bytes ?? characters);
+  if (budget <= framing) return;
+  const narrow = characters < compactThreshold;
+  const first = all.find((p) => p.role === "user");
+  const local = all.findLast((p) => p.sourceThreadId && p.role === "user");
+  const latest = all.findLast((p) => p.sourceThreadId);
+  const imported = all.findLast((p) => !p.sourceThreadId);
+  const importedUser = all.findLast(
+    (p) => !p.sourceThreadId && p.role === "user",
+  );
   const anchors = new Set(
     [
-      all.find((p) => p.role === "user"),
-      // Native recovery can append this device's completed turns after an
-      // imported prefix. Preserve the last exchange from each side of it.
-      all.findLast((p) => !p.sourceThreadId && p.role === "user"),
-      all.findLast((p) => !p.sourceThreadId),
-      all.findLast((p) => p.role === "user"),
-      all.at(-1),
+      edits[0],
+      first,
+      local,
+      latest,
+      ...edits,
+      ...all.filter((p) => !p.sourceThreadId && p[replay]?.promptId).reverse(),
+      importedUser,
+      imported,
     ].filter((p): p is Passage => !!p),
   );
-  if ([...anchors].every((p) => kept.some((row) => row.postId === p.postId)))
+  const retained = new Map(kept.map((p) => [p.postId, p.text]));
+  if (
+    [...anchors].every((p) => retained.has(p.postId)) &&
+    edits.every((p) => retained.get(p.postId) === p.text) &&
+    kept.every((p) => !p[replay]?.promptId || retained.has(p[replay].promptId))
+  )
     return;
+
   // Check a lower bound before constructing either complete encoding.
   let minimum = framing;
   for (const row of all) {
@@ -601,55 +705,114 @@ function fitReplay(
     if (minimum > budget) break;
   }
   if (minimum <= budget && replayBytes(all) <= budget) return all;
-  // Retain the citation, role and literal text even when optional metadata
-  // and the usual cache pointer would displace the conversation itself.
   const rows = all.map(({ postId, role, text }) => ({ postId, role, text }));
-  if (minimum <= budget && replayBytes(rows) <= budget) return rows;
+  if (minimum <= budget && replayBytes(rows) <= budget)
+    return narrow ? cited(rows, budget) : rows;
+  const read = narrow
+    ? "Authorized reads only."
+    : "Use only authorized post reads.";
   const notice = (count: number): Passage => ({
-    postId: id,
+    postId: narrow ? "" : id,
     role: "user",
-    text: `[${count} messages omitted or excerpted. Use only authorized post reads.]`,
+    text: `[${count} messages omitted or excerpted. ${read}]`,
   });
-  const size = (p: Passage) =>
+  // The two encodings have different framing costs. Charging the larger
+  // row to both can displace a complete question even when both fit.
+  const textSize = (p: Passage) => 1 + Buffer.byteLength(quoted(p));
+  const itemSize = (p: Passage) =>
     1 +
-    Math.max(
-      Buffer.byteLength(quoted(p)),
-      Buffer.byteLength(quoted(referenceItem(p))),
+    Buffer.byteLength(
+      narrow ? JSON.stringify(referenceItem(p)) : quoted(referenceItem(p)),
     );
-  const available = budget - 2 - framing - size(notice(rows.length));
-  if (available < 0) return;
-  // Reserve both user ends and the last reply as a group when possible.
-  // Rank the rest by the current query, then restore original source order.
+  const size = (p: Passage) => Math.max(textSize(p), itemSize(p));
+  const header = notice(rows.length);
+  const available = budget - 2 - framing - size(header);
+  let textLeft = narrow
+    ? budget - Buffer.byteLength(referenceText([header])) - 2
+    : available;
+  let itemLeft = narrow
+    ? budget - Buffer.byteLength(JSON.stringify([referenceItem(header)]))
+    : available;
+  if (Math.min(textLeft, itemLeft) < 0) return;
   const indexed = rows.map((p, index) => ({ ...p, index }));
-  const ends = indexed.filter(({ index }) => {
-    const original = all[index];
-    return original && anchors.has(original);
-  });
   const cost = ({ index: _, ...row }: (typeof indexed)[number]) => size(row);
-  const extra = available - ends.reduce((n, p) => n + cost(p), 0);
-  const candidates =
-    extra >= 0 ? indexed.filter((p) => !ends.includes(p)) : indexed;
-  const chosen = recall(
-    candidates,
-    extra >= 0 ? extra : available,
-    query,
-    cost,
+  const bySource = new Map(all.map((p, i) => [p, indexed[i]]));
+  const chosen = new Map<number, (typeof indexed)[number]>();
+  // Reserve the actual correction before generic endpoints or filler. A
+  // huge opening can hold the objective and a prohibition at opposite ends.
+  for (const source of anchors) {
+    const left = Math.min(textLeft, itemLeft);
+    if (left <= 0) break;
+    const original = bySource.get(source);
+    if (!original) continue;
+    let row = original;
+    if (
+      source === first ||
+      source[replay]?.edited ||
+      (narrow && source === local)
+    ) {
+      // Leave the other short endpoints intact before excerpting a long
+      // local request. Its own reply can accompany that identified excerpt.
+      let room = left;
+      const reserve = new Set([first, local, latest]);
+      if (source === local && !edits.length) {
+        reserve.add(importedUser);
+        reserve.add(imported);
+      }
+      for (const other of reserve) {
+        const pending = other && bySource.get(other);
+        if (pending && other !== source && !chosen.has(pending.index))
+          room -= cost(pending);
+      }
+      if (source === local && source !== first && cost(row) > room) {
+        row = recall([row], room, query, cost)[0] ?? row;
+      } else if (cost(row) > left) {
+        const { index: _, ...plain } = original;
+        if (!narrow || textSize(plain) > textLeft || itemSize(plain) > itemLeft)
+          row = excerptEnds(original, left, room, cost);
+      }
+    }
+    const { index, ...passage } = row;
+    const text = narrow ? textSize(passage) : size(passage);
+    const item = narrow ? itemSize(passage) : text;
+    if (text <= textLeft && item <= itemLeft) {
+      chosen.set(index, row);
+      textLeft -= text;
+      itemLeft -= item;
+    }
+  }
+  const rest = indexed.filter((p) => !chosen.has(p.index));
+  for (const row of recall(rest, Math.min(textLeft, itemLeft), query, cost))
+    chosen.set(row.index, row);
+
+  // A verified reply to an edit needs the complete current question.
+  // Local runs also supply exact links. Never pair by adjacency or timing.
+  const prompts = new Set(
+    [...chosen.values()]
+      .filter(
+        (p) =>
+          p.role === "user" &&
+          (all[p.index]?.sourceThreadId || rows[p.index]?.text === p.text),
+      )
+      .map((p) => p.postId),
   );
-  if (extra >= 0) chosen.push(...ends);
-  // Keep a useful existing selection if a replacement would just trade
-  // one absent endpoint for another.
-  if (
-    kept.length &&
-    !ends.every((p) => chosen.some((r) => r.index === p.index))
-  )
-    return;
+  const selected = [...chosen.values()]
+    .filter(({ index }) => {
+      const prompt = all[index]?.[replay]?.promptId;
+      return !prompt || prompts.has(prompt);
+    })
+    .sort((a, b) => a.index - b.index);
   const count =
-    rows.length - chosen.filter((p) => rows[p.index]?.text === p.text).length;
-  const selected = chosen
-    .sort((a, b) => a.index - b.index)
-    .map(({ index: _, ...row }) => row);
-  const result = [notice(count), ...selected];
-  return replayBytes(result) <= budget ? result : undefined;
+    rows.length - selected.filter((p) => rows[p.index]?.text === p.text).length;
+  const result = [
+    {
+      ...notice(count),
+      ...(!selected.some((p) => p.postId === id) && { postId: "" }),
+    },
+    ...selected.map(({ index: _, ...row }) => row),
+  ];
+  if (replayBytes(result) > budget) return;
+  return narrow ? cited(result, budget) : result;
 }
 
 export function truncateHistoryForInjection(
@@ -688,7 +851,14 @@ export function truncateHistoryForInjection(
     query,
     size,
   );
-  const compact = fitReplay(inputs, chosen, aiThreadId, query, maxBytes);
+  const compact = fitReplay(
+    inputs,
+    chosen,
+    aiThreadId,
+    query,
+    budget,
+    maxBytes,
+  );
   if (compact) return { messages: [], compact };
   const count =
     messages.length -
@@ -766,8 +936,10 @@ async function passageGroup(
 ) {
   if (!all.length) return [];
   if (fullSize(all) <= budget) return all;
-  if (frozen && budget < 1600) return compactParent(all, budget, bytes);
-  if (budget <= framing) return fitReplay(all, [], id, query, bytes) ?? [];
+  if (frozen && budget < compactThreshold)
+    return compactParent(all, budget, bytes);
+  if (budget <= framing)
+    return fitReplay(all, [], id, query, budget, bytes) ?? [];
   const path = (await cache?.threadFilePath(id)) ?? null;
   const notice = (count: number): Passage => ({
     postId: id,
@@ -785,7 +957,7 @@ async function passageGroup(
         )
       : [];
   if (!chosen.length && frozen) return compactParent(all, budget, bytes);
-  const compact = !frozen && fitReplay(all, chosen, id, query, bytes);
+  const compact = !frozen && fitReplay(all, chosen, id, query, budget, bytes);
   if (compact) return compact;
   if (available <= 0) return [];
   const count =

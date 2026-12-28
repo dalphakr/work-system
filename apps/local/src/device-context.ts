@@ -28,6 +28,7 @@ import { withDataChannelLocation } from "./run-location.ts";
 import { contextAssembledMethod } from "./run-log.ts";
 import { formatPluginScreenContext } from "./run-plugin-context.ts";
 import {
+  editedHistory,
   orderedSide,
   type RemoteReplay,
   remoteConversation,
@@ -510,6 +511,7 @@ export class DeviceContext {
   private readonly initial?: Input;
   private restored?: RemoteReplay;
   private sidePairs: RemoteReplay["sidePairs"] = [];
+  private pairs: RemoteReplay["pairs"] = [];
   private opening?: PreparedStart;
   constructor(
     store: PrivateStore,
@@ -646,19 +648,7 @@ export class DeviceContext {
           !this.thread.side &&
           this.authorized?.answers.has(m.metadata.thread_id)),
     );
-    // Only the adapter sees this label. Cache lines, the frozen branch,
-    // local runs and all receipt hashes retain the original text.
-    if (!this.editedPrompts.size) return visible;
-    return visible.map((m) =>
-      this.editedPrompts.has(m.metadata.thread_id)
-        ? {
-            ...m,
-            content: m.content.map((part, i) =>
-              i ? part : { ...part, text: `[Edited prompt]\n${part.text}` },
-            ),
-          }
-        : m,
-    );
+    return editedHistory(visible, this.editedPrompts, this.pairs);
   }
   get side(): SideBoundary | undefined {
     return this.visibleSide(
@@ -897,6 +887,7 @@ export class DeviceContext {
     // subsequent restores validate it again, never read a stale file alone.
     if (this.restored) {
       edits = this.restored.editedPrompts;
+      this.pairs = this.restored.pairs;
       this.sidePairs = this.restored.sidePairs;
       this.remote = this.restored.messages;
       this.restored = undefined;
@@ -938,6 +929,7 @@ export class DeviceContext {
         this.store.saveThread(t, false);
       }
       edits = fresh.editedPrompts;
+      this.pairs = fresh.pairs;
       raw = fresh.rows;
       this.sidePairs = fresh.sidePairs;
       this.remote = fresh.messages;
@@ -1870,6 +1862,12 @@ export class DeviceContext {
         const t = this.thread;
         const fresh = await remoteConversation(this.cache, t.id, t.channelId);
         const latest = this.revisedPrefix?.latest;
+        // A link can change without moving either row. Recheck it with
+        // the same owner read before releasing a selected correction.
+        const links = (pairs: RemoteReplay["pairs"]) =>
+          new Map(pairs.map((p) => [p.promptId, p.answerId]));
+        const prior = links(this.pairs);
+        const live = links(fresh.pairs);
         if (
           (t.side
             ? fresh.side?.parentAiThreadId !== t.side.parentAiThreadId ||
@@ -1878,7 +1876,9 @@ export class DeviceContext {
                 digest(this.remote)
             : !matchesDownload(this.store, t, fresh, this.cacheDigest)) ||
           [...this.editedPrompts].some(
-            ([id, key]) => fresh.editedPrompts.get(id) !== key,
+            ([id, key]) =>
+              fresh.editedPrompts.get(id) !== key ||
+              prior.get(id) !== live.get(id),
           ) ||
           (latest &&
             historyProjection(
