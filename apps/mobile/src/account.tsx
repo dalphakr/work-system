@@ -20,8 +20,17 @@ import {
   SmartphoneIcon,
   SunIcon,
   Trash2Icon,
+  TriangleAlertIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { parseWorkspaceLink, type WorkspaceLink } from "./address";
 import {
   type CommandOutput,
@@ -30,11 +39,15 @@ import {
   type Session,
   Workspace,
 } from "./api";
+import { watchAuthFields } from "./auth-fields";
+import { addressParts, fitAddress } from "./auth-layout";
 import { MenuRow } from "./foundation-list";
+import { activateHomeCounts, clearHomeCounts } from "./home-counts";
 import { useAppleContext } from "./ios";
 import { appleUI, native, observe, type Platform, pickFiles } from "./native";
 import { Avatar, Confirm, Header, Page } from "./ui";
-import { useApp, useTask } from "./workspace";
+import { useApp, useTask, useWorkspaceConfirmation } from "./workspace";
+import "./auth-fields.css";
 
 export type OpenWorkspace = {
   api: Workspace;
@@ -50,16 +63,87 @@ type Credentials = {
   destination?: WorkspaceLink["destination"];
 };
 
+async function signedInSession(api: Workspace) {
+  const session = await api.call(account.getSession, {});
+  await activateHomeCounts(api, session, () =>
+    native<string>(
+      "homeRowsKey",
+      {
+        origin: api.origin,
+        workspace: session.workspace.id,
+        member: session.member.id,
+      },
+      api.lifetime.signal,
+    ),
+  );
+  return session;
+}
+
 export async function restore(
   api: Workspace,
 ): Promise<OpenWorkspace | Credentials> {
   try {
-    return { api, session: await api.call(account.getSession, {}) };
+    return { api, session: await signedInSession(api) };
   } catch (error) {
     if (!(error instanceof RequestError && error.status === 401)) throw error;
+    clearHomeCounts();
     return { api, info: await api.call(account.getInfo, {}) };
   }
 }
+
+const WorkspaceHost = memo(function WorkspaceHost({
+  origin,
+}: {
+  origin: string;
+}) {
+  const parts = useMemo(() => addressParts(origin), [origin]);
+  const full = parts.join("");
+  const box = useRef<HTMLSpanElement>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) return;
+    const measure = () => {
+      if (!node.isConnected) return;
+      const style = getComputedStyle(node);
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      setShown(
+        fitAddress(
+          parts,
+          node.getBoundingClientRect().width,
+          (text) => context.measureText(text).width,
+        ),
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    void document.fonts.ready.then(measure);
+    return () => observer.disconnect();
+  }, [parts]);
+
+  return (
+    <span
+      className="auth-host"
+      ref={box}
+      data-wrap={shown === null || undefined}
+      dir="ltr"
+    >
+      <span className="sr-only">{full}</span>
+      <span aria-hidden="true" title={full}>
+        {shown ??
+          parts.map((part, index) => (
+            <Fragment key={parts.slice(index).join("")}>
+              {index > 0 && <wbr />}
+              <span className="auth-label">{part}</span>
+            </Fragment>
+          ))}
+      </span>
+    </span>
+  );
+});
 
 export function Connect({
   platform,
@@ -75,6 +159,10 @@ export function Connect({
   origin?: string;
 }) {
   const task = useTask();
+  // Also clear the last shape if the device no longer has a workspace.
+  useLayoutEffect(() => {
+    if (!saved) clearHomeCounts();
+  }, [saved]);
   const [pending, setPending] = useState(saved);
   const [address, setAddress] = useState(saved?.api.origin ?? origin ?? "");
   const [local, setLocal] = useState(false);
@@ -128,7 +216,7 @@ export function Connect({
     const { api, account: link } = pending;
     setMessage("");
     if (recover) {
-      await api.call(settingsCommands.requestReset, { email });
+      await api.call(settingsCommands.requestReset, { email: email.trim() });
       setRecover(false);
       setMessage(
         "Check your inbox. Paste the reset link in the workspace address field.",
@@ -161,7 +249,7 @@ export function Connect({
     setPassword("");
     open({
       api,
-      session: await api.call(account.getSession, {}),
+      session: await signedInSession(api),
       link: {
         origin: api.origin,
         insecure: false,
@@ -178,14 +266,24 @@ export function Connect({
     waiting ||
     (!pending
       ? !address.trim() || (insecure && !local)
-      : !email.trim() || (!recover && !password) || (invite && !name.trim()));
+      : !email.trim() ||
+        (!recover && !password) ||
+        (invite && !name.trim()) ||
+        (reset && password.length < 8));
   const error = task.error ?? (!edited && !saved ? problem : null);
   const setup = error instanceof SetupError;
+  const signingIn = !!pending && !recover && !invite && !reset;
+  const badCredentials =
+    signingIn &&
+    error instanceof RequestError &&
+    error.code === "invalid_credentials";
   const help = short
     ? "Use at least 8 characters."
-    : error
-      ? messageOf(error)
-      : "";
+    : badCredentials
+      ? "Couldn’t sign in. Check your email and password."
+      : error
+        ? messageOf(error)
+        : "";
   const title = !pending
     ? "Connect to your workspace"
     : reset
@@ -259,11 +357,14 @@ export function Connect({
       window.removeEventListener("keydown", onEscape);
     };
   });
+  const formKey = mode + (pending ? "-account" : "-address");
   return (
     <main className="auth-viewport">
       <div
+        ref={watchAuthFields}
         className="auth-scroll"
-        key={mode + (pending ? "-account" : "-address")}
+        data-sign-in={signingIn || undefined}
+        key={formKey}
       >
         <div className="auth">
           <div className="auth-brand">
@@ -291,11 +392,12 @@ export function Connect({
               ) : (
                 <>
                   <div className="auth-origin">
-                    <GlobeIcon size={16} aria-hidden />
-                    <span>{pending.api.origin.replace(/^https:\/\//, "")}</span>
+                    <GlobeIcon size={16} strokeWidth={1.75} aria-hidden />
+                    <WorkspaceHost origin={pending.api.origin} />
                     <button
                       type="button"
                       className="f-link"
+                      aria-label="Change workspace address"
                       onClick={change}
                       disabled={waiting}
                     >
@@ -347,6 +449,9 @@ export function Connect({
                       value={address}
                       readOnly={waiting}
                       aria-invalid={!!error && !setup}
+                      aria-describedby={
+                        error && !setup ? "auth-error" : undefined
+                      }
                       required
                       onChange={(e) => {
                         setAddress(e.target.value);
@@ -365,15 +470,30 @@ export function Connect({
                   )}
                 </div>
                 {insecure && (
-                  <label className="m-check">
-                    <input
-                      type="checkbox"
-                      checked={local}
-                      disabled={waiting}
-                      onChange={(e) => setLocal(e.target.checked)}
-                    />
-                    I trust this network. HTTP sends data without encryption.
-                  </label>
+                  <>
+                    <p className="auth-note warn" id="http-risk">
+                      <TriangleAlertIcon size={16} aria-hidden />
+                      <span>
+                        <b>This address uses HTTP.</b> Passwords and messages
+                        travel without encryption, so others on this network
+                        could read them.
+                      </span>
+                    </p>
+                    <label className="auth-check">
+                      <input
+                        type="checkbox"
+                        aria-describedby="http-risk"
+                        checked={local}
+                        disabled={waiting}
+                        required
+                        onChange={(e) => setLocal(e.target.checked)}
+                      />
+                      <i aria-hidden>
+                        <CheckIcon size={16} strokeWidth={3} />
+                      </i>
+                      I trust this network
+                    </label>
+                  </>
                 )}
               </>
             ) : (
@@ -395,8 +515,10 @@ export function Connect({
                         data-invalid={!!error || undefined}
                       >
                         <input
-                          type="email"
+                          type="text"
                           id="email"
+                          aria-invalid={!!error}
+                          aria-describedby={error ? "auth-error" : undefined}
                           inputMode="email"
                           autoCapitalize="none"
                           autoComplete="username"
@@ -431,7 +553,7 @@ export function Connect({
                   </div>
                 )}
                 {!recover && (
-                  <div className="f-field">
+                  <div className="f-field auth-password">
                     <div className="lbl">
                       <label htmlFor="password">
                         {reset ? "New password" : "Password"}
@@ -458,7 +580,13 @@ export function Connect({
                         id="password"
                         required
                         aria-invalid={!!help}
-                        aria-describedby={help ? "auth-error" : undefined}
+                        aria-describedby={
+                          help
+                            ? "auth-error"
+                            : reset || invite
+                              ? "password-help"
+                              : undefined
+                        }
                         readOnly={waiting}
                         maxLength={128}
                         type={reveal ? "text" : "password"}
@@ -480,15 +608,21 @@ export function Connect({
                         onClick={() => show(!reveal)}
                       >
                         {reveal ? (
-                          <EyeOffIcon size={20} aria-hidden />
+                          <EyeOffIcon
+                            size={20}
+                            strokeWidth={1.75}
+                            aria-hidden
+                          />
                         ) : (
-                          <EyeIcon size={20} aria-hidden />
+                          <EyeIcon size={20} strokeWidth={1.75} aria-hidden />
                         )}
                       </button>
                     </div>
                     {feedback ||
                       ((invite || reset) && (
-                        <p className="f-help">Use at least 8 characters.</p>
+                        <p id="password-help" className="f-help">
+                          Use at least 8 characters.
+                        </p>
                       ))}
                   </div>
                 )}
@@ -505,11 +639,7 @@ export function Connect({
               ) : setup ? (
                 <RotateCwIcon size={18} aria-hidden />
               ) : null}
-              {waiting
-                ? pending && !recover && !invite && !reset
-                  ? "Signing in…"
-                  : "Please wait…"
-                : action}
+              {waiting ? (signingIn ? "Signing in…" : "Please wait…") : action}
             </button>
             {invite && (
               <p className="auth-foot">
@@ -595,10 +725,11 @@ export function Opening({
     </main>
   );
 }
-function useSignOut() {
-  const { me, show } = useApp();
-  return () =>
+export function useSignOut() {
+  const { me, show, signOut } = useApp();
+  return useWorkspaceConfirmation("signOut", signOut, () => {
     show(`Sign out of ${me.workspace.name}?`, <SignOut />, { dialog: true });
+  });
 }
 
 export function WorkspaceMenu() {
@@ -647,18 +778,20 @@ export function WorkspaceMenu() {
     </>
   );
 }
-export function SignOut() {
+function SignOut() {
   const { signOut } = useApp(),
     task = useTask();
   return (
-    <Confirm
-      description="You’ll need the workspace address and your password to sign in on this phone again."
-      action="Sign out"
-      danger
-      onAccept={() => task.run(signOut)}
-      pending={task.pending}
-      error={task.error}
-    />
+    <div className="auth-sign-out">
+      <Confirm
+        description="You’ll need the workspace address and your password to sign in on this phone again."
+        action="Sign out"
+        danger
+        onAccept={() => task.run(signOut)}
+        pending={task.pending}
+        error={task.error}
+      />
+    </div>
   );
 }
 

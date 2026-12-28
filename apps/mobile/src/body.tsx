@@ -13,7 +13,17 @@ import {
   issueCommands,
   projectCommands,
 } from "@work-system/protocol/projects";
-import { FileIcon, LockKeyholeIcon, PaperclipIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  FileAudioIcon,
+  FileCodeIcon,
+  FileIcon,
+  FileImageIcon,
+  FileTextIcon,
+  FileVideoIcon,
+  LockKeyholeIcon,
+  PaperclipIcon,
+} from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { messageOf, type Thread } from "./api";
 import { MessagePerson } from "./channels";
@@ -48,10 +58,25 @@ export function useBlobUrl(
   return item?.bytes === bytes ? item?.url : undefined;
 }
 
+export function postFileIcon(name: string) {
+  const kind = inspect(name).kind;
+  if (kind === "markdown" || kind === "pdf") return FileTextIcon;
+  if (kind === "audio") return FileAudioIcon;
+  if (kind === "video") return FileVideoIcon;
+  if (kind === "image") return FileImageIcon;
+  if (/\.(?:mdx|tsx?|jsx?|json|css|html|py|sh|ya?ml)$/i.test(name))
+    return FileCodeIcon;
+  return FileIcon;
+}
+
 function Attachment({
   refData,
   status,
+  posted,
+  channelId,
 }: {
+  posted: boolean;
+  channelId?: string;
   refData: MarkdownAttachmentReference;
   status?: string;
 }) {
@@ -64,11 +89,16 @@ function Attachment({
     if (!el.current || !available) return;
     const observer = new IntersectionObserver(
       (entries) => show(!!entries[0]?.isIntersecting),
-      { rootMargin: "400px" },
+      // The timeline clips descendants before a viewport observer applies
+      // its margin. Keep the lookahead relative to the actual scrollport.
+      {
+        root: posted ? el.current.closest(".m-scroll") : null,
+        rootMargin: "400px",
+      },
     );
     observer.observe(el.current);
     return () => observer.disconnect();
-  }, [available]);
+  }, [available, posted]);
   const info = useRead(c.attachment, { id }, near && available, "files");
   const preview = useQuery({
     queryKey: ["files", "inline", id],
@@ -103,15 +133,36 @@ function Attachment({
       </span>
     );
   const name = info.data?.name || label || "Attachment";
+  const size = info.data && fileSize(info.data.size);
+  const suffix = name.lastIndexOf(".");
+  const extension = suffix > 0 ? name.slice(suffix + 1).toUpperCase() : "";
+  const Icon = posted ? postFileIcon(name) : FileIcon;
   return (
     <button
       type="button"
       ref={el}
       className="m-attachment"
-      onClick={() => go({ kind: "attachment", id, name, page })}
+      data-post-file={posted && !url ? "" : undefined}
+      aria-label={
+        posted ? `Open ${name}${!url && size ? `, ${size}` : ""}` : undefined
+      }
+      onClick={() => go({ kind: "attachment", id, name, page, channelId })}
     >
       {url ? (
-        <img src={url} alt={name} />
+        <img src={url} alt={posted ? "" : name} />
+      ) : posted ? (
+        <>
+          <span className="m-file-symbol">
+            <Icon aria-hidden size={20} strokeWidth={1.75} />
+          </span>
+          <span className="m-file-description">
+            <b className="m-ellipsis">{name}</b>
+            <small className="m-ellipsis">
+              {[extension, size].filter(Boolean).join(" · ")}
+            </small>
+          </span>
+          <ChevronRightIcon aria-hidden size={18} strokeWidth={1.75} />
+        </>
       ) : (
         <>
           <FileIcon size={16} />
@@ -404,6 +455,8 @@ export function DocumentBody({
         <MarkdownAttachmentsProvider
           render={(file) => (
             <Attachment
+              posted={!!thread}
+              channelId={thread?.channelId}
               refData={file}
               status={
                 thread?.attachmentStates?.find((v) => v.id === file.id)?.status

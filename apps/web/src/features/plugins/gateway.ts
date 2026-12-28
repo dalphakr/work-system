@@ -19,6 +19,7 @@ import { rememberAppNames } from "./app-address.ts";
 import { checkoutStamp, workingCopyCommentAddress } from "./comment-origin.ts";
 import { devView } from "./dev-view.ts";
 import { fileSession } from "./file-session.ts";
+import { folderAssetPicker, localFolderDocument } from "./folder-assets.ts";
 import { globalFileList } from "./global-files.ts";
 import type { PluginTarget } from "./location.ts";
 import { duringToolCall } from "./tool-calls.ts";
@@ -170,11 +171,16 @@ export function viewGateway(
     },
     localCommand,
   );
+  const folder = localFolderDocument(view, target);
+  const assets = folder
+    ? folderAssetPicker(() => performance.now())
+    : undefined;
   const listLocalFiles = (input: z.output<typeof pluginGlobalFileListInput>) =>
     localCommand(
       "local.customFile.listByExtension",
       {
         ...input,
+        ...(folder && { folderUri: folder.resourceUri }),
         viewId: hostViewId,
         expectedMemberId: view.hostContext.member.id,
       },
@@ -212,12 +218,17 @@ export function viewGateway(
     file: NonNullable<typeof localFile>,
     query: z.output<typeof commands.listFiles.input>,
   ) {
-    if (file.projectId !== target.projectId || file.path !== target.filePath)
+    if (
+      (file.kind === "folder" && (!folder || query.kind !== "file")) ||
+      file.projectId !== target.projectId ||
+      file.path !== target.filePath
+    )
       throw new CommandError(
         "forbidden",
         "This file isn't part of this view.",
         403,
       );
+    const complete = assets?.begin();
     const result = commands.listFiles.output.parse(await listLocalFiles(query));
     check();
     for (const row of result.items) {
@@ -226,6 +237,8 @@ export function viewGateway(
         row.kind !== "file" ||
         row.source !== "local" ||
         row.projectId !== file.projectId ||
+        (folder &&
+          (row.path === file.path || row.path.startsWith(`${file.path}/`))) ||
         !file.resourceUri.startsWith(prefix) ||
         row.resourceUri !==
           prefix + row.path.split("/").map(encodeURIComponent).join("/") ||
@@ -238,9 +251,11 @@ export function viewGateway(
       )
         throw new Error("The device returned a mismatched file location.");
     }
+    complete?.(result.items);
     return result;
   }
   return {
+    assets,
     fileVersion: files.version,
     sourceUri: files.sourceUri,
     assertDocument: files.assertDocument,
@@ -343,7 +358,10 @@ export function viewGateway(
             parseCommandInput(pluginGlobalFileListInput, input.input),
           );
         const query = parseCommandInput(commands.listFiles.input, input.input);
-        if (localFile && (builtinQueryFile || query.kind !== "folder"))
+        if (
+          localFile &&
+          (folder || builtinQueryFile || query.kind !== "folder")
+        )
           return listProjectFiles(localFile, query);
       }
       const result = await callCommand(commands.hostCommand, input, signal);

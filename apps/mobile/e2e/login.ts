@@ -5,7 +5,7 @@ export async function login(
   password: string,
   email = "owner@example.test",
 ) {
-  await expect(page.getByText("Connect to a workspace")).toBeVisible();
+  await expect(page.getByText(/Connect to (?:your|a) workspace/)).toBeVisible();
   await page.getByPlaceholder("team.example.com").fill(origin);
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Continue" }).click();
@@ -13,6 +13,6 @@ export async function login(
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Threads", exact: true }),
+    page.getByRole("button", { name: /^Threads(?:,|$)/ }),
   ).toBeVisible();
 }

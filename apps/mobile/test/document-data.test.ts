@@ -83,6 +83,7 @@ test("the native bridge reads only declared results from an identified revision"
   const signal = new AbortController().signal;
   const result = await readDocument(api, source, query, signal);
   assert.equal(result.kind, "query");
+  assert.equal(result.resultAt, now);
   const extra = { ...query, sql: "select 1" };
   await assert.rejects(readDocument(api, source, extra, signal), {
     code: "invalid_input",

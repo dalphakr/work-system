@@ -17,10 +17,14 @@ import {
   type ResourceRequest,
 } from "./file-scope.ts";
 import { conflict, type Target } from "./file-transaction.ts";
+import { visibleAssets } from "./folder-assets.ts";
 
 const scopeCommand = pluginCommands.localFileScope;
 type Project = z.output<typeof scopeCommand.output>["projects"][number];
-type Query = z.output<typeof pluginGlobalFileListInput> & { viewId: string };
+type Query = z.output<typeof pluginGlobalFileListInput> & {
+  viewId: string;
+  folderUri?: string;
+};
 type Item = z.output<typeof pluginFileItem>;
 type Source = { root: string; branch: string; source: string };
 type Listed = {
@@ -91,6 +95,15 @@ export class LocalCustomFiles {
       (m) => m.projectId,
     );
     const first = await this.authorized(input, ids);
+    const folder = first.folderAsset;
+    if (
+      input.folderUri !== folder?.uri ||
+      (folder &&
+        (first.documentUri !== folder.uri ||
+          input.kind !== "file" ||
+          first.types.some((type) => type.kind !== "file")))
+    )
+      throw forbidden();
     const type = first.types[0];
     if (!type) return { items: [], projectIds: [] };
     if (
@@ -107,6 +120,19 @@ export class LocalCustomFiles {
       if (!ids.includes(project.id)) continue;
       const source = await this.checkout(project, first.workspaceId);
       if (!source) continue;
+      if (folder) {
+        if (
+          project.repository !== folder.repository ||
+          uriFor(project.identifier, folder.path) !== folder.uri
+        )
+          throw forbidden();
+        await this.scope.verifyFolderDocument(
+          input.viewId,
+          folder,
+          source,
+          project.id,
+        );
+      }
       const entries = await customFileTree(
         source.root,
         "extension" in input ? input.extension : extensions,
@@ -144,6 +170,7 @@ export class LocalCustomFiles {
     const current = await this.authorized(input, [...candidates.keys()]);
     if (
       current.documentUri !== first.documentUri ||
+      JSON.stringify(current.folderAsset) !== JSON.stringify(folder) ||
       JSON.stringify(current.types) !== JSON.stringify(first.types)
     )
       throw conflict();
@@ -163,11 +190,28 @@ export class LocalCustomFiles {
         candidate.source.source
       )
         throw conflict();
+      let visible: Set<string> | undefined;
+      if (folder) {
+        await this.scope.verifyFolderDocument(
+          input.viewId,
+          folder,
+          candidate.source,
+          project.id,
+        );
+        visible = await visibleAssets(
+          candidate.source.root,
+          folder,
+          candidate.items.map((item) => item.path),
+        );
+      }
       projectIds.push(project.id);
       for (const item of candidate.items) {
+        if (visible && !visible.has(item.path)) continue;
         item.projectName = project.name;
         // The open document keeps its original read and write grant.
-        if (item.resourceUri !== current.documentUri)
+        // A folder picker returns metadata only. Reads must go through the
+        // exact selection in verifyView, never a list-derived resource grant.
+        if (!folder && item.resourceUri !== current.documentUri)
           found.push([
             item.resourceUri,
             {

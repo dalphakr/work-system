@@ -42,7 +42,9 @@ server.server.on("request", (req, response) => {
       ? "mediaStatus"
       : req.url === "/api/commands/projects.issue.update"
         ? "issueStatus"
-        : null;
+        : req.url === "/api/commands/thread.create"
+          ? "sendStatus"
+          : null;
   if (!kind) return;
   response.once("finish", () => {
     if (process.connected) process.send?.({ [kind]: response.statusCode });
@@ -281,6 +283,19 @@ process.on("message", (message) => {
   else if (message === "close-idle") {
     server.server.closeIdleConnections();
     process.send?.("closed-idle");
+  } else if (message === "reject-next-post") {
+    server.beforeNextCommand("thread.create", () =>
+      Response.json(
+        {
+          error: {
+            code: "unavailable",
+            message: "Connection interrupted before delivery.",
+          },
+        },
+        { status: 503 },
+      ),
+    );
+    process.send?.("rejection-ready");
   } else if (message === "hold-delivery") holdDelivery();
   else if (message === "lose-delivery") resumeDelivery?.(true);
   else if (message === "resume-delivery") resumeDelivery?.(false);

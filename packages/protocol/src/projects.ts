@@ -856,6 +856,9 @@ const changeFileType = z.object({
   kind: z.enum(["folder", "file"]),
   name: id,
   required: z.array(relativeFilePath),
+  template: relativeFilePath.nullish(),
+  preferred: z.boolean().optional(),
+  explicitDefault: z.boolean().optional(),
   isDefault: z.boolean(),
 });
 export const projectFileTypesCommand = {
@@ -1684,8 +1687,30 @@ export type ProjectFileType = {
   kind: "folder" | "file";
   name: string;
   required: readonly string[];
+  template?: string | null;
+  preferred?: boolean;
+  explicitDefault?: boolean;
   isDefault: boolean;
 };
+/** A viewer without a template may remain the default for opening a new document. */
+export function selectFileTemplate<T extends ProjectFileType>(
+  types: readonly T[],
+  extension: string,
+  kind?: ProjectFileType["kind"],
+) {
+  const eligible = types.filter(
+    (t) =>
+      t.extension === extension &&
+      (!kind || t.kind === kind) &&
+      (t.template || (t.kind === "folder" && t.template === undefined)),
+  );
+  return (
+    eligible.find((t) => t.isDefault) ??
+    eligible.find((t) => t.preferred) ??
+    eligible[0]
+  );
+}
+
 export type ProjectChangeGroup<T> = {
   path: string;
   type: ProjectFileType | null;

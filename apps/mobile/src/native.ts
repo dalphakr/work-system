@@ -21,11 +21,15 @@ export type NativeEvent = {
     | "select"
     | "control"
     | "appearance"
+    | "mediaProgress"
     | "insets";
+  transferred?: number;
+  total?: number;
   key?: string;
   token?: string;
   dark?: boolean;
   keyboard?: number;
+  captionScale?: number;
   left?: number;
   right?: number;
   top?: number;
@@ -135,9 +139,31 @@ function receive(text: string) {
       root.classList.toggle("dark", packet.dark);
       root.style.colorScheme = packet.dark ? "dark" : "light";
     }
+    if (
+      packet.event === "insets" &&
+      typeof packet.keyboard === "number" &&
+      typeof document !== "undefined"
+    )
+      document.documentElement.toggleAttribute(
+        "data-keyboard",
+        packet.keyboard > 0,
+      );
+    if (
+      packet.event === "insets" &&
+      typeof document !== "undefined" &&
+      typeof packet.captionScale === "number" &&
+      Number.isFinite(packet.captionScale) &&
+      packet.captionScale > 0
+    )
+      document.documentElement.style.setProperty(
+        "--caption-scale",
+        String(packet.captionScale),
+      );
     if (packet.event === "insets" && appleUI) {
       const root = document.documentElement;
       root.dataset.apple = "true";
+      if (typeof packet.keyboard === "number")
+        root.toggleAttribute("data-accessory", packet.keyboard > 0);
       for (const edge of ["top", "bottom", "left", "right"] as const) {
         const size = Math.max(0, packet[edge] ?? 0);
         root.style.setProperty(`--ios-${edge}`, `${size}px`);

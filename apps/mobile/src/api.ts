@@ -25,6 +25,7 @@ export class RequestError extends Error {
     readonly code: string,
     message: string,
     readonly status: number,
+    readonly byteSize?: number,
   ) {
     super(message);
   }
@@ -179,6 +180,31 @@ export class Workspace {
         throw new DOMException("Cancelled", "AbortError");
       if (response.status < 200 || response.status >= 300) {
         const error = commandErrorResponse.safeParse(response.body).data?.error;
+        // Older servers can still return the permission-scoped read without
+        // optional review metadata. Do not treat other validation errors as
+        // a missing capability or generalize this to mutating commands.
+        const issues = error?.details?.inputIssues;
+        if (
+          command.name === "pullRequest.getDataChanges" &&
+          response.status === 400 &&
+          error?.code === "invalid_input" &&
+          (parsed.data as { includeReviewState?: boolean })
+            .includeReviewState === true &&
+          issues?.length === 1 &&
+          issues[0]?.path === "" &&
+          (parsed.data as { includeConflicts?: boolean }).includeConflicts ===
+            true &&
+          /^Unrecognized keys?: (?:"includeReviewState"(?:, "includeConflicts")?|"includeConflicts"(?:, "includeReviewState")?)$/.test(
+            issues[0].message,
+          )
+        )
+          throw new RequestError(
+            issues[0].message.includes('"includeReviewState"')
+              ? "review_summary_unsupported"
+              : "conflict_summary_unsupported",
+            error.message,
+            response.status,
+          );
         // Older servers reject the guard itself. Translate only that field
         // error for the issue editor. Never retry without the guard.
         if (

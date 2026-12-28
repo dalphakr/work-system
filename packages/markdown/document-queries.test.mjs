@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   compileDocumentQuery,
   compileDocumentQueryWithFiles,
+  documentDropdownDefaults,
   parseDocumentMetricBigValues,
   parseDocumentQueries,
   readDocumentMetricBigValue,
@@ -12,6 +13,46 @@ import {
   readDocumentQueryInlineValue,
   readDocumentQueryTable,
 } from "./src/document-queries.ts";
+
+test("filter labels use only unambiguous, typed defaults from live query tokens", () => {
+  const read = (...queries) =>
+    parseDocumentQueries(
+      [
+        '{% dropdown id="market" data="sales.orders" value_column="region" /%}',
+        ...queries.map((sql, i) =>
+          ["```sql orders" + i, sql, "```"].join("\n"),
+        ),
+      ].join("\n\n"),
+    );
+  const one = "select {{ market | 'Seoul' }}";
+  const doc = read(
+    one,
+    "select * from {{ orders0 }} /* {{ market | 'Osaka' }} */",
+    "select '{{ market }}' -- {{ market | 'Busan' }}",
+  );
+  assert.deepEqual([...documentDropdownDefaults(doc)], [["market", "Seoul"]]);
+  assert.equal(compileDocumentQuery(doc, "orders0").sql, "select 'Seoul'");
+  assert.equal(
+    compileDocumentQuery(doc, "orders0", { market: "Busan" }).sql,
+    "select 'Busan'",
+  );
+  for (const value of [0, false, "O'Brien"]) {
+    const literal = typeof value === "string" ? "'O''Brien'" : String(value);
+    assert.equal(
+      documentDropdownDefaults(read(`select {{ market | ${literal} }}`)).get(
+        "market",
+      ),
+      value,
+    );
+  }
+  for (const query of [
+    "select {{ market }}",
+    "select {{ market | 'Busan' }}",
+    "select {{ market | 0 }}, {{ market | 'Seoul' }}",
+    "select {{ market | 'Seoul' }}, {{ market | null }}",
+  ])
+    assert.equal(documentDropdownDefaults(read(one, query)).size, 0);
+});
 
 test("a Metric big value has its own attributes, separate from a named result", () => {
   assert.deepEqual(

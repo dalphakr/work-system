@@ -1,47 +1,42 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  buildDocumentQueryChart,
   type DocumentDropdownOption,
   type DocumentMetricBigValue,
-  type DocumentQueryBigValue,
   type DocumentQueryBlock,
-  type DocumentQueryChart,
-  DocumentQueryInlineResult,
   type DocumentQueryVariables,
   MarkdownView,
   parseDocumentQueries,
 } from "@work-system/markdown";
-import { valueText } from "@work-system/ui/patterns/structured-data/data-grid";
-import {
-  EvidenceBigValue,
-  EvidenceChart,
-  type EvidenceComponentAction,
-  type EvidenceComponentState,
-  EvidenceDataTable,
-} from "@work-system/ui/patterns/structured-data/evidence-components";
-import {
-  QueryBlock,
-  type QueryBlockResult,
-} from "@work-system/ui/patterns/structured-data/query-block";
-import { type ComponentProps, useMemo, useState } from "react";
+import { documentDropdownDefaults } from "@work-system/markdown/document-queries";
+import { rdbCommands } from "@work-system/protocol/rdb";
+import type { QueryBlockResult } from "@work-system/ui/patterns/structured-data/query-block";
+import { CodeXmlIcon, RefreshCwIcon } from "lucide-react";
+import { type ComponentProps, useLayoutEffect, useMemo, useState } from "react";
 import { RequestError } from "../api";
-import { useApp, useCopy } from "../workspace";
-import { type ReaderSource, readDocument } from "./document-data";
+import { groupDigits } from "../data/values";
+import { useApp, useRead } from "../workspace";
+import {
+  documentScope,
+  type ReaderSource,
+  readDocument,
+} from "./document-data";
+import { type Display, ReportDisplay, ValueCard } from "./report-display";
+import { ReportAccess, ReportInputs } from "./report-inputs";
+import { QueryPage, ResultBody, useResultPage } from "./report-screen";
+import { Placeholder } from "./report-table";
+import "./report.css";
 
 type DocumentProps = ComponentProps<typeof MarkdownView>;
 type Context = { source: ReaderSource; scope: string };
-type Display =
-  | { kind: "query" | "table" }
-  | { kind: "inline"; column: string }
-  | { kind: "big"; value: DocumentQueryBigValue }
-  | { kind: "chart"; chart: DocumentQueryChart };
 
 function errorResult(error: unknown): QueryBlockResult {
   if (error instanceof RequestError) {
-    if (error.status === 403 || error.status === 404)
+    if (error.status === 403 || error.status === 404 || error.status === 401)
       return { state: "no-access" };
     if (error.code === "read_only") return { state: "read-only" };
     if (error.code === "disconnected") return { state: "disconnected" };
+    if (error.status === 400 && error.message)
+      return { state: "error", message: error.message };
   }
   return {
     state: "error",
@@ -49,21 +44,19 @@ function errorResult(error: unknown): QueryBlockResult {
   };
 }
 
-function NamedResult({
-  context,
-  block,
-  variables,
-  display,
-}: {
+type QueryProps = {
   context: Context;
   block: DocumentQueryBlock;
   variables: DocumentQueryVariables;
-  display: Display;
-}) {
-  const ui = useApp(),
-    copy = useCopy();
-  const [expanded, show] = useState(false);
-  const { source, scope } = context;
+};
+
+function useResult({
+  context: { scope, source },
+  block,
+  variables,
+}: QueryProps) {
+  const ui = useApp();
+  const online = ui.connection === "online";
   const result = useQuery({
     queryKey: ["data", "document", scope, "query", block.name, variables],
     queryFn: async ({ signal, client, queryKey }) => {
@@ -81,79 +74,62 @@ function NamedResult({
       if (value.kind !== "query") throw Error("Unexpected query response.");
       return value;
     },
+    enabled: online,
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
   });
   const ready =
-    result.isSuccess && !result.isFetching ? result.data.data : undefined;
+    online && result.isSuccess && !result.isFetching ? result.data : undefined;
   const state: QueryBlockResult =
-    ready ??
+    ready?.data ??
     (result.isError ? errorResult(result.error) : { state: "loading" });
-  if (display.kind === "inline")
-    return <DocumentQueryInlineResult result={state} column={display.column} />;
-  if (display.kind === "query" || result.isError)
-    return (
-      <QueryBlock
-        name={block.name}
-        sql={block.sourceSql}
-        result={state}
-        expanded={expanded}
-        onExpandedChange={show}
-        branch={
-          ready && result.data?.branch !== "original"
-            ? result.data?.branch
-            : undefined
-        }
-        onMenuAction={(action) =>
-          action === "refresh" ? void result.refetch() : copy(block.sourceSql)
-        }
-      />
-    );
-  const action = (choice: EvidenceComponentAction) => {
-    if (choice === "refresh") void result.refetch();
-    else ui.show(block.name, <pre className="m-plain">{block.sourceSql}</pre>);
+  return {
+    block,
+    result: state,
+    time: ready?.resultAt,
+    branch: ready?.branch === "original" ? undefined : ready?.branch,
+    file: source.kind === "file" ? source.path.split("/").at(-1) : undefined,
+    refresh: () => void result.refetch({ cancelRefetch: false }),
   };
-  if (display.kind === "chart") {
-    return (
-      <EvidenceChart
-        {...buildDocumentQueryChart(ready, display.chart)}
-        type={display.chart.type}
-        title={display.chart.title}
-        onMenuAction={action}
-      />
-    );
-  }
-  let status: EvidenceComponentState = !ready
-    ? { state: "loading" }
-    : ready.rowCount === 0
-      ? { state: "empty" }
-      : { state: "ready" };
-  if (display.kind === "big") {
-    const { value, title } = display.value;
-    if (ready && !ready.columns.some((c) => c.name === value))
-      status = { state: "error", title: `Column not found: ${value}` };
-    else if (ready && ready.rowCount > 1)
-      status = {
-        state: "error",
-        title: "Big value requires a single result row.",
-      };
-    return (
-      <EvidenceBigValue
-        title={title ?? value}
-        value={valueText(ready?.rows[0]?.values[value] ?? null)}
-        status={status}
-        onMenuAction={action}
-      />
-    );
-  }
+}
+
+// Posted results keep the conversation's presentation and observe the same
+// authorized result as the post while the sheet is open.
+function PostedResult(props: QueryProps) {
+  const info = useResult(props);
+  return <ResultBody info={info} />;
+}
+
+function NamedResult(
+  props: QueryProps & {
+    display: Display;
+    database?: string;
+    filters: string[];
+    refreshReport?: () => void;
+  },
+) {
+  const ui = useApp();
+  const page = useResultPage();
+  const info = { ...useResult(props), database: props.database };
+  const view =
+    page.view ??
+    (() =>
+      ui.show(props.block.name, <PostedResult {...props} />, { large: true }));
   return (
-    <EvidenceDataTable
-      columns={ready?.columns ?? []}
-      rows={ready?.rows ?? []}
-      status={status}
-      onMenuAction={action}
-    />
+    <>
+      {props.refreshReport && info.result.state === "no-access" && (
+        <ReportAccess database={info.database} refresh={props.refreshReport} />
+      )}
+      <ReportDisplay
+        report={props.context.source.kind === "file"}
+        info={info}
+        display={props.display}
+        view={view}
+        filters={props.filters}
+      />
+      {page.render(<QueryPage info={info} back={page.close} />)}
+    </>
   );
 }
 
@@ -187,21 +163,37 @@ function Metric({
     retry: false,
   });
   const data = result.isSuccess && !result.isFetching ? result.data : undefined;
-  const status: EvidenceComponentState = result.isError
-    ? { state: "error", title: "Metric unavailable" }
-    : data
-      ? { state: "ready" }
-      : { state: "loading" };
+  if (result.isError && errorResult(result.error).state === "no-access")
+    return <Placeholder kind="values" denied />;
   return (
-    <EvidenceBigValue
-      title={display.title ?? data?.label ?? display.metric}
-      status={status}
-      value={valueText(data?.value ?? null)}
-      onMenuAction={(action) => {
-        if (action === "refresh") void result.refetch();
-        else
-          ui.show("Metric", <p className="m-description">{display.metric}</p>);
-      }}
+    <ValueCard
+      label={display.title ?? data?.label ?? display.metric}
+      name={display.metric}
+      value={
+        result.isError
+          ? "Metric unavailable"
+          : data
+            ? groupDigits(data.value ?? "NULL")
+            : undefined
+      }
+      actions={[
+        {
+          title: "Refresh",
+          icon: RefreshCwIcon,
+          image: "arrow.clockwise",
+          run: () => void result.refetch({ cancelRefetch: false }),
+        },
+        {
+          title: "View query",
+          icon: CodeXmlIcon,
+          image: "chevron.left.forwardslash.chevron.right",
+          run: () =>
+            ui.show(
+              "Metric",
+              <p className="m-description">{display.metric}</p>,
+            ),
+        },
+      ]}
     />
   );
 }
@@ -213,12 +205,12 @@ export function ReaderMarkdown({
   const ui = useApp();
   if (!binding || !/(?:```|~~~|\{%)/.test(props.source))
     return <MarkdownView {...props} />;
-  const scope = JSON.stringify([
+  const scope = documentScope(
     ui.me.workspace.id,
     ui.me.member.id,
     binding,
     ui.connection,
-  ]);
+  );
   return (
     <BoundMarkdown
       key={scope}
@@ -237,12 +229,27 @@ function BoundMarkdown({
 }) {
   const ui = useApp();
   const active = ui.connection === "online";
-  const ids = useMemo(
-    () => parseDocumentQueries(view.source).dropdowns.map((d) => d.id),
-    [view.source],
+  const cache = useQueryClient();
+  const doc = useMemo(() => parseDocumentQueries(view.source), [view.source]);
+  // A multi-database report can lose access to a single block without
+  // losing the rest. Reserve the report-wide notice for a single source.
+  const first = doc.blocks[0];
+  const defaults = useMemo(() => documentDropdownDefaults(doc), [doc]);
+  const reportBlock =
+    context.source.kind === "file" &&
+    first &&
+    doc.blocks.every((item) => item.connection === first.connection)
+      ? first.name
+      : undefined;
+  const dbs = useRead(
+    rdbCommands.list,
+    { includeExternal: true },
+    active && doc.blocks.length > 0,
+    "data",
   );
+  const [picks, setPicks] = useState<DocumentQueryVariables>({});
   const dropdowns = useQueries({
-    queries: ids.map((inputId) => ({
+    queries: doc.dropdowns.map(({ id: inputId }) => ({
       queryKey: ["data", "document", context.scope, "dropdown", inputId],
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         const result = await readDocument(
@@ -262,63 +269,109 @@ function BoundMarkdown({
     })),
   });
   const options = new Map<string, readonly DocumentDropdownOption[]>();
-  const errors = new Map<string, string>();
-  ids.forEach((id, index) => {
-    const query = dropdowns[index];
-    if (query?.isSuccess && !query.isFetching)
-      options.set(id, query.data.options);
-    if (query?.isError) errors.set(id, "Couldn't load options.");
+  const slots = new Map<string, readonly DocumentDropdownOption[]>();
+  const variables: Record<string, DocumentDropdownOption["value"]> = {};
+  const labels = new Map<string, string>();
+  const displayed = new Map<string, DocumentDropdownOption["value"]>();
+  doc.dropdowns.forEach(({ id, title }, i) => {
+    const response = dropdowns[i];
+    const choices =
+      response?.isSuccess && !response.isFetching
+        ? response.data.options
+        : undefined;
+    slots.set(id, []);
+    if (response?.isError || !active) options.set(id, []);
+    else if (choices) options.set(id, choices);
+    // Keep the request keyed to the selected value during revalidation. Never
+    // substitute a default query or expose old option labels while it is pending.
+    if (response?.isFetching && Object.hasOwn(picks, id)) {
+      const value = picks[id];
+      if (value != null) variables[id] = value;
+    }
+    const selected = choices?.find((option) => option.value === picks[id]);
+    if (selected) variables[id] = selected.value;
+    // Respect the current permission-scoped option list, even for a default.
+    const visible =
+      selected ?? choices?.find((option) => option.value === defaults.get(id));
+    if (visible && active) {
+      displayed.set(id, visible.value);
+      labels.set(id, `${title ?? id}: ${visible.label}`);
+    }
   });
-  const scope = errors.size ? `${context.scope}-denied` : context.scope;
+  const choose = (id: string, option: DocumentDropdownOption) =>
+    setPicks((old) => ({ ...old, [id]: option.value }));
+  const failed = dropdowns.some((q) => q.isError);
+  useLayoutEffect(() => {
+    if (failed) setPicks({});
+  }, [failed]);
   const render = (
     block: DocumentQueryBlock,
-    variables: DocumentQueryVariables,
+    values: DocumentQueryVariables,
     display: Display,
-  ) =>
-    active ? (
+  ) => {
+    if (!active) return <span className="dim">Unavailable</span>;
+    const database = dbs.isSuccess
+      ? dbs.data.rdbs.find((db) =>
+          block.connection
+            ? db.name === block.connection
+            : db.kind === "builtin",
+        )?.display_name
+      : undefined;
+    return (
       <NamedResult
         context={context}
         block={block}
-        variables={variables}
+        variables={values}
         display={display}
+        database={database ?? block.connection}
+        refreshReport={
+          display.kind === "query" && block.name === reportBlock
+            ? () =>
+                void cache.invalidateQueries({
+                  queryKey: ["data", "document", context.scope],
+                })
+            : undefined
+        }
+        filters={block.dependencies.flatMap((id) => labels.get(id) ?? [])}
       />
-    ) : (
-      <span className="dim">Unavailable</span>
     );
+  };
   return (
-    <MarkdownView
-      {...view}
-      documentQueryScopeKey={scope}
-      documentDropdownOptions={options}
-      documentDropdownErrors={errors}
-      renderDocumentQuery={(block, variables) =>
-        render(block, variables, { kind: "query" })
-      }
-      renderDocumentQueryTable={(block, variables) =>
-        render(block, variables, { kind: "table" })
-      }
-      renderDocumentQueryValue={(block, variables, display) =>
-        render(block, variables, { kind: "inline", column: display.value })
-      }
-      renderDocumentQueryBigValue={(block, variables, value) =>
-        render(block, variables, { kind: "big", value })
-      }
-      renderDocumentQueryChart={(block, variables, chart) =>
-        render(block, variables, { kind: "chart", chart })
-      }
-      renderDocumentQueryBarChart={(block, variables, chart) =>
-        render(block, variables, {
-          kind: "chart",
-          chart: { ...chart, type: "bar" },
-        })
-      }
-      renderDocumentMetricBigValue={(display) =>
-        active ? (
-          <Metric context={context} display={display} />
-        ) : (
-          <span className="dim">Unavailable</span>
-        )
-      }
-    />
+    <ReportInputs
+      inputs={doc.dropdowns}
+      options={options}
+      displayed={displayed}
+      choose={choose}
+    >
+      <MarkdownView
+        {...view}
+        documentQueryScopeKey={context.scope}
+        documentDropdownOptions={slots}
+        documentQueryVariables={variables}
+        renderDocumentQuery={(block, v) => render(block, v, { kind: "query" })}
+        renderDocumentQueryTable={(block, v) =>
+          render(block, v, { kind: "table" })
+        }
+        renderDocumentQueryValue={(block, v, d) =>
+          render(block, v, { kind: "inline", column: d.value })
+        }
+        renderDocumentQueryBigValue={(block, v, value) =>
+          render(block, v, { kind: "big", value })
+        }
+        renderDocumentQueryChart={(block, v, chart) =>
+          render(block, v, { kind: "chart", chart })
+        }
+        renderDocumentQueryBarChart={(block, v, chart) =>
+          render(block, v, { kind: "chart", chart: { ...chart, type: "bar" } })
+        }
+        renderDocumentMetricBigValue={(display) =>
+          active ? (
+            <Metric context={context} display={display} />
+          ) : (
+            <span className="dim">Unavailable</span>
+          )
+        }
+      />
+    </ReportInputs>
   );
 }

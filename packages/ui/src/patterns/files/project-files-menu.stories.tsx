@@ -381,7 +381,7 @@ export const FolderMenu: Story = {
   play: ({ canvasElement }) => rightClick(canvasElement, "docs"),
 };
 
-/** A plugin's file type (07 CF-01): 거래처/한빛.company is one row with the type's icon, and folders offer New Company…. */
+/** A plugin's file type (07 CF-01): 거래처/한빛.company is one row with the type's icon, and folders offer the Company template. */
 export const CustomFileType: Story = {
   render: () => (
     <FilesSidebar
@@ -435,13 +435,75 @@ export const CustomFileIconsByPath: Story = {
 
     await rightClick(canvasElement, "거래처");
     const page = within(canvasElement.ownerDocument.body);
-    const newCompany = await page.findByRole("menuitem", {
-      name: "New Company…",
+    const trigger = await page.findByRole("menuitem", {
+      name: "New from template",
     });
-    // The menu fades in from opacity 0, so wait until it has shown.
-    await waitFor(() => expect(newCompany).toBeVisible());
+    await userEvent.hover(trigger);
+    const company = await page.findByRole("menuitem", {
+      name: /Company…\s*\.company/,
+    });
+    await waitFor(() => expect(company).toBeVisible());
+    await userEvent.keyboard("{Escape}");
     await userEvent.keyboard("{Escape}");
   },
+};
+
+const sampleTemplates = [
+  { extension: "pdf", name: "PDF document", icon: <ScrollTextIcon /> },
+  { extension: "company", name: "Company", icon: <Building2Icon /> },
+];
+
+export const EmptyAreaTemplates: Story = {
+  render: () => (
+    <ContextMenu defaultOpen>
+      <FileTreeMenuContent
+        target={{ kind: "root" }}
+        source="local"
+        client="desktop"
+        customFileTypes={sampleTemplates}
+      />
+    </ContextMenu>
+  ),
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const trigger = await page.findByRole("menuitem", {
+      name: "New from template",
+    });
+    await waitFor(() => expect(trigger).toBeVisible());
+    trigger.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    const first = await page.findByRole("menuitem", {
+      name: /Company…\s*\.company/,
+    });
+    await waitFor(() => expect(first).toHaveFocus());
+  },
+};
+
+export const DisconnectedTemplates: Story = {
+  render: () => (
+    <ContextMenu defaultOpen>
+      <FileTreeMenuContent
+        target={{ kind: "root" }}
+        source="remote"
+        client="runtime-disconnected"
+        customFileTypes={sampleTemplates}
+      />
+    </ContextMenu>
+  ),
+};
+
+export const PinnedTemplates: Story = {
+  render: () => (
+    <ContextMenu defaultOpen>
+      <FileTreeMenuContent
+        target={{ kind: "folder", path: "docs" }}
+        source="local"
+        client="desktop"
+        readOnlySnapshot
+        customFileTypes={sampleTemplates}
+      />
+    </ContextMenu>
+  ),
 };
 
 /** File menu with the local runtime disconnected: file operations are disabled with a Tooltip (FL-10). */

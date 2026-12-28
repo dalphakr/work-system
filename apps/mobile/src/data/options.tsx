@@ -46,7 +46,7 @@ export function Columns({
   const visible = columns.filter((c) => !hidden.includes(c.name)).length;
   return (
     <Page
-      className="dr-settings"
+      className="dr-settings dr-columns"
       customScroll
       header={
         <Header
@@ -123,6 +123,7 @@ type Draft = {
   operator: Filter["operator"];
   value: string;
   edited?: boolean;
+  typed?: boolean;
   left?: boolean;
 };
 function condition({ column, operator, value }: Draft): Filter {
@@ -133,24 +134,43 @@ function condition({ column, operator, value }: Draft): Filter {
 function missing(draft: Draft) {
   return !draft.operator.includes("null") && !draft.value.trim();
 }
+function choices(columns: Columns, draft: Draft) {
+  // Do not replace a text input while an IME is composing or while editing
+  // a pre-existing value that isn't in the current enum.
+  if (draft.typed || (draft.operator !== "=" && draft.operator !== "≠")) return;
+  const values = columns.find((c) => c.name === draft.column)?.enum_values;
+  if (
+    values?.length &&
+    values.every((v) => v && v === v.trim()) &&
+    (!draft.value || values.includes(draft.value))
+  )
+    return values;
+}
+
 function Select({
   name,
   value,
   groups,
+  error,
+  label,
 }: {
   name: string;
   value: string;
   groups: MenuItem[][];
+  error?: string;
+  label?: string;
 }) {
   const ui = useApp(),
     menu = useAppleContext(name, groups);
   return (
-    <label>
+    <label className={label ? "dr-wide" : undefined}>
       {name}
       <button
         className="dr-select"
         type="button"
-        aria-label={`${name}, ${value}`}
+        aria-label={`${label ?? name}, ${value || "Choose a value"}`}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error}
         data-apple-trigger={menu.token}
         onClick={(e) =>
           menu.token
@@ -158,7 +178,9 @@ function Select({
             : ui.show(name, <MenuRows groups={groups} />)
         }
       >
-        <span>{value}</span>
+        <span className={value ? undefined : "dim"}>
+          {value || "Choose a value"}
+        </span>
         <ChevronsUpDownIcon size={16} aria-hidden />
       </button>
     </label>
@@ -200,7 +222,31 @@ export function Filters({
   const dirty =
     JSON.stringify(items.filter((f) => !missing(f)).map(condition)) !==
     JSON.stringify(initial);
-  const ready = !items.some(missing);
+  const incomplete = items.findIndex(missing);
+  const ready = incomplete === -1;
+  const scroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = scroll.current;
+    if (!list) return;
+    // The native keyboard resizes the WebView after focus has moved.
+    const keepVisible = () => {
+      const field = document.activeElement;
+      if (!field?.matches(".dr-input") || !list.contains(field)) return;
+      const frame = list.getBoundingClientRect();
+      const input = field.getBoundingClientRect();
+      if (input.bottom > frame.bottom - 16)
+        list.scrollTop += input.bottom - frame.bottom + 16;
+      else if (input.top < frame.top + 16)
+        list.scrollTop += input.top - frame.top - 16;
+    };
+    const observer = new ResizeObserver(keepVisible);
+    observer.observe(list);
+    list.addEventListener("focusin", keepVisible);
+    return () => {
+      list.removeEventListener("focusin", keepVisible);
+      observer.disconnect();
+    };
+  }, []);
   function submit() {
     if (composing.current) return;
     if (!ready) {
@@ -237,11 +283,16 @@ export function Filters({
   useBack(back);
   return (
     <Page
-      className="dr-settings"
+      className="dr-settings dr-filters"
+      scrollRef={scroll}
+      onScroll={(list) =>
+        list.parentElement?.classList.toggle("scrolled", list.scrollTop > 0)
+      }
       customScroll
       header={
         <Header
           title="Filter rows"
+          cancel
           context={name}
           onBack={back}
           action={
@@ -265,21 +316,33 @@ export function Filters({
           submit();
         }}
       >
+        {items.length > 1 && (
+          <p>
+            Rows match all filters.
+            {!ready && (
+              <span className="dr-filter-help" role="status">
+                Filter {incomplete + 1} needs a value.
+              </span>
+            )}
+          </p>
+        )}
         {items.map((f, i) => {
           const change = (patch: Partial<Draft>) =>
             set((current) =>
               current.map((v) => (v.id === f.id ? { ...v, ...patch } : v)),
             );
-          const invalid = (tried || f.left) && missing(f);
+          const picker = choices(columns, f);
+          const invalid =
+            (tried || f.left || (!!picker && f.edited)) && missing(f);
           const needsValue = !f.operator.includes("null");
           const next = items
             .slice(i + 1)
-            .some((v) => !v.operator.includes("null"));
+            .some((v) => !v.operator.includes("null") && !choices(columns, v));
           const errorId = `dr-error-${f.id}`;
           const options = operators.map((op) => ({
             title: op,
             selected: op === f.operator,
-            run: () => change({ operator: op }),
+            run: () => change({ operator: op, typed: false }),
           }));
           return (
             <fieldset
@@ -313,7 +376,8 @@ export function Filters({
                     title: c.name,
                     subtitle: c.type,
                     selected: c.name === f.column,
-                    run: () => change({ column: c.name }),
+                    run: () =>
+                      change({ column: c.name, edited: true, typed: false }),
                   })),
                 ]}
               />
@@ -322,61 +386,80 @@ export function Filters({
                 value={f.operator}
                 groups={[options.slice(0, 5), options.slice(5)]}
               />
-              {needsValue && (
-                <label className="dr-wide">
-                  Value
-                  <input
-                    className="dr-input m-focus-field"
-                    value={f.value}
-                    aria-label={`Value for ${f.column}`}
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    enterKeyHint={next ? "next" : "done"}
-                    aria-invalid={invalid || undefined}
-                    data-invalid={invalid || undefined}
-                    aria-describedby={invalid ? errorId : undefined}
-                    onCompositionStart={() => {
-                      composing.current = true;
-                    }}
-                    onCompositionEnd={() => {
-                      composing.current = false;
-                    }}
-                    onBlur={() => {
-                      composing.current = false;
-                      if (f.edited && !f.value.trim()) change({ left: true });
-                    }}
-                    onKeyDown={(event) => {
-                      if (
-                        event.key !== "Enter" ||
-                        event.nativeEvent.isComposing ||
-                        event.keyCode === 229 ||
-                        composing.current
-                      )
-                        return;
-                      event.preventDefault();
-                      const inputs = Array.from(
-                        event.currentTarget.form?.querySelectorAll("input") ??
-                          [],
-                      );
-                      const target =
-                        inputs[inputs.indexOf(event.currentTarget) + 1];
-                      if (target) target.focus();
-                      else submit();
-                    }}
-                    onChange={(e) =>
-                      change({
-                        value: e.target.value,
-                        edited: true,
-                        left: false,
-                      })
-                    }
-                  />
-                </label>
+              {picker ? (
+                <Select
+                  name="Value"
+                  label={`Value for ${f.column}`}
+                  value={f.value}
+                  error={invalid ? errorId : undefined}
+                  groups={[
+                    picker.map((value) => ({
+                      title: value,
+                      selected: value === f.value,
+                      run: () => change({ value, edited: true, left: false }),
+                    })),
+                  ]}
+                />
+              ) : (
+                needsValue && (
+                  <label className="dr-wide">
+                    Value
+                    <input
+                      className="dr-input m-focus-field"
+                      value={f.value}
+                      aria-label={`Value for ${f.column}`}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      enterKeyHint={next ? "next" : "done"}
+                      aria-invalid={invalid || undefined}
+                      data-invalid={invalid || undefined}
+                      aria-describedby={invalid ? errorId : undefined}
+                      onCompositionStart={() => {
+                        composing.current = true;
+                      }}
+                      onCompositionEnd={() => {
+                        composing.current = false;
+                      }}
+                      onBlur={() => {
+                        composing.current = false;
+                        if (f.edited && !f.value.trim()) change({ left: true });
+                      }}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key !== "Enter" ||
+                          event.nativeEvent.isComposing ||
+                          event.keyCode === 229 ||
+                          composing.current
+                        )
+                          return;
+                        event.preventDefault();
+                        const inputs = Array.from(
+                          event.currentTarget.form?.querySelectorAll("input") ??
+                            [],
+                        );
+                        const target =
+                          inputs[inputs.indexOf(event.currentTarget) + 1];
+                        if (target) target.focus();
+                        else submit();
+                      }}
+                      onChange={(e) =>
+                        change({
+                          value: e.target.value,
+                          typed: true,
+                          edited: true,
+                          left: false,
+                        })
+                      }
+                    />
+                  </label>
+                )
               )}
               {invalid && (
                 <div role="alert" className="dr-wide dr-error" id={errorId}>
                   <CircleAlertIcon size={16} strokeWidth={1.75} aria-hidden />
-                  Enter a value.
+                  {picker
+                    ? `Choose a ${f.column} to apply this filter.`
+                    : "Enter a value."}
                 </div>
               )}
             </fieldset>

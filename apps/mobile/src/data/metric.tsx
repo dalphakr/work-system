@@ -1,7 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { getMetricView, queryMetric } from "@work-system/protocol/metrics";
 import { rdbCommands } from "@work-system/protocol/rdb";
-import { ChevronDownIcon, CircleAlertIcon } from "lucide-react";
+import {
+  ChartNoAxesCombinedIcon,
+  ChevronDownIcon,
+  CircleAlertIcon,
+} from "lucide-react";
 import { useMemo } from "react";
 import { unavailable } from "../api";
 import { useAppleContext } from "../ios";
@@ -28,13 +32,34 @@ function requestId() {
   return `${time.slice(0, 8)}-${time.slice(8)}-7${randomId().slice(15)}`;
 }
 
+function metricOverflow(strip: HTMLDivElement | null) {
+  if (!strip) return;
+  const update = () => {
+    strip.toggleAttribute(
+      "data-more",
+      strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1,
+    );
+  };
+  const size = new ResizeObserver(update);
+  size.observe(strip);
+  for (const chip of strip.children) size.observe(chip);
+  strip.addEventListener("scroll", update, { passive: true });
+  update();
+  return () => {
+    size.disconnect();
+    strip.removeEventListener("scroll", update);
+  };
+}
+
 function Choice({
   name,
   label,
+  active,
   groups,
 }: {
   name: string;
   label: string;
+  active?: boolean;
   groups: MenuItem[][];
 }) {
   const ui = useApp();
@@ -43,6 +68,7 @@ function Choice({
     <button
       type="button"
       className="dr-chip"
+      data-active={active || undefined}
       aria-label={`${name}, ${label}`}
       data-apple-trigger={menu.token}
       onClick={(e) =>
@@ -219,7 +245,13 @@ export function MetricPage({
             </Empty>
           ) : (
             <>
-              <div className="dr-chips" role="toolbar" aria-label="Results">
+              <div
+                ref={metricOverflow}
+                key={canFilter ? "dated" : "undated"}
+                className="dr-chips"
+                role="toolbar"
+                aria-label="Results"
+              >
                 <Choice
                   name="Metric"
                   label={label}
@@ -231,6 +263,20 @@ export function MetricPage({
                     })),
                   ]}
                 />
+                {canFilter && (
+                  <Choice
+                    name="Period"
+                    label={period}
+                    active={period !== "All time"}
+                    groups={[
+                      periods.map((p) => ({
+                        title: p,
+                        selected: period === p,
+                        run: () => select(p),
+                      })),
+                    ]}
+                  />
+                )}
                 <Choice
                   name="Group by"
                   label={dim || "Total"}
@@ -243,19 +289,6 @@ export function MetricPage({
                     })),
                   ]}
                 />
-                {canFilter && (
-                  <Choice
-                    name="Period"
-                    label={period}
-                    groups={[
-                      periods.map((p) => ({
-                        title: p,
-                        selected: period === p,
-                        run: () => select(p),
-                      })),
-                    ]}
-                  />
-                )}
               </div>
               {metric.description && (
                 <p className="dr-description">{metric.description}</p>
@@ -268,6 +301,21 @@ export function MetricPage({
                 />
               ) : !values ? (
                 <Loading />
+              ) : !count && period !== "All time" ? (
+                <DataState
+                  icon={ChartNoAxesCombinedIcon}
+                  title={`No results in the ${period.toLowerCase()}`}
+                  text="Choose a longer period to see results."
+                  action={
+                    <button
+                      type="button"
+                      className="dr-button"
+                      onClick={() => select("All time")}
+                    >
+                      Show all time
+                    </button>
+                  }
+                />
               ) : !count ? (
                 <Empty>No results.</Empty>
               ) : !dim ? (

@@ -16,12 +16,22 @@ import {
   memo,
   type ReactNode,
   type RefObject,
+  useCallback,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { useApp } from "../workspace";
 import { cycleSort, displayCell, type Sort } from "./read";
-import { fitColumns, groupDigits, numeric } from "./values";
+import {
+  edgeFade,
+  fitColumns,
+  groupDigits,
+  keyLines,
+  numeric,
+  sortOffset,
+} from "./values";
 
 type Column = OriginalTableDescription["columns"][number];
 type Row = OriginalRowsPage["rows"][number];
@@ -49,7 +59,17 @@ function refIcon(ref?: ProductCellReference) {
         : undefined;
 }
 
-function KeyValue({ text }: { text: string }) {
+type KeyLayout = (value: string) => ReturnType<typeof keyLines>;
+
+function KeyValue({ text, layout }: { text: string; layout?: KeyLayout }) {
+  const lines = layout?.(text);
+  if (lines)
+    return (
+      <span className="dr-key-lines" title={text}>
+        <span>{lines.prefix}</span>
+        <span>{lines.suffix}</span>
+      </span>
+    );
   if (text.length < 14) return <span>{text}</span>;
   const parts = text.split("-");
   const end = parts.length > 2 ? parts.slice(-2).join("-") : "";
@@ -70,12 +90,17 @@ function useWidths(
   ref: RefObject<HTMLTableElement | null>,
   columns: Column[],
   first: Row[],
-  cache: RefObject<Map<string, number>>,
+  cache: Map<string, number>,
 ) {
-  const [widths, set] = useState<number[]>([]);
+  const [layout, set] = useState<{
+    widths: number[];
+    font?: string;
+    keySize?: number;
+    keyLayout?: KeyLayout;
+  }>({ widths: [] });
   useLayoutEffect(() => {
     const table = ref.current,
-      wrap = table?.parentElement;
+      wrap = table?.closest<HTMLDivElement>(".m-scroll");
     if (!table || !wrap) return;
     const context = document.createElement("canvas").getContext("2d");
     if (!context) return;
@@ -84,6 +109,11 @@ function useWidths(
       if (!active || !wrap.clientWidth) return;
       const style = getComputedStyle(table);
       const font = `${style.fontSize} ${style.fontFamily}`;
+      const fontSize = parseFloat(style.fontSize);
+      const large = fontSize >= 21;
+      const iconSpace = fontSize + 4;
+      const viewport = wrap.clientWidth;
+      const keySize = Math.min(fontSize, viewport < 360 ? 24 : 28);
       const gutter = parseFloat(style.getPropertyValue("--m-gutter")) || 16;
       const measured = columns.map((c, i) => {
         const key = JSON.stringify([
@@ -93,41 +123,59 @@ function useWidths(
           c.primary_key,
           i === 0,
         ]);
-        const saved = cache.current.get(key);
+        const saved = cache.get(key);
         if (saved !== undefined) return saved;
         context.font = `500 ${font}`;
         let size =
-          context.measureText(c.name).width + 18 + (c.primary_key ? 18 : 0);
+          context.measureText(c.name).width +
+          iconSpace * (c.primary_key ? 2 : 1);
         if (i) context.font = `400 ${font}`;
         const num = numeric(c.type);
-        const cap = i ? 220 : Math.max(wrap.clientWidth * 0.45, 220);
+        const cap = i ? 220 : Math.max(viewport * (large ? 0.55 : 0.45), 220);
         for (const row of first) {
           if (size >= cap) break;
           const value = shown(c, row).slice(0, 256);
           size = Math.max(
             size,
             context.measureText(num ? value.replace(/\d/g, "0") : value).width +
-              (refIcon(row.references?.[c.name]) ? 18 : 0),
+              (refIcon(row.references?.[c.name]) ? iconSpace : 0),
           );
         }
-        if (first.length) cache.current.set(key, size);
+        if (first.length) cache.set(key, size);
         return size;
       });
-      const next = fitColumns(columns, measured, wrap.clientWidth, gutter);
+      const widths = fitColumns(columns, measured, viewport, gutter, large);
+      const room =
+        (widths[0] ?? 0) - gutter - (columns.length === 1 ? gutter : 12);
+      const keyFont = `500 ${keySize}px ${style.fontFamily}`;
+      const prefixFont = `500 ${(fontSize * 12) / 14}px ${style.fontFamily}`;
+      const measure = (face: string) => (value: string) => {
+        context.font = face;
+        return context.measureText(value).width;
+      };
+      const pair = measure(keyFont),
+        prefix = measure(prefixFont);
+      const keyLayout: KeyLayout = (value) =>
+        keyLines(value, room, pair, prefix);
       set((old) =>
-        old.length === next.length && old.every((w, i) => w === next[i])
+        old.font === font &&
+        old.keySize === keySize &&
+        old.widths.length === widths.length &&
+        old.widths.every((w, i) => w === widths[i])
           ? old
-          : next,
+          : { widths, font, keySize, keyLayout: large ? keyLayout : undefined },
       );
     };
     const observer = new ResizeObserver(update);
     observer.observe(wrap);
+    const label = table.querySelector("th span");
+    if (label) observer.observe(label);
     if (table.tHead) observer.observe(table.tHead);
     update();
     if (document.fonts?.status === "loading")
       void document.fonts.ready.then(() => {
         if (active) {
-          cache.current.clear();
+          cache.clear();
           update();
         }
       });
@@ -136,7 +184,7 @@ function useWidths(
       observer.disconnect();
     };
   }, [columns, first, ref, cache]);
-  return widths;
+  return layout;
 }
 
 function move(event: KeyboardEvent<HTMLButtonElement>) {
@@ -174,15 +222,19 @@ const GridRow = memo(function GridRow({
   row,
   index,
   columns,
+  keyLayout,
   open,
 }: {
   row: Row;
+  keyLayout?: KeyLayout;
   index: number;
   columns: Column[];
   open: (index: number) => void;
 }) {
   return (
-    <tr>
+    // The first cell owns the keyboard action. A tap anywhere in this row
+    // opens the same record, including when the key column is pinned.
+    <tr onClick={() => open(index)}>
       {columns.map((column, i) => {
         const ref = row.references?.[column.name],
           raw = row.values[column.name];
@@ -192,7 +244,11 @@ const GridRow = memo(function GridRow({
         const content = (
           <>
             {Icon && <Icon aria-hidden size={14} strokeWidth={2} />}
-            {!i && !muted ? <KeyValue text={val} /> : <span>{val}</span>}
+            {!i && !muted ? (
+              <KeyValue text={val} layout={ref ? undefined : keyLayout} />
+            ) : (
+              <span>{val}</span>
+            )}
           </>
         );
         return (
@@ -205,19 +261,18 @@ const GridRow = memo(function GridRow({
             data-muted={muted || undefined}
             data-ref={ref?.state === "visible" || undefined}
           >
-            <button
-              type="button"
-              aria-label={
-                i
-                  ? `${column.name}, ${val}`
-                  : `Row ${index + 1}. ${column.name}, ${val}. Open details`
-              }
-              tabIndex={i || index ? -1 : 0}
-              onKeyDown={!i ? move : undefined}
-              onClick={() => open(index)}
-            >
-              {content}
-            </button>
+            {i ? (
+              content
+            ) : (
+              <button
+                type="button"
+                aria-label={`Row ${index + 1}. ${column.name}, ${val}. Open details`}
+                tabIndex={index ? -1 : 0}
+                onKeyDown={move}
+              >
+                {content}
+              </button>
+            )}
           </td>
         );
       })}
@@ -238,6 +293,7 @@ export function Grid({
   children,
   scroller,
   measured,
+  reveal,
 }: {
   name: string;
   columns: Column[];
@@ -250,22 +306,70 @@ export function Grid({
   open: (index: number) => void;
   children?: ReactNode;
   scroller: RefObject<HTMLDivElement | null>;
-  measured: RefObject<Map<string, number>>;
+  measured: Map<string, number>;
+  reveal: RefObject<((column: string) => void) | null>;
 }) {
   const table = useRef<HTMLTableElement>(null),
     ring = useRef<HTMLDivElement>(null);
-  const widths = useWidths(table, columns, first, measured);
+  const { widths, keyLayout } = useWidths(table, columns, first, measured);
+  // A workspace update can replace the navigation callback while all cells
+  // stay identical. Keep the row props stable and use the last committed route.
+  const currentOpen = useRef(open);
   useLayoutEffect(() => {
-    const wrap = scroller.current,
-      el = table.current,
+    currentOpen.current = open;
+  }, [open]);
+  const openRow = useCallback(
+    (index: number) => currentOpen.current(index),
+    [],
+  );
+  // Only the Sort menu calls this. Refetching, returning from a record and
+  // tapping a header must never reapply a previous reveal.
+  useImperativeHandle(
+    reveal,
+    () => (name: string) => {
+      const wrap = scroller.current;
+      if (!wrap) return;
+      const index = columns.findIndex((c) => c.name === name);
+      const next = sortOffset(widths, index, wrap.scrollLeft, wrap.clientWidth);
+      if (next !== wrap.scrollLeft) wrap.scrollLeft = next;
+    },
+    [columns, scroller, widths],
+  );
+  const { screens, entryId } = useApp();
+  const columnNames = JSON.stringify(columns.map((column) => column.name));
+  const measuredGrid =
+    !loading && widths.length > 0 && widths.length === columns.length;
+  useLayoutEffect(() => {
+    const el = table.current,
+      wrap = el?.closest<HTMLDivElement>(".m-scroll"),
       mark = ring.current;
     if (!wrap || !el || !mark) return;
+    // The first column stays pinned. Its measured width changes the
+    // horizontal snap targets, so set it before restoring the scroll offset.
+    wrap.style.scrollPaddingLeft = `${widths[0] ?? 0}px`;
+    const entry = screens.get(entryId) ?? new Map<string, unknown>();
+    if (measuredGrid) {
+      screens.set(entryId, entry);
+      const left = entry.get("grid-left");
+      if (entry.get("grid-columns") === columnNames && typeof left === "number")
+        wrap.scrollLeft = left;
+    }
+    function remember() {
+      if (!wrap || !measuredGrid || wrap.scrollWidth <= wrap.clientWidth)
+        return;
+      entry.set("grid-columns", columnNames);
+      entry.set("grid-left", wrap.scrollLeft);
+    }
+    let lastEdge = -1;
     const position = () => {
-      wrap.toggleAttribute("data-x", wrap.scrollLeft > 1);
-      wrap.toggleAttribute(
-        "data-more",
-        wrap.scrollLeft + wrap.clientWidth < wrap.scrollWidth - 1,
-      );
+      const edge = wrap.scrollLeft + wrap.clientWidth;
+      if (edge !== lastEdge) {
+        lastEdge = edge;
+        const fade = edgeFade(widths, edge);
+        wrap.toggleAttribute("data-x", wrap.scrollLeft > 1);
+        wrap.toggleAttribute("data-more", edge < wrap.scrollWidth - 0.5);
+        wrap.style.setProperty("--dr-fade", `${fade}px`);
+      }
       const focused = document.activeElement;
       const row = focused?.closest("tbody tr");
       if (!row || !el.contains(row)) {
@@ -288,109 +392,121 @@ export function Grid({
     const observer = new ResizeObserver(position);
     observer.observe(el);
     observer.observe(wrap);
-    wrap.style.scrollPaddingLeft = `${widths[0] ?? 0}px`;
+    wrap.addEventListener("scroll", remember, { passive: true });
     wrap.addEventListener("scroll", position, { passive: true });
     wrap.addEventListener("focusin", position);
     wrap.addEventListener("focusout", position);
     position();
     return () => {
+      remember();
       observer.disconnect();
+      wrap.removeEventListener("scroll", remember);
       wrap.style.removeProperty("scroll-padding-left");
+      wrap.style.removeProperty("--dr-fade");
       wrap.removeAttribute("data-x");
       wrap.removeAttribute("data-more");
       wrap.removeEventListener("scroll", position);
       wrap.removeEventListener("focusin", position);
       wrap.removeEventListener("focusout", position);
     };
-  }, [scroller, widths]);
+  }, [widths, measuredGrid, columnNames, entryId, screens]);
   return (
     <>
-      <table
-        className="dr-grid"
-        ref={table}
-        aria-label={`${name} rows`}
-        aria-rowcount={total === undefined ? -1 : total + 1}
-        style={{ width: widths.reduce((a, b) => a + b, 0) || "100%" }}
+      <div
+        className="dr-grid-frame"
+        style={{
+          width: widths.reduce((sum, width) => sum + width, 0) || "100%",
+        }}
       >
-        <colgroup>
-          {columns.map((c, i) => (
-            <col key={c.name} style={{ width: widths[i] }} />
-          ))}
-        </colgroup>
-        <thead>
-          <tr>
-            {columns.map((c) => {
-              const order =
-                c.name === sort?.column
-                  ? sort.direction === "asc"
-                    ? "ascending"
-                    : "descending"
-                  : "none";
-              const Icon = order === "ascending" ? ArrowUpIcon : ArrowDownIcon;
-              return (
-                <th
-                  scope="col"
-                  key={c.name}
-                  aria-sort={order}
-                  data-number={
-                    (columns.length > 1 && numeric(c.type)) || undefined
-                  }
-                >
-                  <button
-                    type="button"
-                    aria-disabled={loading || !rows.length || undefined}
-                    aria-label={
-                      c.name +
-                      (order === "none" ? "" : `, sorted ${order}`) +
-                      ". Sort"
+        <table
+          className="dr-grid"
+          ref={table}
+          aria-label={`${name} rows`}
+          aria-rowcount={total === undefined ? -1 : total + 1}
+        >
+          <colgroup>
+            {columns.map((c, i) => (
+              <col key={c.name} style={{ width: widths[i] }} />
+            ))}
+          </colgroup>
+          <thead>
+            <tr>
+              {columns.map((c) => {
+                const order =
+                  c.name === sort?.column
+                    ? sort.direction === "asc"
+                      ? "ascending"
+                      : "descending"
+                    : "none";
+                const Icon =
+                  order === "ascending" ? ArrowUpIcon : ArrowDownIcon;
+                return (
+                  <th
+                    scope="col"
+                    key={c.name}
+                    aria-sort={order}
+                    data-number={
+                      (columns.length > 1 && numeric(c.type)) || undefined
                     }
-                    onClick={() => {
-                      if (!loading && rows.length)
-                        change(cycleSort(sort, c.name));
-                    }}
                   >
-                    {c.primary_key && (
-                      <KeyRoundIcon size={14} strokeWidth={2} aria-hidden />
-                    )}
-                    <span>{c.name}</span>
-                    {order !== "none" && (
-                      <Icon size={14} strokeWidth={2.2} aria-hidden />
-                    )}
-                  </button>
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
-        {loading ? (
-          <tbody aria-label="Loading rows" aria-busy="true">
-            {Array.from({ length: 12 }, (_, i) => (
-              <tr key={i} aria-hidden>
-                {columns.map((c, j) => (
-                  <td key={c.name} data-number={numeric(c.type) || undefined}>
-                    <i
-                      className="dr-skelbar"
-                      style={{ width: `${46 + ((i * 7 + j * 11) % 40)}%` }}
-                    />
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        ) : (
-          <tbody>
-            {rows.map((row, i) => (
-              <GridRow
-                key={row.row_anchor ? JSON.stringify(row.row_anchor) : i}
-                row={row}
-                index={i}
-                columns={columns}
-                open={open}
-              />
-            ))}
-          </tbody>
-        )}
-      </table>
+                    <button
+                      type="button"
+                      aria-disabled={loading || !rows.length || undefined}
+                      aria-label={
+                        c.name +
+                        (order === "none" ? "" : `, sorted ${order}`) +
+                        ". Sort"
+                      }
+                      onClick={() => {
+                        if (!loading && rows.length)
+                          change(cycleSort(sort, c.name));
+                      }}
+                    >
+                      {c.primary_key && (
+                        <KeyRoundIcon size={14} strokeWidth={2} aria-hidden />
+                      )}
+                      <span>{c.name}</span>
+                      {order !== "none" && (
+                        <Icon size={14} strokeWidth={2.2} aria-hidden />
+                      )}
+                    </button>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          {loading ? (
+            <tbody aria-label="Loading rows" aria-busy="true">
+              {Array.from({ length: 12 }, (_, i) => (
+                <tr key={i} aria-hidden>
+                  {columns.map((c, j) => (
+                    <td key={c.name} data-number={numeric(c.type) || undefined}>
+                      <i
+                        className="dr-skelbar"
+                        style={{ width: `${46 + ((i * 7 + j * 11) % 40)}%` }}
+                      />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          ) : (
+            <tbody>
+              {rows.map((row, i) => (
+                <GridRow
+                  key={row.row_anchor ? JSON.stringify(row.row_anchor) : i}
+                  row={row}
+                  index={i}
+                  columns={columns}
+                  keyLayout={keyLayout}
+                  open={openRow}
+                />
+              ))}
+            </tbody>
+          )}
+        </table>
+        <div className="dr-grid-edge" aria-hidden />
+      </div>
       {children}
       <div className="dr-ring" ref={ring} aria-hidden hidden />
     </>

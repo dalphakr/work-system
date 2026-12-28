@@ -1,52 +1,77 @@
 .m-compose {
+  --compose-space: calc(100dvh - var(--safe-top) - var(--m-appbar));
+  --compose-extras: calc(16px + var(--safe-bottom));
+  --compose-list: 0px;
   flex: none;
   position: relative;
   min-width: 0;
-  margin: 8px max(8px, var(--safe-right)) calc(8px + var(--safe-bottom))
-    max(8px, var(--safe-left));
+  padding: 8px var(--m-gutter) calc(8px + var(--safe-bottom));
+  background: var(--m-canvas);
+}
+.m-sheet-body > .m-compose {
+  padding-bottom: 0;
+}
+/* The native accessory already leaves space above its glass. Keep the
+   reported safe inset, without adding a second gap in the resized view. */
+:root[data-apple][data-accessory] .m-page > .m-compose {
+  padding-bottom: var(--safe-bottom);
+}
+.m-compose-file-search {
+  padding: 0 var(--m-gutter) 8px;
+  min-width: 0;
 }
 .m-compose-card {
   position: relative;
   background: var(--m-fill);
   border-radius: 22px;
   color: var(--m-ink);
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+  max-height: calc(
+    var(--compose-space) -
+    var(--compose-extras) -
+    var(--compose-list)
+  );
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
 }
 .m-compose-main {
-  min-width: 0;
-  padding: 11px 16px 0;
-  display: grid;
-  align-content: end;
+  display: flex;
+  align-items: flex-end;
   min-height: 42px;
+  padding: 11px 16px 0;
+}
+:where(:root[data-platform="android"])
+  .m-compose[data-expanded]
+  .m-compose-main {
+  min-height: 44px;
+  padding-bottom: 2px;
 }
 .m-writing {
+  flex: 1;
+  min-width: 0;
   font: var(--t-body);
   white-space: pre-wrap;
+  word-break: keep-all;
   overflow-wrap: anywhere;
   position: relative;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: none;
   min-height: 1.5rem;
-  max-height: clamp(
-    4.5rem,
-    calc(
-      (100dvh - var(--safe-top) - var(--m-appbar) - var(--safe-bottom)) *
-      0.28
-    ),
-    9rem
-  );
+  max-height: var(--compose-lines, 9rem);
   caret-color: var(--m-ink);
   user-select: text;
   -webkit-user-select: text;
 }
-.m-writing[data-scroll] {
-  mask-image: linear-gradient(transparent, black 1.5rem);
+.m-compose:where(:not([data-recovery])) .m-writing[data-scroll],
+:where(.m-timeline:has(.m-stream-tail > .m-compose-outbox))
+  .m-compose[data-recovery]
+  .m-writing[data-scroll] {
+  mask-image: linear-gradient(rgb(0 0 0 / 25%), black 12px);
 }
 .m-writing[data-placeholder]::before {
   content: attr(data-placeholder);
-  color: var(--m-ink-2);
+  color: color-mix(in srgb, var(--m-ink-2) 94%, var(--m-ink));
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -55,18 +80,155 @@
   pointer-events: none;
 }
 .m-compose:not([data-expanded]) .m-compose-main {
-  padding: 9px 16px 9px var(--target);
+  padding: 0 12px 0 calc(var(--m-hit) + 2px);
+  min-height: var(--m-hit);
+  align-items: center;
 }
-.m-compose:has(.m-mirror) .m-compose-main {
-  min-height: 44px;
-  padding-bottom: 2px;
+.m-compose:not([data-expanded]) .m-writing {
+  padding-block: 10px;
+  max-height: calc(1.5rem + 20px);
+  overflow: hidden;
 }
-.m-compose .m-writing:focus,
-.m-compose .m-writing:focus-visible,
-html[data-input="keyboard"] .m-compose .m-compose-main .m-writing:focus,
-.m-compose-form :is(input, select, textarea):focus {
-  outline: none;
-  box-shadow: none;
+.m-compose:not([data-expanded]) .m-writing::before {
+  top: 10px;
+}
+.m-compose[data-edit] .m-compose-card {
+  display: flex;
+  flex-direction: column;
+}
+.m-compose[data-edit] .m-uploads {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.m-compose[data-edit] .m-compose-main {
+  flex: none;
+  min-height: 36px;
+  padding-block: 5px 0;
+}
+.m-compose[data-edit] .m-compose-actions {
+  flex: none;
+}
+.m-compose-info {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding-inline: 14px 8px;
+  gap: 6px;
+  color: var(--m-ink-nav);
+  font: var(--t-caption);
+  overflow-wrap: anywhere;
+}
+.m-compose-info svg,
+.m-edit-notice svg {
+  flex: none;
+  stroke-width: 2;
+}
+.m-compose-info button,
+.m-edit-notice button {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline: 8px;
+  min-height: var(--m-hit);
+  min-width: var(--m-hit);
+  border-radius: var(--m-radius);
+  color: var(--m-ink);
+  font: var(--t-label);
+}
+.m-edit-notice {
+  display: flex;
+  align-items: safe center;
+  gap: 8px;
+  min-height: var(--m-hit);
+  max-height: max(var(--m-hit), calc(var(--compose-space) * 0.35));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--destructive) 9%, transparent);
+  color: var(--m-ink);
+  font: var(--t-secondary);
+  border-radius: var(--m-radius);
+  padding-inline: 12px 6px;
+  margin-bottom: 8px;
+}
+.m-edit-notice svg {
+  color: var(--destructive);
+}
+.m-edit-notice [role="alert"] {
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+.m-edit-notice button {
+  padding-inline-start: 0;
+}
+/* The edit alert is a sibling of the card. Share the card's tracks so the
+   alert follows the header without moving the live editing host. */
+@supports (grid-template-rows: subgrid) {
+  :where(.m-timeline) > .m-compose[data-edit]:has(> .m-edit-notice) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, auto) auto auto;
+    max-height: var(--compose-space);
+  }
+  :where(.m-timeline)
+    > .m-compose[data-edit]
+    > .m-edit-notice
+    ~ .m-compose-card {
+    display: grid;
+    grid-area: 2 / 1 / 7;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: subgrid;
+  }
+  :where(.m-timeline > .m-compose)
+    > .m-edit-notice
+    ~ .m-compose-card
+    > .m-uploads {
+    grid-row: 3;
+  }
+  :where(.m-timeline > .m-compose)
+    > .m-edit-notice
+    ~ .m-compose-card
+    > .m-compose-main {
+    grid-row: 4;
+  }
+  :where(.m-timeline > .m-compose)
+    > .m-edit-notice
+    ~ .m-compose-card
+    > .m-compose-actions {
+    grid-row: 5;
+  }
+  :where(.m-timeline) > .m-compose[data-edit] > .m-edit-notice {
+    grid-area: 3 / 1;
+    z-index: 1;
+    align-items: flex-start;
+    min-height: 0;
+    margin: -4px 0 0;
+    padding: 0 14px 6px;
+    gap: 6px;
+    background: transparent;
+    color: var(--destructive);
+    font: var(--t-caption);
+    font-weight: 400;
+  }
+  :where(.m-timeline) > .m-compose[data-edit] .m-edit-notice [role="alert"] {
+    padding: 0;
+  }
+  /* The existing Save action submits the current edit again. */
+  :where(.m-timeline) > .m-compose[data-edit] .m-edit-notice button {
+    display: none;
+  }
+  :where(.m-timeline > .m-compose)
+    > .m-edit-notice
+    ~ .m-compose-card
+    .m-compose-info
+    svg {
+    width: min(0.875rem, 21px);
+    height: min(0.875rem, 21px);
+  }
+  :where(.m-timeline) > .m-compose[data-edit] .m-edit-notice svg {
+    width: min(1rem, 24px);
+    height: min(1rem, 24px);
+    margin-top: max(0px, (1rem - 24px) / 2);
+  }
 }
 html[data-input="keyboard"] .m-compose-card:has(.m-writing:focus[data-arrived]),
 html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
@@ -75,53 +237,582 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
     0 0 0 4px var(--m-focus-halo),
     0 0 0 7px var(--m-focus-glow);
 }
+.m-edit-announcement,
+.m-delivery-announcement,
+.m-upload-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.m-upload-list,
+.m-upload-errors {
+  margin: 0;
+  list-style: none;
+  display: flex;
+  gap: 8px;
+  padding: 10px 10px 0;
+}
+.m-upload-errors {
+  flex-direction: column;
+  container: upload-errors / inline-size;
+}
+/* The card is the scrolling ancestor. A wrapper with its own box would
+   release the pinned error as soon as the last thumbnail scrolled past. */
+.m-compose:not([data-edit]) .m-uploads:has(.m-upload-pin) {
+  display: contents;
+}
+.m-compose-card[data-pin-upload] .m-upload-pin {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--m-fill);
+  padding-bottom: 8px;
+  margin-bottom: -8px;
+}
+/* When a short card is scrolled back to the other attachments, let
+   their full controls pass through the space under the first error. */
+.m-compose-card[data-pin-upload][data-more-below] .m-upload-pin {
+  position: static;
+}
+.m-compose-card[data-pin-upload][data-more-above]::before {
+  display: none;
+}
+.m-upload-pin + .m-upload-errors {
+  padding-top: 8px;
+}
+.m-upload-list {
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  padding-bottom: 8px;
+  margin-bottom: -8px;
+}
+.m-upload-tile {
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: 228px;
+  min-height: 56px;
+  padding: 6px 4px 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  gap: 10px;
+  background: var(--m-canvas);
+}
+.m-upload-errors .m-upload-tile {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  row-gap: 4px;
+  width: auto;
+  padding: 6px 0 6px 8px;
+  border-color: color-mix(in srgb, var(--destructive) 55%, transparent);
+}
+.m-upload-list > .m-upload-tile:only-child {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+.m-upload-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  color: var(--m-ink-nav);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--m-fill);
+}
+.m-upload-preview > svg:where(:not(.m-upload-ring)) {
+  width: min(1.25rem, 30px);
+  height: min(1.25rem, 30px);
+}
+.m-upload-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.m-upload-preview:has(.m-upload-ring) img {
+  opacity: 0.35;
+}
+.m-upload-ring {
+  position: absolute;
+  inset: 6px;
+  width: 28px;
+  height: 28px;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke-width: 2.5;
+  stroke: color-mix(in srgb, var(--m-ink) 18%, transparent);
+}
+.m-upload-ring circle:last-child {
+  stroke: var(--m-ink);
+  stroke-linecap: round;
+  transition: stroke-dasharray 160ms linear;
+}
+.m-upload-text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  font: var(--t-label);
+}
+.m-upload-text > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.m-upload-text small {
+  color: var(--m-ink-2);
+  font: var(--t-caption);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.m-upload-next {
+  color: var(--m-ink);
+  font: var(--t-caption);
+  font-size: min(0.75rem, 18px);
+  line-height: min(1rem, 24px);
+  overflow-wrap: anywhere;
+}
+.m-upload-errors .m-upload-next {
+  grid-column: 1 / -1;
+  padding-inline-end: 8px;
+}
+.m-upload-name {
+  font: var(--t-label);
+  overflow-wrap: anywhere;
+}
+.m-upload-reason {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  margin-inline-end: 8px;
+  color: var(--destructive);
+  font: var(--t-caption);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.m-upload-actions {
+  display: flex;
+  align-items: center;
+  grid-area: 1 / 3;
+}
+.m-upload-tile .m-icon {
+  width: var(--m-hit);
+  height: var(--m-hit);
+  border-radius: 50%;
+}
+.m-upload-tile .m-upload-retry {
+  position: relative;
+  color: var(--m-ink);
+}
+.m-upload-retry span {
+  display: none;
+}
+/* Offset the visible circle without overlapping the two touch targets. */
+.m-upload-retry::before,
+.m-upload-retry svg {
+  translate: 6px 0;
+}
+.m-upload-retry::before {
+  content: "";
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--m-line-strong);
+}
+.m-upload-retry:active::before {
+  background: var(--m-press);
+}
+.m-upload-retry svg {
+  position: relative;
+  width: min(1.125rem, 27px);
+  height: min(1.125rem, 27px);
+  stroke-width: 2;
+}
+.m-upload-tile .m-upload-remove {
+  padding: calc((var(--m-hit) - 28px) / 2);
+  background-clip: content-box;
+  background-color: var(--m-fill);
+  color: var(--m-ink-nav);
+}
+.m-upload-remove svg {
+  width: min(0.875rem, 21px);
+  height: min(0.875rem, 21px);
+  stroke-width: 2.4;
+}
+/* Leave room for separate retry and remove controls when the full label
+   fits or when the actions would crowd out a large type file name. */
+@container upload-errors (width >= 308px) or (width < 16rem) {
+  .m-upload-errors .m-upload-tile {
+    grid-template-columns: 40px minmax(0, 1fr);
+    padding: 8px 8px 4px;
+    row-gap: 2px;
+  }
+  .m-upload-errors .m-upload-reason {
+    margin-inline-end: 0;
+  }
+  .m-upload-errors .m-upload-actions {
+    grid-area: auto / 1 / auto / -1;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .m-upload-tile .m-upload-retry {
+    width: auto;
+    min-width: var(--m-hit);
+    padding-inline: 12px 14px;
+    gap: 6px;
+    font: var(--t-label);
+  }
+  .m-upload-retry::before {
+    width: auto;
+    inset-inline: 0;
+    border-radius: 999px;
+    translate: none;
+  }
+  .m-upload-retry svg {
+    translate: none;
+  }
+  .m-upload-retry span {
+    position: relative;
+    display: inline;
+  }
+}
+.m-upload-count,
+.m-compose[data-compact-upload]
+  .m-upload-count[aria-expanded="false"]
+  + .m-upload-list,
+.m-compose[data-compact-upload] .m-upload-errors .m-upload-preview {
+  display: none;
+}
+.m-compose[data-compact-upload] {
+  padding-block: 4px calc(4px + var(--safe-bottom));
+}
+.m-compose[data-compact-upload] .m-upload-errors {
+  padding: 6px 8px 0;
+}
+.m-compose[data-compact-upload] .m-upload-errors .m-upload-tile {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 0 0 6px 8px;
+  gap: 0 8px;
+}
+.m-compose[data-compact-upload] .m-upload-actions {
+  grid-area: 1 / 2;
+}
+.m-compose[data-compact-upload] .m-upload-count {
+  display: flex;
+  position: relative;
+  margin-left: auto;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 12px;
+  min-height: 24px;
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+  border-radius: var(--m-radius);
+}
+.m-compose[data-compact-upload] .m-upload-count::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 -6px;
+  height: var(--m-hit);
+}
+.m-compose[data-compact-upload] .m-compose-main {
+  padding-block: 6px 0;
+}
+.m-thread-panel:has(> .m-stream-tail:not([hidden]) [data-discarded-id])
+  > .m-chat-state {
+  display: none;
+}
+.m-compose-outbox {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.m-compose-outbox > [data-pending-id] {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--m-gap);
+  padding: 8px var(--page-padding);
+  font: var(--t-body);
+}
+.m-compose-outbox > [data-pending-id] + [data-pending-id] {
+  margin-top: 2px;
+}
+.m-delivery-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  min-height: 22px;
+}
+.m-delivery-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--t-row);
+  font-weight: 600;
+}
+.m-delivery-head small {
+  font: var(--t-caption);
+  font-weight: 400;
+  color: var(--m-ink-2);
+}
+/* The channel's last row supplies 8px. In Replies the stream supplies
+   those 8px instead. Keep the remaining space inside the delivery area. */
+.m-channel-stream:has(> .m-stream-tail > .m-compose-outbox) {
+  padding-bottom: 0;
+}
+.m-channel-stream .m-compose-outbox {
+  padding-bottom: var(--delivery-end, 24px);
+}
+.m-thread-panel .m-compose-outbox > [data-pending-id]:last-child {
+  padding-bottom: var(--delivery-end, 20px);
+}
+.m-stream-tail[data-delivery-keyboard] {
+  --delivery-end: calc(12px - var(--delivery-trim, 0px));
+}
+:root[data-apple]:not([data-accessory])
+  .m-timeline:has(.m-stream-tail:not([hidden]) > .m-compose-outbox)
+  > .m-compose[data-expanded]:not([data-edit]) {
+  padding-bottom: max(16px, 8px + var(--safe-bottom));
+}
+.m-pending-body {
+  margin-top: 2px;
+  white-space: pre-wrap;
+  word-break: keep-all;
+}
+.m-pending-body [data-kind] {
+  font-weight: 500;
+}
+.m-pending-body [data-kind="person"] {
+  background: var(--m-fill);
+  border-radius: 4px;
+  padding: 0 2px;
+}
+.m-pending-body:last-child {
+  opacity: 0.55;
+}
+.m-delivery-error {
+  margin-top: 6px;
+}
+.m-delivery-error [role="status"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font: var(--t-caption);
+  font-weight: 400;
+  color: var(--destructive);
+}
+.m-delivery-error [role="status"] svg {
+  flex: none;
+  margin-top: 1px;
+  width: min(0.875rem, 21px);
+  height: min(0.875rem, 21px);
+}
+.m-delivery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.m-delivery-actions button {
+  position: relative;
+  min-height: var(--m-control);
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 4px 16px;
+  gap: 8px;
+  border-radius: var(--m-radius);
+  font: var(--t-label);
+}
+.m-delivery-actions .m-outline {
+  color: var(--m-ink);
+  background: var(--m-canvas);
+  border-color: var(--m-line-strong);
+}
+.m-delivery-actions .m-outline svg {
+  flex: none;
+  margin-inline-start: -2px;
+  width: min(1rem, 24px);
+  height: min(1rem, 24px);
+}
+.m-delivery-actions .m-ghost {
+  color: var(--destructive);
+}
+.m-delivery-undo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: calc(var(--page-padding) + var(--m-key-text))
+    var(--page-padding);
+  min-height: var(--m-hit);
+  color: var(--m-ink-2);
+  font: var(--t-secondary);
+}
+.m-delivery-undo button {
+  position: relative;
+  flex: none;
+  margin-inline-start: 4px;
+  padding-inline: 10px;
+  min-height: 32px;
+  border-radius: 16px;
+  color: var(--m-ink);
+  font: var(--t-label);
+}
+.m-delivery-actions button::after,
+.m-delivery-undo button::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: max(100%, var(--m-hit));
+  transform: translateY(-50%);
+}
+.m-delivery-actions button:active,
+.m-delivery-undo button:active {
+  background: var(--m-press);
+}
 .m-compose button:not(:focus-visible),
 html:not([data-input="keyboard"]) .m-compose button:focus {
   outline: none;
 }
-.m-compose-tools,
-.m-format {
+.m-tool-line {
   display: flex;
   align-items: center;
-  flex: none;
   padding: 0 0 2px 4px;
-  min-height: calc(var(--target) + 2px);
+  min-height: calc(var(--m-hit) + 2px);
 }
-.m-compose:not([data-expanded]) .m-compose-tools {
+.m-compose[data-expanded] .m-compose-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--m-fill);
+}
+.m-compose-card[data-wrap-fields] .m-compose-actions {
+  display: contents;
+}
+.m-compose-card[data-wrap-fields] .m-compose-tools {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--m-fill);
+}
+.m-compose:not([data-expanded]) .m-tool-line {
   position: absolute;
   left: 0;
   top: 50%;
   transform: translateY(-50%);
+  min-height: var(--m-hit);
   padding: 0;
 }
-.m-compose-tools .m-icon,
-.m-compose-tools .m-type,
-.m-format .m-icon {
-  width: var(--target);
-  height: var(--target);
+.m-compose-card[data-more-above]::before,
+.m-compose-card[data-more-below][data-wrap-fields] .m-compose-tools::before,
+.m-compose-card[data-more-below]:not([data-wrap-fields])
+  .m-compose-actions::before {
+  content: "";
+  display: block;
+  height: 16px;
+  pointer-events: none;
+}
+.m-compose-card[data-more-above]::before {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-bottom: -16px;
+  background: linear-gradient(var(--m-fill), transparent);
+}
+.m-compose-card[data-more-below][data-wrap-fields] .m-compose-tools,
+.m-compose-card[data-more-below]:not([data-wrap-fields]) .m-compose-actions {
+  box-shadow: inset 0 1px 0 var(--m-line);
+}
+.m-compose-card[data-more-below][data-wrap-fields] .m-compose-tools::before,
+.m-compose-card[data-more-below]:not([data-wrap-fields])
+  .m-compose-actions::before {
+  position: absolute;
+  inset: auto 0 100%;
+  background: linear-gradient(transparent, var(--m-fill));
+}
+.m-compose-tools .m-icon {
+  position: relative;
+  width: var(--m-hit);
+  height: var(--m-hit);
+  padding: calc((var(--m-hit) - 40px) / 2);
+  background-clip: content-box;
   border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   color: var(--m-ink-2);
 }
-.m-compose-tools .m-type {
-  width: auto;
-  min-width: var(--target);
-  gap: 4px;
-  padding: 0 8px;
-  border-radius: 22px;
+.m-compose-tools .m-icon svg {
+  width: min(1.25rem, 30px);
+  height: min(1.25rem, 30px);
 }
-.m-compose-tools .m-icon svg,
-.m-format .m-icon svg {
-  width: 20px;
-  height: 20px;
-  stroke-width: 1.8;
+.m-compose-tools .m-compose-attach svg {
+  width: min(1.375rem, 33px);
+  height: min(1.375rem, 33px);
+  stroke-width: 1.9;
+}
+.m-compose:not([data-expanded]) .m-compose-attach {
+  color: var(--m-ink-nav);
+}
+.m-compose-tools .m-type svg {
+  width: min(1rem, 24px);
+  height: min(1rem, 24px);
+}
+.m-compose-tools .m-type {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  min-height: min(2rem, 48px);
+  margin-left: 2px;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  color: var(--m-ink-2);
+  font: var(--t-label);
+  font-size: min(0.875rem, 21px);
+  line-height: min(1.25rem, 30px);
+}
+.m-type::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(100%, var(--m-hit));
+  transform: translateY(-50%);
+}
+.m-compose-tools
+  :is(.m-icon:not(.m-send), .m-type):is(:active, [aria-pressed="true"]) {
+  background-color: color-mix(in srgb, var(--m-ink) 8%, transparent);
+  color: var(--m-ink);
 }
 .m-compose-tools .m-send {
   margin-left: auto;
   position: relative;
   isolation: isolate;
+  background: transparent;
+}
+.m-compose-tools .m-save-label {
+  width: auto;
+  padding-inline: 18px;
+  font: var(--t-label);
+  font-weight: 600;
+  font-size: min(0.9375rem, 22px);
+  line-height: 1.2;
+}
+.m-compose-tools .m-send svg {
+  stroke-width: 2;
 }
 .m-compose-tools .m-send[aria-disabled="true"] {
   opacity: 0.5;
@@ -138,13 +829,23 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   background: var(--primary);
   z-index: -1;
 }
+.m-compose-tools .m-save-label[aria-disabled="false"]::before {
+  width: calc(100% - 8px);
+  border-radius: 999px;
+}
+.m-compose-tools .m-send[aria-disabled="false"]:active {
+  opacity: 0.85;
+}
 .m-mirror {
-  display: flex;
-  height: 40px;
-  align-items: center;
-  border-radius: var(--m-radius);
-  padding: 0 16px;
+  --check-size: min(1.125rem, 27px);
+  display: grid;
+  grid-template-columns: var(--check-size) minmax(0, 1fr);
+  width: 100%;
+  min-height: var(--m-hit);
+  align-content: center;
+  padding: 6px 16px;
   gap: 10px;
+  text-align: left;
   font: var(--t-secondary);
   color: var(--m-ink-nav);
 }
@@ -153,25 +854,37 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   place-items: center;
   border: 1.5px solid var(--m-ink-2);
   border-radius: 5px;
-  flex: none;
-  width: 18px;
-  height: 18px;
+  margin-top: calc((1lh - var(--check-size)) / 2);
+  width: var(--check-size);
+  height: var(--check-size);
 }
-.m-mirror span:last-child,
-.m-upload-list > div > span:nth-child(2) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.m-mirror span:last-child {
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .m-mirror[aria-checked="true"] {
   color: var(--m-ink);
-  font-weight: 500;
 }
 .m-mirror[aria-checked="true"] span:first-child {
   color: var(--primary-foreground);
   background: var(--primary);
   border-color: var(--primary);
+}
+.m-compose[data-narrow-tools] .m-type {
+  justify-content: center;
+  min-width: var(--m-hit);
+}
+.m-compose[data-narrow-tools] .m-type > span {
+  position: absolute;
+  visibility: hidden;
+  width: max-content;
+}
+.m-compose-token[data-kind="person"] {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+  line-height: calc(var(--compose-leading, 1.5rem) - 2px);
+  white-space: normal;
 }
 .m-compose-token {
   font-weight: 500;
@@ -201,21 +914,8 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 .m-suggestions {
   position: absolute;
   z-index: 3;
-  inset: auto 0 calc(100% + 4px);
-  max-height: max(
-    48px,
-    calc(
-      (
-        100dvh -
-        var(--safe-top) -
-        var(--m-appbar) -
-        var(--safe-bottom) -
-        100% -
-        16px
-      ) *
-      0.72
-    )
-  );
+  inset: auto var(--m-gutter) calc(100% - 4px);
+  max-height: var(--compose-suggestions, 278px);
   border-radius: var(--m-radius-lg);
   background: var(--m-raised);
   box-shadow: var(--m-shadow-float);
@@ -224,13 +924,22 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   overflow: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
+  scrollbar-width: none;
 }
-.m-compose-card:has(.m-suggestions[data-more])::before {
+.m-sheet-body > .m-compose .m-suggestions {
+  position: relative;
+  inset: auto;
+  margin-bottom: 4px;
+}
+.m-sheet-body > .m-compose .m-suggestions[data-more]:not(.m-mentions) {
+  mask-image: linear-gradient(to bottom, black calc(100% - 40px), transparent);
+}
+.m-page > .m-compose:has(.m-suggestions[data-more]:not(.m-mentions))::before {
   content: "";
   pointer-events: none;
   position: absolute;
-  inset: auto 1px calc(100% + 5px);
-  height: 24px;
+  inset: auto calc(var(--m-gutter) + 1px) calc(100% - 3px);
+  height: 40px;
   border-radius: 0 0 var(--m-radius-lg) var(--m-radius-lg);
   background: linear-gradient(transparent, var(--m-raised));
   z-index: 4;
@@ -247,7 +956,7 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 }
 .m-suggestions .m-row {
   display: flex;
-  padding: 4px 16px;
+  padding: 0 16px;
   min-height: 48px;
   gap: 12px;
   font: var(--t-row);
@@ -256,134 +965,311 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   border-radius: 0;
   touch-action: pan-y;
 }
-.m-suggestions .m-row[data-current] {
-  background: var(--m-press-raised);
-}
-.m-suggestions .m-avatar,
-.m-agent-tag {
-  background: var(--m-fill);
-}
 .m-suggestions .m-avatar {
-  width: 32px;
-  height: 32px;
+  background: var(--m-fill);
   border: 0;
 }
-.m-suggestions .m-row[data-current] .m-avatar {
-  background: var(--m-raised);
+.m-mentions {
+  padding: 0 4px 6px;
+  scroll-padding-top: calc(min(1rem, 24px) + 12px);
 }
-.m-agent-tag {
-  font: var(--t-caption);
-  border-radius: 12px;
-  padding: 2px 6px;
-}
-html[data-input="keyboard"] .m-suggestions .m-row:focus-visible {
-  border-radius: 16px;
-  outline: 2px solid var(--m-focus-halo);
-  outline-offset: -4px;
-}
-.m-compose-info,
-.m-compose-mode,
-.m-upload-list,
-.m-upload-list > div {
+.m-mentions h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
-}
-.m-compose-info,
-.m-compose-mode {
-  padding: 0 16px;
-  min-height: 42px;
   justify-content: space-between;
+  padding-inline: 12px;
+  background: var(--m-raised);
+  font-size: min(0.75rem, 20px);
+  line-height: min(1rem, 24px);
 }
-.m-format {
-  overflow: auto;
-}
-.m-upload-list {
-  position: relative;
-  gap: 8px;
-  overflow: auto;
-  padding: 10px;
-}
-.m-upload-list > div {
-  flex: none;
-  width: 228px;
-  height: 56px;
-  border-radius: 12px;
-  gap: 10px;
-  padding-left: 9px;
-  background: var(--m-canvas);
-  font: var(--t-label);
-}
-.m-upload-preview {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  flex: none;
-  color: var(--m-ink);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--m-fill);
-}
-.m-upload-preview img {
+.m-suggestions[data-tight] h3 {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 0.5;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
-.m-upload-list .m-upload-preview svg {
-  position: relative;
-}
-.m-upload-list small {
-  display: block;
-  font: var(--t-caption);
+.m-mentions h3 :where(span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: min(0.75rem, 17px);
   font-weight: 400;
 }
-.m-upload-list .m-icon {
-  width: 44px;
-  height: 44px;
-  margin-left: auto;
-  border-radius: 50%;
+.m-mentions:is(:not([data-more]), [data-scrolled]) h3 :where(span) {
+  visibility: hidden;
 }
-.m-upload-list .m-icon svg {
-  padding: 7px;
-  background: var(--m-fill);
-  border-radius: 50%;
-  width: 28px;
-  height: 28px;
+.m-mentions .m-row {
+  --avatar: min(2rem, 40px);
+  --name-line: min(1.375rem, 40px);
+  position: relative;
+  align-items: flex-start;
+  padding: 8px 12px;
+  line-height: var(--name-line);
+  border-radius: var(--m-radius);
 }
-.m-compose-outbox {
-  flex: none;
-  max-height: 30%;
-  overflow: auto;
-  padding: 8px 16px;
+.m-mentions .m-row-label {
+  gap: 0;
+  padding-block: max(0px, (var(--avatar) - var(--name-line)) / 2);
+  justify-content: flex-start;
+  min-height: 0;
 }
-.m-compose-outbox > [data-pending-id] {
-  display: flex;
-  gap: 12px;
-  font: var(--t-body);
+.m-mentions .m-row-label > :is(span, small) {
+  white-space: normal;
+  overflow: visible;
   overflow-wrap: anywhere;
 }
-.m-compose-outbox > [data-pending-id] > div {
+.m-mentions .m-row-label small {
+  font: var(--t-caption);
+  font-size: min(0.75rem, 20px);
+  line-height: min(1rem, 22px);
+  font-weight: 400;
+  color: var(--m-ink-2);
+}
+.m-mentions :is(.f-avatar, .m-avatar) {
+  width: var(--avatar);
+  height: var(--avatar);
+  max-width: var(--avatar);
+  max-height: var(--avatar);
+  color: var(--m-ink-nav);
+}
+.m-mentions .m-avatar svg {
+  width: min(1rem, 22px);
+  height: min(1rem, 22px);
+  stroke-width: 1.75;
+}
+.m-suggestions .m-row:is([data-current], :active) {
+  background: var(--m-press-raised);
+}
+.m-mentions .m-row:is([data-current], :active) {
+  background: color-mix(in srgb, var(--m-ink) 7%, var(--m-raised));
+}
+.m-mentions .m-row:is([data-current], :active) :is(.f-avatar, .m-avatar) {
+  background: color-mix(in srgb, var(--m-ink) 14%, var(--m-fill));
+}
+.m-mentions
+  .m-row:not([data-current], :active)
+  + .m-row:not([data-current], :active)::after {
+  content: "";
+  position: absolute;
+  inset: 0 12px auto calc(var(--avatar) + 24px);
+  height: 1px;
+  background: var(--m-line);
+}
+.m-mentions[data-single] {
+  padding: 0;
+  scroll-padding-top: 0;
+}
+.m-mentions[data-single] .m-row {
+  padding-inline: 16px;
+  border-radius: 0;
+}
+.m-mirror span:first-child svg {
+  width: min(0.875rem, 21px);
+  height: min(0.875rem, 21px);
+}
+.m-writing[data-short]::before {
+  content: attr(data-short-placeholder);
+}
+.m-compose[data-issue] .m-compose-token[data-kind="file"] {
+  font-weight: inherit;
+  padding: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.m-compose[data-issue] .m-compose-token[data-kind="file"]::before {
+  display: none;
+}
+/* The fallback keeps the dialog's accessible name. Nested pickers have
+   their own live sheet body and keep their navigation controls. */
+.m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .m-compose[data-edit])
+  > header {
+  display: none;
+}
+.m-format-row {
+  display: flex;
+  height: var(--m-hit);
+  align-items: center;
+  padding-left: 4px;
+}
+.m-format {
+  display: flex;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+.m-format::-webkit-scrollbar {
+  display: none;
+}
+.m-format .m-icon {
+  flex: none;
+  touch-action: pan-x;
+  scroll-snap-align: start;
+}
+.m-format-next {
+  margin-left: auto;
+  flex: none;
+}
+.m-format-next::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: calc(50% - 10px);
+  width: 1px;
+  height: 20px;
+  background: var(--m-line-strong);
+}
+/* In the short, enlarged reply the same scroll strip occupies the middle
+   of the tool line. The three stationary buttons keep their hit boxes. */
+.m-compose[data-compact-tools] .m-compose-tools:has(.m-format-row) {
+  display: grid;
+  grid-template-columns: var(--m-hit) var(--m-hit) minmax(0, 1fr) var(--m-hit);
+}
+.m-compose[data-compact-tools] .m-format-row {
+  grid-area: 1 / 3;
+  padding: 0;
   min-width: 0;
 }
-.m-compose-outbox small {
-  font: var(--t-caption);
-  font-weight: 400;
+.m-compose[data-compact-tools] .m-tool-line {
+  padding: 0;
+  min-height: var(--m-hit);
 }
-.m-pending-body {
-  white-space: pre-wrap;
+.m-compose[data-compact-tools] .m-format-row + .m-tool-line {
+  display: contents;
 }
-.m-pending-body [data-kind] {
-  font-weight: 500;
+.m-compose[data-compact-tools]
+  .m-format-row
+  + .m-tool-line
+  :is(.m-compose-mention, .m-type) {
+  display: none;
 }
-.m-pending-body [data-kind="person"] {
-  background: var(--m-fill);
-  border-radius: 4px;
-  padding: 0 2px;
+.m-compose[data-compact-tools] .m-compose-tools .m-icon svg {
+  width: 20px;
+  height: 20px;
 }
-.m-compose-outbox [data-pending-id]:not(:has([role="alert"])) .m-pending-body {
-  opacity: 0.55;
+.m-compose[data-compact-tools] .m-compose-tools .m-type {
+  margin: 0;
+  padding: 0;
+  width: var(--m-hit);
+  min-height: var(--m-hit);
+  justify-content: center;
+}
+.m-compose[data-compact-tools] .m-compose-tools .m-type svg {
+  width: 20px;
+  height: 20px;
+}
+.m-compose[data-compact-tools] .m-compose-tools .m-type span {
+  display: none;
+}
+.m-compose[data-compact-tools] .m-mirror {
+  padding-block: 8px;
+  line-height: min(1.25rem, 36px);
+}
+.m-compose[data-compact-tools] .m-compose-main {
+  padding-block: 10px 0;
+}
+.m-compose .m-writing:focus,
+.m-compose .m-writing:focus-visible,
+.m-compose-form :is(input, select, textarea):focus {
+  outline: none;
+  box-shadow: none;
+}
+.m-compose[data-compact-tools] .m-writing,
+.m-compose:has(.m-mentions) .m-writing {
+  --compose-leading: min(1.5rem, 44px);
+  line-height: var(--compose-leading);
+  min-height: 1lh;
+}
+.m-compose:is([data-compact-tools], :has(.m-mentions)) .m-writing[data-scroll] {
+  mask-image: none;
+}
+.m-compose:is([data-compact-tools], :has(.m-mentions))
+  .m-compose-main:has(.m-writing[data-scroll]) {
+  position: relative;
+}
+.m-compose:is([data-compact-tools], :has(.m-mentions))
+  .m-compose-main:has(.m-writing[data-scroll])::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: calc(50% - 12px);
+  width: 24px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--m-line-strong);
+}
+:root[data-platform="android"] .m-compose[data-compact-tools] {
+  padding-block: 4px calc(4px + var(--safe-bottom));
+}
+:root[data-platform="android"] .m-compose[data-compact-tools] .m-compose-main {
+  padding-block: 8px 0;
+}
+:root[data-platform="android"] .m-compose[data-compact-tools] .m-writing,
+:root[data-platform="android"] .m-compose[data-compact-tools] .m-mirror {
+  --compose-leading: min(1.25rem, 40px);
+  line-height: var(--compose-leading);
+}
+@media (max-width: 360px) {
+  .m-compose[data-issue]:not([data-compact-tools]) .m-compose-main {
+    padding-block: 4px 0;
+  }
+}
+html[data-input="keyboard"] .m-compose-tools .m-icon:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+html[data-input="keyboard"] .m-compose-tools .m-icon:focus-visible::after {
+  content: "";
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--m-ink-2);
+  pointer-events: none;
+}
+html[data-input="keyboard"] .m-compose-tools .m-send:focus-visible::after {
+  width: 34px;
+  height: 34px;
+}
+html[data-input="keyboard"]
+  .m-compose-tools
+  .m-save-label:focus-visible::after {
+  width: calc(100% - 8px);
+  border-radius: 999px;
+}
+html[data-input="keyboard"] .m-compose-tools .m-type:focus-visible {
+  outline: 2px solid var(--m-ink-2);
+  outline-offset: -2px;
+}
+html[data-input="keyboard"]
+  .m-compose
+  :is(.m-suggestions .m-row, .m-mirror):focus-visible {
+  position: relative;
+  outline: none;
+}
+html[data-input="keyboard"]
+  .m-compose
+  :is(.m-suggestions .m-row, .m-mirror):focus-visible::before {
+  content: "";
+  position: absolute;
+  inset: 2px 8px;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 2px var(--m-focus-halo),
+    0 0 0 3px var(--m-focus-glow);
+  pointer-events: none;
+}
+
+html[data-input="keyboard"] .m-compose .m-compose-main .m-writing:focus {
+  outline: none;
+  box-shadow: none;
 }

@@ -86,9 +86,96 @@ export function messageBody(value: Draft, origin: string) {
     .join("\n\n");
 }
 
-export function triggerAt(body: string, { start, end }: Caret) {
+// Freeze the routing choice on the submitted draft. A hidden checkbox
+// can be restored when Issue is turned off but never broadcasts an issue.
+export function messageRouting(value: Draft, canMirror: boolean) {
+  return value.issue
+    ? { issue: value.issue, sendToChannel: false }
+    : {
+        file_mentions: value.mentions,
+        sendToChannel: canMirror && value.mirror,
+      };
+}
+
+export function triggerAt(body: string, { start, end }: Caret, inline = "") {
   if (start !== end) return;
-  return /(?:^|\s)(@[^\s@]*|\[\[[^\]\n]*|\/[^\s/]*)$/u.exec(
-    body.slice(0, start),
-  )?.[1];
+  // A mark is part of the stored text, not a character before a typed @.
+  const before = body.slice(0, start);
+  const opening = inline ? before.lastIndexOf(inline) : -1;
+  const text = opening < 0 ? before : before.slice(opening + inline.length);
+  return /(?:^|\s)(@[^\s@]*|\[\[[^\]\n]*|\/[^\s/]*)$/u.exec(text)?.[1];
+}
+
+const block = /^(?:- \[[ xX]\] |- |\d+\. |> |## )/u;
+
+export function linePrefix(body: string, at: number) {
+  const start = at ? body.lastIndexOf("\n", at - 1) + 1 : 0;
+  const prefix = block.exec(body.slice(start))?.[0] ?? "";
+  return /^\d/u.test(prefix) ? "1. " : prefix.replace(/\[[xX]\]/u, "[ ]");
+}
+
+// Apply a block to whole lines. Keep the selection in source offsets so
+// inline chips and their identities are never split by the prefix.
+export function togglePrefix(
+  body: string,
+  { start, end }: Caret,
+  mark: string,
+) {
+  const from = start ? body.lastIndexOf("\n", start - 1) + 1 : 0;
+  const until = end > start && body[end - 1] === "\n" ? end - 1 : end;
+  const stop = body.indexOf("\n", until);
+  const to = stop < 0 ? body.length : stop;
+  const remove = linePrefix(body, start) === mark;
+  const previous =
+    from > 0 && mark === "1. "
+      ? /(?:^|\n)(\d+)\. [^\n]*$/u.exec(body.slice(0, from - 1))
+      : null;
+  let number = Number(previous?.[1] ?? 0);
+  let first = start,
+    last = end;
+  const text = body
+    .slice(from, to)
+    .split("\n")
+    .map((line, index) => {
+      const prior = block.exec(line)?.[0] ?? "";
+      const next = remove ? "" : mark === "1. " ? `${++number}. ` : mark;
+      const delta = next.length - prior.length;
+      if (!index) first = Math.max(from + next.length, start + delta);
+      last += delta;
+      return next + line.slice(prior.length);
+    })
+    .join("\n");
+  return {
+    body: body.slice(0, from) + text + body.slice(to),
+    caret: { start: first, end: Math.max(first, last) },
+  };
+}
+
+// The browser selection excludes the two outer delimiters. A marked
+// multiline selection also contains one closing/opening pair per break.
+export function toggleInline(
+  body: string,
+  { start, end }: Caret,
+  mark: string,
+) {
+  const before = body.slice(0, start);
+  const after = body.slice(end);
+  const selected = body.slice(start, end);
+  const remove = before.endsWith(mark) && after.startsWith(mark);
+  if (remove) {
+    const text = selected.replaceAll(`${mark}\n${mark}`, "\n");
+    const left = start - mark.length;
+    return {
+      body: before.slice(0, left) + text + after.slice(mark.length),
+      caret: { start: left, end: left + text.length },
+    };
+  }
+  const text = selected.replace(/[^\n]+/gu, (line) => mark + line + mark);
+  return {
+    body: before + text + after,
+    caret: {
+      start: start + (selected.startsWith("\n") ? 0 : mark.length),
+      end: start + text.length - (selected.endsWith("\n") ? 0 : mark.length),
+    },
+  };
 }

@@ -59,15 +59,38 @@ for (const kind of ["files", "data", "mixed"] as const) {
     const input = { rdbId: database };
     if (membership?.my_role) await guest(rdbCommands.leave.name, input);
     const read = () => guest(dataPullCommands.get.name, { pullRequestId });
+    const mobileSummary = async () =>
+      dataPullCommands.get.output.parse(
+        await guest(dataPullCommands.get.name, {
+          pullRequestId,
+          includeReviewState: true,
+        }),
+      );
     await owner(rdbCommands.update.name, { ...input, visibility: "public" });
     expect(await read()).toMatchObject({
       databases: [{ access: "visible", displayName: "Warehouse" }],
     });
+    const visible = await mobileSummary();
+    expect(visible.databases).toMatchObject([
+      { access: "visible", displayName: "Warehouse" },
+    ]);
+    expect(visible.reviewState?.state).toBe("open");
     await owner(rdbCommands.update.name, { ...input, visibility: "private" });
     expect(await read()).toEqual({
       dataVersion: 1,
       databases: [{ access: "restricted" }],
     });
+    const hidden = await mobileSummary();
+    expect(hidden.databases).toEqual([{ access: "restricted" }]);
+    expect(hidden.updateActivity).toBeUndefined();
+    expect(hidden.resolutionActivity).toBeUndefined();
+    expect(JSON.stringify(hidden)).not.toContain("Warehouse");
+    expect(hidden.reviewState?.awaitingApproval?.rdbIds ?? []).not.toContain(
+      database,
+    );
+    expect(hidden.reviewState?.uncountedApproval?.rdbIds ?? []).not.toContain(
+      database,
+    );
   });
 }
 

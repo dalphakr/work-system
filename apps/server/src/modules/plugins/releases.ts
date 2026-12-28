@@ -303,7 +303,10 @@ export async function recognizedTypes(
   );
 }
 
-export async function listActiveFileTypes(ctx: CommandContext) {
+export async function listActiveFileTypes(
+  ctx: CommandContext,
+  { forProjectPreview = false }: { forProjectPreview?: boolean } = {},
+) {
   const installations = await installed(ctx);
   const ranks = new Map(
     installations.map((r) => [r.plugin.id, r.plugin.typeOrder]),
@@ -317,6 +320,16 @@ export async function listActiveFileTypes(ctx: CommandContext) {
           return (
             await recognizedTypes(ctx, plugin, metadata.fileTypes)
           ).flatMap((type) => {
+            // The bundled editor also registers ordinary text and code (including
+            // WebVTT). Its registration alone must not make these custom files.
+            // Keep all custom handlers, even ones sharing a name or extension.
+            if (
+              forProjectPreview &&
+              type.kind === "file" &&
+              isBuiltin(plugin) &&
+              plugin.path === "text-editor"
+            )
+              return [];
             const { file, preview } = fileTypeEntrypoints(
               plugin,
               metadata,
@@ -379,16 +392,28 @@ export async function listActiveFileTypes(ctx: CommandContext) {
     installedAt.get(row.pluginId) ??
     0;
   rows.sort((a, b) => rank(a) - rank(b));
-  const selected = new Map<string, string>();
+  // The stable registration order breaks ties. A release preference never
+  // writes to the workspace's explicit choices, including while disabled.
+  const selected = new Map<string, (typeof rows)[number]>();
   for (const row of rows) {
     const group = key(row.kind, row.extension);
-    if (!selected.has(group) || configured.get(group) === row.pluginId)
-      selected.set(group, row.pluginId);
+    const current = selected.get(group);
+    const explicit = configured.get(group);
+    if (
+      !current ||
+      explicit === row.pluginId ||
+      (current.pluginId !== explicit && row.preferred && !current.preferred)
+    )
+      selected.set(group, row);
   }
-  return rows.map((row) => ({
-    ...row,
-    isDefault: selected.get(key(row.kind, row.extension)) === row.pluginId,
-  }));
+  return rows.map((row) => {
+    const group = key(row.kind, row.extension);
+    return {
+      ...row,
+      isDefault: selected.get(group) === row,
+      ...(configured.get(group) === row.pluginId && { explicitDefault: true }),
+    };
+  });
 }
 export async function notifyPluginManagers(
   ctx: CommandContext,

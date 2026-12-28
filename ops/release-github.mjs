@@ -82,13 +82,16 @@ export function githubRelease({ tag, commit }, output) {
       const notes = [
         "Both Mac apps require Apple silicon and macOS 15 or later.",
         "",
+        "If you use Work System 0.1.1685 or earlier to join a workspace, install the latest Work System app manually once. Future updates come directly from GitHub Releases.",
+        "",
         "If you use Work System Server 0.1.1675 or earlier, install the latest Work System Server manually once to enable automatic updates.",
         "",
         `- [Work System Server](${base}/${installers[1].file}) · Host a workspace on this Mac`,
         `- [Work System](${base}/${installers[0].file}) · Join an existing workspace`,
         `- [Source for building the Linux server](${base}/${dockerArchive}) · [SHA-256 checksums](${base}/${checksums})`,
         `- [Elastic License 2.0](${base}/LICENSE) · [NOTICE](${base}/NOTICE) · [Third-party notices](${base}/THIRD-PARTY-NOTICES.txt)`,
-        `- [CycloneDX SBOM](${base}/sbom.cdx.json) · [Corresponding sources](${base}/Work-System-Third-Party-Sources.tar.gz) · [Signed update](${base}/integrated-update.json)`,
+        `- [CycloneDX SBOM](${base}/sbom.cdx.json) · [Corresponding sources](${base}/Work-System-Third-Party-Sources.tar.gz)`,
+        `- Signed updates for [Work System](${base}/${installers[0].updateFile}) and [Work System Server](${base}/${installers[1].updateFile})`,
       ].join("\n");
       const draft = api(
         "releases",

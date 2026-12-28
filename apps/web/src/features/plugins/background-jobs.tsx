@@ -4,27 +4,114 @@ import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { createRoot, type Root } from "react-dom/client";
 import { callCommand } from "../../api";
 import { saveAttachment } from "../conversations/attachment-row";
+import { localCommand } from "../local/client";
 import { openView } from "./editor-open.ts";
 import { confirmFileAction } from "./file-action";
 import { presentOutput, validateOutputName } from "./file-output";
 import type { PluginView } from "./gateway";
+import {
+  controlJob,
+  type JobBinding,
+  type JobCommand,
+  type JobSummary,
+  jobBinding,
+  type ScopedJob,
+  snapshots,
+  verifiedSnapshots,
+} from "./job-access.ts";
 import { type JobSpec, runJobFrame } from "./job-frame";
 import { jobSession } from "./job-session";
 import type { PluginTarget } from "./location";
 import { ownView } from "./media";
 
-type Ticket = {
-  name: string;
-  label: string;
-  status: "pending" | "running" | "failed" | "ready" | "saving";
-  close: () => void;
-  save: () => void;
-};
+type Ticket = ScopedJob & { label: string };
+const listeners = new Set<() => void>();
+export function observeQueue(
+  scope: string,
+  update: () => void,
+  verifyCaller: () => Promise<void>,
+  signal: AbortSignal,
+  initial: JobSummary[],
+) {
+  signal.throwIfAborted();
+  let previous = JSON.stringify(initial);
+  let pending = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const changed = () => {
+    if (
+      pending ||
+      signal.aborted ||
+      previous === JSON.stringify(snapshots(jobs, scope))
+    )
+      return;
+    pending = true;
+    // Invalidate only after both the listener and the corresponding leases
+    // pass fresh authorization. Combine per-frame progress events.
+    timer = setTimeout(async () => {
+      const before = JSON.stringify(snapshots(jobs, scope));
+      try {
+        const rows = await verifiedSnapshots(jobs, scope, verifyCaller, signal);
+        const next = JSON.stringify(rows);
+        if (previous !== next && !signal.aborted) {
+          previous = next;
+          update();
+        }
+      } catch {
+        // A hidden or disconnected view refreshes on its next active read.
+      } finally {
+        pending = false;
+        if (before !== JSON.stringify(snapshots(jobs, scope))) changed();
+      }
+    }, 180);
+  };
+  listeners.add(changed);
+  changed();
+  signal.addEventListener(
+    "abort",
+    () => {
+      clearTimeout(timer);
+      listeners.delete(changed);
+    },
+    { once: true },
+  );
+}
+export const listQueue = (
+  scope: string,
+  verifyCaller: () => Promise<void>,
+  signal: AbortSignal,
+) => verifiedSnapshots(jobs, scope, verifyCaller, signal);
+export function commandQueue(
+  scope: string,
+  command: JobCommand,
+  caller: AbortSignal,
+  input: () => Promise<boolean>,
+  verifyCaller: () => Promise<void>,
+  recheck: () => void,
+) {
+  return controlJob(
+    jobs,
+    scope,
+    command,
+    caller,
+    input,
+    verifyCaller,
+    recheck,
+    (id) => {
+      const row = tray?.element.querySelector<HTMLElement>(
+        `[data-job-id="${id}"]`,
+      );
+      if (!row) throw Error("Open the queue again.");
+      row.scrollIntoView({ block: "nearest" });
+      row.focus({ preventScroll: true });
+    },
+  );
+}
 const jobs = new Set<Ticket>();
 let tray: { element: HTMLElement; root: Root } | undefined;
 let busy = false;
 const queue: Array<{ ticket: Ticket; run: () => Promise<void> }> = [];
 function paint() {
+  for (const changed of listeners) changed();
   if (!jobs.size) {
     if (tray) {
       const { element, root } = tray;
@@ -48,7 +135,9 @@ function paint() {
     >
       {[...jobs].map((j) => (
         <div
-          key={j.name}
+          key={j.id}
+          data-job-id={j.id}
+          tabIndex={-1}
           className="flex items-center gap-2 border-b p-3 last:border-b-0"
         >
           <div className="min-w-0 flex-1">
@@ -74,7 +163,7 @@ function paint() {
               : "Cancel"}
           </Button>
           {j.status === "ready" && (
-            <Button size="xs" onClick={j.save}>
+            <Button size="xs" onClick={() => void j.save()}>
               Save…
             </Button>
           )}
@@ -99,8 +188,10 @@ export async function schedule(
   view: PluginView,
   target: PluginTarget,
   signal: AbortSignal,
+  binding: JobBinding,
   verifySource: () => Promise<void>,
 ) {
+  const { scope } = binding;
   const file = view.hostContext.file;
   if (
     !file ||
@@ -133,15 +224,14 @@ export async function schedule(
     grant = await lease.ready;
     signal.throwIfAborted();
     session.throwIfAborted();
-    if (
-      grant.pluginId !== view.pluginId ||
-      grant.releaseId !== view.releaseId ||
-      grant.hostContext.file?.resourceUri !== file.resourceUri ||
-      !grant.hostContext.file?.writable ||
-      grant.hostContext.workspace.id !== view.hostContext.workspace.id ||
-      grant.hostContext.member.id !== view.hostContext.member.id
-    )
+    const pinned = await jobBinding(grant, target, signal, localCommand, {
+      lease: binding,
+    });
+    if (pinned.scope !== scope)
       throw Error("The project or editor changed. Reopen the file.");
+    await verifySource();
+    signal.throwIfAborted();
+    session.throwIfAborted();
     if ([...jobs].some((job) => job.name === name))
       throw Error(
         "Save or dismiss the previous job with this file name first.",
@@ -192,20 +282,45 @@ export async function schedule(
       throw Error("Project access changed. The job stopped.");
     check();
   };
-  const save = async () => {
+  // Rendering the frozen snapshot can continue while another branch is
+  // active. Only the original checkout may inspect or act on it.
+  const verifyAccess = async () => {
+    await verify();
+    const current = await jobBinding(grant, target, lifetime, localCommand, {
+      lease: binding,
+    });
+    if (current.scope !== scope)
+      throw Error("The job belongs to another checkout.");
+    check();
+  };
+  const save = async (
+    caller?: AbortSignal,
+    verifyCaller?: () => Promise<void>,
+  ) => {
+    const active = caller ? AbortSignal.any([lifetime, caller]) : lifetime;
+    const ensure = () => {
+      active.throwIfAborted();
+      check();
+    };
+    const validate = async () => {
+      ensure();
+      await Promise.all([verifyAccess(), verifyCaller?.()]);
+      ensure();
+    };
     if (!result || ticket.status !== "ready") return;
     ticket.status = "saving";
     ticket.label = "Choosing destination…";
     paint();
     try {
-      await verify();
+      await validate();
       const output = await presentOutput({
         view: grant,
+        jobCheckout: binding.checkout,
         file: result,
-        signal: lifetime,
-        project: target.fileSource === "local",
-        check,
-        verify,
+        signal: active,
+        project: target.fileSource === "local" && file.kind !== "folder",
+        check: ensure,
+        verify: validate,
         download: saveAttachment,
       });
       if (output.accepted) {
@@ -218,15 +333,24 @@ export async function schedule(
         paint();
       }
     } catch (error) {
-      fail(error);
+      if ((caller?.aborted || binding.checkout) && !lifetime.aborted) {
+        ticket.status = "ready";
+        ticket.label = "Ready to save";
+        paint();
+      } else fail(error);
     }
   };
   const ticket: Ticket = {
+    id: crypto.randomUUID(),
+    scope,
+    lifetime,
+    verify: verifyAccess,
+    task: spec.task,
     name,
     label: "Queued",
     status: "pending",
     close,
-    save: () => void save(),
+    save,
   };
   session.addEventListener("abort", close, { once: true });
   let checking = false;
@@ -254,9 +378,10 @@ export async function schedule(
         const data = await runJobFrame(
           grant.resource.text,
           spec,
-          (message) => {
+          (message, progress) => {
             if (lifetime.aborted) return;
             ticket.label = message;
+            ticket.progress = progress;
             paint();
           },
           lifetime,

@@ -7,7 +7,6 @@ import {
   EllipsisVerticalIcon,
   type LucideIcon,
   MessageCircleIcon,
-  MessageCircleMoreIcon,
   RotateCwIcon,
   WifiOffIcon,
 } from "lucide-react";
@@ -21,10 +20,10 @@ import { useApp } from "../workspace";
 
 // A retry after access is restored must recheck canPost independently.
 // A visible database is not evidence of permission to start a discussion.
-export function useDataDiscussion(data: DataChannelAddress) {
+export function useDataDiscussion(data: DataChannelAddress, enabled = true) {
   const cache = useQueryClient();
   const target = { kind: "data" as const, data };
-  const discussion = useReaderDiscussion(target);
+  const discussion = useReaderDiscussion(enabled ? target : undefined);
   const refreshDiscussion = () =>
     void cache.invalidateQueries({
       queryKey: ["chat", "discussion", target],
@@ -36,6 +35,7 @@ export function useDataDiscussion(data: DataChannelAddress) {
 export type MenuItem = MenuEntry & {
   icon?: LucideIcon;
   subtitle?: string;
+  code?: boolean;
   run: () => void;
 };
 export function MenuRows({ groups }: { groups: MenuItem[][] }) {
@@ -46,7 +46,7 @@ export function MenuRows({ groups }: { groups: MenuItem[][] }) {
         <div className="dr-menu" key={i}>
           {group.map(
             (
-              { title, subtitle, icon: Icon, disabled, selected, run },
+              { title, subtitle, code, icon: Icon, disabled, selected, run },
               index,
             ) => (
               <button
@@ -63,7 +63,9 @@ export function MenuRows({ groups }: { groups: MenuItem[][] }) {
                 {Icon && <Icon size={20} strokeWidth={1.75} aria-hidden />}
                 <span>
                   {title}
-                  {subtitle && <small>{subtitle}</small>}
+                  {subtitle && (
+                    <small>{code ? <code>{subtitle}</code> : subtitle}</small>
+                  )}
                 </span>
                 {selected && (
                   <CheckIcon size={20} strokeWidth={1.75} aria-hidden />
@@ -103,13 +105,21 @@ export function ReaderBar({
         ? [
             {
               title: label,
-              image: discussion.count ? "ellipsis.bubble" : "bubble.left",
+              image: "bubble.left",
+              count: discussion.count,
               run: discussion.open,
             },
           ]
         : []),
       ...(menu
-        ? [{ title: menu.label, image: "ellipsis", menu: menu.groups }]
+        ? [
+            {
+              title: menu.label,
+              menuTitle: title,
+              image: "ellipsis",
+              menu: menu.groups,
+            },
+          ]
         : []),
     ],
   });
@@ -141,12 +151,19 @@ export function ReaderBar({
         {context && <small>{context}</small>}
       </h1>
       {discussion && (
-        <IconButton
-          className="ab-btn"
-          label={label}
-          icon={discussion.count ? MessageCircleMoreIcon : MessageCircleIcon}
+        <button
+          className="ab-btn fr-comments"
+          type="button"
+          aria-label={label}
           onClick={discussion.open}
-        />
+        >
+          <MessageCircleIcon size={20} strokeWidth={1.75} aria-hidden />
+          {!!discussion.count && (
+            <span aria-hidden>
+              {discussion.count > 99 ? "99+" : discussion.count}
+            </span>
+          )}
+        </button>
       )}
       {menu && (
         <IconButton

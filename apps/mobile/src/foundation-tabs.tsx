@@ -5,7 +5,7 @@ import {
   HouseIcon,
   MessagesSquareIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { tabMarks, useAppleTabs } from "./ios";
 import { type Tab, tabs } from "./navigation";
 import { useApp, useChannels, useSummary } from "./workspace";
@@ -54,8 +54,43 @@ export function SystemTabs({
   root: boolean;
   overlay: boolean;
 }) {
-  const { tab, choose } = useApp();
-  useAppleTabs(tab, root, useSignals().marks, choose, overlay);
+  const { tab, choose, entryId } = useApp();
+  const [searchEntry, setSearchEntry] = useState<number>();
+  // Only an active catalog filter takes over compact iPhone navigation.
+  useLayoutEffect(() => {
+    const catalog = document.querySelector(".m-shell .fr-browser");
+    if (!catalog) {
+      setSearchEntry(undefined);
+      return;
+    }
+    function sync() {
+      const filtering = catalog?.querySelector(
+        ".dr-find[data-compact] .f-searchrow:is(:focus-within, [data-active])",
+      );
+      setSearchEntry(filtering ? entryId : undefined);
+    }
+    const activeFilter = new MutationObserver(sync);
+    activeFilter.observe(catalog, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-active", "data-compact"],
+    });
+    sync();
+    document.addEventListener("focusin", sync);
+    document.addEventListener("focusout", sync);
+    return () => {
+      activeFilter.disconnect();
+      document.removeEventListener("focusin", sync);
+      document.removeEventListener("focusout", sync);
+    };
+  }, [entryId]);
+  useAppleTabs(
+    tab,
+    root,
+    useSignals().marks,
+    choose,
+    overlay || searchEntry === entryId,
+  );
   return null;
 }
 

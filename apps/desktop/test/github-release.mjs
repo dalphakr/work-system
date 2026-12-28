@@ -17,14 +17,17 @@ import {
   manifest,
   publish,
   requirePublisher,
+  verifyUpdateSource,
 } from "../../../ops/release-assets.mjs";
 import { checkReleasePolicy } from "../../../ops/release-github.mjs";
 import { releaseVersion } from "../../../ops/release-version.mjs";
 import {
+  desktopInstallerUrl,
+  desktopUpdateFile,
+  githubDesktopUpdateFeed,
   githubUpdateFeed,
   integratedInstaller,
   integratedInstallerUrl,
-  integratedProduct,
   integratedUpdateFile,
 } from "../native/updates/manifest.mjs";
 
@@ -118,6 +121,14 @@ test("build-only packages Docker and both installers without a signing key", asy
 
 test("GitHub Latest supplies the feed and the signed version pins the installer", () => {
   assert.equal(
+    githubDesktopUpdateFeed,
+    "https://github.com/dalphakr/work-system/releases/latest/download/desktop-update.json",
+  );
+  assert.equal(
+    desktopInstallerUrl("0.1.1686"),
+    "https://github.com/dalphakr/work-system/releases/download/v0.1.1686/Work-System-macOS-arm64.dmg",
+  );
+  assert.equal(
     githubUpdateFeed,
     "https://github.com/dalphakr/work-system/releases/latest/download/integrated-update.json",
   );
@@ -131,7 +142,30 @@ test("GitHub Latest supplies the feed and the signed version pins the installer"
   );
 });
 
-test("publication binds the signed integrated feed to the exact DMG and commit", async (t) => {
+test("only publish apps with the right product, protocol and GitHub feed", () => {
+  for (const app of installers) {
+    const other = installers.find((item) => item !== app);
+    const metadata = {
+      product: app.product,
+      [app.protocol]: 1,
+      updateFeedUrl: app.feed,
+    };
+    verifyUpdateSource(app, metadata);
+    for (const change of [
+      { product: other.product },
+      { [app.protocol]: 2 },
+      { updateFeedUrl: other.feed },
+      { updateFeedUrl: "https://workspace.example/updates.json" },
+    ]) {
+      assert.throws(
+        () => verifyUpdateSource(app, { ...metadata, ...change }),
+        /Unexpected update source/,
+      );
+    }
+  }
+});
+
+test("publication binds each signed feed to its product, DMG and commit", async (t) => {
   const dir = await temp(t);
   for (const file of [
     dockerArchive,
@@ -142,43 +176,37 @@ test("publication binds the signed integrated feed to the exact DMG and commit",
     await writeFile(join(dir, file), file);
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const update = { ...candidate, publicKey };
-  const signMetadata = async (overrides = {}) => {
+  const signMetadata = async (app, overrides = {}) => {
     const data = Buffer.from(
       JSON.stringify({
         version: candidate.tag.slice(1),
         build: commit.slice(0, 12),
-        product: integratedProduct,
-        installer: integratedInstaller,
+        product: app.product,
+        installer: app.file,
         target: "darwin-arm64",
-        size: Buffer.byteLength(integratedInstaller),
-        sha256: createHash("sha256").update(integratedInstaller).digest("hex"),
+        size: Buffer.byteLength(app.file),
+        sha256: createHash("sha256").update(app.file).digest("hex"),
         ...overrides,
       }),
     );
     await writeFile(
-      join(dir, integratedUpdateFile),
+      join(dir, app.updateFile),
       JSON.stringify({
         payload: data.toString("base64"),
         signature: sign(null, data, privateKey).toString("base64"),
       }),
     );
   };
-  await assert.rejects(manifest(dir, update), { code: "ENOENT" });
-  await signMetadata();
+  for (const app of installers) {
+    await assert.rejects(manifest(dir, update), { code: "ENOENT" });
+    await signMetadata(app);
+  }
   const files = await manifest(dir, update);
   assert.deepEqual(
     files.map(({ name }) => name),
     assets.map(({ name }) => name),
   );
   const sums = await readFile(join(dir, "SHA256SUMS"), "utf8");
-  assert.ok(
-    sums.includes(
-      files.find(({ name }) => name === integratedUpdateFile).digest.slice(7) +
-        "  " +
-        integratedUpdateFile +
-        "\n",
-    ),
-  );
   await assert.rejects(
     manifest(dir, {
       ...update,
@@ -186,18 +214,28 @@ test("publication binds the signed integrated feed to the exact DMG and commit",
     }),
     /Invalid release signature/,
   );
-  for (const mismatch of [
-    { version: "0.1.9" },
-    { build: "123456789abc" },
-    { size: 2 },
-    { sha256: "a".repeat(64) },
-    { product: "app.work-system.desktop" },
-  ]) {
-    await signMetadata(mismatch);
-    await assert.rejects(
-      manifest(dir, update),
-      /Signed update|Invalid signed release/,
+  for (const app of installers) {
+    const other = installers.find((item) => item !== app);
+    const feed = files.find(({ name }) => name === app.updateFile);
+    assert.ok(
+      sums.includes(feed.digest.slice(7) + "  " + app.updateFile + "\n"),
     );
+    for (const mismatch of [
+      { version: "0.1.9" },
+      { build: "123456789abc" },
+      { size: 2 },
+      { sha256: "a".repeat(64) },
+      { product: other.product },
+      { installer: other.file },
+      { installer: undefined },
+    ]) {
+      await signMetadata(app, mismatch);
+      await assert.rejects(
+        manifest(dir, update),
+        /Signed update|Invalid signed release/,
+      );
+    }
+    await signMetadata(app);
   }
 });
 
@@ -218,13 +256,14 @@ const assets = [
   ...installers.map(({ file }) => file),
   dockerArchive,
   ...publicNotices,
+  desktopUpdateFile,
   integratedUpdateFile,
   sourceArchive,
   "SHA256SUMS",
 ].map((name, i) => ({
   name,
   size: i + 1,
-  digest: "sha256:" + String(i).repeat(64),
+  digest: "sha256:" + i.toString(16).repeat(64),
 }));
 
 const organization = { id: 112740688 };
@@ -284,16 +323,18 @@ function fakeGitHub() {
   };
   return { events, record, github };
 }
-test("build-only assets cannot create a draft", async () => {
+test("missing either signed update prevents draft creation", async () => {
   const { events, github } = fakeGitHub();
-  await assert.rejects(
-    publish(
-      github,
-      candidate,
-      assets.filter(({ name }) => name !== integratedUpdateFile),
-    ),
-    /Missing signed integrated update/,
-  );
+  for (const app of installers) {
+    await assert.rejects(
+      publish(
+        github,
+        candidate,
+        assets.filter(({ name }) => name !== app.updateFile),
+      ),
+      /Incomplete public distribution/,
+    );
+  }
   assert.deepEqual(events, []);
 });
 test("a complete verified draft is promoted once and checked as Latest", async () => {
@@ -322,7 +363,12 @@ for (const [scenario, change] of Object.entries({
       ({ name }) => name !== "THIRD-PARTY-NOTICES.txt",
     );
   },
-  missingFeed: (record) => {
+  missingDesktopFeed: (record) => {
+    record.assets = record.assets.filter(
+      ({ name }) => name !== desktopUpdateFile,
+    );
+  },
+  missingIntegratedFeed: (record) => {
     record.assets = record.assets.filter(
       ({ name }) => name !== integratedUpdateFile,
     );

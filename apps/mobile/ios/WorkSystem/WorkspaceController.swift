@@ -7,11 +7,11 @@ private final class ScriptReceiver: NSObject, WKScriptMessageHandler {
         guard message.frameInfo.isMainFrame, LocalAssets.allows(message.frameInfo.request.url),
               let text = message.body as? String,
               let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return }
-        owner?.receive(object)
+        owner?.receive(object, from: message.webView)
     }
 }
 
-final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDelegate, UIScrollViewDelegate {
     private let session = WorkspaceSession()
     private let chrome = WorkspaceChrome()
     private var pending: [String: Task<Void, Never>] = [:]
@@ -20,6 +20,19 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     private var picker: WorkspacePicker?
     private var imports = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     private var foreground = true
+    private enum Decision: String {
+        case signOut, resetContext, readAll, channelAction
+
+        var cancellation: String {
+            switch self {
+            case .signOut: return "cancelSignOut"
+            case .resetContext: return "cancelContextReset"
+            case .readAll: return "cancelReadAll"
+            case .channelAction: return "cancelChannelAction"
+            }
+        }
+    }
+    private var confirmation: (token: String, decision: Decision, alert: UIAlertController)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -48,12 +61,30 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
         browser.backgroundColor = .clear
         browser.scrollView.contentInsetAdjustmentBehavior = .never
         browser.scrollView.bounces = false
+        browser.scrollView.delegate = self
         browser.navigationDelegate = self
         browser.uiDelegate = self
         view.backgroundColor = WorkspaceChrome.canvas
         chrome.mount(in: self, browser: browser) { [weak self] message in self?.send(message) }
         session.emit = { [weak self] in self?.send($0) }
         browser.load(URLRequest(url: LocalAssets.page))
+    }
+
+    // The keyboard guide has already moved the bottom of the web view.
+    // When a restored multiline editor takes focus, WebKit can also pan its
+    // outer scroller by the keyboard height, leaving the page offscreen.
+    // The document is viewport-sized. Lists, editors and readers each scroll
+    // inside it. Preserve native zoom and its panning.
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === browser.scrollView,
+              !scrollView.isZooming, !scrollView.isZoomBouncing,
+              abs(scrollView.zoomScale - 1) < 0.001,
+              abs(scrollView.contentOffset.y) > 0.5 else { return }
+        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: 0), animated: false)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        cancelConfirmation()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -128,6 +159,9 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
 
     func pause() {
         foreground = false
+        if confirmation?.decision == .resetContext || confirmation?.decision == .channelAction {
+            cancelConfirmation()
+        }
         session.stop()
         send(["event":"pause"])
     }
@@ -146,6 +180,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     }
 
     func disconnect() {
+        cancelConfirmation()
         discardImports()
         chrome.reset()
         for task in pending.values { task.cancel() }
@@ -169,12 +204,161 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
                                     in: nil, in: .page, completionHandler: nil)
     }
 
-    func receive(_ args: [String: Any]) {
-        guard let id = args["id"] as? String, let op = args["op"] as? String else { return }
+    // The alert is owned by UIKit, leaving the selected tab, navigation
+    // controls and the browser's layout constraints in place underneath.
+    private func confirm(token: String, decision: Decision, title: String, message: String,
+                         action: String, destructive: Bool = true) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        let cancel = UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
+            self?.answerConfirmation(token: token, accepted: false)
+        }
+        alert.addAction(cancel)
+        alert.addAction(UIAlertAction(title: action, style: destructive ? .destructive : .default) { [weak self] _ in
+            self?.answerConfirmation(token: token, accepted: true)
+        })
+        if destructive { alert.preferredAction = cancel }
+        confirmation = (token, decision, alert)
+
+        // The workspace menu can still be finishing its dismissal animation.
+        if let current = presentedViewController, current.isBeingDismissed,
+           let transition = current.transitionCoordinator,
+           transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
+               self?.presentConfirmation(token: token)
+           }) { return }
+        presentConfirmation(token: token)
+    }
+
+    private func presentConfirmation(token: String) {
+        guard let prompt = confirmation, prompt.token == token else { return }
+        guard foreground, browser.window != nil, LocalAssets.allows(browser.url),
+              presentedViewController == nil, !browser.isLoading else {
+            cancelConfirmation()
+            return
+        }
+        // UIKit owns an alert’s presentation delegate. Its actions resolve
+        // user decisions. cancelConfirmation handles host-driven dismissal.
+        present(prompt.alert, animated: true)
+    }
+
+    private func answerConfirmation(token: String, accepted: Bool) {
+        guard let prompt = confirmation, prompt.token == token else { return }
+        confirmation = nil
+        let approved = accepted && foreground && browser.window != nil &&
+            LocalAssets.allows(browser.url) && !browser.isLoading
+        let key = approved ? prompt.decision.rawValue : prompt.decision.cancellation
+        send(["event": "control", "token": token, "key": key])
+    }
+
+    private func cancelConfirmation() {
+        guard let prompt = confirmation else { return }
+        answerConfirmation(token: prompt.token, accepted: false)
+        prompt.alert.dismiss(animated: false)
+    }
+
+    fileprivate func receive(_ args: [String: Any], from webView: WKWebView?) {
+        guard webView === browser, let id = args["id"] as? String, let op = args["op"] as? String else { return }
+        if op == "confirmSignOut" {
+            guard let token = args["token"] as? String, UUID(uuidString: token) != nil,
+                  let workspace = args["workspace"] as? String, !workspace.isEmpty,
+                  foreground, confirmation == nil, picker == nil,
+                  LocalAssets.allows(browser.url), browser.url?.path == LocalAssets.page.path else {
+                send(["id": id, "error": "Couldn’t show the sign-out confirmation."])
+                return
+            }
+            // Only acknowledge the request here. The one-shot control event
+            // carries the user's decision, even after a long wait.
+            send(["id": id, "value": true])
+            confirm(token: token, decision: .signOut, title: "Sign out of \(workspace)?",
+                    message: "You’ll need the workspace address and your password to sign in on this phone again.",
+                    action: "Sign out")
+            return
+        }
+        if op == "confirmReadAll" {
+            guard let token = args["token"] as? String, UUID(uuidString: token) != nil,
+                  foreground, confirmation == nil, picker == nil,
+                  LocalAssets.allows(browser.url), browser.url?.path == LocalAssets.page.path else {
+                send(["id": id, "error": "Couldn’t show the read confirmation."])
+                return
+            }
+            send(["id": id, "value": true])
+            confirm(token: token, decision: .readAll, title: "Mark everything as read?",
+                    message: "This clears unread activity and unread conversations on all your devices.",
+                    action: "Mark all as read", destructive: false)
+            return
+        }
+        if op == "confirmChannelAction" {
+            guard let token = args["token"] as? String, UUID(uuidString: token) != nil,
+                  let mode = args["mode"] as? String,
+                  let name = args["name"] as? String, !name.isEmpty,
+                  let archived = args["archived"] as? Bool,
+                  foreground, confirmation == nil, picker == nil,
+                  LocalAssets.allows(browser.url), browser.url?.path == LocalAssets.page.path else {
+                send(["id": id, "error": "Couldn’t show the channel confirmation."])
+                return
+            }
+            let title: String
+            let action: String
+            let message: String
+            switch mode {
+            case "archive" where !archived:
+                title = "Archive # \(name)?"
+                action = "Archive"
+                message = "Members can still read it. Nobody can post or reply until it’s unarchived."
+            case "unarchive" where archived:
+                title = "Unarchive # \(name)?"
+                action = "Unarchive"
+                message = "Members can post in it again."
+            case "leave":
+                title = "Leave # \(name)?"
+                action = "Leave channel"
+                message = archived
+                    ? "You won’t be in it when it’s unarchived. You can join again then."
+                    : "You’ll stop getting its messages. You can join again from Browse channels."
+            default:
+                send(["id": id, "error": "The channel changed. Open it again."])
+                return
+            }
+            send(["id": id, "value": true])
+            confirm(token: token, decision: .channelAction, title: title, message: message,
+                    action: action, destructive: mode != "unarchive")
+            return
+        }
+        if op == "confirmContextReset" {
+            // Keep workspace text and source identifiers out of the system alert.
+            let sections = ["preceding": ("Earlier", "its sources"), "body": ("Body", "the original post"),
+                            "following": ("Replies", "the replies")]
+            guard let token = args["token"] as? String, UUID(uuidString: token) != nil,
+                  let part = args["part"] as? String, let (name, source) = sections[part],
+                  let own = args["own"] as? Bool, foreground, confirmation == nil, picker == nil,
+                  LocalAssets.allows(browser.url), browser.url?.path == LocalAssets.page.path else {
+                send(["id": id, "error": "Couldn’t show the reset confirmation."])
+                return
+            }
+            let edits = own ? "Your edits" : "The edits"
+            send(["id": id, "value": true])
+            confirm(token: token, decision: .resetContext, title: "Reset the \(name) summary?",
+                    message: "\(edits) will be discarded. The summary will be rebuilt from \(source).",
+                    action: "Reset")
+            return
+        }
+        let dismissal: [String: Decision] = ["dismissSignOut": .signOut, "dismissContextReset": .resetContext,
+                                             "dismissReadAll": .readAll, "dismissChannelAction": .channelAction]
+        if let decision = dismissal[op] {
+            if let token = args["token"] as? String, let prompt = confirmation,
+               prompt.decision == decision, prompt.token == token { cancelConfirmation() }
+            send(["id": id, "value": true])
+            return
+        }
+        if ["bind", "clear", "restore", "hideBars"].contains(op) { cancelConfirmation() }
         if op == "clear" { discardImports() }
         if op == "restore" { chrome.reportInsets(force: true) }
         if op == "cancel" {
             pending.removeValue(forKey:id)?.cancel()
+            return
+        }
+        if op == "appearance", let kind = args["reader"] as? String {
+            chrome.setReaderSurface(kind)
+            send(["id": id, "value": true])
             return
         }
         if ["tabs", "bar", "hideBars", "hitAreas", "presentMenu"].contains(op) {

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -80,6 +81,13 @@ private struct Registration: Codable {
 }
 
 private final class TransportDelegate: NSObject, URLSessionDownloadDelegate {
+    private let progress: (@Sendable (Int64, Int64) -> Void)?
+
+    init(progress: (@Sendable (Int64, Int64) -> Void)? = nil) {
+        self.progress = progress
+        super.init()
+    }
+
     // URLSession owns the download URL until its async download returns. Do not
     // expose that URL or the workspace credentials to the document.
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
@@ -91,6 +99,16 @@ private final class TransportDelegate: NSObject, URLSessionDownloadDelegate {
         let limit = MediaTransfer.limit(downloadTask.response)
         if totalBytesWritten > limit || totalBytesExpectedToWrite > limit {
             downloadTask.cancel()
+            return
+        }
+        guard let progress, (downloadTask.response as? HTTPURLResponse)?.statusCode == 200,
+              totalBytesExpectedToWrite > 0, bytesWritten > 0,
+              totalBytesWritten >= bytesWritten, totalBytesWritten <= totalBytesExpectedToWrite else { return }
+        // Send the first and last count, and at most one event per percent in between.
+        let step = max(262_144, totalBytesExpectedToWrite / 100)
+        if totalBytesWritten == bytesWritten || totalBytesWritten == totalBytesExpectedToWrite ||
+           totalBytesWritten / step > (totalBytesWritten - bytesWritten) / step {
+            progress(totalBytesWritten, totalBytesExpectedToWrite)
         }
     }
 
@@ -261,7 +279,14 @@ final class WorkspaceSession {
         post.setValue("application/json", forHTTPHeaderField: "Content-Type")
         post.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         post.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (url, answer) = try await transport.download(for: post, delegate: TransportDelegate())
+        let delegate = TransportDelegate { [weak self] received, total in
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == start else { return }
+                self.emit?(["event": "mediaProgress", "token": token,
+                            "transferred": received, "total": total])
+            }
+        }
+        let (url, answer) = try await transport.download(for: post, delegate: delegate)
         // Closing the last file handle also releases the file on cancellation.
         defer { try? FileManager.default.removeItem(at: url) }
         try Task.checkCancellation()
@@ -296,6 +321,15 @@ final class WorkspaceSession {
                 registration = current
             }
             return true
+        case "homeRowsKey":
+            guard let current = registration, current.origin == origin, !current.cookie.isEmpty,
+                  let workspace = args["workspace"] as? String, !workspace.isEmpty,
+                  let member = args["member"] as? String, !member.isEmpty else {
+                throw MobileError.staleSession
+            }
+            let scope = try JSONSerialization.data(withJSONObject: [origin, workspace, member],
+                                                   options: [.withoutEscapingSlashes])
+            return SHA256.hash(data: scope).map { String(format: "%02x", $0) }.joined()
         case "clear": try clear(); return true
         case "stream":
             guard let streamId = args["stream"] as? String, let after = args["after"] as? Int else {
@@ -339,7 +373,21 @@ final class WorkspaceSession {
             message.setValue("application/json", forHTTPHeaderField: "Content-Type")
             message.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, result) = try await transport.data(for: message)
+        let data: Data
+        let result: URLResponse
+        do {
+            (data, result) = try await transport.data(for: message)
+        } catch let error as URLError {
+            // A socket pooled before suspension can be stale when opening
+            // a table. Repeat only a read whose connection failed before a
+            // response. Never retry HTTP errors, edits or session changes.
+            guard op == "command", let name = args["name"] as? String,
+                  ["table.rows", "table.describe", "table.list", "schema.list"].contains(name),
+                  error.code == .networkConnectionLost || error.code == .timedOut,
+                  generation == start, registration?.origin == origin,
+                  !Task.isCancelled else { throw error }
+            (data, result) = try await transport.data(for: message)
+        }
         try Task.checkCancellation()
         guard generation == start, let response = result as? HTTPURLResponse else {
             throw MobileError.staleSession

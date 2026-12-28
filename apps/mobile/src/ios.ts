@@ -52,9 +52,12 @@ export function tabMarks(
 }
 
 export type MenuEntry = {
+  avatar?: { initials: string; photo?: string };
+  rowSize?: "small" | "medium";
   title: string;
   subtitle?: string;
   image?: string;
+  symbolValue?: number;
   run?: () => void;
   destructive?: boolean;
   selected?: boolean;
@@ -62,6 +65,8 @@ export type MenuEntry = {
   children?: MenuEntry[][];
 };
 type Display = {
+  menuTitle?: string;
+  count?: number;
   aliases?: readonly string[];
   title: string;
   image?: string;
@@ -76,6 +81,7 @@ type NavigationBar = {
   subtitle?: string;
   root?: boolean;
   back?: () => void;
+  cancel?: boolean;
   tap?: () => void;
   action?: Display;
   menu?: MenuEntry[][];
@@ -96,7 +102,10 @@ function encoded(
         items.map((entry) => ({
           title: entry.title,
           subtitle: entry.subtitle,
+          rowSize: entry.rowSize,
           image: entry.image,
+          avatar: entry.avatar,
+          symbolValue: entry.symbolValue,
           selected: entry.selected,
           disabled: entry.disabled,
           destructive: entry.destructive,
@@ -112,6 +121,8 @@ function encoded(
   function control(action: Display, key: string) {
     return {
       title: action.title,
+      menuTitle: action.menuTitle,
+      count: action.count && action.count > 0 ? action.count : undefined,
       image: action.image,
       aliases: action.aliases,
       key: register(key, action.disabled ? undefined : action.run),
@@ -125,6 +136,7 @@ function encoded(
     subtitle: bar.subtitle,
     root: bar.root,
     back: register("back", bar.back),
+    cancel: bar.cancel,
     tap: register("tap", bar.tap),
     menu: bar.menu ? group(bar.menu) : undefined,
     aliases: bar.aliases,
@@ -141,6 +153,28 @@ const menus = new Map<
 >();
 let covered = false;
 let attached = false;
+let lifted: { token: string; row: HTMLElement; visibility: string } | undefined;
+
+// Lift one self-contained row. Menu triggers and chart regions inside a row
+// keep their own hit targets, without lifting or hiding the surrounding post.
+const liftableRow = ":is(.m-post, .f-note-row, .f-row, .f-row2, .f-post)";
+
+// UIKit lifts a snapshot. Its source is a DOM row, so preserve that row's
+// layout and scroll anchor until the native dismissal animation completes.
+function setMessageLift(token: string, hidden: boolean) {
+  if (lifted && (hidden || lifted.token === token)) {
+    lifted.row.style.visibility = lifted.visibility;
+    lifted = undefined;
+  }
+  if (!hidden || !menus.has(token) || !canInvoke(token)) return;
+  const row = document.querySelector<HTMLElement>(
+    `${liftableRow}[data-apple-menu="${CSS.escape(token)}"]`,
+  );
+  if (!row) return;
+  lifted = { token, row, visibility: row.style.visibility };
+  row.style.visibility = "hidden";
+}
+
 let presented: { token: string; target: Element } | undefined;
 
 function canInvoke(token: string) {
@@ -166,8 +200,11 @@ function listen() {
       event.token &&
       event.key &&
       canInvoke(event.token)
-    )
+    ) {
+      // Edit and reply can move focus before the dismissal animation finishes.
+      if (lifted?.token === event.token) setMessageLift(event.token, false);
       menus.get(event.token)?.invoke(event.key);
+    }
     if (count && (event.event === "insets" || event.event === "resume"))
       syncRects();
   });
@@ -207,12 +244,7 @@ export function useAppleTabs(
 ) {
   const current = useRef(choose);
   current.current = choose;
-  const state = JSON.stringify({
-    tab,
-    root,
-    overlay,
-    ...(typeof badges.home === "number" ? { badges } : { marks: badges }),
-  });
+  const lastState = useRef("");
   useLayoutEffect(() => {
     if (!appleUI) return;
     listen();
@@ -224,19 +256,38 @@ export function useAppleTabs(
     return () => {
       remove();
       covered = false;
+      lastState.current = "";
+      if (lifted) setMessageLift(lifted.token, false);
       void native("hideBars").catch(() => {});
     };
   }, []);
   useLayoutEffect(() => {
     if (!appleUI) return;
+    // Read the committed top panel. Its showModal effect can run after this
+    // one, and a different sheet can replace it without changing overlay.
+    const deleteAlert =
+      overlay &&
+      !!document.querySelector(
+        "dialog.f-dialog .m-sheet-body:not([hidden]) > .m-delete-confirm",
+      );
+    const state = JSON.stringify({
+      tab,
+      root,
+      overlay,
+      deleteAlert,
+      ...(typeof badges.home === "number" ? { badges } : { marks: badges }),
+    });
+    if (state === lastState.current) return;
+    lastState.current = state;
     if (covered !== overlay) {
+      if (lifted) setMessageLift(lifted.token, false);
       previous = "";
       presented = undefined;
     }
     covered = overlay;
     syncRects();
     void native("tabs", JSON.parse(state)).catch(() => {});
-  }, [state, overlay]);
+  });
 }
 
 /** Only visible, clipped source rectangles enter the native interaction. */
@@ -259,8 +310,14 @@ function sourceRect(item: Element) {
     port?.right ?? Infinity,
     ox + (viewport?.width ?? innerWidth),
   );
+  // The visible body owns taps below the author line, including first-line
+  // links. Keep the native menu hit area in sync with the web hit test.
+  const byline = item.classList.contains("m-when")
+    ? item.closest(".m-byline")?.getBoundingClientRect()
+    : undefined;
   const bottom = Math.min(
     rect.bottom,
+    byline?.bottom ?? Infinity,
     port?.bottom ?? Infinity,
     oy + (viewport?.height ?? innerHeight),
   );
@@ -273,6 +330,14 @@ function sourceRect(item: Element) {
     y: (top - oy) * scale,
     w: (right - left) * scale,
     h: (bottom - top) * scale,
+    post:
+      item.matches(liftableRow) && item.hasAttribute("data-apple-menu")
+        ? {
+            clippedTop: top > rect.top,
+            clippedBottom: bottom < rect.bottom,
+            fullGutter: !item.classList.contains("m-post"),
+          }
+        : undefined,
   };
 }
 
@@ -301,6 +366,9 @@ function syncRects() {
           for (const node of item.querySelectorAll(
             "a,input,textarea,button,video,audio,pre,select,img,summary,[contenteditable],[data-apple-trigger]",
           )) {
+            // A keyboard and VoiceOver target may cover the entire plot.
+            // Its own hold still belongs to the plot, never to the parent post.
+            if (node.getAttribute("data-context-control") === token) continue;
             if (
               !node.hasAttribute("data-apple-trigger") &&
               node.closest(".m-byline,.m-avatar")
@@ -310,7 +378,12 @@ function syncRects() {
             if (r) exclude.push([r.x, r.y, r.w, r.h]);
           }
         }
-        areas.push({ token, ...rect, exclude, trigger });
+        areas.push({
+          token,
+          ...rect,
+          exclude,
+          trigger,
+        });
       }
     }
     const current = JSON.stringify(areas);
@@ -323,6 +396,7 @@ function syncRects() {
 }
 if (appleUI) {
   Object.assign(window, {
+    workSystemMessageLift: setMessageLift,
     workSystemContext: (token: string) =>
       canInvoke(token) ? (menus.get(token)?.value ?? null) : null,
   });
@@ -397,6 +471,7 @@ function observeSource(token: string) {
   syncRects();
   return () => {
     if (presented?.token === token) presented = undefined;
+    if (lifted?.token === token) setMessageLift(token, false);
     if (!--count) {
       document.removeEventListener("scroll", syncRects, true);
       window.removeEventListener("resize", syncRects);

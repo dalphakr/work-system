@@ -64,6 +64,7 @@ import {
 } from "../local/project-events";
 import { createAppPicker } from "./app-picker";
 import { blockWrite, fileBlockInput } from "./block-input";
+import { requestCompanion } from "./companion-request";
 import { customFileRequest, type ShowCustomFile } from "./custom-file-request";
 import { diskConflict, resolveConflict } from "./disk-conflict";
 import { displayOptions } from "./display-options";
@@ -104,6 +105,8 @@ import {
 } from "./gateway";
 import captureInput from "./guest-input.js?raw";
 import { isIssueReference, readFileIssue } from "./issue-reference";
+import { type JobBinding, jobBinding, jobFile } from "./job-access.ts";
+import { jobSession } from "./job-session";
 import {
   classify,
   fileMetadataTarget,
@@ -115,6 +118,7 @@ import { mediaUrl } from "./media";
 import { mediaSurface } from "./media-surface";
 import { observedPaste } from "./observed-paste";
 import { openaiCompatScript } from "./openai-compat-script";
+import { withOpenaiFallback } from "./openai-compat-transport";
 import { watchFilePage } from "./page-position";
 import { documentPickerData } from "./picker-data";
 import {
@@ -360,13 +364,19 @@ export function mountBridge(
   function observeInput(message: MessageEvent) {
     if (
       message.origin !== "null" ||
-      (message.data?.customFileActivation !== token &&
+      (message.data?.assetDismiss !== token &&
+        message.data?.customFileActivation !== token &&
         message.data?.rowBinding !== token &&
         message.data?.inputActivation !== token) ||
       message.source !== guestWindow()
     )
       return;
-    if (message.data?.customFileActivation === token) creation.observeClick();
+    if (message.data?.assetDismiss === token) host.assets?.click(undefined);
+    if (message.data?.customFileActivation === token) {
+      const choice = message.data.assetChoice;
+      host.assets?.click(choice?.uri, choice?.label);
+      if (!choice) creation.observeClick();
+    }
     if (message.data?.inputActivation === token) {
       inputTimes = [...recentInputs(), performance.now()];
       for (const wake of inputWaiters) wake();
@@ -680,7 +690,7 @@ export function mountBridge(
     void bridge
       .sendSandboxResourceReady({
         html: resourceDocument(
-          `<script data-blocks="${!!blockFile}" data-binding="${token}" data-depth="${depth}" data-posted-image="${!!postedImage}" data-comments="${!embedded && target.entrypoint === "file" && !!view.hostContext.file && "projectId" in view.hostContext.file}">${captureInput}</script>` +
+          `<script data-asset-picker="${!!host.assets}" data-blocks="${!!blockFile}" data-binding="${token}" data-depth="${depth}" data-posted-image="${!!postedImage}" data-comments="${!embedded && target.entrypoint === "file" && !!view.hostContext.file && "projectId" in view.hostContext.file}">${captureInput}</script>` +
             (deferPages
               ? `<meta name="work-system-deferred-frame-pages">${framePageScript}`
               : "") +
@@ -1191,8 +1201,15 @@ export function mountBridge(
   const selectedBundles = new Map<string, ProjectFile>();
   async function readResource(uri: string, withDraft = false) {
     ready();
+    const picked =
+      !!workspaceFiles &&
+      !withinAttached(uri) &&
+      !!host.assets?.take(uri) &&
+      focused() &&
+      !document.hidden &&
+      !!frame.getClientRects().length;
     if (workspaceFiles && uri !== documentUri) {
-      await workspaceFiles.restore(uri, controller.signal);
+      await workspaceFiles.restore(uri, controller.signal, picked);
       ready();
     }
     if (
@@ -1249,8 +1266,14 @@ export function mountBridge(
         original?._meta,
       );
     }
-    if (result.contents.some((item) => item.uri === uri))
+    if (result.contents.some((item) => item.uri === uri)) {
       access.recordRead(uri);
+      try {
+        workspaceFiles?.readSelected(uri, picked);
+      } catch {
+        events.actionFailed?.("Choose the file again after reopening.");
+      }
+    }
     return withDraft ? { ...result, ...recovery } : result;
   }
   function readDocument(uri: string, withDraft = false) {
@@ -1372,6 +1395,7 @@ export function mountBridge(
           if (
             method === "openai/resources/write" ||
             method === "work-system/resources/writeBatch" ||
+            method === "work-system/files/writeCompanion" ||
             method === "work-system/sqlite.exec"
           ) {
             await access.confirmWriteReply(method, request.params);
@@ -1549,6 +1573,24 @@ export function mountBridge(
       throw new CommandError("forbidden", "Open a project file first.", 403);
     return workspaceFiles;
   }
+  for (const action of ["companions", "writeCompanion"] as const) {
+    handle(`work-system/files/${action}`, async (params, signal) => {
+      fileOperations();
+      const active = AbortSignal.any([signal, controller.signal]);
+      if (observer?.get()?.state === "sourceChanged")
+        throw new CommandError("conflict", "The project changed.", 409);
+      const reply = await requestCompanion(
+        view,
+        target,
+        action === "writeCompanion",
+        params,
+        (name, input) => localCommand(name, input, active),
+      );
+      active.throwIfAborted();
+      if ("etag" in reply && observing(reply.uri)) observer?.record(reply.etag);
+      return reply;
+    });
+  }
   handle("work-system/storage/read", (params) => fileOperations().read(params));
   handle("work-system/storage/write", (params) =>
     fileOperations().write(params),
@@ -1646,8 +1688,9 @@ export function mountBridge(
         403,
       );
   };
-  async function verifyFile(signal: AbortSignal) {
+  async function verifyFile(signal: AbortSignal, purpose?: "menu") {
     activeFile();
+    const writable = fileHostContext.file?.writable;
     const status = await callCommand(
       pluginCommands.viewStatus,
       { viewId },
@@ -1657,6 +1700,16 @@ export function mountBridge(
       throw new CommandError("forbidden", "The file is unavailable.", 403);
     signal.throwIfAborted();
     activeFile();
+    // A file can remain readable after its write grant is revoked. The guest
+    // decides which commands are safe when it receives the reduced context.
+    if (purpose === "menu" && writable) {
+      const mounted = access.get();
+      if (mounted.state !== "active" || !mounted.writable || !status.writable) {
+        if (mounted.state === "active" && mounted.writable)
+          await access.refresh();
+        throw new CommandError("read_only", "This file is read-only.", 403);
+      }
+    }
     return status;
   }
   let menuRevision = 0;
@@ -1668,8 +1721,9 @@ export function mountBridge(
     const data = parseCommandInput(fileMenuSchema, params);
     if (data.revision <= menuRevision) return {};
     menuRevision = data.revision;
+    const menuWritable = fileHostContext.file?.writable;
     const invoke = async (id: string, value?: number) => {
-      const activeFile = await verifyFile(controller.signal);
+      const activeFile = await verifyFile(controller.signal, "menu");
       if (!events.fileMenu) return;
       if (menuRevision !== data.revision) {
         events.actionFailed?.("The document changed. Open its menu again.");
@@ -1681,7 +1735,9 @@ export function mountBridge(
       if (id === ":copy" && !data.copy) return;
       const item = data.items.find((item) => item.id === id);
       if (!id.startsWith(":") && (!item || item.disabled)) return;
-      if (item?.counter) {
+      // A menu counter describes the current selection. Only standalone
+      // numeric inputs accept a value from the host.
+      if (item?.counter && !item.menu) {
         if (
           value === undefined ||
           !Number.isSafeInteger(value) ||
@@ -1714,6 +1770,12 @@ export function mountBridge(
       viewId: view.viewId,
       data,
       invoke: (id, value) => {
+        // The old menu can remain visible until the guest republishes.
+        if (menuWritable && !fileHostContext.file?.writable) {
+          events.actionFailed?.("The document changed. Open its menu again.");
+          return;
+        }
+        if (id === ":save" && !menuWritable) return;
         void invoke(id, value).catch(() => {
           if (!controller.signal.aborted)
             events.actionFailed?.("Couldn’t complete the file action.");
@@ -1755,6 +1817,133 @@ export function mountBridge(
       presenting = false;
     }
   });
+  let watchingJobs = false;
+  const jobContext = () => {
+    activeFile();
+    const status = access.get();
+    if (
+      embedded ||
+      status.state !== "active" ||
+      !status.writable ||
+      observer?.get()?.state === "sourceChanged"
+    )
+      throw new CommandError(
+        "forbidden",
+        "Open the active writable file.",
+        403,
+      );
+    jobFile(view, target);
+  };
+  const jobSignal = (signal: AbortSignal) =>
+    AbortSignal.any([
+      signal,
+      controller.signal,
+      jobSession(view.hostContext.workspace.id, view.hostContext.member.id),
+    ]);
+  async function currentJobFile(active: AbortSignal) {
+    jobContext();
+    const uri = host.sourceUri();
+    const binding = await jobBinding(view, target, active, localCommand, {
+      documentUri: uri,
+    });
+    if (uri !== host.sourceUri())
+      throw new CommandError("conflict", "The open document changed.", 409);
+    jobContext();
+    return binding;
+  }
+  async function verifyJobs(active: AbortSignal, binding: JobBinding) {
+    const status = await verifyFile(active);
+    if (
+      !status.writable ||
+      (await currentJobFile(active)).scope !== binding.scope
+    )
+      throw new CommandError(
+        "forbidden",
+        "The active checkout or file permissions changed.",
+        403,
+      );
+  }
+  handle("work-system/jobs/list", async (params, signal) => {
+    parseCommandInput(z.strictObject({}), params);
+    const active = jobSignal(signal);
+    const binding = await currentJobFile(active);
+    const { listQueue, observeQueue } = await import("./background-jobs");
+    const rows = await listQueue(
+      binding.scope,
+      () => verifyJobs(active, binding),
+      active,
+    );
+    jobContext();
+    if (!watchingJobs) {
+      watchingJobs = true;
+      const life = jobSignal(controller.signal);
+      observeQueue(
+        binding.scope,
+        () => {
+          jobContext();
+          void extensions
+            .notification({
+              method: "work-system/notifications/jobs-changed",
+              params: {},
+            })
+            .catch(() => {});
+        },
+        () => verifyJobs(life, binding),
+        life,
+        rows,
+      );
+    }
+    return { jobs: rows };
+  });
+  handle("work-system/jobs/action", async (params, signal) => {
+    const command = parseCommandInput(
+      z.strictObject({
+        action: z.enum(["open", "save", "cancel"]),
+        id: z.uuid(),
+      }),
+      params,
+    );
+    jobContext();
+    const active = jobSignal(signal);
+    if (presenting)
+      throw new CommandError(
+        "forbidden",
+        "Finish the current operation first.",
+        403,
+      );
+    presenting = true;
+    try {
+      const binding = await currentJobFile(active);
+      const { commandQueue } = await import("./background-jobs");
+      await commandQueue(
+        binding.scope,
+        command,
+        active,
+        async () => (await takeInput()) && focused(),
+        async () => {
+          if (observer && (await observer.check())?.state === "sourceChanged")
+            throw new CommandError(
+              "conflict",
+              "The project changed. Reopen the file first.",
+              409,
+            );
+          await verifyJobs(active, binding);
+        },
+        () => {
+          jobContext();
+          if (!focused())
+            throw new CommandError(
+              "forbidden",
+              "Click the job in the active file.",
+              403,
+            );
+        },
+      );
+      return { accepted: true };
+    } finally {
+      presenting = false;
+    }
+  });
   handle("work-system/jobs/start", async (params, signal) => {
     const job = parseCommandInput(
       z.strictObject({
@@ -1772,31 +1961,22 @@ export function mountBridge(
       }),
       params,
     );
-    activeFile();
-    const active = AbortSignal.any([controller.signal, signal]);
-    if (
-      presenting ||
-      view.hostViewId ||
-      !attached?.writable ||
-      target.source !== "installed"
-    )
+    jobContext();
+    const active = jobSignal(signal);
+    if (presenting)
       throw new CommandError(
         "forbidden",
-        "Open the writable project to start a job.",
+        "Finish the current operation first.",
         403,
       );
     presenting = true;
     try {
+      const binding = await currentJobFile(active);
       const { schedule } = await import("./background-jobs");
       return {
-        accepted: await schedule(job, view, target, active, async () => {
-          if (!(await verifyFile(active)).writable)
-            throw new CommandError(
-              "forbidden",
-              "The file is no longer writable.",
-              403,
-            );
-        }),
+        accepted: await schedule(job, view, target, active, binding, () =>
+          verifyJobs(active, binding),
+        ),
       };
     } finally {
       presenting = false;
@@ -1817,11 +1997,10 @@ export function mountBridge(
       );
       ready();
       try {
-        workspaceFiles?.selected(
-          files
-            .filter((file) => !selectedBundles.has(file.fileId))
-            .map((file) => file.fileId),
-        );
+        const choices = files
+          .filter((file) => !selectedBundles.has(file.fileId))
+          .map((file) => file.fileId);
+        workspaceFiles?.selected(choices);
       } catch {
         events.actionFailed?.(
           "The files are available this time. Choose them again after reopening.",
@@ -3390,9 +3569,11 @@ export function mountBridge(
   });
   void bridge
     .connect(
-      embedded
-        ? embedTransport(embedded.port)
-        : new PostMessageTransport(peer, peer),
+      withOpenaiFallback(
+        embedded
+          ? embedTransport(embedded.port)
+          : new PostMessageTransport(peer, peer),
+      ),
     )
     .then(() => {
       if (controller.signal.aborted) return;

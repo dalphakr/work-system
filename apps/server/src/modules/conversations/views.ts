@@ -118,6 +118,7 @@ export async function threadViews(
   const replies = await ctx.db
     .select({
       id: ranked.parentId,
+      latest: sql<string>`max(${ranked.latest})`.mapWith(threads.createdAt),
       total: sql<number>`sum(${ranked.total})`.mapWith(Number),
       authorIds: sql<string[]>`array_to_json((array_agg(${ranked.authorId}
         order by ${ranked.latest} desc, ${ranked.authorId})
@@ -318,6 +319,9 @@ export async function threadViews(
             }
           : null,
       replyCount: replyActivity?.total ?? 0,
+      ...(filter?.excludePrivateThreads && {
+        lastReplyAt: replyActivity?.latest ?? null,
+      }),
       replyAuthorIds: replyActivity?.authorIds ?? [],
       replyAuthors: (replyActivity?.authors ?? []).map(
         ({ authorId, cloudAgentId, githubAuthor, alias }) => ({

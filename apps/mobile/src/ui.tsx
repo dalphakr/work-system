@@ -46,18 +46,32 @@ export function IconButton({
   );
 }
 
-function AvatarImage({ url, initials }: { url: string; initials: string }) {
+export function useAvatarData(url?: string | null) {
   const { api } = useApp();
   const image = useQuery({
+    enabled: !!url && /^\/api\/avatars\/[\w-]+(?:\?v=[\da-f]+)?$/.test(url),
     queryKey: ["avatar", url],
     queryFn: ({ signal }) =>
       native<string>("avatar", { origin: api.origin, path: url }, signal),
     staleTime: Infinity,
   });
-  return image.data && image.isSuccess ? (
-    <img src={image.data} alt="" />
-  ) : (
-    initials
+  return image.isSuccess ? image.data : undefined;
+}
+
+function AvatarImage({ url, initials }: { url: string; initials: string }) {
+  const data = useAvatarData(url);
+  return data ? <img src={data} alt="" /> : initials;
+}
+
+export function avatarInitials(name: string) {
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((s) => Array.from(s)[0])
+      .join("")
+      .toUpperCase() || "?"
   );
 }
 
@@ -70,24 +84,14 @@ export function Avatar({
   url?: string | null;
   size?: number;
 }) {
-  const initials = name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((s) => Array.from(s)[0])
-    .join("")
-    .toUpperCase();
+  const initials = avatarInitials(name);
   return (
     <span
       aria-hidden="true"
       className="f-avatar"
       style={{ width: size, height: size, fontSize: Math.max(9, size * 0.36) }}
     >
-      {url && /^\/api\/avatars\/[\w-]+(?:\?v=[\da-f]+)?$/.test(url) ? (
-        <AvatarImage url={url} initials={initials || "?"} />
-      ) : (
-        initials || "?"
-      )}
+      {url ? <AvatarImage url={url} initials={initials} /> : initials}
     </span>
   );
 }
@@ -234,6 +238,7 @@ export function Filter({
   value,
   onChange,
   placeholder = "Search",
+  enterKeyHint = "search",
   initial = false,
   label,
   onSubmit,
@@ -242,6 +247,7 @@ export function Filter({
   onChange: (v: string) => void;
   placeholder?: string;
   initial?: boolean;
+  enterKeyHint?: "search" | "done";
   label?: string;
   onSubmit?: () => void;
 }) {
@@ -266,16 +272,21 @@ export function Filter({
           ref={ref}
           value={value}
           type="search"
-          enterKeyHint="search"
+          enterKeyHint={enterKeyHint}
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
           aria-label={label ?? placeholder}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing && onSubmit) {
+            if (
+              e.key === "Enter" &&
+              !e.nativeEvent.isComposing &&
+              e.nativeEvent.keyCode !== 229 &&
+              (onSubmit || enterKeyHint === "done")
+            ) {
               e.preventDefault();
-              onSubmit();
+              onSubmit?.();
               e.currentTarget.blur();
             }
           }}
@@ -344,6 +355,7 @@ export function Header({
   icon: Icon,
   action,
   onBack,
+  cancel,
   onTitle,
   menu,
 }: {
@@ -352,6 +364,7 @@ export function Header({
   icon?: LucideIcon;
   action?: ReactNode;
   onBack?: () => void;
+  cancel?: boolean;
   onTitle?: () => void;
   menu?: MenuEntry[][];
 }) {
@@ -373,6 +386,7 @@ export function Header({
     title,
     subtitle: context,
     back: onBack ?? back,
+    cancel,
     tap: onTitle,
     action: control
       ? {
@@ -400,8 +414,8 @@ export function Header({
     <header className="f-appbar">
       <IconButton
         className="ab-btn"
-        label="Back"
-        icon={ArrowLeftIcon}
+        label={cancel ? "Cancel" : "Back"}
+        icon={cancel ? XIcon : ArrowLeftIcon}
         onClick={onBack ?? back}
       />
       {onTitle ? (
@@ -437,11 +451,87 @@ export function Page({
   const own = useRef<HTMLDivElement>(null);
   const ref = scrollRef ?? own;
   useLayoutEffect(() => {
+    const list = ref.current;
+    if (!appleUI || !list?.matches(".m-shell[data-root] > .m-page > .m-scroll"))
+      return;
+    // The viewport changes when UIKit moves the shared web view between tabs.
+    // Compute both edges from this list, including the first frame after layout.
+    let previous = -1;
+    let previousStart = -1;
+    const update = () => {
+      const extent = Math.max(0, list.scrollHeight - list.clientHeight);
+      const top = Math.min(extent, Math.max(0, list.scrollTop));
+      const start = Math.min(top / 12, 1);
+      if (previousStart !== start) {
+        previousStart = start;
+        list.style.setProperty("--list-start", String(start));
+      }
+      const next = Math.min(1, (extent - top) / 12);
+      if (previous === next) return;
+      previous = next;
+      list.style.setProperty("--list-end", String(next));
+    };
+    const size = new ResizeObserver(update);
+    const sync = () => {
+      size.disconnect();
+      size.observe(list);
+      for (const row of list.children) size.observe(row);
+      update();
+    };
+    const rows = new MutationObserver(sync);
+    rows.observe(list, { childList: true });
+    list.addEventListener("scroll", update, { passive: true });
+    sync();
+    return () => {
+      size.disconnect();
+      rows.disconnect();
+      list.removeEventListener("scroll", update);
+      list.style.removeProperty("--list-start");
+      list.style.removeProperty("--list-end");
+    };
+  }, [ref, entryId]);
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el || customScroll) return;
-    el.scrollTop = scroll.get(entryId) ?? 0;
+    const saved = scroll.get(entryId) ?? 0;
+    el.scrollTop = saved;
+    // After a tab switch the list may initially contain only a loading row.
+    // Keep the saved offset until the rows arrive, unless the user takes over.
+    if (saved - el.scrollTop < 1)
+      return () => {
+        scroll.set(entryId, el.scrollTop);
+      };
+    const stop = new AbortController();
+    const size = new ResizeObserver(restore);
+    const rows = new MutationObserver(track);
+    function done() {
+      size.disconnect();
+      rows.disconnect();
+      stop.abort();
+    }
+    function restore() {
+      if (stop.signal.aborted || !el) return;
+      el.scrollTop = saved;
+      if (saved - el.scrollTop < 1) done();
+    }
+    function track() {
+      if (stop.signal.aborted || !el) return;
+      size.disconnect();
+      size.observe(el);
+      for (const child of el.children) size.observe(child);
+      restore();
+    }
+    for (const kind of ["pointerdown", "wheel", "keydown"])
+      el.addEventListener(kind, done, {
+        capture: true,
+        passive: true,
+        signal: stop.signal,
+      });
+    rows.observe(el, { childList: true });
+    track();
     return () => {
-      scroll.set(entryId, el.scrollTop);
+      scroll.set(entryId, stop.signal.aborted ? el.scrollTop : saved);
+      done();
     };
   }, [entryId, ref, scroll, customScroll]);
   return (
@@ -463,6 +553,7 @@ export type SheetContent = {
   title: string;
   body: ReactNode;
   large?: boolean;
+  fullScreen?: boolean;
   dialog?: boolean;
   subtitle?: string;
 };
@@ -481,6 +572,14 @@ export function Sheet({
     const el = layer.current;
     if (!el) return;
     el.showModal();
+    // After typing, showModal() can transfer the editor's focus indicator
+    // to the first command. Touch opened the sheet, not that command.
+    if (
+      document.documentElement.dataset.input === "touch" &&
+      el.querySelector("button:focus:not([autofocus])")
+    ) {
+      el.focus({ preventScroll: true });
+    }
     return () => el.close();
   }, []);
   const sheet = sheets.at(-1);
@@ -510,6 +609,7 @@ export function Sheet({
   return (
     <dialog
       className={sheet.dialog ? "m-sheet f-dialog in" : "m-sheet"}
+      data-full-screen={sheet.fullScreen || undefined}
       ref={layer}
       aria-labelledby="m-sheet-title"
       onKeyDown={(event) => {

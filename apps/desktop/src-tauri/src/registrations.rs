@@ -1,6 +1,8 @@
 mod credential_io;
+mod order;
 use crate::{native_request, Session};
 pub(crate) use credential_io::UNAVAILABLE as CREDENTIAL_UNAVAILABLE;
+pub(crate) use order::initialize as initialize_order;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -16,7 +18,7 @@ extern "C" {
     fn ws_registrations_free(data: *mut c_char);
 }
 static VAULT: Mutex<()> = Mutex::new(());
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub struct Key {
     pub origin: String,
@@ -108,8 +110,18 @@ fn decode<T: serde::de::DeserializeOwned>(raw: *mut c_char) -> Result<T, String>
     result
 }
 
-pub fn list() -> Result<Vec<Summary>, String> {
+// Recovery must verify its destination before a missing source can lose its rank.
+pub(crate) fn attributes() -> Result<Vec<Summary>, String> {
     credential_io::run(|| decode(unsafe { ws_registration_list() }))
+}
+
+pub fn list() -> Result<Vec<Summary>, String> {
+    // Serialize the attribute snapshot and its ordering with committed removals.
+    // This lock never takes VAULT, which may already be held by the caller.
+    let mut order = order::lock();
+    let mut rows = attributes()?;
+    order.reconcile(&mut rows);
+    Ok(rows)
 }
 
 // Access denied is not a missing item. In particular it must not permit a
@@ -189,12 +201,16 @@ fn write(key: &Key, row: Option<&Record>) -> Result<(), String> {
         Ok(())
     })
 }
+pub(crate) fn menu_rows(rows: &[Summary]) -> Vec<Value> {
+    rows.iter().map(Summary::menu_row).collect()
+}
+
 // Other registrations supply a login hint and key to their origin's native host.
 // Their session cookies stay in the vault.
 pub fn registration_bootstrap(origin: &str) -> (Vec<Value>, Vec<Value>) {
     let rows = list().unwrap_or_default();
     // Reuse the same ordered attributes. The menu must never receive a slot or device key.
-    let menu = rows.iter().map(Summary::menu_row).collect();
+    let menu = menu_rows(&rows);
     let devices = rows
         .into_iter()
         .filter(|row| row.key.origin == origin)
@@ -271,7 +287,9 @@ pub fn remember(record: &Record) -> Result<(), String> {
             write(&old.key, Some(&old))?;
         }
     }
-    write(&record.key, Some(&record))
+    write(&record.key, Some(&record))?;
+    order::lock().append(&record.key);
+    Ok(())
 }
 pub fn expire(key: &Key, slot: &str, cookie: &str) -> Result<(), String> {
     let _lock = VAULT
@@ -328,11 +346,14 @@ pub fn rename(key: &Key, workspace_name: &str) -> Result<bool, String> {
         .map_err(|_| "Registration store unavailable.")?;
     rename_in_store(key, workspace_name, list, read, |k, r| write(k, Some(r)))
 }
-pub fn delete(key: &Key) -> Result<(), String> {
+pub fn delete(key: &Key, replacement: Option<Key>) -> Result<(), String> {
     let _lock = VAULT
         .lock()
         .map_err(|_| "Registration store unavailable.")?;
-    write(key, None)
+    let mut order = order::lock();
+    write(key, None)?;
+    order.remove(key, replacement);
+    Ok(())
 }
 pub fn find(key: &Key) -> Result<Record, String> {
     match read(key) {
@@ -469,8 +490,10 @@ pub fn bind_session(window: &WebviewWindow, member: Option<&str>) -> Result<(), 
         return Ok(());
     }
     let mut watchers = Vec::new();
-    let mut order = Vec::new();
-    for row in list()? {
+    let rows = list()?;
+    // A missing unread subscription must not remove a saved menu row or shift shortcuts.
+    let order = menu_rows(&rows);
+    for row in &rows {
         // Restore other unread subscriptions only after the active session is bound, without UI.
         if row.key != record.key {
             let mut watcher = match read(&row.key) {
@@ -483,11 +506,12 @@ pub fn bind_session(window: &WebviewWindow, member: Option<&str>) -> Result<(), 
             watcher.document_device_bound = false;
             watchers.push(watcher);
         }
-        order.push(row.key);
     }
     let mut guard = session.lock().map_err(|_| "Workspace unavailable.")?;
     if let Some(host) = guard.as_mut() {
-        host.send(json!({"type":"restore","records":watchers,"order":order}))?;
+        host.send(json!({
+            "type": "restore", "active": record.key, "records": watchers, "order": order,
+        }))?;
         host.unread_restored = true;
     }
     Ok(())

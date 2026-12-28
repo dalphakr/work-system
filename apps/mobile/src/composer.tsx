@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { fileMentionTokens } from "@work-system/markdown/file-mentions";
 import {
   conversationCommands as c,
@@ -9,46 +8,68 @@ import {
   BoldIcon,
   CameraIcon,
   CheckIcon,
-  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CircleAlertIcon,
   CodeIcon,
+  FileTextIcon,
   FolderClosedIcon,
-  ImageIcon,
+  FolderIcon,
+  ImagesIcon,
   ItalicIcon,
   LinkIcon,
   ListChecksIcon,
   ListIcon,
   ListOrderedIcon,
   ListTodoIcon,
-  MessageCircleIcon,
-  PaperclipIcon,
+  PencilIcon,
   PlusIcon,
   QuoteIcon,
   SendHorizontalIcon,
+  SquareCodeIcon,
   StrikethroughIcon,
   TypeIcon,
 } from "lucide-react";
 import {
   type ReactNode,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { type Channel, refreshChat, type Thread } from "./api";
+import { type Channel, type Thread, unavailable } from "./api";
 import { Deliveries, useDelivery } from "./composer-delivery";
-import { paintEditor, readEditor, selectEditor } from "./composer-editor";
+import {
+  editorMark,
+  paintEditor,
+  readEditor,
+  selectEditor,
+} from "./composer-editor";
+import { ComposerIssueFields } from "./composer-issue";
+import {
+  formatSlots,
+  revealSuggestion,
+  revealTool,
+  useComposerLayout,
+} from "./composer-layout";
 import { Mentions } from "./composer-mentions";
 import { FilePicker, IssueSettings, LinkPrompt } from "./composer-options";
 import {
   type Caret,
   escapeText,
+  linePrefix,
   messageBody,
+  messageRouting,
+  toggleInline,
+  togglePrefix,
   tokens,
   triggerAt,
   visibleText,
 } from "./composer-text";
 import { UploadStrip, useUploads } from "./composer-uploads";
+import { inPickerOrder } from "./composer-uploads-state";
 import type { Discussion } from "./discussion";
 import { hasStorageError, watchStorage } from "./draft-storage";
 import {
@@ -59,11 +80,15 @@ import {
   reconcileFiles,
   saveDraft,
 } from "./drafts";
+import { withFailureTitle } from "./failure-text";
+import { MenuRow } from "./foundation-list";
 import { useAppleContext } from "./ios";
-import { pickFiles, randomId } from "./native";
+import { type MessageEdits, useEditSave } from "./message-edit";
+import { canEdit } from "./message-menu";
+import { appleUI, pickFiles, randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
-import { Group, IconButton, Problem, Row } from "./ui";
-import { useApp, useProjects, useTask } from "./workspace";
+import { IconButton, Row, State } from "./ui";
+import { useApp, useProjects, useRead } from "./workspace";
 import "./composer.css";
 
 export { IssueSettings };
@@ -72,6 +97,7 @@ type Props = {
   channel?: Channel | null;
   parent?: Thread;
   edit?: Thread;
+  edits?: MessageEdits;
   focus?: boolean;
   onSent: Sent;
   cancel?: () => void;
@@ -79,6 +105,7 @@ type Props = {
   discussion?: Discussion;
   canPost?: boolean;
   visibleIds?: readonly string[];
+  previousReplyAt?: string;
   onPending?: () => void;
   underPullRequest?: boolean;
 };
@@ -96,11 +123,81 @@ const options = [
     name: "Code block",
     text: "\x60\x60\x60\n",
     end: "\n\x60\x60\x60",
-    icon: CodeIcon,
+    icon: SquareCodeIcon,
   },
   { name: "Checklist", text: "- [ ] ", icon: ListChecksIcon },
   { name: "Heading", text: "## ", icon: TypeIcon },
 ];
+
+// Only show whole formatting targets. A swipe or the last control pages the
+// strip without moving the caret, the conversation or the send button.
+function FormattingRow({ id, children }: { id: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [page, setPage] = useState({ width: 0, overflow: false, end: false });
+  useLayoutEffect(() => {
+    const strip = ref.current;
+    const row = strip?.parentElement;
+    if (!strip || !row) return;
+    function measure() {
+      if (!row || !strip || !row.clientWidth) return;
+      const style = getComputedStyle(row);
+      const hit = parseFloat(style.getPropertyValue("--m-hit"));
+      const room = row.clientWidth - parseFloat(style.paddingLeft);
+      const shown = formatSlots(room, hit, strip.childElementCount);
+      const width = shown * hit;
+      const overflow = shown < strip.childElementCount;
+      const end = strip.scrollLeft + width >= strip.scrollWidth - 2;
+      setPage((last) =>
+        last.width === width && last.overflow === overflow && last.end === end
+          ? last
+          : { width, overflow, end },
+      );
+    }
+    const size = new ResizeObserver(measure);
+    size.observe(row);
+    size.observe(strip);
+    strip.addEventListener("scroll", measure, { passive: true });
+    measure();
+    return () => {
+      size.disconnect();
+      strip.removeEventListener("scroll", measure);
+    };
+  }, []);
+  return (
+    <div className="m-format-row" id={id}>
+      <div
+        ref={ref}
+        className="m-format"
+        role="toolbar"
+        aria-label="Formatting tools"
+        style={{ width: page.width || undefined }}
+      >
+        {children}
+      </div>
+      {page.overflow && (
+        <IconButton
+          className="m-format-next"
+          icon={page.end ? ChevronLeftIcon : ChevronRightIcon}
+          label={
+            page.end
+              ? "Back to first formatting tools"
+              : "More formatting tools"
+          }
+          onClick={() => {
+            const strip = ref.current;
+            if (!strip) return;
+            strip.scrollTo({
+              left: page.end ? 0 : strip.scrollLeft + strip.clientWidth,
+              behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+                ? "instant"
+                : "smooth",
+            });
+          }}
+        />
+      )}
+    </div>
+  );
+}
 
 export function Composer(props: Props) {
   const { api, me, route } = useApp();
@@ -119,28 +216,156 @@ export function Composer(props: Props) {
       (parent.deletedAt ||
         parent.isPrivate ||
         parent.channelId !== channel?.id)) ||
-    (edit &&
-      (edit.channelId !== channel?.id ||
-        edit.authorId !== me.member.id ||
-        edit.authorAgent ||
-        edit.githubAuthor ||
-        edit.authorCloudAgent ||
-        edit.deletedAt ||
-        edit.isPrivate ||
-        edit.type !== "thread"))
+    (edit && (edit.channelId !== channel?.id || !canEdit(edit, me.member.id)))
   )
     return null;
   const target =
     discussion && !parent ? JSON.stringify(discussion) : channel?.id;
   if (!target) return null;
   const place = draftKey(api.origin, me, target, parent?.id);
+  if (edit)
+    return props.cancel ? (
+      <EditSession
+        key={edit.id}
+        channel={channel}
+        edit={edit}
+        onSent={props.onSent}
+        cancel={props.cancel}
+      />
+    ) : null;
+  const { edits } = props;
   return (
-    <WritingArea
-      key={place + (edit?.id ?? "")}
-      {...props}
-      discussion={discussion}
-      place={place}
-    />
+    <>
+      <NewMessage
+        key={place}
+        {...props}
+        discussion={discussion}
+        place={place}
+      />
+      {edits?.drafts.map((post) => (
+        <EditSession
+          key={post.id}
+          channel={channel}
+          edit={post}
+          edits={edits}
+          onSent={() => edits.finish(post, true)}
+          cancel={() => edits.finish(post, false)}
+        />
+      ))}
+      {edits && (
+        <span className="m-edit-announcement" role="status" aria-atomic="true">
+          {edits.saved && "Changes saved"}
+        </span>
+      )}
+    </>
+  );
+}
+
+// Keep the draft, caret and upload controllers alive across mode switches.
+// Only the selected session mounts a card, keyboard listeners or toolbar.
+function useDraftSession(place: string | undefined, edit?: Thread) {
+  const { api } = useApp();
+  const [current, set] = useState<Draft>(() =>
+    place
+      ? loadDraft(place)
+      : draft.parse({ body: edit?.body, mentions: edit?.file_mentions }),
+  );
+  const shadow = useRef(current);
+  const savedIssue = useRef<Draft["issue"]>(undefined);
+  const caret = useRef<Caret>({
+    start: current.body.length,
+    end: current.body.length,
+  });
+  const [saveProblem, setSaveProblem] = useState(false);
+  const uploads = useUploads(place, (file, preceding) =>
+    update({ files: inPickerOrder(shadow.current.files, file, preceding) }),
+  );
+  function update(patch: Partial<Draft>) {
+    if (api.lifetime.signal.aborted) return;
+    const next = { ...shadow.current, ...patch, id: undefined };
+    shadow.current = next;
+    set(next);
+    if (place) setSaveProblem(!saveDraft(place, next));
+  }
+  return {
+    current,
+    set,
+    shadow,
+    savedIssue,
+    caret,
+    saveProblem,
+    setSaveProblem,
+    uploads,
+    update,
+  };
+}
+
+function NewMessage(props: Props & { place: string }) {
+  const { place, parent, discussion, onSent, visibleIds, edits } = props;
+  const session = useDraftSession(place);
+  const delivery = useDelivery(
+    place,
+    parent ? undefined : discussion,
+    onSent,
+    visibleIds,
+  );
+  const writeFailed = useSyncExternalStore(watchStorage, () =>
+    hasStorageError(place),
+  );
+  // A Reply deep link focuses once. Restoring the suspended draft must
+  // not reopen the keyboard after saving or cancelling an edit.
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    if (edits?.editing) opened.current = true;
+  }, [edits?.editing]);
+  return (
+    <>
+      <Deliveries
+        items={delivery.items}
+        place={place}
+        retry={delivery.retry}
+        previousReplyAt={props.previousReplyAt}
+        visibleIds={visibleIds}
+      />
+      {!edits?.editing && (
+        <WritingArea
+          {...props}
+          focus={!opened.current && props.focus}
+          session={session}
+          delivery={delivery}
+          writeFailed={writeFailed}
+        />
+      )}
+    </>
+  );
+}
+
+function EditSession(
+  props: Pick<Props, "channel" | "edits" | "onSent"> & {
+    edit: Thread;
+    cancel: () => void;
+  },
+) {
+  const { edit, edits, onSent, cancel } = props;
+  // A child feed entry belongs to its source channel, including for the
+  // mention picker and posting grant. Never use the parent channel's grant.
+  const child = edit.channelId !== props.channel?.id;
+  const source = useRead(c.getChannel, { channelId: edit.channelId }, child);
+  const channel = child ? source.data : props.channel;
+  const denied =
+    (child && unavailable(source.error)) ||
+    (channel && (channel.archived || !channel.canPost));
+  useLayoutEffect(() => {
+    if (denied) cancel();
+  }, [denied, cancel]);
+  const session = useDraftSession(undefined, edit);
+  const task = useEditSave(edit, onSent, cancel);
+  if (denied || task.revoked || (edits && edit.id !== edits.editing))
+    return null;
+  if (!channel) return <State query={source} />;
+  if (!edits && !task.detail.data) return <State query={task.detail} />;
+  return (
+    <WritingArea {...props} channel={channel} session={session} task={task} />
   );
 }
 
@@ -149,35 +374,43 @@ function WritingArea({
   parent,
   edit,
   focus,
-  onSent,
   cancel,
   quote,
-  place,
   discussion,
-  visibleIds,
   onPending,
   underPullRequest,
-}: Props & { place: string }) {
-  const ui = useApp(),
-    cache = useQueryClient(),
-    task = useTask();
+  session,
+  delivery,
+  writeFailed,
+  task,
+}: Props & {
+  session: ReturnType<typeof useDraftSession>;
+  delivery?: ReturnType<typeof useDelivery>;
+  writeFailed?: boolean;
+  task?: ReturnType<typeof useEditSave>;
+}) {
+  const ui = useApp();
   const { api, me } = ui;
   const projects = useProjects();
   const origin = api.origin;
-  const original = useRef(edit);
-  const [current, set] = useState<Draft>(() =>
-    edit
-      ? draft.parse({ body: edit.body, mentions: edit.file_mentions })
-      : loadDraft(place),
-  );
-  const shadow = useRef(current);
+  const {
+    current,
+    set,
+    shadow,
+    savedIssue,
+    caret,
+    saveProblem,
+    setSaveProblem,
+    uploads,
+    update,
+  } = session;
   const [writing, setWriting] = useState(!!focus || !!edit);
+  const formatId = useId();
+  const heldId = useId();
+  const blockedId = useId();
   const [toolbar, toggleToolbar] = useState(false);
-  const [saveProblem, setSaveProblem] = useState(false);
-  const writeFailed = useSyncExternalStore(
-    watchStorage,
-    () => !edit && hasStorageError(place),
-  );
+  const [inline, setInline] = useState("");
+  const [block, setBlock] = useState("");
   const [composing, ime] = useState(false);
   const marked = useRef(false);
   const nextStyle = useRef<
@@ -186,23 +419,14 @@ function WritingArea({
   const input = useRef<HTMLDivElement>(null),
     chooser = useRef<HTMLInputElement>(null);
   const live = useRef(true);
-  const caret = useRef<Caret>({
-    start: current.body.length,
-    end: current.body.length,
-  });
   const queryEnd = useRef(0);
   const [query, suggest] = useState<string>();
-  const trigger = writing ? query : undefined;
+  // Some Android keyboards mark an already committed word for suggestions
+  // without changing it. Keep that existing mention available until either
+  // the text changes or the composition finishes. Never search marked text.
+  const trigger =
+    writing && (!composing || query?.startsWith("@")) ? query : undefined;
   const held = useRef(false);
-  const delivery = useDelivery(
-    edit ? place + edit.id : place,
-    parent ? undefined : discussion,
-    onSent,
-    visibleIds,
-  );
-  const uploads = useUploads(edit ? undefined : place, (file) =>
-    update({ files: [...shadow.current.files, file] }),
-  );
   const direct = channel && isDirect(channel);
   const project = projects.data?.projects.find(
     (p) => p.id === channel?.projectId,
@@ -235,11 +459,19 @@ function WritingArea({
     !parent.dataReviewDiscussion &&
     !discussion &&
     !!channel &&
-    ["workspace", "project", "dm", "group_dm", "self"].includes(channel.type) &&
-    !hasIssue;
-  const busy = !!edit && task.pending;
+    ["workspace", "project", "dm", "group_dm", "self"].includes(channel.type);
+  const busy = !!task?.pending;
+  const showMirror =
+    canMirror &&
+    !hasIssue &&
+    (current.mirror ||
+      !!current.body.trim() ||
+      !!current.files.length ||
+      !!uploads.jobs.length);
   const expanded =
     writing ||
+    showMirror ||
+    toolbar ||
     !!current.body ||
     !!current.files.length ||
     !!uploads.jobs.length ||
@@ -248,24 +480,23 @@ function WritingArea({
   function active() {
     return live.current && !api.lifetime.signal.aborted;
   }
-  function update(patch: Partial<Draft>) {
-    if (!active()) return;
-    const next = { ...shadow.current, ...patch, id: undefined };
-    shadow.current = next;
-    set(next);
-    if (!edit) setSaveProblem(!saveDraft(place, next));
-  }
   function remember(range: Caret, body = shadow.current.body) {
     caret.current = range;
     if (!marked.current && !held.current) {
-      const text = triggerAt(body, range);
+      const pending = nextStyle.current;
+      if (pending && (range.start !== pending.at || range.end !== pending.at))
+        nextStyle.current = undefined;
+      const style = editorMark(input.current);
+      setInline(nextStyle.current?.prefix ?? style);
+      setBlock(linePrefix(body, range.start));
+      const text = triggerAt(body, range, style);
       if (text) queryEnd.current = range.end;
       suggest(text);
     }
   }
   function resume() {
     const el = input.current;
-    if (!el || !active()) return;
+    if (!el || !active() || busy) return;
     const saved = caret.current;
     el.focus({ preventScroll: true });
     selectEditor(el, saved);
@@ -286,6 +517,7 @@ function WritingArea({
       return;
     }
     if (body !== old.body) {
+      if (marked.current) suggest(undefined);
       const mentions = reconcileFiles(
         old.body,
         body,
@@ -304,11 +536,10 @@ function WritingArea({
           });
       }
       update({ body, mentions });
-      if (task.error) task.reset();
     }
-    remember(range, body);
     if (redraw && input.current && !marked.current)
       paintEditor(input.current, body, origin, range);
+    remember(range, body);
   }
   function sync() {
     const el = input.current;
@@ -372,7 +603,11 @@ function WritingArea({
     const { start, end } = caret.current;
     let from = start;
     if (token) {
-      const latest = triggerAt(shadow.current.body, caret.current);
+      const latest = triggerAt(
+        shadow.current.body,
+        caret.current,
+        editorMark(input.current),
+      );
       if (!latest || latest[0] !== token[0]) return;
       from -= latest.length;
     }
@@ -381,8 +616,45 @@ function WritingArea({
   function snapshot() {
     const el = input.current;
     if (!el || document.activeElement !== el || held.current) return;
-    const { caret: selection } = readEditor(el);
-    if (selection) remember(selection);
+    const { body, caret: selection } = readEditor(el);
+    // A document selection event can precede the corresponding input.
+    // Its offsets must never be applied to a different draft revision.
+    if (selection && body === shadow.current.body) remember(selection);
+  }
+  function pickMention(token: string, value: string) {
+    const editor = input.current;
+    if (!editor || busy || !active()) return;
+    const end = queryEnd.current;
+    const start = end - token.length;
+    const before = shadow.current.body;
+    function stillSelected() {
+      return (
+        active() &&
+        start >= 0 &&
+        end === caret.current.start &&
+        end === caret.current.end &&
+        shadow.current.body === before &&
+        before.slice(start, end) === token
+      );
+    }
+    if (!stillSelected()) return;
+    const accept = () => {
+      if (
+        !stillSelected() ||
+        marked.current ||
+        !editor.isConnected ||
+        readEditor(editor).body !== before
+      )
+        return;
+      held.current = false;
+      replace(value, start, end);
+    };
+    if (marked.current) {
+      // A deliberate tap may finalize the keyboard's marked range. Give the
+      // WebView its final input event first and recheck the entire draft.
+      editor.blur();
+      requestAnimationFrame(accept);
+    } else accept();
   }
   useLayoutEffect(() => {
     const el = input.current;
@@ -399,8 +671,11 @@ function WritingArea({
     };
   }, [origin]);
   useLayoutEffect(() => {
-    if (focus || original.current) resume();
-  }, [focus]);
+    if ((focus || edit) && !busy) resume();
+  }, [focus, edit]);
+  useLayoutEffect(() => {
+    if (task?.error && !document.querySelector("dialog[open]")) resume();
+  }, [task?.error]);
   const quoted = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (quote && quoted.current !== quote) {
@@ -411,10 +686,7 @@ function WritingArea({
 
   function send() {
     if (!active() || busy || marked.current) return;
-    if (uploads.pending()) {
-      ui.toast("Wait for uploads to finish");
-      return;
-    }
+    if (uploads.warnIfPending()) return;
     const value = shadow.current;
     if (!value.body.trim() && (!value.files.length || value.issue)) return;
     if (value.issue && !canIssue) {
@@ -427,46 +699,12 @@ function WritingArea({
       return;
     }
     if (edit) {
-      const initial = original.current;
-      if (!initial) return;
-      task.run(async () => {
-        const { thread: latest } = await api.call(c.getThread, {
-          threadId: initial.id,
-        });
-        if (!active()) return;
-        if (
-          latest.deletedAt ||
-          latest.authorId !== me.member.id ||
-          latest.isPrivate ||
-          latest.authorAgent ||
-          latest.authorCloudAgent ||
-          latest.githubAuthor ||
-          latest.type !== "thread"
-        )
-          throw new Error("You can’t edit this message.");
-        if (
-          latest.body !== body &&
-          (latest.body !== initial.body || latest.editedAt !== initial.editedAt)
-        )
-          throw new Error(
-            "This message changed. Copy your changes and reopen it to edit the latest version.",
-          );
-        const result =
-          latest.body === body
-            ? latest
-            : await api.call(c.editThread, {
-                threadId: initial.id,
-                body,
-                file_mentions: value.mentions,
-              });
-        void refreshChat(cache);
-        if (!active()) return;
-        ui.toast("Changes saved");
-        onSent(result);
-      });
+      void task?.save(body, value.mentions);
       return;
     }
+    if (!delivery) return;
     nextStyle.current = undefined;
+    savedIssue.current = undefined;
     const blank = draft.parse({});
     shadow.current = blank;
     set(blank);
@@ -479,27 +717,41 @@ function WritingArea({
         expectedMemberId: me.member.id,
         expectedWorkspaceId: me.workspace.id,
         visibility: "public",
-        sendToChannel: canMirror && value.mirror,
-        ...(value.issue
-          ? { issue: value.issue }
-          : { file_mentions: value.mentions }),
+        ...messageRouting(value, canMirror),
       }),
     );
     toggleToolbar(false);
-    remember({ start: 0, end: 0 }, "");
     if (input.current) paintEditor(input.current, "", origin);
+    remember({ start: 0, end: 0 }, "");
     resume();
     onPending?.();
   }
 
+  // On revocation also discard the link text or search term in a picker
+  // opened by this edit. Never close another post's menu or delete dialog.
+  const picker = useRef<HTMLSpanElement>(null);
   const latestUI = useRef(ui);
   latestUI.current = ui;
+  useLayoutEffect(
+    () => () => {
+      if (picker.current?.isConnected) latestUI.current.close();
+    },
+    [],
+  );
   function show(title: string, children: ReactNode, large = false) {
     const el = input.current;
     if (!el || !active()) return;
     const refocus = writing;
     const before = el.closest("dialog");
-    ui.show(title, children, { large, nested: !!before });
+    const body = edit ? (
+      <>
+        <span hidden ref={picker} />
+        {children}
+      </>
+    ) : (
+      children
+    );
+    ui.show(title, body, { large, nested: !!before });
     if (refocus) {
       queueMicrotask(() => {
         const modal = document.querySelector("dialog[open]");
@@ -515,7 +767,7 @@ function WritingArea({
   }
   function showFiles(token?: string) {
     show(
-      "Link a file",
+      "Link a project file",
       <FilePicker
         projectId={channel?.projectId ?? undefined}
         term={token?.slice(2)}
@@ -552,9 +804,8 @@ function WritingArea({
     const value = shadow.current;
     uploads.add(
       files,
-      value.files.length +
-        tokens(value.body, origin).filter((v) => v.kind === "attachment")
-          .length,
+      value.files,
+      tokens(value.body, origin).filter((v) => v.kind === "attachment").length,
     );
     resume();
   }
@@ -572,8 +823,8 @@ function WritingArea({
   const choices = [
     {
       title: "Photo library",
-      image: "photo",
-      icon: ImageIcon,
+      image: "photo.on.rectangle",
+      icon: ImagesIcon,
       run: () => choose("photos"),
     },
     {
@@ -584,18 +835,34 @@ function WritingArea({
     },
     {
       title: "Choose files",
-      image: "paperclip",
-      icon: PaperclipIcon,
+      image: "folder",
+      icon: FolderIcon,
       run: () => choose("files"),
     },
-    {
-      title: "Link a project file",
-      image: "folder",
-      icon: FolderClosedIcon,
-      run: () => showFiles(),
-    },
   ];
-  const menu = useAppleContext("Attach", [choices]);
+  const projectLink = {
+    title: "Link a project file",
+    image: "doc.text",
+    icon: FileTextIcon,
+    run: () => showFiles(),
+  };
+  const menu = useAppleContext("Attach", [choices, [projectLink]]);
+  function toggleIssue() {
+    // The checkbox belongs to this reply. Issue mode suspends the choice
+    // until the author switches back or submits a new, independent attempt.
+    const previous = shadow.current.issue;
+    if (previous) savedIssue.current = previous;
+    update({
+      issue: previous
+        ? undefined
+        : (savedIssue.current ?? {
+            status: "todo",
+            priority: "none",
+            dueDate: null,
+          }),
+    });
+    if (!marked.current) resume();
+  }
   function issue() {
     show(
       "Issue details",
@@ -603,13 +870,15 @@ function WritingArea({
         initial={current.issue}
         projectId={channel?.projectId ?? undefined}
         apply={(value) => {
-          update({ issue: value, mirror: false });
+          savedIssue.current = value;
+          update({ issue: value });
           close();
         }}
       />,
     );
   }
   function format(option: (typeof options)[number], token?: string) {
+    if (busy || !active() || marked.current) return;
     const { start, end } = caret.current;
     const from = token ? start - token.length : start;
     const body = shadow.current.body;
@@ -637,16 +906,31 @@ function WritingArea({
     }
     const mark = option.text,
       suffix = option.end ?? "";
-    if (suffix && start === end) {
-      const style = document
-        .getSelection()
-        ?.anchorNode?.parentElement?.closest<HTMLElement>("[data-prefix]");
-      if (
-        style &&
-        input.current?.contains(style) &&
-        style.dataset.prefix === mark &&
-        body.slice(end, end + suffix.length) === suffix
-      ) {
+    if (!suffix) {
+      nextStyle.current = undefined;
+      const updated = togglePrefix(
+        token ? body.slice(0, from) + body.slice(end) : body,
+        { start: from, end: token ? from : end },
+        mark,
+      );
+      change(updated.body, updated.caret, true);
+      resume();
+      return;
+    }
+    if (option.name === "Code block") {
+      nextStyle.current = undefined;
+      const prefix = from && body[from - 1] !== "\n" ? `\n${mark}` : mark;
+      const extra = end < body.length && body[end] !== "\n" ? "\n" : "";
+      replace(
+        prefix + selected + suffix + extra,
+        from,
+        end,
+        from + prefix.length + selected.length,
+      );
+      return;
+    }
+    if (start === end) {
+      if (inline === mark && body.slice(end, end + suffix.length) === suffix) {
         const at = end + suffix.length;
         remember({ start: at, end: at });
         resume();
@@ -661,25 +945,16 @@ function WritingArea({
       return;
     }
     nextStyle.current = undefined;
-    if (
-      suffix &&
-      body.slice(Math.max(0, from - mark.length), from) === mark &&
-      body.slice(end, end + suffix.length) === suffix
-    ) {
-      replace(selected, from - mark.length, end + suffix.length);
-    } else {
-      const prefix =
-        option.name === "Code block" && from && body[from - 1] !== "\n"
-          ? `\n${mark}`
-          : mark;
-      const text =
-        prefix + (suffix ? selected : selected.replaceAll("\n", `\n${mark}`));
-      replace(text + suffix, from, end, from + text.length);
-    }
+    const updated = toggleInline(body, { start, end }, mark);
+    change(updated.body, updated.caret, true);
+    resume();
   }
   const disabled =
     busy || (!current.body.trim() && (!current.files.length || hasIssue));
-  const mirror = canMirror && current.mirror;
+  const mirror = canMirror && !hasIssue && current.mirror;
+  const heldMirror = canMirror && hasIssue && current.mirror;
+  const labelledSave = !!edit && appleUI;
+  const SubmitIcon = edit ? CheckIcon : SendHorizontalIcon;
   function confirm() {
     if (marked.current) {
       input.current?.blur();
@@ -687,10 +962,28 @@ function WritingArea({
     }
     send();
   }
-  const card = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLElement>(null);
+  useComposerLayout(
+    dock,
+    input,
+    expanded,
+    toolbar,
+    hasIssue,
+    trigger?.[0],
+    !current.body && !composing ? label : undefined,
+  );
+  useLayoutEffect(() => {
+    if (!toolbar) return;
+    const mark = inline || block;
+    if (!mark) return;
+    const tool = dock.current?.querySelector<HTMLElement>(
+      '.m-format button[aria-pressed="true"]',
+    );
+    if (tool && document.activeElement === input.current) revealTool(tool);
+  }, [toolbar, inline, block]);
   function acceptSuggestion() {
-    const button = card.current?.querySelector<HTMLButtonElement>(
-      ".m-suggestions button:not(:disabled)",
+    const button = dock.current?.querySelector<HTMLButtonElement>(
+      ".m-suggestions button[data-current]:not(:disabled), .m-suggestions:not(:has([data-current])) .m-row:not(:disabled)",
     );
     if (!button) return false;
     button.click();
@@ -733,246 +1026,307 @@ function WritingArea({
       editor.removeEventListener("beforeinput", beforeInput);
     };
   });
+  function navigateSuggestions(step: number) {
+    const list = dock.current?.querySelector<HTMLElement>(".m-suggestions");
+    if (!list) return false;
+    const rows = Array.from(
+      list.querySelectorAll<HTMLButtonElement>(".m-row:not(:disabled)"),
+    );
+    if (!rows.length) return false;
+    const index = rows.findIndex((row) => row.hasAttribute("data-current"));
+    const next = rows[(Math.max(index, 0) + step + rows.length) % rows.length];
+    if (!next) return false;
+    rows[index]?.removeAttribute("data-current");
+    next.setAttribute("data-current", "chosen");
+    revealSuggestion(list, next);
+    return true;
+  }
   function release() {
     held.current = false;
     if (
       active() &&
+      writing &&
       document.activeElement !== input.current &&
       !document.querySelector("dialog[open]")
     )
       resume();
   }
   return (
-    <>
-      {!edit && (
-        <Deliveries
-          items={delivery.items}
-          place={place}
-          retry={delivery.retry}
-        />
-      )}
-      <section
-        aria-label={label}
-        className="m-compose"
-        data-expanded={expanded || undefined}
-        onPointerDownCapture={(e) => {
+    <section
+      ref={dock}
+      aria-label={edit ? undefined : label}
+      className="m-compose"
+      data-edit={edit?.id}
+      data-expanded={expanded || undefined}
+      data-issue={hasIssue || undefined}
+      onPointerDownCapture={(e) => {
+        if (!(e.target instanceof Element) || !e.isPrimary || e.button !== 0)
+          return;
+        if (
+          e.target.matches(
+            ".m-compose, .m-compose-card, .m-compose-main, .m-compose-tools, .m-tool-line, .m-compose-actions",
+          ) &&
+          !marked.current
+        ) {
+          e.preventDefault();
+          const end = shadow.current.body.length;
+          caret.current = { start: end, end };
+          resume();
+          return;
+        }
+        if (e.target.closest("button")) {
+          if (!e.target.closest(".m-suggestions")) snapshot();
+          held.current = true;
+          e.preventDefault();
+        }
+      }}
+      onMouseDownCapture={(e) => {
+        if (e.target instanceof Element && e.target.closest("button"))
+          e.preventDefault();
+      }}
+      onPointerCancel={() => {
+        if (held.current) release();
+      }}
+      onPointerUp={() => {
+        if (held.current) release();
+      }}
+      onBlur={(e) => {
+        const root = e.currentTarget;
+        if (held.current || marked.current || root.contains(e.relatedTarget))
+          return;
+        // A WebView can dispatch focusout with no next target while
+        // retaining the editing host. Never steal focus to reopen a list.
+        queueMicrotask(() => {
           if (
-            e.target instanceof Element &&
-            e.target.classList.contains("m-compose-main")
-          ) {
-            e.preventDefault();
-            resume();
-            return;
-          }
-          if (e.target instanceof Element && e.target.closest("button")) {
-            if (!e.target.closest(".m-suggestions")) snapshot();
-            held.current = true;
-            e.preventDefault();
-          }
-        }}
-        onMouseDownCapture={(e) => {
-          if (e.target instanceof Element && e.target.closest("button"))
-            e.preventDefault();
-        }}
-        onPointerCancel={() => {
-          if (held.current) release();
-        }}
-        onPointerUp={() => {
-          if (held.current) release();
-        }}
-        onBlur={(e) => {
-          if (
+            root.isConnected &&
             !held.current &&
             !marked.current &&
-            !e.currentTarget.contains(e.relatedTarget) &&
-            !document.querySelector("dialog[open]")
+            !root.contains(root.ownerDocument.activeElement) &&
+            !root.ownerDocument.querySelector("dialog[open]")
           )
             setWriting(false);
+        });
+      }}
+    >
+      <input
+        type="file"
+        ref={chooser}
+        hidden
+        multiple
+        onChange={(e) => {
+          add(Array.from(e.currentTarget.files ?? []));
+          e.currentTarget.value = "";
         }}
-      >
-        <input
-          type="file"
-          ref={chooser}
-          hidden
-          multiple
-          onChange={(e) => {
-            add(Array.from(e.currentTarget.files ?? []));
-            e.currentTarget.value = "";
+      />
+      {(saveProblem || writeFailed) && (
+        <small>Draft kept for this session only.</small>
+      )}
+      {task?.error && (
+        <div className="m-edit-notice">
+          <CircleAlertIcon size={16} aria-hidden />
+          <span role="alert">
+            {withFailureTitle("Couldn't save changes.", task.error)}
+          </span>
+          <button type="button" disabled={disabled} onClick={confirm}>
+            Try again
+          </button>
+        </div>
+      )}
+      {trigger?.startsWith("@") && channel && (
+        <Mentions
+          channel={channel}
+          parent={parent?.id ?? edit?.parentThreadId ?? undefined}
+          term={trigger.slice(1)}
+          insert={(value) => pickMention(trigger, value)}
+        />
+      )}
+      {trigger?.startsWith("/") && (
+        <div className="m-suggestions">
+          {options
+            .filter((v) =>
+              v.name.toLowerCase().includes(trigger.slice(1).toLowerCase()),
+            )
+            .map((v) => (
+              <Row
+                key={v.name}
+                icon={v.icon}
+                label={v.name}
+                onClick={() => format(v, trigger)}
+              />
+            ))}
+        </div>
+      )}
+      {trigger?.startsWith("[[") && (
+        <div className="m-suggestions">
+          <Row
+            label="Link a project file"
+            icon={FolderClosedIcon}
+            onClick={() => showFiles(trigger)}
+          />
+        </div>
+      )}
+      <div className="m-compose-card">
+        {edit && (
+          <div className="m-compose-info">
+            <PencilIcon size={14} aria-hidden />
+            <span>Editing message</span>
+            <button type="button" disabled={busy} onClick={cancel}>
+              Cancel
+            </button>
+          </div>
+        )}
+        <UploadStrip
+          files={current.files}
+          jobs={uploads.jobs}
+          attention={uploads.attention}
+          retry={uploads.start}
+          disabled={busy}
+          remove={(id) => {
+            uploads.cancel(id);
+            update({
+              files: shadow.current.files.filter((v) => v.id !== id),
+            });
+            resume();
           }}
         />
-        {(saveProblem || writeFailed) && (
-          <small>Draft kept for this session only.</small>
-        )}
-        <Problem error={task.error} retry={send} />
-        <div ref={card} className="m-compose-card">
-          {trigger?.startsWith("@") && channel && (
-            <Mentions
-              channel={channel}
-              parent={parent?.id ?? edit?.parentThreadId ?? undefined}
-              term={trigger.slice(1)}
-              insert={(v) => {
-                const start = queryEnd.current - trigger.length;
-                const selected = marked.current
-                  ? caret.current.end
-                  : queryEnd.current;
-                const typed = shadow.current.body.slice(start, selected);
-                if (!typed.startsWith(trigger) || /\s/.test(typed)) return;
-                held.current = false;
-                replace(v, start, selected);
-              }}
-            />
-          )}
-          {trigger?.startsWith("/") && (
-            <div className="m-suggestions">
-              {options
-                .filter((v) =>
-                  v.name.toLowerCase().includes(trigger.slice(1).toLowerCase()),
-                )
-                .map((v) => (
-                  <Row
-                    key={v.name}
-                    icon={v.icon}
-                    label={v.name}
-                    onClick={() => format(v, trigger)}
-                  />
-                ))}
-            </div>
-          )}
-          {trigger?.startsWith("[[") && (
-            <div className="m-suggestions">
-              <Row
-                label="Link a project file"
-                icon={FolderClosedIcon}
-                onClick={() => showFiles(trigger)}
-              />
-            </div>
-          )}
-          {edit && (
-            <div className="m-compose-info">
-              Editing message
-              <button type="button" disabled={busy} onClick={cancel}>
-                Cancel
-              </button>
-            </div>
-          )}
-          {hasIssue && (
-            <div className="m-compose-mode">
-              <button type="button" onClick={issue}>
-                {current.issue?.title || "Issue"} ·{" "}
-                {current.issue?.status.replaceAll("_", " ")} ·{" "}
-                {current.issue?.priority}
-              </button>
-            </div>
-          )}
-          <UploadStrip
-            files={current.files}
-            jobs={uploads.jobs}
-            retry={uploads.start}
-            disabled={busy}
-            remove={(id) => {
-              uploads.cancel(id);
-              update({
-                files: shadow.current.files.filter((v) => v.id !== id),
-              });
-              resume();
-            }}
-          />
-          <div className="m-compose-main">
-            {/* biome-ignore lint/a11y/useSemanticElements: Rich text includes atomic non-editable mentions and file chips. */}
-            <div
-              ref={input}
-              className="m-writing"
-              role="textbox"
-              aria-label={label}
-              aria-multiline="true"
-              aria-readonly={busy}
-              aria-placeholder={label}
-              tabIndex={0}
-              contentEditable={!busy}
-              suppressContentEditableWarning
-              data-placeholder={!current.body && !composing ? label : undefined}
-              onFocus={(e) => {
-                if (document.documentElement.dataset.input === "keyboard") {
-                  e.currentTarget.dataset.arrived = "";
-                  selectEditor(e.currentTarget, caret.current);
-                }
-                setWriting(true);
-              }}
-              onScroll={(e) =>
-                e.currentTarget.toggleAttribute(
-                  "data-scroll",
-                  e.currentTarget.scrollTop > 1,
-                )
+        <div className="m-compose-main">
+          {/* biome-ignore lint/a11y/useSemanticElements: Rich text includes atomic non-editable mentions and file chips. */}
+          <div
+            ref={input}
+            className="m-writing"
+            role="textbox"
+            aria-label={label}
+            aria-multiline="true"
+            aria-readonly={busy}
+            aria-placeholder={label}
+            tabIndex={0}
+            contentEditable={!busy}
+            suppressContentEditableWarning
+            data-placeholder={!current.body && !composing ? label : undefined}
+            data-short-placeholder={
+              !edit && !parent && !discussion && project
+                ? `Message ${destination}`
+                : undefined
+            }
+            onFocus={(e) => {
+              if (document.documentElement.dataset.input === "keyboard") {
+                e.currentTarget.dataset.arrived = "";
+                selectEditor(e.currentTarget, caret.current);
               }
-              onCompositionStart={(e) => {
-                delete e.currentTarget.dataset.arrived;
-                marked.current = true;
-                ime(true);
-              }}
-              onCompositionEnd={() => {
-                marked.current = false;
-                ime(false);
-                sync();
-              }}
-              onInput={(e) => {
-                delete e.currentTarget.dataset.arrived;
-                sync();
-              }}
-              onKeyDown={(e) => {
+              setWriting(true);
+            }}
+            onScroll={(e) =>
+              e.currentTarget.toggleAttribute(
+                "data-scroll",
+                e.currentTarget.scrollTop > 2,
+              )
+            }
+            onCompositionStart={(e) => {
+              delete e.currentTarget.dataset.arrived;
+              marked.current = true;
+              ime(true);
+            }}
+            onCompositionEnd={() => {
+              marked.current = false;
+              ime(false);
+              sync();
+            }}
+            onInput={(e) => {
+              delete e.currentTarget.dataset.arrived;
+              sync();
+            }}
+            onKeyDown={(e) => {
+              if (
+                marked.current ||
+                e.nativeEvent.isComposing ||
+                e.keyCode === 229
+              ) {
+                if (e.key === "Enter") e.preventDefault();
+                return;
+              }
+              if (
+                trigger &&
+                !e.altKey &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.shiftKey
+              ) {
                 if (
-                  marked.current ||
-                  e.nativeEvent.isComposing ||
-                  e.keyCode === 229
-                )
-                  return;
-                if ((e.metaKey || e.ctrlKey) && !e.altKey) {
-                  const shortcut: Record<string, string> = {
-                    b: "Bold",
-                    i: "Italic",
-                    k: "Link",
-                  };
-                  const option = options.find(
-                    (v) => v.name === shortcut[e.key.toLowerCase()],
-                  );
-                  if (option) {
-                    e.preventDefault();
-                    snapshot();
-                    format(option);
-                    return;
-                  }
-                }
-                if (e.key === "Escape") {
-                  suggest(undefined);
+                  (e.key === "ArrowDown" && navigateSuggestions(1)) ||
+                  (e.key === "ArrowUp" && navigateSuggestions(-1)) ||
+                  (e.key === "Tab" &&
+                    trigger.startsWith("@") &&
+                    acceptSuggestion())
+                ) {
+                  e.preventDefault();
                   return;
                 }
-                if (e.key === "Enter") {
+              }
+              if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+                const shortcut: Record<string, string> = {
+                  b: "Bold",
+                  i: "Italic",
+                  k: "Link",
+                };
+                const option = options.find(
+                  (v) => v.name === shortcut[e.key.toLowerCase()],
+                );
+                if (option) {
                   e.preventDefault();
                   snapshot();
-                  if (e.metaKey || e.ctrlKey) send();
-                  else if (e.shiftKey || !acceptSuggestion()) insert("\n");
+                  format(option);
+                  return;
                 }
-              }}
-              onPaste={(e) => {
+              }
+              if (e.key === "Escape") {
+                if (edit) {
+                  e.preventDefault();
+                  if (!trigger && !busy) cancel?.();
+                }
+                suggest(undefined);
+                return;
+              }
+              if (e.key === "Enter") {
                 e.preventDefault();
                 snapshot();
-                if (e.clipboardData.files.length)
-                  add(Array.from(e.clipboardData.files));
-                else
-                  insert(
-                    e.clipboardData
-                      .getData("text/plain")
-                      .replaceAll("\r\n", "\n"),
-                  );
+                if (e.metaKey || e.ctrlKey) send();
+                else if (e.shiftKey || !acceptSuggestion()) insert("\n");
+              }
+            }}
+            onPaste={(e) => {
+              e.preventDefault();
+              snapshot();
+              if (e.clipboardData.files.length)
+                add(Array.from(e.clipboardData.files));
+              else
+                insert(
+                  e.clipboardData
+                    .getData("text/plain")
+                    .replaceAll("\r\n", "\n"),
+                );
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (e.dataTransfer.files.length)
+                add(Array.from(e.dataTransfer.files));
+              else insert(e.dataTransfer.getData("text/plain"));
+            }}
+          />
+        </div>
+        <div className="m-compose-actions">
+          {current.issue && (
+            <ComposerIssueFields
+              value={current.issue}
+              update={(patch) => {
+                const { issue } = shadow.current;
+                if (issue) update({ issue: { ...issue, ...patch } });
               }}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (e.dataTransfer.files.length)
-                  add(Array.from(e.dataTransfer.files));
-                else insert(e.dataTransfer.getData("text/plain"));
-              }}
+              held={heldMirror ? { id: heldId, destination } : undefined}
+              details={issue}
+              showPriority={(body) => show("Priority", body)}
             />
-          </div>
-          {expanded && canMirror && (
+          )}
+          {showMirror && (
             /* biome-ignore lint/a11y/useSemanticElements: Preserve the editing host and software keyboard when toggling this row. */
             <button
               className="m-mirror"
@@ -984,126 +1338,162 @@ function WritingArea({
                 resume();
               }}
             >
-              <span aria-hidden>{mirror && <CheckIcon size={14} />}</span>
+              <span aria-hidden>
+                {mirror && <CheckIcon size={14} strokeWidth={3} />}
+              </span>
               <span>Also send to {destination}</span>
             </button>
           )}
           <div className="m-compose-tools">
-            <IconButton
-              label="Attach"
-              icon={PlusIcon}
-              disabled={busy}
-              onClick={(e) => {
-                if (menu.token) menu.present(e.currentTarget);
-                else
-                  show(
-                    "Attach",
-                    <Group>
-                      {choices.map((v) => (
-                        <Row
-                          key={v.title}
-                          icon={v.icon}
-                          label={v.title}
-                          onClick={v.run}
+            {expanded && toolbar && (
+              <FormattingRow id={formatId}>
+                {options.map((v) => (
+                  <IconButton
+                    key={v.name}
+                    label={v.name}
+                    icon={v.icon}
+                    disabled={busy}
+                    aria-pressed={
+                      v.name === "Code block" || v.name === "Link"
+                        ? undefined
+                        : (v.end ? inline : block) === v.text
+                    }
+                    onFocus={(event) => revealTool(event.currentTarget)}
+                    onClick={(event) => {
+                      revealTool(event.currentTarget);
+                      format(v);
+                    }}
+                  />
+                ))}
+              </FormattingRow>
+            )}
+            <div className="m-tool-line">
+              <IconButton
+                className="m-compose-attach"
+                data-apple-trigger={menu.token}
+                label="Attach"
+                icon={PlusIcon}
+                disabled={busy}
+                onClick={(e) => {
+                  if (menu.token) menu.present(e.currentTarget);
+                  else
+                    show(
+                      "Attach",
+                      <div className={edit ? undefined : "f-context-actions"}>
+                        {choices.map((v) => (
+                          <MenuRow
+                            key={v.title}
+                            icon={v.icon}
+                            label={v.title}
+                            action={v.run}
+                          />
+                        ))}
+                        <div className="f-menu-sep" />
+                        <MenuRow
+                          icon={projectLink.icon}
+                          label={projectLink.title}
+                          action={projectLink.run}
                         />
-                      ))}
-                    </Group>,
-                  );
-              }}
-            />
-            {expanded && (
-              <>
-                <IconButton
-                  icon={AtSignIcon}
-                  label="Mention"
-                  disabled={busy || !channel}
-                  onClick={() => {
-                    const start = caret.current.start;
-                    insert(
-                      `${
-                        start &&
-                        !/\s/.test(shadow.current.body[start - 1] ?? "")
-                          ? " "
-                          : ""
-                      }@`,
+                      </div>,
                     );
-                  }}
-                />
-                <IconButton
-                  icon={TypeIcon}
-                  label="Formatting"
-                  disabled={busy}
-                  aria-pressed={toolbar}
-                  onClick={() => {
-                    toggleToolbar(!toolbar);
-                    resume();
-                  }}
-                />
-                {canIssue && (
+                }}
+              />
+              {expanded && (
+                <>
+                  <IconButton
+                    icon={TypeIcon}
+                    label="Formatting"
+                    disabled={busy}
+                    aria-pressed={toolbar}
+                    aria-expanded={toolbar}
+                    aria-controls={toolbar ? formatId : undefined}
+                    onClick={() => {
+                      toggleToolbar(!toolbar);
+                      resume();
+                    }}
+                  />
+                  <IconButton
+                    icon={AtSignIcon}
+                    className="m-compose-mention"
+                    label="Mention someone"
+                    disabled={busy || !channel}
+                    onClick={() => {
+                      const start = caret.current.start;
+                      insert(
+                        `${
+                          start &&
+                          !/\s/.test(shadow.current.body[start - 1] ?? "")
+                            ? " "
+                            : ""
+                        }@`,
+                      );
+                    }}
+                  />
+                  {canIssue && (
+                    <button
+                      type="button"
+                      className="m-type"
+                      aria-pressed={hasIssue}
+                      aria-description={
+                        parent
+                          ? "Creates a sub-issue of this thread"
+                          : project
+                            ? `Creates an issue in ${project.name}`
+                            : undefined
+                      }
+                      aria-label="Issue"
+                      onClick={toggleIssue}
+                    >
+                      <ListTodoIcon aria-hidden size={16} strokeWidth={2} />
+                      <span>Issue</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="m-type"
-                    aria-label="Message type"
-                    aria-haspopup="dialog"
-                    onClick={() =>
-                      show(
-                        "Message type",
-                        <Group>
-                          <Row
-                            label="Thread"
-                            icon={MessageCircleIcon}
-                            selected={!hasIssue}
-                            onClick={() => {
-                              update({ issue: undefined });
-                              close();
-                            }}
-                          />
-                          <Row
-                            label="Issue"
-                            icon={ListTodoIcon}
-                            selected={hasIssue}
-                            onClick={issue}
-                          />
-                        </Group>,
-                      )
+                    className={
+                      labelledSave
+                        ? "m-icon m-send m-save-label"
+                        : "m-icon m-send"
                     }
+                    aria-label={
+                      edit
+                        ? "Save"
+                        : hasIssue
+                          ? "Send as issue"
+                          : mirror
+                            ? `Send to thread and ${destination}`
+                            : "Send"
+                    }
+                    disabled={disabled && !uploads.jobs.length}
+                    aria-disabled={disabled || !!uploads.jobs.length}
+                    aria-describedby={
+                      heldMirror
+                        ? uploads.blockedWhy
+                          ? `${heldId} ${blockedId}`
+                          : heldId
+                        : undefined
+                    }
+                    aria-description={uploads.blockedWhy}
+                    title={uploads.blockedWhy}
+                    onClick={confirm}
                   >
-                    {hasIssue ? "Issue" : <MessageCircleIcon size={20} />}
-                    <ChevronDownIcon size={14} />
+                    {labelledSave ? (
+                      "Save"
+                    ) : (
+                      <SubmitIcon aria-hidden size={20} strokeWidth={1.75} />
+                    )}
                   </button>
-                )}
-                <IconButton
-                  className="m-send"
-                  icon={edit ? CheckIcon : SendHorizontalIcon}
-                  label={
-                    edit
-                      ? "Save"
-                      : mirror
-                        ? `Send to thread and ${destination}`
-                        : "Send"
-                  }
-                  disabled={disabled && !uploads.jobs.length}
-                  aria-disabled={disabled || !!uploads.jobs.length}
-                  onClick={confirm}
-                />
-              </>
-            )}
-          </div>
-          {toolbar && expanded && (
-            <div className="m-format">
-              {options.map((v) => (
-                <IconButton
-                  key={v.name}
-                  label={v.name}
-                  icon={v.icon}
-                  disabled={busy}
-                  onClick={() => format(v)}
-                />
-              ))}
+                  {heldMirror && uploads.blockedWhy && (
+                    <span hidden id={blockedId}>
+                      {uploads.blockedWhy}
+                    </span>
+                  )}
+                </>
+              )}
             </div>
-          )}
+          </div>
         </div>
-      </section>
-    </>
+      </div>
+    </section>
   );
 }

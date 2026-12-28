@@ -8,6 +8,7 @@ import {
   gitRefOrigin as pluginRefOrigin,
 } from "./git-ref.ts";
 import { githubAuthor } from "./github-author.ts";
+import { companionGrant, sidecarFor } from "./plugin-companions.ts";
 import { pathsWithFolders, relativeFilePath } from "./projects.ts";
 
 export { pluginCommitSha, pluginRefOrigin };
@@ -20,7 +21,9 @@ export const pluginFileType = z.object({
   kind: z.enum(["file", "folder"]),
   name: z.string().min(1),
   icon: z.string().nullable().default(null),
+  sidecarFor: sidecarFor.optional(),
   template: relativeFilePath.nullable().default(null),
+  preferred: z.boolean().optional(),
   required: z.array(relativeFilePath).default([]),
 });
 /** Match the observed project tree before applying a workspace default. */
@@ -926,8 +929,38 @@ export const pluginGlobalFileListInput = z.union([
   fileListByExtension,
   declaredFiles,
 ]);
+// Additional constraints on regular project files outside a folder document.
+// The bound folder and its members keep their original resource contract.
+const folderUri = z.string().startsWith("ws-file://").max(32768);
+const folderAsset = z.object({
+  uri: folderUri,
+  path: relativeFilePath,
+  projectId: id,
+  repository: z.string().min(1),
+  required: z.array(relativeFilePath).min(1),
+  extensions: z.array(pluginFileType.shape.extension).min(1),
+});
+export function folderAssetPath(path: string, folders: readonly string[]) {
+  if (!relativeFilePath.safeParse(path).success) return false;
+  const parts = path.normalize("NFKC").toLowerCase().split("/");
+  return parts.every(
+    (part, index) =>
+      !!part &&
+      !part.startsWith(".") &&
+      !part.endsWith(".") &&
+      part.trim() === part &&
+      !/[:\\\p{Cf}\p{Cc}\p{Cs}]/u.test(part) &&
+      part !== "node_modules" &&
+      !/\.(?:app|bundle|plugin|kext|framework|xpc|workflow|action|appex)$/.test(
+        part,
+      ) &&
+      (index === parts.length - 1 ||
+        !folders.includes(listedFileExtension(part))),
+  );
+}
+
 function localListInput<T extends Record<string, z.ZodType>>(fields: T) {
-  const scope = { ...view.shape, ...fields };
+  const scope = { ...view.shape, folderUri: folderUri.optional(), ...fields };
   return z.union([
     fileListByExtension.extend(scope).strict(),
     declaredFiles.extend(scope),
@@ -1066,6 +1099,7 @@ export const pluginCommands = {
       workspaceId: id,
       memberId: id,
       documentUri: z.string().optional(),
+      folderAsset: folderAsset.optional(),
       types: z.array(
         pluginFileType.pick({ extension: true, kind: true, required: true }),
       ),
@@ -1119,7 +1153,7 @@ export const pluginCommands = {
       .extend({
         uri: z.string().min(1).max(32768),
         operation: z.enum(["read", "media", "write", "delete"]),
-        purpose: z.literal("saveImage").optional(),
+        purpose: z.enum(["saveImage", "companions", "folderAssets"]).optional(),
         documentDevice: catalogDevice.optional(),
         asset: pluginAssetCheck.optional(),
         save: z
@@ -1141,6 +1175,8 @@ export const pluginCommands = {
       localHeadRepository: z.string().optional(),
       writable: z.boolean(),
       fileSource: z.literal("local"),
+      companions: companionGrant.optional(),
+      folderAsset: folderAsset.optional(),
       writeRoot: z
         .object({
           uri: z.string().startsWith("ws-file://"),
@@ -1596,11 +1632,12 @@ export const pluginCommands = {
   }),
   getTemplate: defineCommand({
     name: "plugin.getTemplate",
-    description: "Read the active folder template for a writable project",
+    description:
+      "Read an active file or folder template for a writable project",
     input: z.strictObject({
       projectId: id,
       extension: pluginFileType.shape.extension,
-      kind: z.literal("folder"),
+      kind: pluginFileType.shape.kind,
       pluginId: z.uuid().optional(),
       releaseId: z.uuid().optional(),
     }),

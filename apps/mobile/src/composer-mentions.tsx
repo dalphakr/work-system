@@ -1,13 +1,15 @@
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { githubCommands } from "@work-system/protocol/projects";
-import { BotIcon, UsersIcon } from "lucide-react";
+import { ArrowDownIcon, BotIcon, UsersIcon } from "lucide-react";
 import {
   type MouseEvent,
   type PointerEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
 } from "react";
 import type { Channel } from "./api";
+import { revealSuggestion } from "./composer-layout";
 import { escapeText } from "./composer-text";
 import { Avatar, Problem, Row, useDebounced } from "./ui";
 import { useRead } from "./workspace";
@@ -37,16 +39,40 @@ export function Mentions({
     { query },
     !direct && query.length <= 100,
   );
-  const matches = (name: string) =>
-    name.toLocaleLowerCase().includes(term.toLocaleLowerCase());
+  const needle = term.toLocaleLowerCase();
+  const matches = (name: string) => name.toLocaleLowerCase().includes(needle);
+  const avatars = useMemo(
+    () =>
+      new Map(channel.participants.map((person) => [person.id, person.avatar])),
+    [channel.participants],
+  );
   const members = people.data?.filter((p) => matches(`${p.name} ${p.email}`));
   const bots = agents.data?.filter(
     (a) => a.status !== "disconnected" && matches(a.alias),
   );
+  function agentDetail(agent: NonNullable<typeof bots>[number]) {
+    return agent.blocked
+      ? "Unavailable in this conversation"
+      : agent.status === "connected"
+        ? "ChatGPT Dot"
+        : "Not connected yet";
+  }
   const groups = teams.data?.teams.filter((t) =>
     matches(`${t.organization}/${t.slug} ${t.name}`),
   );
+  const upcoming = [
+    (direct || bots?.length) && "Agents",
+    !direct && groups?.length && "Teams",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const single =
+    !direct &&
+    !people.error &&
+    !agents.error &&
+    (members?.length ?? 0) + (bots?.length ?? 0) + (groups?.length ?? 0) === 1;
   const list = useRef<HTMLElement>(null);
+  const previousTerm = useRef(term);
   // Some WebViews move the selection or omit the compatibility click when
   // the IME resizes. Commit a stationary release once. A drag, scroll or
   // cancelled contact never chooses a row. Keyboard/AT activation uses click.
@@ -123,9 +149,26 @@ export function Mentions({
   useLayoutEffect(() => {
     const el = list.current;
     if (!el) return;
-    const first = el.querySelector("button:not(:disabled)");
-    first?.setAttribute("data-current", "");
+    // A slower team or agent response must not replace a person already
+    // chosen with the arrow keys. New input starts a new selection.
+    const chosen =
+      previousTerm.current === term &&
+      el.querySelector<HTMLElement>(
+        '.m-row[data-current="chosen"]:not(:disabled)',
+      );
+    previousTerm.current = term;
+    if (!chosen) {
+      for (const row of el.querySelectorAll("[data-current]"))
+        row.removeAttribute("data-current");
+      el.querySelector(".m-row:not(:disabled)")?.setAttribute(
+        "data-current",
+        "",
+      );
+    } else {
+      revealSuggestion(el, chosen);
+    }
     const measure = () => {
+      el.toggleAttribute("data-scrolled", el.scrollTop > 1);
       el.toggleAttribute(
         "data-more",
         el.scrollTop + el.clientHeight + 1 < el.scrollHeight,
@@ -136,30 +179,41 @@ export function Mentions({
     el.addEventListener("scroll", measure);
     measure();
     return () => {
-      first?.removeAttribute("data-current");
       resize.disconnect();
       el.removeEventListener("scroll", measure);
     };
   }, [term, people.data, agents.data, teams.data]);
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = 0;
+  }, [term]);
   return (
-    <section ref={list} className="m-suggestions" aria-label="Mentions">
-      {!!members?.length && <h3>People</h3>}
+    <section
+      ref={list}
+      className="m-suggestions m-mentions"
+      aria-label="Mentions"
+      data-single={single || undefined}
+    >
+      {!single && !!members?.length && (
+        <h3>
+          People
+          {upcoming && (
+            <span aria-hidden>
+              {upcoming}
+              <ArrowDownIcon size={18} />
+            </span>
+          )}
+        </h3>
+      )}
       {members?.map((p) => (
         <Row
           key={p.id}
           label={p.name}
           aria-label={`${p.name}, ${p.email}`}
-          prefix={
-            <Avatar
-              name={p.name}
-              size={32}
-              url={channel.participants.find((v) => v.id === p.id)?.avatar}
-            />
-          }
+          prefix={<Avatar name={p.name} size={40} url={avatars.get(p.id)} />}
           {...choice(`[@${escapeText(p.name)}](member://${p.id}) `)}
         />
       ))}
-      {(direct || !!bots?.length) && <h3>Agents</h3>}
+      {!single && (direct || !!bots?.length) && <h3>Agents</h3>}
       {direct ? (
         <p>Cloud agents can't be called in direct messages.</p>
       ) : (
@@ -167,28 +221,19 @@ export function Mentions({
           <Row
             key={a.id}
             prefix={
-              <span className="m-avatar">
+              <span className="m-avatar" aria-hidden>
                 <BotIcon size={16} />
               </span>
             }
-            label={
-              <>
-                {a.alias} <small className="m-agent-tag">Agent</small>
-              </>
-            }
-            detail={
-              a.blocked
-                ? "Unavailable in this conversation"
-                : a.status === "connected"
-                  ? "ChatGPT Dot"
-                  : "Not connected yet"
-            }
+            label={a.alias}
+            aria-label={`${a.alias} Agent, ${agentDetail(a)}`}
+            detail={agentDetail(a)}
             disabled={a.status !== "connected" || !!a.blocked}
             {...choice(`[@${escapeText(a.alias)}](agent://${a.id}) `)}
           />
         ))
       )}
-      {!direct && !!groups?.length && <h3>Teams</h3>}
+      {!single && !direct && !!groups?.length && <h3>Teams</h3>}
       {!direct &&
         groups?.map((team) => {
           const name = `@${team.organization}/${team.slug}`;
@@ -196,11 +241,17 @@ export function Mentions({
             <Row
               key={name}
               prefix={
-                <span className="m-avatar">
+                <span className="m-avatar" aria-hidden>
                   <UsersIcon size={16} />
                 </span>
               }
-              label={name}
+              aria-label={name}
+              label={
+                <>
+                  @{team.organization}
+                  <wbr />/{team.slug}
+                </>
+              }
               {...choice(`${name} `)}
             />
           );

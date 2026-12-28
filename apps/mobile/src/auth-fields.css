@@ -1,0 +1,197 @@
+.auth .auth-origin > .auth-host {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+.auth .auth-origin > .auth-host[data-wrap] {
+  white-space: normal;
+}
+.auth-host .auth-label {
+  display: inline-block;
+  max-width: 100%;
+  word-break: break-all;
+}
+
+/* Give the controls themselves the expanded hit rectangles. Negative
+   margins keep the text on the address and password label baselines. */
+.auth .auth-origin .f-link,
+.auth .f-field > .lbl .f-link {
+  --auth-extra: max(0px, (var(--m-hit) - 1.25rem) / 2);
+  flex: none;
+  padding: var(--auth-extra) 12px;
+  margin: calc(-1 * var(--auth-extra)) -12px;
+}
+.auth .auth-foot .f-link::after {
+  inset-inline: -12px;
+}
+.auth .auth-origin .f-link::after,
+.auth .f-field > .lbl .f-link::after {
+  content: none;
+}
+.auth .auth-password > .lbl .f-link {
+  padding-block: var(--auth-above, 19px) 5px;
+  margin-block: calc(-1 * var(--auth-above, 19px)) -5px;
+}
+.auth .auth-form .auth-origin .f-link,
+.auth .auth-form .auth-foot .f-link,
+.auth .auth-form .f-field > .lbl .f-link {
+  font: var(--t-secondary);
+  color: var(--m-ink);
+  text-decoration: underline var(--m-ink-2) 1px;
+  text-underline-offset: 3px;
+}
+
+:root[data-platform="android"] .auth-scroll[data-sign-in] .auth-password {
+  --auth-above: 23px;
+  margin-top: 4px;
+}
+
+/* Include the inset on either side in the input's own caret hit area. */
+.auth-form .f-input {
+  gap: 0;
+  padding: 0;
+}
+.auth-form .f-input > input {
+  padding: 12px 13px;
+  margin: -1px;
+  border-radius: inherit;
+}
+.auth-password .f-input > input {
+  margin-right: 0;
+  padding-right: 8px;
+}
+.auth-form .f-input > .f-iconbtn {
+  margin: -1px 2px -1px 0;
+}
+.auth-form .f-input > .f-iconbtn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+:root[data-platform="android"]
+  .auth-scroll[data-sign-in]
+  .auth-form
+  .f-input.m-focus-field:focus-within {
+  border-color: var(--auth-focus, var(--m-ink));
+  box-shadow: inset 0 0 0 1px var(--auth-focus, var(--m-ink));
+}
+:root[data-platform="android"] .auth-form .f-input[data-invalid] {
+  --auth-focus: var(--destructive);
+}
+
+/* Extend the native checkbox across the label, keeping the 25px form slot. */
+.auth-form .auth-check {
+  --extra: calc((var(--m-hit) - 25px) / 2);
+  --m-control-line: #8a8a8a;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--m-gap);
+  margin-block: calc(-1 * var(--extra));
+  padding-block: calc(2px + var(--extra));
+  font: var(--t-secondary);
+  color: var(--m-ink);
+}
+.dark .auth-form .auth-check {
+  --m-control-line: #6b6b6b;
+}
+.auth-form .auth-check > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.auth-check i {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -1px;
+  border: 2px solid var(--m-control-line);
+  border-radius: 6px;
+  color: transparent;
+}
+.auth-check input:checked + i {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+html[data-input="keyboard"] .auth-check input:focus-visible + i {
+  outline: 2px solid var(--m-ink-2);
+  outline-offset: 2px;
+}
+
+.auth-scroll > .auth:has(.auth-form) {
+  padding-bottom: calc(var(--safe-bottom) + 24px + var(--auth-covered, 0px));
+}
+
+/* The viewport already starts below the safe area. Spend up to 27 of
+   the 28 pt top gap before scrolling, keeping 12 pt below Sign in. */
+:root[data-platform="ios"] .auth-scroll[data-sign-in] > .auth:focus-within {
+  height: 100%;
+  padding-block: 1px 0;
+}
+:root[data-platform="ios"]
+  .auth-scroll[data-sign-in]
+  > .auth:focus-within::before {
+  content: "";
+  flex: 0 1 27px;
+}
+:root[data-platform="ios"] .auth-scroll[data-sign-in] > .auth:focus-within > * {
+  flex: none;
+}
+:root[data-platform="ios"]
+  .auth-scroll[data-sign-in]
+  > .auth:focus-within::after {
+  content: "";
+  flex: none;
+  height: calc(var(--safe-bottom) + 12px + var(--auth-covered, 0px));
+}
+:root[data-platform="ios"] .auth-scroll[data-sign-in] {
+  --auth-fade: 0;
+  mask-image: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / calc(1 - var(--auth-fade))) 0,
+    rgb(0 0 0 / calc(1 - var(--auth-fade) * 0.957)) 3px,
+    rgb(0 0 0 / calc(1 - var(--auth-fade) * 0.844)) 6px,
+    rgb(0 0 0 / calc(1 - var(--auth-fade) * 0.684)) 9px,
+    rgb(0 0 0 / calc(1 - var(--auth-fade) * 0.5)) 12px,
+    rgb(0 0 0 / calc(1 - var(--auth-fade) * 0.316)) 15px,
+    rgb(0 0 0 / calc(1 - var(--auth-fade) * 0.156)) 18px,
+    rgb(0 0 0 / calc(1 - var(--auth-fade) * 0.043)) 21px,
+    black 24px
+  );
+}
+
+/* Use the actual 48dp buttons for hit testing. Extending a pseudo-element
+   past the scroller made the end fade cover both enabled actions. */
+.m-sheet.f-dialog:has(.auth-sign-out) {
+  padding: 20px 12px 8px 20px;
+}
+.m-sheet.f-dialog:has(.auth-sign-out) .m-sheet-panel {
+  overflow-y: auto;
+}
+.m-sheet.f-dialog .m-sheet-body:has(> .auth-sign-out) {
+  flex: none;
+  mask-image: none;
+}
+.m-sheet.f-dialog:has(.auth-sign-out) header,
+.auth-sign-out .f-confirm > :not(.dlg-actions) {
+  margin-right: 8px;
+}
+.f-dialog .auth-sign-out .dlg-actions {
+  margin-top: 12px;
+}
+.f-dialog .auth-sign-out .dlg-actions button {
+  min-height: var(--m-hit);
+}
+.f-dialog .auth-sign-out .dlg-actions button::after {
+  content: none;
+}

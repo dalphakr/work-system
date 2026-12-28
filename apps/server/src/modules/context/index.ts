@@ -10,6 +10,7 @@ import {
   channelInfo,
   parts,
   precedingMaterial,
+  summaryBylines,
   summaryMarkdown,
 } from "./assemble.js";
 import { loadPosts, watermark } from "./data.js";
@@ -60,6 +61,7 @@ export function register(registry: Registry) {
         updatedAt: string;
         sources: string[];
         changesSinceEdit: number;
+        bylines?: ReturnType<typeof summaryBylines>;
       } | null = null;
       if (requested.includes("preceding")) {
         const material = await precedingMaterial(
@@ -88,6 +90,9 @@ export function register(registry: Registry) {
               updatedAt: (builtAt ?? new Date()).toISOString(),
               sources,
               changesSinceEdit: 0,
+              ...(summariesOnly && excludePrivateThreads
+                ? { bylines: summaryBylines(material) }
+                : {}),
             };
       }
       const output: {
@@ -120,7 +125,7 @@ export function register(registry: Registry) {
     const target = await requireThread(ctx, input.threadId);
     const channel = await requireChannel(ctx, target.channelId, true);
     if ("reset" in input) {
-      await resetThread(ctx, channel, input.threadId, input.part);
+      await resetThread(ctx, channel, input.threadId, input.part, input.reset);
       return null;
     }
     const material =

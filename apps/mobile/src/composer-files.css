@@ -1,0 +1,194 @@
+/* Only the visible picker owns this detent, including when editing a post. */
+.m-sheet:not(.f-dialog):has(
+  > .m-sheet-panel > .m-sheet-body:not([hidden]) > .m-file-picker
+) {
+  max-height: calc(100dvh - var(--safe-top) - 10px);
+}
+.m-sheet-panel[data-large]:has(> .m-sheet-body:not([hidden]) > .m-file-picker) {
+  height: calc(100dvh - var(--safe-top) - 10px);
+}
+.m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .m-file-picker)
+  > .m-sheet-grab {
+  position: relative;
+}
+.m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .m-file-picker)
+  > .m-sheet-grab::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: var(--m-hit);
+  height: var(--m-hit);
+}
+.m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .m-file-picker) > header h2 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .m-file-picker)
+  > header
+  .m-icon:last-child {
+  align-self: flex-start;
+  margin: 0 -8px -4px 0;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    var(--m-press-raised) 14px,
+    transparent 15px
+  );
+}
+
+.m-sheet-body:not([hidden]):has(> .m-file-picker),
+.m-file-picker {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: visible;
+  mask-image: none;
+}
+.m-file-picker {
+  flex: 1;
+}
+.m-file-picker > .m-group,
+.m-picker-results {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.m-file-picker .m-group-head {
+  overflow-wrap: anywhere;
+}
+.m-file-picker .m-group-head > button {
+  flex: none;
+  max-width: 50%;
+  overflow-wrap: anywhere;
+}
+.m-file-picker .m-compose-file-search {
+  flex: none;
+}
+.m-file-picker .f-search {
+  position: relative;
+}
+html[data-input="keyboard"] .m-file-picker .f-search:has(button:focus-visible) {
+  box-shadow: none;
+}
+.m-file-picker .f-search::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: var(--m-hit);
+}
+.m-file-picker .f-search input {
+  position: relative;
+  line-height: 1.28;
+  text-overflow: ellipsis;
+}
+.m-file-picker .f-search input:last-child {
+  padding-right: var(--m-gap);
+}
+.m-picker-results {
+  flex: 1;
+  scrollbar-width: none;
+}
+.m-picker-file,
+.m-picker-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--m-gap);
+  width: 100%;
+  padding: 6px var(--m-gutter);
+  min-height: var(--m-hit);
+  position: relative;
+  text-align: start;
+  font: var(--t-row);
+}
+.m-picker-file:active {
+  background: var(--m-press-raised);
+}
+.m-file-picker .m-picker-tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--m-radius-sm);
+  color: var(--m-ink-nav);
+  background: var(--m-fill);
+}
+.m-picker-loading > span {
+  flex: 1;
+  display: grid;
+  gap: 8px;
+}
+.m-picker-file > span:last-child {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.m-picker-file bdi,
+.m-picker-file small {
+  display: block;
+}
+.m-picker-file small,
+.m-picker-empty {
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+.m-picker-empty {
+  padding: 10px var(--m-gutter);
+}
+.m-picker-loading {
+  height: 52px;
+}
+.m-picker-loading .m-picker-tile {
+  background: var(--m-skel);
+}
+.m-picker-results .f-empty {
+  overflow-wrap: anywhere;
+}
+.m-picker-results .f-btn {
+  max-width: 100%;
+  white-space: normal;
+}
+html:not([data-input="keyboard"]) .m-file-picker button:focus,
+.m-file-picker .m-picker-file:focus {
+  outline: none;
+}
+html[data-input="keyboard"] .m-picker-file:focus-visible::before {
+  content: "";
+  position: absolute;
+  inset: 2px 8px;
+  border-radius: 12px;
+  border: 2px solid var(--m-focus-halo);
+  box-shadow: 0 0 0 3px var(--m-focus-glow);
+  pointer-events: none;
+}
+
+.m-picker-tile svg,
+.m-picker-results .f-btn svg {
+  width: min(1rem, 24px);
+  height: min(1rem, 24px);
+}
+.m-picker-results .f-empty > svg {
+  width: min(1.5rem, 36px);
+  height: min(1.5rem, 36px);
+}
+.m-file-picker .f-search > svg {
+  width: min(1.0625rem, 25.5px);
+  height: min(1.0625rem, 25.5px);
+  pointer-events: none;
+}
+.m-file-picker .f-search .xcirc svg {
+  width: min(0.6875rem, 16.5px);
+  height: min(0.6875rem, 16.5px);
+}
+:root[data-platform="android"] .m-file-picker .f-search svg {
+  width: min(1.25rem, 30px);
+  height: min(1.25rem, 30px);
+}
+.m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .m-file-picker)
+  > header
+  .m-icon:last-child
+  svg {
+  width: min(1rem, 24px);
+  height: min(1rem, 24px);
+  stroke-width: 2.5;
+}

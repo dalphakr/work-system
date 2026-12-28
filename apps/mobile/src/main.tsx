@@ -31,7 +31,7 @@ import {
   Profile,
   restore,
   Settings,
-  SignOut,
+  useSignOut,
   WorkspaceMenu,
 } from "./account";
 import { Workspace } from "./api";
@@ -53,11 +53,12 @@ import {
   DirectoryPicker,
   Feed,
   Issues,
-  MarkAll,
   Search,
+  useMarkAll,
 } from "./inbox";
 import { useAppleBar } from "./ios";
 import { useLive } from "./live";
+import { MessageDeletions } from "./message-delete";
 import {
   appleUI,
   native,
@@ -73,8 +74,17 @@ import {
   rootNavigation,
   type Tab,
 } from "./navigation";
+import { ThreadContext } from "./thread-context";
 import { ChannelScreen, ThreadDetail } from "./timeline";
-import { Header, IconButton, Page, Sheet, type SheetContent } from "./ui";
+import {
+  avatarInitials,
+  Header,
+  IconButton,
+  Page,
+  Sheet,
+  type SheetContent,
+  useAvatarData,
+} from "./ui";
 import {
   useApp,
   useCopy,
@@ -87,10 +97,11 @@ import "./mobile.css";
 
 function RootHeader() {
   const { me, show, go, tab } = useApp();
+  const signOut = useSignOut();
+  const profileImage = useAvatarData(appleUI ? me.member.avatar : undefined);
   const summary = useSummary().data;
   const newMessage = () => go({ kind: "newDM" });
-  const markRead = () =>
-    show("Mark everything as read?", <MarkAll />, { dialog: true });
+  const markRead = useMarkAll();
   const canRead = !!(
     summary?.notifications ||
     summary?.home ||
@@ -105,7 +116,7 @@ function RootHeader() {
       : tab === "notes"
         ? {
             title: "Mark all as read",
-            image: "checkmark.circle",
+            image: "mark-all-read",
             run: markRead,
             disabled: !canRead,
           }
@@ -117,8 +128,12 @@ function RootHeader() {
     menu: [
       [
         {
-          title: me.member.name,
-          image: "person.crop.circle",
+          title: "Profile",
+          subtitle: me.member.name,
+          avatar: {
+            initials: avatarInitials(me.member.name),
+            photo: profileImage,
+          },
           run: () => go({ kind: "profile" }),
         },
       ],
@@ -139,10 +154,7 @@ function RootHeader() {
           title: "Sign out",
           image: "rectangle.portrait.and.arrow.right",
           destructive: true,
-          run: () =>
-            show(`Sign out of ${me.workspace.name}?`, <SignOut />, {
-              dialog: true,
-            }),
+          run: signOut,
         },
       ],
     ],
@@ -233,6 +245,8 @@ function Screen({ route }: { route: Route }) {
           <ChannelScreen route={route} />
         </>
       );
+    case "context":
+      return <ThreadContext id={route.id} />;
     case "thread":
       return (
         <>
@@ -384,7 +398,14 @@ function Phone({
       : rootNavigation(),
   );
   const [sheets, setSheets] = useState<SheetContent[]>([]);
-  const [notice, notify] = useState("");
+  const leaving = useRef(false);
+  const [notice, setNotice] = useState<{
+    message: string;
+    action?: { label: string; run: () => void };
+  }>();
+  const notify = useCallback<WorkspaceUI["toast"]>((message, action) => {
+    setNotice(message ? { message, action } : undefined);
+  }, []);
 
   const recent = useRef<string[]>([]);
   const scroll = useRef(new Map<number, number>());
@@ -413,6 +434,7 @@ function Phone({
         entry.route.kind,
       ));
   const back = useCallback(() => {
+    if (leaving.current) return;
     if (sheets.length) {
       setSheets((v) => v.slice(0, -1));
       return;
@@ -449,9 +471,29 @@ function Phone({
   }, [back, sheets.length]);
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => notify(""), 2800);
+    const timer = setTimeout(() => setNotice(undefined), 2800);
     return () => clearTimeout(timer);
   }, [notice]);
+  const topSheet = sheets.at(-1);
+  // A full-screen surface covers the page itself, including the space behind
+  // Android's status icons. Tint system bars only for a visible backdrop.
+  const cover =
+    !topSheet || topSheet.fullScreen
+      ? "none"
+      : topSheet.dialog
+        ? "dialog"
+        : "sheet";
+  useLayoutEffect(() => {
+    if (api.platform === "android")
+      void native("appearance", { cover }).catch(() => {});
+  }, [api.platform, cover]);
+  useLayoutEffect(() => {
+    if (api.platform === "android")
+      return () => {
+        void native("appearance", { cover: "none" }).catch(() => {});
+      };
+  }, [api.platform]);
+
   function choose(tab: Tab) {
     setSheets([]);
     if (nav.tab === tab) {
@@ -477,14 +519,26 @@ function Phone({
     scroll: scroll.current,
     recent: recent.current,
     screens: screens.current,
-    close: () => setSheets([]),
+    close: () => {
+      if (!leaving.current) setSheets([]);
+    },
     back,
     popRoute: () => {
       setSheets([]);
       navigate((v) => (active(v).id === entry.id && entry.id > 0 ? pop(v) : v));
     },
     toast: notify,
-    signOut: leave,
+    async signOut() {
+      // UIKit dismisses the alert on selection. A second activation, Back
+      // or a backdrop tap cannot undo or repeat a confirmed request.
+      if (leaving.current || api.lifetime.signal.aborted) return;
+      leaving.current = true;
+      try {
+        await leave();
+      } finally {
+        leaving.current = false;
+      }
+    },
     choose,
     show(title, body, options) {
       setSheets((s) => [
@@ -493,6 +547,7 @@ function Phone({
           title,
           body,
           large: options?.large,
+          fullScreen: options?.fullScreen,
           dialog: options?.dialog,
           subtitle: options?.subtitle,
         },
@@ -559,12 +614,25 @@ function Phone({
           key={entry.id}
           onReset={isRoot && nav.tab === "home" ? undefined : back}
         >
-          <Screen route={entry.route} />
+          <MessageDeletions>
+            <Screen route={entry.route} />
+          </MessageDeletions>
         </Boundary>
         {hasTabs && !appleUI && <TabBar />}
         {notice && (
           <div className="f-toast in" role="status">
-            {notice}
+            <span>{notice.message}</span>
+            {notice.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNotice(undefined);
+                  notice.action?.run();
+                }}
+              >
+                {notice.action.label}
+              </button>
+            )}
           </div>
         )}
       </main>
@@ -591,7 +659,7 @@ const makeCache = () =>
 
 type Stage =
   | { kind: "starting" }
-  | { kind: "failed"; error: unknown; platform?: Platform }
+  | { kind: "failed"; error: unknown; platform?: Platform; retry?: () => void }
   | {
       kind: "connect";
       platform: Platform;
@@ -654,7 +722,7 @@ function App() {
     return (
       <Opening
         error={stage.error}
-        retry={start}
+        retry={stage.retry ?? start}
         change={
           platform ? () => setStage({ kind: "connect", platform }) : undefined
         }
@@ -679,8 +747,25 @@ function App() {
       api.dispose();
       stage.cache.clear();
       await clearDrafts();
-      await native("clear");
-      setStage({ kind: "connect", platform: api.platform, origin: api.origin });
+      // A device storage failure must not return to the disposed session
+      // or retry a server command. Retry only the local removal.
+      let removing = false;
+      const remove = async () => {
+        if (removing) return;
+        removing = true;
+        try {
+          await native("clear");
+          setStage({
+            kind: "connect",
+            platform: api.platform,
+            origin: api.origin,
+          });
+        } catch (error) {
+          removing = false;
+          setStage({ kind: "failed", error, retry: remove });
+        }
+      };
+      await remove();
     }
   }
   return (

@@ -20,6 +20,9 @@
   color: var(--m-ink-2);
   overflow-wrap: anywhere;
 }
+:root[data-platform="android"] .fr-file-list > .m-scroll {
+  padding-top: 8px;
+}
 .fr-browser fieldset {
   min-width: 0;
   padding: 0;
@@ -54,6 +57,10 @@
   left: calc(var(--m-gutter) + 16px);
   width: 20px;
   height: 20px;
+}
+/* The fieldset includes the margins above and below the input. */
+.fr-file-list .fr-filter > svg {
+  top: calc(50% - 2px);
 }
 .fr-filter .f-search > svg {
   visibility: hidden;
@@ -111,6 +118,12 @@
 }
 .fr-project {
   gap: 6px;
+}
+.fr-row small > .fr-private {
+  flex: none;
+}
+html[data-text="large"] .fr-row small > .fr-private {
+  display: none;
 }
 .fr-name {
   gap: 0;
@@ -267,4 +280,112 @@
   display: block;
   margin: 4px var(--m-gutter);
   border-top: 1px solid var(--m-line);
+}
+
+.fr-browser .f-search input {
+  text-overflow: ellipsis;
+}
+.fr-browser .dr-find {
+  position: relative;
+}
+.dr-close-search {
+  display: none;
+}
+.fr-browser
+  .dr-find[data-compact]:has(.f-searchrow:is(:focus-within, [data-active])) {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--m-canvas);
+}
+:root[data-platform="ios"]
+  .fr-browser
+  .m-scroll
+  > h1:has(+ .fr-filter:not([data-compact]):focus-within) {
+  display: block;
+}
+:root[data-platform="ios"]
+  .fr-browser
+  .m-scroll
+  > h1:has(
+    + .fr-filter[data-compact] .f-searchrow:is([data-active], :focus-within)
+  ),
+.fr-browser:has(
+    .dr-find[data-compact] .f-searchrow:is([data-active], :focus-within)
+  )
+  > .f-appbar {
+  display: none;
+}
+:root[data-platform="ios"]
+  .fr-browser
+  .dr-find[data-compact]
+  .f-searchrow:is(:focus-within, [data-active]) {
+  margin-top: 0;
+}
+.fr-browser
+  .dr-find:has(.dr-close-search)
+  .f-searchrow:is(:focus-within, [data-active])
+  .f-search {
+  padding-left: var(--m-hit);
+  gap: 4px;
+}
+.fr-file-list
+  .fr-filter[data-compact]:has(.f-searchrow:is(:focus-within, [data-active]))
+  > svg {
+  top: calc(50% - 4px);
+}
+.dr-find[data-compact]:has(.dr-close-search):has(
+    .f-searchrow:is(:focus-within, [data-active])
+  )
+  > svg,
+.dr-find:has(.dr-close-search)
+  .f-searchrow:is(:focus-within, [data-active])
+  .f-search
+  > svg {
+  display: none;
+}
+.dr-find:has(.f-searchrow:is(:focus-within, [data-active])) > .dr-close-search {
+  display: grid;
+  position: absolute;
+  place-items: center;
+  left: var(--m-gutter);
+  top: 50%;
+  transform: translateY(-50%);
+  width: var(--m-hit);
+  height: var(--m-hit);
+  border-radius: 50%;
+  z-index: 1;
+}
+
+.f-appbar .ab-btn.fr-comments {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: var(--m-hit);
+  width: auto;
+  padding-inline: 8px;
+  font: var(--t-label);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-platform="android"]
+  .fr-file-list
+  .m-scroll
+  > h1:has(
+    + .fr-filter[data-compact] .f-searchrow:is([data-active], :focus-within)
+  ) {
+  display: none;
+}
+:root[data-platform="android"]
+  .fr-file-list
+  .fr-filter[data-compact]
+  .f-searchrow:is(:focus-within, [data-active]) {
+  margin-top: 0;
+}
+:root[data-platform="android"]
+  .fr-file-list
+  .fr-filter[data-compact]
+  > .dr-close-search {
+  top: calc(50% - 4px);
 }

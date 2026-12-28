@@ -7,7 +7,6 @@ import {
   GitCommitHorizontalIcon,
   type LucideIcon,
   MessageCircleIcon,
-  MessageCircleMoreIcon,
   RefreshCwIcon,
   WrapTextIcon,
 } from "lucide-react";
@@ -26,7 +25,7 @@ import { Group, Header, IconButton, Row, State } from "../ui";
 import { useApp, useCopy, useRead } from "../workspace";
 
 type Origin = Extract<Route, { kind: "file" | "attachment" }>;
-type Item = MenuEntry & {
+export type FileAction = MenuEntry & {
   icon: LucideIcon;
   subtitle?: string;
   run: () => void;
@@ -61,7 +60,7 @@ function SystemHeader({
   title: string;
   context: string;
   comments: ReturnType<typeof useReaderDiscussion>;
-  items: Item[][];
+  items: FileAction[][];
 }) {
   const ui = useApp();
   useAppleBar({
@@ -73,13 +72,15 @@ function SystemHeader({
         ? [
             {
               title: comments.label,
-              image: comments.count ? "ellipsis.bubble" : "bubble.left",
+              count: comments.count,
+              image: "bubble.left",
               run: comments.open,
             },
           ]
         : []),
       {
         title: "File menu",
+        menuTitle: title,
         aliases: ["More"],
         image: "ellipsis",
         menu: items,
@@ -95,9 +96,11 @@ export function FileHeader({
   title,
   context,
   bytes,
+  discussWhileOpening,
   revision,
   wrap,
   toggle,
+  tools,
   save,
   pending,
   refresh,
@@ -106,9 +109,11 @@ export function FileHeader({
   title: string;
   context: string;
   bytes?: Uint8Array;
+  discussWhileOpening?: boolean;
   revision?: string;
   wrap: boolean;
   toggle?: () => void;
+  tools?: FileAction[];
   save: () => void;
   pending: boolean;
   refresh: () => void;
@@ -116,7 +121,7 @@ export function FileHeader({
   const ui = useApp();
   const copy = useCopy();
   const file =
-    origin.kind === "file" && !origin.ref && bytes
+    origin.kind === "file" && !origin.ref && (bytes || discussWhileOpening)
       ? { projectId: origin.projectId, path: origin.path }
       : undefined;
   const comments = useReaderDiscussion(
@@ -125,13 +130,13 @@ export function FileHeader({
   const mentions = useRead(
     c.fileMentions,
     file ?? { projectId: "", path: "" },
-    !!file,
+    !!(file && bytes),
   );
   const count =
-    file && ui.api.scopedDiscussions && mentions.isSuccess
+    file && bytes && ui.api.scopedDiscussions && mentions.isSuccess
       ? publicThreads(mentions.data.threads).length
-      : 0;
-  const groups: Item[][] = [];
+      : undefined;
+  const groups: FileAction[][] = [];
   if (bytes) {
     groups.push([
       {
@@ -143,6 +148,7 @@ export function FileHeader({
         run: save,
       },
     ]);
+    if (tools?.length) groups.push(tools);
     if (toggle)
       groups.push([
         {
@@ -155,7 +161,7 @@ export function FileHeader({
       ]);
   }
   if (origin.kind === "file") {
-    const addresses: Item[] = [
+    const addresses: FileAction[] = [
       {
         title: "Copy file path",
         icon: CopyIcon,
@@ -167,20 +173,23 @@ export function FileHeader({
       addresses.push({
         title: "Copy revision",
         icon: GitCommitHorizontalIcon,
-        image: "point.3.connected.trianglepath.dotted",
+        image: "file-revision",
         subtitle: revision.slice(0, 7),
         run: () => copy(revision),
       });
     groups.push(addresses);
   }
-  if (file) {
-    const talk: Item[] = [];
+  if (file && bytes) {
+    const talk: FileAction[] = [];
     if (comments)
       talk.push({
         title: "Comments",
         icon: MessageCircleIcon,
         image: "bubble.left",
-        subtitle: comments.detail,
+        subtitle:
+          comments.count === 0 && comments.label !== "Comments"
+            ? "No threads"
+            : comments.detail,
         run: comments.open,
       });
     talk.push({
@@ -189,7 +198,9 @@ export function FileHeader({
       image: "at",
       subtitle: count
         ? String(count) + (count === 1 ? " thread" : " threads")
-        : undefined,
+        : count === 0
+          ? "No threads"
+          : undefined,
       run: () => ui.show("File mentions", <Mentions {...file} />),
     });
     groups.push(talk);
@@ -225,12 +236,15 @@ export function FileHeader({
       action={
         <>
           {comments && (
-            <IconButton
-              className="ab-btn"
-              label={comments.label}
-              icon={comments.count ? MessageCircleMoreIcon : MessageCircleIcon}
+            <button
+              className="ab-btn fr-comments"
+              type="button"
+              aria-label={comments.label}
               onClick={comments.open}
-            />
+            >
+              <MessageCircleIcon size={20} strokeWidth={1.75} aria-hidden />
+              {!!comments.count && <span>{comments.count}</span>}
+            </button>
           )}
           <IconButton
             className="ab-btn"

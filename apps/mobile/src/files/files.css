@@ -1,24 +1,147 @@
+/* Continue the document backdrop behind the native floating buttons. */
+:root[data-apple]
+  .m-shell:has(> .m-file :is(.fr-picture, .fr-video, .m-pdf-port)),
+:root[data-apple] .m-file:has(:is(.fr-picture, .fr-video, .m-pdf-port)) {
+  background: var(--m-fill);
+}
 .m-file .m-scroll {
   padding-bottom: 0;
-}
-.m-media {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  height: 100%;
-  gap: 16px;
-  text-align: center;
-  overflow: auto;
-  overflow-wrap: anywhere;
-}
-.m-media audio {
-  width: calc(100% - 32px);
 }
 .m-file-pdf > .m-scroll {
   display: flex;
   flex-direction: column;
 }
+/* Native navigation reserves 10pt beyond the glass buttons. Keep the
+   reader's own page gutter and leave intervening notices in normal flow. */
+:root[data-apple]
+  .m-shell:not(:has(> .f-net))
+  :is(.m-file-markdown, .m-file-pdf)
+  > .m-scroll:first-child:has(
+    > :is(.m-file-document, .m-pdf-port):first-child
+  ) {
+  margin-top: clamp(-10px, var(--m-hit) - var(--top), 0px);
+}
 .m-file-document .m-markdown {
   font-size: 1rem;
+}
+.fr-notice-dock {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  padding: 8px var(--m-gutter) 16px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    var(--m-canvas) calc(100% - 16px),
+    transparent
+  );
+}
+.fr-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 2px 4px 2px 12px;
+  margin: 8px var(--m-gutter) 12px;
+  border-radius: var(--m-radius);
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+  background: var(--m-fill);
+}
+.fr-notice-dock > .fr-notice {
+  margin: 0;
+  pointer-events: auto;
+  color: var(--m-ink);
+}
+.m-file-pdf .fr-notice-dock {
+  background: var(--m-fill);
+  padding-bottom: 20px;
+}
+.m-file-pdf .fr-notice-dock > .fr-notice {
+  background: var(--m-raised);
+  box-shadow: 0 0 0 1px var(--m-line);
+}
+.fr-notice-dock + .m-file-document {
+  padding-top: 8px;
+}
+.fr-notice + .m-file-document {
+  padding-top: 4px;
+}
+.fr-notice span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fr-notice code {
+  font: 500 0.8125rem / 1 var(--m-mono);
+  color: var(--m-ink);
+}
+.fr-notice button {
+  flex: none;
+  padding: 0 8px;
+  font: var(--t-label);
+  color: var(--m-ink);
+  border-radius: 8px;
+  min-height: 40px;
+  min-width: var(--m-hit);
+  position: relative;
+}
+.fr-notice button::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: max(100%, var(--m-hit));
+  transform: translateY(-50%);
+}
+.fr-centered {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1;
+  min-height: 100%;
+}
+.fr-state.fr-centered,
+.fr-centered > .fr-state {
+  padding-block: 24px calc(72px + var(--bottom));
+}
+.fr-state.fr-centered > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 8px;
+}
+.fr-centered progress {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  width: min(100%, 200px);
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  margin: 10px 0 4px;
+}
+.fr-centered progress::-webkit-progress-bar {
+  background: var(--m-fill);
+}
+.fr-centered progress::-webkit-progress-value {
+  background: var(--primary);
+  border-radius: 2px;
+}
+.fr-reading-placeholder {
+  padding: 16px var(--m-gutter);
+  display: grid;
+  gap: 14px;
+}
+.fr-reading-placeholder i {
+  height: 10px;
+  background: var(--m-skel);
+  border-radius: 5px;
+}
+.fr-reading-placeholder i:is(:nth-child(5), :nth-child(10)) {
+  height: 6px;
+}
+.fr-reading-placeholder i:first-child {
+  height: 18px;
+  margin-block: -4px;
 }

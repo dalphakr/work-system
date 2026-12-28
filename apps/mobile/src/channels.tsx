@@ -1,8 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
-import type { Project } from "@work-system/protocol/projects";
+import { type Project, projectCommands } from "@work-system/protocol/projects";
 import {
   ArchiveIcon,
+  ArchiveRestoreIcon,
   BellIcon,
   BellOffIcon,
   BookmarkIcon,
@@ -34,6 +35,7 @@ import {
   PencilIcon,
   PencilLineIcon,
   PlusIcon,
+  RotateCwIcon,
   SearchIcon,
   SendIcon,
   SquarePenIcon,
@@ -43,7 +45,14 @@ import {
   UsersRoundIcon,
   XIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type Channel,
   type CommandOutput,
@@ -51,17 +60,34 @@ import {
   RequestError,
   refreshChat,
 } from "./api";
+import {
+  canAdd,
+  canLeave,
+  canUnarchive,
+  channelNameError,
+  channelReference,
+  onlyArchived,
+  ordinary,
+} from "./channel-details";
 import { Composer } from "./composer";
 import { draftKey, loadDraft } from "./drafts";
 import {
   EmptyList,
+  HeldRow,
   LoadError,
   MenuRow,
   Skeleton,
   Unread,
 } from "./foundation-list";
+import {
+  channelUnread,
+  recentFirst,
+  supportsSubChannels,
+} from "./foundation-state";
+import { GroupMessage, useGroupMatches } from "./group-message";
+import { homeCounts, placeholderRows, rememberHomeCounts } from "./home-counts";
 import { type MenuEntry, useAppleContext } from "./ios";
-import { appleUI } from "./native";
+import { appleUI, isForeground, observe } from "./native";
 import { firstLine, isDirect, nameOf, relativeTime } from "./navigation";
 import { useHold } from "./press";
 import {
@@ -73,7 +99,6 @@ import {
   IconButton,
   Page,
   Problem,
-  Row,
   State,
 } from "./ui";
 import {
@@ -87,6 +112,7 @@ import {
   useRead,
   useScreenState,
   useSummary,
+  useSystemDecision,
   useTask,
 } from "./workspace";
 import "./channels.css";
@@ -104,10 +130,12 @@ function ChannelRow({
   channel,
   child = false,
   preview = false,
+  project,
 }: {
   channel: Channel;
   child?: boolean;
   preview?: boolean;
+  project?: Project;
 }) {
   const ui = useApp();
   const label =
@@ -115,25 +143,38 @@ function ChannelRow({
       ? ui.me.member.name
       : nameOf(channel, ui.me.member.id);
   const menu = useChannelMenu(channel, true);
+  const source = useRef<HTMLButtonElement>(null);
   const context = useAppleContext(label, menu);
   const hold = useHold(() =>
-    ui.show(label, <ChannelActions channel={channel} quick />),
+    ui.show(
+      roomName(channel, ui.me.member.id),
+      <HeldRow source={source} titled>
+        <ChannelActions channel={channel} quick />
+      </HeldRow>,
+      project ? { subtitle: channelContext(channel, [project]) } : undefined,
+    ),
   );
   const muted = channel.notificationLevel === "muted";
   const mentions = channel.unreadNotifications;
   const count = mentions || channel.unreadCount;
-  const unread = channel.joined && !muted && (channel.unread || count > 0);
+  const unread = channelUnread(channel);
+  const badge = unread && (!muted || mentions > 0);
   const props = {
+    ref: source,
     ...(appleUI ? {} : hold),
     "data-apple-menu": context.token,
     onClick: () => ui.go({ kind: "channel", id: channel.id }),
   };
-  const status = muted ? " muted" : unread ? " unread" : "";
-  const spoken = muted
-    ? ", muted"
-    : unread
-      ? `, ${count || ""} ${mentions ? (mentions === 1 ? "mention" : "mentions") : "unread"}`
-      : "";
+  const status = muted && !badge ? " muted" : badge ? " unread" : "";
+  const spoken =
+    (muted ? ", muted" : "") +
+    (unread && (preview || badge)
+      ? preview
+        ? mentions
+          ? `, ${mentions} unread notification${mentions === 1 ? "" : "s"}`
+          : ", unread"
+        : `, ${count || ""} ${mentions ? (mentions === 1 ? "mention" : "mentions") : "unread"}`
+      : "");
   const draft = useMemo(
     () =>
       preview ? loadDraft(draftKey(ui.api.origin, ui.me, channel.id)) : null,
@@ -145,18 +186,19 @@ function ChannelRow({
       channel.type === "self"
         ? ui.me.member
         : channel.participants.find((p) => p.id !== ui.me.member.id);
-    const author = latest?.authorCloudAgent
-      ? `@${latest.authorAgent}: `
-      : latest?.mine
-        ? "You: "
-        : channel.type === "group_dm" && latest?.authorName
-          ? `${latest.authorName}: `
-          : "";
+    const author =
+      latest?.authorCloudAgent && latest.authorAgent
+        ? `@${latest.authorAgent}: `
+        : latest?.mine
+          ? "You: "
+          : channel.type === "group_dm" && latest?.authorName
+            ? `${latest.authorName}: `
+            : "";
     const saved =
       !unread && draft && (draft.body.trim() || draft.files.length)
         ? firstLine(draft.body)
         : "";
-    const message = latest ? author + latest.preview : channel.description;
+    const message = latest ? author + latest.preview : "";
     const time = latest ? relativeTime(latest.postedAt) : "";
     return (
       <button
@@ -179,7 +221,7 @@ function ChannelRow({
               {channel.type === "self" && <span className="you"> (you)</span>}
             </b>
             {muted && <BellOffIcon size={14} aria-hidden />}
-            <time>{time}</time>
+            {time && <time dateTime={latest?.postedAt}>{time}</time>}
           </span>
           <span className="l2">
             <span>
@@ -194,7 +236,12 @@ function ChannelRow({
                 message
               )}
             </span>
-            {unread && <Unread value={count} badge />}
+            {unread &&
+              (mentions > 0 ? (
+                <Unread value={mentions} badge />
+              ) : (
+                <i className="f-dot" aria-hidden />
+              ))}
           </span>
         </span>
       </button>
@@ -216,19 +263,19 @@ function ChannelRow({
         )}
         {label}
       </span>
-      {muted ? (
+      {muted && (
         <span className="trail">
           <BellOffIcon size={16} strokeWidth={1.75} aria-hidden />
         </span>
-      ) : (
-        unread && <Unread value={count} badge={mentions > 0} />
       )}
+      {badge && <Unread value={count} badge={mentions > 0} />}
     </button>
   );
 }
 
 function ChannelOptions({ project }: { project?: Project }) {
   const { go, show } = useApp();
+  const source = useRef<HTMLButtonElement>(null);
   const projectId = project?.id;
   const title = project?.name ?? "Workspace channels";
   const groups = [
@@ -274,28 +321,36 @@ function ChannelOptions({ project }: { project?: Project }) {
   return (
     <button
       type="button"
-      className="f-iconbtn"
+      className={project ? "f-iconbtn" : "f-iconbtn workspace-add"}
+      ref={source}
       aria-label={
         project ? `More for ${project.name}` : "Add a workspace channel"
       }
       data-apple-trigger={menu.token}
       onClick={(event) => {
         if (menu.token) return menu.present(event.currentTarget);
+        const entries = groups.map((items, index) => (
+          <Fragment key={items[0]?.title}>
+            {index > 0 && <div className="f-menu-sep" />}
+            {items.map((item) => (
+              <MenuRow
+                key={item.title}
+                icon={item.icon}
+                label={item.title}
+                action={item.run}
+              />
+            ))}
+          </Fragment>
+        ));
         show(
           title,
-          groups.map((items, index) => (
-            <Fragment key={items[0]?.title}>
-              {index > 0 && <div className="f-menu-sep" />}
-              {items.map((item) => (
-                <MenuRow
-                  key={item.title}
-                  icon={item.icon}
-                  label={item.title}
-                  action={item.run}
-                />
-              ))}
-            </Fragment>
-          )),
+          project ? (
+            entries
+          ) : (
+            <HeldRow source={source} titled>
+              {entries}
+            </HeldRow>
+          ),
         );
       }}
     >
@@ -306,14 +361,17 @@ function ChannelOptions({ project }: { project?: Project }) {
 function ProjectGroup({
   project,
   rows,
+  collapsed,
+  toggle,
 }: {
   project: Project;
   rows: Channel[];
+  collapsed: boolean;
+  toggle: () => void;
 }) {
   const { go } = useApp();
-  const [collapsed, toggle] = useScreenState(`collapsed:${project.id}`, false);
   const active = rows.filter((ch) => ch.notificationLevel !== "muted");
-  const mentions = active.reduce((sum, ch) => sum + ch.unreadNotifications, 0);
+  const mentions = rows.reduce((sum, ch) => sum + ch.unreadNotifications, 0);
   const count = mentions || active.reduce((sum, ch) => sum + ch.unreadCount, 0);
   const Expand = collapsed ? ChevronRightIcon : ChevronDownIcon;
   const ordered = [
@@ -331,7 +389,7 @@ function ProjectGroup({
           type="button"
           className="f-row"
           aria-expanded={!collapsed}
-          onClick={() => toggle(!collapsed)}
+          onClick={toggle}
         >
           <span className="slot">
             <Expand size={20} aria-hidden />
@@ -359,7 +417,12 @@ function ProjectGroup({
             <span className="label">Issues</span>
           </button>
           {ordered.map((channel) => (
-            <ChannelRow channel={channel} child key={channel.id} />
+            <ChannelRow
+              channel={channel}
+              child
+              key={channel.id}
+              project={project}
+            />
           ))}
         </>
       )}
@@ -372,27 +435,125 @@ const views = [
   ["Later", BookmarkIcon],
   ["My issues", ListTodoIcon],
 ] as const;
+function HomePlaceholders({
+  label,
+  rows,
+}: {
+  label: string;
+  rows: ReturnType<typeof placeholderRows>["workspace"];
+}) {
+  return (
+    <div role="status" aria-busy="true">
+      <span className="f-sr">{label}</span>
+      {rows.map(({ position, width, child }) => (
+        <div
+          key={position}
+          aria-hidden
+          className={child ? "f-row child" : "f-row"}
+        >
+          <span className="slot">
+            <i className="f-skel icon" />
+          </span>
+          <i className="f-skel" style={{ width }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DiscoverChannels() {
+  const { go, me } = useApp();
+  // Only fetch the directory for an empty membership list. Browse reuses it.
+  const directory = useRead(c.listChannels, { archived: true });
+  return (
+    <button
+      type="button"
+      className="f-row discover"
+      aria-labelledby="browse-name"
+      aria-describedby="ws-note"
+      onClick={() => go({ kind: "channels" })}
+    >
+      <span id="ws-note">
+        {directory.isSuccess && onlyArchived(directory.data, "workspace")
+          ? `No active channels in ${me.workspace.name}.`
+          : "No channels joined."}
+      </span>
+      <span className="next" id="browse-name">
+        Browse channels
+        <ChevronRightIcon size={16} strokeWidth={2} aria-hidden />
+      </span>
+    </button>
+  );
+}
+
 export function Home() {
   const ui = useApp(),
     channels = useChannels(),
     projects = useProjects(),
     summary = useSummary();
-  const rows = channels.data?.filter((ch) => ch.joined && !ch.archived) ?? [];
-  const others = rows.filter(
-    (ch) => !isDirect(ch) && ch.type !== "workspace" && ch.type !== "project",
+  const [closed, setClosed] = useScreenState(
+    "closedProjects",
+    new Set<string>(),
   );
-  const byProject = new Map<string, Channel[]>();
-  for (const row of rows)
-    if (row.type === "project" && row.projectId) {
-      const list = byProject.get(row.projectId) ?? [];
-      list.push(row);
-      byProject.set(row.projectId, list);
+  const { api } = ui;
+  const pending = projects.isPending || channels.isPending;
+  // Swap the two sections together even if one request returns early.
+  // Failed reads keep their own recovery paths.
+  const loading = pending && !channels.isError && !projects.isError;
+  const known = loading ? homeCounts(api) : undefined;
+  const placeholders = useMemo(
+    () => (loading ? placeholderRows(known) : undefined),
+    [loading, known],
+  );
+  const { workspace, byProject, others } = useMemo(() => {
+    const workspace: Channel[] = [];
+    const others: Channel[] = [];
+    const byProject = new Map<string, Channel[]>();
+    for (const row of channels.data ?? []) {
+      if (!row.joined || row.archived || isDirect(row)) continue;
+      if (row.type === "workspace") workspace.push(row);
+      else if (row.type === "project") {
+        if (!row.projectId) continue;
+        const list = byProject.get(row.projectId) ?? [];
+        list.push(row);
+        byProject.set(row.projectId, list);
+      } else others.push(row);
     }
+    return { workspace, byProject, others };
+  }, [channels.data]);
+  // Back from Browse can mount Home while the first join is being refreshed.
+  // Hold the row on entry without removing a focused control on live updates.
+  const [refreshOnEntry] = useState(channels.isRefetching);
+  const checkingMembership =
+    refreshOnEntry &&
+    !workspace.length &&
+    channels.isRefetching &&
+    !channels.isFetchedAfterMount;
+  useEffect(() => {
+    if (!channels.isSuccess || !projects.isSuccess || checkingMembership)
+      return;
+    rememberHomeCounts(api, {
+      workspace: workspace.length,
+      projects: projects.data.projects.map(({ id }) =>
+        closed.has(id) ? null : 1 + (byProject.get(id)?.length ?? 0),
+      ),
+    });
+  }, [
+    api,
+    channels.isSuccess,
+    checkingMembership,
+    projects.isSuccess,
+    projects.data,
+    closed,
+    workspace.length,
+    byProject,
+  ]);
   return (
     <Page>
       <nav className="home-views" aria-label="Views">
         {views.map(([name, Icon]) => {
-          const n = name === "Threads" ? (summary.data?.threads ?? 0) : 0;
+          const n =
+            !loading && name === "Threads" ? (summary.data?.threads ?? 0) : 0;
           return (
             <button
               type="button"
@@ -417,59 +578,83 @@ export function Home() {
         })}
       </nav>
       <div className="f-sep" />
-      <section aria-label="Workspace channels" aria-busy={channels.isPending}>
+      <section
+        aria-label="Workspace channels"
+        aria-busy={loading || channels.isPending || checkingMembership}
+      >
         <div className="f-section">
           <h2>Workspace</h2>
           <ChannelOptions />
         </div>
-        {channels.isPending ? (
+        {placeholders ? (
+          <HomePlaceholders
+            rows={placeholders.workspace}
+            label="Loading channels"
+          />
+        ) : channels.isPending ? (
           <Skeleton single widths={[64, 118, 56]} label="Loading channels" />
-        ) : channels.isError && !channels.data ? (
+        ) : channels.isError && !workspace.length ? (
           <Problem
             error={channels.error}
             retry={() => void channels.refetch()}
           />
+        ) : workspace.length ? (
+          workspace.map((ch) => <ChannelRow key={ch.id} channel={ch} />)
+        ) : checkingMembership ? (
+          <Skeleton single widths={[64]} label="Loading channels" />
         ) : (
-          rows
-            .filter((ch) => ch.type === "workspace")
-            .map((ch) => <ChannelRow key={ch.id} channel={ch} />)
+          <DiscoverChannels />
         )}
       </section>
-      <div className="f-sep" />
-      <section
-        aria-label="Projects"
-        aria-busy={projects.isPending || channels.isPending}
-      >
-        <div className="f-section">
-          <h2>Projects</h2>
-        </div>
-        {projects.isPending || channels.isPending ? (
-          <Skeleton
-            single
-            child
-            label="Loading projects"
-            widths={[92, 52, 64, 86]}
-          />
-        ) : projects.isError && !projects.data ? (
-          <Problem
-            error={projects.error}
-            retry={() => void projects.refetch()}
-          />
-        ) : !projects.data?.projects.length ? (
-          <p className="f-note project">
-            Projects you’re added to show up here.
-          </p>
-        ) : (
-          projects.data.projects.map((project) => (
-            <ProjectGroup
-              key={project.id}
-              project={project}
-              rows={byProject.get(project.id) ?? []}
-            />
-          ))
-        )}
-      </section>
-      {others.length > 0 && (
+      {(!loading || known) && (
+        <>
+          <div className="f-sep" />
+          <section aria-label="Projects" aria-busy={pending}>
+            <div className="f-section">
+              <h2>Projects</h2>
+            </div>
+            {placeholders ? (
+              <HomePlaceholders
+                rows={placeholders.projects}
+                label="Loading projects"
+              />
+            ) : pending ? (
+              <Skeleton
+                single
+                child
+                label="Loading projects"
+                widths={[92, 52, 64, 86]}
+              />
+            ) : projects.isError && !projects.data?.projects.length ? (
+              <Problem
+                error={projects.error}
+                retry={() => void projects.refetch()}
+              />
+            ) : !projects.data?.projects.length ? (
+              <p className="f-note project">
+                Projects you’re added to show up here.
+              </p>
+            ) : (
+              projects.data.projects.map((project) => (
+                <ProjectGroup
+                  key={project.id}
+                  project={project}
+                  rows={byProject.get(project.id) ?? []}
+                  collapsed={closed.has(project.id)}
+                  toggle={() =>
+                    setClosed((previous) => {
+                      const next = new Set(previous);
+                      if (!next.delete(project.id)) next.add(project.id);
+                      return next;
+                    })
+                  }
+                />
+              ))
+            )}
+          </section>
+        </>
+      )}
+      {!loading && others.length > 0 && (
         <>
           <div className="f-sep" />
           <section aria-label="Discussions">
@@ -513,6 +698,7 @@ export function Home() {
 function memberCount(count: number) {
   return `${count} ${count === 1 ? "member" : "members"}`;
 }
+const archiveDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
 function BrowseRow({ channel }: { channel: Channel }) {
   const ui = useApp(),
     action = useCommand();
@@ -521,14 +707,16 @@ function BrowseRow({ channel }: { channel: Channel }) {
   const open = () => ui.go({ kind: "channel", id });
   const count = memberCount(channel.memberCount);
   const detail = archived
-    ? "Archived"
+    ? channel.archivedAt
+      ? `Archived on ${archiveDate.format(new Date(channel.archivedAt))}`
+      : "Archived"
     : [count, channel.description].filter(Boolean).join(" · ");
   return (
-    <div className="browse-row">
+    <div className={archived ? "browse-row archived" : "browse-row"}>
       <button
         type="button"
         className="f-row2"
-        aria-label={`# ${name}, ${archived ? "archived" : joined ? "joined" : "not joined"}, ${count}`}
+        aria-label={`# ${name}, ${archived ? "archived" : joined ? "joined" : "not joined"}, ${count}${archived && channel.archivedAt ? `, ${detail}` : ""}`}
         onClick={open}
       >
         <span className="slot">
@@ -558,7 +746,10 @@ function BrowseRow({ channel }: { channel: Channel }) {
           aria-label={`Join # ${name}`}
           onClick={() =>
             action.send(c.joinChannel, { channelId: id }, () =>
-              ui.toast(`Joined # ${name}`),
+              ui.toast(`Joined ${channelReference(name)}`, {
+                label: "Open",
+                run: open,
+              }),
             )
           }
         >
@@ -570,11 +761,15 @@ function BrowseRow({ channel }: { channel: Channel }) {
         </button>
       )}
       {action.error && (
-        <JoinFailure
+        <ChannelFailure
+          action="join"
           channel={channel}
           retry={() =>
             action.send(c.joinChannel, { channelId: id }, () =>
-              ui.toast(`Joined # ${name}`),
+              ui.toast(`Joined ${channelReference(name)}`, {
+                label: "Open",
+                run: open,
+              }),
             )
           }
           error={action.error}
@@ -583,12 +778,14 @@ function BrowseRow({ channel }: { channel: Channel }) {
     </div>
   );
 }
-function JoinFailure({
+function ChannelFailure({
   channel,
+  action,
   error,
   retry,
 }: {
   channel: Channel;
+  action: "join" | RoomMode;
   error: unknown;
   retry: () => void;
 }) {
@@ -598,9 +795,15 @@ function JoinFailure({
     return () => clearTimeout(id);
   }, []);
   return visible ? (
-    <div className="f-toast in" role="alert">
+    <div
+      className={
+        action === "join" ? "f-toast in" : "f-toast in channel-failure"
+      }
+      role="alert"
+    >
       <span>
-        Couldn’t join # {channel.name}.<small>{messageOf(error)}</small>
+        Couldn’t {action} {channelReference(channel.name)}.
+        <small>{messageOf(error)}</small>
       </span>
       <button type="button" onClick={retry}>
         Try again
@@ -611,8 +814,8 @@ function JoinFailure({
 export function BrowseChannels({ projectId }: { projectId?: string }) {
   const [archived, archive] = useScreenState("archived", false);
   const [filter, set] = useScreenState("channel-filter", "");
-  const { go } = useApp();
-  const query = useRead(c.listChannels, { archived });
+  const { go, api } = useApp();
+  const query = useRead(c.listChannels, { archived: true });
   const projects = useProjects();
   const q = filter.trim().toLowerCase();
   const groups = useMemo(() => {
@@ -680,7 +883,7 @@ export function BrowseChannels({ projectId }: { projectId?: string }) {
               placeholder="Find a channel"
               onChange={set}
             />
-            <fieldset className="f-seg wide" aria-label="Show">
+            <fieldset className="f-seg wide browse-segments" aria-label="Show">
               {["Active", "Archived"].map((s, i) => (
                 <button
                   type="button"
@@ -688,6 +891,9 @@ export function BrowseChannels({ projectId }: { projectId?: string }) {
                   aria-pressed={archived === !!i}
                   onClick={() => archive(!!i)}
                 >
+                  {api.platform === "android" && archived === !!i && (
+                    <CheckIcon size={18} aria-hidden />
+                  )}
                   {s}
                 </button>
               ))}
@@ -711,11 +917,12 @@ export function BrowseChannels({ projectId }: { projectId?: string }) {
         ) : groups.length ? (
           groups.map((group) => (
             <section key={group.id ?? "workspace"} aria-label={group.name}>
-              {!projectId && (
-                <div className="f-section">
-                  <h2>{group.name}</h2>
-                </div>
-              )}
+              {!projectId &&
+                !(archived && groups.length === 1 && group.id === null) && (
+                  <div className="f-section">
+                    <h2>{group.name}</h2>
+                  </div>
+                )}
               {group.rows.map((row) => (
                 <BrowseRow key={row.id} channel={row} />
               ))}
@@ -734,6 +941,10 @@ export function BrowseChannels({ projectId }: { projectId?: string }) {
           <EmptyList icon={ArchiveIcon} title="No archived channels">
             Channels you archive stay readable here.
           </EmptyList>
+        ) : onlyArchived(query.data, projectId ? { projectId } : "all") ? (
+          <EmptyList icon={ArchiveIcon} title="No active channels">
+            You can still read archived channels.
+          </EmptyList>
         ) : (
           <EmptyList icon={HashIcon} title="No matching channels." />
         )}
@@ -746,7 +957,10 @@ export function Directs() {
   const { go, me } = useApp(),
     directs = useDirects();
   const [filter, set] = useScreenState("dm-filter", "");
-  const list = directs.data ?? [];
+  const list = useMemo(
+    () => [...(directs.data ?? [])].sort(recentFirst),
+    [directs.data],
+  );
   const people = usePeople();
   const term = filter.trim().toLowerCase();
   const rows = list.filter(
@@ -817,8 +1031,40 @@ export function NewDM() {
   return <PeoplePicker />;
 }
 
+// UIKit reports the new viewport when New message hides the root tabs.
+// Focus in that WKWebView callback, before another task loses the gesture.
+function focusNewMessage(field: HTMLInputElement) {
+  const events = new AbortController();
+  const detach = observe(({ event }) => {
+    if (event === "insets") focus();
+    if (event === "pause") cancel();
+  });
+  // Keep keyboard navigation available even if the host sends no layout event.
+  const fallback = window.setTimeout(focus, 250);
+  function cancel() {
+    detach();
+    window.clearTimeout(fallback);
+    events.abort();
+  }
+  function focus() {
+    cancel();
+    if (
+      field.isConnected &&
+      isForeground() &&
+      document.activeElement === document.body
+    )
+      field.focus({ preventScroll: true });
+  }
+  for (const type of ["focusin", "pointerdown", "keydown"])
+    document.addEventListener(type, cancel, {
+      capture: true,
+      signal: events.signal,
+    });
+  return cancel;
+}
+
 function PeoplePicker({ channel }: { channel?: Channel }) {
-  const { me, api, root, popRoute, go, toast } = useApp();
+  const { me, api, root, popRoute, toast, entryId, screens } = useApp();
   const task = useTask(),
     cache = useQueryClient(),
     people = usePeople();
@@ -827,28 +1073,57 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
     { channelId: channel?.id ?? "" },
     !!channel,
   );
+  const project = useRead(
+    projectCommands.get,
+    { projectId: channel?.projectId ?? "" },
+    !!channel?.projectId,
+    "files",
+  );
+  const ready =
+    !channel ||
+    (existing.isSuccess && (!channel.projectId || project.isSuccess));
   const [ids, setIds] = useScreenState<string[]>("recipients", []);
   const [filter, set] = useScreenState("recipient-query", "");
-  const [name, setName] = useScreenState("group-name", "");
+  const [reviewing, setReviewing] = useScreenState("group-step", false);
+  const latestPick = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    input.current?.focus({ preventScroll: true });
-  }, []);
-  const groups = useRead(
-    c.listDirect,
-    { memberIds: ids },
-    !channel && ids.length > 1,
+  const nativeDM = appleUI && !channel;
+  const adding = !!channel && ordinary(channel);
+  const [firstVisit] = useState(
+    () => !screens.get(entryId)?.has("recipient-query"),
   );
+  const returning = useRef(false);
+  useLayoutEffect(() => {
+    if (reviewing) {
+      returning.current = true;
+      return;
+    }
+    if (returning.current) {
+      returning.current = false;
+      input.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (nativeDM && firstVisit && input.current)
+      return focusNewMessage(input.current);
+  }, [nativeDM, firstVisit, reviewing]);
   const group = !channel && ids.length > 1;
+  const self = me.member.id;
+  const lookup = useGroupMatches(ids, group, reviewing);
   const term = filter.trim();
   const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(term);
-  const self = me.member.id;
   const available = useMemo(() => {
     const members = new Set(existing.data?.map((person) => person.id));
+    const eligible = new Set(
+      project.data?.members
+        .filter((member) => member.access === "granted")
+        .map((member) => member.userId),
+    );
     return Array.from(people.people.values())
       .filter(
         (member) =>
           member.active &&
+          (!channel?.projectId || eligible.has(member.id)) &&
           (!channel || (member.id !== self && !members.has(member.id))),
       )
       .sort(
@@ -856,18 +1131,113 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
           Number(a.id === self) - Number(b.id === self) ||
           a.name.localeCompare(b.name),
       );
-  }, [people.people, channel, existing.data, self]);
-  const visible = available.filter(
-    (person) =>
-      !term ||
-      `${person.name} ${person.email}`
-        .toLowerCase()
-        .includes(term.toLowerCase()),
+  }, [people.people, channel, existing.data, self, project.data]);
+  const canPick =
+    !adding || (ready && people.isSuccess && available.length > 0);
+  useEffect(() => {
+    if (
+      !reviewing &&
+      !nativeDM &&
+      canPick &&
+      (!adding || document.activeElement === document.body)
+    )
+      input.current?.focus({ preventScroll: true });
+  }, [nativeDM, adding, canPick, reviewing]);
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (
+      reviewing ||
+      (channel && !adding) ||
+      !ids.length ||
+      !field ||
+      field !== document.activeElement
+    )
+      return;
+    // Once chips wrap, move only the token strip. Keep the list in place.
+    const strip = field.parentElement;
+    if (strip) strip.scrollTop = strip.scrollHeight;
+  }, [adding, channel, ids, reviewing]);
+  useLayoutEffect(() => {
+    if (channel || reviewing || term || !ids.length || !people.isSuccess)
+      return;
+    const row = latestPick.current;
+    const viewport = list.current;
+    if (!row || !viewport) return;
+    // Scroll the candidates only. The token strip and action stay in place
+    // while the keyboard changes the usable height.
+    function reveal() {
+      row?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    reveal();
+    const size = new ResizeObserver(reveal);
+    size.observe(viewport);
+    return () => size.disconnect();
+  }, [channel, reviewing, term, ids, people.isSuccess]);
+  function keepCaret(event: React.MouseEvent<HTMLButtonElement>) {
+    if ((adding || !channel) && input.current === document.activeElement)
+      event.preventDefault();
+  }
+  const needle = term.toLowerCase();
+  const visible = needle
+    ? available.filter((person) =>
+        `${person.name} ${person.email}`.toLowerCase().includes(needle),
+      )
+    : available;
+  const selected = new Set(ids);
+  const availableIds = useMemo(
+    () => new Set(available.map((p) => p.id)),
+    [available],
   );
-  const unavailable = ids.some((id) => !available.some((p) => p.id === id));
+  const unavailable = ids.some((id) => !availableIds.has(id));
+  const deactivated =
+    !channel && term && !visible.length
+      ? people.data?.members.filter(
+          (p) =>
+            !p.active && `${p.name} ${p.email}`.toLowerCase().includes(needle),
+        )
+      : undefined;
+  const first = people.people
+    .get(ids[0] ?? "")
+    ?.name.trim()
+    .split(/\s+/)[0];
+  const disabled =
+    task.pending || !ids.length || unavailable || !people.isSuccess || !ready;
+  if (group && reviewing) {
+    return (
+      <GroupMessage
+        ids={ids}
+        names={ids.map((id) => people.people.get(id)?.name ?? "Unavailable")}
+        lookup={lookup}
+        unavailable={unavailable || !people.isSuccess}
+        onEdit={() => setReviewing(false)}
+      />
+    );
+  }
   const context = channel && roomName(channel, self);
+  const header = (
+    <Header title={channel ? "Add people" : "New message"} context={context} />
+  );
+  if (
+    adding &&
+    ready &&
+    people.isSuccess &&
+    !available.length &&
+    !task.pending &&
+    !task.error &&
+    !ids.length
+  ) {
+    return (
+      <Page header={header}>
+        <EmptyList
+          icon={UsersRoundIcon}
+          title={`Everyone in ${project.data?.name ?? me.workspace.name} is already in ${context}`}
+        />
+      </Page>
+    );
+  }
   const toggle = (id: string) => {
     if (task.pending) return;
+    task.reset();
     setIds((current) =>
       current.includes(id)
         ? current.filter((item) => item !== id)
@@ -877,6 +1247,7 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
     input.current?.focus({ preventScroll: true });
   };
   async function start() {
+    if (disabled || group) return;
     if (channel) {
       await api.call(c.addMembers, { channelId: channel.id, memberIds: ids });
       void refreshChat(cache);
@@ -886,198 +1257,255 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
       );
       return;
     }
-    const direct =
-      ids.length === 1
-        ? await api.call(c.openDirect, { memberId: ids[0] })
-        : await api.call(c.createGroup, { memberIds: ids, name });
+    const direct = await api.call(c.openDirect, { memberId: ids[0] });
     void refreshChat(cache);
-    root("dm", { kind: "channel", id: direct.id });
+    if (input.current?.isConnected)
+      root("dm", { kind: "channel", id: direct.id });
   }
+  const recipientField = (
+    <div
+      className={channel ? "f-sticky f-recipient-field" : "f-recipient-field"}
+    >
+      <div className="f-tokens m-focus-field flush">
+        {adding ? (
+          <label className="to" htmlFor="channel-recipient">
+            Add:
+          </label>
+        ) : channel ? (
+          <span className="to">Add:</span>
+        ) : (
+          <label className="to" htmlFor="dm-recipient">
+            To:
+          </label>
+        )}
+        {ids.map((id) => {
+          const person = people.people.get(id);
+          return (
+            <button
+              key={id}
+              type="button"
+              className="f-token"
+              aria-label={
+                person
+                  ? channel
+                    ? `Remove ${person.name}`
+                    : `Remove ${person.name}, ${person.email}`
+                  : "Remove unavailable recipient"
+              }
+              disabled={task.pending}
+              onMouseDown={keepCaret}
+              onClick={() => toggle(id)}
+            >
+              {person && channel && !adding && (
+                <Avatar name={person.name} url={person.avatar} size={24} />
+              )}
+              <span className="m-ellipsis">
+                {person?.name.trim().split(/\s+/)[0] ?? "Unavailable"}
+              </span>
+              <span className="x">
+                <XIcon size={14} strokeWidth={2.2} aria-hidden />
+              </span>
+            </button>
+          );
+        })}
+        <input
+          ref={input}
+          id={
+            adding ? "channel-recipient" : channel ? undefined : "dm-recipient"
+          }
+          aria-label={channel ? "Add people" : "To"}
+          value={filter}
+          placeholder={ids.length ? "Add more" : "Name or email"}
+          autoComplete="off"
+          autoCapitalize="none"
+          enterKeyHint="done"
+          autoCorrect="off"
+          disabled={task.pending}
+          onChange={(event) => {
+            set(event.target.value);
+            if (!channel && list.current) list.current.scrollTop = 0;
+          }}
+        />
+      </div>
+    </div>
+  );
   return (
     <Page
+      className={!channel ? "dm-picker" : adding ? "channel-people" : undefined}
+      scrollRef={list}
       header={
-        <Header
-          title={channel ? "Add people" : "New message"}
-          context={context}
-        />
+        <>
+          {header}
+          {!channel && recipientField}
+        </>
       }
       footer={
-        <div className="dock-bar">
-          <button
-            type="button"
-            className="f-btn filled wide"
-            disabled={
-              task.pending ||
-              !ids.length ||
-              unavailable ||
-              !people.isSuccess ||
-              (!!channel && !existing.isSuccess)
-            }
-            onClick={() => task.run(start)}
-          >
-            {channel
-              ? ids.length > 1
-                ? `Add ${ids.length} people`
-                : "Add people"
-              : group
-                ? "Create group"
-                : "Message"}
-          </button>
-        </div>
+        !ids.length && (adding || !channel) ? null : (
+          <div className="dock-bar">
+            <button
+              type="button"
+              className="f-btn filled wide"
+              disabled={disabled}
+              aria-busy={task.pending}
+              onClick={() => {
+                if (disabled) return;
+                if (group) setReviewing(true);
+                else task.run(start);
+              }}
+            >
+              {channel ? (
+                ids.length > 1 ? (
+                  `Add ${ids.length} people`
+                ) : adding ? (
+                  "Add 1 person"
+                ) : (
+                  "Add people"
+                )
+              ) : group ? (
+                "Next"
+              ) : task.pending ? (
+                <>
+                  <LoaderCircleIcon className="spin" size={18} aria-hidden />{" "}
+                  Opening…
+                </>
+              ) : ids[0] === self || !first ? (
+                "Message"
+              ) : (
+                `Message ${first}`
+              )}
+            </button>
+          </div>
+        )
       }
     >
-      <div className="f-sticky">
-        <div className="f-tokens m-focus-field flush">
-          <span className="to">{channel ? "Add:" : "To:"}</span>
-          {ids.map((id) => {
-            const person = people.people.get(id);
-            if (!person) return null;
-            return (
-              <button
-                key={id}
-                type="button"
-                className="f-token"
-                aria-label={`Remove ${person.name}`}
-                disabled={task.pending}
-                onClick={() => toggle(id)}
-              >
-                <Avatar name={person.name} url={person.avatar} size={24} />
-                <span className="m-ellipsis">{person.name.split(" ")[0]}</span>
-                <span className="x">
-                  <XIcon size={14} strokeWidth={2.2} aria-hidden />
-                </span>
-              </button>
-            );
-          })}
-          <input
-            ref={input}
-            aria-label={channel ? "Add people" : "To"}
-            value={filter}
-            placeholder={ids.length ? "Add more" : "Name or email"}
-            autoComplete="off"
-            autoCapitalize="none"
-            enterKeyHint="done"
-            autoCorrect="off"
-            disabled={task.pending}
-            onChange={(event) => set(event.target.value)}
-          />
-        </div>
-      </div>
+      {channel && recipientField}
       <Problem error={task.error} />
       {channel && (
         <Problem error={existing.error} retry={() => void existing.refetch()} />
       )}
-      {group && (
-        <div className="m-form">
-          <label>
-            Group name (optional)
-            <input
-              value={name}
-              disabled={task.pending}
-              maxLength={80}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-        </div>
+      {channel?.projectId && (
+        <Problem error={project.error} retry={() => void project.refetch()} />
       )}
-      {group && !!groups.data?.length && (
-        <Group title="Existing conversations">
-          {groups.data.map((d) => (
-            <Row
-              key={d.id}
-              icon={UsersRoundIcon}
-              label={nameOf(d, self)}
-              onClick={() =>
-                task.run(async () => {
-                  const opened = await api.call(c.openDirect, {
-                    channelId: d.id,
-                  });
-                  void refreshChat(cache);
-                  go({ kind: "channel", id: opened.id }, true);
-                })
-              }
-            />
-          ))}
-        </Group>
-      )}
-      <State query={people}>
-        {(!channel || existing.isSuccess) &&
-          (visible.length ? (
-            <>
-              <div className="f-section">
-                <h2>
-                  {term
-                    ? "Matches"
-                    : channel
-                      ? "People not in this channel"
-                      : "People"}
-                </h2>
-              </div>
-              {visible.map((person) => {
-                const selected = ids.includes(person.id);
-                return (
-                  <button
-                    key={person.id}
-                    className="f-row2 a32"
-                    type="button"
-                    aria-pressed={selected}
-                    disabled={
-                      task.pending ||
-                      (person.id === self && ids.length > 0 && !selected) ||
-                      (ids.includes(self) && person.id !== self)
-                    }
-                    onClick={() => toggle(person.id)}
-                  >
-                    <Avatar name={person.name} url={person.avatar} />
-                    <span className="text">
-                      <span className="l1">
-                        <b>
-                          {person.name}
-                          {person.id === self && (
-                            <span className="you"> (you)</span>
-                          )}
-                        </b>
+      <span className="sr-only" role="status">
+        {term && ready && people.isSuccess
+          ? `${visible.length} ${visible.length === 1 ? "match" : "matches"}`
+          : ""}
+      </span>
+      {!channel && people.isPending ? (
+        <>
+          <div className="f-section">
+            <h2>People</h2>
+          </div>
+          <Skeleton
+            lead="avatar"
+            label="Loading people"
+            widths={[128, 96, 150, 112, 88]}
+          />
+        </>
+      ) : !channel && people.isError ? (
+        <EmptyList
+          icon={CircleAlertIcon}
+          title="Couldn’t load people"
+          action={
+            <button
+              type="button"
+              className="f-btn outlined"
+              onClick={() => void people.refetch()}
+            >
+              <RotateCwIcon size={16} aria-hidden /> Try again
+            </button>
+          }
+        >
+          {messageOf(people.error)}
+        </EmptyList>
+      ) : (
+        <State query={people}>
+          {ready &&
+            (visible.length ? (
+              <>
+                <div className="f-section">
+                  <h2>
+                    {term
+                      ? "Matches"
+                      : channel
+                        ? "People not in this channel"
+                        : "People"}
+                  </h2>
+                </div>
+                {visible.map((person) => {
+                  const chosen = selected.has(person.id);
+                  return (
+                    <button
+                      key={person.id}
+                      ref={
+                        !channel && person.id === ids.at(-1)
+                          ? latestPick
+                          : undefined
+                      }
+                      className="f-row2 a32"
+                      type="button"
+                      aria-pressed={chosen}
+                      onMouseDown={keepCaret}
+                      disabled={
+                        task.pending ||
+                        (person.id === self && ids.length > 0 && !chosen) ||
+                        (selected.has(self) && person.id !== self)
+                      }
+                      onClick={() => toggle(person.id)}
+                    >
+                      <Avatar name={person.name} url={person.avatar} />
+                      <span className="text">
+                        <span className="l1">
+                          <b>
+                            {person.name}
+                            {person.id === self && (
+                              <span className="you"> (you)</span>
+                            )}
+                          </b>
+                        </span>
+                        <span className="l2">
+                          <span>{person.email}</span>
+                        </span>
                       </span>
-                      <span className="l2">
-                        <span>{person.email}</span>
+                      <span className="f-pick" aria-hidden>
+                        {chosen && <CheckIcon size={14} strokeWidth={3} />}
                       </span>
-                    </span>
-                    {selected && (
-                      <span className="f-pick">
-                        <CheckIcon size={14} strokeWidth={3} aria-hidden />
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </>
-          ) : term && !channel ? (
-            isEmail ? (
-              <EmptyList
-                icon={UserRoundXIcon}
-                title={`No one in ${me.workspace.name} uses ${term}`}
-              >
-                Direct messages are for people in {me.workspace.name}.
-              </EmptyList>
+                    </button>
+                  );
+                })}
+              </>
+            ) : term && !channel ? (
+              deactivated?.length === 1 && deactivated[0] ? (
+                <EmptyList
+                  icon={UserRoundXIcon}
+                  title={`${deactivated[0].name} is deactivated`}
+                >
+                  Deactivated members can’t get new messages.
+                </EmptyList>
+              ) : isEmail ? (
+                <EmptyList
+                  icon={UserRoundXIcon}
+                  title={`No one in ${me.workspace.name} uses ${term}`}
+                >
+                  Direct messages are for people in {me.workspace.name}.
+                </EmptyList>
+              ) : (
+                <EmptyList icon={SearchIcon} title={`No one matches “${term}”`}>
+                  Check the spelling or try an email address.
+                </EmptyList>
+              )
             ) : (
-              <EmptyList icon={SearchIcon} title={`No one matches “${term}”`}>
-                Check the spelling or try an email address.
-              </EmptyList>
-            )
-          ) : (
-            <Group title="People">No matches.</Group>
-          ))}
-      </State>
+              <Group title="People">No matches.</Group>
+            ))}
+        </State>
+      )}
     </Page>
   );
 }
 
 type Room = CommandOutput<typeof c.getChannel>;
-function ordinary(ch: Channel) {
-  return ch.type === "workspace" || ch.type === "project";
-}
 function roomName(ch: Channel, me: string) {
-  return isDirect(ch) ? nameOf(ch, me) : `# ${ch.name}`;
+  return isDirect(ch) ? nameOf(ch, me) : channelReference(ch.name);
 }
 
 export function ChannelPage({
@@ -1111,6 +1539,9 @@ export function ChannelPage({
   if (view === "addPeople" && canAdd(ch)) return <PeoplePicker channel={ch} />;
   return (
     <Page
+      className={
+        view === "members" && ordinary(ch) ? "channel-people" : undefined
+      }
       header={
         <Header
           title={
@@ -1166,9 +1597,46 @@ export function ChannelForm({
       name.trim() === existing &&
       description.trim() === channel.description
     );
-  const fieldError =
-    task.error instanceof RequestError && task.error.code === "name_taken";
+  const taken =
+    !group &&
+    task.error instanceof RequestError &&
+    task.error.code === "name_taken";
+  const fieldError = channelNameError(!channel ? name : "", taken);
   const ref = useRef<HTMLInputElement>(null);
+  const descriptionField = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (taken)
+      ref.current?.closest(".f-field")?.scrollIntoView({ block: "nearest" });
+  }, [taken]);
+  useEffect(() => {
+    if (
+      channel ||
+      ui.api.platform !== "android" ||
+      (!name && !description && !folder)
+    )
+      return;
+    function discard(event: Event) {
+      event.preventDefault();
+      if (task.pending) return;
+      ui.show(
+        "Discard this channel?",
+        <div className="f-confirm">
+          <p>The name and details you typed won’t be saved.</p>
+          <div className="dlg-actions">
+            <button type="button" onClick={ui.close}>
+              Keep editing
+            </button>
+            <button type="button" data-danger onClick={ui.popRoute}>
+              Discard
+            </button>
+          </div>
+        </div>,
+        { dialog: true },
+      );
+    }
+    window.addEventListener("reader-back", discard);
+    return () => window.removeEventListener("reader-back", discard);
+  }, [channel, ui, name, description, folder, task.pending]);
   useEffect(() => {
     if (!channel) ref.current?.focus();
   }, [channel]);
@@ -1220,7 +1688,7 @@ export function ChannelForm({
       }
     >
       <form
-        className="form-page"
+        className={channel ? "form-page" : "form-page new-channel"}
         onSubmit={(e) => {
           e.preventDefault();
           task.run(save);
@@ -1245,7 +1713,7 @@ export function ChannelForm({
           </label>
           <div
             className="f-input m-focus-field"
-            data-invalid={fieldError || undefined}
+            data-invalid={!!fieldError || undefined}
           >
             {!group && <span className="prefix">#</span>}
             <input
@@ -1256,7 +1724,7 @@ export function ChannelForm({
               autoCorrect="off"
               value={name}
               aria-label={group ? "Group name" : "Channel name"}
-              aria-invalid={fieldError}
+              aria-invalid={!!fieldError}
               aria-describedby={fieldError ? "name-error" : undefined}
               disabled={task.pending}
               onChange={(e) => {
@@ -1270,14 +1738,24 @@ export function ChannelForm({
                   ? nameOf({ ...channel, groupName: "" }, ui.me.member.id)
                   : "e.g. launch-plan"
               }
+              onKeyDown={(event) => {
+                if (
+                  !channel &&
+                  event.key === "Enter" &&
+                  !event.nativeEvent.isComposing &&
+                  event.keyCode !== 229
+                ) {
+                  event.preventDefault();
+                  descriptionField.current?.focus();
+                }
+              }}
               enterKeyHint={group ? "done" : "next"}
             />
           </div>
           {fieldError && (
             <p className="f-error" id="name-error" role="alert">
               <CircleAlertIcon size={16} aria-hidden />
-              Couldn’t {channel ? "rename" : "create"} the channel. # {name}{" "}
-              already exists{where ? ` in ${where}` : ""}.
+              {fieldError}
             </p>
           )}
         </div>
@@ -1289,6 +1767,7 @@ export function ChannelForm({
             <div className="f-input area m-focus-field">
               <textarea
                 id="room-description"
+                ref={descriptionField}
                 rows={3}
                 disabled={task.pending}
                 maxLength={250}
@@ -1333,14 +1812,6 @@ export function ChannelForm({
   );
 }
 
-function canAdd(ch: Channel) {
-  return (
-    ch.joined &&
-    !ch.archived &&
-    !ch.isDefault &&
-    (ordinary(ch) || ch.type === "group_dm")
-  );
-}
 function Members({ channel }: { channel: Channel }) {
   const { show, me, go } = useApp();
   const query = useRead(c.listMembers, { channelId: channel.id });
@@ -1408,7 +1879,7 @@ function Members({ channel }: { channel: Channel }) {
               ) : (
                 <Avatar name={p.name} url={p.avatar} />
               )}
-              <span className="text">
+              <span className="text" data-deactivated={!p.active || undefined}>
                 <span className="l1">
                   <b>
                     {p.name}
@@ -1458,7 +1929,8 @@ export function MessagePerson({ id }: { id: string }) {
   const action = useCommand(),
     copy = useCopy(),
     { root, close, me, go } = useApp();
-  const member = usePeople().people.get(id);
+  const directory = usePeople();
+  const member = directory.people.get(id);
   if (id === me.member.id)
     return (
       <MenuRow
@@ -1469,7 +1941,8 @@ export function MessagePerson({ id }: { id: string }) {
     );
   return (
     <>
-      {member?.active !== false && (
+      <Problem error={directory.error} retry={() => void directory.refetch()} />
+      {directory.isSuccess && member?.active && (
         <MenuRow
           label="Send a message"
           icon={SendIcon}
@@ -1481,7 +1954,7 @@ export function MessagePerson({ id }: { id: string }) {
           }
         />
       )}
-      {member?.active && member.email && (
+      {directory.isSuccess && member?.active && member.email && (
         <MenuRow
           label="Copy email"
           icon={CopyIcon}
@@ -1502,20 +1975,75 @@ const subModes = {
   threads: "Show threads",
   hidden: "Hide",
 };
+type RoomMode = Exclude<Mode, "hide">;
+
+function useChannelDecision(channel: Channel) {
+  const ask = useSystemDecision(
+    JSON.stringify([
+      channel.id,
+      channel.name,
+      channel.joined,
+      channel.archived,
+      "canManage" in channel && channel.canManage,
+    ]),
+  );
+  return (mode: RoomMode, accept: () => void) =>
+    ask(
+      {
+        key: "channelAction",
+        name: channel.name,
+        archived: channel.archived,
+        mode,
+      },
+      accept,
+    );
+}
+
+function runChannelDecision(
+  ui: ReturnType<typeof useApp>,
+  task: ReturnType<typeof useCommand>,
+  channel: Channel,
+  mode: Mode,
+) {
+  const input = { channelId: channel.id };
+  const room = ordinary(channel);
+  const done = () => {
+    ui.root(isDirect(channel) ? "dm" : "home");
+    if (room)
+      ui.toast(
+        `${mode === "leave" ? "You left" : "Archived"} ${channelReference(channel.name)}`,
+      );
+  };
+  if (mode === "archive") task.send(c.archiveChannel, input, done);
+  if (mode === "unarchive")
+    task.send(c.unarchiveChannel, input, () => {
+      ui.close();
+      ui.toast(`Unarchived ${channelReference(channel.name)}`);
+    });
+  if (mode === "leave") task.send(c.leaveChannel, input, done);
+  if (mode === "hide") task.send(c.closeDirect, input, done);
+}
+
 function ChannelConfirmation({
   channel,
   mode,
+  onAccept,
 }: {
   channel: Channel;
   mode: Mode;
+  onAccept?: () => void;
 }) {
   const ui = useApp(),
     task = useCommand();
   const message = {
-    leave: "You’ll stop receiving messages from this channel.",
+    leave: !ordinary(channel)
+      ? "You’ll stop receiving messages from this channel."
+      : channel.archived
+        ? "You won’t be in it when it’s unarchived. You can join again then."
+        : "You’ll stop getting its messages. You can join again from Browse channels.",
     archive:
       "Members can still read it. Nobody can post or reply until it’s unarchived.",
-    unarchive: "Members will be able to post again.",
+    unarchive: "Members can post in it again.",
     hide: "This will hide the conversation until the next message.",
   };
   return (
@@ -1523,7 +2051,7 @@ function ChannelConfirmation({
       description={message[mode]}
       action={
         {
-          leave: "Leave",
+          leave: ordinary(channel) ? "Leave channel" : "Leave",
           archive: "Archive",
           unarchive: "Unarchive",
           hide: "Close conversation",
@@ -1533,21 +2061,19 @@ function ChannelConfirmation({
       error={task.error}
       pending={task.pending}
       onAccept={() => {
-        const input = { channelId: channel.id };
-        const done = () => ui.root(isDirect(channel) ? "dm" : "home");
-        if (mode === "archive") task.send(c.archiveChannel, input, done);
-        if (mode === "unarchive")
-          task.send(c.unarchiveChannel, input, () => {
-            ui.close();
-            ui.toast("Channel unarchived");
-          });
-        if (mode === "leave") task.send(c.leaveChannel, input, done);
-        if (mode === "hide") task.send(c.closeDirect, input, done);
+        if (onAccept) return onAccept();
+        runChannelDecision(ui, task, channel, mode);
       }}
     />
   );
 }
-type Choice = MenuEntry & { icon: LucideIcon; value?: string; page?: boolean };
+type Choice = MenuEntry & {
+  icon: LucideIcon;
+  value?: string;
+  page?: boolean;
+  mode?: RoomMode;
+  busy?: boolean;
+};
 function useChannelChoices(
   ch: Channel | Room,
   where: "quick" | "menu" | "details",
@@ -1562,7 +2088,13 @@ function useChannelChoices(
     regular = ordinary(ch);
   const canManage = "canManage" in ch && ch.canManage;
   const room = roomName(ch, ui.me.member.id);
-  const confirm = (mode: Mode) =>
+  const ask = useChannelDecision(ch);
+  const confirm = (mode: Mode) => {
+    if (regular && appleUI && mode !== "hide") {
+      if (!task.pending)
+        ask(mode, () => runChannelDecision(ui, task, ch, mode));
+      return;
+    }
     ui.show(
       {
         leave: "Leave",
@@ -1576,6 +2108,7 @@ function useChannelChoices(
       <ChannelConfirmation channel={ch} mode={mode} />,
       { dialog: true },
     );
+  };
   const go = (kind: "members" | "editChannel" | "channelDetails") => () =>
     ui.go({ kind, id });
   const nav: Choice[] = [],
@@ -1623,9 +2156,7 @@ function useChannelChoices(
     });
     if (detail) nav.push(copyLink);
   }
-  const hasUnread =
-    ch.joined &&
-    (ch.unread || ch.unreadCount > 0 || ch.unreadNotifications > 0);
+  const hasUnread = channelUnread(ch);
   if (quick && hasUnread) nav.push(unread);
   if (ch.joined && ch.type !== "self" && (regular || direct)) {
     const options = direct
@@ -1645,13 +2176,7 @@ function useChannelChoices(
       ],
     });
   }
-  if (
-    !quick &&
-    ch.joined &&
-    ch.type === "project" &&
-    "projectFamily" in ch &&
-    ch.projectFamily?.children.length
-  ) {
+  if (!quick && supportsSubChannels(ch)) {
     settings.push({
       title: "Sub-channel activity",
       image: "list.bullet.indent",
@@ -1680,25 +2205,27 @@ function useChannelChoices(
         run: go("editChannel"),
         page: true,
       });
-    if (regular && !ch.isDefault)
+    if (regular)
       manage.push({
         title: ch.archived ? "Unarchive channel" : "Archive channel",
-        icon: ArchiveIcon,
+        mode: ch.archived ? "unarchive" : "archive",
+        icon: detail && ch.archived ? ArchiveRestoreIcon : ArchiveIcon,
         image: "archivebox",
         destructive: !ch.archived,
         run: () => confirm(ch.archived ? "unarchive" : "archive"),
       });
   }
-  if (direct && ch.type !== "self")
+  if (direct && ch.joined && ch.type !== "self")
     exit.push({
       title: "Close conversation",
       icon: XIcon,
       image: "xmark",
       run: () => confirm("hide"),
     });
-  if (canAdd(ch))
+  if (canLeave(ch))
     exit.push({
       title: direct ? "Leave conversation" : "Leave channel",
+      mode: "leave",
       icon: LogOutIcon,
       image: "rectangle.portrait.and.arrow.right",
       destructive: true,
@@ -1715,7 +2242,12 @@ export function useChannelMenu(channel: Channel | Room, quick = false) {
   useEffect(() => {
     if (appleUI && task.error) toast(messageOf(task.error));
   }, [toast, task.error]);
-  return groups;
+  if (!appleUI || quick) return groups;
+  return groups.map((group) =>
+    group.map((item) =>
+      item.value ? { ...item, subtitle: item.value } : item,
+    ),
+  );
 }
 function ChoiceRow({
   item,
@@ -1731,6 +2263,7 @@ function ChoiceRow({
   const ui = useApp();
   const { title, icon: Icon, value, children, run, page, destructive } = item;
   const apple = useAppleContext(title, children);
+  const source = useRef<HTMLButtonElement>(null);
   const open = (button: HTMLButtonElement) => {
     if (!children) {
       run?.();
@@ -1742,17 +2275,41 @@ function ChoiceRow({
     }
     ui.show(
       title,
-      <ChannelOptionsList
-        channel={channel}
-        sub={title === "Sub-channel activity"}
-      />,
-      { nested: true, subtitle: roomName(channel, ui.me.member.id) },
+      <HeldRow source={source} titled>
+        <ChannelOptionsList
+          channel={channel}
+          sub={title === "Sub-channel activity"}
+        />
+      </HeldRow>,
+      detail
+        ? undefined
+        : { nested: true, subtitle: roomName(channel, ui.me.member.id) },
     );
   };
-  const Chevron = children ? ChevronsUpDownIcon : ChevronRightIcon;
+  const Chevron = detail && children ? ChevronsUpDownIcon : ChevronRightIcon;
+  const setting = detail && ordinary(channel) && !!children;
+  const archiveNote = detail && ordinary(channel) && item.mode === "archive";
+  const hint = setting && channel.archived && title === "Notifications";
+  const progress =
+    item.mode && item.busy
+      ? {
+          leave: "Leaving…",
+          archive: "Archiving…",
+          unarchive: "Unarchiving…",
+        }[item.mode]
+      : undefined;
+  const label = progress ? (
+    <span className="channel-action-label">
+      <span aria-hidden>{title}</span>
+      <span>{progress}</span>
+    </span>
+  ) : (
+    title
+  );
   return (
     <button
       type="button"
+      ref={source}
       className={
         detail
           ? "f-row ink" +
@@ -1760,28 +2317,59 @@ function ChoiceRow({
             (destructive ? " danger" : "")
           : "f-menu-row"
       }
-      disabled={busy}
+      disabled={busy || item.busy}
+      aria-busy={item.busy || undefined}
+      aria-haspopup={children ? (appleUI ? "menu" : "dialog") : undefined}
       data-danger={destructive || undefined}
       data-apple-trigger={apple.token}
       onClick={(event) => open(event.currentTarget)}
     >
       {detail ? (
         <span className="slot">
-          <Icon aria-hidden size={20} strokeWidth={1.75} />
+          {item.busy ? (
+            <LoaderCircleIcon
+              className="spin"
+              aria-hidden
+              size={20}
+              strokeWidth={1.75}
+            />
+          ) : (
+            <Icon aria-hidden size={20} strokeWidth={1.75} />
+          )}
         </span>
       ) : (
         <Icon aria-hidden size={20} strokeWidth={1.75} />
       )}
-      {value && detail ? (
+      {setting ? (
+        <span className="channel-setting">
+          <span className="setting-pair">
+            <span>{title}</span>
+            <span className="setting-value">
+              {value}
+              {ui.api.platform === "ios" && (
+                <ChevronsUpDownIcon aria-hidden size={16} />
+              )}
+            </span>
+          </span>
+          {hint && (
+            <span className="setting-hint">Applies when it’s unarchived.</span>
+          )}
+        </span>
+      ) : archiveNote ? (
+        <span className="channel-support">
+          <span>{label}</span>
+          <span>Read-only for everyone until it’s unarchived.</span>
+        </span>
+      ) : value && detail ? (
         <span className="lv">
           <span className="label">{title}</span>
           <span className="value">{value}</span>
         </span>
       ) : (
-        <span className="label">{title}</span>
+        <span className="label">{label}</span>
       )}
       {!detail && value && <em>{value}</em>}
-      {(children || (page && detail)) && (
+      {!setting && (children || (page && detail)) && (
         <span className="chev">
           <Chevron aria-hidden size={16} />
         </span>
@@ -1805,18 +2393,82 @@ function ChannelOptionsList({
   return (
     <>
       {rows?.map((item) => (
-        <Row
+        <button
           key={item.title}
-          label={item.title}
-          selected={item.selected}
+          type="button"
+          className="f-menu-row"
+          aria-pressed={!!item.selected}
           disabled={task.pending}
           onClick={item.run}
-        />
+        >
+          <span>{item.title}</span>
+          {item.selected && (
+            <CheckIcon size={20} strokeWidth={1.75} aria-hidden />
+          )}
+        </button>
       ))}
       <Problem error={task.error} />
     </>
   );
 }
+
+function useRoomAction(channel: Channel, mode: RoomMode, busy: boolean) {
+  const ui = useApp();
+  const task = useCommand();
+  const ask = useChannelDecision(channel);
+  function confirm() {
+    if (busy || task.pending) return;
+    task.reset();
+    const accept = () => runChannelDecision(ui, task, channel, mode);
+    if (appleUI) return ask(mode, accept);
+    ui.show(
+      `${{ archive: "Archive", unarchive: "Unarchive", leave: "Leave" }[mode]} ${channelReference(channel.name)}?`,
+      <ChannelConfirmation
+        channel={channel}
+        mode={mode}
+        onAccept={() => {
+          ui.close();
+          accept();
+        }}
+      />,
+      { dialog: true },
+    );
+  }
+  return { task, confirm };
+}
+
+function ChannelAction({
+  channel,
+  item,
+  mode,
+  busy,
+}: {
+  channel: Channel;
+  item: Choice;
+  mode: RoomMode;
+  busy: boolean;
+}) {
+  const { task, confirm } = useRoomAction(channel, mode, busy);
+  return (
+    <>
+      <ChoiceRow
+        channel={channel}
+        item={{ ...item, run: confirm, busy: task.pending }}
+        detail
+        busy={busy}
+      />
+      {task.error && (
+        <ChannelFailure
+          channel={channel}
+          action={mode}
+          error={task.error}
+          retry={confirm}
+        />
+      )}
+    </>
+  );
+}
+
 export function ChannelActions({
   channel,
   quick = false,
@@ -1831,23 +2483,41 @@ export function ChannelActions({
     quick ? "quick" : detail ? "details" : "menu",
   );
   return (
-    <>
+    <div
+      className={
+        detail && ordinary(channel)
+          ? "channel-details"
+          : !detail && !quick
+            ? "f-context-actions f-channel-menu"
+            : undefined
+      }
+    >
       {groups.map((group, index) => (
         <Fragment key={group[0]?.title}>
           {index > 0 && <div className={detail ? "f-sep" : "f-menu-sep"} />}
-          {group.map((item) => (
-            <ChoiceRow
-              key={item.title}
-              item={item}
-              detail={detail}
-              channel={channel}
-              busy={task.pending}
-            />
-          ))}
+          {group.map((item) =>
+            detail && ordinary(channel) && item.mode ? (
+              <ChannelAction
+                mode={item.mode}
+                key={item.title}
+                item={item}
+                channel={channel}
+                busy={task.pending}
+              />
+            ) : (
+              <ChoiceRow
+                key={item.title}
+                item={item}
+                detail={detail}
+                channel={channel}
+                busy={task.pending}
+              />
+            ),
+          )}
         </Fragment>
       ))}
       <Problem error={task.error} />
-    </>
+    </div>
   );
 }
 function Details({ channel: ch }: { channel: Room }) {
@@ -1880,7 +2550,7 @@ function Details({ channel: ch }: { channel: Room }) {
         ) : (
           <>
             <h1>
-              <HashIcon size={22} aria-hidden />
+              <HashIcon size="1.375rem" aria-hidden />
               <span>{ch.name}</span>
             </h1>
             <div className="ctx">
@@ -1898,18 +2568,57 @@ function Details({ channel: ch }: { channel: Room }) {
         )}
       </div>
       <ChannelActions channel={ch} detail />
-      {ch.isDefault && !isDirect(ch) && (
-        <p className="f-note">
-          Everyone in {project?.name ?? me.workspace.name} is in # {ch.name}. It
-          can’t be left or archived.
-        </p>
-      )}
     </>
   );
 }
+function ArchivedChannelBar({
+  channel,
+}: {
+  channel: Channel & Pick<Room, "canManage">;
+}) {
+  const manager = canUnarchive(channel);
+  const { task, confirm } = useRoomAction(channel, "unarchive", !manager);
+  return (
+    <div className="dock-bar archived-channel">
+      <div>
+        <ArchiveIcon size={14} strokeWidth={1.75} aria-hidden /> This channel is
+        archived. You can still read it.
+      </div>
+      {manager && (
+        <button
+          type="button"
+          className="f-btn outlined wide"
+          aria-busy={task.pending}
+          disabled={task.pending}
+          onClick={confirm}
+        >
+          {task.pending ? (
+            <>
+              <LoaderCircleIcon size={18} className="spin" aria-hidden />
+              Unarchiving…
+            </>
+          ) : (
+            "Unarchive"
+          )}
+        </button>
+      )}
+      {manager && task.error && (
+        <ChannelFailure
+          channel={channel}
+          action="unarchive"
+          error={task.error}
+          retry={confirm}
+        />
+      )}
+    </div>
+  );
+}
+
 export function Join({ channel }: { channel: Channel }) {
   const ui = useApp();
   const task = useCommand();
+  if (ui.route.kind === "channel" && channel.archived && ordinary(channel))
+    return <ArchivedChannelBar channel={channel} />;
   if (ui.route.kind === "discussion" && channel.canPost && !channel.archived)
     return (
       <Composer
@@ -1924,7 +2633,8 @@ export function Join({ channel }: { channel: Channel }) {
       {!channel.joined && !channel.archived && ordinary(channel) ? (
         <>
           <p>
-            You’re reading # {channel.name}. Join to post and get notifications.
+            You’re reading {channelReference(channel.name)}. Join to post and
+            get notifications.
           </p>
           <button
             type="button"

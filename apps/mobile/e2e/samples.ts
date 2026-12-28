@@ -18,7 +18,7 @@ import { rdbCommands } from "@work-system/protocol/rdb";
 import { repositoryName } from "../../../tests/e2e/project-flow/repository";
 import { test as base } from "../../web/browser/home-project-fixture";
 
-function sender(request: APIRequestContext, origin: string) {
+export function sender(request: APIRequestContext, origin: string) {
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin))
     throw Error("Use an isolated loopback workspace.");
   return async (name: string, body: unknown) => {
@@ -42,6 +42,7 @@ type Sender = ReturnType<typeof sender>;
 export interface Scenario {
   origin: string;
   exerciseRecovery(): Promise<string>;
+  rejectNextPost(): Promise<string>;
   pauseDirectory(): Promise<{ busy: Promise<string>; release(): void }>;
   closeIdleConnections(): Promise<string>;
   holdDelivery(): Promise<{
@@ -55,6 +56,7 @@ export interface Scenario {
     state: "draft" | "open" | "merged",
   ): Promise<string>;
   issueResponses: number[];
+  sendResponses: number[];
   issueAttempts: unknown[];
   mediaResponses: number[];
   owner: Sender;
@@ -63,11 +65,13 @@ export interface Scenario {
   password: string;
   memberId: string;
   peerId: string;
+  minaId: string;
   peerEmail: string;
   peerPassword: string;
   projectId: string;
   channelId: string;
   threadId: string;
+  timelineId: string;
   replyId: string;
   directId: string;
   database: string;
@@ -197,7 +201,7 @@ async function files(cwd: string, bare: string) {
   );
   await writeFile(
     join(cwd, "assets/intro.vtt"),
-    "WEBVTT\n\n00:00.000 --> 00:03.000\nNorthwind launch\n",
+    "WEBVTT\n\n00:00.000 --> 00:00.850\nNorthwind launch\n\n00:01.300 --> 00:03.000\n서울 캠페인 · Budget and schedule for this week's launch in the city centre.\nConfirm the updated copy before the final review.\n",
   );
   await writeFile(
     join(cwd, "assets/Cover.svg"),
@@ -316,8 +320,16 @@ export const test = base.extend<{ scenario: Scenario }>({
     const workspaceURL = await receive();
     const mediaResponses: number[] = [];
     const issueResponses: number[] = [];
+    const sendResponses: number[] = [];
     const issueAttempts: unknown[] = [];
     child.on("message", (event: unknown) => {
+      if (
+        event &&
+        typeof event === "object" &&
+        "sendStatus" in event &&
+        typeof event.sendStatus === "number"
+      )
+        sendResponses.push(event.sendStatus);
       if (event && typeof event === "object" && "issueAttempt" in event)
         issueAttempts.push(event.issueAttempt);
       if (
@@ -468,7 +480,9 @@ export const test = base.extend<{ scenario: Scenario }>({
       await guest(chat.addReaction.name, { threadId, emoji: "🎉" });
       await owner(chat.save.name, { threadId });
       await owner(chat.follow.name, { threadId });
-      await message(owner, "Can you review the timeline before Friday?");
+      const timelineId = (
+        await message(owner, "Can you review the timeline before Friday?")
+      ).id;
       await message(
         guest,
         "Spacing tokens are updated. Dark mode screenshots are in #design-review.",
@@ -523,6 +537,11 @@ export const test = base.extend<{ scenario: Scenario }>({
           child.send("recovery");
           return result;
         },
+        rejectNextPost() {
+          const ready = receive();
+          child.send("reject-next-post");
+          return ready;
+        },
         async pauseDirectory() {
           const ready = receive();
           child.send("pause-directory");
@@ -560,6 +579,7 @@ export const test = base.extend<{ scenario: Scenario }>({
           return result;
         },
         mediaResponses,
+        sendResponses,
         issueResponses,
         issueAttempts,
         linkOnEdit(kind, state) {
@@ -584,11 +604,13 @@ export const test = base.extend<{ scenario: Scenario }>({
         password,
         memberId,
         peerId,
+        minaId,
         peerEmail,
         peerPassword,
         projectId,
         channelId,
         threadId,
+        timelineId,
         replyId,
         directId,
         database,

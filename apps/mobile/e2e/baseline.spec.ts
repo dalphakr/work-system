@@ -34,8 +34,7 @@ test("mobile screen inventory", async ({
     try {
       await catalog(page, info, scenario);
       if (
-        !process.env.MOBILE_CAPTURE_DIST &&
-        ["files", "all"].includes(process.env.MOBILE_CASE ?? "all")
+        ["files", "project", "all"].includes(process.env.MOBILE_CASE ?? "all")
       ) {
         expect(host.exports).toHaveLength(1);
         expect(host.exports[0]?.equals(await readerSample("안내서.pdf"))).toBe(

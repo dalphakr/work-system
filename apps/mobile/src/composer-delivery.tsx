@@ -1,8 +1,22 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { CircleAlertIcon, RotateCwIcon } from "lucide-react";
+import {
+  createContext,
+  Fragment,
+  type MouseEvent,
+  memo,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
 import { messageOf, refreshChat, type Thread } from "./api";
 import { tokens } from "./composer-text";
+import { failureReason } from "./composer-uploads-state";
 import { commentDestination, type Discussion } from "./discussion";
 import {
   type Attempt,
@@ -12,7 +26,10 @@ import {
   settle,
   subscribeOutbox,
 } from "./drafts";
-import { Avatar, Problem } from "./ui";
+import { withFailureTitle } from "./failure-text";
+import { observe } from "./native";
+import { ReplyDay } from "./reply-day";
+import { Avatar } from "./ui";
 import { useApp } from "./workspace";
 
 // A successful read of the exact post is authoritative even if the
@@ -35,6 +52,29 @@ function confirmed(data: unknown, request: Delivery): Thread | undefined {
     );
 }
 
+// A channel projection can arrive while the reply is off the loaded page
+// or has been temporarily removed. Only inspect the changed read on updates.
+export function watchDeliveryReads(
+  cache: QueryClient,
+  receive: (data: unknown) => void,
+) {
+  const queries = cache.getQueryCache();
+  const timeline = (key: readonly unknown[]) =>
+    key[0] === "chat" &&
+    (key[1] === c.listThreads.name || key[1] === c.listReplies.name);
+  for (const query of queries.findAll({ queryKey: ["chat"] })) {
+    if (timeline(query.queryKey)) receive(query.state.data);
+  }
+  return queries.subscribe((event) => {
+    if (
+      event.type === "updated" &&
+      event.action.type === "success" &&
+      timeline(event.query.queryKey)
+    )
+      receive(event.query.state.data);
+  });
+}
+
 export function useDelivery(
   key: string,
   discussion: Discussion | undefined,
@@ -55,38 +95,19 @@ export function useDelivery(
   }, []);
   useEffect(() => {
     if (!items.length) return;
-    const queries = cache.getQueryCache();
-    function reconcile() {
-      const pending = outbox(key);
-      if (!pending.length) return;
-      const reads = queries
-        .findAll({ queryKey: ["chat"] })
-        .filter(
-          (q) =>
-            q.queryKey[1] === c.listThreads.name ||
-            q.queryKey[1] === c.listReplies.name,
-        );
-      for (const item of pending) {
-        for (const read of reads) {
-          const row = confirmed(read.state.data, item.request);
-          if (!row) continue;
-          if (settle(key, item) && mounted.current) done.current(row);
-          break;
-        }
-        if (visibleIds?.includes(item.request.id)) settle(key, item);
+    return watchDeliveryReads(cache, (data) => {
+      for (const item of outbox(key)) {
+        const row = confirmed(data, item.request);
+        if (row && settle(key, item) && mounted.current) done.current(row);
       }
-    }
-    reconcile();
-    return queries.subscribe((event) => {
-      if (
-        event.type === "updated" &&
-        event.action.type === "success" &&
-        (event.query.queryKey[1] === c.listThreads.name ||
-          event.query.queryKey[1] === c.listReplies.name)
-      )
-        reconcile();
     });
-  }, [items, key, visibleIds, cache]);
+  }, [items, key, cache]);
+  useEffect(() => {
+    if (!visibleIds?.length) return;
+    for (const item of items) {
+      if (visibleIds.includes(item.request.id)) settle(key, item);
+    }
+  }, [items, key, visibleIds]);
 
   async function send(item: Attempt) {
     const { request } = item;
@@ -103,7 +124,11 @@ export function useDelivery(
       result = await api.call(c.createThread, { ...request, ...destination });
     } catch (error) {
       if (!api.lifetime.signal.aborted)
-        settle(key, item, { request, error: messageOf(error) });
+        settle(key, item, {
+          request,
+          queuedAt: item.queuedAt,
+          error: messageOf(error),
+        });
       return;
     }
     if (api.lifetime.signal.aborted) return;
@@ -123,7 +148,7 @@ export function useDelivery(
     return persisted;
   }
   function retry(item: Attempt) {
-    const next = { request: item.request };
+    const next = { request: item.request, queuedAt: item.queuedAt };
     if (item.error && settle(key, item, next)) void send(next);
   }
   return {
@@ -136,11 +161,27 @@ export function useDelivery(
   };
 }
 
-function PendingBody({ body }: { body: string }) {
-  const { api } = useApp();
+export function deliveryFailure(reason: string) {
+  // Interrupted requests and unreachable hosts have the same recovery.
+  // An unconfirmed receipt on restart is a different state.
+  const detail =
+    reason === "The connection was interrupted." ||
+    reason === "Connection interrupted."
+      ? "Can't reach the server."
+      : failureReason(reason);
+  return withFailureTitle("Couldn't send.", detail);
+}
+
+const PendingBody = memo(function PendingBody({
+  body,
+  origin,
+}: {
+  body: string;
+  origin: string;
+}) {
   const parts = [];
   let at = 0;
-  for (const t of tokens(body, api.origin)) {
+  for (const t of tokens(body, origin)) {
     if (t.start < at) continue;
     parts.push(
       body.slice(at, t.start),
@@ -156,76 +197,270 @@ function PendingBody({ body }: { body: string }) {
       {body.slice(at)}
     </div>
   );
+});
+
+type Discard = { item: Attempt; until: number };
+
+export function unconfirmedDiscards(removed: Discard[], data: unknown) {
+  const remaining = removed.filter((row) => !confirmed(data, row.item.request));
+  return remaining.length === removed.length ? removed : remaining;
+}
+
+// Keep only the IDs that establish order. A retry replaces its attempt,
+// and an acknowledgement can remove a neighbour during the undo window.
+export function deliveryRows(
+  items: readonly Attempt[],
+  removed: readonly Discard[],
+  order: readonly string[],
+) {
+  const rows = new Map<string, { item: Attempt; until?: number }>();
+  for (const row of removed) rows.set(row.item.request.id, row);
+  for (const item of items) rows.set(item.request.id, { item });
+  const ordered = [];
+  for (const id of order) {
+    const row = rows.get(id);
+    if (row) ordered.push(row);
+    rows.delete(id);
+  }
+  return [...ordered, ...rows.values()];
+}
+
+export function restoreDelivery(place: string, row: Discard) {
+  const { item, until } = row;
+  if (
+    !item.error ||
+    Date.now() >= until ||
+    outbox(place).some((v) => v.request.id === item.request.id)
+  )
+    return false;
+  // Restore the failed request without clearing the following draft or
+  // submitting anything. Only the explicit retry may start another send.
+  enqueue(place, item.request, false, item.queuedAt);
+  const restored = outbox(place).find((v) => v.request === item.request);
+  return !!restored && settle(place, restored, item);
+}
+
+// In a conversation the unsent copy belongs in the same scrolling stream
+// as received posts. Outside a timeline (for example the first comment on
+// a file) the composer still owns its retry controls.
+export const DeliveryHost = createContext<HTMLDivElement | null | undefined>(
+  undefined,
+);
+
+// The outbox is portalled outside the writing area. Keep a tap on its
+// controls from blurring the next draft before the click reaches its target.
+function keepDraftFocus(event: MouseEvent<HTMLButtonElement>) {
+  const button = event.currentTarget;
+  const active = button.ownerDocument.activeElement;
+  if (
+    event.button === 0 &&
+    active?.matches(".m-writing[contenteditable=true]") &&
+    active.closest(".m-page") === button.closest(".m-page")
+  )
+    event.preventDefault();
 }
 
 export function Deliveries({
   items,
   retry,
   place,
+  previousReplyAt,
+  visibleIds,
 }: {
+  previousReplyAt?: string;
   items: readonly Attempt[];
   retry: (item: Attempt) => void;
   place: string;
+  visibleIds?: readonly string[];
 }) {
-  const { me } = useApp();
-  const [deleted, remember] = useState<Attempt>();
+  const { me, api } = useApp();
+  const cache = useQueryClient();
+  const target = useContext(DeliveryHost);
+  const [removed, setRemoved] = useState<Discard[]>([]);
+  const [order, setOrder] = useState<string[]>([]);
+  const [announcement, announce] = useState<{
+    id: string;
+    deleted: boolean;
+    message: string;
+  }>();
+  // Listen before the first send. The keyboard can already be open when
+  // the row appears, including in channels which have no section tabs.
+  useLayoutEffect(() => {
+    if (!target) return;
+    const stop = observe((event) => {
+      if (event.event === "insets" && typeof event.keyboard === "number")
+        target.toggleAttribute("data-delivery-keyboard", event.keyboard > 0);
+    });
+    return () => {
+      stop();
+      target.removeAttribute("data-delivery-keyboard");
+    };
+  }, [target]);
+  const next = removed[0]?.until;
   useEffect(() => {
-    if (!deleted) return;
-    const timer = setTimeout(() => remember(undefined), 5000);
+    if (next === undefined) return;
+    const timer = setTimeout(
+      () => {
+        const now = Math.max(next, Date.now());
+        setRemoved((prev) => prev.filter((row) => row.until > now));
+      },
+      Math.max(0, next - Date.now()),
+    );
     return () => clearTimeout(timer);
-  }, [deleted]);
-  return (
-    <>
-      {!!items.length && (
-        <div className="m-compose-outbox" aria-live="polite">
-          {items.map((item) => (
-            <div key={item.request.id} data-pending-id={item.request.id}>
-              <Avatar name={me.member.name} url={me.member.avatar} size={40} />
-              <div>
-                <strong>{me.member.name}</strong>{" "}
-                {!item.error && <small>Sending…</small>}
-                <PendingBody body={item.request.body} />
-                {item.error && (
-                  <>
-                    <Problem
-                      error={new Error(`Couldn't send. ${item.error}`)}
-                      retry={() => retry(item)}
-                    />
-                    <button
-                      className="m-ghost"
-                      type="button"
-                      onClick={() => {
-                        if (settle(place, item)) remember(item);
-                      }}
-                    >
-                      Delete
-                    </button>
-                  </>
-                )}
+  }, [next]);
+  // The server may confirm a lost acknowledgement after local deletion.
+  // A confirmed post must never offer to restore a duplicate.
+  useEffect(() => {
+    if (removed.some((row) => visibleIds?.includes(row.item.request.id)))
+      setRemoved((prev) =>
+        prev.filter((row) => !visibleIds?.includes(row.item.request.id)),
+      );
+  }, [removed, visibleIds]);
+  useEffect(() => {
+    if (!removed.length) return;
+    return watchDeliveryReads(cache, (data) => {
+      const remaining = unconfirmedDiscards(removed, data);
+      if (remaining !== removed)
+        setRemoved((prev) =>
+          prev === removed ? remaining : unconfirmedDiscards(prev, data),
+        );
+    });
+  }, [cache, removed]);
+  if (!items.length && !removed.length) return null;
+  const rows = deliveryRows(items, removed, order);
+  const currentAnnouncement =
+    announcement &&
+    rows.some(
+      ({ item, until }) =>
+        item.request.id === announcement.id &&
+        item.error &&
+        (until !== undefined) === announcement.deleted,
+    )
+      ? announcement
+      : undefined;
+  function discard(item: Attempt) {
+    if (!item.error || !settle(place, item)) return;
+    setOrder(rows.map((row) => row.item.request.id));
+    const until = Date.now() + 5000;
+    setRemoved((prev) => [...prev, { item, until }]);
+    announce({
+      id: item.request.id,
+      deleted: true,
+      message: "Unsent message deleted. Undo is available for 5 seconds.",
+    });
+  }
+  function undo(row: Discard) {
+    if (
+      !api.lifetime.signal.aborted &&
+      !visibleIds?.includes(row.item.request.id) &&
+      restoreDelivery(place, row)
+    )
+      announce({
+        id: row.item.request.id,
+        deleted: false,
+        message: "Message restored. It is still unsent.",
+      });
+    setRemoved((prev) => prev.filter((v) => v.item !== row.item));
+  }
+  const content = (
+    <div className="m-compose-outbox">
+      <span
+        className="m-delivery-announcement"
+        role="status"
+        aria-atomic="true"
+      >
+        {currentAnnouncement && (
+          <span key={currentAnnouncement.id}>
+            {currentAnnouncement.message}
+          </span>
+        )}
+      </span>
+      {rows.map(({ item, until }, index) => {
+        const { id, body } = item.request;
+        return (
+          <Fragment key={id}>
+            {previousReplyAt && (
+              <ReplyDay
+                previous={
+                  index === 0 ? previousReplyAt : rows[index - 1]?.item.queuedAt
+                }
+                current={item.queuedAt}
+              />
+            )}
+            {until !== undefined ? (
+              <div className="m-delivery-undo" data-discarded-id={id}>
+                <span>Unsent message deleted</span>
+                <button
+                  type="button"
+                  onPointerDown={keepDraftFocus}
+                  onMouseDown={keepDraftFocus}
+                  onClick={() => undo({ item, until })}
+                >
+                  Undo
+                </button>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
-      {deleted && (
-        <div role="status">
-          Deleted the unsent message{" "}
-          <button
-            type="button"
-            className="m-ghost"
-            onClick={() => {
-              enqueue(place, deleted.request, false);
-              const restored = outbox(place).find(
-                (item) => item.request === deleted.request,
-              );
-              if (restored) settle(place, restored, deleted);
-              remember(undefined);
-            }}
-          >
-            Undo
-          </button>
-        </div>
-      )}
-    </>
+            ) : (
+              <div data-pending-id={id}>
+                <Avatar
+                  name={me.member.name}
+                  url={me.member.avatar}
+                  size={40}
+                />
+                <div>
+                  <div className="m-delivery-head">
+                    <strong>{me.member.name}</strong>
+                    {!item.error && <small role="status">Sending…</small>}
+                  </div>
+                  <PendingBody body={body} origin={api.origin} />
+                  {item.error && (
+                    <div className="m-delivery-error">
+                      <div role="status" id={`delivery-error-${id}`}>
+                        <CircleAlertIcon
+                          aria-hidden
+                          size={14}
+                          strokeWidth={2}
+                        />
+                        <span>{deliveryFailure(item.error)}</span>
+                      </div>
+                      <div className="m-delivery-actions">
+                        <button
+                          type="button"
+                          className="m-outline"
+                          aria-describedby={`delivery-error-${id}`}
+                          onPointerDown={keepDraftFocus}
+                          onMouseDown={keepDraftFocus}
+                          onClick={() => {
+                            if (announcement?.id === id) announce(undefined);
+                            retry(item);
+                          }}
+                        >
+                          <RotateCwIcon
+                            aria-hidden
+                            size={16}
+                            strokeWidth={1.75}
+                          />
+                          Try again
+                        </button>
+                        <button
+                          type="button"
+                          className="m-ghost"
+                          onPointerDown={keepDraftFocus}
+                          onMouseDown={keepDraftFocus}
+                          onClick={() => discard(item)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </Fragment>
+        );
+      })}
+    </div>
   );
+  if (target === undefined) return content;
+  return target ? createPortal(content, target) : null;
 }

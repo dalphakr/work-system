@@ -1,0 +1,91 @@
+.m-tabbar {
+  --tb-gap: var(--m-tab-indicator);
+  flex: none;
+  display: flex;
+  height: calc(var(--m-tabbar) + var(--safe-bottom));
+  padding: 0 4px var(--safe-bottom);
+  background: var(--m-canvas);
+  border-top: 1px solid var(--m-line);
+}
+
+.m-tabbar button {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+
+  justify-content: flex-start;
+  padding-top: 5.5px;
+  gap: 4px;
+  color: var(--m-ink-2);
+
+  font: 400 0.75rem / 1rem var(--m-font);
+  font-size: min(0.75rem, 16px);
+  line-height: min(1rem, 18px);
+}
+.m-tabbar button > i {
+  position: relative;
+  display: grid;
+  place-items: center;
+
+  width: min(56px, calc(100% - 14px));
+  height: 32px;
+  border-radius: 16px;
+  transition: background var(--m-fast);
+}
+.m-tabbar button[aria-current="page"] {
+  color: var(--m-ink);
+  font-weight: 500;
+}
+
+.m-tabbar button[aria-current="page"] > i {
+  background: var(--m-tab-indicator);
+}
+
+.m-tabbar button:focus-visible {
+  outline: none;
+}
+.m-tabbar button:not(:disabled):active {
+  background: transparent;
+  color: var(--m-ink);
+}
+.m-tabbar button:active > i {
+  background: color-mix(in srgb, var(--m-tab-indicator) 60%, var(--m-canvas));
+}
+.m-tabbar button[aria-current="page"]:active > i {
+  background: var(--m-tab-indicator-press);
+}
+
+html[data-input="keyboard"] .m-tabbar button:focus-visible > i {
+  box-shadow: inset 0 0 0 2px var(--m-ink-2);
+}
+.m-tabbar .tb-count,
+.m-tabbar .tb-dot {
+  position: absolute;
+
+  top: -2px;
+  left: calc(50% + 10px);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--m-unread);
+  color: var(--primary-foreground);
+
+  font: 600 11px / 16px var(--m-font);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  font-style: normal;
+}
+.m-tabbar .tb-count[data-wide] {
+  padding: 0 3px;
+}
+.m-tabbar .tb-dot {
+  min-width: 6px;
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  top: 5px;
+  left: calc(50% + 8px);
+}

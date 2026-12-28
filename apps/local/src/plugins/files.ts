@@ -5,8 +5,9 @@ import { pluginBridge } from "@work-system/protocol/plugins";
 import { z } from "zod";
 import { saveDocumentImage } from "../document-image.ts";
 import { LocalError } from "../http.ts";
-import { hash, store } from "../projects.ts";
+import { hash, id, store } from "../projects.ts";
 import { retirePrepared, savedAssetRevision } from "./asset-journal.ts";
+import { companions } from "./companions.ts";
 import { LocalCustomFiles } from "./custom-file-list.ts";
 import {
   customFileSqliteStamp,
@@ -16,6 +17,7 @@ import { cancelAssets, prepareAssets, writeAssets } from "./document-assets.ts";
 import { DocumentReferences } from "./document-references.ts";
 import {
   forbidden,
+  jobCheckout,
   missing,
   openRegular,
   type PluginFileScope,
@@ -34,6 +36,7 @@ import {
   snapshot,
   type Target,
 } from "./file-transaction.ts";
+import { filterFolderAssets } from "./folder-assets.ts";
 import { mediaTypes } from "./media.ts";
 import { pinnedFolder, readPinned } from "./pinned-view.ts";
 
@@ -111,6 +114,7 @@ type Original = {
 };
 type ViewState = {
   source: string;
+  jobCheckout?: string;
   folder?: { root: string; members: Set<string>; document?: string };
   originals: Map<string, Original>;
   drafts: Map<string, { etag: string; revision: number; digest: string }>;
@@ -331,6 +335,12 @@ export class PluginFiles {
     if (info && (await realpath(target.path).catch(() => null)) !== target.path)
       throw missing();
     const root = target.grant.writeRoot;
+    // Remember the checkout of the document read, before a later job can
+    // be requested. A project asset read must never retarget the editor.
+    const checkout =
+      root?.uri === uri && !prior?.jobCheckout
+        ? await jobCheckout(target).catch(() => undefined)
+        : undefined;
     if (
       root?.uri === uri &&
       info &&
@@ -361,6 +371,7 @@ export class PluginFiles {
       const state = this.state(request.viewId, target.source);
       if (root?.kind === "folder" && root.uri === uri) {
         if (state.source !== target.source) throw conflict();
+        state.jobCheckout ??= checkout;
         state.folder = {
           root: uri,
           members: new Set(items.map((item) => item.uri)),
@@ -395,12 +406,14 @@ export class PluginFiles {
     this.scope.check(request.viewId);
     if (!file) return { contents: [], draft, deleted: true };
     const state = this.state(request.viewId, target.source);
-    if (state.source === target.source)
+    if (state.source === target.source) {
+      state.jobCheckout ??= checkout;
       state.observed.set(uri, {
         filePath: current.grant.filePath,
         projectId: current.grant.projectId,
         file: { etag: file.etag, stamp: file.stamp },
       });
+    }
     if (current.grant.writable && state.source === target.source)
       state.originals.set(file.etag, {
         source: target.source,
@@ -669,7 +682,84 @@ export class PluginFiles {
     }
   }
 
+  // Only the host calls this command. A caller needs a real observation
+  // of its exact document. A separate host-owned job grant has no bytes,
+  // so it can only confirm the checkout already pinned by the caller.
+  private async jobSource(input: unknown) {
+    const {
+      viewId,
+      uri,
+      rootUri,
+      expected,
+      expectedMemberId,
+      expectedWorkspaceId,
+    } = resourceRequest
+      .extend({
+        rootUri: resourceRequest.shape.uri,
+        expectedMemberId: id,
+        expectedWorkspaceId: id,
+        expected: z.hash("sha256").optional(),
+      })
+      .parse(input);
+    const target = await this.scope.verify({ viewId, uri }, "read");
+    const { grant } = target;
+    if (
+      grant.memberId !== expectedMemberId ||
+      grant.workspaceId !== expectedWorkspaceId ||
+      !grant.writable ||
+      grant.ref !== null ||
+      grant.resourceUri !== uri ||
+      grant.writeRoot?.uri !== rootUri ||
+      grant.referenceChecks?.length ||
+      (expected && uri !== rootUri)
+    )
+      throw forbidden();
+    const checkout = await jobCheckout(target);
+    this.scope.check(viewId);
+    if (expected) {
+      if (checkout !== expected) throw conflict();
+    } else {
+      const state = this.views.get(viewId);
+      if (
+        state?.jobCheckout !== checkout ||
+        state.source !== target.source ||
+        !state.observed.has(uri) ||
+        (grant.writeRoot.kind === "folder"
+          ? state.folder?.root !== rootUri ||
+            !state.folder.members.has(uri) ||
+            (state.folder.document && state.folder.document !== uri)
+          : uri !== rootUri)
+      )
+        throw conflict();
+    }
+    return { checkout };
+  }
+
   async command(name: string, input: unknown) {
+    if (name === "local.plugin.filterFolderAssets")
+      return filterFolderAssets(this.scope, input);
+    if (
+      name === "local.plugin.companions" ||
+      name === "local.plugin.writeCompanion"
+    ) {
+      const { viewId } = view.parse(input);
+      const state = this.views.get(viewId);
+      const result = await companions(
+        this.scope,
+        input,
+        name === "local.plugin.writeCompanion",
+        state,
+      );
+      if (state && "etag" in result && result.etag)
+        this.savedDocument(
+          state,
+          result.uri,
+          (state.versions.get(result.uri) ?? 0) + 1,
+          result.etag,
+          state.readEtags.get(result.uri),
+        );
+      return result;
+    }
     if (
       name === "local.plugin.resolveDocumentReference" ||
       name === "local.plugin.resolveDocumentLink"
@@ -745,6 +835,7 @@ export class PluginFiles {
       else if (name === "local.plugin.write")
         input = { ...counter, editVersion: revision };
     }
+    if (name === "local.plugin.jobSource") return this.jobSource(input);
     if (name === "local.plugin.sourceStatus")
       return this.sourceStatus(resourceRequest.parse(input));
     if (name === "local.plugin.read")

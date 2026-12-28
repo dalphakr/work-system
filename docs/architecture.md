@@ -10,6 +10,7 @@ Work System 앱의 구조와, 여러 세션이 같은 저장소에서 병렬로 
 | 웹 클라이언트 | `apps/web` | React 앱이다. 브라우저와 Tauri 창에서 같은 빌드를 쓴다. |
 | 로컬 런타임 | `apps/local` | 사용자의 컴퓨터에서 도는 Node 프로세스다. 로컬 Git, 파일, Codex와 Claude Code 실행을 맡고 localhost의 HTTP와 WebSocket으로 웹 클라이언트에 기능을 제공한다. 요청은 토큰과 Origin으로 검사한다. |
 | 데스크톱 앱 | `apps/desktop` | Tauri 2다. 웹 클라이언트를 띄우고 로컬 런타임을 sidecar로 실행한다. 통합본은 서버도 함께 실행한다. |
+| iPhone and Android | [`apps/mobile`](../apps/mobile/README.md) | The native shells bundle a shared phone UI and built-in readers. They manage workspace sessions, events and file transfers. The workspace server reads project files from GitHub and serves Structured Data. |
 
 브라우저만으로도 대화, Issue, 리뷰를 쓸 수 있어야 한다. 로컬 런타임이 필요한 기능(로컬 Agent, 로컬 파일과 Git)은 로컬 런타임이 연결됐을 때만 켠다. 개발과 E2E 테스트는 브라우저에서 하고, Tauri 빌드는 데스크톱 세션만 한다.
 
@@ -28,9 +29,9 @@ Work System 앱의 구조와, 여러 세션이 같은 저장소에서 병렬로 
 
 ### 클라이언트 릴리스
 
-- 서버와 웹, macOS 설치본은 공개 저장소의 첫 커밋을 `0.1.1665`로 두고 main의 첫 부모 경로에서 이후 커밋마다 1씩 올린 버전(`node ops/release-version.mjs`)과 SHA 앞 12자리를 공유한다. `server.getInfo`의 `version`·`build`는 서버, `desktop`은 게시를 마친 설치본이다. `minClientVersion`은 호환을 깨는 릴리스에서 올린다.
+- The first public commit is version `0.1.1665`. Each first-parent commit increases the patch number by one. Each release uses the same version and first 12 digits of its source SHA for the server, web assets and both Mac apps. A workspace reports its running `version`, `build` and `minClientVersion` through `server.getInfo`. Only an incompatible protocol change requires raising the minimum. A newer app can connect to older patches on the same 0.x line. Compatibility is checked separately for each workspace.
 - 브라우저는 시작, 실시간 재연결, 연결 중 30분마다 빌드를 비교한다. 셸은 Reload 뒤 작업 공간을 복원한다. 서버는 활성 빌드에서 빠진 Vite 해시 파일을 데이터 디렉터리의 `web-assets`에 24시간 보존한다. 이전 탭의 지연 로딩 요청은 원래 경로로 같은 바이트를 받는다.
-- 설치본은 등록한 서버들이 게시한 버전 가운데 가장 높은 버전을 선택한다. 설치 앱에 포함한 공개 키로 제품·플랫폼·버전·빌드·파일 크기·SHA-256에 대한 서명을 검증한다. 서명 비밀 키는 릴리스 제작 기기에서 보관한다. 정상 종료와 Restart now는 같은 편집 저장·취소 절차를 거친다. [릴리스 계약](https://github.com/jin-su-choi/work-system-app/issues/411)
+- Both Mac apps check [GitHub Releases](../ops/release-mac.md) directly, including before any workspace is registered. Work System uses `desktop-update.json` and Work System Server uses `integrated-update.json`. Each app verifies the signed product, installer, platform, version, build, size and SHA-256 with its bundled public key. It downloads the DMG from the signed version's tag. A workspace cannot nominate an update or host an installer. Both normal quit and **Restart now** use the same save and cancel flow.
 
 ## 패키지
 
@@ -121,12 +122,18 @@ Private 스레드는 작성자가 공개한 뒤에만 공유할 수 있다(T-45)
 
 ## 설치형 플러그인
 
+Project Files resolves active File handlers separately for each kind and extension. An enabled workspace choice takes precedence over a manifest's optional `preferred: true`. Among equally preferred handlers, the first registered type wins. Activating, disabling or removing a release recomputes the selection without rewriting the workspace choice. A Dev copy can shadow its own implicit installation on that device. Existing tabs retain their selected views.
+
+A `kind: "file"` declaration may set `template` to a complete, nonempty package file with the same extension. The creation policy accepts ordinary non-macro DOCX, XLSX and PPTX packages, passive PDF and PDF-compatible AI documents without object streams, PSD v1 and text DXF drawings. It does not run a generator. The package author supplies a blank that reopens in the editor. Folder templates still use a directory and `required` paths. The template menu, typed New file paths and the user-confirmed `work-system/customFile.create` dialog use the active release and the selected local checkout. The runtime checks write access and branch again before publishing a staged file with an exclusive hard link. A failed template request never retries as an empty file.
+
 Custom Apps의 설치 목록은 `plugin.browse`로 [커뮤니티 플러그인 저장소](https://github.com/dalphakr/work-system-plugin)의 최신 정식 릴리스에 있는 `catalog.json`을 조회한다. 서버는 목록을 1분간 캐시한다. `plugin.inspect`와 `plugin.add`는 선택한 이름과 SHA-256을 받아 해당 릴리스 태그의 ZIP을 확인한다. 다운로드 URL은 서버가 정한다. 서버 실행 프로그램이 포함된 패키지, 목록과 다른 해시·크기·이름·버전·확장자는 거절한다. 목록의 편집 지원 정보는 안내용이며 실제 쓰기 권한은 호스트가 결정한다. 설치한 패키지는 기존 ZIP 경로로 저장되고 업데이트도 기존 패키지 검토 절차를 따른다. 파일 형식이 없는 독립 화면도 등록할 수 있다. 검토한 사이에 패키지가 바뀌면 새 내용을 확인한 뒤 다시 Add를 눌러야 한다.
 
 설치한 플러그인이 현재 프로젝트의 File 화면으로 열리면 호스트가 `ui/initialize` 응답의 `hostContext["work-system/context"]`에 `fileWorkspace` 지원 여부를 알린다. 첨부, 과거 판, Preview, 본문 안의 내장 화면에는 다음 기능을 부여하지 않는다.
 
 - `work-system/storage/read`와 `work-system/storage/write`는 이 기기의 워크스페이스·회원·플러그인별 설정을 저장한다. 문서별 데이터는 릴리스·프로젝트·출처·문서 URI까지 구분한다. 각 저장 공간의 한도는 직렬화한 UTF-8 기준 512 KiB다.
 - `work-system/files/select`로 직접 고른 같은 프로젝트의 파일은 호스트가 별도 기록한다. 다시 열 때 `resources/read`는 현재 화면의 권한으로 `plugin.selectFile`을 다시 거친다. 플러그인의 설정이나 경로만으로 읽기 권한을 만들 수 없다. 로컬 파일에서 `customFile.list`로 조회하는 일반 파일도 같은 기기와 프로젝트 안의 등록된 확장자로 한정한다.
+- An installed local folder File may list regular files of one declared type in the same project. The host supplies the exact folder URI. A list returns metadata only. Project Files filters candidates on the device and rechecks the exact choices before requesting grants, including extensionless files. Project Files selections and an exact, visibly selected row confirmed in the editor's picker are read-only. Cancel and dismissal grant nothing. Only a successful read can persist a choice, scoped to that member, release and document. The host reauthorizes it on reopen. The runtime checks the original checkout, folder requirements, current Git visibility and regular file identity on read. Folder members keep their original grant. Folder exports and completed background jobs use Download.
+- For an in-editor folder asset picker, use one visible native modal opened with `showModal()`. Mark its single affirmative button with `data-work-system-confirm-file=""` and its single-selection control with `data-work-system-file=""`. Set `option.dataset.workSystemUri` (`data-work-system-uri`) to the exact `resourceUri` returned by the latest regular file list. A trusted activation permits one matching read within 1.5 seconds. The button text is unrestricted. The native option label (including any `label` attribute) and option text must match each other and uniquely identify the same listed file. Use its exact project-relative `path`, `path · source`, `projectName / path · source` or exact `resourceUri`. Duplicate URIs and ambiguous presentations are rejected. Leave Cancel and unrelated controls unmarked. Closing, cancelling, changing the selection or requesting another list invalidates unused confirmation.
 - `fileMenu`를 지원하는 프로젝트 파일 탭에서는 `work-system/files/menu`로 현재 화면의 명령을 등록한다. 호스트가 머리줄과 `⋮` 메뉴를 그린다. 공간이 부족하면 도구를 메뉴로 옮기고 접근권·등록 버전·활성 상태를 확인한 뒤 `work-system/files/action`으로 명령 ID와 버전을 돌려준다. 저장·사본·인쇄는 호스트가 위치를 정한다. 미리보기에는 편집 도구를 등록하지 않는다.
 - `work-system/files/export`는 `{ file: File, formatPolicy? }`를 받아 사용자에게 다운로드 또는 프로젝트 새 파일 저장을 제시한다. 후자는 쓰기 가능한 로컬 원본에서 문서·미디어 형식에 최대 100 MiB까지 지원한다. `local.files.export`는 등록 계정, 화면 ID에 묶인 원본 URI, 경로와 Git 상태를 다시 확인하고 기존 파일을 교체하지 않는다. 공통 목록 밖의 전용 확장자는 검토자가 서명한 형식 목록과 실제 설치한 활성 릴리스의 이름·버전이 일치해야 한다. 읽기용 확장자 등록만으로 쓰기 권한이 생기지 않는다. 다운로드 전에도 읽기 권한을 다시 확인한다.
 - `printPdf`가 있으면 `work-system/files/print`로 PDF, PNG, JPEG를 담은 `{ file: File }`을 보낸다. 현재 프로젝트 문서 접근권과 입력을 확인하며 직접 입력이 없으면 호스트에서 다시 확인한다. macOS에서는 PDFKit으로 시스템 인쇄 창을 열고, 브라우저에서는 출력할 페이지만 그려 인쇄한다.

@@ -5,7 +5,7 @@ import {
   channelContexts,
   threadContexts,
 } from "@work-system/db/schema/context";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { context } from "../../context.js";
 import { type CommandContext, CommandError } from "../../registry.js";
 import { callWorkspaceModel } from "../account/model.js";
@@ -648,6 +648,7 @@ export async function resetThread(
   channel: Channel,
   threadId: string,
   part: "body" | "following" | "preceding",
+  expected: true | { updatedAt: string; editedBy: string; summary: string },
 ) {
   await ctx.db.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`context:thread:${threadId}`},0))`,
@@ -675,10 +676,48 @@ export async function resetThread(
       coveredIds: [],
     },
   }[part];
-  await ctx.db
+  // The confirmation belongs to one part only. Edits to a different part
+  // are independent. A delayed request must not discard the new author's text.
+  const revision = {
+    preceding: [
+      threadContexts.preceding,
+      threadContexts.precedingEditedBy,
+      threadContexts.precedingUpdatedAt,
+    ],
+    body: [
+      threadContexts.bodySummary,
+      threadContexts.bodyEditedBy,
+      threadContexts.bodyUpdatedAt,
+    ],
+    following: [
+      threadContexts.followingSummary,
+      threadContexts.followingEditedBy,
+      threadContexts.followingUpdatedAt,
+    ],
+  } as const;
+  const [summary, author, changed] = revision[part];
+  const [removed] = await ctx.db
     .update(threadContexts)
     .set({ ...cleared, updatedAt: now })
-    .where(eq(threadContexts.threadId, threadId));
+    .where(
+      and(
+        eq(threadContexts.threadId, threadId),
+        expected === true
+          ? undefined
+          : and(
+              eq(summary, expected.summary),
+              eq(author, expected.editedBy),
+              eq(changed, new Date(expected.updatedAt)),
+            ),
+      ),
+    )
+    .returning({ id: threadContexts.threadId });
+  if (!removed && expected !== true)
+    throw new CommandError(
+      "summary_changed",
+      "The summary changed. Review the latest edit before resetting.",
+      409,
+    );
   await ctx.emit(
     "context.threadUpdated",
     { channelId: channel.id, threadId, part },

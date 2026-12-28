@@ -1,0 +1,136 @@
+/* Keep the operating-system toolbar out of the dialog's scrollable area.
+   Only the destination list or the review form scrolls above the keyboard. */
+:root[data-platform="ios"]
+  .m-sheet:not(.f-dialog):has(.m-sheet-body:not([hidden]) > .m-message-share) {
+  height: calc(100dvh - var(--safe-top) - 10px);
+  max-height: calc(100dvh - var(--safe-top) - 10px);
+  padding-top: 0;
+  background: var(--m-raised);
+  border-radius: var(--m-radius-lg) var(--m-radius-lg) 0 0;
+}
+:root[data-platform="ios"]
+  .m-sheet-panel[data-large]:has(
+    .m-sheet-body:not([hidden]) > .m-message-share
+  ) {
+  height: 100%;
+}
+:root[data-platform="ios"]
+  .m-sheet-panel:has(.m-sheet-body:not([hidden]) > .m-message-share)
+  > .m-sheet-grab {
+  display: grid;
+}
+.m-message-share > :is(.m-share-review, .m-share-list) {
+  min-height: 0;
+  scrollbar-width: none;
+}
+.m-message-share .m-share-target :is(.m-share-icon, .f-avatar) {
+  color: var(--m-ink-nav);
+}
+.m-message-share .m-share-caption > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-message-share .m-share-review .m-share-target {
+  padding: 0 6px 0 12px;
+}
+.m-message-share .m-share-target button {
+  padding-inline: 12px;
+  min-height: var(--m-hit);
+  border-radius: var(--m-radius-sm);
+  font: var(--t-label);
+}
+.m-message-share .m-share-partial {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--m-ink-2);
+  font: var(--t-secondary);
+  overflow-wrap: anywhere;
+}
+.m-message-share .m-share-partial svg {
+  margin-top: 3px;
+}
+:root[data-platform="ios"] .m-message-share > header {
+  grid-template-columns: minmax(44px, 1fr) auto minmax(max-content, 1fr);
+  gap: 8px;
+  padding: 0 var(--m-gutter) 8px;
+}
+:root[data-platform="ios"] .m-message-share > header h2 {
+  font: var(--t-row);
+  font-weight: 600;
+  letter-spacing: normal;
+  padding: 0;
+}
+:root[data-platform="ios"] .m-message-share > header button {
+  display: inline-grid;
+  place-items: center;
+  min-height: 44px;
+  border-radius: 22px;
+  background: var(--m-press-raised);
+  color: var(--m-ink);
+  font: var(--t-row);
+  font-weight: 600;
+  box-shadow: none;
+}
+html:not([data-input="keyboard"]) .m-message-share > header button:focus {
+  outline: none;
+}
+.m-message-share > .m-share-error {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 4px var(--m-gutter) 8px;
+  max-height: 30%;
+  overflow: auto;
+  color: var(--destructive);
+  font: var(--t-secondary);
+  overflow-wrap: anywhere;
+}
+.m-message-share .m-share-error svg {
+  margin-top: 3px;
+  flex: none;
+}
+:root[data-platform="ios"] .m-message-share > header button:disabled {
+  opacity: 1;
+  color: var(--m-ink-2);
+}
+:root[data-platform="ios"] .m-message-share > header button:last-child:enabled {
+  color: var(--primary-foreground);
+  background: var(--primary);
+}
+:root[data-platform="ios"] .m-message-share > header .m-icon svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.4;
+}
+:root[data-platform="ios"] .m-message-share > .f-searchrow {
+  margin-top: 0;
+}
+:root[data-platform="ios"] .m-message-share .m-share-review .m-focus-field {
+  display: block;
+  margin-top: 12px;
+  padding: 10px 16px;
+  border: none;
+  border-radius: 22px;
+  background: var(--m-fill);
+}
+:root[data-platform="ios"] .m-message-share .m-share-review textarea {
+  display: block;
+  min-height: 72px;
+  max-height: 168px;
+  color: var(--m-ink);
+  caret-color: var(--m-ink);
+  outline: none;
+}
+.m-message-share textarea::placeholder {
+  color: var(--m-ink-2);
+}
+html[data-input="keyboard"]
+  .m-message-share
+  .m-focus-field[data-typing]:focus-within {
+  box-shadow: none;
+}

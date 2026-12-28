@@ -5,13 +5,50 @@
 .dr-table.has-grid .m-scroll {
   border-top: 1px solid var(--m-line);
   padding-bottom: 0;
-  scroll-snap-type: x proximity;
+  scroll-snap-type: x mandatory;
   scroll-padding-top: calc(var(--m-hit) + 1px);
 }
-.dr-table .m-scroll[data-more]:not(:has(td button:focus-visible)) {
-  mask-image: linear-gradient(to left, transparent 4px, black 32px);
+/* The edge shares the table's grid track. It scrolls away with the last
+   row, even when the only row is the sticky header. */
+.dr-grid-frame {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  --dr-edge-shadow: rgb(0 0 0 / 18%);
+}
+.dark .dr-grid-frame {
+  --dr-edge-shadow: rgb(0 0 0 / 60%);
+}
+.dr-grid-edge {
+  grid-area: 1 / 1;
+  justify-self: end;
+  position: sticky;
+  right: 0;
+  z-index: 4;
+  pointer-events: none;
+  width: 32px;
+}
+.dr-table .m-scroll[data-more] .dr-grid-edge::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-right: 1px solid var(--m-line-strong);
+  box-shadow: inset -6px 0 8px -6px var(--dr-edge-shadow);
+}
+.dr-table .m-scroll[data-more] .dr-grid-edge::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--dr-fade);
+  background: linear-gradient(
+    to left,
+    var(--m-canvas) min(4px, var(--dr-fade)),
+    transparent
+  );
 }
 .dr-grid {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
@@ -32,6 +69,8 @@
   font: var(--t-label);
   color: var(--m-ink-2);
   border-bottom-color: var(--m-line-strong);
+}
+.dr-grid th:not(:first-child) {
   scroll-snap-align: none start;
 }
 .dr-grid th:not([aria-sort="none"]) {
@@ -61,6 +100,23 @@
 .dr-grid th button[aria-disabled="true"] {
   cursor: default;
 }
+.dr-grid svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.dr-key-lines {
+  display: block;
+  font-size: min(0.875rem, 28px);
+  line-height: 1.25rem;
+}
+.dr-key-lines > span {
+  display: block;
+}
+.dr-key-lines > :where(span:first-child) {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--m-ink-2);
+}
 .dr-grid th button > span {
   min-width: 0;
   overflow: hidden;
@@ -72,6 +128,18 @@
 .dr-grid td {
   overflow: hidden;
   color: var(--m-ink);
+}
+.dr-grid :where(tbody:not([aria-busy])) td:where(:not(:first-child)) {
+  padding-inline: 12px;
+  text-overflow: ellipsis;
+}
+.dr-grid
+  :where(tbody:not([aria-busy]))
+  td:where(:not(:first-child)):last-child {
+  padding-right: var(--m-gutter);
+}
+.dr-grid tbody:not([aria-busy]) tr {
+  cursor: pointer;
 }
 .dr-grid td[data-number] {
   text-align: right;
@@ -112,12 +180,19 @@
 .dr-table .m-scroll[data-x] .dr-grid :is(th, td):first-child {
   box-shadow:
     1px 0 0 var(--m-line-strong),
-    6px 0 8px -6px rgb(0 0 0 / 18%);
+    6px 0 8px -6px var(--dr-edge-shadow);
 }
-.dark .dr-table .m-scroll[data-x] .dr-grid :is(th, td):first-child {
-  box-shadow:
-    1px 0 0 var(--m-line-strong),
-    6px 0 8px -6px rgb(0 0 0 / 60%);
+.dr-grid td:has(.dr-key-lines) button {
+  padding-block: 4px;
+}
+@container dr-view (width < 360px) {
+  .dr-key-lines,
+  .dr-grid:has(.dr-key-lines) th:not([data-number]) button {
+    font-size: min(0.875rem, 24px);
+  }
+  .dr-key-lines {
+    line-height: 1rem;
+  }
 }
 .dr-grid tbody[aria-busy] td {
   padding: 0 12px;
@@ -162,4 +237,25 @@
   padding: 12px var(--m-gutter) calc(var(--bottom) + 16px);
   font: var(--t-secondary);
   color: var(--m-ink-2);
+}
+
+.dr-gridfoot[data-complete] {
+  padding-block: 0 calc(var(--bottom) + 12px);
+}
+@container dr-view (width < 19rem) {
+  .dr-gridfoot:not([data-complete]) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .dr-table .dr-state {
+    padding-top: 32px;
+  }
+}
+.dr-table .dr-state > svg {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+.dr-table .dr-state button svg {
+  width: 1rem;
+  height: 1rem;
 }

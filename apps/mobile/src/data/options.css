@@ -1,3 +1,6 @@
+.dr-settings {
+  container: dr-settings / inline-size;
+}
 .dark .dr-settings {
   --m-control-line: #6b6b6b;
 }
@@ -7,6 +10,10 @@
 }
 .dr-settings .dr-description {
   padding-top: 4px;
+}
+.dr-settings .f-appbar .ab-text {
+  margin-right: 0;
+  white-space: nowrap;
 }
 .dr-settings fieldset {
   min-width: 0;
@@ -87,9 +94,15 @@
   background: var(--m-press);
 }
 .dr-form {
+  grid-template-columns: minmax(0, 1fr);
   padding: 4px var(--m-gutter) 24px;
   display: grid;
   gap: 16px;
+}
+.dr-form > p {
+  margin: 0;
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
 }
 .dr-form > .dr-button {
   justify-self: start;
@@ -109,9 +122,13 @@
   width: 100%;
   padding: 0;
   margin-bottom: -6px;
-  font: var(--t-caption);
-  color: var(--m-ink-2);
+  font: var(--t-row);
+  font-weight: 600;
+  color: var(--m-ink);
   float: left;
+}
+:root[data-platform="ios"] .dr-filter legend {
+  margin-bottom: -18px;
 }
 .dr-link {
   font: var(--t-label);
@@ -127,6 +144,8 @@
   position: relative;
 }
 .dr-filter .dr-link {
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
   margin-right: -8px;
   min-height: 36px;
   gap: 4px;
@@ -176,11 +195,73 @@
 .dr-error {
   display: flex;
   gap: 6px;
-  align-items: center;
+  align-items: start;
+  overflow-wrap: anywhere;
   font: var(--t-secondary);
   color: var(--destructive);
   margin-top: -6px;
 }
-.dr-input[aria-invalid="true"] {
+.dr-filters .m-scroll {
+  scroll-padding-block: 16px;
+}
+.dr-filter :is(.dr-input, .dr-select)[aria-invalid="true"] {
   border-color: var(--destructive);
+}
+
+.dr-filter-help {
+  display: none;
+  color: var(--destructive);
+  margin-top: 4px;
+}
+.dr-filter .dr-select,
+.dr-filter .dr-input {
+  line-height: min(1.5rem, 46px);
+}
+.dr-error svg {
+  margin-top: 0.125rem;
+}
+.dr-option > span svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.dr-filter .dr-select svg,
+.dr-filter .dr-link svg,
+.dr-filter .dr-error svg,
+.dr-form > .dr-button svg {
+  width: 1rem;
+  height: 1rem;
+}
+html[data-input="keyboard"] .dr-filter .dr-input.m-focus-field:focus {
+  border-color: transparent;
+  box-shadow: none;
+  outline: 2px solid var(--m-ink-2);
+  outline-offset: -2px;
+}
+html[data-input="keyboard"] .dr-filter .dr-input[aria-invalid="true"]:focus {
+  outline-color: var(--destructive);
+}
+@container dr-settings (width < 19rem) {
+  .dr-form .dr-filter {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dr-filter-help {
+    display: block;
+  }
+  :root[data-platform="ios"] .dr-filter legend {
+    margin-bottom: -6px;
+  }
+  .dr-filter .dr-link {
+    min-height: var(--m-hit);
+  }
+  :root[data-platform="android"] .dr-columns .f-appbar {
+    height: auto;
+    min-height: var(--m-appbar);
+    padding-block: 4px;
+  }
+  :root[data-platform="android"] .dr-columns .ab-title {
+    height: auto;
+  }
+  :root[data-platform="android"] .dr-columns .ab-title b > span {
+    white-space: normal;
+  }
 }

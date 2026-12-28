@@ -79,6 +79,21 @@ test("conversation exclusions apply before cursors and counters without changing
   const followed = () =>
     call("thread.listFollowed", { ...filter, filter: "unread" });
   assert.deepEqual(await followed(), []);
+  const feedRoot = async () =>
+    (await call("thread.listFollowed", filter)).find(
+      (row) => row.id === visible.id,
+    );
+  const initialFeed = await feedRoot();
+  assert.equal(initialFeed.unreadReplyCount, 0);
+  assert.equal(
+    Date.parse(initialFeed.lastReplyAt),
+    Date.parse(reply.publishedAt ?? reply.createdAt),
+  );
+  const desktopFeed = (await call("thread.listFollowed")).find(
+    (row) => row.id === visible.id,
+  );
+  assert.equal("unreadReplyCount" in desktopFeed, false);
+  assert.equal("lastReplyAt" in desktopFeed, false);
   assert.deepEqual(
     (await call("thread.listFollowed", filter)).map((row) => row.id),
     [visible.id],
@@ -166,6 +181,12 @@ test("conversation exclusions apply before cursors and counters without changing
     [visible.id],
   );
   assert.ok(after.unreadThreadIds.includes(ordinary.id));
+  const updatedFeed = await feedRoot();
+  assert.equal(updatedFeed.unreadReplyCount, 1);
+  assert.equal(
+    Date.parse(updatedFeed.lastReplyAt),
+    Date.parse(ordinary.publishedAt ?? ordinary.createdAt),
+  );
   assert.deepEqual(
     (await call("notification.list", filter)).map((v) => v.thread.id),
     [ordinary.id],
@@ -193,6 +214,7 @@ test("conversation exclusions apply before cursors and counters without changing
     detailNoticeKeys: withReaction.detailNoticeKeys,
   });
   assert.equal((await call("unread.getSummary", filter)).notifications, 0);
+  assert.equal((await feedRoot()).unreadReplyCount, 0);
   // Even a delayed receipt with a stale, broader selection must stay scoped.
   const fullReceipt = {
     ...rootInput,
@@ -362,6 +384,23 @@ test("conversation exclusions apply before cursors and counters without changing
     earlier.summaries.preceding.summary,
     /<thread |<following |Private answer/,
   );
+  assert.equal(latest.summaries.preceding.bylines, undefined);
+  const { summary: markdown, bylines } = earlier.summaries.preceding;
+  assert.ok(bylines?.length);
+  let cursor = 0;
+  const lines = bylines.map((line) => {
+    assert.ok(Number.isFinite(Date.parse(line.postedAt)));
+    const body = markdown.slice(cursor, cursor + line.codeUnits);
+    cursor += line.codeUnits + 2;
+    return [line.threadId, line.author, body];
+  });
+  assert.equal(cursor - 2, markdown.length);
+  assert.deepEqual(lines.slice(0, 2), [
+    [visible.id, "Reader", "Published sample"],
+    [reply.id, "Reader", "Public answer"],
+  ]);
+  assert.ok(lines.some(([id, name]) => id === ordinary.id && name === "Peer"));
+  assert.ok(lines.every(([id]) => id !== hiddenReply.id));
   const authored = "Keep **these notes** and the literal example `</thread>`.";
   await call("context.editThread", {
     threadId: reference.id,
@@ -374,6 +413,7 @@ test("conversation exclusions apply before cursors and counters without changing
     summariesOnly: true,
   });
   assert.equal(edited.summaries.preceding.summary, authored);
+  assert.equal(edited.summaries.preceding.bylines, undefined);
   assert.equal(edited.summaries.preceding.editedBy, me.id);
   // This deleted post is only an entry point to a private reply. The
   // author's desktop can still open it, but it has no mobile content.

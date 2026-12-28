@@ -124,6 +124,8 @@ export const conversationChannel = z.object({
   isMain: z.boolean().optional(),
   joined: z.boolean(),
   archived: z.boolean(),
+  /** Only the archive directory supplies the recorded time, when known. */
+  archivedAt: z.iso.datetime().optional(),
   unread: z.boolean(),
   lastReadAt: z.string().nullable(),
   lastReadCreatedAt: z.string().nullable().optional(),
@@ -291,6 +293,9 @@ export const threadLocationTarget = z.discriminatedUnion("kind", [
 export type ThreadLocationTarget = z.output<typeof threadLocationTarget>;
 
 export const feedThread = conversationThread.extend({
+  // A scoped feed can include direct-reply metadata without fetching the replies.
+  lastReplyAt: z.string().nullable().optional(),
+  unreadReplyCount: z.number().int().nonnegative().optional(),
   location: z.string(),
   locationTarget: threadLocationTarget.nullable().optional(),
   parentFirstLine: z.string().nullable(),

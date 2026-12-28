@@ -874,6 +874,21 @@ test("a verified switch returns all saved rows before any peer connects and prun
   const held = Promise.withResolvers();
   session.holdPeer = held.resolve;
   await ask({ type: "register", cookie });
+  // The peer is still registered even if its watcher cannot start yet.
+  await ask({
+    type: "restore",
+    records: [{ ...signedOut, cookie: "" }],
+    order: [peer, signedOut, current],
+  });
+  await ask({ type: "register", cookie });
+  assert.deepEqual(
+    (await snapshot()).registrations.map((r) => [r.memberId, r.signedIn]),
+    [
+      [peer.memberId, true],
+      [signedOut.memberId, false],
+      [current.memberId, true],
+    ],
+  );
   await ask({
     type: "restore",
     records: [
@@ -903,4 +918,224 @@ test("a verified switch returns all saved rows before any peer connects and prun
   assert.equal(await snapshot(`${cookiePrefix}session=other`), null);
   assert.equal((await post("auth.signOut", origin, cookie)).status, 200);
   assert.equal(await snapshot(), null);
+});
+
+for (const start of [
+  "fresh login",
+  "signed-out selection",
+  "empty bootstrap",
+]) {
+  test(`${start} restores a locked first registration without a watcher`, {
+    timeout: 20000,
+  }, async (t) => {
+    const { session, ask, cookiePrefix, target, origin, post } =
+      await sessionHost(t);
+    const current = {
+      origin: target,
+      workspaceId: "workspace-1",
+      memberId: "member-1",
+      workspaceName: "Fixture",
+      signedIn: true,
+    };
+    const locked = {
+      ...current,
+      memberId: "locked",
+      memberEmail: "locked@example.test",
+      notifications: 81,
+      slot: "private-slot",
+      cookie: "private-cookie",
+      documentDeviceKey: "private-key",
+      serverIdentity: { publicKey: "private-identity" },
+    };
+    const signedOut = { ...current, memberId: "out", signedIn: false };
+    const peer = { ...current, memberId: "peer" };
+    const order = [locked, signedOut, peer, current];
+    const cookie = `${cookiePrefix}session=test`;
+    const snapshot = async (value = cookie) =>
+      (await ask({ type: "snapshot", cookie: value })).result;
+
+    session.active = true;
+    await ask({
+      type: "initializeRegistration",
+      record:
+        start === "fresh login"
+          ? null
+          : {
+              ...current,
+              slot: "legacy",
+              cookie: start === "empty bootstrap" ? "session=test" : "",
+            },
+      menu: start === "empty bootstrap" ? [] : order,
+    });
+    assert.equal(await snapshot(), null);
+    assert.ok(
+      (await ask({ type: "restore", active: current, records: [], order }))
+        .error,
+    );
+    assert.equal(await snapshot(), null);
+    assert.ok((await ask({ type: "register", cookie })).result);
+    session.holdPeer = () => {};
+    assert.ok(
+      (
+        await ask({
+          type: "restore",
+          active: current,
+          records: [
+            { ...peer, slot: "peer", cookie: "session=peer" },
+            { ...signedOut, cookie: "" },
+          ],
+          order,
+        })
+      ).result,
+    );
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) await ask({ type: "register", cookie });
+      const rows = (await snapshot()).registrations;
+      assert.deepEqual(
+        rows.map((r) => r.memberId),
+        ["locked", "out", "peer", "member-1"],
+      );
+      assert.deepEqual(
+        rows.filter((r) => r.signedIn).map((r) => r.memberId),
+        ["locked", "peer", "member-1"],
+      );
+      assert.equal(rows[0].notifications, 0);
+      assert.equal(rows[0].memberEmail, locked.memberEmail);
+      assert.doesNotMatch(
+        JSON.stringify(rows),
+        /private-|cookie|slot|documentDeviceKey|publicKey/,
+      );
+    }
+    assert.equal(await snapshot(""), null);
+    assert.equal(await snapshot(`${cookiePrefix}session=peer`), null);
+    assert.ok(
+      (await ask({ type: "restore", active: peer, records: [], order: [peer] }))
+        .error,
+    );
+    assert.equal((await snapshot()).registrations.length, 4);
+    await ask({
+      type: "restore",
+      active: current,
+      records: [],
+      order: [current],
+    });
+    assert.equal((await snapshot()).registrations.length, 1);
+    await post("auth.signOut", origin, cookie);
+    assert.equal(await snapshot(), null);
+  });
+}
+
+test("a failed address cleanup can be retried twice without losing a peer or inheriting its badge", {
+  timeout: 20000,
+}, async (t) => {
+  const { session, ask, cookiePrefix, target, dir } = await sessionHost(t);
+  const source = await sessionHost(t);
+  const cookie = `${cookiePrefix}session=test`;
+  session.active = source.session.active = true;
+  const current = (await ask({ type: "register", cookie })).result;
+  const peer = {
+    origin: source.target,
+    memberId: "member-1",
+    workspaceId: "workspace-1",
+    workspaceName: "Old",
+    signedIn: true,
+  };
+  const other = { ...peer, memberId: "other" };
+  const out = { ...peer, memberId: "out", signedIn: false };
+  const slot = "peer-slot";
+  const rows = async () =>
+    (await ask({ type: "snapshot", cookie })).result.registrations;
+  await ask({
+    type: "restore",
+    records: [{ ...peer, slot, cookie: "session=test" }],
+    order: [peer, other, out, current],
+  });
+  for (let i = 0; i < 80 && (await rows())[0]?.notifications !== 4; i++)
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal((await rows())[0].notifications, 4);
+
+  // Use a separate destination so neither the active account nor another
+  // registration at the old origin can be mistaken for the moved peer.
+  const dest = await sessionHost(t);
+  dest.session.active = true;
+  let verified = 0;
+  dest.session.holdPeer = (res) => {
+    verified++;
+    res.end(
+      JSON.stringify({
+        member: { id: peer.memberId },
+        workspace: { id: peer.workspaceId, name: "Moved" },
+      }),
+    );
+  };
+  const moved = { ...peer, origin: dest.target, workspaceName: "Moved" };
+  const order = [moved, other, out, current];
+  const migration = {
+    type: "finalizeAddressMigration",
+    oldKey: peer,
+    newOrigin: dest.target,
+    slot,
+    migrationId: "retry-cleanup",
+  };
+  const blocked = join(
+    dir,
+    "layouts",
+    `${createHash("sha256")
+      .update(JSON.stringify([peer.origin, slot]))
+      .digest("hex")}.json`,
+  );
+  await mkdir(blocked, { recursive: true });
+  assert.ok((await ask({ ...migration, sessionValid: true })).error);
+  await rm(blocked, { recursive: true });
+  const retry = { ...migration, order, destinationMatches: true };
+  assert.equal((await ask(retry)).result?.ok, true);
+  let list = await rows();
+  assert.deepEqual(
+    list.map((row) => [row.origin, row.memberId, row.signedIn]),
+    [
+      [dest.target, "member-1", true],
+      [source.target, "other", true],
+      [source.target, "out", false],
+      [target, "member-1", true],
+    ],
+  );
+  assert.equal(list[0].notifications, 0);
+  assert.equal(list[0].workspaceName, "Moved");
+  // A previously bound destination watcher survives a retry only for the
+  // exact verified slot. Changing either the slot or session removes its badge.
+  assert.equal(verified, 0);
+  await ask({
+    type: "restore",
+    records: [{ ...moved, slot, cookie: "session=peer" }],
+    order,
+  });
+  for (let i = 0; i < 80 && (await rows())[0]?.notifications !== 4; i++)
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal((await rows())[0].notifications, 4);
+  assert.equal(verified, 1);
+  assert.equal((await ask(retry)).result?.ok, true);
+  list = await rows();
+  assert.equal(list.length, 4);
+  assert.equal(list[0].notifications, 4);
+  assert.equal(
+    (await ask({ ...retry, destinationMatches: false })).result?.ok,
+    true,
+  );
+  assert.equal((await rows())[0].notifications, 0);
+  assert.equal(
+    (
+      await ask({
+        ...retry,
+        order: [{ ...moved, signedIn: false }, other, out, current],
+      })
+    ).result?.ok,
+    true,
+  );
+  list = await rows();
+  assert.equal(list[0].signedIn, false);
+  assert.equal(list.length, 4);
+  assert.doesNotMatch(
+    JSON.stringify(list),
+    /cookie|slot|documentDeviceKey|session=/,
+  );
 });

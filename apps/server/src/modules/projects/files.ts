@@ -105,7 +105,7 @@ async function insideCustomFile(
   repo: Remote,
   path: string,
 ) {
-  const types = await listActiveFileTypes(ctx);
+  const types = await listActiveFileTypes(ctx, { forProjectPreview: true });
   if (isCustomFilePath(types, path)) return true;
   const folders = types.filter((type) => type.kind === "folder");
   if (!folders.length) return false;

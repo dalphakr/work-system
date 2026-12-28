@@ -1,4 +1,5 @@
 import {
+  type ContextByline,
   type contextCommands,
   formatDataContextLocation,
 } from "@work-system/protocol/context";
@@ -73,6 +74,7 @@ type Piece = {
   // Preserve the authored text separately. A post may itself contain
   // examples of the tags used by the Agent's context format.
   markdown?: string;
+  bylines?: ContextByline[];
   ids: string[];
   kind: "recent" | "event" | "discussion" | "post" | "summary";
 };
@@ -81,12 +83,24 @@ const piece = (
   kind: Piece["kind"],
   ids: string[] = [],
   markdown?: string,
-): Piece => ({ text, kind, ids, markdown });
+  bylines?: ContextByline[],
+): Piece => ({ text, kind, ids, markdown, bylines });
 export function summaryMarkdown(pieces: Piece[]) {
   return pieces
     .map((p) => p.markdown)
     .filter(Boolean)
     .join("\n\n");
+}
+/** Never attribute a generated summary, deleted post or wrapped Agent text
+ * to an individual. Omit metadata for the entire set if it is mixed. */
+export function summaryBylines(pieces: Piece[]) {
+  const bylines: ContextByline[] = [];
+  for (const piece of pieces) {
+    if (!piece.markdown) continue;
+    if (!piece.bylines) return;
+    for (const byline of piece.bylines) bylines.push(byline);
+  }
+  return bylines.length ? bylines : undefined;
 }
 function post(p: Post, cache?: string | null, change?: string) {
   const times = postTimes(p);
@@ -114,7 +128,30 @@ function post(p: Post, cache?: string | null, change?: string) {
     .map(([k, v]) => `${k}="${attr(v ?? "")}"`)
     .join(" ");
   const body = p.deletedAt ? "[deleted]" : (cache ?? p.body);
-  return piece(`<thread ${head}>\n${body}\n</thread>`, "post", [p.id], body);
+  const bylines =
+    p.public &&
+    !p.deletedAt &&
+    !cache &&
+    !p.agent &&
+    p.author &&
+    body &&
+    p.type !== "activity"
+      ? [
+          {
+            threadId: p.id,
+            author: p.author,
+            postedAt: iso(times.posted_at),
+            codeUnits: body.length,
+          },
+        ]
+      : undefined;
+  return piece(
+    `<thread ${head}>\n${body}\n</thread>`,
+    "post",
+    [p.id],
+    body,
+    bylines,
+  );
 }
 function eventLine(e: Activity) {
   // 04 8-3 and 8-7: "{time} {member} replied {id} to {parent} in #{channel} [issue PRA-001: {title}]: {first line}".
@@ -286,6 +323,7 @@ export async function parts(
           "recent",
           block.flatMap((b) => b.ids),
           readable === publicOnly ? summaryMarkdown(block) : undefined,
+          readable === publicOnly ? summaryBylines(block) : undefined,
         ),
       ];
     starts.set(p.id, result.preceding.length);

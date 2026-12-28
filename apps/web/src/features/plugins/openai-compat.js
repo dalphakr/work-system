@@ -11,6 +11,7 @@
   // Who completes PB-06 initialization: the package's own MCP Apps client or this script.
   let ownInitialization = false;
   let packageInitialized = false;
+  let retired = false;
   const delivered = {};
   const globals = {
     theme: "light",
@@ -41,7 +42,7 @@
     if (Object.keys(change).length) setGlobals(change);
   }
   function request(method, params, closed) {
-    const id = "ws-openai/" + ++serial;
+    const id = `ws-openai/${++serial}`;
     return new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject, closed });
       host.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
@@ -81,8 +82,10 @@
   // A package client that connects after this script initialized still gets
   // the one delivery the host made, replayed from this frame only.
   function replayTo() {
+    const previous = [delivered.input, delivered.result];
     setTimeout(() => {
-      for (const message of [delivered.input, delivered.result])
+      if (retired) return;
+      for (const message of previous)
         if (message)
           window.dispatchEvent(
             new MessageEvent("message", {
@@ -94,7 +97,13 @@
     });
   }
   window.addEventListener("message", ({ source, origin, data }) => {
-    if (source !== host || origin !== "null" || data?.jsonrpc !== "2.0") return;
+    if (
+      retired ||
+      source !== host ||
+      origin !== "null" ||
+      data?.jsonrpc !== "2.0"
+    )
+      return;
     if (typeof data.method === "string") {
       receive(data);
       return;
@@ -113,7 +122,8 @@
       if (ownInitialization) replayTo();
     }
   });
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("pagehide", (event) => {
+    retired = !event.persisted;
     for (const [id, waiting] of pending) {
       pending.delete(id);
       if (waiting.closed) waiting.resolve(waiting.closed);
@@ -122,15 +132,23 @@
   });
   window.addEventListener("load", () => {
     setTimeout(async () => {
-      if (packageInitialized) return;
-      ownInitialization = true;
+      if (retired || packageInitialized) return;
       try {
         const result = await request("ui/initialize", {
+          _meta: { "work-system/openai-fallback": true },
           protocolVersion: "2026-01-26",
           appInfo: { name: "window.openai", version: "1.0.0" },
           appCapabilities: {},
         });
-        applyHostContext(result?.hostContext);
+        if (
+          retired ||
+          packageInitialized ||
+          !result?.protocolVersion ||
+          !result.hostContext
+        )
+          return;
+        ownInitialization = true;
+        applyHostContext(result.hostContext);
         host.postMessage(
           {
             jsonrpc: "2.0",
@@ -140,7 +158,7 @@
           "*",
         );
       } catch {
-        // The host shows its own error state when initialization fails.
+        // A package may already be initializing. Only a successful owner responds.
       }
     });
   });

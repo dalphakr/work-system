@@ -174,7 +174,7 @@ export type FileTreeProps = {
    * Return null or undefined to use the regular file icon.
    */
   renderFileIcon?: (path: string) => ReactNode;
-  /** `New {name}…` in the folder and empty area menus (07 CF-13). */
+  /** Selected template in the folder and empty area menus (07 CF-13). */
   onNewCustomFile?: (extension: string, target: FileTreeTarget) => void;
   /** The Open with item of a file's right-click menu, when it has more than one view (07 CF-05). */
   renderOpenWith?: (path: string) => ReactNode;

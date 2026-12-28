@@ -10,12 +10,31 @@ import { fileStamp } from "../file-access.ts";
 import { LocalError } from "../http.ts";
 import { git } from "../lifetime.ts";
 import {
+  folderIdentity,
   hash,
   id,
   type Projects,
   safePath,
   verifyRemote,
 } from "../projects.ts";
+
+import {
+  checkFolderAsset,
+  checkFolderDocument,
+  type FolderAsset,
+} from "./folder-assets.ts";
+
+// The working-copy source already binds account, project, repository, root
+// and branch. Also distinguish another checkout installed at the same path.
+// Keep existing draft/etag identities unchanged.
+export async function jobCheckout(copy: {
+  source: string;
+  root: string;
+  branch: string;
+}) {
+  if (!copy.branch) throw forbidden();
+  return hash(JSON.stringify([copy.source, await folderIdentity(copy.root)]));
+}
 
 export const resourceRequest = pluginCommands.verifyView.input.pick({
   viewId: true,
@@ -145,7 +164,12 @@ export class PluginFileScope {
   async authorize(
     input: ResourceRequest,
     operation: "read" | "media" | "write" | "delete",
-    proof?: "saveImage" | ReceivedSave | { documentDevice: DocumentDevice },
+    proof?:
+      | "saveImage"
+      | "companions"
+      | "folderAssets"
+      | ReceivedSave
+      | { documentDevice: DocumentDevice },
     asset?: AssetCheck,
   ) {
     const workspace = await this.workspaceFor(input.viewId);
@@ -154,7 +178,7 @@ export class PluginFileScope {
         viewId: input.viewId,
         uri: input.uri,
         operation,
-        ...(proof === "saveImage"
+        ...(typeof proof === "string"
           ? { purpose: proof }
           : proof && ("documentDevice" in proof ? proof : { save: proof })),
         ...(asset && { asset }),
@@ -180,6 +204,24 @@ export class PluginFileScope {
     const grant = await this.authorize(input, operation, proof, asset);
     return this.resolve(input, grant);
   }
+  async verifyFolderDocument(
+    viewId: string,
+    folder: FolderAsset,
+    checkout: { root: string; source: string },
+    projectId: string,
+  ) {
+    this.check(viewId);
+    const binding = this.writeBindings.get(viewId);
+    if (
+      binding?.root?.kind !== "folder" ||
+      binding.root.uri !== folder.uri ||
+      binding.source !== checkout.source ||
+      folder.projectId !== projectId
+    )
+      throw forbidden();
+    await checkFolderDocument(checkout.root, folder);
+    this.check(viewId);
+  }
   async resolve(
     input: ResourceRequest,
     grant: z.output<typeof pluginCommands.verifyView.output>,
@@ -192,7 +234,28 @@ export class PluginFileScope {
           grant.ref,
           grant.localHeadRepository,
         )
-      : await this.workingCopy(grant.projectId, grant.workspaceId);
+      : await this.workingCopy(
+          grant.projectId,
+          grant.workspaceId,
+          grant.folderAsset?.repository,
+        );
+    if (grant.folderAsset) {
+      if (
+        grant.ref ||
+        grant.writable ||
+        grant.writeRoot ||
+        grant.referenceChecks?.length ||
+        input.uri !== grant.resourceUri
+      )
+        throw forbidden();
+      await this.verifyFolderDocument(
+        input.viewId,
+        grant.folderAsset,
+        source,
+        grant.projectId,
+      );
+      await checkFolderAsset(source.root, grant.folderAsset, grant.filePath);
+    }
     if (checkAncestors && grant.referenceChecks?.length) {
       if (grant.writable || !this.recheckReference) throw missing();
       for (const check of grant.referenceChecks) {

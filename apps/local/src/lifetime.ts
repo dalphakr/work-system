@@ -132,7 +132,22 @@ export async function git(cwd: string, ...args: string[]) {
     },
   );
 }
-function run(cwd: string, args: string[], extraEnv: Record<string, string>) {
+// Only check-ignore uses exit 1 to mean that no input path matched.
+// Keep the actual child status until this decision, before errors are redacted.
+export async function ignoredProjectPaths(root: string, paths: string[]) {
+  if (!paths.length) return new Set<string>();
+  const result = await gitInput.run(`${paths.join("\0")}\0`, () =>
+    run(root, ["check-ignore", "--no-index", "-z", "--stdin"], {}, "ignore"),
+  );
+  return new Set(result.split("\0").filter(Boolean));
+}
+
+function run(
+  cwd: string,
+  args: string[],
+  extraEnv: Record<string, string>,
+  mode?: "ignore",
+) {
   checkSession();
   const scope = lifetime.getStore();
   return new Promise<string>((resolve, reject) => {
@@ -168,7 +183,9 @@ function run(cwd: string, args: string[], extraEnv: Record<string, string>) {
         },
       },
     );
-    child.stdin.on("error", () => {});
+    child.stdin.on("error", (error) => {
+      if (mode === "ignore") reject(error);
+    });
     child.stdin.end(gitInput.getStore());
     const output: Buffer[] = [],
       errors: Buffer[] = [];
@@ -205,14 +222,23 @@ function run(cwd: string, args: string[], extraEnv: Record<string, string>) {
       append(errors, data);
     });
     child.once("error", reject);
-    child.once("close", (code) => {
+    child.once("close", (code, signal) => {
       clearTimeout(timer);
       scope?.removeEventListener("abort", stop);
       if (scope?.aborted) {
         reject(scope.reason);
         return;
       }
-      if (code === 0 && !stopped) {
+      const clean = !stopped && !signal;
+      if (mode === "ignore" && clean && code === 1 && size === 0) {
+        resolve("");
+        return;
+      }
+      if (
+        code === 0 &&
+        clean &&
+        (mode !== "ignore" || (output.length && !errors.length))
+      ) {
         resolve(Buffer.concat(output).toString());
         return;
       }

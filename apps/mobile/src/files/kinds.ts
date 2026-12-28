@@ -101,3 +101,13 @@ export function children(
       a.name.localeCompare(b.name, undefined, { numeric: true }),
   );
 }
+
+export function nearestFolder(path: string, paths: readonly string[]) {
+  const parts = path.split("/").slice(0, -1);
+  while (parts.length) {
+    const folder = parts.join("/");
+    if (paths.some((entry) => entry.startsWith(`${folder}/`))) return folder;
+    parts.pop();
+  }
+  return "";
+}

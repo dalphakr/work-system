@@ -104,16 +104,26 @@ export async function unreadThreads(ctx: CommandContext, filter?: InboxFilter) {
       ),
     );
   const newerReplies = await ctx.db
-    .selectDistinct({ id: parent.id })
+    .select({
+      id: parent.id,
+      count:
+        sql<number>`count(*) filter (where ${threads.type} <> 'activity')`.mapWith(
+          Number,
+        ),
+    })
     .from(threads)
     .innerJoin(parent, parentOfReply)
     .leftJoin(threadReads, readerPosition(ctx.actor.memberId))
-    .where(and(await scope(ctx, filter), unreadDirect(ctx.actor.memberId)));
-  const unreadThreadIds = new Set(newerReplies.map((r) => r.id));
+    .where(and(await scope(ctx, filter), unreadDirect(ctx.actor.memberId)))
+    .groupBy(parent.id);
+  // A mention further down the tree can mark an ancestor unread. It must
+  // never add another direct reply to that ancestor's counter.
+  const directCounts = new Map(newerReplies.map((r) => [r.id, r.count]));
+  const unreadThreadIds = new Set(directCounts.keys());
   for (const note of unseen)
     if (note.counted) {
       unreadThreadIds.add(note.threadId);
       for (const id of note.path) unreadThreadIds.add(id);
     }
-  return { unseen, unreadThreadIds };
+  return { unseen, unreadThreadIds, directCounts };
 }

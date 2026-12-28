@@ -1,3 +1,4 @@
+import { getEntity } from "@work-system/protocol/entities";
 import type { OriginalTableDescription } from "@work-system/protocol/rdb-structure";
 import {
   ArrowDownIcon,
@@ -9,13 +10,18 @@ import {
 } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { useAppleContext } from "../ios";
-import { useApp } from "../workspace";
-import type { Filter, Sort } from "./read";
+import type { Route } from "../navigation";
+import { useApp, useRead } from "../workspace";
+import { displayCell, type Filter, filterLabel, type Sort } from "./read";
 import { type MenuItem, MenuRows } from "./reader";
+import { chipLayout } from "./values";
 
-export type Options = { filters: Filter[]; sort?: Sort; hidden: string[] };
-const filterLabel = (f: Filter) =>
-  [f.column, f.operator, ...("value" in f ? [f.value] : [])].join(" ");
+export type Options = {
+  filters: Filter[];
+  sort?: Sort;
+  hidden: string[];
+  linked?: boolean;
+};
 
 export function TableTabs({
   current,
@@ -32,12 +38,26 @@ export function TableTabs({
   useLayoutEffect(() => {
     const el = bar.current;
     if (!el) return;
-    const fit = () => {
+    const tabs = el.querySelector('[role="tablist"]');
+    const total = el.querySelector("small");
+    if (!tabs || !total) {
       el.removeAttribute("data-tight");
-      el.toggleAttribute("data-tight", el.scrollWidth > el.clientWidth + 1);
+      return;
+    }
+    const fit = () => {
+      const style = getComputedStyle(el);
+      const needed =
+        tabs.getBoundingClientRect().width +
+        total.getBoundingClientRect().width +
+        parseFloat(style.paddingLeft) +
+        parseFloat(style.paddingRight) +
+        parseFloat(style.columnGap);
+      el.toggleAttribute("data-tight", needed > el.clientWidth);
     };
     const observer = new ResizeObserver(fit);
     observer.observe(el);
+    observer.observe(tabs);
+    observer.observe(total);
     fit();
     return () => observer.disconnect();
   }, [count]);
@@ -79,46 +99,89 @@ export function TableTabs({
   );
 }
 
-export function Toolbar({
-  options,
-  columns,
-  disabled,
-  empty,
-  apply,
-  edit,
-}: {
+type ToolbarProps = {
   options: Options;
   columns: OriginalTableDescription["columns"];
   disabled: boolean;
-  empty: boolean;
+  hasRows: boolean;
+  count?: string;
   apply: (patch: Partial<Options>) => void;
   edit: (view: "filter" | "columns") => void;
-}) {
+};
+type Entity = NonNullable<Extract<Route, { kind: "table" }>["entityLink"]> & {
+  rdb: string;
+  branch?: string;
+};
+
+export function Toolbar({
+  entity,
+  ...props
+}: ToolbarProps & { entity?: Entity }) {
+  return entity ? (
+    <LinkedToolbar {...props} entity={entity} />
+  ) : (
+    <Controls {...props} />
+  );
+}
+
+function LinkedToolbar({
+  entity,
+  ...props
+}: ToolbarProps & { entity: Entity }) {
+  // Reuse the entity reader's scoped result. Never infer a foreign key
+  // from the first matching row or expose a raw key from a deep link.
+  const result = useRead(
+    getEntity,
+    { ...entity, includeManualLinks: true },
+    true,
+    "data",
+  );
+  const detail =
+    result.isSuccess && result.data.state === "ready" ? result.data : undefined;
+  const column = detail?.entity.label_column;
+  const row = detail?.row;
+  const label =
+    column && row
+      ? displayCell(row.values[column], row.references?.[column])
+      : undefined;
+  const linked = label ? `${entity.entity} = ${label}` : entity.entity;
+  return <Controls {...props} linked={linked} />;
+}
+
+function Controls({
+  options,
+  columns,
+  disabled,
+  hasRows,
+  count,
+  linked,
+  apply,
+  edit,
+}: ToolbarProps & { linked?: string }) {
   const ui = useApp();
   const { sort, filters, hidden } = options;
-  const configured = !!(sort || filters.length || hidden.length);
+  const conditions = filters.map((filter) => filterLabel(filter));
+  if (linked) conditions.unshift(linked);
+  const condition = conditions.join(", ");
+  const empty = !hasRows && !condition;
+  const shownCount = columns.length - hidden.length;
+  const shown = `${shownCount} of ${columns.length}`;
+  const configured = !!(sort || condition || hidden.length);
   const chips = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const bar = chips.current;
     if (!bar) return;
-    let active = true;
     const fit = () => {
-      if (!active) return;
-      bar.removeAttribute("data-icon-only");
-      if (!configured && bar.scrollWidth > bar.clientWidth) {
-        bar.setAttribute("data-icon-only", "");
-      }
+      const scale =
+        parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+      bar.dataset.fit = chipLayout(bar.clientWidth, scale, configured);
     };
     const observer = new ResizeObserver(fit);
     observer.observe(bar);
-    observer.observe(document.documentElement);
+    const label = bar.closest(".dr-head")?.querySelector('[role="tab"] span');
+    if (label) observer.observe(label);
     fit();
-    if (document.fonts?.status === "loading")
-      void document.fonts.ready.then(fit);
-    return () => {
-      active = false;
-      observer.disconnect();
-    };
+    return () => observer.disconnect();
   }, [configured]);
   const items: MenuItem[][] = [
     [
@@ -151,25 +214,24 @@ export function Toolbar({
     })),
   ];
   const menu = useAppleContext("Sort rows", items);
-  const Direction = sort?.direction === "asc" ? ArrowUpIcon : ArrowDownIcon;
-  const condition = filters.map(filterLabel).join(", ");
-  const shown = `${columns.length - hidden.length} of ${columns.length} columns`;
   return (
     <div className="dr-tools" role="toolbar" aria-label="Table view">
       <div className="dr-chips" ref={chips}>
         <button
-          className="dr-chip"
+          className="dr-chip dr-funnel"
           type="button"
           disabled={disabled || empty}
+          data-active={!!condition || undefined}
           aria-label={condition ? `Filters: ${condition}` : "Filter rows"}
           onClick={() => edit("filter")}
         >
           <FunnelIcon size={16} aria-hidden />
-          <span>{condition || "Filter"}</span>
+          <span>Filter</span>
         </button>
         <button
           type="button"
-          className="dr-chip"
+          className="dr-chip dr-sort"
+          data-active={!!sort || undefined}
           aria-label={
             sort
               ? `Sorted by ${sort.column}, ${sort.direction === "asc" ? "ascending" : "descending"}`
@@ -184,30 +246,58 @@ export function Toolbar({
           }
         >
           <ArrowUpDownIcon size={16} aria-hidden />
-          <span>{sort?.column ?? "Sort"}</span>
-          {sort && <Direction size={14} strokeWidth={2.2} aria-hidden />}
+          <span>Sort</span>
           <ChevronDownIcon size={16} aria-hidden />
         </button>
         <button
-          className="dr-chip"
+          className="dr-chip dr-fields"
           type="button"
           disabled={disabled}
-          aria-label={hidden.length ? `${shown} shown` : "Visible columns"}
+          data-active={!!hidden.length || undefined}
+          aria-label={
+            hidden.length ? `${shown} columns shown` : "Visible columns"
+          }
           onClick={() => edit("columns")}
         >
           <Columns3Icon size={16} aria-hidden />
-          <span>{hidden.length ? shown : "Columns"}</span>
+          <span>Columns</span>
         </button>
         {configured && (
           <button
             type="button"
-            className="dr-button small"
-            onClick={() => apply({ sort: undefined, hidden: [], filters: [] })}
+            className="dr-button small dr-reset"
+            aria-label="Reset view"
+            onClick={() =>
+              apply({ sort: undefined, hidden: [], filters: [], linked: false })
+            }
           >
-            Reset view
+            <span>Reset</span>
           </button>
         )}
+        {!configured && count && (
+          <small className="dr-count" aria-hidden="true">
+            {count}
+          </small>
+        )}
       </div>
+      {configured && (
+        <div className="dr-chip-summary" aria-hidden="true">
+          {count && <span className="dr-count">{count}</span>}
+          {conditions.map((value, i) => (
+            <span className="dr-filter-summary" key={i}>
+              {value}
+            </span>
+          ))}
+          {sort && (
+            <span className="dr-sort-summary">
+              {sort.column} {sort.direction === "asc" ? "↑" : "↓"}
+            </span>
+          )}
+          {!!hidden.length && (
+            <span className="dr-fields-summary">{shown} columns</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

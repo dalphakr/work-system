@@ -95,7 +95,11 @@ export async function webClient(root: string, archive: string, now = Date.now) {
     return c.notFound();
   });
   app.all("/assets/*", (c) => c.notFound());
-  app.use("*", current);
+  // Old releases linked installers into dist/downloads. Also block case
+  // variants on case-insensitive volumes before the static file lookup.
+  app.use("*", async (c, next) =>
+    /^\/downloads(?:\/|$)/i.test(c.req.path) ? c.notFound() : current(c, next),
+  );
   app.get("*", serveStatic({ root, path: "index.html" }));
   return app;
 }

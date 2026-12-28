@@ -1,0 +1,111 @@
+.m-group {
+  padding: 6px calc(var(--page-padding) - 8px) 8px;
+  isolation: isolate;
+}
+.m-group + .m-group,
+.m-form + .m-group {
+  position: relative;
+}
+.m-group + .m-group::before,
+.m-form + .m-group::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline: var(--page-padding);
+  border-top: var(--line);
+}
+.m-group-head,
+.m-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 34px;
+  gap: 8px;
+  padding-inline: 8px 0;
+}
+.m-group h2,
+.m-section-head h2 {
+  font-size: var(--caption);
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+.m-group-head .m-icon {
+  margin-inline-end: -4px;
+}
+.m-group-head .m-icon svg {
+  width: 17px;
+}
+.m-group-head > button:not(.m-icon) {
+  min-height: var(--target);
+  font-size: var(--caption);
+  padding: 0 8px;
+  color: var(--soft-ink);
+}
+.m-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: var(--target);
+  padding: 8px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: var(--ui-size);
+  line-height: 1.4;
+  color: var(--sidebar-foreground);
+  overflow-wrap: anywhere;
+}
+.m-row[data-danger] {
+  color: var(--destructive);
+}
+.m-row[data-muted] {
+  color: var(--muted-foreground);
+}
+.m-row[aria-current="true"] {
+  color: var(--foreground);
+  background: var(--accent);
+}
+.m-row-label {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.m-row-label > span,
+.m-row-label > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-row-label:has(small) {
+  min-height: 40px;
+  justify-content: center;
+}
+.m-row small {
+  font-weight: 400;
+}
+.m-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-weight: 500;
+  font-size: var(--caption);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.m-unread .m-row-label > span {
+  font-weight: 600;
+  color: var(--foreground);
+}
+.m-unread.mentions .m-count {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}

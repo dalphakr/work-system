@@ -109,7 +109,7 @@ Parameters:
   DesktopDownloadUrl:
     Type: String
     Default: ""
-    Description: Optional HTTPS URL for the macOS desktop installer download button on the notice page.
+    Description: Optional external HTTPS link for the macOS download button. Leave blank to use the official GitHub Releases DMG.
   DbInstanceClass:
     Type: String
     Default: db.t4g.micro

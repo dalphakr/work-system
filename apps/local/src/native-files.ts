@@ -25,6 +25,7 @@ import { LocalError, maxExportBytes } from "./http.ts";
 import { checkSession, git } from "./lifetime.ts";
 import {
   fileStamp,
+  jobCheckout,
   openRegular,
   type PluginFileScope,
   resourceRequest,
@@ -238,6 +239,7 @@ export async function exportProjectFile(
       sourcePath: projectPath,
       ...resourceRequest.shape,
       formatPolicy: z.unknown().optional(),
+      jobCheckout: z.hash("sha256").optional(),
       blob: z.string(),
     })
     .parse(input);
@@ -253,7 +255,19 @@ export async function exportProjectFile(
   const approvals = outputTypes.has(type)
     ? undefined
     : approvedOutputs(args.formatPolicy, type);
-  const verifyView = () => checkExportView(scope, mapping, args, approvals);
+  const verifyView = async () => {
+    await checkExportView(scope, mapping, args, approvals);
+    // Close the interval between destination approval and the local write.
+    if (args.jobCheckout) {
+      const copy = await scope.workingCopy(
+        mapping.projectId,
+        await scope.workspaceFor(args.viewId),
+        mapping.repository,
+      );
+      if (copy.root !== root || (await jobCheckout(copy)) !== args.jobCheckout)
+        throw changed();
+    }
+  };
   if (args.sourcePath === args.path) throw exists();
   if (
     args.blob.length > Math.ceil(maxExportBytes / 3) * 4 ||
@@ -295,3 +309,5 @@ export async function exportProjectFile(
     throw fileSystemFailure(error);
   }
 }
+
+export { checkPaths, directory, projectPath, verifyParents };

@@ -12,7 +12,7 @@
 python3 ~/Library/Application\ Support/Work\ System/Server/service.py deploy <40자 커밋 SHA>
 ```
 
-올리는 커밋은 서명 설치본을 인수할 때 격리 서버로 띄운 서버의 커밋이다. 릴리스 브랜치에 있는 커밋도 받는다. 서버만의 급한 수정은 그 커밋으로 격리 서버를 띄워 기동과 로그인을 확인한 뒤 올린다.
+Deploy the exact server commit tested for startup and sign-in in an isolated workspace. The commit can be on a release branch. Server deployment and rollback are independent of Mac client releases.
 
 `deploy`는 서버 에이전트가 실행 중일 때만 진행한다. origin의 모든 브랜치를 `Server/main.git`에 받아 커밋을 찾고, 그 커밋의 `ops/service.py`가 설치 사본과 다르면 빌드하지 않고 멈춘다. 그다음 `Server/releases/<커밋>`에 꺼내 의존성 설치, 서버 릴리스 stamp, 웹 build를 하고 빈 데이터로 띄운 서버의 `/healthz`와 첫 페이지(브라우저용 앱 안내 페이지)를 검사한다. 통과하면 `pending.json`에 커밋을 적고 서버 에이전트가 전환을 마칠 때까지 최대 600초 기다린다. 성공하면 새 커밋과 DB 디렉터리를, 실패하면 `serve.log`와 `logs/candidate.log`를 보라는 오류를 출력한다. 어느 단계에서 실패해도 운영 판은 바뀌지 않는다. 원인을 고친 뒤 같은 명령을 다시 실행하면 된다. 이미 운영 중인 커밋을 지정하면 아무것도 하지 않는다.
 
@@ -89,63 +89,17 @@ File과 Preview는 두 Markdown 확장자, 열여덟 Media 확장자, PDF를 각
 
 운영 설치 후 `python3 ops/accounts.py`를 실행하면 첫 소유자를 만든다. 식별자와 비밀번호는 기기 소유자의 `~/Library/Application Support/Work System/Server/owner-access.json`(0600)에 저장한다. 소유자가 실제 워크스페이스 공용 모델을 등록한 다음 같은 명령을 다시 실행하면 초대 링크로 두 번째 계정을 만들고 두 계정의 로그인을 확인한다.
 
-검증한 MacBook 설치본을 게시할 때는 `python3 ops/service.py publish-desktop --dmg "<설치 파일>" --sha256 "<검증한 SHA-256>"`을 실행한다. 기존 앱 서버의 `/downloads/Work-System-macOS-arm64.dmg`가 설치본을 제공한다. 설치 파일은 릴리스 밖에 보관하며 갱신과 롤백 후에도 같은 주소를 사용한다.
+### Mac client updates
 
-### 서명된 Mac 갱신 파일
+The regular Work System client reads the signed [desktop-update.json](https://github.com/dalphakr/work-system/releases/latest/download/desktop-update.json) directly from GitHub Releases. It downloads `Work-System-macOS-arm64.dmg` from the tag for the signed version and verifies the installer before applying it. Each workspace still reports its server version, build and `minClientVersion` through `server.getInfo` for compatibility checks.
 
-Apple Silicon 빌드는 main 커밋의 첫 부모 이력 길이를 사용해 `0.1.N` 버전을 정한다. 빌드 번호는 커밋 SHA 앞 12자리다. `pnpm --filter @work-system/desktop build`가 이 값을 웹과 앱에 함께 넣는다. 서버 갱신 작업은 같은 방식으로 `apps/server/dist/release.json`을 만든다.
+**One-time upgrade for older clients.** If your client checks the workspace server for updates, [download the latest Mac client](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg) and install it manually once. Subsequent updates come directly from GitHub.
 
-자동 갱신 릴리스를 빌드할 때는 `APPLE_SIGNING_IDENTITY`에 배포용으로 승인받은 macOS 코드 서명 ID를 지정한다. 연속된 두 설치본이 키체인에서 같은 앱으로 인식되는지 기존 등록으로 확인한다. ad hoc 서명은 빌드마다 앱의 식별 기준이 달라져 갱신 뒤 키체인 접근 승인을 다시 요구한다.
+The workspace welcome page links to the official GitHub download by default. To change only its **Download for macOS** button, set `WORK_SYSTEM_DESKTOP_DOWNLOAD_URL` to an external HTTPS URL without embedded credentials. This setting has no effect on automatic updates.
 
-### 서명 키체인 해제
+Server deployments leave any existing installer files in place and no longer link them into the web root. No installer upload or file migration is required. For signing and publishing, see [macOS releases](release-mac.md).
 
-서명 ID의 개인 키는 빌드 전용 키체인 `~/Library/Keychains/work-system-release-build.keychain-db`에 있다. 이 키체인은 잠자기와 7200초 무활동 뒤 잠기므로 서명 빌드 직전에 연다. 암호는 로그인 키체인의 generic password(service `app.work-system.release-keychain`, account `local-release-builder`)에 있다. 사용자는 이 암호를 모르며 사용자에게 해제를 요청하지 않는다.
-
-1. `/usr/bin/security find-generic-password -s app.work-system.release-keychain -a local-release-builder -w ~/Library/Keychains/login.keychain-db`를 표준 입력을 닫고 실행해 암호를 읽는다. 값은 출력하거나 기록하지 않는다.
-2. Security 프레임워크를 Python ctypes 등으로 직접 호출한다. `SecKeychainSetUserInteractionAllowed(false)`, `SecKeychainOpen`, `SecKeychainUnlock(ref, 길이, 암호, true)`, `SecKeychainGetStatus` 순서다. 상태 7은 열림, 2는 잠김이다.
-3. 올바른 암호에 `SecKeychainUnlock`이 -25293을 돌려주면 자격 증명을 다시 넣는다. `SecKeychainGetDLDBHandle`로 받은 핸들과 암호를 담은 `CSSM_ACCESS_CREDENTIALS`(샘플 목록은 WORDID `0x00010001`, WORDID 79, 암호 DATUM 순서)로 `CSSM_DL_Authenticate(handle, 1, &creds)`를 호출한 뒤 `SecKeychainUnlock(ref, 0, NULL, false)`를 호출한다.
-4. `security show-keychain-info`, `security unlock-keychain` 같은 대화형 명령은 쓰지 않는다. Mac mini 화면에 암호 창이 뜨고 명령이 멈춘다. 암호 창이 떴으면 SecurityAgent를 강제로 종료하지 않는다. 강제 종료 뒤에는 올바른 암호로도 해제가 실패했고 3번 절차로 복구했다.
-
-서명은 `apps/desktop/scripts/build-release.mjs`의 `codesign`과 `apps/desktop/scripts/credential-service.mjs`에서 일어난다. 해제한 직후 같은 셸에서 빌드를 시작한다.
-
-### Developer ID 서명과 공증
-
-배포용 Mac 앱에 넣을 Node는 저장소 루트에서 `ops/node/build-macos-runtime.sh "$build_dir"`로 준비한다. `build_dir`에는 Node 소스와 빌드 결과를 보관할 디렉터리를 지정한다. 빌드가 끝나면 `WORK_SYSTEM_NODE_PREFIX="$build_dir/install"`을 내보낸 뒤 아래 서명 절차를 진행한다. 앱에는 이 경로의 `bin/node`와 `LICENSE`가 함께 들어간다. 같은 경로의 `node-provenance.json`에는 공식 소스 주소와 소스·패치·바이너리·라이선스의 SHA-256이 기록된다.
-
-Developer ID로 포장할 때는 선택한 Node가 호스트명과 커널 버전 조회를 거절하는 환경에서도 `node:os`를 불러오고 플러그인의 격리 홈을 사용할 수 있는지 확인한다. `WORK_SYSTEM_NODE_PREFIX`를 생략하면 빌드에 사용한 Node로 같은 검사를 수행한다.
-
-`WORK_SYSTEM_DEVELOPER_ID`를 지정하면 빌드가 Apple Developer ID로 서명한다. 위의 내부 인증서와 빌드 전용 키체인은 쓰지 않는다. 두 변수가 없으면 내부 인증서 경로 그대로 빌드한다.
-
-사용자가 Mac mini에 미리 준비할 것은 세 가지다.
-
-1. Developer ID Application 인증서와 개인 키를 로그인 키체인에 넣는다. 키체인 접근에서 개인 키의 접근 제어에 `/usr/bin/codesign`을 추가하면 서명할 때 암호 창이 뜨지 않는다.
-2. `xcrun notarytool store-credentials work-system-notary`로 공증 자격 증명을 키체인 프로필로 저장한다. Apple ID와 앱 암호 또는 App Store Connect API 키를 쓴다.
-3. Team ID(10자리)를 확인한다. 인증서 이름 `Developer ID Application: <이름> (<Team ID>)`의 괄호 안 값이다.
-
-빌드와 게시는 아래 순서로 한다.
-
-```sh
-export WORK_SYSTEM_DEVELOPER_ID="Developer ID Application: <이름> (<Team ID>)"
-export WORK_SYSTEM_NOTARY_PROFILE=work-system-notary
-pnpm --filter @work-system/desktop build
-node apps/desktop/scripts/sign-release.mjs "$dmg" "$metadata"
-python3 ops/service.py publish-update --dmg "$dmg" --metadata "$metadata" --developer-id-team <Team ID>
-```
-
-빌드는 앱 안의 실행 코드(`work-system-node`, 자격 증명 XPC 서비스, 앱)를 안쪽부터 hardened runtime과 타임스탬프로 서명하고 기존 entitlements(`Node.entitlements`)를 붙인다. 공증 프로필이 있으면 앱과 DMG를 각각 `notarytool submit --wait`로 공증하고 티켓을 붙인 뒤 `spctl`이 두 파일을 `source=Notarized Developer ID`로 받아들이는지 확인한다. 자격 증명 XPC 서비스는 Team ID와 소스로 캐시해 인증서를 갱신해도 같은 CodeDirectory를 유지한다.
-
-`--developer-id-team`은 처음 Developer ID 판을 게시할 때만 준다. 게시기는 직전 게시본의 서명 기준 대신 이 Team ID의 Developer ID 기준으로 새 앱을 검사한다. 직전 게시본이 이미 같은 팀이면 게시를 거부한다. 내부 인증서 판의 설치 앱은 새 서명을 자기 서명 기준으로 받아들이지 않아 자동 갱신되지 않는다. 사용자는 이 DMG를 한 번 내려받아 설치하고, 그다음 Developer ID 판부터는 자동 갱신된다.
-
-키체인 항목은 저장한 앱의 서명에 묶여 Developer ID 판이 이전 판의 등록을 읽거나 지울 수 없다. 그래서 Developer ID 판은 등록을 별도 키체인 서비스(`app.work-system.desktop.credentials.registrations.developer-id.v1`)에 저장한다. 재설치한 앱은 빈 등록 목록으로 시작하고, 사용자는 워크스페이스 주소를 다시 추가해 로그인한다. 폴더 연결과 로컬 데이터는 origin·workspace·member로 찾으므로 같은 계정으로 로그인하면 그대로 이어진다. 이전 판의 키체인 항목은 그대로 남고 새 앱은 읽지 않는다.
-
-설치본 검증을 마친 뒤 빌드 기기에서 아래 명령을 실행한다. 서명기는 DMG를 읽기 전용으로 마운트해 앱 식별자, 버전과 인증서 기반 코드 서명을 확인한다. Ed25519 개인 키는 빌드 계정의 `~/Library/Application Support/Work System Release Signing/ed25519.pem`에 소유자만 읽고 쓸 수 있게 보관한다. 앱 안에는 공개 키가 들어간다.
-
-```sh
-node apps/desktop/scripts/sign-release.mjs "$dmg" "$metadata"
-python3 ops/service.py publish-update --dmg "$dmg" --metadata "$metadata"
-```
-
-게시는 서명·크기·SHA-256을 다시 검사한다. 직전의 정식 갱신 설치본이 있으면 macOS가 그 앱에 부여한 designated requirement를 읽어 새 앱이 충족하는지 검증한다. 검사를 통과하면 `/downloads/releases/<빌드>/`에 설치본과 서명 정보를 둔다. 같은 빌드 주소의 내용은 바꿀 수 없다. 파일 준비가 끝나면 `desktop-release.json`과 고정 DMG 주소를 한 릴리스로 전환한다. 갱신 지원 전 설치본은 이 DMG를 한 번 수동 설치해야 한다.
+### Server Codex credentials
 
 공용 구독용 Codex는 설치할 때 `--version`을 확인한 실행 파일을 `WORK_SYSTEM_SERVER_CODEX_PATH`으로 전달한다. 운영 CLI의 `CODEX_HOME`은 `WORK_SYSTEM_DATA_DIR/server-codex/credentials`다. 계정 상태는 DB와 같은 단위로 보존·복구된다. 빈 DB 기동 검사는 임시 데이터 디렉터리를 사용한다. 구독 로그인은 MacBook에서 워크스페이스 관리자가 시작한다.
 

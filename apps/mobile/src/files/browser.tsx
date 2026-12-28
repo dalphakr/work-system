@@ -23,8 +23,9 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RequestError } from "../api";
+import { CatalogFilter } from "../catalog-filter";
 import type { Route } from "../navigation";
-import { Filter, Header, IconButton, Page, Row } from "../ui";
+import { Header, IconButton, Page, Row } from "../ui";
 import { useApp, useProjects, useRead, useScreenState } from "../workspace";
 import { children, inspect } from "./kinds";
 import "./browser.css";
@@ -39,7 +40,7 @@ const icons = {
   pdf: FileTextIcon,
 };
 
-function fileIcon(name: string) {
+export function fileIcon(name: string) {
   if (/\.zip$/i.test(name)) return FileArchiveIcon;
   if (/\.(?:mdx|ts|tsx|js|json|css|html|py|sh|ya?ml)$/i.test(name))
     return FileCodeIcon;
@@ -209,13 +210,15 @@ export function Projects() {
   const term = filterable ? filter.trim().toLowerCase() : "";
   const list = all.filter((p) => p.name.toLowerCase().includes(term));
   return (
-    <Page className="fr-browser">
+    <Page className="fr-browser fr-file-list">
       <h1>Files</h1>
       {filterable && (
-        <div className="fr-filter">
-          <ListFilterIcon size={17} strokeWidth={1.75} aria-hidden />
-          <Filter placeholder="Find a project" value={filter} onChange={set} />
-        </div>
+        <CatalogFilter
+          root
+          placeholder="Find a project"
+          value={filter}
+          onChange={set}
+        />
       )}
       {(projects.isPending || list.length > 0) && <h2>Projects</h2>}
       {projects.isPending ? (
@@ -241,18 +244,28 @@ export function Projects() {
             <Row
               key={project.id}
               className="fr-row"
+              aria-label={
+                project.visibility === "private"
+                  ? `${project.name}, Private, ${project.defaultBranch}`
+                  : undefined
+              }
               icon={FolderClosedIcon}
               arrow
               label={
                 <span className="fr-project">
                   <span>{matches(project.name, term)}</span>
                   {project.visibility === "private" && (
-                    <LockKeyholeIcon size={14} aria-label="Private" />
+                    <LockKeyholeIcon size={14} aria-hidden />
                   )}
                 </span>
               }
               detail={
                 <>
+                  {project.visibility === "private" && (
+                    <span className="fr-private" aria-hidden>
+                      Private ·
+                    </span>
+                  )}
                   <GitBranchIcon size={16} strokeWidth={1.75} aria-hidden />
                   <span>{project.defaultBranch}</span>
                 </>
@@ -296,7 +309,7 @@ export function Folder({
   const disabled = files.isError || (!files.isPending && !paths?.length);
   return (
     <Page
-      className="fr-browser"
+      className="fr-browser fr-file-list"
       header={
         <Header
           title={folder.split("/").at(-1) || name}
@@ -316,16 +329,15 @@ export function Folder({
         />
       }
     >
-      <fieldset disabled={disabled}>
-        <Filter
-          value={filter}
-          onChange={(value) => {
-            set(value);
-            increase(120);
-          }}
-          placeholder="Search this project"
-        />
-      </fieldset>
+      <CatalogFilter
+        disabled={disabled}
+        value={filter}
+        onChange={(value) => {
+          set(value);
+          increase(120);
+        }}
+        placeholder="Search this project"
+      />
       {files.isPending ? (
         <Skeleton />
       ) : files.isError ? (

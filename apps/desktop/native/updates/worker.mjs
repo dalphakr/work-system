@@ -20,13 +20,13 @@ import { retrySnapshot } from "./failures.mjs";
 import { applicationSignature, checkApplication } from "./macos-signature.mjs";
 import {
   compareVersions,
+  desktopInstallerUrl,
   digest,
+  githubDesktopUpdateFeed,
   integratedInstallerUrl,
   integratedProduct,
-  paths,
   product,
   signedRelease,
-  validRelease,
 } from "./manifest.mjs";
 
 const exec = promisify(execFile);
@@ -35,23 +35,24 @@ const app = JSON.parse(
   await readFile(new URL("../release.json", import.meta.url), "utf8"),
 );
 const key = await readFile(new URL("./public.pem", import.meta.url));
-const announce = (value) => process.stdout.write(JSON.stringify(value) + "\n");
+const announce = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const pendingFile = join(cache, "pending.json");
 const failureFile = join(cache, "install-failure.json");
 
 const integrated = app.product === integratedProduct;
 const expectedProduct = integrated ? integratedProduct : product;
-const feed = integrated ? httpsUrl(app.updateFeedUrl).href : null;
+const feed = integrated
+  ? httpsUrl(app.updateFeedUrl).href
+  : githubDesktopUpdateFeed;
 
 function httpsUrl(value) {
   const url = new URL(value);
   if (url.protocol !== "https:" || url.username || url.password || url.hash)
-    throw Error("Invalid integrated update URL");
+    throw Error("Invalid update URL");
   return url;
 }
 
 async function fetchRelease(url, options) {
-  if (!integrated) return fetch(url, { ...options, redirect: "error" });
   let next = httpsUrl(url);
   for (let redirects = 0; ; redirects++) {
     const response = await fetch(next, { ...options, redirect: "manual" });
@@ -62,19 +63,11 @@ async function fetchRelease(url, options) {
     next = httpsUrl(new URL(location, next));
   }
 }
-function originOf(value) {
-  const u = new URL(value);
-  if (!["http:", "https:"].includes(u.protocol) || u.origin !== value)
-    throw Error("Invalid workspace origin");
-  return u.origin;
-}
-async function jsonResponse(url, options) {
+async function jsonResponse(url) {
   const res = await fetchRelease(url, {
-    ...options,
-    redirect: "error",
     signal: AbortSignal.timeout(6000),
   });
-  if (!res.ok || !res.body) throw Error("Workspace unavailable");
+  if (!res.ok || !res.body) throw Error("Release feed unavailable");
   const chunks = [];
   let size = 0;
   try {
@@ -88,31 +81,12 @@ async function jsonResponse(url, options) {
     if (!res.body.locked) await res.body.cancel().catch(() => {});
   }
 }
-async function offer(origin) {
-  if (integrated) {
-    if (origin !== feed) throw Error("Incorrect integrated update source");
-    const envelope = await jsonResponse(feed);
-    const release = signedRelease(envelope, key, expectedProduct);
-    return compareVersions(release.version, app.version) > 0
-      ? { origin: feed, envelope, release }
-      : null;
-  }
-  const info = await jsonResponse(origin + "/api/commands/server.getInfo", {
-    method: "POST",
-    headers: { "content-type": "application/json", origin },
-    body: "{}",
-  });
-  const target = info.desktop;
-  if (
-    !validRelease(target) ||
-    compareVersions(target.version, app.version) <= 0
-  )
-    return null;
-  const envelope = await jsonResponse(origin + paths(target.build).updatePath);
-  const release = signedRelease(envelope, key);
-  if (release.version !== target.version || release.build !== target.build)
-    throw Error("Signed release mismatch");
-  return { origin, envelope, release };
+async function offer() {
+  const envelope = await jsonResponse(feed);
+  const release = signedRelease(envelope, key, expectedProduct);
+  return compareVersions(release.version, app.version) > 0
+    ? { envelope, release }
+    : null;
 }
 function targetOf(record) {
   const { version, build } = record.release;
@@ -121,36 +95,32 @@ function targetOf(record) {
     build,
     installerUrl: integrated
       ? integratedInstallerUrl(feed, version)
-      : record.origin + paths(build).installerPath,
+      : desktopInstallerUrl(version),
   };
 }
-async function stored(origins) {
+async function stored() {
   try {
     const record = JSON.parse(await readFile(pendingFile, "utf8"));
+    if (record.origin !== feed) return null;
     const release = signedRelease(record.envelope, key, expectedProduct);
-    if (
-      !origins.includes(record.origin) ||
-      compareVersions(release.version, app.version) <= 0
-    )
-      return null;
-    const file = join(cache, release.build + ".dmg");
+    if (compareVersions(release.version, app.version) <= 0) return null;
+    const file = join(cache, `${release.build}.dmg`);
     if (
       (await stat(file)).size !== release.size ||
       (await digest(file)) !== release.sha256
     )
       return null;
-    return { origin: record.origin, envelope: record.envelope, release };
+    return { envelope: record.envelope, release };
   } catch {
     return null;
   }
 }
 async function download(record) {
-  const { release, origin, envelope } = record;
+  const { release, envelope } = record;
   const tmp = await mkdtemp(join(cache, "download-"));
   try {
     const file = join(tmp, "installer.dmg");
     const res = await fetchRelease(targetOf(record).installerUrl, {
-      redirect: "error",
       signal: AbortSignal.timeout(300000),
     });
     if (!res.ok || !res.body) throw Error("Download failed");
@@ -171,9 +141,9 @@ async function download(record) {
     );
     if (size !== release.size || hash.digest("hex") !== release.sha256)
       throw Error("Update digest mismatch");
-    await rename(file, join(cache, release.build + ".dmg"));
+    await rename(file, join(cache, `${release.build}.dmg`));
     const note = join(tmp, "pending.json");
-    await writeFile(note, JSON.stringify({ origin, envelope }), {
+    await writeFile(note, JSON.stringify({ origin: feed, envelope }), {
       mode: 0o600,
     });
     await rename(note, pendingFile);
@@ -181,26 +151,27 @@ async function download(record) {
     await rm(tmp, { recursive: true, force: true });
   }
 }
-async function check(origins, manual) {
-  const previous = await stored(origins);
-  const results = await Promise.allSettled(origins.map(offer));
-  const records = results.flatMap((r) =>
-    r.status === "fulfilled" && r.value ? [r.value] : [],
-  );
-  if (previous) records.push(previous);
-  records.sort((a, b) => compareVersions(b.release.version, a.release.version));
-  const record = records[0];
+async function check(manual) {
+  const previous = await stored();
+  let record;
+  try {
+    record = await offer();
+  } catch (error) {
+    if (!previous) throw error;
+  }
+  // Keep a verified download usable offline or when Latest moves backwards.
+  if (
+    previous &&
+    (!record ||
+      compareVersions(previous.release.version, record.release.version) > 0)
+  )
+    record = previous;
   if (!record) {
-    const failed = results.some((r) => r.status === "rejected");
-    announce({
-      status: failed ? "download-error" : "up-to-date",
-      app,
-      target: null,
-    });
+    announce({ status: "up-to-date", app, target: null });
     return;
   }
   const target = targetOf(record);
-  if (!previous || previous.release.sha256 !== record.release.sha256) {
+  if (previous?.envelope.payload !== record.envelope.payload) {
     announce({ status: "downloading", app, target });
     await download(record);
   }
@@ -227,8 +198,8 @@ async function check(origins, manual) {
     target,
   });
 }
-async function stage(origins, expected) {
-  const record = await stored(origins);
+async function stage(expected) {
+  const record = await stored();
   if (!record || !appPath?.endsWith(".app")) throw Error("No verified update");
   const release = record.release;
   if (
@@ -247,7 +218,7 @@ async function stage(origins, expected) {
       "-nobrowse",
       "-mountpoint",
       mount,
-      join(cache, release.build + ".dmg"),
+      join(cache, `${release.build}.dmg`),
     ]);
     mounted = true;
     const candidate = join(staging, basename(appPath));
@@ -280,10 +251,12 @@ async function stage(origins, expected) {
       metadata.version !== release.version ||
       metadata.build !== release.build ||
       (await field("CFBundleIdentifier")) !== expectedProduct ||
-      (integrated &&
-        (metadata.product !== integratedProduct ||
-          metadata.integratedUpdateProtocol !== 1 ||
-          !httpsUrl(metadata.updateFeedUrl))) ||
+      metadata.product !== expectedProduct ||
+      (integrated
+        ? metadata.integratedUpdateProtocol !== 1 ||
+          !httpsUrl(metadata.updateFeedUrl)
+        : metadata.desktopUpdateProtocol !== 1 ||
+          metadata.updateFeedUrl !== githubDesktopUpdateFeed) ||
       (await field("CFBundleShortVersionString")) !== release.version
     )
       throw Error("Staged application does not match the signed release");
@@ -304,12 +277,9 @@ try {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
   const request = JSON.parse(Buffer.concat(chunks));
-  const origins = integrated
-    ? [feed]
-    : [...new Set(request.origins.map(originOf))];
   await mkdir(cache, { recursive: true, mode: 0o700 });
-  if (operation === "check") await check(origins, request.manual === true);
-  else if (operation === "stage") await stage(origins, request.expected);
+  if (operation === "check") await check(request.manual === true);
+  else if (operation === "stage") await stage(request.expected);
   else throw Error("Unknown update operation");
 } catch {
   if (operation === "check")

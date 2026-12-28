@@ -25,6 +25,7 @@ export type Route =
   | { kind: "data" }
   | { kind: "feed"; feed: "Threads" | "Sent" | "Later" }
   | { kind: "channel"; id: string; at?: string; subtitle?: string }
+  | { kind: "context"; id: string }
   | {
       kind: "thread";
       id: string;
@@ -50,7 +51,13 @@ export type Route =
       ref?: string;
       page?: number;
     }
-  | { kind: "attachment"; id: string; name: string; page?: number }
+  | {
+      kind: "attachment";
+      id: string;
+      name: string;
+      page?: number;
+      channelId?: string;
+    }
   | { kind: "database"; rdbId: string; branch?: string; schema?: string }
   | {
       kind: "table";

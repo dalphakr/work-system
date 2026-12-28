@@ -14,7 +14,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { distribution } from "../../../ops/compliance/distribution.mjs";
 import { releaseVersion } from "../../../ops/release-version.mjs";
-import { githubUpdateFeed } from "../native/updates/manifest.mjs";
+import {
+  githubDesktopUpdateFeed,
+  githubUpdateFeed,
+  integratedProduct,
+  product,
+} from "../native/updates/manifest.mjs";
 import { bundleHost, bundleLocal } from "./bundle-host.mjs";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
@@ -67,6 +72,9 @@ await copyFile(
 await writeFile(
   path.join(bundle, "release.json"),
   JSON.stringify({
+    product,
+    updateFeedUrl: githubDesktopUpdateFeed,
+    desktopUpdateProtocol: 1,
     version: process.env.WORK_SYSTEM_RELEASE_VERSION ?? "0.1.0",
     build: process.env.WORK_SYSTEM_RELEASE_BUILD ?? "development",
   }),
@@ -174,7 +182,7 @@ if (integrated) {
     path.join(bundle, "release.json"),
     JSON.stringify({
       ...serverRelease,
-      product: "app.work-system.integrated",
+      product: integratedProduct,
       updateFeedUrl: feed.href,
       integratedUpdateProtocol: 1,
     }),

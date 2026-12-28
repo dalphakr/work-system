@@ -1,6 +1,13 @@
 import { conversationCommands as c } from "@work-system/protocol/conversations";
-import { DatabaseIcon, HashIcon, UsersIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import {
+  CircleAlertIcon,
+  DatabaseIcon,
+  HashIcon,
+  LockIcon,
+  UsersRoundIcon,
+  XIcon,
+} from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type CommandInput,
   messageOf,
@@ -10,8 +17,10 @@ import {
 } from "./api";
 import { IssueSettings } from "./composer";
 import type { Draft } from "./drafts";
+import { withFailureTitle } from "./failure-text";
+import { messageExcerpt } from "./message-menu";
 import { randomId } from "./native";
-import { firstLine, isDirect, nameOf } from "./navigation";
+import { isDirect, nameOf } from "./navigation";
 import { Avatar, Filter, IconButton, State } from "./ui";
 import {
   useApp,
@@ -21,6 +30,7 @@ import {
   useRead,
 } from "./workspace";
 import "./post-share.css";
+import "./message-share-dialog.css";
 
 type Destination = {
   id: string;
@@ -40,7 +50,7 @@ type Destination = {
 function DestinationLabel({ item }: { item: Destination }) {
   const Icon =
     item.icon === "group"
-      ? UsersIcon
+      ? UsersRoundIcon
       : item.icon === "channel"
         ? HashIcon
         : DatabaseIcon;
@@ -64,7 +74,7 @@ function DestinationLabel({ item }: { item: Destination }) {
   );
 }
 
-export function Share({ post }: { post: Thread }) {
+export function MessageShareDialog({ post }: { post: Thread }) {
   const ui = useApp(),
     action = useCommand(),
     projects = useProjects(),
@@ -72,73 +82,88 @@ export function Share({ post }: { post: Thread }) {
   const targets = useRead(c.shareTargets, { threadId: post.id });
   const room = useRead(c.getChannel, { channelId: post.channelId });
   const [message, write] = useState("");
+  const messageField = useRef<HTMLTextAreaElement>(null);
+  const page = useRef<HTMLDivElement>(null);
   const [filter, search] = useState("");
   const [choice, pick] = useState<string>();
-  const [shareId, identify] = useState(randomId);
+  const shareId = useRef<string | undefined>(undefined);
   const [issue, setIssue] = useState<Draft["issue"]>();
   const me = ui.me.member.id;
-  const channels = targets.isSuccess ? targets.data.channels : [];
-  const directIds = new Set(
-    channels
-      .filter((ch) => ch.type === "dm")
-      .flatMap((ch) => ch.participants.map((m) => m.id)),
-  );
-  const options: Destination[] = [
-    ...channels.map((ch): Destination => {
-      const dm = isDirect(ch);
-      const self = ch.type === "self";
-      const member = ch.participants.find((m) => m.id !== me);
-      const project = projects.data?.projects.find(
-        (p) => p.id === ch.projectId,
-      );
-      return {
-        id: ch.id,
-        group: dm ? "Direct messages" : "Channels",
-        name: self ? ui.me.member.name : (dm ? "" : "# ") + nameOf(ch, me),
-        icon: ch.type === "group_dm" ? "group" : dm ? "person" : "channel",
-        avatar: self ? ui.me.member.avatar : member?.avatar,
-        detail: self
-          ? "You"
-          : dm
-            ? undefined
-            : [
-                ch.projectId ? project?.name : ui.me.workspace.name,
-                ch.folderPath,
-              ]
-                .filter(Boolean)
-                .join(" / "),
-        partial: ch.has_viewers_without_access,
-        projectId:
-          ch.type === "project" ? (ch.projectId ?? undefined) : undefined,
-        input: { channelId: ch.id },
-      };
-    }),
-    ...(targets.isSuccess ? targets.data.people : [])
-      .filter((person) => !directIds.has(person.id))
-      .map(
-        (person): Destination => ({
-          id: person.id,
-          group: "People",
-          name: person.name,
-          icon: "person",
-          avatar: people.get(person.id)?.avatar,
-          detail: "Starts a direct message",
-          input: { memberId: person.id },
+  const available = targets.isSuccess ? targets.data : undefined;
+  const projectList = projects.data?.projects;
+  const { member, workspace } = ui.me;
+  const options = useMemo((): Destination[] => {
+    if (!available) return [];
+    const channels = available.channels;
+    const projectNames = new Map(
+      projectList?.map((project) => [project.id, project.name]),
+    );
+    const directIds = new Set(
+      channels
+        .filter((ch) => ch.type === "dm")
+        .flatMap((ch) => ch.participants.map((m) => m.id)),
+    );
+    return [
+      ...channels.map((ch): Destination => {
+        const dm = isDirect(ch);
+        const self = ch.type === "self";
+        const peer = ch.participants.find((m) => m.id !== me);
+
+        return {
+          id: ch.id,
+          group: dm ? "Direct messages" : "Channels",
+          name: self ? member.name : (dm ? "" : "# ") + nameOf(ch, me),
+          icon: ch.type === "group_dm" ? "group" : dm ? "person" : "channel",
+          avatar: self ? member.avatar : peer?.avatar,
+          detail: self
+            ? "You"
+            : dm
+              ? undefined
+              : [
+                  ch.projectId
+                    ? projectNames.get(ch.projectId)
+                    : workspace.name,
+                  ch.folderPath,
+                ]
+                  .filter(Boolean)
+                  .join(" / "),
+          partial: ch.has_viewers_without_access,
+          projectId:
+            ch.type === "project" ? (ch.projectId ?? undefined) : undefined,
+          input: { channelId: ch.id },
+        };
+      }),
+      ...available.people
+        .filter((person) => !directIds.has(person.id))
+        .map(
+          (person): Destination => ({
+            id: person.id,
+            group: "People",
+            name: person.name,
+            icon: "person",
+            avatar: people.get(person.id)?.avatar,
+            detail: "Starts a direct message",
+            input: { memberId: person.id },
+          }),
+        ),
+      ...available.rdbs.map(
+        (db): Destination => ({
+          id: db.id,
+          name: db.display_name,
+          group: "Data",
+          icon: "database",
+          detail: "Database comments",
+          partial: db.has_viewers_without_access,
+          input: { data_channel: { rdb: db.id } },
         }),
       ),
-    ...(targets.isSuccess ? targets.data.rdbs : []).map(
-      (db): Destination => ({
-        id: db.id,
-        name: db.display_name,
-        group: "Data",
-        icon: "database",
-        detail: "Database comments",
-        partial: db.has_viewers_without_access,
-        input: { data_channel: { rdb: db.id } },
-      }),
-    ),
-  ];
+    ];
+  }, [available, projectList, me, member, workspace.name, people]);
   const selected = options.find((item) => item.id === choice);
+  const picked = selected?.id;
+  useLayoutEffect(() => {
+    if (picked) messageField.current?.focus({ preventScroll: true });
+  }, [picked]);
   const source = room.isSuccess ? room.data : undefined;
   const author =
     post.authorAgent ||
@@ -150,21 +175,38 @@ export function Share({ post }: { post: Thread }) {
     !!source &&
     ["schema", "rdb", "table", "metric_view"].includes(source.type);
   const term = filter.trim().toLowerCase();
-  const matches = options.filter((item) =>
-    [item.name, item.detail].some((value) =>
-      value?.toLowerCase().includes(term),
-    ),
+  const matches =
+    selected || !term
+      ? options
+      : options.filter((item) =>
+          [item.name, item.detail].some((value) =>
+            value?.toLowerCase().includes(term),
+          ),
+        );
+  const excerpt = useMemo(
+    () => messageExcerpt(post.body, ui.api.origin),
+    [post.body, ui.api.origin],
   );
   function resetAttempt() {
-    action.reset();
-    identify(randomId());
+    if (action.error) action.reset();
+    shareId.current = undefined;
   }
   function submit() {
     if (!selected || action.pending || (issue && !canCreate)) return;
+    // Retain the exact ID if a response was lost. A changed target, note or
+    // issue starts another attempt only when the member submits it.
+    shareId.current ??= randomId();
     action.send(
       c.shareThread,
-      { ...selected.input, threadId: post.id, shareId, body: message, issue },
+      {
+        ...selected.input,
+        threadId: post.id,
+        shareId: shareId.current,
+        body: message,
+        issue,
+      },
       () => {
+        if (!page.current?.isConnected) return;
         ui.close();
         ui.toast(`Shared with ${selected.name}`);
       },
@@ -173,7 +215,19 @@ export function Share({ post }: { post: Thread }) {
   if (unavailable(targets.error) || unavailable(room.error))
     return <State query={targets.isError ? targets : room} />;
   return (
-    <div className="m-share-page">
+    <div
+      className="m-share-page m-message-share"
+      ref={page}
+      onInputCapture={(event) => {
+        if (event.target instanceof HTMLElement)
+          event.target
+            .closest(".m-focus-field")
+            ?.setAttribute("data-typing", "");
+      }}
+      onBlurCapture={(event) => {
+        event.target.closest(".m-focus-field")?.removeAttribute("data-typing");
+      }}
+    >
       <header>
         <IconButton label="Close" icon={XIcon} onClick={ui.close} />
         <h2>Share thread</h2>
@@ -182,13 +236,27 @@ export function Share({ post }: { post: Thread }) {
           disabled={!selected || action.pending || (!!issue && !canCreate)}
           onClick={submit}
         >
-          Share
+          {action.pending ? "Sharing…" : "Share"}
         </button>
       </header>
+      {action.error && selected && (
+        <p className="m-share-error" role="alert">
+          <CircleAlertIcon aria-hidden size={14} strokeWidth={2} />
+          <span>
+            {withFailureTitle(
+              "Couldn't share this thread.",
+              action.error instanceof RequestError && action.error.status > 0
+                ? messageOf(action.error)
+                : "Can't reach the server.",
+            )}
+          </span>
+        </p>
+      )}
       {!selected ? (
         <>
           <Filter
-            placeholder="Search channels and people"
+            placeholder="Search"
+            label="Share to"
             value={filter}
             onChange={search}
           />
@@ -202,7 +270,7 @@ export function Share({ post }: { post: Thread }) {
                   const list = matches.filter((v) => v.group === group);
                   return (
                     list.length > 0 && (
-                      <section key={group}>
+                      <section key={group} aria-label={group}>
                         <h3>{group}</h3>
                         {list.map((item) => (
                           <button
@@ -230,33 +298,42 @@ export function Share({ post }: { post: Thread }) {
         <div className="m-share-review">
           <div>
             Share to
-            <button
-              className="m-share-target"
-              type="button"
-              disabled={action.pending}
-              onClick={() => {
-                pick(undefined);
-                action.reset();
-              }}
-            >
+            <div className="m-share-target">
               <DestinationLabel item={selected} />
-              Change
-            </button>
+              <button
+                type="button"
+                disabled={action.pending}
+                onClick={() => {
+                  pick(undefined);
+                  action.reset();
+                }}
+              >
+                Change
+              </button>
+            </div>
+            {selected.partial && (
+              <p className="m-share-partial">
+                <LockIcon size={14} strokeWidth={2} aria-hidden />
+                <span>
+                  Some people in {selected.name} can't view the original.
+                  They'll see a locked card.
+                </span>
+              </p>
+            )}
           </div>
-          {selected.partial && (
-            <p>
-              Some people here do not have access to the original conversation.
-            </p>
-          )}
           <label>
             Message
             <span className="m-focus-field">
               <textarea
-                rows={4}
+                rows={3}
+                ref={messageField}
+                placeholder="Add a message (optional)"
                 maxLength={100000}
                 value={message}
                 disabled={action.pending}
                 onChange={(e) => {
+                  e.target.style.height = "auto";
+                  e.target.style.height = `${e.target.scrollHeight}px`;
                   write(e.target.value);
                   resetAttempt();
                 }}
@@ -286,7 +363,7 @@ export function Share({ post }: { post: Thread }) {
                   })}
                 </span>
               </small>
-              <span className="m-share-snippet">{firstLine(post.body)}</span>
+              <span className="m-share-snippet">{excerpt}</span>
             </div>
           </div>
           {canCreate && (
@@ -312,22 +389,6 @@ export function Share({ post }: { post: Thread }) {
             >
               {issue ? "Edit issue" : "Create issue"}
             </button>
-          )}
-          {action.error && (
-            <div className="f-toast in" role="alert">
-              <div>
-                Couldn't share this thread.
-                <small>
-                  {action.error instanceof RequestError &&
-                  action.error.status > 0
-                    ? messageOf(action.error)
-                    : "Can't reach the server."}
-                </small>
-              </div>
-              <button type="button" onClick={submit}>
-                Try again
-              </button>
-            </div>
           )}
         </div>
       )}

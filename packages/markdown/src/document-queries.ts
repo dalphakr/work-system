@@ -427,6 +427,7 @@ function* querySteps(
   document: ParsedDocument,
   name: string,
   variables: DocumentQueryVariables,
+  observeInput?: (id: string, value: DocumentQueryValue) => void,
 ): SharedQuerySteps<DocumentQueryBlock> {
   const dependencies = new Set<string>();
   const compiled = new Map<string, string>();
@@ -543,6 +544,7 @@ function* querySteps(
             }
             if ((value === null || value === "") && variable?.[2])
               value = fallbackValue(variable[2].trim());
+            if (!key.startsWith("$")) observeInput?.(key, value);
             hasValue ||= value !== null && value !== "";
             text += quote(value);
           }
@@ -566,6 +568,37 @@ function* querySteps(
     connection: declaration.connection,
     dependencies: [...dependencies],
   };
+}
+
+/** Values that a filter can truthfully display before the reader makes a choice.
+ * A default belongs to a use in SQL, so two uses need not agree. Never send
+ * these labels back to the server as user-selected query variables. */
+export function documentDropdownDefaults(document: ParsedDocument) {
+  const seen = new Map<string, DocumentQueryValue>();
+  if (!document.dropdowns.length) return seen;
+  for (const block of document.blocks) {
+    if (block.error || !block.sql.includes("{{")) continue;
+    const applied = new Map<string, DocumentQueryValue>();
+    try {
+      const steps = querySteps(document, block.name, {}, (id, value) => {
+        if (applied.has(id) && applied.get(id) !== value) applied.set(id, null);
+        else applied.set(id, value);
+      });
+      // Shared SQL cannot use document inputs. Leave it unresolved as in
+      // compileDocumentQuery, without fetching any project resources.
+      let step = steps.next();
+      while (!step.done) step = steps.next(null);
+    } catch {
+      // An invalid block has its own inline error, not an active filter.
+      continue;
+    }
+    for (const [id, value] of applied)
+      if (seen.has(id) && seen.get(id) !== value) seen.set(id, null);
+      else seen.set(id, value);
+  }
+  for (const [id, value] of seen)
+    if (value === null || value === "") seen.delete(id);
+  return seen;
 }
 
 /**
