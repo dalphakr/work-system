@@ -1,0 +1,12 @@
+async function seedDirectories(member) {
+  const [workspace] = await host.db.$client`select id from work_system_internal.ws_workspace`;
+  for(const [code,word] of ["Atlas","Boreal","Comet","Eos","Fox","Gem"].entries()){
+    const id=randomUUID();
+    await host.db.$client`insert into work_system_internal.projects (id, workspace_id, name, identifier, repository, repository_id, visibility, default_branch)
+      values (${id}, ${workspace.id}, ${word}, ${word.slice(0,3).toUpperCase()}, ${"fixture/"+word.toLowerCase()}, ${id}, 'public', 'main')`;
+    await host.db.$client`insert into work_system_internal.project_members (project_id, user_id, role) values (${id},${member},'owner')`;
+    await host.db.$client`insert into work_system_internal.external_rdb(id,workspace_id,owner_id,name,display_name,private,connection,included_schemas,server_version,can_write,unavailable)
+      values (${randomUUID()},${workspace.id},${member},${"catalog_"+code},${"Quarterly "+word},false,'test-only','["public"]'::jsonb,'18.7',false,true)`;
+  }
+  process.send?.("catalog-ready");
+}

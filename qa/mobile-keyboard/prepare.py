@@ -22,6 +22,8 @@ public_record = os.environ.get("MOBILE_STUDY") == "entity"
 playback = os.environ.get("MOBILE_STUDY") == "playback" or public_record
 tests = Path(__file__).with_name("Activity.swift" if activity else "Playback.swift" if playback else "Feedback.swift" if feedback or context else "Reading.swift" if reading else "Keyboard.swift").read_text()
 extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ.get("EXTRA_SCREENS") else ""
+if os.environ.get("MOBILE_STUDY") in ("first", "reader"):
+    tests = Path(__file__).with_name("First.swift").read_text()
 if public_record:
     tests = tests[:tests.index("    @MainActor\n    private func player")] + "}\n"
 if os.environ.get("MOBILE_STUDY") == "rooms":
@@ -177,6 +179,86 @@ if context:
   const after = contextCommands.getThread.output.parse(await scenario.guest(contextCommands.getThread.name, {threadId,parts:[part],summariesOnly:true,excludePrivateThreads:true}));
   expect(after.summaries.preceding?.editedBy).toBeNull();
   expect(replies.threads.some((v)=>v.body==="Draft for the team.")).toBe(false);"""
+if os.environ.get("MOBILE_STUDY") in ("first", "reader"):
+    fixture = Path("apps/server/test/command-http.fixture.mjs")
+    source = fixture.read_text()
+    marker = '  app.use("/api/commands/*", async (c, next) => {'
+    assert marker in source
+    fixture.write_text(source.replace(marker, """  app.use("/api/commands/*", async (c, next) => {
+    const path=c.req.path.split("/").at(-1);
+    if (!["table.rows", "entity.get", "dataChannel.get", "fileChannel.get", "thread.create"].includes(path)) return next();
+    const start=Date.now();
+    await next();
+    console.log("Phone reader response",path,c.res.status,Date.now()-start,"ms");
+  });
+""" + marker, 1))
+    peer = os.environ["MOBILE_STUDY"] == "reader"
+    variant = "reader" if peer else "first"
+    if peer:
+        begin = 'import { publicReader } from "./public-database";\nimport { rdbCommands as rdb } from "@work-system/protocol/rdb";\n' + begin
+        target.write_text(target.read_text().replace('"jinsu@example.test"', '"anna@example.test"'))
+        setup = """  const { membership } = await publicReader(scenario);
+  const switchVisibility = async (step:string) => {
+    if (step !== "private" && step !== "public") throw Error("Unknown visibility");
+    await scenario.owner(rdb.update.name,{rdbId:scenario.database,visibility:step});
+    const current = await membership();
+    if (step==="private") expect(current).toBeUndefined();
+    else expect(current?.my_role).toBeNull();
+  };"""
+        process = process.replace("scenario.password","scenario.peerPassword")
+        checks = '  expect(transitions).toEqual(["private","public"]);expect((await membership())?.my_role).toBeNull();'
+    else:
+        begin = 'import { fileCommentCommands as file } from "@work-system/protocol/file-comments";\nimport { dataChannelCommands as data } from "@work-system/protocol/data-channels";\nimport { tableCommands as tables } from "@work-system/protocol/rdb-structure";\n' + begin
+        server=root/"e2e/server.mjs"
+        marker='process.on("message", (message) => {'
+        assert marker in server.read_text()
+        server.write_text(server.read_text().replace(marker,Path(__file__).with_name("directories.txt").read_text()+marker+'\n  if(message?.directories){ void seedDirectories(message.directories);return; }'))
+        sample=root/"e2e/samples.ts"
+        marker='      await use({\n        origin: workspaceURL'
+        assert marker in sample.read_text()
+        sample.write_text(sample.read_text().replace(marker,'      const catalogs=receive();child.send({directories:memberId}); if(await catalogs!=="catalog-ready")throw Error("Missing directories.");\n'+marker))
+        setup = """  const addr = {projectId:scenario.projectId, path:"assets/Campaign.pdf"};
+  const d = {rdb:scenario.database,schema:"sales",table:"orders"};
+  const rows = async()=>tables.rows.output.parse(await scenario.owner(tables.rows.name,d)).rows.map(v=>v.values);
+  const before = await rows();
+  const check = async (step:string) => {
+    const review=step.startsWith("file-");
+    const item=review
+      ? file.get.output.parse(await scenario.owner(file.get.name,addr))
+      : data.get.output.parse(await scenario.owner(data.get.name,d));
+    if(step.endsWith("-writing")){
+      expect(item.channelId).toBeNull();expect(item.threadCount).toBe(0);return;
+    }
+    expect(item.threadCount).toBe(1);expect(item.channelId).toBeTruthy();
+    const original=review?"Can we share this report?":"Which order arrived first?";
+    const posts=c.listThreads.output.parse(await scenario.owner(c.listThreads.name,{channelId:item.channelId})).threads;
+    expect(posts.map(row=>row.body)).toEqual([original]);
+    if (review) {
+      const seen=c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:item.channelId}));
+      expect(seen.threads.map(row=>row.body)).toEqual([original]);
+    } else expect(await rows()).toEqual(before);
+  };"""
+        checks = '  expect(transitions).toEqual(["file-writing","file-committed","table-writing","table-committed"]);'
+    setup += """
+  const transitions:string[]=[];
+  const prefix="/" + randomUUID() + "/"""+variant+"""";
+  const listener = createServer(async(req,res)=>{
+    if(req.method!=="POST"||!req.url?.startsWith(prefix + "/")){res.writeHead(404).end();return}
+    const step=req.url.slice(prefix.length+1);
+    try{
+      await """+("switchVisibility" if peer else "check")+"""(step);
+      transitions.push(step);console.log("Peer observed",step);
+      res.writeHead(204).end();
+    }catch(err){console.error(err);res.writeHead(500).end()}
+  });
+  listener.listen(0,"127.0.0.1");
+  await once(listener,"listening");
+  const address = listener.address();
+  if (!address || typeof address==="string") throw Error("Missing study listener");
+  try {
+"""
+    process = process.replace("MOBILE_TEST_ORIGIN: scenario.origin,", 'MOBILE_TEST_ORIGIN: scenario.origin, MOBILE_TEST_PEER:"http://127.0.0.1:"+address.port+prefix,')
+    process += '  } finally {listener.closeAllConnections();listener.close();}\n'
 probe.write_text(begin + "}) => {\n  test.setTimeout(1_650_000);\n" + setup + "\n"
                  + process + replies + checks + "\n});\n")
 subprocess.run(["git", "diff", "--exit-code", "--", "apps/mobile/src", "apps/mobile/ios/WorkSystem", "apps/mobile/public"],check=True)
