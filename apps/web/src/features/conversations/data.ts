@@ -163,42 +163,56 @@ function notifyReaders(scope: string, message: unknown) {
   for (const listener of current) listener(event);
 }
 
+type Subscriber = Access & { client: QueryClient; stamp?: string };
 const connections = new Map<
   string,
-  { count: number; close: () => void; interrupted: () => boolean }
+  { subscribe: (reader: Subscriber) => () => void; interrupted: () => boolean }
 >();
-function connect(p: Access, client: QueryClient, stamp?: string) {
-  const scope = accountKey(p.session);
+function connect(subscriber: Subscriber) {
+  const scope = accountKey(subscriber.session);
   let connection = connections.get(scope);
   if (!connection) {
     let closed = false;
     let interrupted = false;
     let first = true;
-    const observed = stamp ? observeInitialReads(client) : undefined;
+    const { stamp } = subscriber;
+    const readers = new Set<Subscriber>();
+    const current = () => readers.values().next().value;
+    let observed = stamp ? observeInitialReads(subscriber.client) : undefined;
+    const stopObserving = () => {
+      observed?.stopObserving();
+      observed = undefined;
+    };
 
     let ws: WebSocket | undefined;
     let timer: number | undefined;
     let cursor = 0;
     let refreshTimer: number | undefined;
     let fullRefresh = false;
+    const invalidate = async (reactionsOnly = false) => {
+      const reader = current();
+      if (!reader) return;
+      if (reactionsOnly) await refreshReactions(reader.client, reader);
+      else await reader.client.invalidateQueries({ queryKey: key(reader) });
+    };
     const refresh = (reactionsOnly = false) => {
+      if (closed) return;
       if (!reactionsOnly) fullRefresh = true;
       if (refreshTimer !== undefined) return;
       refreshTimer = window.setTimeout(() => {
         refreshTimer = undefined;
-        if (fullRefresh) void client.invalidateQueries({ queryKey: key(p) });
-        else void refreshReactions(client, p);
+        void invalidate(!fullRefresh);
         fullRefresh = false;
       }, 32);
     };
     const onLocal = (event: Event) => {
-      if (event instanceof CustomEvent && event.detail === scope)
-        void client.invalidateQueries({ queryKey: [...key(p), "local"] });
+      const reader = current();
+      if (reader && event instanceof CustomEvent && event.detail === scope)
+        void reader.client.invalidateQueries({
+          queryKey: [...key(reader), "local"],
+        });
     };
-    const recoverPosts = () =>
-      recoverLocalPosts(p.session, p.command, () =>
-        client.invalidateQueries({ queryKey: key(p) }),
-      );
+    const recoverPosts = () => recoverLocalPosts(current, invalidate);
     const recover = () =>
       void recoverPosts()
         .then(() => refresh())
@@ -213,6 +227,7 @@ function connect(p: Access, client: QueryClient, stamp?: string) {
       first = false;
       ws = new WebSocket(url);
       ws.onopen = () => {
+        if (closed) return;
         interrupted = false;
         if (awaitingStamp) void recoverPosts().catch(() => {});
         else {
@@ -243,8 +258,12 @@ function connect(p: Access, client: QueryClient, stamp?: string) {
             window.dispatchEvent(new Event(noticeRefresh));
           if (awaitingStamp) {
             awaitingStamp = false;
+            const reader = current();
+            const reads = observed?.reads;
+            stopObserving();
             if (
-              observed &&
+              reader &&
+              reads &&
               typeof msg === "object" &&
               msg !== null &&
               "type" in msg &&
@@ -254,21 +273,19 @@ function connect(p: Access, client: QueryClient, stamp?: string) {
             ) {
               // The conversation socket may become ready before the workspace
               // socket. Do not invalidate a freshly authorized root in between.
-              void client.invalidateQueries({
-                queryKey: key(p),
+              void reader.client.invalidateQueries({
+                queryKey: key(reader),
                 predicate: (query) =>
                   !(
                     query.isActive() &&
-                    observed.reads.has(query) &&
+                    reads.has(query) &&
                     (query.queryKey[2] === "thread" ||
                       (query.queryKey[2] === "list" &&
                         query.queryKey[3] === true))
                   ),
               });
-              observed.stopObserving();
               return;
             }
-            observed?.stopObserving();
           }
           refresh(
             typeof msg === "object" &&
@@ -284,7 +301,7 @@ function connect(p: Access, client: QueryClient, stamp?: string) {
         interrupted = true;
         if (!closed) notifyReaders(scope, { type: "connection.closed" });
         if (awaitingStamp && !closed) refresh();
-        observed?.stopObserving();
+        stopObserving();
         if (!closed && event.code !== 4401)
           timer = window.setTimeout(start, 1500);
       };
@@ -293,34 +310,39 @@ function connect(p: Access, client: QueryClient, stamp?: string) {
     window.addEventListener("online", recover);
     start();
     connection = {
-      count: 0,
       interrupted: () => interrupted,
-      close: () => {
-        closed = true;
-        observed?.stopObserving();
-
-        window.clearTimeout(timer);
-        window.clearTimeout(refreshTimer);
-        ws?.close();
-        window.removeEventListener(postChanged, onLocal);
-        window.removeEventListener("online", recover);
+      subscribe(reader) {
+        readers.add(reader);
+        return () => {
+          const primary = reader === current();
+          readers.delete(reader);
+          // A different cache or login cannot inherit the initial read proof.
+          const next = current();
+          if (
+            primary &&
+            (next?.client !== reader.client || next.stamp !== stamp)
+          )
+            stopObserving();
+          if (readers.size) return;
+          closed = true;
+          window.clearTimeout(timer);
+          window.clearTimeout(refreshTimer);
+          ws?.close();
+          window.removeEventListener(postChanged, onLocal);
+          window.removeEventListener("online", recover);
+          connections.delete(scope);
+        };
       },
     };
     connections.set(scope, connection);
   }
-  connection.count++;
-  return () => {
-    if (--connection.count === 0) {
-      connection.close();
-      connections.delete(scope);
-    }
-  };
+  return connection.subscribe(subscriber);
 }
 export function useConversationEvents({ session, command }: Access) {
   const client = useQueryClient();
   const stamp = useContext(InitialReadStamp);
   useEffect(
-    () => connect({ session, command }, client, stamp),
+    () => connect({ session, command, client, stamp }),
     [session, command, client, stamp],
   );
 }

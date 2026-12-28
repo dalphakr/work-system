@@ -6,7 +6,7 @@ import {
 } from "@work-system/db/schema/conversations";
 import { and, asc, eq, isNull, ne, type SQLWrapper, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { delegatedRead } from "../../delegated-posts.ts";
+import { delegatedRead, generatedPost } from "../../delegated-posts.ts";
 import { postedAt } from "../../post-times.ts";
 import type { CommandContext } from "../../registry.ts";
 import { type Thread, visibleNotification, visiblePost } from "./access.ts";
@@ -77,7 +77,8 @@ export async function firstUnreadReplyId(ctx: CommandContext, root: Thread) {
 }
 
 export async function unreadThreads(ctx: CommandContext, filter?: InboxFilter) {
-  const unseen = await ctx.db
+  const access = delegatedRead(ctx);
+  const notes = await ctx.db
     .select({
       threadId: threads.id,
       path: threads.path,
@@ -112,20 +113,50 @@ export async function unreadThreads(ctx: CommandContext, filter?: InboxFilter) {
         sql<number>`count(*) filter (where ${threads.type} <> 'activity')`.mapWith(
           Number,
         ),
+      // Ordinary unread replies still collapse to a single parent row.
+      ...(access && {
+        answer: sql<
+          string | null
+        >`case when ${generatedPost} then ${threads.id} end`.as(
+          "generated_reply_id",
+        ),
+      }),
     })
     .from(threads)
     .innerJoin(parent, parentOfReply)
     .leftJoin(threadReads, readerPosition(ctx.actor.memberId))
     .where(and(await scope(ctx, filter), unreadDirect(ctx.actor.memberId)))
-    .groupBy(parent.id);
-  // A mention further down the tree can mark an ancestor unread. It must
-  // never add another direct reply to that ancestor's counter.
-  const directCounts = new Map(newerReplies.map((r) => [r.id, r.count]));
+    .groupBy(parent.id, ...(access ? [sql`generated_reply_id`] : []));
+  // A visible child can have a denied generated parent. Check both paths
+  // into the unread set without removing an independently readable child.
+  if (access) {
+    const ids = new Set<string>();
+    for (const note of notes) {
+      ids.add(note.threadId);
+      if (note.counted) for (const id of note.path) ids.add(id);
+    }
+    for (const row of newerReplies) {
+      ids.add(row.id);
+      if (row.answer) ids.add(row.answer);
+    }
+    await access.check([...ids]);
+  }
+  const unseen = access
+    ? notes.filter((n) => !access.hidden(n.threadId))
+    : notes;
+  // Direct counts are computed after checking generated replies. A mention
+  // deeper in the tree may mark an ancestor unread but cannot add a reply.
+  const directCounts = new Map<string, number>();
+  for (const row of newerReplies) {
+    if (access?.hidden(row.id) || access?.hidden(row.answer)) continue;
+    directCounts.set(row.id, (directCounts.get(row.id) ?? 0) + row.count);
+  }
   const unreadThreadIds = new Set(directCounts.keys());
   for (const note of unseen)
     if (note.counted) {
       unreadThreadIds.add(note.threadId);
-      for (const id of note.path) unreadThreadIds.add(id);
+      for (const id of note.path)
+        if (!access?.hidden(id)) unreadThreadIds.add(id);
     }
   return { unseen, unreadThreadIds, directCounts };
 }

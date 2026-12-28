@@ -22,6 +22,7 @@ import {
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
+import { delegatedRead, generatedPost } from "../../delegated-posts.ts";
 import {
   type Actor,
   type CommandContext,
@@ -419,6 +420,33 @@ function unreadChannelPost(
   );
 }
 
+// Only delegated badge reads need the generated contributors. Collect their
+// IDs under the same cursor and visibility rules as the count, never bodies.
+export function channelContributors(ctx: CommandContext) {
+  return (
+    delegatedRead(ctx)?.channelBadges && {
+      answers: sql<
+        string[] | null
+      >`array_agg(${threads.id}) filter (where ${generatedPost})`,
+    }
+  );
+}
+
+type ChannelTotal = { total: number; answers?: string[] | null };
+
+// Check all rooms together, including repeated notices for one answer.
+export async function visibleChannelTotals(
+  ctx: CommandContext,
+  entries: (ChannelTotal | undefined)[],
+) {
+  const access = delegatedRead(ctx);
+  if (access?.channelBadges)
+    await access.check(entries.flatMap((entry) => entry?.answers ?? []));
+  return (entry?: ChannelTotal) =>
+    (entry?.total ?? 0) -
+    (entry?.answers?.filter((id) => access?.hidden(id)).length ?? 0);
+}
+
 // The caller supplies visible channels. Keep memberships with zero posts and
 // never use channel_members as the read position of a file or data pane.
 export async function memberChannelReads(
@@ -429,7 +457,11 @@ export async function memberChannelReads(
     .filter((c) => !usesSeparateChannelReads(c.type))
     .map((c) => c.id);
   const rows = await ctx.db
-    .select({ member: channelMembers, unreadCount: count(threads.id) })
+    .select({
+      member: channelMembers,
+      total: count(threads.id),
+      ...channelContributors(ctx),
+    })
     .from(channelMembers)
     .innerJoin(channels, eq(channels.id, channelMembers.channelId))
     .leftJoin(
@@ -448,7 +480,13 @@ export async function memberChannelReads(
       ),
     )
     .groupBy(channelMembers.channelId, channelMembers.userId);
-  return new Map(rows.map((row) => [row.member.channelId, row]));
+  const visibleCount = await visibleChannelTotals(ctx, rows);
+  return new Map(
+    rows.map((row) => [
+      row.member.channelId,
+      { member: row.member, unreadCount: visibleCount(row) },
+    ]),
+  );
 }
 
 export function unreadChannelNotification(
@@ -509,10 +547,11 @@ export async function channelView(
     : channel.type === "file"
       ? !!project?.role
       : !!member;
+  const contributors = channelContributors(ctx);
   const [unread] =
     (readCursor || separateReads) && channel.type !== "self"
       ? await ctx.db
-          .select({ total: count() })
+          .select({ total: count(), ...contributors })
           .from(threads)
           .where(
             and(
@@ -531,7 +570,7 @@ export async function channelView(
       : [];
   const [unseen] = member
     ? await ctx.db
-        .select({ count: count() })
+        .select({ total: count(), ...contributors })
         .from(notifications)
         .innerJoin(threads, eq(threads.id, notifications.threadId))
         .where(
@@ -544,6 +583,7 @@ export async function channelView(
           ),
         )
     : [];
+  const visibleCount = await visibleChannelTotals(ctx, [unread, unseen]);
   return channelProjection(ctx, channel, {
     archivedAt: channel.archived
       ? (await recordedArchiveTimes(ctx, [channel])).get(channel.id)
@@ -555,8 +595,8 @@ export async function channelView(
     joined,
     people,
     memberCount: members?.total ?? 0,
-    unreadCount: unread?.total ?? 0,
-    unreadNotifications: unseen?.count ?? 0,
+    unreadCount: visibleCount(unread),
+    unreadNotifications: visibleCount(unseen),
     subChannelDisplay:
       (channel.type === "schema" || channel.type === "rdb") && joined
         ? await dataDisplayMode(ctx, channel.id)

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import {
   type ButtonHTMLAttributes,
+  type CSSProperties,
   isValidElement,
   type ReactNode,
   type RefObject,
@@ -88,8 +89,8 @@ export function Avatar({
   return (
     <span
       aria-hidden="true"
-      className="f-avatar"
-      style={{ width: size, height: size, fontSize: Math.max(9, size * 0.36) }}
+      className="f-avatar person"
+      style={{ "--size": `${size}px` } as CSSProperties}
     >
       {url ? <AvatarImage url={url} initials={initials} /> : initials}
     </span>

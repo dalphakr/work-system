@@ -3,6 +3,7 @@ import { ConnectGitHubDialog } from "@work-system/ui/patterns/github/connect-git
 import {
   type ComponentType,
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -54,29 +55,39 @@ export function withGitHubConnection<P extends Connection>(
       },
       [],
     );
-    const connected: Connected = async (run) => {
-      try {
-        return await run();
-      } catch (e) {
-        if (!needsConnection(e) || pending.current) throw e;
-        await new Promise<void>((resolve, reject) => {
-          pending.current = {
-            resume: resolve,
-            cancel: () =>
-              reject(
-                new DOMException("GitHub connection cancelled.", "AbortError"),
-              ),
-          };
-          popup.setError(undefined);
-          setOpen(true);
-        });
-        return run();
-      }
-    };
-    const command: ScreenProps["command"] = (def, input, signal) =>
-      signal
-        ? p.command(def, input, signal)
-        : connected(() => p.command(def, input));
+    // Conversation subscriptions follow the command identity across renders.
+    const { setError } = popup;
+    const connected = useCallback<Connected>(
+      async (run) => {
+        try {
+          return await run();
+        } catch (e) {
+          if (!needsConnection(e) || pending.current) throw e;
+          await new Promise<void>((resolve, reject) => {
+            pending.current = {
+              resume: resolve,
+              cancel: () =>
+                reject(
+                  new DOMException(
+                    "GitHub connection cancelled.",
+                    "AbortError",
+                  ),
+                ),
+            };
+            setError(undefined);
+            setOpen(true);
+          });
+          return run();
+        }
+      },
+      [setError],
+    );
+    const { command: send } = p;
+    const command = useCallback<ScreenProps["command"]>(
+      (def, input, signal) =>
+        signal ? send(def, input, signal) : connected(() => send(def, input)),
+      [send, connected],
+    );
     const cancel = () => {
       popup.cancel();
       pending.current?.cancel();

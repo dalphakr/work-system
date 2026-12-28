@@ -1068,8 +1068,7 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   color: var(--m-ink-nav);
 }
 .m-mentions .f-avatar {
-  /* biome-ignore lint/complexity/noImportantStyles: The shared avatar sets its initials size inline. Match its constrained diameter. */
-  font-size: calc(var(--avatar) * 0.36) !important;
+  font-size: calc(var(--avatar) * 0.36);
 }
 .m-mentions .m-mention-agents .m-avatar {
   color: var(--m-ink);

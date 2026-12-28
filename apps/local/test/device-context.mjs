@@ -457,6 +457,9 @@ async function device(t, kind) {
     enableMemberTransport: () => {
       rt.agents.nativeSync = true;
     },
+    get cache() {
+      return rt.agents.cache;
+    },
     get store() {
       return rt.agents.store;
     },
@@ -2948,6 +2951,121 @@ test("a regrant restores the confirmed post without importing a later item or a 
   assert.equal(count(wire, handover), 1);
   assert.ok(!wire.includes(late));
   assert.equal(d.calls.at(-1).frozenItemAnswerIds, undefined);
+});
+
+test("a stalled channel does not hold the list, local runs or an already reconciled conversation", {
+  timeout: 15000,
+}, async (t) => {
+  const d = await device(t, "work-system");
+  const local = await d.start();
+  const remote = randomUUID();
+  d.server.root = {
+    id: remote,
+    channelId,
+    projectId: null,
+    body: "Ready conversation",
+    createdAt: asOf,
+    parentThreadId: null,
+    authorId: owner,
+    authorAgent: null,
+    deletedAt: null,
+  };
+  await d.cmd("cacheRefresh", {});
+  const slow = randomUUID();
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.signal.addEventListener("abort", release.resolve, { once: true });
+  const call = d.cache.call;
+  t.mock.method(d.cache, "call", async (name, input) => {
+    if (name === "cache.listChanges")
+      return {
+        cursor: 2,
+        revokedChannelIds: [],
+        resyncChannelIds: [],
+        channels: [],
+        contexts: [],
+        upsertPosts: [],
+        deletedPosts: [],
+        sharedChanges: [],
+      };
+    if (name === "cache.exportChannel" && input.channelId === slow) {
+      entered.resolve();
+      await release.promise;
+      throw new TypeError("Disconnected");
+    }
+    return call(name, input);
+  });
+  d.cache.recordUsedChannel(slow);
+  const updating = assert.rejects(d.cmd("cacheRefresh", {}), /Disconnected/);
+  await entered.promise;
+  try {
+    const checks = d.server.authentications;
+    const [own, list, cached] = await Promise.all([
+      d.cmd("read", { threadId: local }),
+      d.cmd("list", {}),
+      d.cmd("cachedThread", { threadId: remote }),
+    ]);
+    assert.equal(own.runs[0].answer, quote);
+    assert.deepEqual(new Set(list.map((r) => r.id)), new Set([local, remote]));
+    assert.equal(cached.messages[0].content[0].text, d.server.root.body);
+    assert.equal(d.server.authentications, checks);
+  } finally {
+    release.resolve();
+    await updating;
+  }
+});
+
+test("an imported read overlaps the compaction export without opening a partial projection", async (t) => {
+  const { d, id, turn } = await frozenDelivery(t, "codex");
+  await turn("Verify the recovered reply");
+  const before = (await d.inputs()).length;
+  const checks = d.server.checks.length;
+  const proofs = d.server.prepared.length;
+
+  // Pause the real download between its syncing marker and final member check.
+  const cache = d.cache;
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const authenticate = cache.authenticated.bind(cache);
+  t.mock.method(cache, "authenticated", async () => {
+    if (cache.syncingChannelIds().includes(channelId)) {
+      entered.resolve();
+      await release.promise;
+    }
+    return authenticate();
+  });
+  const path = cache.threadFilePath.bind(cache);
+  const opened = [];
+  t.mock.method(cache, "threadFilePath", (threadId) => {
+    if (threadId === id)
+      opened.push(cache.syncingChannelIds().includes(channelId));
+    return path(threadId);
+  });
+
+  const pending = await d.cmd("compact", {
+    threadId: id,
+    requestId: randomUUID(),
+  });
+  await entered.promise;
+  let reading;
+  try {
+    assert.equal((await cache.readChannelMeta(channelId)).status, "syncing");
+    reading = d.cmd("read", { threadId: id });
+  } finally {
+    release.resolve();
+  }
+  const view = await reading;
+  assert.equal(view.history[0].metadata.thread_id, id);
+  assert.ok(opened.length > 0 && opened.every((syncing) => !syncing));
+  const result = await until(async () =>
+    (await d.cmd("read", { threadId: id })).compactions.find(
+      (c) => c.id === pending.id && c.state !== "running",
+    ),
+  );
+  assert.equal(result.state, "completed", result.error);
+  assert.equal((await d.inputs()).length, before + 1);
+  assert.equal(d.server.checks.length, checks + 1);
+  assert.equal(d.server.prepared.length, proofs + 1);
 });
 
 test("losing the earlier source proof blocks manual compaction of a recovered native session", async (t) => {

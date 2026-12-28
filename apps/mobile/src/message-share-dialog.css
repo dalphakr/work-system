@@ -141,8 +141,7 @@ html:not([data-input="keyboard"]) .m-message-share > header button:focus {
 }
 :root[data-platform="ios"] .m-message-share .m-shared .f-avatar {
   color: var(--m-ink-nav);
-  /* biome-ignore lint/complexity/noImportantStyles: The shared Avatar sets its initials size inline. */
-  font-size: 11px !important;
+  font-size: 11px;
 }
 :root[data-platform="ios"] .m-message-share .m-shared strong {
   overflow: hidden;

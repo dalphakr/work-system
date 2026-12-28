@@ -771,11 +771,10 @@ html[data-text="large"] .m-thread-panel .f-row2 .l1 > b {
   height: min(1.125rem, 27px);
 }
 .m-stream .m-reply-faces > .f-avatar {
-  /* Avatar supplies its default size inline. Only the reply stack scales. */
+  /* Only the reply stack scales with the reader’s text size. */
   min-width: min(1.25rem, 30px);
   min-height: min(1.25rem, 30px);
-  /* biome-ignore lint/complexity/noImportantStyles: Override the shared avatar's inline initials only inside reply stacks. */
-  font-size: min(0.5625rem, 13.5px) !important;
+  font-size: min(0.5625rem, 13.5px);
   font-weight: 600;
   letter-spacing: 0;
 }
