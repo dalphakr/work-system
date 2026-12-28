@@ -115,6 +115,20 @@ function setSyncResult(
     };
   });
 }
+type RecoveryReader = { session: Session; command: typeof callCommand };
+type PostSender =
+  | typeof callCommand
+  | { current: () => RecoveryReader | undefined };
+
+// Only this pre-dispatch cancellation is safe for another waiting reader to retry.
+class RecoveryStopped extends Error {
+  readonly post: LocalPost;
+  constructor(post: LocalPost) {
+    super("The conversation closed before sending.");
+    this.post = post;
+  }
+}
+
 type PostSync = { accepted: Promise<void>; reconciled: Promise<void> };
 const activeSends = new Map<string, PostSync>();
 
@@ -135,15 +149,21 @@ export function discardFailedPost(session: Session, id: string) {
 
 export function syncPost(
   session: Session,
-  command: typeof callCommand,
+  sender: PostSender,
   post: LocalPost,
   onSaved: () => Promise<void>,
   waitFor: keyof PostSync = "reconciled",
-) {
+): Promise<void> {
   const key = sendKey(session, post.id);
   const sending = activeSends.get(key);
-  if (sending) return sending[waitFor];
-  const accepted = sendPost(session, command, post);
+  if (sending) {
+    return sending[waitFor].catch((error: unknown) => {
+      if (!(error instanceof RecoveryStopped)) throw error;
+      if (typeof sender !== "function" && !sender.current()) throw error;
+      return syncPost(session, sender, error.post, onSaved, waitFor);
+    });
+  }
+  const accepted = sendPost(session, sender, post);
   const reconciled = accepted.then(async () => {
     // Keep the same local row until active lists have read back the saved ID.
     await onSaved().catch(() => {});
@@ -158,12 +178,16 @@ export function syncPost(
   return result[waitFor];
 }
 
-async function sendPost(
-  session: Session,
-  command: typeof callCommand,
-  post: LocalPost,
-) {
+async function sendPost(session: Session, sender: PostSender, post: LocalPost) {
   if (post.state === "failed") await setSyncResult(session, post.id, "pending");
+  // Recovery may outlive a reader while IndexedDB commits the retry.
+  const command =
+    typeof sender === "function" ? sender : sender.current()?.command;
+  if (!command) {
+    if (post.state === "failed")
+      await setSyncResult(session, post.id, "failed", post.error);
+    throw new RecoveryStopped(post);
+  }
   try {
     const access = {
       expectedMemberId: session.member.id,
@@ -200,12 +224,15 @@ async function sendPost(
 }
 
 export async function recoverLocalPosts(
-  session: Session,
-  command: typeof callCommand,
+  current: () => RecoveryReader | undefined,
   onSaved: () => Promise<void>,
 ) {
+  const session = current()?.session;
+  if (!session) return;
   for (const post of await localPosts(session)) {
-    if (post.state !== "synced")
-      await syncPost(session, command, post, onSaved).catch(() => {});
+    if (post.state === "synced") continue;
+    const reader = current();
+    if (!reader) return;
+    await syncPost(reader.session, { current }, post, onSaved).catch(() => {});
   }
 }
