@@ -21,6 +21,8 @@ feedback = recording or os.environ.get("MOBILE_STUDY") == "feedback"
 playback = os.environ.get("MOBILE_STUDY") == "playback"
 tests = Path(__file__).with_name("Activity.swift" if activity else "Playback.swift" if playback else "Feedback.swift" if feedback or context else "Reading.swift" if reading else "Keyboard.swift").read_text()
 extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ.get("EXTRA_SCREENS") else ""
+if os.environ.get("MOBILE_STUDY") == "rooms":
+    tests = Path(__file__).with_name("Rooms.swift").read_text()
 if recording:
     tests = "final class PhoneFlow: XCTestCase {\n" + tests[tests.index("    @MainActor\n    func testBSizeLimit"):tests.index("    @MainActor\n    func testDEditContext")] + "}\n"
 if context:
@@ -86,6 +88,16 @@ if reading:
   expect(selected(replies.threads)).toEqual([[first,true],[next,false]]);
   const channel=c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:scenario.channelId}));
   expect(selected(channel.threads)).toEqual([[first,true]]);"""
+if os.environ.get("MOBILE_STUDY") == "rooms":
+    checks = """  const exact = c.listDirect.output.parse(await scenario.owner(c.listDirect.name, {memberIds:[scenario.peerId,scenario.minaId]}));
+  expect(exact).toHaveLength(2);
+  const added = exact.find(group => group.groupName === "Budget review");
+  expect(added?.id).toBeTruthy();
+  const sent = c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:added?.id}));
+  expect(sent.threads.map(post => post.body)).toEqual(["This review has its own conversation."]);
+  const restored = c.listChannels.output.parse(await scenario.owner(c.listChannels.name, {})).find(channel => channel.name === "announcements");
+  expect(restored?.archived).toBe(false);
+  expect(replies.threads.filter(post => post.body.includes("The first column should stay visible."))).toHaveLength(1);"""
 if activity:
     setup = """  const count = async () => c.summary.output.parse(await scenario.owner(c.summary.name, {})).notifications;
   expect(await count()).toBeGreaterThan(0);"""
