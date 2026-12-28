@@ -61,7 +61,7 @@ type Cursor = z.infer<typeof contextCursor>;
 type Snapshot = z.infer<typeof contextCommands.assemble.output>;
 export type ContextPost = (name: string, input: unknown) => Promise<unknown>;
 const revisionWarning =
-  "Earlier answers are historical. They may refer to different wording.";
+  "Earlier answers are historical. They may reflect old wording. To recall a decision, prefer the user's latest explicit choice over conflicting assistant replies. Don't infer execution.";
 const unavailable = () =>
   new LocalError(
     "context_unavailable",
