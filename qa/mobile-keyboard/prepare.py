@@ -373,5 +373,5 @@ if os.environ.get("MOBILE_STUDY") == "geometry":
             #else
 ''' + original + '''
             #endif'''
-    code = code.replace('    private var menuAnchor: UIButton?', '    private var menuTrial = 0\\n    private var menuAnchor: UIButton?')
+    code = code.replace('    private var menuAnchor: UIButton?', '    private var menuTrial = 0\n    private var menuAnchor: UIButton?')
     chrome.write_text(code.replace(original,sample))
