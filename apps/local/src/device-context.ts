@@ -110,6 +110,7 @@ async function confirmHistory(
   post: ContextPost,
   target: { channelId: string; threadId?: string },
   saved: Pick<HistoryProof, "runId" | "answerId" | "accessId">,
+  sourceThreadIds?: string[],
 ) {
   const command = agentRunCommands.get;
   const result = command.output.safeParse(
@@ -118,6 +119,7 @@ async function confirmHistory(
       checkContextAccess: {
         runId: saved.runId,
         accessId: saved.accessId,
+        ...(sourceThreadIds && { sourceThreadIds }),
         channelId: target.channelId,
         threadId: target.threadId,
       },
@@ -128,7 +130,12 @@ async function confirmHistory(
     result.run === null &&
     result.items.length === 0 &&
     result.nextCursor === 0 &&
-    !result.hasMore
+    !result.hasMore &&
+    (!sourceThreadIds ||
+      (result.contextSources?.length === sourceThreadIds.length &&
+        result.contextSources.every(
+          (p, i) => p.private && p.threadId === sourceThreadIds[i],
+        )))
   );
 }
 
@@ -181,6 +188,37 @@ function digest(messages: CacheMessage[], corrected?: SideBoundary) {
     ? [messages, corrected.history.map((p) => p.postId)]
     : messages;
   return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+}
+
+function downloaded(
+  store: PrivateStore,
+  t: PrivateThread,
+  messages: CacheMessage[],
+) {
+  const { runs, unstarted } = store.harnessHistory(t.id);
+  const local = new Set(runs.flatMap((r) => [r.promptId, r.answerId]));
+  return messages.filter(
+    ({ metadata: m, content }) =>
+      !unstarted.has(m.thread_id) &&
+      !local.has(m.thread_id) &&
+      (m.thread_id !== t.id || t.imported) &&
+      content.some((p) => p.text.trim()),
+  );
+}
+
+// The assembly excludes the AI thread. A valid receipt cannot detect an
+// edit to a remote prompt when a native session is about to be compacted.
+export function matchesDownload(
+  store: PrivateStore,
+  t: PrivateThread,
+  fresh: Awaited<ReturnType<typeof remoteConversation>>,
+  expected: string,
+) {
+  return (
+    !fresh.side &&
+    fresh.root.parentThreadId === t.parentThreadId &&
+    digest(downloaded(store, t, fresh.messages)) === expected
+  );
 }
 
 export function replayableRuns(
@@ -354,6 +392,13 @@ export class DeviceContext {
   private dispatched = false;
   private reviewText?: string;
   private readonly reviewId?: string;
+  // The old aggregate cannot identify which prompt was edited. Label
+  // the recovered answers together without changing any source message.
+  get revisionNotice() {
+    return this.revisedPrefix
+      ? "Earlier answers are historical. Do not read them as replies to revised prompts."
+      : undefined;
+  }
   get reviewReference() {
     return this.reviewText;
   }
@@ -589,8 +634,11 @@ export class DeviceContext {
     );
   }
   get side(): SideBoundary | undefined {
-    const side =
-      this.authorized?.side ?? orderedSide(this.thread.side, this.sidePairs);
+    return this.visibleSide(
+      this.authorized?.side ?? orderedSide(this.thread.side, this.sidePairs),
+    );
+  }
+  private visibleSide(side?: SideBoundary) {
     if (!side) return undefined;
     const hidden = this.state.redacted(this.thread.id);
     for (const id of this.state.redacted(side.parentAiThreadId)) hidden.add(id);
@@ -613,6 +661,8 @@ export class DeviceContext {
     this.store.saveThread(this.thread, false);
   }
   private scrub() {
+    this.revisedPrefix = undefined;
+    this.intactParent = undefined;
     this.authorized = undefined;
     this.candidate = undefined;
     const t = this.thread;
@@ -626,7 +676,9 @@ export class DeviceContext {
           .map((p) => p.postId) ?? []),
       ]);
       if (t.side) {
-        const filtered = this.side;
+        // Persist the redacted boundary in server order. A delivery-only
+        // swap could otherwise reorder surviving prompts after a removal.
+        const filtered = this.visibleSide(t.side);
         if (filtered)
           t.side = {
             ...filtered,
@@ -655,6 +707,11 @@ export class DeviceContext {
     });
   }
   private projection?: HistoryProjection;
+  private revisedPrefix?: {
+    prefix: HistoryProjection;
+    latest: HistoryProjection;
+  };
+  private intactParent?: HistoryProjection;
   private candidate?: HistoryProjection;
   private authorized?: HistoryProjection;
   private readonly savedHistory?: HistoryProof;
@@ -698,7 +755,6 @@ export class DeviceContext {
         (id) => hidden.has(id) || (t.side && !visibleIds.has(id)),
       );
       if (
-        missing &&
         ids.every(
           (id) =>
             !this.withheld.has(id) &&
@@ -707,8 +763,33 @@ export class DeviceContext {
         !current.side?.history.some(
           (p) => p.role === "user" && !visibleIds.has(p.postId),
         )
+      ) {
+        if (missing) this.candidate = current;
+        else if (current.side && latest && !proof.restored)
+          this.intactParent = current;
+      }
+    } else if (
+      !t.side &&
+      proof.through &&
+      !proof.restored &&
+      current &&
+      latest &&
+      !this.state.redacted(t.id).size &&
+      !this.state.revised(t.id).size &&
+      this.remote.every(
+        ({ metadata: m }) =>
+          m.author === this.cache?.owner &&
+          m.visibility === "private" &&
+          !m.shared_from &&
+          (m.thread_id === t.id || m.parent_id === t.id),
       )
-        this.candidate = current;
+    ) {
+      // This is a new live projection, never a regrant. Its aggregate hash
+      // cannot identify which posts changed. Require independent answer
+      // versions from the last delivery before sealing it.
+      this.revisedPrefix = { prefix: current, latest };
+      this.state.discardMemory(t.id);
+      this.reset();
     }
     // Additions, as well as losses, change native history. A stable recovery
     // can use a delta once the new session has actually received its prefix.
@@ -754,6 +835,8 @@ export class DeviceContext {
     this.authorized = undefined;
     this.candidate = undefined;
     this.projection = undefined;
+    this.revisedPrefix = undefined;
+    this.intactParent = undefined;
     const t = this.thread;
     let authorizedSide = t.side;
     let raw: CacheMessage[] | undefined;
@@ -826,15 +909,7 @@ export class DeviceContext {
       authorizedSide,
       raw ?? this.remote,
     );
-    const { runs, unstarted } = this.store.harnessHistory(t.id);
-    const local = new Set(runs.flatMap((r) => [r.promptId, r.answerId]));
-    this.remote = this.remote.filter(
-      ({ metadata: m, content }) =>
-        !unstarted.has(m.thread_id) &&
-        !local.has(m.thread_id) &&
-        (m.thread_id !== t.id || t.imported) &&
-        content.some((p) => p.text.trim()),
-    );
+    this.remote = downloaded(this.store, t, this.remote);
     // A previously restored answer may be absent from the stored visible
     // subset. Its authenticated projection also participates in the order
     // check, so an old inverted native session cannot silently resume.
@@ -892,6 +967,7 @@ export class DeviceContext {
       Buffer.byteLength(this.external ?? "") +
       Buffer.byteLength(this.run.prompt) +
       Buffer.byteLength(this.pluginText(null)) +
+      Buffer.byteLength(this.revisionNotice ?? "") +
       Buffer.byteLength(this.reviewText ?? "");
     if (bytes > 4096 || this.thread.sessionId) return bytes > 4096;
     // Probe an uninspected catalog only for a substantial fresh replay.
@@ -920,6 +996,7 @@ export class DeviceContext {
         this.pluginText(
           this.thread.harness === "work-system" ? null : this.thread.sessionId,
         ),
+        this.revisionNotice,
         this.reviewText,
       ]
         .filter(Boolean)
@@ -975,7 +1052,7 @@ export class DeviceContext {
       !saved.replay ||
       !saved.frozen ||
       (saved.historyProof
-        ? !this.projection
+        ? !this.projection && !this.revisedPrefix
         : saved.replay.length || saved.frozen.length)
     )
       return false;
@@ -997,6 +1074,30 @@ export class DeviceContext {
       )
     )
       return false;
+    const revised = this.revisedPrefix;
+    if (revised) {
+      const { prefix, latest } = revised;
+      const prior = new Set(saved.replay);
+      // The output of the last delivery is absent from its own inputs.
+      // Require its exact synchronized echo as well as the completed binding.
+      if (
+        !prior.size ||
+        prior.size !== saved.replay.length ||
+        saved.frozen.length ||
+        prior.has(last.answerId) ||
+        prefix.answers.size !== prior.size ||
+        saved.replay.some((id) => !prefix.answers.has(id)) ||
+        latest.through !== last.answerId ||
+        latest.answers.size !== prior.size + 1 ||
+        admitted.size !== latest.answers.size ||
+        !this.store.delivery.finished(last.id) ||
+        this.store.parentSyncState(last.answerId) !== "synced" ||
+        this.store.parentSyncState(last.promptId) !== "synced" ||
+        !last.answer ||
+        latest.answers.get(last.answerId) !== last.answer
+      )
+        return false;
+    }
     // A frozen prefix can be sealed by a different completed delivery.
     // Neither an unrelated historical proof nor the latest cursor alone
     // can substitute for the other. Check both when the runs differ.
@@ -1017,13 +1118,60 @@ export class DeviceContext {
     // This checks the owner's completed run, destination, exact access ID,
     // all original source versions and subsequent tool dependencies. The
     // new assembly also carries these dependencies into the pre-send check.
-    const allowed = await confirmHistory(this.post, target, {
-      runId: last.id,
-      answerId: last.answerId,
-      accessId: cursor.accessId,
-    });
+    const allowed = await confirmHistory(
+      this.post,
+      target,
+      {
+        runId: last.id,
+        answerId: last.answerId,
+        accessId: cursor.accessId,
+      },
+      revised ? saved.replay : undefined,
+    );
     this.check();
-    return allowed && this.revision === this.state.revision(t.id);
+    if (!allowed || this.revision !== this.state.revision(t.id)) return false;
+    if (revised) this.projection = revised.latest;
+    return true;
+  }
+
+  // Losing a child delivery need not cost the frozen parent. Retry once
+  // with just its original, complete projection. The same live grant and
+  // final preflight as a later regrant must succeed before any text is used.
+  private isolateParent(denied: string[]) {
+    const parent = this.intactParent;
+    const proof = this.savedHistory;
+    const saved = this.state.read(this.thread.id)?.saved;
+    if (
+      !parent ||
+      !proof ||
+      !saved?.replay ||
+      !saved.cursor?.receipt ||
+      saved.frozen?.length !== 0 ||
+      saved.historyProof?.digest !== parent.digest ||
+      saved.ownerOnly ||
+      this.withheld.size ||
+      this.frozen.length ||
+      !this.store.delivery.finished(proof.runId) ||
+      !this.synced.has(proof.answerId) ||
+      !this.priorRuns.some(
+        (r) =>
+          r.id === proof.runId && r.answerId === proof.answerId && r.answer,
+      ) ||
+      denied.some(
+        (id) =>
+          id === proof.answerId ||
+          !this.synced.has(id) ||
+          parent.answers.has(id),
+      )
+    )
+      return false;
+    const prior = new Set(saved.replay);
+    const admitted = new Set(this.replay);
+    for (const id of parent.answers.keys())
+      if (!prior.has(id) || !admitted.has(id)) return false;
+    this.scrub();
+    this.candidate = parent;
+    return true;
   }
 
   private async assemble(
@@ -1075,6 +1223,8 @@ export class DeviceContext {
     )
       throw unavailable();
     if (unavailableAnswerIds?.length) {
+      if (cursor && next.receipt && this.isolateParent(unavailableAnswerIds))
+        return this.assemble(undefined, true);
       // An omitted dependent answer can still be in native history or a
       // saved local summary. A delta is insufficient after removing either.
       this.scrub();
@@ -1087,11 +1237,13 @@ export class DeviceContext {
     if (full && cursor && (!composition.mode || composition.mode === "delta"))
       return this.assemble(undefined, true);
     if (
+      this.revisedPrefix ||
       composition.mode === "rebuild" ||
       (cursor && !full && composition.mode === "full")
     ) {
       if (
-        composition.mode === "rebuild" &&
+        (composition.mode === "rebuild" ||
+          (this.revisedPrefix && composition.mode === "full")) &&
         cursor &&
         next.accessId &&
         next.receipt &&
@@ -1101,6 +1253,13 @@ export class DeviceContext {
         this.state.discardMemory(this.thread.id);
         this.reset();
       } else {
+        if (
+          cursor &&
+          next.receipt &&
+          unavailableAnswerIds?.length === 0 &&
+          this.isolateParent([])
+        )
+          return this.assemble(undefined, true);
         this.scrub();
         this.replay = [];
         this.frozen = [];
@@ -1475,6 +1634,25 @@ export class DeviceContext {
     let allowed = false;
     try {
       allowed = await currentProof(this.post, this.destination, cursor);
+      // The prepared receipt binds the answer versions and their sources.
+      // Owner prompts in the excluded AI thread need a separate live read.
+      if (allowed && this.revisedPrefix) {
+        if (!this.cache || !this.cacheDigest) throw unavailable();
+        const t = this.thread;
+        const fresh = await remoteConversation(this.cache, t.id, t.channelId);
+        const { latest } = this.revisedPrefix;
+        if (
+          !matchesDownload(this.store, t, fresh, this.cacheDigest) ||
+          historyProjection(
+            t,
+            this.cache,
+            undefined,
+            fresh.messages,
+            latest.through,
+          )?.digest !== latest.digest
+        )
+          throw unavailable();
+      }
       this.check();
     } catch (error) {
       this.check();

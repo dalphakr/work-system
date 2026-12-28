@@ -55,6 +55,7 @@ import {
   type ContextPost,
   DeviceContext,
   deviceContextFields,
+  matchesDownload,
   type PreparedStart,
   prepareDeviceStart,
   replayableRuns,
@@ -2704,7 +2705,11 @@ export class Agents {
     const promptFor = (sessionId?: string | null) =>
       this.store.retries.input(
         a.run,
-        [pluginContexts.text(sessionId), delivery.reviewReference]
+        [
+          pluginContexts.text(sessionId),
+          delivery.revisionNotice,
+          delivery.reviewReference,
+        ]
           .filter(Boolean)
           .join("\n"),
         sessionId ? undefined : location,
@@ -4642,8 +4647,9 @@ export class Agents {
     };
   }
   private async authorizedContext(t: PrivateThread) {
-    if (this.store.retries.checkpoints.read(t.id))
-      await this.cache?.authenticated();
+    const checkpoint = this.store.retries.checkpoints.read(t.id);
+    const imported = !t.side && checkpoint?.saved?.imported;
+    if (checkpoint) await this.cache?.authenticated();
     if (this.closed || this.cache?.closed) return false;
     if (this.store.rootSynced(t)) {
       if (!this.cache) return false;
@@ -4652,6 +4658,7 @@ export class Agents {
       if (this.closed || this.cache !== cache || cache.closed) return false;
       if (
         reconcileAuthenticated(this.store, t, fresh.messages, cache.owner) ||
+        (imported && !matchesDownload(this.store, t, fresh, imported)) ||
         this.store.thread(t.id).sessionId !== t.sessionId
       )
         throw new LocalError(
@@ -4672,7 +4679,25 @@ export class Agents {
       checkedItems(this.store, t.side, this.store.rootSynced(t)) !== t.side
     )
       return false;
-    return validateCheckpoint(this.store, t, this.cache?.call);
+    const verify = await validateCheckpoint(this.store, t, this.cache?.call);
+    const cache = this.cache;
+    if (!verify || !imported || !cache || !this.store.rootSynced(t))
+      return verify;
+    // Check again after adapter setup. Leave the prior proof intact so
+    // the next ordinary turn can rebuild from the changed conversation.
+    return async () => {
+      const fresh = await remoteConversation(cache, t.id, t.channelId);
+      if (
+        cache !== this.cache ||
+        !matchesDownload(this.store, t, fresh, imported)
+      )
+        throw new LocalError(
+          "history_changed",
+          "The conversation changed before compaction.",
+          409,
+        );
+      return typeof verify === "function" ? verify() : verify;
+    };
   }
   private async runCompaction(
     t: PrivateThread,

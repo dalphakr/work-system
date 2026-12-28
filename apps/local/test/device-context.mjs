@@ -270,6 +270,15 @@ async function device(t, kind) {
         items: [],
         nextCursor: 0,
         hasMore: false,
+        ...(server.sources &&
+          input.checkContextAccess.sourceThreadIds && {
+            contextSources: server.sources.map((threadId) => ({
+              threadId,
+              author: "Fixture",
+              private: true,
+              preview: "Never replay a journal preview",
+            })),
+          }),
         ...(!server.legacy && {
           contextAccessAllowed:
             !server.denied &&
@@ -3372,7 +3381,7 @@ test("a restored inverted side projects only confirmed posts, keeps a same-ID it
   );
 });
 
-async function restartDelivery(t, kind, { side = false } = {}) {
+async function restartDelivery(t, kind, { side = false, echoes = false } = {}) {
   const d = await device(t, kind);
   const { root, prompt, answer, middle } = remoteTurn(d);
   const parent = randomUUID();
@@ -3413,13 +3422,26 @@ async function restartDelivery(t, kind, { side = false } = {}) {
       prompt: "Prior local request",
     }),
   );
-  d.synced(first);
+  const finish = (run, offset) => {
+    if (!echoes) return d.synced(run);
+    const earlier = d.server.posts;
+    synchronize(d, run);
+    d.server.root = root;
+    for (const [i, post] of d.server.posts.entries())
+      post.createdAt = new Date(Date.parse(asOf) + offset + i).toISOString();
+    d.server.posts = [...earlier, ...d.server.posts];
+  };
+  finish(first, 10);
   assert.ok(d.store.retries.checkpoints.read(root.id).saved.historyProof);
   process.env.WS_CONTEXT_ANSWER = "Child's separate status";
   const last = await d.reply(root.id, "Last request before restart");
-  d.synced(last);
+  finish(last, 20);
   const checkpoint = d.store.retries.checkpoints.read(root.id).saved;
-  assert.equal(checkpoint.historyProof.runId, first.id);
+  assert.equal(
+    checkpoint.historyProof.runId,
+    echoes && !side ? last.id : first.id,
+  );
+  if (echoes) d.server.sources = checkpoint.replay;
   await d.restart();
   d.server.restart = true;
   d.server.version = 2;
@@ -3482,6 +3504,7 @@ test("a cold main replay checks the prior prefix in recorded order and sends the
     await restartDelivery(t, "codex");
   const prior = d.store.retries.checkpoints.read(root.id).saved.historyProof;
   const fresh = await send("Recover the main thread");
+  assert.doesNotMatch(JSON.stringify(fresh), /Earlier answers are historical/);
   assertTurn(
     fresh,
     prompt.body,
@@ -3581,4 +3604,183 @@ test("upgrading after an old reader restored a raw prefix keeps only its verifie
   assert.ok(
     !JSON.stringify(await send("Lose the old source")).includes(answer.body),
   );
+});
+
+for (const kind of ["codex", "claude", "work-system"]) {
+  test(
+    kind +
+      ": revised live prompts retain independently verified answers in a fresh session",
+    async (t) => {
+      const { d, root, prompt, middle, answer, first, last, send } =
+        await restartDelivery(t, kind, { echoes: true });
+      const state = d.store.retries.checkpoints;
+      const previous = state.read(root.id).saved;
+      prompt.body = "Revised private request";
+      middle.body = "Second amended detail";
+      const fresh = await send("Continue the decision");
+      assertTurn(
+        fresh,
+        prompt.body,
+        middle.body,
+        answer.body,
+        first.prompt,
+        first.answer,
+        last.prompt,
+        last.answer,
+        "Continue the decision",
+      );
+      assert.equal(
+        count(JSON.stringify(fresh), "Earlier answers are historical."),
+        1,
+      );
+      assert.doesNotMatch(
+        JSON.stringify(fresh),
+        /Imported question|Unrelated slot|journal preview/,
+      );
+      assert.ok(!fresh.some((r) => r.method === "thread/resume" || r.resume));
+      assert.deepEqual(
+        d.server.checks.map((c) => c.checkContextAccess.sourceThreadIds),
+        [[answer.id, first.answerId]],
+      );
+      assert.equal(state.redacted(root.id).size, 0);
+      assert.notEqual(
+        state.read(root.id).saved.historyProof.digest,
+        previous.historyProof.digest,
+      );
+      assert.equal(
+        state.read(root.id).saved.historyProof.through,
+        last.answerId,
+      );
+      assert.ok(d.server.prepared.at(-1).cursor.accessId);
+      const next = await send("Resume after verification");
+      assert.doesNotMatch(
+        JSON.stringify(next),
+        /Earlier answers are historical/,
+      );
+      if (kind === "codex")
+        assert.deepEqual(
+          next.map((m) => m.method),
+          ["thread/resume", "input"],
+        );
+      if (kind === "claude") assert.ok(next[0].resume);
+      assert.equal(
+        count(JSON.stringify(next), answer.body),
+        kind === "work-system" ? 1 : 0,
+      );
+    },
+  );
+}
+
+for (const loss of [
+  "unsupported",
+  "incomplete",
+  "duplicate",
+  "missing",
+  "denied",
+  "replaced answer",
+  "late edit",
+]) {
+  test(`revised prompts cannot carry prior answers after ${loss}`, async (t) => {
+    const { d, prompt, answer, first, last, send } = await restartDelivery(
+      t,
+      "codex",
+      { echoes: true },
+    );
+    prompt.body = "Changed private prompt";
+    if (loss === "unsupported") delete d.server.sources;
+    if (loss === "incomplete") d.server.sources = [answer.id];
+    if (loss === "duplicate") d.server.sources = [answer.id, answer.id];
+    if (loss === "missing")
+      d.server.posts = d.server.posts.filter((p) => p.id !== answer.id);
+    if (loss === "denied") d.server.missing = answer.id;
+    if (loss === "replaced answer") {
+      answer.body = "Replacement answer";
+      d.server.deniedRuns.add(last.id);
+    }
+    if (loss === "late edit")
+      d.server.onPrepare = () => {
+        prompt.body = "Changed again";
+      };
+    const rows = await send(
+      "Check live evidence",
+      loss === "late edit" ? "failed" : "completed",
+    );
+    for (const text of [
+      "Imported response",
+      "Replacement answer",
+      first.answer,
+      last.answer,
+    ])
+      assert.ok(!JSON.stringify(rows).includes(text), text);
+    assert.ok(!rows.some((r) => r.method === "thread/resume"));
+    if (loss === "late edit")
+      assert.ok(
+        !rows.some((r) => ["input", "thread/inject_items"].includes(r.method)),
+      );
+  });
+}
+
+test("a denied child answer leaves just the independently proven frozen parent at first delivery", async (t) => {
+  const { d, root, prompt, middle, answer, first, last, send } =
+    await restartDelivery(t, "codex", { side: true });
+  d.server.missing = last.answerId;
+  d.server.deniedRuns.add(last.id);
+  const rows = await send("Ask about the parent");
+  assertTurn(
+    rows,
+    prompt.body,
+    middle.body,
+    answer.body,
+    sideMarker,
+    first.prompt,
+    last.prompt,
+    "Ask about the parent",
+  );
+  for (const text of [first.answer, last.answer])
+    assert.ok(!JSON.stringify(rows).includes(text));
+  assert.deepEqual(d.calls.at(-1).replayAnswerIds, [answer.id]);
+  assert.equal(d.server.checks.at(-1).checkContextAccess.runId, first.id);
+  assert.equal(
+    d.store.retries.checkpoints.read(root.id).saved.historyProof.restored,
+    true,
+  );
+  assert.deepEqual(
+    (await send("Continue the child")).map((m) => m.method),
+    ["thread/resume", "input"],
+  );
+  d.server.deniedRuns.add(first.id);
+  assert.ok(
+    !JSON.stringify(await send("Revoke parent proof")).includes(answer.body),
+  );
+});
+
+test("a changed live prefix stops manual compaction and can still rebuild on the next turn", async (t) => {
+  const { d, root, prompt, answer, send } = await restartDelivery(t, "codex", {
+    echoes: true,
+  });
+  // Keep the original raw order and a valid warm cursor. Change only
+  // the remote prompt after the first read, while validating the cursor.
+  delete answer.replayPromptKey;
+  d.server.restart = false;
+  d.server.version = 1;
+  const before = (await d.inputs()).length;
+  d.server.beforeAssembly = () => {
+    prompt.body = "Updated before compaction";
+  };
+  const pending = await d.cmd("compact", {
+    threadId: root.id,
+    requestId: randomUUID(),
+  });
+  const result = await until(async () =>
+    (await d.cmd("read", { threadId: root.id })).compactions.find(
+      (c) => c.id === pending.id && c.state !== "running",
+    ),
+  );
+  assert.equal(result.state, "failed");
+  assert.equal((await d.inputs()).length, before);
+  assert.equal(d.store.retries.checkpoints.redacted(root.id).size, 0);
+  assert.equal(prompt.body, "Updated before compaction");
+  answer.replayPromptKey = prompt.replayPromptKey;
+  const fresh = await send("Use the revised prefix");
+  assertTurn(fresh, prompt.body, answer.body);
 });
