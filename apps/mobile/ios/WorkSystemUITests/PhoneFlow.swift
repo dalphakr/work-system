@@ -343,8 +343,13 @@ private final class Phone {
     }
 
     func openOrders() throws -> XCUIElement {
+        let orders = wait(button("orders, Table"), "Orders table in the sales schema")
+        XCTAssertTrue(orders.wait(for: \.isHittable, toEqual: true, timeout: 8))
         try checkpoint("next-rows")
-        tap("orders")
+        orders.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        // Confirm navigation separately from the server response without
+        // snapshotting hundreds of WebKit cells while the grid is loading.
+        wait(app.navigationBars.buttons["mobile.action.0"].firstMatch, "Table discussion control")
         try checkpoint("rows", timeout: 85)
         return firstOrder()
     }
