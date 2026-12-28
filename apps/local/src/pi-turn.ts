@@ -28,6 +28,7 @@ import {
   groundedSummary,
   inputLimit,
   instructionTokens,
+  limitReplayOutput,
   messageTokens,
   referenceMessages,
   savedTokens,
@@ -430,6 +431,9 @@ function newAgent(
   /** The tools each model request carries, when the run holds back some of its tools. */
   offered?: (tools: Tool[]) => Tool[],
 ) {
+  // Direct requests pay for the final tool schemas and live messages even
+  // when no imported history fits. Never substitute the fallback window.
+  const window = connection.model.contextWindow;
   const plan = connection.chatGPTPlan ? turn : undefined;
   const searches = plan?.record;
   return new Agent({
@@ -513,7 +517,9 @@ function newAgent(
             };
           },
         }
-      : {}),
+      : window
+        ? { onPayload: (raw: unknown) => limitReplayOutput(raw, window) }
+        : {}),
   });
 }
 

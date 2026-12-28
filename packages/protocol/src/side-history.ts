@@ -52,6 +52,9 @@ export const sidePassage = z.discriminatedUnion("kind", [
 ]);
 export type SideManifest = z.output<typeof sideManifest>;
 export type SidePassage = z.output<typeof sidePassage>;
+export const frozenReplyPairs = z
+  .array(z.object({ promptId: id, answerId: id }))
+  .max(4096);
 export const getSideHistory = defineCommand({
   name: "aiThread.getSideHistory",
   description:
@@ -64,6 +67,7 @@ export const getSideHistory = defineCommand({
         baseRunId: z.uuid().nullable(),
         beforePromptId: id.nullable(),
         history: z.array(sidePassage),
+        replyPairs: frozenReplyPairs.optional(),
         external: sideExternal.optional(),
       })
       .nullable(),

@@ -11,21 +11,26 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { CommandContext } from "../../registry.ts";
 
-// Use this same relation for the timeline order and its cursor. The caller authorizes the parent.
+// The timeline and its cursor select one authorized parent. Replay selects
+// only already authorized answer IDs, possibly under many posting parents.
 export function confirmedReplyPairs(
   ctx: CommandContext,
-  parentThreadId: string,
+  selection: string | { answerIds: readonly string[] },
 ) {
   const parent = sql<string>`coalesce(${runs.parentThreadId},${runs.threadId})`;
   const scope = and(
     eq(runs.ownerId, ctx.actor.memberId),
     eq(runs.workspaceId, ctx.actor.workspaceId),
-    eq(parent, parentThreadId),
+    typeof selection === "string"
+      ? eq(parent, selection)
+      : sql`${runs.answerId} = any(array(select jsonb_array_elements_text(${JSON.stringify(selection.answerIds)}::jsonb)))`,
   );
   const queue = ctx.db
     .select({
       promptId: sql<string>`${queuedPrompts.promptId}`.as("prompt_id"),
       answerId: runs.answerId,
+      parentId: parent.as("posting_parent"),
+      threadId: runs.threadId,
     })
     .from(queuedPrompts)
     .innerJoin(runs, eq(runs.id, queuedPrompts.runId))
@@ -34,6 +39,8 @@ export function confirmedReplyPairs(
     .select({
       promptId: sql<string>`${reservations.promptId}::text`.as("prompt_id"),
       answerId: runs.answerId,
+      parentId: parent.as("posting_parent"),
+      threadId: runs.threadId,
     })
     .from(reservations)
     .innerJoin(
@@ -54,7 +61,7 @@ export function confirmedReplyPairs(
       and(
         scope,
         eq(reservations.turnBound, true),
-        eq(reservations.parentThreadId, parentThreadId),
+        eq(reservations.parentThreadId, parent),
         eq(reservations.threadId, runs.threadId),
         eq(reservations.memberId, runs.ownerId),
         eq(reservations.workspaceId, runs.workspaceId),
@@ -67,14 +74,15 @@ export function confirmedReplyPairs(
     .select({
       promptId: sql<string>`${prompt.id}`.as("prompt_id"),
       answerId: sql<string>`${answer.id}`.as("answer_id"),
+      threadId: pairs.threadId,
     })
     .from(pairs)
     .innerJoin(prompt, eq(prompt.id, pairs.promptId))
     .innerJoin(answer, eq(answer.id, pairs.answerId))
     .where(
       and(
-        eq(prompt.parentThreadId, parentThreadId),
-        eq(answer.parentThreadId, parentThreadId),
+        eq(prompt.parentThreadId, pairs.parentId),
+        eq(answer.parentThreadId, pairs.parentId),
         eq(prompt.channelId, answer.channelId),
         eq(prompt.createdAt, answer.createdAt),
         eq(prompt.authorId, ctx.actor.memberId),

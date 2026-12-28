@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { CacheMessage, ConversationCache } from "./conversation-cache.ts";
 import { LocalError } from "./http.ts";
 import type { PrivateStore, PrivateThread } from "./private-store.ts";
+import { orderReplies, type ReplyPair } from "./replay-order.ts";
 import {
   captureBoundary,
   remoteConversation,
@@ -276,16 +277,18 @@ export function freezeSide(store: PrivateStore, id: string) {
         author: "", // Display names in the mirror are never proof of identity.
         agent: p.agent,
         posted_at: p.postedAt,
+        edited_at: p.editedAt ?? null,
         visibility: p.visibility,
         kind: p.agent ? "answer" : "prompt",
       },
     }),
   );
   const frozen = captureBoundary(store, parent, cache);
-  const remoteIds = new Set(cache.map((m) => m.metadata.thread_id));
+  const remote = new Map(cache.map((m) => [m.metadata.thread_id, m.metadata]));
   return (
     current: PrivateThread,
     authorized: CacheMessage[] | undefined,
+    pairs: ReplyPair[] = [],
   ): SideBoundary => {
     if (
       !store.hasThread(id) ||
@@ -306,9 +309,6 @@ export function freezeSide(store: PrivateStore, id: string) {
       frozen.history.slice(0, inheritedCount),
       current.side?.history ?? [],
     );
-    const inheritedByKey = new Map(
-      inherited.history.map((p) => [passageKey(p), p]),
-    );
     const posted = new Map(
       authorized?.map((m) => [
         m.metadata.thread_id,
@@ -316,6 +316,7 @@ export function freezeSide(store: PrivateStore, id: string) {
           text: m.content.map((c) => c.text).join("\n"),
           authorId: m.metadata.author,
           role: m.role,
+          metadata: m.metadata,
         },
       ]),
     );
@@ -332,60 +333,75 @@ export function freezeSide(store: PrivateStore, id: string) {
       ),
     );
     const visible = new Set<string>();
-    const refs: typeof manifest.history = [];
-    const history = frozen.history
-      .filter((p, index) => {
-        if (
-          hidden.has(p.postId) ||
-          store.parentSyncState(p.postId) === "rejected"
-        )
-          return false;
-        const key = passageKey(p);
-        if (index < inheritedCount) return inheritedByKey.has(key);
-        const ref = manifest.history[index - inheritedCount];
-        if (!ref) return false;
-        const local = posts.get(p.postId);
-        if (local) {
-          // The same answer ID may have been reused by Retry. A completed
-          // intermediate item must never turn into a later final answer.
-          if (ref.kind === "item") {
-            if (
-              revised.has(local.run.id) ||
-              local.run.id !== ref.runId ||
-              ["failed", "interrupted"].includes(local.run.state)
-            )
-              return false;
-          } else if (
-            local.text !== p.text ||
-            (authorized &&
-              store.delivery.finished(local.run.id) &&
-              store.parentSyncState(p.postId) === "synced" &&
-              (p.role === "assistant"
-                ? store.remoteAnswer(
-                    local.run,
-                    posted.get(p.postId)?.text ?? "",
-                  )
-                : posted.get(p.postId)?.text) !== p.text)
-          )
-            return false;
-        } else {
-          const post = posted.get(p.postId);
+    const parts: { post: Passage; ref: (typeof manifest.history)[number] }[] =
+      [];
+    for (const [index, p] of frozen.history.slice(inheritedCount).entries()) {
+      if (
+        hidden.has(p.postId) ||
+        store.parentSyncState(p.postId) === "rejected"
+      )
+        continue;
+      const key = passageKey(p);
+      const ref = manifest.history[index];
+      if (!ref) continue;
+      const local = posts.get(p.postId);
+      if (local) {
+        // The same answer ID may have been reused by Retry. A completed
+        // intermediate item must never turn into a later final answer.
+        if (ref.kind === "item") {
           if (
-            !remoteIds.has(p.postId) ||
-            post?.text !== p.text ||
-            post.role !== p.role
+            revised.has(local.run.id) ||
+            local.run.id !== ref.runId ||
+            ["failed", "interrupted"].includes(local.run.state)
           )
-            return false;
-          p.authorId = post.authorId || undefined;
-        }
-        refs.push(ref);
-        visible.add(key);
-        return true;
-      })
-      .map((p) => inheritedByKey.get(passageKey(p)) ?? p);
+            continue;
+        } else if (
+          local.text !== p.text ||
+          (authorized &&
+            store.delivery.finished(local.run.id) &&
+            store.parentSyncState(p.postId) === "synced" &&
+            (p.role === "assistant"
+              ? store.remoteAnswer(local.run, posted.get(p.postId)?.text ?? "")
+              : posted.get(p.postId)?.text) !== p.text)
+        )
+          continue;
+      } else {
+        const post = posted.get(p.postId);
+        const prior = remote.get(p.postId);
+        if (
+          !prior ||
+          post?.text !== p.text ||
+          post.role !== p.role ||
+          prior.parent_id !== post.metadata.parent_id ||
+          prior.posted_at !== post.metadata.posted_at ||
+          prior.edited_at !== (post.metadata.edited_at ?? null) ||
+          prior.visibility !== post.metadata.visibility
+        )
+          continue;
+        p.authorId = post.authorId || undefined;
+      }
+      parts.push({ post: p, ref });
+      visible.add(key);
+    }
+    // Exchange only surviving mirrored posts. Carry the corresponding
+    // upload references with them, keeping native events in their slots.
+    const ordered = orderReplies(parts, pairs, ({ ref }) =>
+      ref.kind === "post" && remote.has(ref.postId) && !posts.has(ref.postId)
+        ? ref.postId
+        : undefined,
+    );
+    const history = [
+      ...inherited.history.filter(
+        (p) =>
+          !hidden.has(p.postId) &&
+          store.parentSyncState(p.postId) !== "rejected",
+      ),
+      ...ordered.map((part) => part.post),
+    ];
     const latest = runs.at(-1);
     const intact =
       inherited.intact &&
+      ordered === parts &&
       history.length === frozen.history.length &&
       latest?.id === frozen.runId &&
       current.sessionId === frozen.parentSessionId &&
@@ -398,7 +414,7 @@ export function freezeSide(store: PrivateStore, id: string) {
       {
         ...frozen,
         history,
-        manifest: { ...manifest, history: refs },
+        manifest: { ...manifest, history: ordered.map((part) => part.ref) },
         activeHistory: frozen.activeHistory.filter((p) =>
           visible.has(passageKey(p)),
         ),
@@ -482,7 +498,7 @@ export class PreparedSides {
         store.hasThread(id)
       )
         throw expired();
-      frozen = (current, authorized) => {
+      frozen = (current, authorized, pairs = []) => {
         if (
           !authorized ||
           store.hasThread(id) ||
@@ -492,13 +508,15 @@ export class PreparedSides {
         const versions = new Map(
           authorized.map((m) => [m.metadata.thread_id, m]),
         );
-        const messages = first.messages.filter((m) => {
+        const messages = first.rows.filter((m) => {
           const now = versions.get(m.metadata.thread_id);
           return (
             now &&
             now.role === m.role &&
             now.metadata.author === m.metadata.author &&
             now.metadata.edited_at === m.metadata.edited_at &&
+            now.metadata.posted_at === m.metadata.posted_at &&
+            now.metadata.visibility === m.metadata.visibility &&
             now.metadata.parent_id === m.metadata.parent_id &&
             now.content.map((c) => c.text).join("\n") ===
               m.content.map((c) => c.text).join("\n")
@@ -511,7 +529,11 @@ export class PreparedSides {
             current.side.history,
           ).history,
         };
-        return captureBoundary(store, { ...current, side }, messages);
+        return captureBoundary(
+          store,
+          { ...current, side },
+          orderReplies(messages, pairs, (m) => m.metadata.thread_id),
+        );
       };
     }
     if (this.entries.size >= 8) {

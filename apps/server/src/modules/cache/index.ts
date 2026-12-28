@@ -34,6 +34,7 @@ import type { z } from "zod";
 import { postTimes } from "../../post-times.ts";
 import type { CommandContext, Registry } from "../../registry.ts";
 import { requested } from "../agent-runs/context-sources.ts";
+import { annotateReplay } from "../agent-runs/replay-pairs.ts";
 import { cachedChannel } from "../context/channel-cache.ts";
 import { hasAddress } from "../context/conversation-content.ts";
 import { channelScope, watermark } from "../context/data.ts";
@@ -261,6 +262,7 @@ async function resolveReadableSources(
 async function buildExportEntries(
   ctx: CommandContext,
   candidates: readonly Thread[],
+  replayThreadId?: string,
 ): Promise<CacheExportEntry[]> {
   // A page or delta can contain a readable reply without its parent.
   // Check those parents together with this page, without loading their text.
@@ -345,7 +347,7 @@ async function buildExportEntries(
     .map((r) => r.sourceThreadId as string);
   const readableSources = await resolveReadableSources(ctx, sourceIds);
 
-  return rows.map((row) => {
+  const entries = rows.map((row) => {
     const deleted = row.deletedAt !== null;
     const cloud = cloudAuthors(row.authorCloudAgentId, row.authorAgent);
     const isAnswer = row.agentPostKind === "answer";
@@ -403,6 +405,8 @@ async function buildExportEntries(
       post,
     };
   });
+  if (replayThreadId) await annotateReplay(ctx, replayThreadId, rows, entries);
+  return entries;
 }
 
 function eventStringField(
@@ -431,7 +435,7 @@ export function register(registry: Registry) {
   });
   registry.register(
     c.exportChannel,
-    async ({ channelId, cursor, limit }, ctx) => {
+    async ({ channelId, cursor, limit, replayThreadId }, ctx) => {
       const channel = await requireChannel(ctx, channelId);
       const mark = await watermark(ctx);
       const channelMeta = await buildChannelMeta(ctx, channel);
@@ -459,7 +463,7 @@ export function register(registry: Registry) {
 
       const hasMore = rawRows.length > limit;
       const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
-      const entries = await buildExportEntries(ctx, pageRows);
+      const entries = await buildExportEntries(ctx, pageRows, replayThreadId);
       await projectCacheLinks(ctx, entries, [context]);
       // The final row (or the entire page) may have failed the dependency
       // check. Advance past the rows scanned, never past only those returned.
@@ -482,7 +486,8 @@ export function register(registry: Registry) {
     },
   );
 
-  registry.register(c.listChanges, async ({ channelIds, cursor }, ctx) => {
+  registry.register(c.listChanges, async (input, ctx) => {
+    const { channelIds, cursor, replayThreadId } = input;
     const uniqueChannelIds = [...new Set(channelIds)];
     const mark = await watermark(ctx);
 
@@ -706,7 +711,11 @@ export function register(registry: Registry) {
             asc(threads.id),
           )
       : [];
-    const upsertPosts = await buildExportEntries(ctx, visibleRows);
+    const upsertPosts = await buildExportEntries(
+      ctx,
+      visibleRows,
+      replayThreadId,
+    );
     const visibleIdSet = new Set(upsertPosts.map((entry) => entry.post.id));
     for (const row of visibleRows)
       if (!visibleIdSet.has(row.id)) {

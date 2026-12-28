@@ -82,6 +82,12 @@ export const cacheExportEntry = z.object({
   rootId: id,
   authorId: id.nullable().optional(),
   agentPostKind: z.enum(["thread", "prompt", "answer"]).nullable().optional(),
+  // Owner replay only. Never part of cachePostLine or a live event.
+  replayPromptEdited: z.literal(true).optional(),
+  replayPromptKey: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
   sharedFromLocation: dataContextLocation.optional(),
   post: cachePostLine,
 });
@@ -121,6 +127,7 @@ export const cacheCommands = {
     input: z.object({
       channelId: id,
       cursor: cacheExportCursor.optional(),
+      replayThreadId: id.max(256).optional(),
       limit: z.number().int().min(1).max(500).default(200),
     }),
     output: z.object({
@@ -137,6 +144,7 @@ export const cacheCommands = {
       "List session cache changes, context updates, access revocations, and share visibility changes since a workspace sequence",
     input: z.object({
       channelIds: z.array(id).max(1000),
+      replayThreadId: id.max(256).optional(),
       cursor: z.number().int().nonnegative(),
     }),
     output: z.object({

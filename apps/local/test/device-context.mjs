@@ -90,6 +90,7 @@ createInterface({input:process.stdin}).on("line",line=>{
  if(m.method==="project/list")return reply({data:[],nextCursor:null});
  if(m.method==="turn/start"||m.method==="thread/compact/start"){
    log({method:"input",session,text:p.input});
+   if(mode==="refuse")return send({id:m.id,error:{code:-1,message:"Synthetic refusal"}});
    reply({turn:{id:turn}});
    notify("turn/started",{turn:{id:turn,status:"inProgress"}});
    if(mode==="hold")return;
@@ -176,7 +177,14 @@ async function device(t, kind) {
     for (const [key, value] of Object.entries(original))
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
-    await rm(dir, { recursive: true, force: true });
+    // Adapter registration can finish an atomic cache rename during teardown.
+    // Retry transient filesystem errors and still fail on a persistent leak.
+    await rm(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
   });
   const calls = [];
   const server = {
@@ -192,7 +200,8 @@ async function device(t, kind) {
   const snapshot = (cursor, full) => {
     const sequence = server.version;
     const mode =
-      sequence === 3 && cursor && cursor.sequence < 3
+      (sequence === 3 && cursor && cursor.sequence < 3) ||
+      (server.restart && cursor?.sequence === 1)
         ? "rebuild"
         : !cursor || full
           ? "full"
@@ -214,7 +223,7 @@ async function device(t, kind) {
         sequence,
         asOf,
         receipt: `receipt_${sequence}`,
-        ...(sequence !== 3 && { accessId }),
+        ...(sequence !== 3 && { accessId: server.accessId ?? accessId }),
       },
       composition: {
         parts: {
@@ -269,6 +278,15 @@ async function device(t, kind) {
         items: [],
         nextCursor: 0,
         hasMore: false,
+        ...(server.sources &&
+          input.checkContextAccess.sourceThreadIds && {
+            contextSources: server.sources.map((threadId) => ({
+              threadId,
+              author: "Fixture",
+              private: true,
+              preview: "Never replay a journal preview",
+            })),
+          }),
         ...(!server.legacy && {
           contextAccessAllowed:
             !server.denied &&
@@ -305,6 +323,12 @@ async function device(t, kind) {
         posts: [root, ...(server.posts ?? [])].map((p) => ({
           rootId: root.id,
           authorId: p.authorId ?? owner,
+          ...(input.replayThreadId === root.id &&
+            p.replayPromptKey && {
+              replayPromptKey: p.replayPromptKey,
+              replayPromptEdited: p.replayPromptEdited,
+              agentPostKind: p.agentPostKind,
+            }),
           post: {
             id: p.id,
             parent_id: p.parentThreadId,
@@ -3116,3 +3140,1208 @@ test("interrupting the original-delivery check cannot expose a returned frozen a
     !JSON.stringify(d.store.thread(id).side.history).includes(handover),
   );
 });
+
+function remoteTurn(d) {
+  const root = {
+    id: randomUUID(),
+    channelId,
+    authorId: owner,
+    authorAgent: null,
+    projectId: null,
+    parentThreadId: anchor,
+    agentPostKind: "thread",
+    createdAt: "2026-12-27T00:00:00.000Z",
+    deletedAt: null,
+    isPrivate: true,
+    body: "Imported thread title",
+    replyCount: 3,
+  };
+  d.server.root = root;
+  const reply = {
+    ...root,
+    parentThreadId: root.id,
+    createdAt: asOf,
+    replyCount: 0,
+    replayPromptKey: "1".repeat(64),
+    agentPostKind: "prompt",
+  };
+  const prompt = {
+    ...reply,
+    id: "ea002233-4455-4677-8899-aabbccddeeff",
+    body: "Imported question",
+  };
+  const answer = {
+    ...reply,
+    id: "01002233-4455-4677-8899-aabbccddeeff",
+    body: "Imported response",
+    agentPostKind: "answer",
+    authorAgent: "Assistant",
+  };
+  const middle = {
+    ...reply,
+    id: "55002233-4455-4677-8899-aabbccddeeff",
+    body: "Unrelated slot",
+    replayPromptKey: undefined,
+  };
+  d.server.posts = [answer, middle, prompt];
+  return { root, prompt, answer, middle };
+}
+
+function assertTurn(rows, ...words) {
+  const text = JSON.stringify(rows);
+  let previous = -1;
+  for (const word of words) {
+    assert.equal(count(text, word), 1, word);
+    const index = text.indexOf(word);
+    assert.ok(index > previous, word);
+    previous = index;
+  }
+}
+
+for (const kind of ["codex", "claude", "work-system"]) {
+  test(
+    kind +
+      ": imported turns are available immediately at side preparation and never expand at redemption",
+    async (t) => {
+      const d = await device(t, kind);
+      const { root, prompt, answer, middle } = remoteTurn(d);
+      const removed = {
+        ...middle,
+        id: randomUUID(),
+        body: "Removed before redemption",
+      };
+      d.server.posts.push(removed);
+      const ref = await d.cmd("start", {
+        ...d.agent(),
+        channelId,
+        remoteThreadId: root.id,
+        prompt: "First local request",
+      });
+      const first = await d.done(ref);
+      assertTurn(
+        await d.rows(),
+        prompt.body,
+        middle.body,
+        answer.body,
+        first.prompt,
+      );
+      const { handle } = await d.cmd("prepareSide", {
+        parentAiThreadId: root.id,
+        channelId,
+      });
+      const late = {
+        ...middle,
+        id: randomUUID(),
+        body: "Arrived after opening",
+      };
+      d.server.posts = [answer, middle, prompt, late];
+      const offset = (await d.rows()).length;
+      const child = await d.cmd("startSide", {
+        ...d.agent(),
+        channelId,
+        parentAiThreadId: root.id,
+        parentThreadId: root.id,
+        sideHandle: handle,
+        prompt: "New child only",
+      });
+      await d.done(child);
+      const { history, manifest } = d.store.thread(child.threadId).side;
+      const expected = [
+        prompt.id,
+        middle.id,
+        answer.id,
+        first.promptId,
+        first.answerId,
+      ];
+      for (const rows of [history, manifest.history])
+        assert.deepEqual(
+          rows.map((p) => p.postId),
+          expected,
+        );
+      const sent = (await d.rows()).slice(offset);
+      assertTurn(
+        sent,
+        prompt.body,
+        middle.body,
+        answer.body,
+        first.prompt,
+        first.answer,
+        sideMarker,
+        "New child only",
+      );
+      for (const skipped of [removed.body, late.body])
+        assert.ok(!JSON.stringify(sent).includes(skipped));
+      assert.ok(d.calls.at(-1).replayAnswerIds.includes(answer.id));
+    },
+  );
+}
+
+test("an old imported order forces one rebuild, then stable resume and fresh fallback preserve the correction", async (t) => {
+  const d = await device(t, "codex");
+  const { root, prompt, answer, middle } = remoteTurn(d);
+  delete answer.replayPromptKey;
+  await d.done(
+    await d.cmd("start", {
+      ...d.agent(),
+      channelId,
+      remoteThreadId: root.id,
+      prompt: "On an older server",
+    }),
+  );
+  assertTurn(await d.rows(), answer.body, middle.body, prompt.body);
+  answer.replayPromptKey = prompt.replayPromptKey;
+  const send = async (question) => {
+    const offset = (await d.rows()).length;
+    await d.reply(root.id, question);
+    return (await d.rows()).slice(offset);
+  };
+  const rebuilt = await send("After upgrade");
+  assert.equal(rebuilt[0].method, "thread/start");
+  assertTurn(rebuilt, prompt.body, middle.body, answer.body, "After upgrade");
+  assert.deepEqual(
+    (await send("Stable")).map((r) => r.method),
+    ["thread/resume", "input"],
+  );
+  process.env.WS_CONTEXT_MODE = "reject";
+  assertTurn(
+    await send("Recover"),
+    prompt.body,
+    middle.body,
+    answer.body,
+    "Recover",
+  );
+});
+
+test("a restored inverted side projects only confirmed posts, keeps a same-ID item and never rewrites the old snapshot", async (t) => {
+  const d = await device(t, "codex");
+  const { root, prompt, answer } = remoteTurn(d);
+  const parent = randomUUID();
+  root.parentThreadId = parent;
+  const runId = randomUUID();
+  d.server.posts = [];
+  const post = {
+    kind: "post",
+    sourceThreadId: parent,
+    createdAt: asOf,
+    authorId: owner,
+    editedAt: null,
+    revision: 1,
+  };
+  const history = [
+    { ...post, role: "assistant", postId: answer.id, runId, text: answer.body },
+    {
+      ...post,
+      kind: "item",
+      role: "assistant",
+      postId: answer.id,
+      runId,
+      seq: 1,
+      text: "Frozen commentary",
+    },
+    { ...post, role: "user", postId: prompt.id, text: prompt.body },
+  ];
+  d.server.side = {
+    parentAiThreadId: parent,
+    baseRunId: runId,
+    external: {
+      channelId,
+      threadId: anchor,
+      excludeThreadIds: [parent, root.id],
+    },
+    history,
+  };
+  await d.done(
+    await d.cmd("start", {
+      ...d.agent(),
+      channelId,
+      remoteThreadId: root.id,
+      prompt: "Before correction",
+    }),
+  );
+  assertTurn(
+    await d.rows(),
+    answer.body,
+    "Frozen commentary",
+    prompt.body,
+    sideMarker,
+  );
+  const before = (await d.rows()).length;
+  d.server.side.replyPairs = [{ promptId: prompt.id, answerId: answer.id }];
+  await d.reply(root.id, "Correct the reference");
+  const after = (await d.rows()).slice(before);
+  assert.equal(after[0].method, "thread/start");
+  assertTurn(
+    after,
+    prompt.body,
+    "Frozen commentary",
+    answer.body,
+    sideMarker,
+    "Correct the reference",
+  );
+  assert.deepEqual(
+    d.store.thread(root.id).side.history.map((p) => p.text),
+    history.map((p) => p.text),
+  );
+  const offset = (await d.rows()).length;
+  await d.reply(root.id, "Continue corrected history");
+  assert.deepEqual(
+    (await d.rows()).slice(offset).map((r) => r.method),
+    ["thread/resume", "input"],
+  );
+});
+
+async function restartDelivery(t, kind, { side = false, echoes = false } = {}) {
+  const d = await device(t, kind);
+  const { root, prompt, answer, middle } = remoteTurn(d);
+  const parent = randomUUID();
+  delete answer.replayPromptKey;
+  if (side) {
+    root.parentThreadId = parent;
+    d.server.posts = [];
+    const ref = (post, role) => ({
+      kind: "post",
+      sourceThreadId: parent,
+      role,
+      postId: post.id,
+      text: post.body,
+      authorId: owner,
+      createdAt: asOf,
+      editedAt: null,
+      revision: 1,
+      bodyHash: createHash("sha256").update(post.body).digest("hex"),
+      ...(role === "assistant" && { runId: randomUUID() }),
+    });
+    const prior = ref(answer, "assistant");
+    d.server.side = {
+      parentAiThreadId: parent,
+      baseRunId: prior.runId,
+      external: {
+        channelId,
+        threadId: anchor,
+        excludeThreadIds: [parent, root.id],
+      },
+      history: [prior, ref(middle, "user"), ref(prompt, "user")],
+    };
+  }
+  const first = await d.done(
+    await d.cmd("start", {
+      ...d.agent(),
+      channelId,
+      remoteThreadId: root.id,
+      prompt: "Prior local request",
+    }),
+  );
+  const finish = (run, offset) => {
+    if (!echoes) return d.synced(run);
+    const earlier = d.server.posts;
+    synchronize(d, run);
+    d.server.root = root;
+    for (const [i, post] of d.server.posts.entries())
+      post.createdAt = new Date(Date.parse(asOf) + offset + i).toISOString();
+    d.server.posts = [...earlier, ...d.server.posts];
+  };
+  finish(first, 10);
+  assert.ok(d.store.retries.checkpoints.read(root.id).saved.historyProof);
+  process.env.WS_CONTEXT_ANSWER = "Child's separate status";
+  const last = await d.reply(root.id, "Last request before restart");
+  finish(last, 20);
+  const checkpoint = d.store.retries.checkpoints.read(root.id).saved;
+  assert.equal(
+    checkpoint.historyProof.runId,
+    echoes && !side ? last.id : first.id,
+  );
+  if (echoes) d.server.sources = checkpoint.replay;
+  await d.restart();
+  d.server.restart = true;
+  d.server.version = 2;
+  if (side)
+    d.server.side.replyPairs = [{ promptId: prompt.id, answerId: answer.id }];
+  else answer.replayPromptKey = prompt.replayPromptKey;
+  const send = async (question, state) => {
+    const offset = (await d.rows()).length;
+    await d.reply(root.id, question, {}, state);
+    return (await d.rows()).slice(offset);
+  };
+  return { d, root, prompt, answer, middle, first, last, send };
+}
+
+for (const kind of ["codex", "claude", "work-system"]) {
+  test(
+    kind +
+      ": cold rebuild verifies the pre-upgrade frozen prefix and last delivery before replaying both generations",
+    async (t) => {
+      const { d, root, prompt, answer, middle, first, last, send } =
+        await restartDelivery(t, kind, { side: true });
+      const fresh = await send("Resume after restart");
+      assertTurn(
+        fresh,
+        prompt.body,
+        middle.body,
+        answer.body,
+        sideMarker,
+        first.prompt,
+        first.answer,
+        last.prompt,
+        last.answer,
+        "Resume after restart",
+      );
+      assert.ok(!fresh.some((r) => r.method === "thread/resume" || r.resume));
+      assert.deepEqual(
+        d.server.checks.map((r) => r.checkContextAccess.runId),
+        [first.id, last.id],
+      );
+      assert.equal(d.server.prepared.at(-1).cursor.sequence, 2);
+      assert.equal(d.store.retries.checkpoints.redacted(root.id).size, 0);
+      const stable = await send("Next stable turn");
+      if (kind === "codex")
+        assert.deepEqual(
+          stable.map((r) => r.method),
+          ["thread/resume", "input"],
+        );
+      if (kind === "claude") assert.ok(stable[0].resume);
+      assert.equal(
+        count(JSON.stringify(stable), answer.body),
+        kind === "work-system" ? 1 : 0,
+      );
+      assert.equal(d.server.checks.length, 2);
+    },
+  );
+}
+
+test("a cold main replay checks the prior prefix in recorded order and sends the corrected order once", async (t) => {
+  const { d, root, prompt, answer, middle, first, last, send } =
+    await restartDelivery(t, "codex");
+  const prior = d.store.retries.checkpoints.read(root.id).saved.historyProof;
+  const fresh = await send("Recover the main thread");
+  assert.doesNotMatch(JSON.stringify(fresh), /Earlier answers are historical/);
+  assertTurn(
+    fresh,
+    prompt.body,
+    middle.body,
+    answer.body,
+    first.prompt,
+    first.answer,
+    last.prompt,
+    last.answer,
+    "Recover the main thread",
+  );
+  assert.notEqual(
+    d.store.retries.checkpoints.read(root.id).saved.historyProof.digest,
+    prior.digest,
+  );
+  assert.deepEqual(
+    (await send("Next stable turn")).map((r) => r.method),
+    ["thread/resume", "input"],
+  );
+});
+
+for (const refusal of [
+  "prefix",
+  "latest",
+  "denied answer",
+  "edit",
+  "delete",
+  "missing proof",
+  "changed account",
+  "late withdrawal",
+]) {
+  test(`a cold rebuild cannot carry answers after ${refusal}`, async (t) => {
+    const { d, root, answer, first, last, send } = await restartDelivery(
+      t,
+      "codex",
+    );
+    if (refusal === "prefix") d.server.deniedRuns.add(first.id);
+    if (refusal === "latest") d.server.deniedRuns.add(last.id);
+    if (refusal === "denied answer") d.server.missing = answer.id;
+    if (refusal === "edit") answer.body = "New revision";
+    if (refusal === "delete")
+      d.server.posts = d.server.posts.filter((p) => p.id !== answer.id);
+    if (refusal === "missing proof")
+      d.store.db
+        .prepare(
+          "UPDATE device_context SET checkpoint=json_remove(checkpoint,'$.historyProof') WHERE thread_id=?",
+        )
+        .run(root.id);
+    if (refusal === "changed account") d.server.account = randomUUID();
+    if (refusal === "late withdrawal")
+      d.server.onPrepare = () => {
+        d.server.denied = true;
+      };
+    const blocked =
+      refusal === "changed account" || refusal === "late withdrawal";
+    const rows = await send(
+      "Revalidate this request",
+      blocked ? "failed" : "completed",
+    );
+    if (blocked)
+      assert.ok(
+        !rows.some((r) => ["input", "thread/inject_items"].includes(r.method)),
+      );
+    for (const value of ["Imported response", first.answer, last.answer])
+      assert.ok(!JSON.stringify(rows).includes(value), value);
+    assert.ok(!rows.some((r) => r.method === "thread/resume"));
+  });
+}
+
+test("upgrading after an old reader restored a raw prefix keeps only its verified answers", async (t) => {
+  const { d, root, prompt, answer, middle, first, last, send } =
+    await restartDelivery(t, "codex", { side: true });
+  delete d.server.side.replyPairs;
+  d.server.version = 3;
+  process.env.WS_CONTEXT_ANSWER = "After the first rebuild";
+  await send("Original rebuild");
+  d.server.version = 2;
+  d.server.restart = false;
+  const raw = await send("Old reader restoration");
+  assertTurn(raw, answer.body, middle.body, prompt.body);
+  assert.equal(
+    d.store.retries.checkpoints.read(root.id).saved.historyProof.restored,
+    true,
+  );
+  await d.restart();
+  d.server.side.replyPairs = [{ promptId: prompt.id, answerId: answer.id }];
+  const corrected = await send("Upgrade the restored session");
+  assertTurn(corrected, prompt.body, middle.body, answer.body, sideMarker);
+  for (const skipped of [first.answer, last.answer])
+    assert.ok(!JSON.stringify(corrected).includes(skipped));
+  assert.equal(d.server.checks.at(-1).checkContextAccess.runId, first.id);
+  assert.deepEqual(
+    (await send("Resume the corrected session")).map((m) => m.method),
+    ["thread/resume", "input"],
+  );
+  d.server.deniedRuns.add(first.id);
+  assert.ok(
+    !JSON.stringify(await send("Lose the old source")).includes(answer.body),
+  );
+});
+
+for (const kind of ["codex", "claude", "work-system"]) {
+  test(
+    kind +
+      ": revised live prompts retain independently verified answers in a fresh session",
+    async (t) => {
+      const { d, root, prompt, middle, answer, first, last, send } =
+        await restartDelivery(t, kind, { echoes: true });
+      const state = d.store.retries.checkpoints;
+      const previous = state.read(root.id).saved;
+      prompt.body = "Revised private request";
+      middle.body = "Second amended detail";
+      const fresh = await send("Continue the decision");
+      assertTurn(
+        fresh,
+        prompt.body,
+        middle.body,
+        answer.body,
+        first.prompt,
+        first.answer,
+        last.prompt,
+        last.answer,
+        "Continue the decision",
+      );
+      assert.equal(
+        count(JSON.stringify(fresh), "Earlier answers are historical."),
+        1,
+      );
+      assert.doesNotMatch(
+        JSON.stringify(fresh),
+        /Imported question|Unrelated slot|journal preview/,
+      );
+      assert.ok(!fresh.some((r) => r.method === "thread/resume" || r.resume));
+      assert.deepEqual(
+        d.server.checks.map((c) => c.checkContextAccess.sourceThreadIds),
+        [[answer.id, first.answerId]],
+      );
+      assert.equal(state.redacted(root.id).size, 0);
+      assert.notEqual(
+        state.read(root.id).saved.historyProof.digest,
+        previous.historyProof.digest,
+      );
+      assert.equal(
+        state.read(root.id).saved.historyProof.through,
+        last.answerId,
+      );
+      assert.ok(d.server.prepared.at(-1).cursor.accessId);
+      const next = await send("Resume after verification");
+      assert.equal(
+        count(JSON.stringify(next), "Earlier answers are historical."),
+        kind === "work-system" ? 1 : 0,
+      );
+      assert.equal(state.read(root.id).saved.revisedHistory, true);
+      await d.restart();
+      process.env.WS_CONTEXT_MODE = "reject";
+      const fallback = JSON.stringify(
+        await send("Full replay after a restart"),
+      );
+      assert.equal(count(fallback, "Earlier answers are historical."), 1);
+      assert.equal(count(fallback, answer.body), 1);
+      assert.doesNotMatch(fallback, /Imported question|\[Edited prompt\]/);
+      if (kind === "codex")
+        assert.deepEqual(
+          next.map((m) => m.method),
+          ["thread/resume", "input"],
+        );
+      if (kind === "claude") assert.ok(next[0].resume);
+      assert.equal(
+        count(JSON.stringify(next), answer.body),
+        kind === "work-system" ? 1 : 0,
+      );
+    },
+  );
+}
+
+for (const loss of [
+  "unsupported",
+  "incomplete",
+  "duplicate",
+  "missing",
+  "denied",
+  "replaced answer",
+  "late edit",
+]) {
+  test(`revised prompts cannot carry prior answers after ${loss}`, async (t) => {
+    const { d, prompt, answer, first, last, send } = await restartDelivery(
+      t,
+      "codex",
+      { echoes: true },
+    );
+    prompt.body = "Changed private prompt";
+    if (loss === "unsupported") delete d.server.sources;
+    if (loss === "incomplete") d.server.sources = [answer.id];
+    if (loss === "duplicate") d.server.sources = [answer.id, answer.id];
+    if (loss === "missing")
+      d.server.posts = d.server.posts.filter((p) => p.id !== answer.id);
+    if (loss === "denied") d.server.missing = answer.id;
+    if (loss === "replaced answer") {
+      answer.body = "Replacement answer";
+      d.server.deniedRuns.add(last.id);
+    }
+    if (loss === "late edit")
+      d.server.onPrepare = () => {
+        prompt.body = "Changed again";
+      };
+    const rows = await send(
+      "Check live evidence",
+      loss === "late edit" ? "failed" : "completed",
+    );
+    for (const text of [
+      "Imported response",
+      "Replacement answer",
+      first.answer,
+      last.answer,
+    ])
+      assert.ok(!JSON.stringify(rows).includes(text), text);
+    assert.ok(!rows.some((r) => r.method === "thread/resume"));
+    if (loss === "late edit")
+      assert.ok(
+        !rows.some((r) => ["input", "thread/inject_items"].includes(r.method)),
+      );
+  });
+}
+
+test("a denied child answer leaves just the independently proven frozen parent at first delivery", async (t) => {
+  const { d, root, prompt, middle, answer, first, last, send } =
+    await restartDelivery(t, "codex", { side: true });
+  d.server.missing = last.answerId;
+  d.server.deniedRuns.add(last.id);
+  const rows = await send("Ask about the parent");
+  assertTurn(
+    rows,
+    prompt.body,
+    middle.body,
+    answer.body,
+    sideMarker,
+    first.prompt,
+    last.prompt,
+    "Ask about the parent",
+  );
+  for (const text of [first.answer, last.answer])
+    assert.ok(!JSON.stringify(rows).includes(text));
+  assert.deepEqual(d.calls.at(-1).replayAnswerIds, [answer.id]);
+  assert.equal(d.server.checks.at(-1).checkContextAccess.runId, first.id);
+  assert.equal(
+    d.store.retries.checkpoints.read(root.id).saved.historyProof.restored,
+    true,
+  );
+  assert.deepEqual(
+    (await send("Continue the child")).map((m) => m.method),
+    ["thread/resume", "input"],
+  );
+  d.server.deniedRuns.add(first.id);
+  assert.ok(
+    !JSON.stringify(await send("Revoke parent proof")).includes(answer.body),
+  );
+});
+
+test("a changed live prefix stops manual compaction and can still rebuild on the next turn", async (t) => {
+  const { d, root, prompt, answer, send } = await restartDelivery(t, "codex", {
+    echoes: true,
+  });
+  // Keep the original raw order and a valid warm cursor. Change only
+  // the remote prompt after the first read, while validating the cursor.
+  delete answer.replayPromptKey;
+  d.server.restart = false;
+  d.server.version = 1;
+  const before = (await d.inputs()).length;
+  d.server.beforeAssembly = () => {
+    prompt.body = "Updated before compaction";
+  };
+  const pending = await d.cmd("compact", {
+    threadId: root.id,
+    requestId: randomUUID(),
+  });
+  const result = await until(async () =>
+    (await d.cmd("read", { threadId: root.id })).compactions.find(
+      (c) => c.id === pending.id && c.state !== "running",
+    ),
+  );
+  assert.equal(result.state, "failed");
+  assert.equal((await d.inputs()).length, before);
+  assert.equal(d.store.retries.checkpoints.redacted(root.id).size, 0);
+  assert.equal(prompt.body, "Updated before compaction");
+  answer.replayPromptKey = prompt.replayPromptKey;
+  const fresh = await send("Use the revised prefix");
+  assertTurn(fresh, prompt.body, answer.body);
+});
+
+async function editedImport(t, kind, setup = () => {}) {
+  const d = await device(t, kind);
+  const { root, prompt, answer, middle } = remoteTurn(d);
+  prompt.body = "Schedule the release on Friday";
+  prompt.replayPromptEdited = true;
+  answer.body = "The release is on Tuesday";
+  setup({ d, prompt, answer, middle });
+  const ref = await d.cmd("start", {
+    ...d.agent(),
+    channelId,
+    remoteThreadId: root.id,
+    prompt: "Read the current schedule",
+  });
+  return { d, root, prompt, answer, middle, ref };
+}
+
+for (const kind of ["codex", "claude", "work-system"]) {
+  test(
+    kind +
+      ": a direct private import labels an edited prompt on each full input only",
+    async (t) => {
+      const { d, root, prompt, answer, ref } = await editedImport(t, kind);
+      const first = await d.done(ref);
+      const verify = (rows) => {
+        const text = JSON.stringify(rows);
+        assert.equal(count(text, "[Edited prompt]"), 1);
+        assert.equal(count(text, "Earlier answers are historical."), 1);
+        assert.equal(count(text, prompt.body), 1);
+        assert.equal(count(text, answer.body), 1);
+        assert.ok(text.indexOf("[Edited prompt]") < text.indexOf(prompt.body));
+        assert.doesNotMatch(text, /replayPromptEdited|replayPromptKey/);
+      };
+      verify(await d.rows());
+      const checkpoint = d.store.retries.checkpoints.read(root.id).saved;
+      assert.equal(checkpoint.revisedHistory, true);
+      assert.ok(checkpoint.cursor.receipt);
+      assert.deepEqual(checkpoint.replay, [answer.id]);
+      const raw = await readFile(await d.cache.threadFilePath(root.id), "utf8");
+      assert.doesNotMatch(
+        raw,
+        /Edited prompt|replayPromptEdited|replayPromptKey/,
+      );
+      assert.equal(
+        d.store.remoteReplies(root.id).find((p) => p.id === prompt.id).body,
+        prompt.body,
+      );
+      d.synced(first);
+      await d.restart();
+      let before = (await d.rows()).length;
+      await d.reply(root.id, "Recheck the decision");
+      const next = (await d.rows()).slice(before);
+      if (kind === "work-system") verify(next);
+      else
+        assert.doesNotMatch(
+          JSON.stringify(next),
+          /Earlier answers are historical|Edited prompt|on Tuesday|on Friday/,
+        );
+      before = (await d.rows()).length;
+      process.env.WS_CONTEXT_MODE = "reject";
+      await d.reply(root.id, "Require a full input");
+      verify((await d.rows()).slice(before));
+    },
+  );
+}
+
+test("a withdrawn answer cannot be reintroduced by an edit fact", async (t) => {
+  const { d, root, answer, ref } = await editedImport(
+    t,
+    "codex",
+    ({ d, answer }) => {
+      d.server.missing = answer.id;
+    },
+  );
+  await d.done(ref);
+  assert.doesNotMatch(
+    JSON.stringify(await d.rows()),
+    /on Tuesday|Earlier answers are historical/,
+  );
+  assert.ok(d.store.retries.checkpoints.redacted(root.id).has(answer.id));
+  assert.equal(
+    d.store.retries.checkpoints.read(root.id).saved.revisedHistory,
+    undefined,
+  );
+});
+
+test("an edit fact from a stale live prompt fails before injection", async (t) => {
+  const { d, ref } = await editedImport(t, "codex", ({ d, prompt }) => {
+    d.server.onPrepare = () => {
+      prompt.replayPromptKey = "9".repeat(64);
+    };
+  });
+  await d.done(ref, "failed");
+  assert.ok(
+    !(await d.rows()).some((r) =>
+      ["input", "thread/inject_items"].includes(r.method),
+    ),
+  );
+});
+
+test("manual compaction keeps the private history qualification across a new full input", async (t) => {
+  const { d, root, ref, answer } = await editedImport(t, "codex");
+  d.synced(await d.done(ref));
+  const id = root.id;
+  const pending = await d.cmd("compact", {
+    threadId: id,
+    requestId: randomUUID(),
+  });
+  const result = await until(async () =>
+    (await d.cmd("read", { threadId: id })).compactions.find(
+      (c) => c.id === pending.id && c.state !== "running",
+    ),
+  );
+  assert.equal(result.state, "completed", result.error);
+  const before = (await d.rows()).length;
+  process.env.WS_CONTEXT_MODE = "reject";
+  await d.reply(id, "Read after compaction");
+  const text = JSON.stringify((await d.rows()).slice(before));
+  assert.equal(count(text, "Earlier answers are historical."), 1);
+  assert.equal(count(text, answer.body), 1);
+});
+
+test("an older server can retain a proven history warning without attributing an edit to a specific prompt", async (t) => {
+  const { d, root, prompt, answer, ref } = await editedImport(t, "work-system");
+  d.synced(await d.done(ref));
+  delete prompt.replayPromptEdited;
+  await d.restart();
+  const before = (await d.rows()).length;
+  await d.reply(root.id, "Use the same history");
+  const text = JSON.stringify((await d.rows()).slice(before));
+  assert.equal(count(text, "Earlier answers are historical."), 1);
+  assert.doesNotMatch(text, /Edited prompt/);
+  assert.equal(count(text, answer.body), 1);
+});
+
+test("an edited answer flag or an unmarked question cannot create an edit warning", async (t) => {
+  const { d, root, ref } = await editedImport(
+    t,
+    "codex",
+    ({ prompt, answer }) => {
+      delete prompt.replayPromptEdited;
+      answer.replayPromptEdited = true;
+    },
+  );
+  await d.done(ref);
+  assert.doesNotMatch(
+    JSON.stringify(await d.rows()),
+    /Edited prompt|Earlier answers are historical/,
+  );
+  assert.equal(
+    d.store.retries.checkpoints.read(root.id).saved.revisedHistory,
+    undefined,
+  );
+});
+
+for (const condition of [
+  "intact",
+  "missing source",
+  "changed version",
+  "denied proof",
+  "child redaction",
+]) {
+  test(`isolated parent filter on a cold side with ${condition}`, async (t) => {
+    const { d, root, prompt, answer, first, last, send } =
+      await restartDelivery(t, "codex", { side: true });
+    const state = d.store.retries.checkpoints;
+    const parent = d.server.side.parentAiThreadId;
+    state.scrub(parent, [answer.id, randomUUID()]);
+    d.server.sources = condition === "missing source" ? [] : [answer.id];
+    if (condition === "changed version") d.server.side.history[0].revision++;
+    if (condition === "denied proof") d.server.deniedRuns.add(first.id);
+    if (condition === "child redaction") state.hide(root.id, last.answerId);
+    const rows = await send("Continue the sealed child");
+    assert.ok(state.redacted(parent).has(answer.id));
+    if (condition === "intact") {
+      assertTurn(
+        rows,
+        prompt.body,
+        answer.body,
+        sideMarker,
+        first.prompt,
+        first.answer,
+        last.prompt,
+        last.answer,
+        "Continue the sealed child",
+      );
+      assert.equal(state.redacted(root.id).size, 0);
+      assert.deepEqual(
+        d.server.checks.map((c) => c.checkContextAccess.runId),
+        [first.id, last.id],
+      );
+      assert.deepEqual(d.server.checks[0].checkContextAccess.sourceThreadIds, [
+        answer.id,
+      ]);
+      assert.deepEqual(
+        (await send("Next child turn")).map((m) => m.method),
+        ["thread/resume", "input"],
+      );
+    } else {
+      const text = JSON.stringify(rows);
+      for (const value of [answer.body, first.answer, last.answer])
+        assert.ok(!text.includes(value), value);
+    }
+  });
+}
+
+for (const condition of [
+  "empty",
+  "sent",
+  "output",
+  "uncertain",
+  "revoked",
+  "tool",
+]) {
+  test(`undelivered revised prompt followed by a separate request with ${condition} evidence`, async (t) => {
+    const { d, root, prompt, answer, first, last, send } =
+      await restartDelivery(t, "codex", { echoes: true });
+    const state = d.store.retries.checkpoints;
+    const saved = state.read(root.id);
+    prompt.body = "First revision before delivery";
+    d.server.onPrepare = () => {
+      prompt.body = "Second revision at preflight";
+    };
+    const stopped = await send("Check the first revision", "failed");
+    assert.ok(
+      !stopped.some((m) => ["thread/inject_items", "input"].includes(m.method)),
+    );
+    assert.deepEqual(state.read(root.id), saved);
+    assert.equal(d.store.retries.checkpoints.redacted(root.id).size, 0);
+    const failed = d.store.runs(root.id).at(-1);
+    assert.equal(failed.state, "failed");
+    assert.equal(failed.answer, "");
+    delete d.server.onPrepare;
+    if (condition === "sent")
+      d.store.delivery.contextAccess(failed.id, accessId);
+    if (condition === "output")
+      d.store.saveRun({ ...failed, answer: "A partial output" });
+    if (condition === "uncertain") state.invalidate(root.id);
+    if (condition === "revoked") d.server.deniedRuns.add(last.id);
+    if (condition === "tool")
+      d.store.db
+        .prepare("INSERT INTO context_tool_runs VALUES(?)")
+        .run(failed.id);
+    await d.restart();
+    const before = d.server.prepared.length;
+    const rows = await send("Check current wording");
+    const text = JSON.stringify(rows);
+    assert.ok(
+      !text.includes("First revision before delivery") &&
+        !text.includes("A partial output"),
+    );
+    if (condition === "empty") {
+      assertTurn(
+        rows,
+        prompt.body,
+        answer.body,
+        first.answer,
+        last.answer,
+        "Check current wording",
+      );
+      assert.deepEqual(
+        d.server.checks.at(-1).checkContextAccess.sourceThreadIds,
+        [answer.id, first.answerId],
+      );
+      assert.equal(d.server.checks.at(-1).checkContextAccess.runId, last.id);
+      assert.ok(d.server.prepared.length > before);
+      assert.equal(d.store.retries.checkpoints.redacted(root.id).size, 0);
+      assert.deepEqual(
+        (await send("Continue normally")).map((m) => m.method),
+        ["thread/resume", "input"],
+      );
+    } else {
+      for (const value of [answer.body, first.answer, last.answer])
+        assert.ok(!text.includes(value), value);
+    }
+  });
+}
+
+for (const outcome of [
+  "refused",
+  "empty",
+  "partial",
+  "no edit",
+  "revoked",
+  "incomplete",
+  "tools",
+  "uncommitted",
+]) {
+  test(`interrupted replay after dispatch with ${outcome}`, async (t) => {
+    const { d, root, prompt, answer, first, last, send } =
+      await restartDelivery(t, "codex", { echoes: true });
+    const saved = d.store.retries.checkpoints.read(root.id).saved;
+    if (outcome !== "no edit") prompt.body = "Current private schedule";
+    process.env.WS_CONTEXT_MODE = outcome === "refused" ? "refuse" : "fail";
+    process.env.WS_CONTEXT_ANSWER =
+      outcome === "empty" ? "" : "Never carry partial output";
+    const failedInput = await send(
+      "Never repeat this attempted instruction",
+      "failed",
+    );
+    const failed = d.store.runs(root.id).at(-1);
+    assert.ok(failedInput.some((r) => r.method === "input"));
+    assert.equal(d.store.thread(root.id).sessionId, null);
+    const lost = d.store.retries.checkpoints.read(root.id);
+    assert.equal(lost.uncertain, true);
+    assert.deepEqual(lost.saved, saved);
+    assert.equal(
+      d.store.db
+        .prepare("SELECT 1 FROM context_log WHERE run_id=?")
+        .get(failed.id),
+      undefined,
+    );
+    if (outcome === "revoked") d.server.deniedRuns.add(last.id);
+    if (outcome === "incomplete") d.server.sources = [answer.id];
+    if (outcome === "tools")
+      d.store.db
+        .prepare("INSERT OR IGNORE INTO context_tool_runs VALUES(?)")
+        .run(failed.id);
+    if (outcome === "uncommitted")
+      d.store.db.prepare("DELETE FROM context_log WHERE run_id=?").run(last.id);
+    process.env.WS_CONTEXT_MODE = "";
+    process.env.WS_CONTEXT_ANSWER = "Successful new reply";
+    await d.restart();
+    const next = await send("A different new instruction");
+    assert.equal(next[0].method, "thread/start");
+    assert.notEqual(next[0].session, failedInput[0].session);
+    assert.ok(!next.some((r) => r.method === "thread/resume"));
+    assert.doesNotMatch(JSON.stringify(next), /Never repeat|Never carry/);
+    if (["refused", "empty", "partial", "no edit"].includes(outcome)) {
+      assertTurn(
+        next,
+        prompt.body,
+        answer.body,
+        first.answer,
+        last.answer,
+        "A different new instruction",
+      );
+      assert.equal(d.server.checks.at(-1).checkContextAccess.runId, last.id);
+      assert.deepEqual(
+        d.server.checks.at(-1).checkContextAccess.sourceThreadIds,
+        [answer.id, first.answerId],
+      );
+      assert.deepEqual(
+        d.store.retries.checkpoints.read(root.id).saved.excludedAttempts,
+        [failed.id],
+      );
+      assert.equal(
+        count(JSON.stringify(next), "Earlier answers are historical."),
+        outcome === "no edit" ? 0 : 1,
+      );
+      process.env.WS_CONTEXT_MODE = "reject";
+      const restored = await send("Recover again");
+      assert.doesNotMatch(JSON.stringify(restored), /Never repeat|Never carry/);
+      assertTurn(
+        restored,
+        answer.body,
+        first.answer,
+        last.answer,
+        "Successful new reply",
+      );
+    } else {
+      for (const value of [answer.body, first.answer, last.answer])
+        assert.ok(!JSON.stringify(next).includes(value), value);
+    }
+  });
+}
+
+test("history injection followed by cancellation detaches the native session without advancing delivery", async (t) => {
+  const { d, root, prompt, answer, last, send } = await restartDelivery(
+    t,
+    "codex",
+    { echoes: true },
+  );
+  const previous = d.store.retries.checkpoints.read(root.id);
+  prompt.body = "Revised wording for cancellation";
+  const ready = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  let checks = 0;
+  d.server.onPrepare = async () => {
+    if (++checks === 2) {
+      ready.resolve();
+      await release.promise;
+    }
+  };
+  const n = (await d.rows()).length;
+  const ref = await d.cmd("reply", {
+    threadId: root.id,
+    prompt: "Cancelled intent",
+  });
+  await ready.promise;
+  const written = (await d.rows()).slice(n);
+  try {
+    assert.deepEqual(
+      written.map((m) => m.method),
+      ["thread/start", "thread/inject_items"],
+    );
+    await d.cmd("stop", ref);
+    await d.done(ref, "interrupted");
+  } finally {
+    release.resolve();
+  }
+  delete d.server.onPrepare;
+  assert.equal(d.store.thread(root.id).sessionId, null);
+  assert.deepEqual(d.store.retries.checkpoints.read(root.id), previous);
+  await d.restart();
+  assert.equal(d.store.thread(root.id).sessionId, null);
+  assert.deepEqual(d.store.retries.checkpoints.read(root.id), previous);
+  const rows = await send("Independent after cancellation");
+  assert.equal(rows[0].method, "thread/start");
+  assert.notEqual(rows[0].session, written[0].session);
+  assertTurn(
+    rows,
+    prompt.body,
+    answer.body,
+    last.answer,
+    "Independent after cancellation",
+  );
+  assert.doesNotMatch(JSON.stringify(rows), /Cancelled intent/);
+});
+
+for (const cause of [
+  "partial",
+  "refused",
+  "denied",
+  "tools",
+  "missing log",
+  "lost source",
+  "missing dispatch",
+  "wrong anchor",
+  "missing producer",
+  "partial projection",
+]) {
+  test(`failed regrant followed by a new request with ${cause}`, async (t) => {
+    const { d, root, answer, first, last, send } = await restartDelivery(
+      t,
+      "codex",
+      { echoes: true },
+    );
+    const all = d.server.posts;
+    for (const r of [first, last]) {
+      all.find((p) => p.id === r.promptId).replayPromptKey = createHash(
+        "sha256",
+      )
+        .update(r.id)
+        .digest("hex");
+    }
+    d.server.posts = all.filter((p) => !p.authorAgent);
+    d.server.accessId = randomUUID();
+    process.env.WS_CONTEXT_ANSWER = "Kept reduced reply";
+    const reduced = await d.reply(root.id, "Separate reduced question");
+    synchronize(d, reduced);
+    d.server.root = root;
+    d.server.posts = [...all, ...d.server.posts];
+    d.server.restart = false;
+    const prior = d.store.retries.checkpoints.read(root.id).saved;
+    assert.equal(prior.regrant.size, 2);
+    assert.notEqual(prior.historyProof.accessId, prior.cursor.accessId);
+    assert.deepEqual(prior.replay, []);
+    let count = 0;
+    d.server.onPrepare = () => {
+      if (++count === 2 && cause === "denied") d.server.denied = true;
+    };
+    process.env.WS_CONTEXT_MODE = cause === "refused" ? "refuse" : "fail";
+    process.env.WS_CONTEXT_ANSWER = "Unfinished return output";
+    // An older delivered prompt may have exactly the same text.
+    const repeat = cause === "refused";
+    const interrupted = await send(
+      repeat ? first.prompt : "Do not replay this request",
+      "failed",
+    );
+    const failed = d.store.runs(root.id).at(-1);
+    assert.deepEqual(
+      interrupted.map((r) => r.method),
+      [
+        "thread/start",
+        "thread/inject_items",
+        ...(cause === "denied" ? [] : ["input"]),
+      ],
+    );
+    assert.ok(JSON.stringify(interrupted).includes(first.answer));
+    assert.deepEqual(d.store.retries.checkpoints.read(root.id).saved, prior);
+    assert.equal(d.store.thread(root.id).sessionId, null);
+    if (cause === "tools")
+      d.store.db
+        .prepare("INSERT INTO context_tool_runs VALUES(?)")
+        .run(failed.id);
+    if (cause === "missing log")
+      d.store.db
+        .prepare("DELETE FROM context_log WHERE run_id=?")
+        .run(reduced.id);
+    if (cause === "lost source") d.server.deniedRuns.add(reduced.id);
+    if (cause === "missing dispatch")
+      d.store.db
+        .prepare("DELETE FROM run_context_access WHERE run_id=?")
+        .run(failed.id);
+    if (cause === "wrong anchor")
+      d.store.db
+        .prepare("UPDATE context_receipts SET anchor_id=? WHERE run_id=?")
+        .run(randomUUID(), reduced.id);
+    if (cause === "missing producer") d.server.deniedRuns.add(first.id);
+    if (cause === "partial projection") d.server.sources = [answer.id];
+    d.server.denied = false;
+    delete d.server.onPrepare;
+    process.env.WS_CONTEXT_MODE = "";
+    process.env.WS_CONTEXT_ANSWER = "A separate answer";
+    await d.restart();
+    const next = await send("Independent request");
+    const text = JSON.stringify(next);
+    assert.doesNotMatch(
+      text,
+      /Do not replay this request|Unfinished return output/,
+    );
+    assert.equal(next[0].method, "thread/start");
+    assert.notEqual(next[0].session, interrupted[0].session);
+    assert.ok(
+      !text.includes(failed.promptId) && !text.includes(failed.answerId),
+    );
+    if (repeat) {
+      assert.equal(text.split(first.prompt).length - 1, 1);
+      assert.ok(text.includes(first.promptId));
+    }
+    assert.deepEqual(
+      d.store.retries.checkpoints.read(root.id).saved.excludedAttempts,
+      [failed.id],
+    );
+    if (cause === "partial" || cause === "refused") {
+      assertTurn(
+        next,
+        answer.body,
+        first.answer,
+        reduced.answer,
+        "Independent request",
+      );
+      assert.ok(!text.includes(last.answer));
+      const completed = d.store.runs(root.id).at(-1);
+      d.synced(completed);
+      assert.deepEqual(
+        (await send("Follow up")).map((m) => m.method),
+        ["thread/resume", "input"],
+      );
+    } else assert.ok(!text.includes(first.answer));
+  });
+}

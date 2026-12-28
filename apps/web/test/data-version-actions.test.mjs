@@ -7,7 +7,7 @@ import {
 import { fileURLToPath } from "node:url";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { JSDOM } from "jsdom";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { flushSync } from "react-dom";
 import { createServer } from "vite";
 
@@ -249,7 +249,11 @@ test("a scoped partial failure exposes one retry for two rapid clicks", async ()
   } finally {
     response.resolve();
     recheck.resolve();
-    flushSync(() => root.unmount());
+    // Let React finish the unmount before restoring the jsdom globals.
+    const env = "IS_REACT_ACT_ENVIRONMENT";
+    previous.push([env, Object.getOwnPropertyDescriptor(globalThis, env)]);
+    Object.defineProperty(globalThis, env, { configurable: true, value: true });
+    await act(() => root.unmount());
     client.clear();
     await nextTurn();
     await vite.close();
