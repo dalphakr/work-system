@@ -194,8 +194,18 @@ test("a file and its posted copy show the applied market and keep independent fi
     const before = host.commands.filter(
       (name) => name === readDocumentData.name,
     ).length;
+    const port = page.locator(".m-timeline > .m-scroll");
+    const savedPosition = await port.evaluate((el) => el.scrollTop);
     await viewQuery();
     await expect(page.locator(".fr-result-body")).toContainText("Seoul");
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.locator(".fr-posted-query")).toBeVisible();
+    expect(
+      await sheet.evaluate(
+        (el) => el.getBoundingClientRect().height / innerHeight,
+      ),
+    ).toBeLessThan(0.6);
+    await expect(page.locator(".m-stream[data-query-origin]")).toHaveCount(1);
     expect(
       host.commands.filter((name) => name === readDocumentData.name),
     ).toHaveLength(before);
@@ -203,11 +213,114 @@ test("a file and its posted copy show the applied market and keep independent fi
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await selected("Seoul");
+    await expect(page.locator("[data-query-origin]")).toHaveCount(0);
+    await expect
+      .poll(() => port.evaluate((el) => Math.abs(el.scrollTop - savedPosition)))
+      .toBeLessThan(2);
     expect((await read()).revision).toBe(source.revision);
     const mirror = await guest(conversationCommands.getThread.name, {
       threadId: post.id,
     });
     expect(mirror.thread.body).toBe(reportText);
+    expect(host.errors).toEqual([]);
+  } finally {
+    host.close();
+    await client.dispose();
+  }
+});
+
+test("a posted result keeps the first field while paging across a long table and retires on a new revision", async ({
+  page,
+  playwright,
+  scenario,
+}, info) => {
+  const { guest, owner, channelId } = scenario;
+  const message = [
+    "# Current orders",
+    [
+      "```sql orders",
+      "select id, customer, region, total, status, notes",
+      "from sales.orders order by id",
+      "```",
+    ].join("\n"),
+  ].join("\n\n");
+  const { id } = conversationCommands.createThread.output.parse(
+    await guest(conversationCommands.createThread.name, {
+      id: randomUUID(),
+      channelId,
+      body: message,
+    }),
+  );
+  const client = await playwright.request.newContext();
+  const host = await browserHost(page, client, scenario.origin);
+  try {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await login(page, scenario.origin, scenario.password, scenario.email);
+    await page.getByText("discussion", { exact: true }).first().click();
+    const post = page.locator(`article[data-post="${id}"]`);
+    const btn = post.getByRole("button", { name: "Query actions" });
+    await expect(btn).toBeVisible();
+    await expect(post.locator(".fr-query time")).toHaveCount(1);
+    const originalTime = await post
+      .locator(".fr-query time")
+      .getAttribute("datetime");
+    await btn.click();
+    await page.getByRole("button", { name: /View query.*orders/ }).click();
+    const sheet = page.getByRole("dialog");
+    const region = sheet.locator(".fr-posted-query");
+    const table = region.getByRole("table", { name: "orders result" });
+    await expect(table).toHaveAttribute("aria-rowcount", "63");
+    await expect(region.locator("time")).toHaveAttribute(
+      "datetime",
+      originalTime ?? "",
+    );
+    await expect(region.locator(".fr-result-meta")).toContainText("62 rows");
+    const end = table.locator("tbody tr:last-child td:first-child");
+    await expect(end).toHaveText("1062");
+    const first = table.locator("thead th:first-child");
+    const top = () =>
+      first.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+    const left = () =>
+      first.evaluate((el) => Math.round(el.getBoundingClientRect().left));
+    const pinned = await left();
+    await region.evaluate((el) =>
+      el.scrollTo({ top: el.scrollHeight, behavior: "instant" }),
+    );
+    await expect(end).toBeInViewport({ ratio: 1 });
+    await expect(first).toBeInViewport({ ratio: 0.99 });
+    const origin = await region.evaluate((el) =>
+      Math.round(el.getBoundingClientRect().top),
+    );
+    await expect.poll(top).toBe(origin);
+    const next = table.locator(".fr-next").first();
+    await expect(next).toBeInViewport({ ratio: 0.95 });
+    await next.click();
+    await expect
+      .poll(() =>
+        region.locator(".fr-table-scroll").evaluate((el) => el.scrollLeft),
+      )
+      .toBeGreaterThan(0);
+    expect(await left()).toBe(pinned);
+    await expect(end).toBeInViewport({ ratio: 0.95 });
+    const viewport = region.locator(".fr-table-scroll");
+    await viewport.evaluate((el) =>
+      el.scrollTo({ left: el.scrollWidth, behavior: "instant" }),
+    );
+    const last = table.locator("thead th:last-child");
+    await expect(last).toBeInViewport({ ratio: 0.9 });
+    await expect(first).toBeInViewport({ ratio: 0.9 });
+    await page.screenshot({ path: info.outputPath("last-column.png") });
+    await guest(conversationCommands.editThread.name, {
+      threadId: id,
+      body: "The report is being updated.",
+    });
+    await expect(sheet).toBeHidden();
+    await expect(post).toContainText("The report is being updated.");
+    await expect(page.locator("[data-query-origin]")).toHaveCount(0);
+    const revised = conversationCommands.getThread.output.parse(
+      await owner(conversationCommands.getThread.name, { threadId: id }),
+    );
+    expect(revised.thread.body).toBe("The report is being updated.");
     expect(host.errors).toEqual([]);
   } finally {
     host.close();
