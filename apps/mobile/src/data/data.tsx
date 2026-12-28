@@ -49,6 +49,7 @@ import {
   ReaderBar,
   Skeleton,
   useDataDiscussion,
+  useLookupFailure,
 } from "./reader";
 import { TableScreen } from "./table";
 import "../files/browser.css";
@@ -239,15 +240,26 @@ function Database({ route }: { route: DatabaseRoute }) {
   useEffect(() => {
     if (recheck) void refetch({ cancelRefetch: false });
   }, [recheck, refetch]);
+  const failure = useLookupFailure(
+    "Database",
+    info,
+    schema,
+    entities,
+    metrics,
+    ...lists,
+  );
+  const viewingBroken = enabled && !!broken && !failure;
   useLayoutEffect(() => {
-    if (!enabled || !broken) return;
+    if (!viewingBroken) return;
     function leave(event: Event) {
       event.preventDefault();
       showBroken(undefined);
     }
     window.addEventListener("reader-back", leave);
     return () => window.removeEventListener("reader-back", leave);
-  }, [enabled, broken]);
+  }, [viewingBroken]);
+
+  if (failure) return failure;
 
   if (accessError || info.isError)
     return (
@@ -513,6 +525,8 @@ function Schema({ route, schema }: { route: DatabaseRoute; schema: string }) {
     { rdb, schema },
     !!db && !blocked && !accessError,
   );
+  const failure = useLookupFailure("Schema", info, data);
+  if (failure && !blocked) return failure;
   const failed = accessError || info.isError || data.isError;
   return (
     <Page

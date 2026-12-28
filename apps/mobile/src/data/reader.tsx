@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { type UseQueryResult, useQueryClient } from "@tanstack/react-query";
 import type { DataChannelAddress } from "@work-system/protocol/data-channels";
 import {
   ArrowLeftIcon,
@@ -10,12 +10,12 @@ import {
   RotateCwIcon,
   WifiOffIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { RequestError, unavailable } from "../api";
 import { type MenuEntry, useAppleBar } from "../ios";
 import { appleUI } from "../native";
 import { useReaderDiscussion } from "../reader-discussion";
-import { IconButton, Problem } from "../ui";
+import { IconButton, Page, Problem } from "../ui";
 import { useApp } from "../workspace";
 
 // A retry after access is restored must recheck canPost independently.
@@ -249,6 +249,66 @@ export function DataState({
       {text && <p>{text}</p>}
       {action}
     </div>
+  );
+}
+
+type Lookup = Pick<
+  UseQueryResult,
+  "error" | "isFetching" | "isPending" | "refetch"
+>;
+
+// A missing resource and lost visibility can produce the same response.
+// Keep the failed observer in place when a first-load retry clears its error.
+export function useLookupFailure(
+  kind: "Database" | "Schema" | "Table" | "Row" | "Entity" | "Metric view",
+  ...reads: (Lookup | undefined)[]
+) {
+  const [last, remember] = useState(-1);
+  const previous = reads[last];
+  const index =
+    previous?.isFetching && previous.isPending
+      ? last
+      : reads.findIndex((read) => {
+          const error = read?.error;
+          return (
+            error instanceof RequestError &&
+            error.code !== "unauthenticated" &&
+            (error.status === 403 || error.status === 404)
+          );
+        });
+  if (index !== last) remember(index);
+  const read = reads[index];
+  if (!read) return null;
+  const { isFetching, refetch } = read;
+  return (
+    <Page className="dr-recovery" header={<ReaderBar title={kind} />}>
+      <DataState
+        alert
+        center
+        icon={CircleAlertIcon}
+        title={`Couldn't load this ${kind.toLowerCase()}`}
+        text={
+          <>
+            If retrying doesn't help, ask <span>a database admin</span> to check
+            your access.
+          </>
+        }
+        action={
+          <button
+            type="button"
+            className="dr-button"
+            aria-disabled={isFetching}
+            aria-busy={isFetching}
+            onClick={() => {
+              if (!isFetching) void refetch({ cancelRefetch: false });
+            }}
+          >
+            <RotateCwIcon size={16} strokeWidth={1.75} aria-hidden />
+            Try again
+          </button>
+        }
+      />
+    </Page>
   );
 }
 

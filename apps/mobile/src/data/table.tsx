@@ -25,7 +25,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { unavailable } from "../api";
+import { RequestError, unavailable } from "../api";
 import type { Route } from "../navigation";
 import { IconButton, Page } from "../ui";
 import { useApp, useCopy, useRead, useScreenState } from "../workspace";
@@ -45,6 +45,7 @@ import {
   ReaderBar,
   Skeleton,
   useDataDiscussion,
+  useLookupFailure,
 } from "./reader";
 import { RecordPage } from "./record";
 import { type Options, TableTabs, Toolbar } from "./toolbar";
@@ -425,6 +426,14 @@ export function TableScreen({ route }: { route: TableRoute }) {
       edit(undefined);
     }
   }, [failed, valid, measured]);
+  const denied =
+    !target &&
+    !entityLink &&
+    accessError instanceof RequestError &&
+    accessError.status === 403 &&
+    accessError.code === "forbidden";
+  const failure = useLookupFailure(target ? "Row" : "Table", info, rows, db);
+  if (failure && !denied) return failure;
   if (panel && valid && !failed) {
     const close = () => edit(undefined);
     if (panel === "columns")
@@ -637,7 +646,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
         list.parentElement?.classList.toggle("scrolled", list.scrollTop > 0)
       }
     >
-      {accessError && !target && !entityLink ? (
+      {denied ? (
         <DataState
           alert
           icon={LockIcon}
