@@ -29,15 +29,28 @@ final class PhoneFlow: XCTestCase {
             let address=p.web.textFields.firstMatch
             let original=address.value as? String ?? ""
             if original.hasPrefix("http://127.0.0.1:") {
-                // Sign-out retains the server address. Continue at the end
-                // of that URL, as a person opening another invite would.
+                // Replace the full saved address. A WebKit field can select the
+                // previous URL on first focus, so an appended path is ambiguous.
                 guard link.hasPrefix(original) else { throw URLError(.badURL) }
-                address.coordinate(withNormalizedOffset:CGVector(dx:0.94,dy:0.5)).tap()
+                address.coordinate(withNormalizedOffset:CGVector(dx:0.95,dy:0.5)).tap()
                 p.wait(keyboard,"Local address keyboard")
                 pause()
-                address.typeText(String(link.dropFirst(original.count)))
-                pause()
+                address.coordinate(withNormalizedOffset:CGVector(dx:0.98,dy:0.5)).tap()
+                address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: original.count))
+                let cleared = Date(timeIntervalSinceNow: 8)
+                while let value = address.value as? String,
+                      !value.isEmpty && value != "team.example.com" && Date() < cleared {
+                    pause(0.2)
+                }
+                let remaining = address.value as? String ?? ""
+                guard remaining.isEmpty || remaining == "team.example.com" else {
+                    XCTFail("The saved server address did not clear")
+                    throw URLError(.badURL)
+                }
+                address.typeText(link)
             } else { type(address,link) }
+            let entered = Date(timeIntervalSinceNow: 10)
+            while (address.value as? String) != link && Date() < entered { pause(0.2) }
             if address.value as? String != link {
                 XCTFail("The workspace link was not replaced")
                 throw URLError(.badURL)
