@@ -262,7 +262,10 @@ export async function recoverPosts(
   )
     return;
   // The final output is absent from its own input. It is never a candidate.
-  const producers = data.bindings.slice(-maxProducers - 1, -1);
+  const producers = data.bindings.slice(0, -1);
+  // Keep the opening goal and the most recent answers in their original order.
+  if (producers.length > maxProducers)
+    producers.splice(1, producers.length - maxProducers);
   const admitted = new Set(saved.replay);
   // A retained native session already consumed these exact attempts. Its
   // subsequent assembly still checks every ID and inherited dependency.

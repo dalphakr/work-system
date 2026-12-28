@@ -170,14 +170,22 @@ test("a cold regrant checks each producer and the whole later input, without reo
   download.messages[0].content[0].text = "Changed before dispatch";
   assert.equal(await result.recheck(download), false);
 });
-test("a long history checks the entire seal and bounds individual lookups to recent predecessors", async (t) => {
-  const { restore, calls, runs } = trial(t, 45);
+test("a long history requires the first and latest 31 producers and the complete later input", async (t) => {
+  const { restore, check, calls, runs } = trial(t, 45);
+  const expected = [runs[0], ...runs.slice(-32, -1)];
+  const final = runs.at(-1);
   const result = await restore();
+  assert.equal(result.answers.size, 32);
+  assert.equal(result.answers.has(final.answerId), false);
   assert.deepEqual(
     [...result.answers.keys()],
-    runs.slice(-33, -1).map((r) => r.answerId),
+    expected.map((r) => r.answerId),
   );
-  assert.equal(calls.length, 33);
+  assert.deepEqual(calls, [final.runId, ...expected.map((r) => r.runId)]);
+  const denied = await restore(
+    async (b, ids) => b.runId !== runs[0].runId && check(b, ids),
+  );
+  assert.equal(denied, undefined);
 });
 test("a marker never grants access and cannot select a different proof, scope or attempt", async (t) => {
   const { restore, check, runs, base, cp } = trial(t);
