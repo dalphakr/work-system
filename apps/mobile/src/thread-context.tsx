@@ -1,3 +1,4 @@
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { MarkdownFileProvider, MarkdownView } from "@work-system/markdown";
 import { contextCommands } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
@@ -6,15 +7,24 @@ import {
   CircleAlertIcon,
   FileTextIcon,
   LoaderCircleIcon,
+  LockKeyholeIcon,
   RotateCwIcon,
   Undo2Icon,
 } from "lucide-react";
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { messageOf, RequestError, type Thread, unavailable } from "./api";
 import { DocumentBody } from "./body";
 import { MessagePerson } from "./channels";
 import {
   canEditSummary,
+  replySources,
   type SummaryDraft,
   type SummaryPart,
   summarySections as sections,
@@ -28,9 +38,11 @@ import {
 import { EmptyList } from "./foundation-list";
 import { internalLink, readerAddress } from "./links";
 import { useOpenLink } from "./reader-navigation";
+import { replyPages, visibleReplies } from "./reply-pages";
 import { useContextActions } from "./thread-context-actions";
 import { ContextEditor, ContextEditorBar } from "./thread-context-editor";
 import { useContextReset } from "./thread-context-reset";
+import { ContextByline, ContextReadout } from "./thread-context-sources";
 import { LineTabs } from "./timeline";
 import { Header, Page } from "./ui";
 import { useApp, usePeople, useRead, useScreenState } from "./workspace";
@@ -38,14 +50,13 @@ import "./thread-context.css";
 
 function Skeleton() {
   return (
-    <div role="status" aria-label="Loading the context" aria-busy="true">
+    <>
       <div className="ctx-status ctx-skel" aria-hidden>
         <div className="ctx-line">
           <span className="f-skel" style={{ width: "44%" }} />
         </div>
-        <div className="ctx-row">
-          <span className="f-skel" style={{ width: "38%" }} />
-          <span className="f-skel" style={{ width: 72 }} />
+        <div className="ctx-line">
+          <span className="f-skel" style={{ width: "63%" }} />
         </div>
       </div>
       <div className="ctx-body ctx-skel" aria-hidden>
@@ -53,7 +64,7 @@ function Skeleton() {
           <span className="f-skel" key={width} style={{ width: `${width}%` }} />
         ))}
       </div>
-    </div>
+    </>
   );
 }
 
@@ -71,7 +82,9 @@ const ContextText = memo(function ContextText({
   original,
   thread,
   messages,
+  replies,
 }: {
+  replies?: Thread[];
   messages?: ReturnType<typeof writtenMessages>;
   summary?: string;
   original?: string;
@@ -80,7 +93,7 @@ const ContextText = memo(function ContextText({
   const { api, me, show, go } = useApp();
   const { people } = usePeople();
   const open = useOpenLink();
-  if (!summary && !original) return null;
+  if (!summary && !original && !replies?.length) return null;
   return (
     <div
       className="ctx-body m-markdown"
@@ -98,7 +111,19 @@ const ContextText = memo(function ContextText({
       }}
     >
       {original ? (
-        <DocumentBody source={original} thread={thread} />
+        <article>
+          <ContextByline post={thread} people={people} />
+          <DocumentBody source={original} thread={thread} />
+        </article>
+      ) : replies ? (
+        <ol className="ctx-written" aria-label="Replies, as sent">
+          {replies.map((reply) => (
+            <li key={reply.id}>
+              <ContextByline post={reply} people={people} />
+              <DocumentBody source={reply.body} thread={reply} />
+            </li>
+          ))}
+        </ol>
       ) : (
         <MarkdownFileProvider
           value={{
@@ -205,7 +230,28 @@ function ContextProblem({
 }
 
 export function ThreadContext({ id }: { id: string }) {
-  const { api, popRoute } = useApp();
+  const [closed, setClosed] = useScreenState("context-closed", false);
+  if (closed)
+    return (
+      <Page header={<Header title="Thread" />} className="ctx-denied">
+        <div role="alert" className="f-empty">
+          <LockKeyholeIcon size={24} strokeWidth={1.75} aria-hidden />
+          <b>This page doesn't exist or you don't have access.</b>
+        </div>
+      </Page>
+    );
+  return <ContextReader key={id} id={id} setClosed={setClosed} />;
+}
+
+function ContextReader({
+  id,
+  setClosed,
+}: {
+  id: string;
+  setClosed: (closed: boolean) => void;
+}) {
+  const { api, go, close } = useApp();
+  const cache = useQueryClient();
   const [initial, setInitial] = useState<SummaryDraft>();
   const draft = useRef<SummaryDraft | undefined>(undefined);
   const [valid, setValid] = useState<boolean>();
@@ -234,16 +280,53 @@ export function ThreadContext({ id }: { id: string }) {
   );
   const { people } = usePeople();
   const actions = useContextActions(id, part, channel.data, read.data);
-  const revoked =
+  const denied =
     hidden ||
     actions.denied ||
     (read.data && read.data.threadId !== id) ||
     (thread && thread.id !== id) ||
     (thread && channel.data && channel.data.id !== thread.channelId) ||
     [detail.error, channel.error, read.error].some(unavailable);
+
+  const showReplies =
+    !denied &&
+    !!thread &&
+    !!channel.data &&
+    part === "following" &&
+    read.data?.summaries.following === null;
+  const replies = useInfiniteQuery({
+    ...replyPages(api, id, null, thread && thread.replyCount > 40 ? 100 : 40),
+    enabled: showReplies,
+  });
+  const revoked = denied || (showReplies && unavailable(replies.error));
   useLayoutEffect(() => {
-    if (revoked) popRoute();
-  }, [revoked, popRoute]);
+    if (!revoked) return;
+    // Retire the reader and its editor. Popping here would briefly restore
+    // the previous thread and its cached title before access is rechecked.
+    close();
+    setClosed(true);
+    const scope = { threadId: id };
+    cache.removeQueries({
+      queryKey: ["chat", contextCommands.getThread.name, scope],
+    });
+    cache.removeQueries({ queryKey: ["chat", c.getThread.name, scope] });
+    cache.removeQueries({ queryKey: ["chat", c.listReplies.name, id] });
+  }, [revoked, close, setClosed, cache, id]);
+
+  // A short, unsummarized discussion usually already has this page cached.
+  // Follow the original cursors if the server returned more than one page.
+  const { hasNextPage, isFetching, isSuccess, fetchNextPage } = replies;
+  useEffect(() => {
+    if (showReplies && isSuccess && hasNextPage && !isFetching)
+      void fetchNextPage({ cancelRefetch: false });
+  }, [showReplies, isSuccess, hasNextPage, isFetching, fetchNextPage]);
+  const rows = useMemo(
+    () =>
+      showReplies && thread && !hasNextPage
+        ? replySources(thread, visibleReplies(replies.data?.pages))
+        : undefined,
+    [showReplies, thread, hasNextPage, replies.data?.pages],
+  );
 
   const content =
     read.data && thread
@@ -301,7 +384,16 @@ export function ThreadContext({ id }: { id: string }) {
   const error =
     (!detail.data && detail.error) ||
     (!channel.data && channel.error) ||
-    (!read.data && read.error);
+    (!read.data && read.error) ||
+    (showReplies && replies.error);
+  const loading =
+    !editing &&
+    !error &&
+    !content?.unavailable &&
+    (!content ||
+      !channel.data ||
+      !detail.data ||
+      (showReplies && (replies.isPending || hasNextPage)));
   const updating =
     actions.pending?.kind === "refresh" || actions.pending?.part === part;
   const failed = actions.failure;
@@ -311,6 +403,10 @@ export function ThreadContext({ id }: { id: string }) {
     if (!detail.data) void detail.refetch();
     if (thread && !channel.data) void channel.refetch();
     if (!read.data || content?.unavailable) void read.refetch();
+    if (showReplies && replies.isError) {
+      if (replies.isFetchNextPageError) void replies.fetchNextPage();
+      else void replies.refetch();
+    }
   }
 
   return (
@@ -361,8 +457,15 @@ export function ThreadContext({ id }: { id: string }) {
           setPart(next);
         }}
       />
+      {loading && (
+        <span className="f-sr" role="status">
+          Loading the context
+        </span>
+      )}
       <div
         role="tabpanel"
+        aria-busy={loading || undefined}
+        tabIndex={editing ? undefined : 0}
         id="m-thread-panel"
         aria-labelledby={`m-thread-tab-${part}`}
       >
@@ -408,95 +511,93 @@ export function ThreadContext({ id }: { id: string }) {
               ? "This summary isn’t available on this workspace version."
               : failureReason(error)}
           </EmptyList>
-        ) : !content || !channel.data || !detail.data ? (
+        ) : loading || !content || !channel.data || !detail.data ? (
           <Skeleton />
         ) : (
-          <>
-            <div className="ctx-status">
-              {part === "preceding" && (
-                <p className="ctx-line">
-                  Built from{" "}
-                  {channel.data &&
-                  (channel.data.type === "project" ||
-                    channel.data.type === "workspace")
-                    ? `# ${channel.data.name}`
-                    : "its sources"}
-                </p>
-              )}
-              {!saved?.summary || messages ? (
-                <p className="ctx-line">Sent as written. No summary yet.</p>
-              ) : (
-                <div className="ctx-row">
-                  <span>
-                    Updated {relativeTime(saved.updatedAt).toLowerCase()}
-                  </span>
-                  <button
-                    type="button"
-                    className="f-btn ghost sm ctx-refresh"
-                    aria-busy={updating || undefined}
-                    aria-disabled={!!actions.pending || undefined}
-                    aria-label={updating ? "Updating the summary" : undefined}
-                    onClick={
-                      actions.pending
-                        ? undefined
-                        : () => void actions.run({ kind: "refresh" })
-                    }
-                  >
-                    {updating ? (
-                      <LoaderCircleIcon
-                        className="spin"
-                        size={16}
-                        aria-hidden
-                      />
-                    ) : (
-                      <RotateCwIcon size={16} strokeWidth={2} aria-hidden />
-                    )}
-                    <span role={updating ? "status" : undefined}>
-                      {updating
-                        ? "Updating..."
-                        : refreshFailure
-                          ? "Try again"
-                          : "Refresh"}
+          <ContextReadout
+            thread={detail.data.thread}
+            channel={channel.data}
+            part={part}
+            data={read.data}
+            asWritten={!saved?.summary || !!messages}
+            openChannel={(id) => go({ kind: "channel", id })}
+            status={
+              <>
+                {saved?.summary && !messages && (
+                  <div className="ctx-row">
+                    <span>
+                      Updated {relativeTime(saved.updatedAt).toLowerCase()}
                     </span>
-                  </button>
-                </div>
-              )}
-              {refreshFailure && (
-                <ContextProblem
-                  message="Couldn't update the summary."
-                  error={refreshFailure.error}
-                />
-              )}
-              {saved?.editedBy && (author || editable) && (
-                <div className="ctx-row">
-                  {author && <span>Edited by {author.name}</span>}
-                  {editable && (
                     <button
                       type="button"
-                      className="f-btn ghost sm ctx-reset"
-                      disabled={!!actions.pending}
-                      onClick={confirmReset}
+                      className="f-btn ghost sm ctx-refresh"
+                      aria-busy={updating || undefined}
+                      aria-disabled={!!actions.pending || undefined}
+                      aria-label={updating ? "Updating the summary" : undefined}
+                      onClick={
+                        actions.pending
+                          ? undefined
+                          : () => void actions.run({ kind: "refresh" })
+                      }
                     >
-                      <Undo2Icon size={16} strokeWidth={2} aria-hidden />
-                      Reset
+                      {updating ? (
+                        <LoaderCircleIcon
+                          className="spin"
+                          size={16}
+                          aria-hidden
+                        />
+                      ) : (
+                        <RotateCwIcon size={16} strokeWidth={2} aria-hidden />
+                      )}
+                      <span role={updating ? "status" : undefined}>
+                        {updating
+                          ? "Updating..."
+                          : refreshFailure
+                            ? "Try again"
+                            : "Refresh"}
+                      </span>
                     </button>
-                  )}
-                </div>
-              )}
-              {failed?.kind === "reset" && (
-                <ContextProblem
-                  message="Couldn't reset the summary."
-                  error={failed.error}
-                />
-              )}
-            </div>
+                  </div>
+                )}
+                {refreshFailure && (
+                  <ContextProblem
+                    message="Couldn't update the summary."
+                    error={refreshFailure.error}
+                  />
+                )}
+                {saved?.editedBy && (author || editable) && (
+                  <div className="ctx-row">
+                    {author && <span>Edited by {author.name}</span>}
+                    {editable && (
+                      <button
+                        type="button"
+                        className="f-btn ghost sm ctx-reset"
+                        disabled={!!actions.pending}
+                        onClick={confirmReset}
+                      >
+                        <Undo2Icon size={16} strokeWidth={2} aria-hidden />
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                )}
+                {failed?.kind === "reset" && (
+                  <ContextProblem
+                    message="Couldn't reset the summary."
+                    error={failed.error}
+                  />
+                )}
+              </>
+            }
+          >
             <ContextText
               messages={messages}
+              replies={rows}
               summary={saved?.summary}
               original={content.original}
               thread={detail.data.thread}
             />
-          </>
+          </ContextReadout>
         )}
       </div>
     </Page>

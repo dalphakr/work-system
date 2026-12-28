@@ -433,8 +433,14 @@
   font-size: min(0.75rem, 18px);
   line-height: min(1rem, 24px);
   font-variant-numeric: tabular-nums;
-  min-width: 0;
+  min-width: 1ch;
+  text-align: end;
   padding: 0;
+}
+.m-thread-stream .m-line-tabs [aria-busy="true"] .m-count {
+  background: var(--m-fill);
+  border-radius: 3px;
+  height: 0.75rem;
 }
 .m-line-tabs[data-more-end] {
   mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);

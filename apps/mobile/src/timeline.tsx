@@ -65,6 +65,7 @@ import { channelReadCursorOf, isPostAfterReadCursor } from "./read-cursor";
 import { useReadingPosition, useVisibleRead } from "./reading";
 import { postedAt, ReplyDay, replyDay } from "./reply-day";
 import { replyPages, visibleReplies } from "./reply-pages";
+import { countLabel, sectionCount } from "./thread-counts";
 import { loadingThread, threadContext, threadPlace } from "./thread-loading";
 import {
   canSuggestIssue,
@@ -132,19 +133,19 @@ export function LineTabs<T extends string>({
   select,
   label,
   disabledDescription,
-  showZero = false,
+  reserveCounts = false,
 }: {
   options: readonly {
     value: T;
     label: string;
-    count?: number;
+    count?: number | "loading";
     disabled?: boolean;
   }[];
   current: T;
   select: (next: T) => void;
   label: string;
   disabledDescription?: string;
-  showZero?: boolean;
+  reserveCounts?: boolean;
 }) {
   const strip = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -214,6 +215,8 @@ export function LineTabs<T extends string>({
           type="button"
           role="tab"
           disabled={tab.disabled}
+          aria-label={countLabel(tab.label, tab.count)}
+          aria-busy={tab.count === "loading" || undefined}
           aria-describedby={tab.disabled ? disabledDescription : undefined}
           aria-selected={tab.value === current}
           aria-controls="m-thread-panel"
@@ -241,8 +244,10 @@ export function LineTabs<T extends string>({
           onClick={() => select(tab.value)}
         >
           {tab.label}
-          {tab.count !== undefined && (showZero || tab.count > 0) && (
-            <span className="m-count">{tab.count}</span>
+          {reserveCounts && (
+            <span className="m-count" aria-hidden>
+              {typeof tab.count === "number" ? tab.count : null}
+            </span>
           )}
         </button>
       ))}
@@ -1115,7 +1120,9 @@ function Replies({
     placeholderData: keepPreviousData,
     enabled: section === "Replies",
   });
-  const shares = useRead(c.listShares, { threadId }, section === "Shares");
+  // shareCount includes destinations the viewer cannot open. Resolve the
+  // accessible list alongside the other tabs, even before selecting Shares.
+  const shares = useRead(c.listShares, { threadId });
   const issues = useInfiniteQuery({
     ...issuePages(
       (input, signal) => ui.api.call(issueCommands.list, input, signal),
@@ -1447,26 +1454,34 @@ function Replies({
         />
         <LineTabs
           label="Thread sections"
-          showZero={fullSections}
+          reserveCounts
           options={[
             { value: "Replies", label: "Replies", count: directCount },
-            { value: "Shares", label: "Shares", count: post.shareCount },
+            {
+              value: "Shares",
+              label: "Shares",
+              count: sectionCount(shares.status, shared.length),
+            },
             ...(showIssues
               ? [
                   {
                     value: "Issues" as const,
                     label: "Issues",
-                    count:
-                      issues.isSuccess && !issues.hasNextPage
-                        ? linked.length
+                    count: sectionCount(
+                      issues.status,
+                      linked.length,
+                      issues.hasNextPage,
+                      ui.me.supportsDiscussionScope
+                        ? post.linkCounts?.issues
                         : undefined,
+                    ),
                   },
                 ]
               : []),
             {
               value: "Files",
               label: "Files",
-              count: files.isSuccess ? mentions.length : undefined,
+              count: sectionCount(files.status, mentions.length),
             },
           ]}
           current={section}
@@ -1715,6 +1730,7 @@ function ThreadLoading({
             aria-selected={label === "Replies"}
           >
             {label}
+            <span className="m-count" aria-hidden />
           </button>
         ))}
       </div>
