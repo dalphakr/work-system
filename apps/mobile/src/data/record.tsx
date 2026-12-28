@@ -12,7 +12,8 @@ import {
   MessageCircleIcon,
   NetworkIcon,
 } from "lucide-react";
-import { useEffectEvent, useLayoutEffect } from "react";
+import { useEffectEvent, useLayoutEffect, useState } from "react";
+import { appleUI } from "../native";
 import type { Route } from "../navigation";
 import { useHold } from "../press";
 import { useReaderDiscussion } from "../reader-discussion";
@@ -29,6 +30,18 @@ type RecordData = Pick<
   "row_anchor" | "references" | "values"
 >;
 type TableRoute = Extract<Route, { kind: "table" }>;
+
+// UIKit sees the outer web view, not the record scrolling inside it. Protect
+// the first field at rest and restore the native edge as it scrolls under the bar.
+export function useRecordEdge(fieldFirst: boolean) {
+  const [atStart, setAtStart] = useState(true);
+  return {
+    fixedHeader: appleUI && fieldFirst && atStart,
+    onScroll: appleUI
+      ? (list: HTMLDivElement) => setAtStart(list.scrollTop <= 0)
+      : undefined,
+  };
+}
 
 function RecordField({
   name,
@@ -219,12 +232,15 @@ export function RecordPage({
         return key ? [{ entity, key }] : [];
       })
     : [];
+  const edge = useRecordEdge(related.length === 0);
   return (
     <Page
       className="dr-row"
+      onScroll={edge.onScroll}
       customScroll={inline}
       header={
         <ReaderBar
+          fixedHeader={edge.fixedHeader}
           title={title || `Row ${index + 1}`}
           context={route.table}
           discussion={discussion}
