@@ -294,6 +294,51 @@ function fitAction(
   else if (above < 0) pane.scrollTop += Math.floor(above);
 }
 
+// Reserve the entire source heading after the pinned tabs, count and disclosure.
+// Relative distances stay the same when the member scrolls either reading area.
+function fitSentText(pane: HTMLElement, anchor: Element, section: Element) {
+  const text = section.querySelector<HTMLElement>(
+    '[data-slot="code-block-content"]',
+  );
+  const heading = section.querySelector('[data-slot="context-source-heading"]');
+  if (!text || !heading) return;
+  const style = getComputedStyle(text);
+  const normalMax = Number.parseFloat(style.maxHeight);
+  const oneLine = Math.ceil(
+    Number.parseFloat(style.lineHeight) +
+      Number.parseFloat(style.paddingTop) +
+      Number.parseFloat(style.paddingBottom),
+  );
+  const measure = () => {
+    const bounds = conversationBounds(pane);
+    const fixed =
+      heading.getBoundingClientRect().bottom -
+      anchor.getBoundingClientRect().top -
+      text.getBoundingClientRect().height;
+    // Leave one pixel for the scrollport rounding the initial alignment.
+    const room = Math.floor(bounds.bottom - bounds.top - fixed) - 1;
+    text.style.maxHeight =
+      room < normalMax ? `${Math.max(oneLine, room)}px` : "";
+  };
+  measure();
+  if (typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(measure);
+  // Only watch inputs to the calculation, never the area being resized.
+  for (const node of [
+    pane,
+    anchor,
+    heading,
+    section.querySelector('[data-slot="context-scope"]'),
+    section.querySelector('[data-slot="code-block-header"]'),
+  ]) {
+    if (node) observer.observe(node);
+  }
+  return () => {
+    observer.disconnect();
+    text.style.removeProperty("max-height");
+  };
+}
+
 function Sent({
   sent,
   revealOnMount,
@@ -359,11 +404,13 @@ function Sent({
     const body = button.closest<HTMLElement>(
       '[data-slot="thread-screen-body"]',
     );
-    if (anchor && body) {
+    if (section && anchor && body) {
+      const cleanup = fitSentText(body, anchor, section);
       // Align the last complete count row with the pane. Never leave a sliver of
       // the previous row above it. Reserve room for the scope and delivery mode.
       body.scrollTop +=
         anchor.getBoundingClientRect().top - conversationBounds(body).top;
+      return cleanup;
     }
   }, [checking, expanded]);
 
@@ -464,7 +511,7 @@ function Sent({
                 ref={scrollHints}
                 aria-label="Context sent for this run"
                 wrap
-                className="max-h-80 scroll-my-3"
+                className="max-h-80 scroll-my-3 [&>code]:wrap-anywhere"
               >
                 {sent.text}
               </CodeBlockContent>
@@ -554,7 +601,10 @@ function SourceList({
       aria-labelledby={headerId}
       className="@container flex min-w-0 flex-col rounded-lg border"
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3 py-2">
+      <div
+        data-slot="context-source-heading"
+        className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3 py-2"
+      >
         <p id={headerId} className="text-xs font-medium text-foreground">
           Source posts as they appear now
         </p>

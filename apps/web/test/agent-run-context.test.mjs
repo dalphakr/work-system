@@ -846,3 +846,111 @@ test("opening another context or unmounting releases private text and cancels la
   assert.equal(v.action().textContent, "Show sent context");
   assert.equal(v.calls.length, 2);
 });
+
+test("the full source heading fits below long sent text without moving the pinned count or resetting scroll", async (t) => {
+  const v = await mount(t);
+  const body = host.querySelector('[data-slot="thread-screen-body"]');
+  const anchor = body.querySelector("dl>div:last-child");
+  body.style.setProperty("--reply-tabs-height", "32px");
+  // jsdom has no layout engine. Supply the measured long-text geometry and
+  // let the production disclosure respond to wrapping and resize notifications.
+  const styles = document.createElement("style");
+  styles.textContent =
+    "pre { max-height: 320px; line-height: 19.5px; padding-block: 6px 10px; padding-top: 6px; padding-bottom: 10px; }";
+  document.head.append(styles);
+  const prior = globalThis.ResizeObserver;
+  const observers = new Map();
+  globalThis.ResizeObserver = class {
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe(target) {
+      observers.set(target, this.callback);
+    }
+    disconnect() {
+      for (const [target, callback] of observers)
+        if (callback === this.callback) observers.delete(target);
+    }
+  };
+  t.after(() => {
+    styles.remove();
+    if (prior) globalThis.ResizeObserver = prior;
+    else Reflect.deleteProperty(globalThis, "ResizeObserver");
+  });
+  const content = `<context>\n${"unbroken".repeat(600)}\n</context>`;
+  const context = {
+    ...row,
+    entry: {
+      ...row.entry,
+      detail: { ...row.entry.detail, characters: content.length },
+    },
+  };
+  await v.render({ row: context });
+  v.respond(() => {
+    const page = included();
+    page.items[0].contextText = content;
+    page.items[0].entry.detail.characters = content.length;
+    return page;
+  });
+  let height = 540;
+  let scopeExtra = 0;
+  let headingHeight = 33;
+  const box = (top, h) => ({ top, height: h, bottom: top + h });
+  const start = () => 502.25 - body.scrollTop;
+  const textHeight = () =>
+    Number.parseFloat(body.querySelector("pre")?.style.maxHeight) || 320;
+  t.mock.method(
+    window.HTMLElement.prototype,
+    "getBoundingClientRect",
+    function () {
+      if (this === body) return box(225, height);
+      if (this === anchor) return box(start(), 22.75);
+      if (this === v.action()) return box(start() + 87 + scopeExtra, 24);
+      if (this.tagName === "PRE")
+        return box(start() + 155 + scopeExtra, textHeight());
+      if (this.dataset.slot === "context-source-heading")
+        return box(start() + 168 + scopeExtra + textHeight(), headingHeight);
+      return box(0, 0);
+    },
+  );
+  await v.click(v.action());
+  const text = v.detail().querySelector("pre");
+  const heading = v
+    .detail()
+    .querySelector('[data-slot="context-source-heading"]');
+  assert.equal(text.textContent, content);
+  assert.equal(anchor.getBoundingClientRect().top, 257);
+  assert.equal(textHeight(), 306);
+  assert.ok(
+    heading.getBoundingClientRect().bottom <=
+      body.getBoundingClientRect().bottom,
+  );
+  assert.equal(heading.textContent, "Source posts as they appear now4 posts");
+  const scrollPosition = body.scrollTop;
+  text.scrollTop = 150;
+  scopeExtra = 16;
+  headingHeight = 53;
+  observers.get(heading)();
+  assert.equal(textHeight(), 270);
+  assert.ok(
+    heading.getBoundingClientRect().bottom <=
+      body.getBoundingClientRect().bottom,
+  );
+  assert.equal(body.scrollTop, scrollPosition);
+  assert.equal(text.scrollTop, 150);
+  body.scrollTop += 82;
+  observers.get(body)();
+  assert.equal(body.scrollTop, scrollPosition + 82);
+  assert.equal(textHeight(), 270);
+  height = 760;
+  observers.get(body)();
+  assert.equal(text.style.maxHeight, "");
+  assert.equal(text.scrollTop, 150);
+  assert.equal(text.textContent, content);
+  text.focus();
+  await v.press("Escape");
+  assert.ok(document.activeElement === v.action());
+  assert.equal(v.detail(), null);
+  assert.equal(observers.has(heading), false);
+  assert.equal(v.calls.length, 1);
+});
