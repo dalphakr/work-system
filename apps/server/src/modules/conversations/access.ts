@@ -21,6 +21,7 @@ import {
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
+import { delegatedRead, generatedPost } from "../../delegated-posts.ts";
 import {
   type Actor,
   type CommandContext,
@@ -394,10 +395,18 @@ export async function channelView(
     : channel.type === "file"
       ? !!project?.role
       : !!member;
+  // Use the same cursor, author and visibility predicates as the count.
+  // Only a delegated badge needs the generated contributors, never bodies.
+  const access = delegatedRead(ctx);
+  const contributors = access?.channelBadges && {
+    answers: sql<
+      string[] | null
+    >`array_agg(${threads.id}) filter (where ${generatedPost})`,
+  };
   const [unread] =
     (readCursor || separateReads) && channel.type !== "self"
       ? await ctx.db
-          .select({ total: count() })
+          .select({ total: count(), ...contributors })
           .from(threads)
           .where(
             and(
@@ -425,7 +434,7 @@ export async function channelView(
       : [];
   const [unseen] = member
     ? await ctx.db
-        .select({ count: count() })
+        .select({ count: count(), ...contributors })
         .from(notifications)
         .innerJoin(threads, eq(threads.id, notifications.threadId))
         .where(
@@ -442,14 +451,19 @@ export async function channelView(
           ),
         )
     : [];
-  const unreadCount = unread?.total ?? 0;
+  const timeline = unread?.answers ?? [];
+  const notices = unseen?.answers ?? [];
+  if (timeline.length || notices.length)
+    await access?.check([...timeline, ...notices]);
+  const hidden = (id: string) => access?.hidden(id);
+  const unreadCount = (unread?.total ?? 0) - timeline.filter(hidden).length;
   return {
     ...channel,
     name: channelDisplayName(channel, people, ctx.actor.memberId),
     ...(channel.type === "group_dm" && { groupName: channel.name }),
     isMain: folderMain?.id === channel.id,
     participants: people,
-    unreadNotifications: unseen?.count ?? 0,
+    unreadNotifications: (unseen?.count ?? 0) - notices.filter(hidden).length,
     // The same conditions as requireChannel(write): a project channel also
     // needs the member's repository access (02 P-06, 03 PJ-20).
     canPost:

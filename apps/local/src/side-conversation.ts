@@ -75,11 +75,11 @@ export async function remoteConversation(
   id: string,
   channelId: string,
 ) {
-  return cache.serial(async () => {
+  return cache.serial(async (view) => {
     await cache.authenticated();
     // 04 13-13: if the file is missing or channel.json is still syncing, fetch
     // from the server into the cache before reading history.
-    const root = await cache.cacheThread(id);
+    const root = await view.cacheThread(id);
     if (
       !root ||
       root.id !== id ||
@@ -140,7 +140,7 @@ export async function remoteConversation(
           activeHistory: [],
         };
     }
-    return { root, side, messages: await cache.history(id) };
+    return { root, side, messages: await view.history(id, channelId) };
   });
 }
 

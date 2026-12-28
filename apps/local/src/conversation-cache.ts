@@ -451,6 +451,12 @@ export class ConversationCache {
   private inMemoryMigrated = false;
   private lastAutomaticIds = new Set<string>();
   private syncingIds = new Set<string>();
+  private projectionEpoch = 0;
+  private clearing = 0;
+  private backgroundExport?: {
+    readyRoots: ReadonlySet<string>;
+    readers: Set<Promise<unknown>>;
+  };
   // IDs for the just-authorized replay only. A JSONL author is a display
   // name and must never establish the identity of an AI session owner.
   private readonly replayAuthors = new Map<
@@ -679,12 +685,65 @@ export class ConversationCache {
     return meta?.status === "syncing";
   }
 
+  private checkProjection(epoch: number) {
+    if (this.closed || this.clearing || this.projectionEpoch !== epoch)
+      throw new LocalError("session_closed", "The desktop session has ended.");
+  }
+
+  // Join the writer queue for a consistent JSONL and metadata pair. A full
+  // background export can also admit readers of already reconciled roots.
+  private readProjection<T>(id: string | undefined, read: () => Promise<T>) {
+    const epoch = this.projectionEpoch;
+    const checked = async () => {
+      this.checkProjection(epoch);
+      const value = await read();
+      this.checkProjection(epoch);
+      return value;
+    };
+    const active = this.backgroundExport;
+    if (!id || !active?.readyRoots.has(id)) return this.serial(checked);
+    const task = checked();
+    active.readers.add(task);
+    return task.finally(() => active.readers.delete(task));
+  }
+
+  // The discovery index is one atomically replaced file. Listing it needs
+  // no channel download. Legacy discovery also reads JSONL, so serialize it.
   async roots(): Promise<RemoteRoot[]> {
-    const newPath = join(this.dir, ".roots.json");
-    const raw = await readFile(newPath, "utf8").catch(() => null);
-    if (raw !== null) {
-      return z.array(root).parse(JSON.parse(raw)).map(discoveryRoot);
-    }
+    const epoch = this.projectionEpoch;
+    this.checkProjection(epoch);
+    const roots = await this.rootIndex();
+    this.checkProjection(epoch);
+    if (roots) return roots;
+    if (
+      this.isMigrated() ||
+      !(await stat(join(this.legacyDir, "roots.json")).catch(() => null))
+    )
+      return [];
+    this.checkProjection(epoch);
+    return this.readProjection(undefined, () => this.readRoots());
+  }
+
+  cachedThread(id: string) {
+    return this.readProjection(id, async () => {
+      const thread = (await this.readRoots()).find((r) => r.id === id);
+      if (!thread) return;
+      return { thread, messages: await this.readHistory(id, thread.channelId) };
+    });
+  }
+
+  private async rootIndex() {
+    const raw = await readFile(join(this.dir, ".roots.json"), "utf8").catch(
+      () => null,
+    );
+    return raw === null
+      ? undefined
+      : z.array(root).parse(JSON.parse(raw)).map(discoveryRoot);
+  }
+
+  private async readRoots(): Promise<RemoteRoot[]> {
+    const roots = await this.rootIndex();
+    if (roots) return roots;
     if (this.isMigrated()) return [];
     // Upgrade fallback: before first refresh completes, preserve legacy roots.
     const legacyRaw = await readFile(
@@ -697,7 +756,7 @@ export class ConversationCache {
       .map(discoveryRoot);
     const verified: RemoteRoot[] = [];
     for (const item of candidates) {
-      const [first] = await this.history(item.id);
+      const [first] = await this.readHistory(item.id, item.channelId);
       if (
         first?.metadata.thread_id === item.id &&
         first.content[0]?.text === item.body
@@ -729,9 +788,14 @@ export class ConversationCache {
     });
   }
 
-  // Local projection only. Imported runs call authenticated + cacheThread
-  // inside one serial operation before reading; a failed fetch must propagate.
-  async history(id: string): Promise<CacheMessage[]> {
+  history(id: string, channelId?: string) {
+    return this.readProjection(id, () => this.readHistory(id, channelId));
+  }
+
+  private async readHistory(
+    id: string,
+    channelId?: string,
+  ): Promise<CacheMessage[]> {
     const filePath = await this.threadFilePath(id);
     if (!filePath) return [];
     const raw = await readFile(filePath, "utf8");
@@ -768,6 +832,7 @@ export class ConversationCache {
       const selected = conversationLines(parsedNew, id);
       const root = selected.find((line) => line.id === id);
       if (!root || root.deleted) return [];
+      if (channelId && root.channel_id !== channelId) throw unavailable();
       const meta = await this.readChannelMeta(root.channel_id);
       if (
         !meta ||
@@ -843,7 +908,13 @@ export class ConversationCache {
     return ids.sort();
   }
 
-  serial<T>(fn: () => Promise<T>): Promise<T> {
+  // Authenticated restores need the export and the subsequent read to be a
+  // single operation. Give them the in-queue methods to avoid self-waiting.
+  serial<T>(
+    fn: (
+      view: Pick<ConversationCache, "cacheThread" | "history">,
+    ) => Promise<T>,
+  ): Promise<T> {
     const task = this.work
       .then(() => {
         if (this.closed)
@@ -851,7 +922,10 @@ export class ConversationCache {
             "session_closed",
             "The desktop session has ended.",
           );
-        return fn();
+        return fn({
+          cacheThread: (id) => this.downloadThread(id),
+          history: (id, channelId) => this.readHistory(id, channelId),
+        });
       })
       .catch(async (error: unknown) => {
         this.linkedVersions.clear();
@@ -896,6 +970,7 @@ export class ConversationCache {
   }
 
   private async clearProjection() {
+    this.projectionEpoch++;
     this.replayAuthors.clear();
     this.linkedVersions.clear();
     this.threadFiles.clear();
@@ -904,12 +979,17 @@ export class ConversationCache {
     this.lastAutomaticIds.clear();
     this.db?.prepare("DELETE FROM remote_replies").run();
     this.saveState(0, null, true);
-    await rm(this.dir, { recursive: true, force: true });
-    await rm(this.legacyDir, { recursive: true, force: true });
+    this.clearing++;
+    try {
+      await rm(this.dir, { recursive: true, force: true });
+      await rm(this.legacyDir, { recursive: true, force: true });
+    } finally {
+      this.clearing--;
+    }
   }
 
   private async forgetRoots(remove: (root: RemoteRoot) => boolean) {
-    const roots = await this.roots();
+    const roots = await this.readRoots();
     const kept = roots.filter((row) => !remove(row));
     if (kept.length !== roots.length)
       await writeAtomic(join(this.dir, ".roots.json"), JSON.stringify(kept));
@@ -1077,6 +1157,21 @@ export class ConversationCache {
         "Unexpected conversation scope.",
         409,
       );
+  }
+
+  private async exportInBackground(
+    channelId: string,
+    readyRoots: ReadonlySet<string>,
+  ) {
+    const readers = new Set<Promise<unknown>>();
+    this.backgroundExport = { readyRoots, readers };
+    try {
+      return await this.exportChannelFull(channelId);
+    } finally {
+      // Close admission before allowing the next writer to change any file.
+      this.backgroundExport = undefined;
+      await Promise.allSettled(readers);
+    }
   }
 
   private async exportChannelFull(channelId: string, expected?: Post) {
@@ -1629,7 +1724,11 @@ export class ConversationCache {
     return current;
   }
 
-  async cacheThread(id: string, locations?: Locations) {
+  cacheThread(id: string): Promise<Post> {
+    return this.serial(() => this.downloadThread(id));
+  }
+
+  private async downloadThread(id: string, locations?: Locations) {
     this.replayAuthors.clear();
     this.linkedVersions.clear();
     try {
@@ -1852,10 +1951,10 @@ export class ConversationCache {
     for (const id of allowed) {
       if (this.closed) return;
       try {
-        await this.cacheThread(id, locations);
+        await this.downloadThread(id, locations);
       } catch (e) {
         if (!accessLost(e)) throw e;
-        // cacheThread removed just this inaccessible conversation.
+        // downloadThread removed just this inaccessible conversation.
       }
     }
     await rm(this.legacyDir, { recursive: true, force: true }).catch(() => {});
@@ -1983,12 +2082,19 @@ export class ConversationCache {
         return;
       }
 
-      // Export newly eligible or incomplete channels.
+      // Only the current member's roots in channels reconciled above can be
+      // read concurrently. A ready file awaiting resync is not sufficient.
+      const readyRoots = new Set<string>();
+      if (needsExport.length) {
+        for (const id of needsExport) ready.delete(id);
+        for (const r of latest)
+          if (ready.has(r.channelId)) readyRoots.add(r.id);
+      }
       for (const chId of needsExport) {
         if (this.closed) return;
         try {
           const exportCursor =
-            (await this.exportChannelFull(chId))?.cursor ?? null;
+            (await this.exportInBackground(chId, readyRoots))?.cursor ?? null;
           protocolConfirmed = true;
           if (exportCursor !== null) {
             minExportCursor =

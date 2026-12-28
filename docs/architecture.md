@@ -75,6 +75,14 @@ The device marks delivery uncertain before dispatch and commits the checkpoint o
 
 After access changes, a past answer can return to history only if the device can verify its earlier delivery against the current reader, frozen boundary and source revisions. A different source revision requires new evidence. A newly visible update cannot extend a side conversation’s parent history.
 
+### Reading a conversation during updates
+
+A device reads an imported conversation and its channel metadata from one completed export. The conversation list can use the published discovery index during a download. A display read for a different channel can proceed once the current refresh has confirmed its membership and finished reconciling that channel. Importing history into a session or compacting it still requires a separate authorization check.
+
+Conversation panes for one account share an event connection. Resizing a pane keeps that connection open. When the first pane closes, pending recovery uses a remaining reader. Closing the last pane stops new sends and leaves unsent posts on the device. An accepted send can still finish.
+
+The Threads count and the Unread and All pages use the same visible branches. A branch needs a readable reply. A counted notice on the followed post itself can qualify the branch for Unread. A delegated read checks the sources behind generated answers before using them in counts, ordering or unread markers. A readable reply keeps its own notice even if its parent answer is unavailable.
+
 ### Inspecting a conversation
 
 `View context` reads the current discussion. Earlier shows how the selected branch began. Body and Replies show the selected post and the discussion below it. A saved edit affects other authorized readers in the indicated scope. Reset rebuilds only that section. Each tab holds its own unsaved draft. Automatic updates keep the edit separate from later changes. Record personal instructions in a private conversation. Saving an edit to a shared summary would also change what other readers receive.

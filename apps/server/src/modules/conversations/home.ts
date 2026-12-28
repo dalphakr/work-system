@@ -13,6 +13,7 @@ import { projects } from "@work-system/db/schema/projects";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { isDataChannel } from "@work-system/protocol/data-channels";
 import { and, count, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { delegatedRead } from "../../delegated-posts.ts";
 import {
   type CommandContext,
   CommandError,
@@ -25,8 +26,8 @@ import {
   missing,
   requireJoinedChannel,
   requireThread,
-  visibleDataReview,
   visibleNotification,
+  visiblePost,
 } from "./access.ts";
 import { setFollow } from "./activity.ts";
 import { feedViews } from "./feed-views.ts";
@@ -42,17 +43,63 @@ const ok = { ok: true } as const;
 const changed = (ctx: CommandContext, type: string) =>
   ctx.emit(type, {}, { type: "member", id: ctx.actor.memberId });
 
-async function followedWhere(ctx: CommandContext, filter: "all" | "unread") {
-  const sub = sql`select 1 from ${threads} child where ${threads.id}=any(child.path) and child.deleted_at is null and ${visibleDataReview(sql`child.data_review_rdb_id`, ctx.actor.memberId)} and (not child.is_private or child.author_id=${ctx.actor.memberId}) and not exists(select 1 from ${threads} a where a.id=any(child.path) and a.is_private and a.author_id<>${ctx.actor.memberId})`;
-  return and(
-    await scope(ctx),
-    eq(threadFollows.userId, ctx.actor.memberId),
-    eq(threadFollows.following, true),
-    sql`exists(${sub}) and not exists(select 1 from ${threadFollows} f where f.user_id=${ctx.actor.memberId} and f.following and f.thread_id=any(${threads.path}))`,
+// Both feeds need a visible descendant. Only the unread feed also needs a
+// counted notice, which can be on the followed post itself or any descendant.
+async function followedBranches(
+  ctx: CommandContext,
+  filter: "all" | "unread",
+  page?: { offset: number; limit: number },
+) {
+  const { memberId, workspaceId } = ctx.actor;
+  const visible = await scope(ctx);
+  const allowed = await delegatedRead(ctx)?.followed(visible);
+  // Test membership against visible posts below. Keeping this set independent
+  // of each follow avoids rescanning notifications when statistics are stale.
+  const unread =
     filter === "unread"
-      ? sql`exists(select 1 from ${notifications} n join ${threads} t on t.id=n.thread_id where n.user_id=${ctx.actor.memberId} and not n.read and ${countsForUnread(ctx.actor.memberId, sql`n.type`, sql`t.channel_id`)} and ${visibleNotification(ctx.actor.memberId, ctx.actor.workspaceId, sql`n.event_data`)} and t.deleted_at is null and ${visibleDataReview(sql`t.data_review_rdb_id`, ctx.actor.memberId)} and (not t.is_private or t.author_id=${ctx.actor.memberId}) and not exists(select 1 from ${threads} a where a.id=any(t.path) and a.is_private and a.author_id<>${ctx.actor.memberId}) and (t.id=${threads.id} or ${threads.id}=any(t.path)))`
-      : undefined,
-  );
+      ? sql`and bool_or(p.id in (
+          select n.thread_id from ${notifications} n
+          join ${threads} t on t.id = n.thread_id
+          where n.user_id = ${memberId} and not n.read
+            and t.channel_id in (select distinct channel_id from followed)
+            and ${countsForUnread(memberId, sql`n.type`, sql`t.channel_id`)}
+            and ${visibleNotification(memberId, workspaceId, sql`n.event_data`)}
+        ))`
+      : sql``;
+
+  // Each post's path plus its own ID is indexed by depth, starting at one.
+  // Project only depths that have a candidate in this root. Materialize that
+  // narrow projection so a bad follow estimate cannot repeat the expansion
+  // and full-path visibility checks for each branch on a page.
+  return sql`(
+    with active as (
+      select thread_id from ${threadFollows} where user_id = ${memberId} and following
+    ), followed as (
+      select ${threads.id}, ${threads.channelId}, ${threads.rootId},
+        cardinality(${threads.path}) + 1 as depth
+      from ${threads}
+      where ${threads.id} = any(array(select thread_id from active))
+        and ${and(visible, allowed)}
+        and (
+          select bool_or(parent.id in (select thread_id from active))
+          from unnest(${threads.path}) parent(id)
+        ) is not true
+    ), roots as (
+      select root_id, array_agg(distinct depth) as depths
+      from followed group by root_id
+    ), posts as materialized (
+      select id, channel_id, root_id, ${postedAt} as posted_at,
+        (array_append(path, id))[unnest(roots.depths)] as branch_id
+      from ${threads} join roots using (root_id)
+      where ${threads.deletedAt} is null and ${and(visiblePost(memberId), allowed)}
+    )
+    select f.id, max(p.posted_at) as latest
+    from followed f join posts p
+      on p.branch_id = f.id and p.root_id = f.root_id and p.channel_id = f.channel_id
+    group by f.id
+    having bool_or(p.id <> f.id) ${unread}
+    ${page ? sql`order by latest desc, f.id limit ${page.limit} offset ${page.offset}` : sql``}
+  ) branches`;
 }
 
 async function listFollowed(
@@ -61,17 +108,15 @@ async function listFollowed(
   offset: number,
   limit: number,
 ) {
+  // Page the narrow result before fetching bodies, then restore the page order.
   const items = await ctx.db
     .select({ row: threads })
-    .from(threadFollows)
-    .innerJoin(threads, eq(threads.id, threadFollows.threadId))
-    .where(await followedWhere(ctx, filter))
-    .orderBy(
-      sql`(select max(coalesce(t.published_at,t.created_at)) from ${threads} t where (t.id=${threads.id} or ${threads.id}=any(t.path)) and t.deleted_at is null and ${visibleDataReview(sql`t.data_review_rdb_id`, ctx.actor.memberId)} and (not t.is_private or t.author_id=${ctx.actor.memberId}) and not exists(select 1 from ${threads} a where a.id=any(t.path) and a.is_private and a.author_id<>${ctx.actor.memberId})) desc`,
-      threads.id,
+    .from(threads)
+    .innerJoin(
+      await followedBranches(ctx, filter, { offset, limit }),
+      sql`branches.id = ${threads.id}`,
     )
-    .offset(offset)
-    .limit(limit);
+    .orderBy(sql`branches.latest desc`, threads.id);
   return feedViews(
     ctx,
     items.map((i) => i.row),
@@ -461,9 +506,7 @@ export function registerHome(registry: Registry) {
     }
     const [followed] = await ctx.db
       .select({ count: count() })
-      .from(threadFollows)
-      .innerJoin(threads, eq(threads.id, threadFollows.threadId))
-      .where(await followedWhere(ctx, "unread"));
+      .from(await followedBranches(ctx, "unread"));
     return {
       channels: counts,
       unreadThreadIds: [...unreadThreadIds],

@@ -6,7 +6,7 @@ import {
 } from "@work-system/db/schema/conversations";
 import { and, asc, eq, isNull, type SQLWrapper, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { delegatedRead } from "../../delegated-posts.ts";
+import { delegatedRead, generatedPost } from "../../delegated-posts.ts";
 import { postedAt } from "../../post-times.ts";
 import type { CommandContext } from "../../registry.ts";
 import { type Thread, visibleNotification, visiblePost } from "./access.ts";
@@ -75,7 +75,8 @@ export async function firstUnreadReplyId(ctx: CommandContext, root: Thread) {
 }
 
 export async function unreadThreads(ctx: CommandContext) {
-  const unseen = await ctx.db
+  const access = delegatedRead(ctx);
+  const notes = await ctx.db
     .select({
       threadId: threads.id,
       path: threads.path,
@@ -101,16 +102,45 @@ export async function unreadThreads(ctx: CommandContext) {
       ),
     );
   const newerReplies = await ctx.db
-    .selectDistinct({ id: parent.id })
+    .selectDistinct({
+      id: parent.id,
+      // Ordinary unread replies still collapse to a single parent row.
+      ...(access && {
+        answer: sql<
+          string | null
+        >`case when ${generatedPost} then ${threads.id} end`,
+      }),
+    })
     .from(threads)
     .innerJoin(parent, parentOfReply)
     .leftJoin(threadReads, readerPosition(ctx.actor.memberId))
     .where(and(await scope(ctx), unreadDirect(ctx.actor.memberId)));
-  const unreadThreadIds = new Set(newerReplies.map((r) => r.id));
+  // A visible child can have a denied generated parent. Check both paths
+  // into the unread set without removing an independently readable child.
+  if (access) {
+    const ids = new Set<string>();
+    for (const note of notes) {
+      ids.add(note.threadId);
+      if (note.counted) for (const id of note.path) ids.add(id);
+    }
+    for (const row of newerReplies) {
+      ids.add(row.id);
+      if (row.answer) ids.add(row.answer);
+    }
+    await access.check([...ids]);
+  }
+  const unseen = access
+    ? notes.filter((n) => !access.hidden(n.threadId))
+    : notes;
+  const unreadThreadIds = new Set<string>();
+  for (const row of newerReplies)
+    if (!access?.hidden(row.id) && !access?.hidden(row.answer))
+      unreadThreadIds.add(row.id);
   for (const note of unseen)
     if (note.counted) {
       unreadThreadIds.add(note.threadId);
-      for (const id of note.path) unreadThreadIds.add(id);
+      for (const id of note.path)
+        if (!access?.hidden(id)) unreadThreadIds.add(id);
     }
   return { unseen, unreadThreadIds };
 }
