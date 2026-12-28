@@ -2,7 +2,21 @@
   background: var(--m-fill);
   overflow: hidden;
 }
+:root[data-apple]
+  .m-shell:not(:has(> .f-net))
+  .m-file-pdf
+  > .m-scroll:first-child:has(> .fr-notice-dock:first-child + .m-pdf-port) {
+  margin-top: clamp(-10px, var(--m-hit) - var(--top), 0px);
+}
+.m-file-pdf .fr-notice-dock:has(+ .m-pdf-port) {
+  flex: none;
+  padding-bottom: 8px;
+}
+.m-file-pdf .fr-notice-dock:has(+ .m-pdf-port > .fr-pdf-cue) {
+  padding-bottom: 0;
+}
 .m-pdf-port {
+  position: relative;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -10,6 +24,47 @@
   overscroll-behavior: contain;
   overflow-anchor: none;
   touch-action: pan-x pan-y;
+}
+.fr-pdf-cue {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px var(--m-gap) 4px;
+  color: var(--m-ink-2);
+  font: var(--t-caption);
+  background: var(--m-fill);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.fr-pdf-cue[data-last] {
+  position: sticky;
+  top: -8px;
+  z-index: 2;
+}
+:root[data-platform="android"] .fr-pdf-cue[data-last] {
+  box-shadow: 0 1px var(--m-line);
+}
+.fr-notice-dock + .m-pdf-port::before {
+  content: "";
+  display: block;
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  height: 1px;
+  margin-bottom: -1px;
+  background: var(--m-line);
+  pointer-events: none;
+}
+:root[data-apple] .fr-notice-dock + .m-pdf-port::before {
+  height: 1.375rem;
+  margin-bottom: -1.375rem;
+  background: linear-gradient(
+    to bottom,
+    var(--m-fill),
+    transparent min(100%, var(--pdf-overlap, 0px))
+  );
 }
 .fr-pdf-stack {
   position: relative;
@@ -69,6 +124,7 @@
 }
 .fr-pdf-float {
   position: absolute;
+  z-index: 2;
   left: 0;
   right: 0;
   bottom: calc(var(--bottom) + 12px);
@@ -79,11 +135,29 @@
 }
 .fr-pdf-float > * {
   pointer-events: auto;
-  background: var(--m-raised);
+  position: relative;
+  isolation: isolate;
   border-radius: 20px;
-  box-shadow: var(--m-shadow-float);
   display: inline-flex;
   align-items: center;
+}
+.fr-pdf-float > *::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--m-raised);
+  border-radius: inherit;
+  box-shadow: var(--m-shadow-float);
+}
+/* Only the paint recedes. Leave native buttons in the accessibility tree
+   and in Tab order, including in WebViews that skip transparent buttons. */
+.fr-pdf-float[data-idle]:not(:focus-within) > * {
+  pointer-events: none;
+}
+.fr-pdf-float[data-idle]:not(:focus-within) > *::before,
+.fr-pdf-float[data-idle]:not(:focus-within) :is(span, i, svg) {
+  opacity: 0;
 }
 .fr-pdf-float button {
   position: relative;
@@ -103,7 +177,8 @@
   transform: translateY(-50%);
   height: max(100%, var(--m-hit));
 }
-.fr-pdf-float button:where(:active) {
+.fr-pdf-float button:where(:active),
+.fr-pdf-float > button:where(:active)::before {
   background: var(--m-press-raised);
 }
 .fr-pdf-float :where(div) button:where(:first-child) {
@@ -327,6 +402,24 @@
   min-height: var(--m-control-lg);
   border-radius: var(--m-radius);
   font: 500 1rem / 1.5rem var(--m-font);
+}
+.m-file-pdf .fr-notice-dock > .fr-notice {
+  padding: 6px 6px 6px 12px;
+}
+.m-file-pdf .fr-notice-dock svg {
+  width: 1rem;
+  height: 1rem;
+}
+.m-file-pdf .fr-notice-dock button {
+  min-height: var(--m-control-sm);
+  padding-inline: 10px;
+}
+.m-file-pdf .fr-notice-dock > .fr-notice[data-stacked] {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  align-items: start;
+  row-gap: 6px;
+  padding: 12px;
 }
 @media (orientation: landscape) and (min-width: 640px) {
   .fr-password {
