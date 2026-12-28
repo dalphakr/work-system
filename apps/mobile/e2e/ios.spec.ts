@@ -62,7 +62,16 @@ test("the native iPhone app talks to the same workspace as Android", async ({
   const edit = { priority: "low" } as const;
   let startRows: number | undefined;
   let checkedRows = false;
+  let checkedActions = false;
   const peer = createServer(async (request, response) => {
+    if (
+      request.method === "POST" &&
+      request.url === `${path}/actions-complete`
+    ) {
+      checkedActions = true;
+      response.writeHead(204).end();
+      return;
+    }
     // Wait for this visit's table response before querying the large
     // accessibility tree. The simulator must still find the actual first row.
     if (request.method === "POST" && request.url === `${path}/next-rows`) {
@@ -166,10 +175,12 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     );
     const [code] = await once(child, "exit");
     expect.soft(code).toBe(0);
-    if (process.env.MOBILE_IPHONE_SUITE === "PhoneFlow") {
-      // Browsing must not publish anything. Requiring the table checkpoint
-      // also prevents an accidentally empty XCTest selection from passing.
-      expect(checkedRows).toBe(true);
+    const suite = process.env.MOBILE_IPHONE_SUITE;
+    // Each suite must reach its own checkpoint, even when XCTest reports
+    // success for an empty selection. Both reader paths load a real table.
+    if (!suite || suite === "PhoneFlow") expect(checkedActions).toBe(true);
+    if (suite !== "PhoneFlow") expect(checkedRows).toBe(true);
+    if (suite === "PhoneFlow" || suite === "ReaderFlow") {
       expect(posted || interrupted || verifiedRefusal).toBe(false);
       expect(scenario.sendResponses).toHaveLength(seededSends);
       return;

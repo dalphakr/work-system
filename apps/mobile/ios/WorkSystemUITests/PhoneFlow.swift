@@ -346,7 +346,7 @@ private final class Phone {
         let orders = wait(button("orders, Table"), "Orders table in the sales schema")
         XCTAssertTrue(orders.wait(for: \.isHittable, toEqual: true, timeout: 8))
         try checkpoint("next-rows")
-        orders.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        orders.tap()
         // Even a native button lookup can snapshot WebKit during a route
         // change. Wait for this visit's server response before either query.
         try checkpoint("rows", timeout: 85)
@@ -361,9 +361,17 @@ private final class Phone {
         return wait(row, "First order")
     }
 
-    func assets() {
+    func projectFiles(captureList: Bool = false) {
         tab("Files")
-        tap("Dashboard")
+        // Home also exposes “Dashboard”. Only the file browser includes its branch.
+        let project = wait(web.buttons["Dashboard main"].firstMatch, "Project files on main")
+        XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        if captureList { capture("53-files") }
+        project.tap()
+    }
+
+    func assets() {
+        projectFiles()
         tap("assets")
         wait(button("Campaign.pdf"), "PDF in the repository")
     }
@@ -587,16 +595,16 @@ final class PhoneFlow: XCTestCase {
         p.native("Delete")
         p.capture("42-delete")
         p.exact("Cancel")
+        try p.checkpoint("actions-complete")
     }
+}
 
+final class ReaderFlow: XCTestCase {
     @MainActor
     func test09Repository() throws {
         let p = Phone(self)
         try p.launch()
-        p.tab("Files")
-        p.wait(p.button("Dashboard"), "Project files")
-        p.capture("53-files")
-        p.tap("Dashboard")
+        p.projectFiles(captureList: true)
         p.wait(p.button("README.md"), "Readme")
         p.capture("54-folder")
         p.tap("README.md")
@@ -846,8 +854,7 @@ final class RecoveryFlow: XCTestCase {
     func test13ReaderSearch() throws {
         let p = Phone(self)
         try p.launch()
-        p.tab("Files")
-        p.tap("Dashboard")
+        p.projectFiles()
         let files = p.wait(p.web.searchFields.firstMatch, "Search project")
         files.tap()
         files.typeText("Read")

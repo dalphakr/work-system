@@ -73,7 +73,7 @@ MOBILE_MEDIA_LIMITS=1 pnpm exec playwright test -c apps/mobile/playwright.config
 
 On a Mac with an installed iPhone simulator runtime, run `bash apps/mobile/scripts/simulator.sh`. It creates a temporary simulator, builds the simulator app and an unsigned device target, runs XCTest against a disposable workspace and removes the simulator. Set `MOBILE_ARTIFACTS` to save the simulator app and screen attachments in a specific folder.
 
-The default run exercises both suites. CI gives each suite its own simulator and disposable server. `PhoneFlow` covers account navigation, conversations and readers. `RecoveryFlow` keeps the original post, interrupted delivery, later draft, live reply and linked issue checks together across restarts. To reproduce just one CI job, set `MOBILE_IPHONE_SUITE` to the corresponding suite name.
+The default run exercises all three suites. CI gives each suite its own simulator and disposable server. `PhoneFlow` covers account navigation and conversations. `ReaderFlow` opens GitHub files, tables and attachments. `RecoveryFlow` keeps the original post, interrupted delivery, later draft, live reply and linked issue checks together across restarts. To reproduce just one CI job, set `MOBILE_IPHONE_SUITE` to the corresponding suite name.
 
 On a dedicated Android emulator, install and open a fresh debug app before starting the native suite. Replace the example serial with the emulator’s serial. Use a fresh installation for each flow.
 

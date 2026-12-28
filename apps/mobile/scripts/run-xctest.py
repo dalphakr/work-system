@@ -19,7 +19,7 @@ targets = [
 if not targets:
     raise ValueError("No simulator UI test targets were built")
 suite = os.environ.get("MOBILE_IPHONE_SUITE")
-if suite and suite not in ("PhoneFlow", "RecoveryFlow"):
+if suite and suite not in ("PhoneFlow", "ReaderFlow", "RecoveryFlow"):
     raise ValueError("Unknown iPhone test suite")
 fixture = {key: os.environ.pop(key) for key in [
     "MOBILE_TEST_ORIGIN", "MOBILE_TEST_PASSWORD",

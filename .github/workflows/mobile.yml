@@ -28,7 +28,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [PhoneFlow, RecoveryFlow]
+        include:
+          - suite: PhoneFlow
+            artifact: Work-System-iPhone-Simulator
+          - suite: ReaderFlow
+            artifact: Work-System-iPhone-Readers
+          - suite: RecoveryFlow
+            artifact: Work-System-iPhone-Recovery
     runs-on: macos-26
     timeout-minutes: 55
     steps:
@@ -51,7 +57,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ${{ matrix.suite == 'PhoneFlow' && 'Work-System-iPhone-Simulator' || 'Work-System-iPhone-Recovery' }}
+          name: ${{ matrix.artifact }}
           retention-days: 7
           path: |
             ${{ runner.temp }}/mobile-artifacts/*.zip
