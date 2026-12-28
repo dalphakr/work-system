@@ -13,7 +13,7 @@ s = s.replace("                address.typeText(origin)", """                add
                 XCTAssertNotEqual(trust.value as? String, "1")
                 XCTAssertFalse(wait(web.buttons["Continue"].firstMatch, "Continue").isEnabled)
                 capture("88-local-confirm")""")
-if os.environ.get("MOBILE_STUDY") in ("reader", "destination", "linked", "resting", "proposal"):
+if os.environ.get("MOBILE_STUDY") in ("reader", "destination", "linked", "resting", "proposal", "received"):
     # These studies verify signed-in tasks only. Do not take redundant
     # screenshots during the first keyboard and system WebView transitions.
     for name in ["01-connect", "02-sign-in", "88-local-confirm"]:
@@ -35,6 +35,8 @@ if os.environ.get("MOBILE_STUDY") == "destination":
     tests = Path(__file__).with_name("Destination.swift").read_text()
 if os.environ.get("MOBILE_STUDY") == "linked":
     tests = Path(__file__).with_name("LinkedIssue.swift").read_text()
+if os.environ.get("MOBILE_STUDY") == "received":
+    tests = Path(__file__).with_name("Received.swift").read_text()
 if os.environ.get("MOBILE_STUDY") == "resting":
     # Reuse the existing signed-in draft with the keyboard down. The main
     # suite checks the same native menu with the keyboard still visible.
@@ -74,7 +76,7 @@ cut = s.index("xcodebuild -project", s.index("ditto -c -k"))
 s = s[:cut] + s[s.index("xcrun simctl bootstatus",cut):]
 if feedback or (playback and not public_record):
     s = s.replace("pnpm exec playwright test", "export MOBILE_MEDIA_LIMITS=1\npnpm exec playwright test")
-if os.environ.get("MOBILE_STUDY") in ("guide","photo"):
+if os.environ.get("MOBILE_STUDY") in ("guide","photo","received"):
     at=s.index('xcrun simctl bootstatus "$device"')
     at=s.index("\n", at)+1
     s=s[:at]+"""printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGP4z8AARwzIHABvqgf5gNwAKAAAAABJRU5ErkJggg==' | base64 -D > "$base/photo.png"
@@ -373,6 +375,26 @@ import { tableCommands } from "@work-system/protocol/rdb-structure";
     checks = """  expect(await proposal()).toEqual(original);
   expect((await orders()).rows).toEqual(baseline.rows);
   expect((await membership())?.my_role).toBeNull();"""
+if os.environ.get("MOBILE_STUDY") == "received":
+    setup = r"""  const fileId = randomUUID();
+  const issueId = randomUUID();
+  const report = "JuneBudget2026Drop2FinalPresentation서울캠페인현장비용및지역별최종집행금액상세검토요청.md";
+  const bytes = Buffer.from("# Campaign\n\nThe full report follows the latest project budget.");
+  await scenario.guest(c.upload.name,{id:fileId,name:report,size:bytes.length,offset:0,data:bytes.toString("base64")});
+  const message = "Confirm the cost of the launch materials. [Campaign.pdf](/projects/DSH/files/assets/Campaign.pdf)\n\n["+report+"](attachment://"+fileId+")";
+  await scenario.guest(c.createThread.name, {
+    id:issueId,channelId:scenario.channelId,parentThreadId:scenario.threadId,body:message,
+    issue:{title:"Verify the revised amounts before approving the June campaign",status:"todo",priority:"none"}
+  });"""
+    checks = """  const incoming=replies.threads.filter(t => t.id===issueId);
+  expect(incoming).toHaveLength(1);
+  expect(incoming[0]).toMatchObject({isIssue:true,body:message,sendToChannel:false});
+  const other=c.listReplies.output.parse(await scenario.guest(c.listReplies.name,{threadId:scenario.threadId}));
+  const delivery=other.threads.filter(t=>t.body.includes("Check the marked image"));
+  expect(delivery).toHaveLength(1);
+  expect(delivery[0].body.match(/attachment:\\/\\//g)).toHaveLength(1);
+  expect(delivery[0].sendToChannel).toBe(false);
+  console.log("Received one linked Issue and returned one photo to the same thread.");"""
 probe.write_text(begin + "}) => {\n  test.setTimeout(1_650_000);\n" + setup + "\n"
                  + process + replies + checks + "\n});\n")
 subprocess.run(["git", "diff", "--exit-code", "--", "apps/mobile/src", "apps/mobile/ios/WorkSystem", "apps/mobile/public"],check=True)
