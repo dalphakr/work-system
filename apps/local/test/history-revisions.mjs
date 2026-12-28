@@ -563,3 +563,49 @@ test("an unrelated time must not displace the record or the contact restriction"
     assert.ok(text?.includes("A signed copy is in the amber folder."), text);
   }
 });
+
+test("an inherited restriction and the local request outrank acknowledgments", async () => {
+  const examples = [
+    {
+      goal: "Reduce invoice errors.",
+      rule: "Never disclose raw totals.",
+      prior: "Understood.",
+      request: "Compare receipts for June. Do not notify the supplier.",
+      answer: "I have the ledger.",
+      query: "Which month should I check and what must stay private?",
+      bytes: 765,
+    },
+    {
+      goal: "청구 오류를 줄여.",
+      rule: "원금액은 절대 공개하지 마.",
+      prior: "알겠어.",
+      request: "거래일을 확인해. 발송은 보류해.",
+      answer: "자료를 확인했어.",
+      query: "어떤 항목을 확인하고 어떤 정보는 비공개로 남겨야 하지?",
+      bytes: 742,
+    },
+  ];
+  for (const c of examples) {
+    const past = cachedHistory([
+      message(c.goal, "thread"),
+      message(c.rule),
+      message(c.prior, "answer"),
+    ]);
+    const [prompt, reply] = local(0);
+    prompt.text = c.request;
+    reply.text = c.answer;
+    const input = [...past, prompt, reply];
+    const selected = await fit(input, c.bytes, c.query);
+    assert.deepEqual(
+      selected.filter((p) => p.postId).map((p) => p.text),
+      [c.goal, c.rule, c.request],
+    );
+    for (const row of selected.slice(1))
+      assert.ok(referenceItem(row).content[0].text.includes(row.postId));
+    const wide = await fit(input, 4096, c.query);
+    assert.deepEqual(
+      wide.map((p) => p.text),
+      input.map((p) => p.text),
+    );
+  }
+});

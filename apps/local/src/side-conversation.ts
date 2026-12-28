@@ -783,13 +783,26 @@ function fitReplay(
   const importedUser = all.findLast(
     (p) => !p.sourceThreadId && p.role === "user",
   );
+  // On a rebuild the latest local answer may just acknowledge receipt.
+  // Give an earlier user restriction that space first, after corrections
+  // and the recent request. The selected rows still use source order.
+  const restriction =
+    local && narrow
+      ? all.findLast(
+          (p) =>
+            !p.sourceThreadId &&
+            p.role === "user" &&
+            containsRestriction(p.text),
+        )
+      : undefined;
   const anchors = new Set(
     [
       edits[0],
       first,
       local,
-      latest,
       ...edits,
+      restriction,
+      latest,
       ...all.filter((p) => !p.sourceThreadId && p[replay]?.promptId).reverse(),
       importedUser,
       imported,
