@@ -215,6 +215,14 @@
 .m-channel-stream .m-chat-state {
   padding-bottom: 34px;
 }
+.m-timeline:has(> .m-compose[data-expanded]) .m-first-comment {
+  padding-bottom: 20px;
+}
+:where(.m-timeline:has(> .m-compose[data-expanded])) .m-first-comment > span,
+.m-channel-stream[data-first]:has(> .m-stream-tail > .m-compose-outbox)
+  > :is(.m-first-comment, .m-chat-loading) {
+  display: none;
+}
 .m-thread-panel[data-full] > .m-chat-state {
   padding-block: 28px 20px;
 }

@@ -20,7 +20,12 @@ export type Route =
     }
   | { kind: "newChannel"; projectId?: string }
   | { kind: "channels"; projectId?: string }
-  | { kind: "discussion"; discussion: Discussion; title: string }
+  | {
+      kind: "discussion";
+      discussion: Discussion;
+      title: string;
+      firstSource?: string;
+    }
   | { kind: "files" }
   | { kind: "data" }
   | { kind: "feed"; feed: "Threads" | "Sent" | "Later" }
