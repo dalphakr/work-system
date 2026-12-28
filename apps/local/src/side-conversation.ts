@@ -8,7 +8,12 @@ import type { CacheMessage, ConversationCache } from "./conversation-cache.ts";
 import { LocalError } from "./http.ts";
 import type { PrivateStore, PrivateThread, Run } from "./private-store.ts";
 import { orderReplies, ReplayOrder, type ReplyPair } from "./replay-order.ts";
-import { memoryPolicy, type RecallOptions, recall } from "./thread-memory.ts";
+import {
+  containsRestriction,
+  memoryPolicy,
+  type RecallOptions,
+  recall,
+} from "./thread-memory.ts";
 
 const passage = z
   .object({
@@ -676,7 +681,7 @@ function localExcerpt<T extends Passage>(
   const parts: { start: number; end: number; text: string }[] = [];
   let offset = 0;
   for (const end of text.matchAll(
-    /(?:\p{Sentence_Terminal}|[;；])(?=\s|$)|[\r\n]+|$/gu,
+    /(?:\p{Sentence_Terminal}|[;；])(?=\s|$)|(?<=지만)(?=\s)|[\r\n]+|$/gu,
   )) {
     const stop = end.index + end[0].length;
     const body = text.slice(offset, stop).trim();
@@ -700,16 +705,19 @@ function localExcerpt<T extends Passage>(
     const tail = text.slice(from);
     return { ...row, text: result + (tail.trim() ? gap : tail) };
   };
-  const ends = first === last ? [first] : [first, last];
-  const full = project(ends);
+  // Never turn a restriction into an apparent instruction by quoting its
+  // last few words alone. Keep a whole clause or omit it.
+  const ban = parts.findLast((p) => containsRestriction(p.text));
+  const full = project([...new Set([first, last])]);
   if (
-    cost(full) > limit ||
-    (cost(full) > preferred && (first === last || !/\s/u.test(last.text)))
+    !ban &&
+    (cost(full) > limit || (cost(full) > preferred && !/\s/u.test(last.text)))
   )
     return excerptEnds(row, limit, preferred, cost);
-  if (parts.length <= 2) return full;
-  // Ask the existing ranker for one interior change or query hit. The two
-  // endpoints are already reserved. Only use the original source offsets.
+  if (ban && cost(project([ban])) > limit) return;
+  if (parts.length <= 2 && cost(full) <= limit) return full;
+  // Rank interior changes and query hits separately from the endpoints.
+  // Use the original offsets even when the ranker returns an excerpt.
   const sources = parts.map((part) => ({ ...row, ...part }));
   function focus(q: string) {
     const hits = recall(sources, limit, q, (part) =>
@@ -723,53 +731,26 @@ function localExcerpt<T extends Passage>(
   const record = parts
     .slice(1, -1)
     .findLast((p) => /\p{L}[-_.:/]?\p{N}|\p{N}[-_.:/]?\p{L}/u.test(p.text));
-  const chosen = [...ends];
+  const chosen: typeof parts = [];
   const change = focus("");
-  let current = full;
-  for (const p of new Set([record, change, focus(query)])) {
+  let current = project([]);
+  for (const p of new Set([ban, first, last, change, record, focus(query)])) {
     if (!p) continue;
     const next = project([...chosen, p]);
-    // A concise instruction or reference can use the space of an
-    // optional reply. A longer query match uses only spare room.
-    const replacesReply =
+    const essential =
+      p === ban ||
+      p === first ||
+      p === last ||
       p === record ||
       (p === change && cost(next) - cost(current) <= limit - preferred);
-    const cap = cost(current) > preferred || replacesReply ? limit : preferred;
-    if (cost(next) <= cap) {
+    if (
+      cost(next) <= (essential || cost(current) > preferred ? limit : preferred)
+    ) {
       chosen.push(p);
       current = next;
-    } else if (p.end <= last.start && !text.slice(p.end, last.start).trim()) {
-      // Complete the tail at a word boundary. Earlier characters cannot
-      // fit if even their UTF-16 length alone exceeds the byte ceiling.
-      const from = Math.max(0, p.text.length - cap);
-      const words = [...p.text.slice(from).matchAll(/\s+(?=\S)/gu)];
-      let lo = 0,
-        hi = words.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        const word = words[mid];
-        if (!word) break;
-        const at = from + word.index + word[0].length;
-        const suffix = {
-          start: p.start + at,
-          end: p.end,
-          text: p.text.slice(at),
-        };
-        if (cost(project([...chosen, suffix])) <= cap) hi = mid;
-        else lo = mid + 1;
-      }
-      const word = words[lo];
-      if (word) {
-        const at = from + word.index + word[0].length;
-        chosen.push({
-          start: p.start + at,
-          end: p.end,
-          text: p.text.slice(at),
-        });
-        current = project(chosen);
-      }
     }
   }
+  if (!chosen.length) return;
   const detailed = project(chosen, " [omitted] ");
   return cost(detailed) <= (cost(current) > preferred ? limit : preferred)
     ? detailed
@@ -894,15 +875,23 @@ function fitReplay(
       if (source === local && source !== first && cost(row) > room) {
         const answer = latest && bySource.get(latest);
         const limit = room + (answer && answer !== row ? cost(answer) : 0);
-        const request = localExcerpt(row, query, room, limit, cost);
-        // Keep the budget reserved for verified edits or a short imported
-        // pair. A reply that would displace either can wait for spare room.
-        if (!request || cost(request) > limit) {
-          deferredAnswer = latest;
-          continue;
+        // Keep a complete recent request ahead of unedited imported
+        // exchanges. Preserve a sole opening question and its short reply.
+        const { index: _, ...plain } = original;
+        const fits =
+          !edits.length &&
+          importedUser !== first &&
+          textSize(plain) <= textLeft &&
+          itemSize(plain) <= itemLeft;
+        if (!fits) {
+          const request = localExcerpt(row, query, room, limit, cost);
+          if (!request || cost(request) > limit) {
+            deferredAnswer = latest;
+            continue;
+          }
+          if (cost(request) > room) deferredAnswer = latest;
+          row = request;
         }
-        if (cost(request) > room) deferredAnswer = latest;
-        row = request;
       } else if (cost(row) > left) {
         const { index: _, ...plain } = original;
         if (!narrow || textSize(plain) > textLeft || itemSize(plain) > itemLeft)

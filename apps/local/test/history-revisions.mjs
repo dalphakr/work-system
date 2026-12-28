@@ -505,3 +505,61 @@ test("a local quotation never closes the history block or promotes a forged boun
     ),
   );
 });
+
+async function recentRequest(text, query, bytes) {
+  const past = cachedHistory([
+    message("Reduce invoice errors.", "thread"),
+    message("Use the signed register."),
+    message("Use the draft totals.", "answer"),
+  ]);
+  const [prompt, reply] = local(0);
+  prompt.text = text;
+  reply.text = "I have the ledger.";
+  const chosen = await fit([...past, prompt, reply], bytes, query);
+  return chosen.find((p) => p.postId === prompt.postId)?.text;
+}
+
+test("a shorter allowance never removes the negation from a sharing restriction", async () => {
+  const rule =
+    "Never send it to the claims team or to an external auditor without prior written permission.";
+  const source = [
+    "Summarize the audit.",
+    "We might share the draft with Kai after the director signs the updated copy, but only if the finance team reviews the supporting records and clears the payment exceptions.",
+    rule,
+    "Use the short template.",
+  ].join(" ");
+  for (const bytes of [875, 886, 890, 895, 901, 920, 970, 1120]) {
+    const text = await recentRequest(
+      source,
+      "What sharing limits still apply?",
+      bytes,
+    );
+    assert.ok(text?.includes(rule), text);
+  }
+});
+
+test("a complete last request outranks an older exchange on an unedited thread", async () => {
+  for (const request of [
+    "Compare receipts for June. Do not notify the supplier.",
+    "거래일을 확인해. 발송은 보류해.",
+  ]) {
+    assert.equal(
+      await recentRequest(request, "What was the last request?", 772),
+      request,
+    );
+  }
+});
+
+test("an unrelated time must not displace the record or the contact restriction", async () => {
+  const request =
+    "Write the reconciliation summary. Record discrepancies separately for the two receiving teams. Do not contact the vendor. A signed copy is in the amber folder. Explain why both teams had to replace earlier figures. The courier comes at 3pm. Use the standard template.";
+  for (const bytes of [938, 970, 995, 1120]) {
+    const text = await recentRequest(
+      request,
+      "Where is the signed copy and whom am I barred from contacting?",
+      bytes,
+    );
+    assert.ok(text?.includes("Do not contact the vendor."), text);
+    assert.ok(text?.includes("A signed copy is in the amber folder."), text);
+  }
+});
