@@ -1,21 +1,21 @@
-import { contextCommands as c } from "@work-system/protocol/context";
+import {
+  type ContextByline,
+  type ContextExcerpt,
+  contextCommands as c,
+} from "@work-system/protocol/context";
+import { z } from "zod";
 import { CommandError, type Registry } from "../../registry.js";
 import {
   readThread,
   requireChannel,
   requireThread,
 } from "../conversations/access.js";
-import {
-  assemble,
-  channelInfo,
-  parts,
-  precedingMaterial,
-  summaryBylines,
-  summaryMarkdown,
-} from "./assemble.js";
-import { loadPosts, watermark } from "./data.js";
-import { dataChannelLocation } from "./location.ts";
+import { assemble, channelInfo, parts, precedingMaterial } from "./assemble.js";
+import { loadPosts, sharedThreadPolicy, watermark } from "./data.js";
+import { readExcerpt } from "./excerpt.ts";
+import { excerptLinks } from "./excerpt-links.ts";
 import { rememberPreceding } from "./preceding.ts";
+import { earlierMarkdown, excerpts, renderPieces } from "./representation.ts";
 import {
   bodySummary,
   covered,
@@ -25,6 +25,23 @@ import {
   resetThread,
   threadSummaries,
 } from "./summaries.js";
+import { memberViewer } from "./tool-sources.ts";
+
+// MCP builds its tools/list input schema from the registered command.
+// Keep client display options out of the model's tool description.
+const getThread = {
+  ...c.getThread,
+  input: c.getThread.input.meta({
+    properties: z.toJSONSchema(
+      c.getThread.input.omit({
+        preview: true,
+        summariesOnly: true,
+        excludePrivateThreads: true,
+      }),
+      { io: "input", unrepresentable: "any" },
+    ).properties,
+  }),
+};
 
 export function register(registry: Registry) {
   registry.register(c.assemble, (input, ctx) => assemble(ctx, input));
@@ -33,14 +50,27 @@ export function register(registry: Registry) {
       ctx,
       await requireChannel(ctx, channelId),
       (await watermark(ctx)).cursor,
+      "direct",
     ),
   );
   registry.register(
-    c.getThread,
+    getThread,
     async (
-      { threadId, parts: requested, excludePrivateThreads, summariesOnly },
+      {
+        threadId,
+        parts: requested,
+        excerpt,
+        preview: requestedPreview,
+        summariesOnly,
+        excludePrivateThreads,
+      },
       ctx,
     ) => {
+      if (excerpt)
+        return readExcerpt(ctx, threadId, excerpt, excludePrivateThreads);
+      const member = memberViewer(ctx);
+      const compact = member && summariesOnly === true;
+      const preview = compact || (member && requestedPreview === true);
       const thread = await readThread(ctx, threadId, excludePrivateThreads);
       const channel = await requireChannel(ctx, thread.channelId);
       const info =
@@ -48,32 +78,36 @@ export function register(registry: Registry) {
           ? await channelInfo(ctx, channel, (await watermark(ctx)).cursor)
           : undefined;
       const deadline = Date.now() + 20000;
-      const { result, summaries, edited } = await parts(
-        ctx,
-        channel,
-        threadId,
-        deadline,
-        { coveredUntil: info?.coveredUntil, excludePrivateThreads },
-      );
+      const { result, summaries, edited, material, location, bylines } =
+        await parts(ctx, channel, threadId, deadline, {
+          coveredUntil: info?.coveredUntil,
+          requested: new Set(requested),
+          viewing: true,
+          preview,
+          excludePrivateThreads,
+          bylines: compact && excludePrivateThreads,
+        });
       let preceding: {
         summary: string;
         editedBy: string | null;
         updatedAt: string;
         sources: string[];
         changesSinceEdit: number;
-        bylines?: ReturnType<typeof summaryBylines>;
+        bylines?: ContextByline[];
       } | null = null;
       if (requested.includes("preceding")) {
-        const material = await precedingMaterial(
-          ctx,
-          channel,
-          threadId,
-          deadline,
-        );
         const sources = [...new Set(material.flatMap((p) => p.ids))];
-        const builtAt = edited
-          ? null
-          : await rememberPreceding(ctx, threadId, material);
+        // A filtered window can select different roots and project different
+        // links. Never replace the shared Earlier snapshot with that view.
+        const builtAt =
+          edited || excludePrivateThreads
+            ? null
+            : await rememberPreceding(
+                ctx,
+                threadId,
+                material,
+                earlierMarkdown(material),
+              );
         preceding = edited
           ? {
               summary: edited.row.text,
@@ -83,30 +117,28 @@ export function register(registry: Registry) {
               changesSinceEdit: edited.changes,
             }
           : {
-              summary: summariesOnly
-                ? summaryMarkdown(material)
-                : material.map((p) => p.text).join("\n"),
+              summary: earlierMarkdown(material, preview),
               editedBy: null,
               updatedAt: (builtAt ?? new Date()).toISOString(),
               sources,
               changesSinceEdit: 0,
-              ...(summariesOnly && excludePrivateThreads
-                ? { bylines: summaryBylines(material) }
-                : {}),
+              ...(bylines && { bylines }),
             };
       }
       const output: {
         threadId: string;
-        location: Awaited<ReturnType<typeof dataChannelLocation>>;
+        location: typeof location;
         preceding?: string;
         body?: string;
         following?: string;
+        sections: Partial<Record<(typeof requested)[number], ContextExcerpt[]>>;
         summaries: Partial<typeof summaries> & {
           preceding?: typeof preceding;
         };
       } = {
         threadId,
-        location: await dataChannelLocation(ctx, channel),
+        location,
+        sections: {},
         summaries: {
           ...(requested.includes("body") ? { body: summaries.body } : {}),
           ...(requested.includes("following")
@@ -115,17 +147,36 @@ export function register(registry: Registry) {
           ...(requested.includes("preceding") ? { preceding } : {}),
         },
       };
-      if (summariesOnly) return output;
-      for (const key of requested)
-        output[key] = result[key].map((p) => p.text).join("\n");
+      if (compact) return { threadId, location, summaries: output.summaries };
+      for (const key of requested) {
+        if (!preview) output[key] = renderPieces(result[key]);
+        output.sections[key] = excerpts(
+          result[key],
+          key === "preceding" && edited?.row.threadId === threadId
+            ? threadId
+            : undefined,
+          preview,
+        );
+      }
       return output;
     },
   );
   registry.register(c.editThread, async (input, ctx) => {
-    const target = await requireThread(ctx, input.threadId);
+    const target = await readThread(
+      ctx,
+      input.threadId,
+      input.excludePrivateThreads,
+    );
     const channel = await requireChannel(ctx, target.channelId, true);
     if ("reset" in input) {
-      await resetThread(ctx, channel, input.threadId, input.part, input.reset);
+      await resetThread(
+        ctx,
+        channel,
+        input.threadId,
+        input.part,
+        input.reset,
+        input.excludePrivateThreads,
+      );
       return null;
     }
     const material =
@@ -135,9 +186,10 @@ export function register(registry: Registry) {
             channel,
             input.threadId,
             Date.now() + 20000,
+            input.excludePrivateThreads,
           )
         : [];
-    return editThread(
+    const saved = await editThread(
       ctx,
       channel,
       input.threadId,
@@ -146,6 +198,12 @@ export function register(registry: Registry) {
       input.summary,
       material,
     );
+    const projected = await excerptLinks(
+      ctx,
+      saved.summary,
+      sharedThreadPolicy(ctx, input.excludePrivateThreads),
+    );
+    return { ...saved, summary: projected.text };
   });
   registry.register(c.editChannel, async ({ channelId, summary }, ctx) => {
     const channel = await requireChannel(ctx, channelId, true);

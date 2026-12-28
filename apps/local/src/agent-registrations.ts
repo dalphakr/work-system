@@ -127,6 +127,12 @@ export function registeredAgentName(db: DatabaseSync, run: RunAgent) {
     ? `${agent.prefix} ${agent.alias}`
     : (state?.harnessPrefixes?.[run.harness] ?? harnessPrefixes[run.harness]);
 }
+// A new side conversation uses the current registration, even when the
+// edited prompt ran under a one-off permission override (04 4-10, 4-13).
+export function registeredPermissionMode(db: DatabaseSync, run: RunAgent) {
+  const agents = readAgentPreferences(db)?.agents ?? [];
+  return runRegistration(agents, run)?.permissionMode ?? "ask";
+}
 export function registeredActionApprovals(db: DatabaseSync, run: RunAgent) {
   const agents = readAgentPreferences(db)?.agents ?? [];
   return runRegistration(agents, run)?.actionApprovals;

@@ -6,7 +6,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { openDatabase } from "@work-system/db/connection";
 import { members, user, workspaces } from "@work-system/db/schema/account";
-import { channels, notifications } from "@work-system/db/schema/conversations";
+import {
+  channels,
+  notifications,
+  threads,
+} from "@work-system/db/schema/conversations";
 import {
   projectMembers,
   projects,
@@ -236,7 +240,18 @@ test("sharing keeps the destination discussion independent of current source pro
   assert.deepEqual(readerView.replyAuthorIds, [reader.memberId]);
   assert.equal(senderView.replyCount, 0);
   assert.deepEqual(senderView.replyAuthorIds, []);
+  const phoneShares = () =>
+    run(reader, "thread.listShares", {
+      threadId: privatePost.id,
+      excludePrivateThreads: true,
+    });
+  const [onPhone] = await phoneShares();
+  assert.equal(onPhone.id, published.id);
+  assert.equal(onPhone.source.id, privatePost.id);
+  assert.equal(onPhone.replyCount, 0);
+  assert.deepEqual(onPhone.replyAuthorIds, []);
   await run(reader, "thread.publish", { threadId: privateReply.id });
+  assert.equal((await phoneShares())[0].replyCount, 1);
   const publicView = (await run(sender, "thread.get", shareRef)).thread;
   assert.equal(publicView.replyCount, 1);
   assert.deepEqual(publicView.replyAuthorIds, [reader.memberId]);
@@ -322,4 +337,57 @@ test("sharing keeps the destination discussion independent of current source pro
     }),
     (e) => e.code === "conflict",
   );
+
+  await t.test("scoped shares check both branches", async () => {
+    const draft = await run(sender, "thread.create", {
+      channelId: room.id,
+      body: "Unpublished branch",
+      visibility: "private",
+    });
+    // Model a stored share whose own flag is public under a private ancestor.
+    // The share command normally prevents creating this combination.
+    const nested = randomUUID();
+    const wrapper = randomUUID();
+    const post = {
+      channelId: room.id,
+      authorId: sender.memberId,
+      isPrivate: false,
+      publishedAt: new Date().toISOString(),
+    };
+    await db.insert(threads).values([
+      {
+        ...post,
+        id: nested,
+        parentThreadId: draft.id,
+        rootId: draft.id,
+        path: [draft.id],
+        body: "Inside the private branch",
+        sourceThreadId: topic.id,
+      },
+      {
+        ...post,
+        id: wrapper,
+        rootId: wrapper,
+        path: [],
+        body: "Visible discussion",
+        sourceThreadId: nested,
+      },
+    ]);
+    const scoped = { excludePrivateThreads: true };
+    const get = async (threadId, filter = {}) =>
+      (await run(sender, "thread.get", { threadId, ...filter })).thread;
+    const shares = (filter = {}) =>
+      run(sender, "thread.listShares", { threadId: topic.id, ...filter });
+    assert.equal((await get(wrapper)).source.id, nested);
+    assert.equal((await get(topic.id)).shareCount, 2);
+    assert.equal((await shares()).length, 2);
+    const card = await get(wrapper, scoped);
+    assert.equal(card.shared, true);
+    assert.equal(card.source, null);
+    assert.equal(card.sourceDeleted, false);
+    assert.equal((await get(topic.id, scoped)).shareCount, 1);
+    const visible = await shares(scoped);
+    assert.equal(visible.length, 1);
+    assert.equal(visible[0].id, shareId);
+  });
 });

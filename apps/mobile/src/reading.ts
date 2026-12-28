@@ -11,6 +11,7 @@ import { isForeground, observe } from "./native";
 import {
   liveArrival,
   passageSlack,
+  readingChange,
   readingEnd,
   readingTop,
   type TimelinePost,
@@ -282,6 +283,8 @@ export function useReadingPosition(
   const el = useRef<HTMLDivElement>(null);
   const stick = useRef(false);
   const saved = useRef<Position | undefined>(undefined);
+  const composerAnchor = useRef<Position | undefined>(undefined);
+  const liveWindow = live !== undefined;
   const previous = useRef<TimelinePost | null | undefined>(undefined);
   const [newer, notify] = useScreenState<string | undefined>(
     "reading.arrival",
@@ -312,17 +315,27 @@ export function useReadingPosition(
     }
   }, [remember]);
   const sync = useCallback(
-    (port: HTMLDivElement) => {
+    (port: HTMLDivElement, scrolled = false) => {
       const before = saved.current;
-      if (!before || !port.clientHeight) return;
-      if (
-        before.height === port.clientHeight &&
-        before.extent === port.scrollHeight
-      )
+      if (!before) return;
+      const change = readingChange(
+        before,
+        port,
+        stick.current && composerAnchor.current === before,
+      );
+      if (change === "none") return;
+      if (change === "scroll") {
+        if (scrolled) remember(port);
         return;
+      }
       // The active edit owns its reveal. In particular an edit of an older
       // message must not be dragged to the tail by the keyboard transition.
       const editing = port.querySelector("[data-editing], [data-edit-saved]");
+      if (change === "clamp") {
+        if (!editing) port.scrollTop = before.top;
+        else if (scrolled) remember(port);
+        return;
+      }
       if (
         stick.current &&
         (!editing || editing.getAttribute("data-post") === last)
@@ -334,18 +347,67 @@ export function useReadingPosition(
     [last, remember],
   );
   function onScroll(port: HTMLDivElement) {
-    const before = saved.current;
-    if (!before) return;
-    // WebKit may dispatch scroll for a clamp before ResizeObserver runs.
-    if (
-      before.height !== port.clientHeight ||
-      before.extent !== port.scrollHeight
-    ) {
-      sync(port);
-      return;
-    }
-    if (before.top !== port.scrollTop) remember(port);
+    // Correct a clamp before history paging reads the direction of travel.
+    sync(port, true);
   }
+  useLayoutEffect(() => {
+    const port = el.current;
+    const page = port?.parentElement;
+    if (!port || !page || !ready || !liveWindow) return;
+    // Limit recovery to one composer update. Holding focus alone must never
+    // prevent scrolling back, even by less than a line.
+    let frame: number | undefined;
+    const cancel = () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+      composerAnchor.current = undefined;
+    };
+    const capture = (event: Event) => {
+      if (!stick.current || frame !== undefined) return;
+      const target =
+        event.type === "resize" ? document.activeElement : event.target;
+      if (
+        !(target instanceof Element) ||
+        target.closest(".m-compose:not([data-edit])")?.parentElement !== page ||
+        saved.current?.top !== port.scrollTop
+      )
+        return;
+      composerAnchor.current = saved.current;
+      frame = requestAnimationFrame(() => {
+        if (
+          composerAnchor.current === saved.current &&
+          saved.current?.top !== port.scrollTop
+        )
+          sync(port);
+        composerAnchor.current = undefined;
+        frame = undefined;
+      });
+    };
+    const stop = new AbortController();
+    const options = { capture: true, passive: true, signal: stop.signal };
+    for (const type of [
+      "beforeinput",
+      "input",
+      "compositionupdate",
+      "compositionend",
+      "click",
+      "focusin",
+    ])
+      page.addEventListener(type, capture, options);
+    window.visualViewport?.addEventListener("resize", capture, options);
+    for (const type of [
+      "pointerdown",
+      "touchmove",
+      "wheel",
+      "keydown",
+      "focusin",
+    ])
+      port.addEventListener(type, cancel, options);
+    return () => {
+      stop.abort();
+      cancel();
+    };
+  }, [liveWindow, ready, sync]);
   function preserve() {
     const port = el.current;
     if (!port || !saved.current) return;

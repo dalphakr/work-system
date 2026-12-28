@@ -24,6 +24,7 @@ import { issueIdentifier } from "@work-system/protocol/projects";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { rewriteConversationLinksForPreview } from "../../agent-private-links.ts";
+import { delegatedRead } from "../../delegated-posts.ts";
 import type { CommandContext } from "../../registry.ts";
 import {
   channelView,
@@ -67,6 +68,7 @@ export async function notificationViews(
     rows.map((item) => item.row),
     filter,
   );
+  const viewsById = new Map(views.map((view) => [view.id, view]));
   const actors = await ctx.db
     .select({ id: user.id, name: user.name, avatar: user.image })
     .from(user)
@@ -141,6 +143,10 @@ export async function notificationViews(
     const run = runRows.find((r) => r.id === event.runId);
     return { threadId: run?.threadId ?? row.rootId, above: row.path };
   });
+  const access = delegatedRead(ctx);
+  await access?.check(
+    runSpots.flatMap((spot) => (spot ? [spot.threadId] : [])),
+  );
   const runThreads = await ctx.db
     .select({ id: threads.id, body: threads.body })
     .from(threads)
@@ -153,6 +159,7 @@ export async function notificationViews(
           ),
         ),
         isNull(threads.deletedAt),
+        access?.condition(),
         visiblePost(ctx.actor.memberId),
       ),
     );
@@ -312,7 +319,7 @@ export async function notificationViews(
   ]);
   const shown = (body: string) => previews.get(body) ?? body;
   for (const [i, { note, row }] of rows.entries()) {
-    const thread = views[i],
+    const thread = viewsById.get(row.id),
       room = rooms.get(row.channelId);
     if (!thread || !room) continue;
     const project = projectRows.find((p) => p.id === room.projectId);
@@ -358,6 +365,7 @@ export async function notificationViews(
         : null;
     let threadFirstLine: string | undefined;
     if (runThread && !issue) {
+      access?.record(runThread.id, runThread.body);
       // The first line, the way 01 M-09 names a thread.
       const line = firstLine(shown(runThread.body), (id) =>
         runFileMap.get(fileKey(runThread.id, id)),

@@ -113,6 +113,25 @@
   justify-content: center;
   column-gap: 8px;
 }
+/* Reserve the progress margins, gaps, track and one line of byte counts
+   so the opening label stays put when the total arrives. */
+.fr-state[data-opening="pending"] > b {
+  margin-bottom: calc(30px + 1.25rem);
+}
+.fr-state[data-opening="pending"] > svg {
+  color: var(--m-ink-nav);
+}
+.fr-state[data-opening="pending"] > svg:where(:not(.spin)) {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fr-state[data-opening="pending"] > .spin {
+    display: none;
+  }
+  .fr-state[data-opening="pending"] > svg:where(:not(.spin)) {
+    display: block;
+  }
+}
 .fr-centered progress {
   appearance: none;
   -webkit-appearance: none;

@@ -297,10 +297,12 @@ test("conversation exclusions apply before cursors and counters without changing
   assert.equal(compact.summaries.following, null);
   for (const key of ["body", "following", "preceding"])
     assert.equal(Object.hasOwn(compact, key), false);
-  // Keep the structured context available to existing clients.
+  // The standard response still carries the delivery envelope alongside
+  // the Markdown summary. Compact mobile reads omit the envelope entirely.
   const full = await call("context.getThread", { threadId: reply.id });
   assert.match(full.preceding, /<thread /);
-  assert.match(full.summaries.preceding.summary, /<thread /);
+  assert.equal(full.summaries.preceding.summary, visible.body);
+  assert.equal(Object.hasOwn(full.summaries.preceding, "bylines"), false);
   assert.match(
     (await call("context.getThread", { threadId: visible.id })).following,
     /Private answer/,

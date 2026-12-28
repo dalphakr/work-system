@@ -12,6 +12,7 @@ import { agentRunCommands } from "@work-system/protocol/agent-runs";
 import { conversationCommands } from "@work-system/protocol/conversations";
 import { agentInstructions } from "../src/agent-instructions.ts";
 import { Runtime } from "../src/runtime.ts";
+import { conversationSnapshot } from "./fixtures/conversation-snapshot.mjs";
 
 async function until(check) {
   for (let i = 0; i < 200; i++) {
@@ -44,6 +45,12 @@ test("an installed plugin submits once from the member's original private sessio
     changes = [],
     binds = [],
     reservations = new Map();
+  const proof = {
+    sequence: 1,
+    asOf: new Date().toISOString(),
+    receipt: "plugin_fixture",
+    accessId: randomUUID(),
+  };
   let dropReserve = false,
     dropUpload = true,
     dropBind = true,
@@ -52,7 +59,7 @@ test("an installed plugin submits once from the member's original private sessio
     const cmd = req.url.split("/").at(-1);
     let data = "";
     for await (const chunk of req) data += chunk;
-    const p = JSON.parse(data);
+    const p = data ? JSON.parse(data) : {};
     assert.equal(req.headers.cookie, "session=fixture");
     const send = (x, status = 200) =>
       res
@@ -62,6 +69,43 @@ test("an installed plugin submits once from the member's original private sessio
       return send({ member: { id: member }, workspace: { id: workspace } });
     if (cmd === "thread.listAgentRoots" || cmd === "thread.listInChannel")
       return send({ threads: [], nextBefore: null });
+    if (cmd === "thread.get" || cmd === "cache.exportChannel")
+      return send(
+        conversationSnapshot(rt.agents.store, cmd, p, member, channelId),
+      );
+    if (cmd === "context.assemble") {
+      assert.equal(p.channelId, channelId);
+      const completed = new Set(
+        rt.agents.store
+          .runs(threadId)
+          .filter((r) => r.state === "completed")
+          .map((r) => r.answerId),
+      );
+      for (const id of p.replayAnswerIds ?? []) assert.ok(completed.has(id));
+      return send({
+        context: "",
+        asOf: proof.asOf,
+        cursor: proof,
+        unavailableAnswerIds: [],
+        composition: {
+          mode: p.cursor && !p.requireFull ? "delta" : "full",
+          sensitive: true,
+          characters: 0,
+          eventCount: 0,
+          threadIds: [],
+          omitted: [],
+          coveredUntil: null,
+        },
+      });
+    }
+    if (cmd === "agentRun.checkPreparedContext") {
+      const check = agentRunCommands.checkPreparedContext.input.parse({
+        channelId: p.channelId,
+        cursor: p.cursor,
+      });
+      assert.deepEqual(check, { channelId, cursor: proof });
+      return send({ allowed: true });
+    }
     if (cmd === "plugin.reserveThreadPrompt") {
       calls.push(p);
       if (p.viewId !== "fixture-installed-view")

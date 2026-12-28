@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { agentRunCommands } from "@work-system/protocol/agent-runs";
 import { z } from "zod";
+import { ContextCheckpoints } from "./context-checkpoints.ts";
+import { ContextJournal } from "./context-journal.ts";
 import { LocalError } from "./http.ts";
 import { postId } from "./post-id.ts";
 import type { PrivateStore, PrivateThread, Run } from "./private-store.ts";
@@ -27,6 +29,8 @@ const conflict = () =>
 
 export class RunRetries {
   private readonly store: PrivateStore;
+  readonly checkpoints: ContextCheckpoints;
+  readonly journal: ContextJournal;
   readonly plugins: RunPluginContexts;
   constructor(store: PrivateStore) {
     this.store = store;
@@ -36,15 +40,8 @@ export class RunRetries {
       previous_id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, new_id TEXT NOT NULL UNIQUE
     );
     CREATE TABLE IF NOT EXISTS run_inputs(run_id TEXT PRIMARY KEY,context TEXT,has_mcp INTEGER NOT NULL);`);
-    // 04 8-8: where the last context sent to a thread's session ended.
-    this.db.exec(`CREATE TABLE IF NOT EXISTS context_cursors(
-      thread_id TEXT PRIMARY KEY, sequence INTEGER NOT NULL, as_of TEXT NOT NULL
-    );`);
-    // An interrupted import can retry its frozen input before the harness
-    // ever received it. Keep that cursor separate until delivery.
-    this.db.exec(`CREATE TABLE IF NOT EXISTS pending_context_cursors(
-      thread_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, sequence INTEGER NOT NULL, as_of TEXT NOT NULL
-    );`);
+    this.journal = new ContextJournal(this.db);
+    this.checkpoints = new ContextCheckpoints(this.db);
     // Context assembled on this device while the server was unreachable (04 13-5).
     if (
       !this.db
@@ -61,11 +58,21 @@ export class RunRetries {
   // 04 8-5 and 8-7: the Work System context, then the plugin context, then
   // the prompt inside <request>. A new session also gets the run's <location>
   // (8-5 item 2). A resumed session with no changes gets the prompt alone (8-8).
-  input(run: Run, pluginContext?: string, location?: RunLocation) {
+  input(
+    run: Run,
+    pluginContext?: string,
+    location?: RunLocation,
+    staged?: string,
+  ) {
     const row = this.db
-      .prepare("SELECT context,has_mcp FROM run_inputs WHERE run_id=?")
+      .prepare("SELECT context,has_mcp,offline FROM run_inputs WHERE run_id=?")
       .get(run.id);
-    const stored = typeof row?.context === "string" ? row.context : undefined;
+    // Online content is only available from this attempt's validated stage.
+    const stored =
+      staged ??
+      (row?.offline === 1 && typeof row?.context === "string"
+        ? row.context
+        : undefined);
     const context = [
       location ? withRunLocation(stored, location) : stored,
       pluginContext,
@@ -91,66 +98,17 @@ export class RunRetries {
       )
       .run(run.id, context ?? null, Number(withMcp), Number(offline));
   }
-  hasContext(run: Run) {
-    return !!this.db
-      .prepare(
-        "SELECT 1 FROM run_inputs WHERE run_id=? AND context IS NOT NULL",
-      )
-      .get(run.id);
-  }
-  stageCursor(run: Run, cursor: { sequence: number; asOf: string }) {
-    this.db
-      .prepare("INSERT OR REPLACE INTO pending_context_cursors VALUES(?,?,?,?)")
-      .run(run.threadId, run.id, cursor.sequence, cursor.asOf);
-  }
-  acceptCursor(run: Run) {
-    // Publish in a single statement. A crash must not lose a checkpoint
-    // between removing the pending row and saving the delivered cursor.
-    this.db
-      .prepare(
-        "INSERT OR REPLACE INTO context_cursors(thread_id,sequence,as_of) SELECT thread_id,sequence,as_of FROM pending_context_cursors WHERE thread_id=? AND run_id=?",
-      )
-      .run(run.threadId, run.id);
-    this.db
-      .prepare(
-        "DELETE FROM pending_context_cursors WHERE thread_id=? AND run_id=?",
-      )
-      .run(run.threadId, run.id);
-  }
   forgetThread(threadId: string) {
     this.plugins.forgetThread(threadId);
-    this.db
-      .prepare("DELETE FROM context_cursors WHERE thread_id=?")
-      .run(threadId);
-    this.db
-      .prepare("DELETE FROM pending_context_cursors WHERE thread_id=?")
-      .run(threadId);
+    this.checkpoints.forget(threadId);
   }
   contextCursor(threadId: string) {
-    const row = this.db
-      .prepare("SELECT sequence,as_of FROM context_cursors WHERE thread_id=?")
-      .get(threadId);
-    return row
-      ? { sequence: Number(row.sequence), asOf: String(row.as_of) }
-      : undefined;
+    return this.checkpoints.read(threadId)?.saved?.cursor;
   }
-  rememberContextCursor(
-    threadId: string,
-    cursor: { sequence: number; asOf: string },
-  ) {
+  setContext(run: Run, text: string | undefined, offline = false) {
     this.db
-      .prepare(
-        "INSERT INTO context_cursors VALUES(?,?,?) ON CONFLICT(thread_id) DO UPDATE SET sequence=excluded.sequence,as_of=excluded.as_of",
-      )
-      .run(threadId, cursor.sequence, cursor.asOf);
-  }
-  // The changes since the last run fill a queued run's empty context once.
-  rememberUpdates(run: Run, context: string) {
-    this.db
-      .prepare(
-        "UPDATE run_inputs SET context=? WHERE run_id=? AND context IS NULL",
-      )
-      .run(context, run.id);
+      .prepare("UPDATE run_inputs SET context=?,offline=? WHERE run_id=?")
+      .run(text ?? null, Number(offline), run.id);
   }
   receipt(p: Input) {
     const row = this.db
@@ -180,6 +138,7 @@ export class RunRetries {
       !["failed", "interrupted"].includes(old.state)
     )
       throw conflict();
+    this.store.plans.assertRetryable(old);
     const retired = this.db
       .prepare(
         "UPDATE run_delivery SET retired=1 WHERE run_id=? AND answer_id=? AND retired=0 AND rejection IS NULL",
@@ -217,15 +176,11 @@ export class RunRetries {
       .run(old.id, p.requestId, next.id);
     this.db
       .prepare(
-        "INSERT INTO run_inputs(run_id,context,has_mcp,offline) SELECT ?,context,has_mcp,offline FROM run_inputs WHERE run_id=?",
+        "INSERT INTO run_inputs(run_id,context,has_mcp,offline) SELECT ?,NULL,has_mcp,0 FROM run_inputs WHERE run_id=?",
       )
       .run(next.id, old.id);
-    this.db
-      .prepare(
-        "UPDATE pending_context_cursors SET run_id=? WHERE thread_id=? AND run_id=?",
-      )
-      .run(next.id, t.id, old.id);
-    this.plugins.copy(next.id, old.id);
+    // Retry preserves the request and tool policy. External and plugin
+    // selections are snapshots, not permission to send them again.
     this.store.onChange?.();
     return next;
   }

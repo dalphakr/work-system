@@ -52,6 +52,45 @@ Work System 앱의 구조와, 여러 세션이 같은 저장소에서 병렬로 
 - 상태가 바뀌면 명령이 이벤트를 발행한다. 이벤트는 워크스페이스 단위의 순번과 함께 DB에 저장되고 WebSocket으로 전달된다. 클라이언트는 마지막 순번을 기억하고, 다시 접속하면 그 뒤의 이벤트를 받는다.
 - 이벤트에는 볼 수 있는 범위(채널, 사용자)가 붙고, 서버는 연결마다 권한이 있는 이벤트만 보낸다.
 
+## Thread context and agent history
+
+A turn has three independent coordinates. The selected post identifies the task. The conversation boundary determines which parent turns and completed items can be referenced. The current reader determines which of those sources are still visible. Neither a cached answer nor a previous approval grants access to a source or permission to act.
+
+### Selecting the material
+
+- `context.assemble` plans the path to the selected post, relevant earlier discussion, the post itself and its replies. It labels later corrections separately. It walks shared posts one hop at a time and stops at a missing or unreadable hop. A visited set prevents cycles and duplicate origins. Cloud mentions also apply the mentioner's current visibility and the agent's narrower channel policy.
+- The server keeps versioned excerpts for eligible public posts. A model may rank candidates, but each stored quote comes from a particular source revision. A shorter selection can reuse matching posts from a larger range. The planner reserves space for the selected post and essential context before asking for a ranking. It rechecks sources after waits. Private material stays out of shared summaries and automatic workspace-model requests.
+- A manual Earlier edit belongs to its branch. The next read compares that edit's evidence with current material and shows subsequent changes. An edit cannot make a withdrawn source visible. For a long reference, `context_get_thread` accepts an `excerpt` query or offset. For shared material, pass the destination as `threadId` and the cited post as `excerpt.sourceThreadId`. Supply the returned version on subsequent pages. If a page becomes unavailable, refresh the authorized context before reading more.
+
+The shared discussion wrapper identifies a forwarding relationship only when both ends survived selection and the access check. It keeps the original work and the receiving team’s additions in separate groups. A mention or a quotation inside a reply cannot establish the content of an unavailable source.
+
+The device uses the selected model’s advertised window and available usage information when planning a turn. It reserves space for the request, instructions, plugin content and a reply. UTF-8 bytes give a conservative planning bound for the remaining conversation when exact counts are unavailable. The server’s character and source limits still apply. Only the provider’s usage record is a token measurement.
+
+### Continuing a session
+
+Write continues the current session. Write with AI inside an AI thread freezes the parent when the side conversation starts. It includes a prompt already in progress and completed intermediate items, and excludes the streaming answer, open calls and later results. Edit and resend stops immediately before the selected prompt, including inside a side conversation. A child treats inherited instructions, work plans, calls and approvals as historical information.
+
+The server compares the selected material with an opaque receipt bound to the reader, destination, watermark and delivered representations. An intact native session can receive only additions. A lost or unverifiable boundary, changed access, superseded material or a different model can require a fresh snapshot. A stateless turn asks for the full applicable context. If a resumed or forked session cannot be used, the device reconstructs history from authorized records and refetches external context at the original anchor.
+
+The device marks delivery uncertain before dispatch and commits the checkpoint only on completion. A failed attempt, a context preview or a log read cannot move this boundary forward. The server privately associates a delivered run with source IDs and revisions, including tracked tool reads. On replay it checks the current sources behind generated answers as well as the answers themselves. Reading a private delivery record requires the owner, the corresponding run and current source access. This protection governs subsequent reads and model inputs. It cannot recall text already sent to a provider or erase a message someone already saw.
+
+After access changes, a past answer can return to history only if the device can verify its earlier delivery against the current reader, frozen boundary and source revisions. A different source revision requires new evidence. A newly visible update cannot extend a side conversation’s parent history.
+
+### Inspecting a conversation
+
+`View context` reads the current discussion. Earlier shows how the selected branch began. Body and Replies show the selected post and the discussion below it. A saved edit affects other authorized readers in the indicated scope. Reset rebuilds only that section. Each tab holds its own unsaved draft. Automatic updates keep the edit separate from later changes. Record personal instructions in a private conversation. Saving an edit to a shared summary would also change what other readers receive.
+
+The work log describes what the device sent for one answer. The Context row groups posts by section and distinguishes full text, shortened passages, summaries and omitted entries. A change since an edit can also count as a source. A turn with no new context can still use earlier material in an intact session.
+
+`Show sent context` requests the workspace discussion text for that answer on the originating device. This view excludes the prompt, agent history, instructions, plugin data and attachments. The application checks the owner and current source versions before returning the text. Source links use current post previews. The ordinary journal query excludes the private text and previews. Closing the detail or losing access discards the temporary view. Publishing a conversation leaves the private delivery record with its owner.
+
+In this example, Rachel edited Earlier and then updated the original post to require anonymized parcel IDs. The preview shows both versions. The work log shows how the agent received the discussion, including a summary of 36 replies. Both versions use the same synthetic conversation.
+
+| View | Current | Previous |
+| --- | --- | --- |
+| Thread context | [Edit and later correction](assets/thread-context/earlier-after.png) | [Serialized discussion](assets/thread-context/earlier-before.png) |
+| Work log | [Delivery by section](assets/thread-context/work-log-after.png) | [Post identifiers](assets/thread-context/work-log-before.png) |
+
 ## 데이터
 
 08 DE-14의 `data.apply`는 리뷰를 꺼 둔 기본 RDB의 구성원이 원본 브랜치에서 선택한 행 변경을 요청 ID와 함께 받는다. 제한된 쓰기 역할로 원본을 반영하고 요청 결과와 이력을 한 트랜잭션에 저장한다. 충돌 시 원본 변경을 모두 취소하고 충돌 결과를 보존한다. 기기는 성공 응답의 변경 ID와 버전이 같은 기록만 정리한다. 응답이 유실돼 그 버전이 기기에 남아 있어도 원본 브랜치 미리보기는 같은 회원·RDB의 성공 영수증에 있는 정확한 버전을 다시 적용하지 않는다. Agent 기록은 기기에서 변경을 합친 뒤 실행 위임으로 `data.attestRecordedChange`를 호출해 증명을 받는다. 서버는 워크스페이스·회원·실행·확정된 DataChange를 결속하며, 반영 시점에는 현재 구성원의 권한과 제출된 기록 증명을 각각 확인한다. 사람 기록에는 증명이 필요 없다.

@@ -1,52 +1,80 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type CachePostLine, cachePostLine } from "@work-system/protocol/cache";
-import type { ConversationCache } from "./conversation-cache.ts";
+import { offlineMarkdown } from "./cache-conversation.ts";
+import {
+  type ConversationCache,
+  safePathSegment,
+} from "./conversation-cache.ts";
+
+import { type RecallOptions, recall } from "./thread-memory.ts";
 
 // The same limits as the server's Context (04 8-6).
 const contextLimit = 120000;
-const longBody = 20000;
-const keptEnds = 9700;
 const recentThreads = 10;
 
-async function readLines(file: string): Promise<CachePostLine[]> {
+async function readLines(
+  file: string,
+  channelId: string,
+): Promise<CachePostLine[]> {
   const raw = await readFile(file, "utf8").catch(() => "");
-  return raw.split("\n").flatMap((text) => {
+  const lines = raw.split("\n").flatMap((text) => {
     if (!text.trim()) return [];
     try {
       const found = cachePostLine.safeParse(JSON.parse(text));
-      return found.success && !found.data.deleted ? [found.data] : [];
+      return found.success ? [found.data] : [];
     } catch {
       return [];
     }
   });
+  // Resolve tombstones before filtering, never resurrecting an older line.
+  return [...new Map(lines.map((p) => [p.id, p])).values()].filter(
+    (p) =>
+      !p.deleted &&
+      p.channel_id === channelId &&
+      p.visibility === "public" &&
+      !p.ai_thread_id &&
+      !p.shared_from &&
+      !p.agent,
+  );
 }
 
 /** The post and the posts it replies to, root first. */
-async function threadPosts(cache: ConversationCache, threadId: string) {
+async function threadPosts(
+  cache: ConversationCache,
+  channelId: string,
+  threadId: string,
+) {
   const file = await cache.threadFilePath(threadId);
   if (!file) return [];
-  const byId = new Map((await readLines(file)).map((post) => [post.id, post]));
+  const byId = new Map(
+    (await readLines(file, channelId)).map((post) => [post.id, post]),
+  );
   const chain: CachePostLine[] = [];
-  for (
-    let post = byId.get(threadId);
-    post && !chain.includes(post);
-    post = post.parent_id ? byId.get(post.parent_id) : undefined
-  )
-    chain.unshift(post);
-  return chain;
+  const seen = new Set<string>();
+  let id: string | null = threadId;
+  while (id) {
+    const post = byId.get(id);
+    if (!post || seen.has(id)) return [];
+    seen.add(id);
+    chain.push(post);
+    id = post.parent_id;
+  }
+  return chain.reverse();
 }
 
 /** The channel's latest top-level threads, oldest first. */
-async function latestThreads(channelDir: string) {
+async function latestThreads(channelDir: string, channelId: string) {
   const threadsDir = join(channelDir, "threads");
   const files = (await readdir(threadsDir).catch(() => [])).filter((file) =>
     file.endsWith(".jsonl"),
   );
   const roots: CachePostLine[] = [];
+  // A parent may be withheld. Only the owner of the JSONL file is a root.
   for (const file of files)
-    for (const post of await readLines(join(threadsDir, file)))
-      if (!post.parent_id) roots.push(post);
+    for (const post of await readLines(join(threadsDir, file), channelId))
+      if (!post.parent_id && file === `${safePathSegment(post.id)}.jsonl`)
+        roots.push(post);
   return roots
     .sort((a, b) => b.posted_at.localeCompare(a.posted_at))
     .slice(0, recentThreads)
@@ -98,59 +126,84 @@ function render(summary: string, notes: string[], entries: Entry[]) {
   ].join("\n");
 }
 
-/**
- * Context for a run started while the server is unreachable (04 13-5). It is
- * assembled from the session cache on this device: the channel Context summary
- * and the same posts the online path reads, the replied thread with its
- * ancestors or the channel's latest threads. Over the limit it drops the
- * oldest latest threads first and then cuts the middle of long bodies, and
- * marks each cut (04 8-6).
- */
+// No live permissions are available offline. Never walk a share, import
+// private/AI history, or treat a partial or sensitive mirror as a public one.
 export async function offlineContext(
   cache: ConversationCache,
   channelId: string,
   parentThreadId: string | null,
+  options: RecallOptions = {},
 ): Promise<string | undefined> {
   const channelDir = await cache.channelDirPath(channelId);
-  const summary = channelDir
-    ? (
-        await readFile(join(channelDir, "context.md"), "utf8").catch(() => "")
-      ).trim()
-    : "";
-  const posts = parentThreadId
-    ? await threadPosts(cache, parentThreadId)
-    : channelDir
-      ? await latestThreads(channelDir)
-      : [];
-  if (!summary && !posts.length) return undefined;
-  const entries: Entry[] = posts.map((post) => ({ post, body: post.body }));
-  const notes: string[] = [];
-  const fits = () => render(summary, notes, entries).length <= contextLimit;
-
-  let dropped = 0;
-  while (!parentThreadId && entries.length && !fits()) {
-    entries.shift();
-    dropped++;
+  if (!channelDir) return undefined;
+  const meta = await cache.readChannelMeta(channelId);
+  if (
+    meta?.status !== "ready" ||
+    meta.type !== "workspace" ||
+    meta.id !== channelId
+  )
+    return undefined;
+  const max = Math.min(contextLimit, options.maxCharacters ?? contextLimit);
+  const raw = (
+    await readFile(join(channelDir, "context.md"), "utf8").catch(() => "")
+  ).trim();
+  const encoded = attr(offlineMarkdown(raw));
+  const summary = encoded.length <= Math.min(8192, max / 3) ? encoded : "";
+  const selectedPosts = parentThreadId
+    ? await threadPosts(cache, channelId, parentThreadId)
+    : await latestThreads(channelDir, channelId);
+  const posts = selectedPosts.map((post) => ({
+    ...post,
+    body: offlineMarkdown(post.body),
+  }));
+  if ((!summary || parentThreadId) && !posts.length) return undefined;
+  const notes: string[] =
+    raw && !summary ? [omitted("Channel context", "context_get_channel")] : [];
+  const entries = posts.map((post) => ({ post, body: attr(post.body) }));
+  if (!parentThreadId) {
+    let dropped = 0;
+    while (entries.length > 1 && render(summary, notes, entries).length > max) {
+      entries.shift();
+      dropped++;
+    }
+    if (dropped) notes.push(omitted(`${dropped} recent`, "thread_list"));
   }
-  if (dropped) notes.push(omitted(`${dropped} recent`, "thread_list"));
-
-  for (const entry of entries) {
-    if (fits()) break;
-    if (entry.body.length <= longBody) continue;
-    const cut = entry.body.length - 2 * keptEnds;
-    entry.body =
-      entry.body.slice(0, keptEnds) +
-      omitted(`${cut} characters from ${entry.post.id}`, "thread_get") +
-      entry.body.slice(-keptEnds);
-  }
-
-  // A long reply chain keeps the replied post and drops older ancestors.
-  let ancestors = 0;
-  while (entries.length > 1 && !fits()) {
-    entries.shift();
-    ancestors++;
-  }
-  if (ancestors)
-    notes.push(omitted(`${ancestors} entries in preceding`, "thread_get"));
-  return render(summary, notes, entries);
+  const full = render(summary, notes, entries);
+  if (full.length <= max) return full;
+  const sources = entries.map(({ post }) => ({
+    post,
+    postId: post.id,
+    text: post.body,
+    role: "user" as const,
+  }));
+  const note = (n: number) =>
+    omitted(`${n} entries in preceding omitted or excerpted`, "thread_get");
+  const remaining =
+    max - render(summary, [...notes, note(sources.length)], []).length;
+  const selected = recall(
+    sources,
+    remaining,
+    options.query ?? "",
+    (row) => threadElement({ post: row.post, body: row.text }).length + 1,
+    (row, n) => omitted(`${n} characters from ${row.postId}`, "thread_get"),
+    attr,
+  );
+  if (
+    !selected.length ||
+    (parentThreadId && selected.at(-1)?.postId !== parentThreadId)
+  )
+    return undefined;
+  const count =
+    entries.length -
+    selected.filter((row) => row.text === attr(row.post.body)).length;
+  // Only generated omission elements have markup. Source markup is data.
+  const result = render(
+    summary,
+    [...notes, note(count)],
+    selected.map(({ post, text }) => ({
+      post,
+      body: text,
+    })),
+  );
+  return result.length <= max ? result : undefined;
 }

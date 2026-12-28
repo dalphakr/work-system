@@ -17,6 +17,7 @@ import {
   notExists,
   sql,
 } from "drizzle-orm";
+import { delegatedRead } from "../../delegated-posts.ts";
 import {
   type CommandContext,
   CommandError,
@@ -353,10 +354,16 @@ export function registerDirect(registry: Registry) {
           inArray(channels.type, ["self", "group_dm", "dm"]),
         ),
       );
+    const allowed = await delegatedRead(ctx)?.filter(
+      inArray(
+        threads.channelId,
+        joined.map(({ channel }) => channel.id),
+      ),
+    );
     const rows = [];
     for (const { channel } of joined) {
       // 05 DM-09 sorts by the same latest post the row shows (DM-24).
-      const latest = await latestPostRow(ctx, channel.id);
+      const latest = await latestPostRow(ctx, channel.id, allowed);
       rows.push({
         view: {
           ...(await channelView(ctx, channel)),

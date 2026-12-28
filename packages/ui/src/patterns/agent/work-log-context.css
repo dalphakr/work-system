@@ -1,0 +1,39 @@
+/* Only a conversation showing this disclosure may clip the outer shell.
+   The nearest thread body owns all positioning of the action. */
+:is([data-slot="drawer-tab"], [data-slot="floating-tab-dialog"])
+  [data-slot="body"]:has(
+    [data-slot="thread-screen-body"] [data-slot="context-disclosure"]
+  ) {
+  overflow: clip;
+  overflow-anchor: none;
+}
+
+/* A fast Tab can reach Show before the trace has reached full height.
+   Keep the growing panel from becoming the focused element's scrollport.
+   Retain its formatting context so the content margins stay inside it. */
+[data-slot="trace-collapsible-content"]:has([data-slot="context-counts"]) {
+  display: flow-root;
+  overflow: clip;
+}
+[data-slot="trace-collapsible-content"][hidden]:has(
+  [data-slot="context-counts"]
+) {
+  display: none;
+}
+/* Use the existing scroll thumb color. The edges clear independently. */
+[data-slot="sent-detail"] :is(pre, ul) {
+  --edge-height: calc(2 * var(--spacing));
+  --fade-top: transparent;
+  --fade-bottom: transparent;
+  box-shadow:
+    inset 0 var(--edge-height) var(--edge-height) calc(-1 * var(--edge-height))
+    var(--fade-top),
+    inset 0 calc(-1 * var(--edge-height)) var(--edge-height)
+    calc(-1 * var(--edge-height)) var(--fade-bottom);
+}
+[data-slot="sent-detail"] [data-more-above] {
+  --fade-top: var(--scrollbar-thumb);
+}
+[data-slot="sent-detail"] [data-more-below] {
+  --fade-bottom: var(--scrollbar-thumb);
+}

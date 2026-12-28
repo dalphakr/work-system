@@ -191,7 +191,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function createQueueServer() {
+function createQueueServer(store) {
   const rows = new Map();
   const receipts = new Map();
   const calls = [];
@@ -307,7 +307,69 @@ function createQueueServer() {
     const name = req.url.split("/").at(-1);
     let ack;
     if (name === "me.get") ack = { member: { id: "owner" } };
-    else if (name === "thread.syncPrivate")
+    else if (name === "thread.get" || name === "thread.listReplies") {
+      const root = store().thread(input.threadId);
+      const base = {
+        channelId: root.channelId,
+        isPrivate: true,
+        authorId: "owner",
+        authorAgent: null,
+        deletedAt: null,
+        replyCount: 0,
+      };
+      const replies = store()
+        .harnessHistory(root.id)
+        .runs.filter((r) => r.endedAt)
+        .flatMap((r) => [
+          {
+            ...base,
+            id: r.promptId,
+            parentThreadId: root.id,
+            body: r.prompt,
+            createdAt: r.createdAt,
+            agentPostKind: "prompt",
+          },
+          {
+            ...base,
+            id: r.answerId,
+            parentThreadId: root.id,
+            body: r.answer,
+            authorAgent: "Assistant",
+            createdAt: r.endedAt,
+            agentPostKind: "answer",
+          },
+        ]);
+      ack =
+        name === "thread.get"
+          ? {
+              thread: {
+                ...base,
+                id: root.id,
+                parentThreadId: null,
+                body: root.body,
+                createdAt: root.createdAt,
+                agentPostKind: "thread",
+                replyCount: replies.length,
+              },
+            }
+          : { threads: replies, nextBefore: null };
+    } else if (name === "context.assemble") {
+      const asOf = "2026-12-28T00:00:00.000Z";
+      ack = {
+        context: "",
+        asOf,
+        cursor: { sequence: 1, asOf, receipt: "queue_scope" },
+        composition: {
+          mode: input.cursor && !input.requireFull ? "delta" : "full",
+          threadIds: [],
+          omitted: [],
+          characters: 0,
+          eventCount: 0,
+          coveredUntil: null,
+        },
+        unavailableAnswerIds: [],
+      };
+    } else if (name === "thread.syncPrivate")
       ack = { id: input.id, revision: input.revision };
     else if (
       name === "thread.listAgentRoots" ||
@@ -408,7 +470,7 @@ async function connectDevice(t, harness, options = {}) {
   await writeFile(claudeBin, claudeFixtureScript);
   await chmod(claudeBin, 0o755);
 
-  const server = createQueueServer();
+  const server = createQueueServer(() => rt.agents.store);
   server.http.listen(0, "127.0.0.1");
   await once(server.http, "listening");
 

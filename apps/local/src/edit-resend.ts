@@ -55,11 +55,22 @@ export function editSource(store: PrivateStore, p: EditRequest) {
   // Main AI threads and side chats use the same boundary (04 4-13, P-157).
   const parent = store.thread(p.threadId);
   const selected = store.runs(parent.id).find((r) => r.promptId === p.promptId);
-  if (!selected?.endedAt || !selected.settings)
+  const hidden = store.retries.checkpoints.redacted(parent.id);
+  if (
+    !selected?.endedAt ||
+    !selected.settings ||
+    store.parentSyncState(parent.id) === "rejected" ||
+    store.parentSyncState(selected.promptId) === "rejected" ||
+    hidden.has(parent.id) ||
+    hidden.has(selected.promptId)
+  )
     throw new LocalError(
       "prompt_unavailable",
       "Choose a finished prompt on this device.",
       409,
     );
-  return { parent, selected, settings: selected.settings };
+  // The original settings describe the parent run. Do not offer its grants
+  // as defaults when creating the new private thread.
+  const { model, effort, planMode } = selected.settings;
+  return { parent, selected, settings: { model, effort, planMode } };
 }

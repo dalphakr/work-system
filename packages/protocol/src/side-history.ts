@@ -23,7 +23,15 @@ export const sideManifest = z.strictObject({
   beforePromptId: id.optional(),
   history: z.array(z.discriminatedUnion("kind", [postRef, itemRef])),
 });
+// Only the owner can request this routing information. Reassemble with
+// current permissions and exclude these entire branches from external text.
+export const sideExternal = z.object({
+  channelId: id,
+  threadId: id.optional(),
+  excludeThreadIds: z.array(id).min(1).max(1000),
+});
 const passage = {
+  sourceThreadId: id.optional(),
   postId: id,
   role: z.enum(["user", "assistant"]),
   text: z.string(),
@@ -35,7 +43,11 @@ const passage = {
   editedAt: z.string().nullable(),
 };
 export const sidePassage = z.discriminatedUnion("kind", [
-  z.strictObject({ ...passage, kind: z.literal("post") }),
+  z.strictObject({
+    ...passage,
+    kind: z.literal("post"),
+    runId: z.uuid().optional(),
+  }),
   itemRef.extend(passage),
 ]);
 export type SideManifest = z.output<typeof sideManifest>;
@@ -52,6 +64,7 @@ export const getSideHistory = defineCommand({
         baseRunId: z.uuid().nullable(),
         beforePromptId: id.nullable(),
         history: z.array(sidePassage),
+        external: sideExternal.optional(),
       })
       .nullable(),
   }),

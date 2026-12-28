@@ -36,3 +36,22 @@ export async function dataChannelLocation(
     }
   }
 }
+
+// A built-in database can be renamed without updating its channel row.
+// Table names are also resolved through the current address mapping.
+export function contextChannelName(
+  channel: Channel,
+  location?: DataContextLocation,
+) {
+  if (!location || location.channelId !== channel.id) return channel.name;
+  switch (location.type) {
+    case "rdb":
+      return location.rdbName;
+    case "schema":
+      return location.schema;
+    case "table":
+      return location.table;
+    case "metric_view":
+      return location.metricView;
+  }
+}

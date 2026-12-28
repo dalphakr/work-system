@@ -57,7 +57,7 @@ test("private side conversations freeze the live boundary and run independently 
         return { run, thread: view.thread, approvals: view.approvals };
       await wait(25);
     }
-    assert.fail("state " + expected);
+    assert.fail(`state ${expected}`);
   };
   const logs = async () =>
     (await readFile(trace, "utf8")).trim().split("\n").map(JSON.parse);
@@ -167,7 +167,18 @@ test("private side conversations freeze the live boundary and run independently 
   );
   let remote = false;
   let remoteEffort = "high";
+  let prepared;
   const gateway = t.mock.method(globalThis, "fetch", async (url, opts) => {
+    if (String(url).endsWith("local.agent.prepareSide")) {
+      assert.equal(prepared, undefined);
+      const result = await rt.command(
+        "local.agent.prepareSide",
+        JSON.parse(opts.body),
+      );
+      prepared = result.handle;
+      assert.ok(prepared);
+      return Response.json(result);
+    }
     if (String(url) === "/api/commands/auth.delegate")
       throw new TypeError("Offline");
     if (String(url).includes("/local.agent.registrations."))
@@ -216,6 +227,8 @@ test("private side conversations freeze the live boundary and run independently 
       });
     }
     assert.match(String(url), /local.agent.startSide$/);
+    assert.ok(prepared);
+    assert.equal(JSON.parse(opts.body).sideHandle, prepared);
     return Response.json(
       await rt.command("local.agent.startSide", JSON.parse(opts.body)),
     );
@@ -355,10 +368,14 @@ test("private side conversations freeze the live boundary and run independently 
       .length,
     1,
   );
+  const held = texts.findIndex((text) => text.endsWith("\nhold parent"));
+  assert.ok(held >= 0);
+  assert.ok(texts[held].includes(waiting.run.promptId));
   assert.ok(
-    texts.indexOf("completed first-turn progress") <
-      texts.indexOf("hold parent"),
+    texts[held].includes(waiting.run.postCreatedAt ?? waiting.run.createdAt),
   );
+  const progress = texts.indexOf("completed first-turn progress");
+  assert.ok(progress >= 0 && progress < held);
   assert.equal(
     texts.filter((text) => text === "Answer to first parent").length,
     1,
@@ -522,7 +539,16 @@ test("another device restores the authorized parent version before the boundary 
     replyCount: 2,
   };
   let member = "owner",
-    branchesRead = 0;
+    branchesRead = 0,
+    preflights = 0;
+  const frozenAnswer = crypto.randomUUID(),
+    baseRun = crypto.randomUUID();
+  const staged = {
+    sequence: 1,
+    asOf: root.createdAt,
+    receipt: "frozen-owner",
+    accessId: crypto.randomUUID(),
+  };
   const cache = new ConversationCache(
     rt.projects.dir,
     "owner",
@@ -557,13 +583,45 @@ test("another device restores the authorized parent version before the boundary 
           nextBefore: null,
         };
       }
+      if (name === "context.assemble") {
+        assert.equal(member, "owner");
+        assert.deepEqual(input.replayAnswerIds, [answer]);
+        assert.deepEqual(input.frozenItemAnswerIds, [frozenAnswer]);
+        assert.deepEqual(
+          new Set(input.excludeBranchIds),
+          new Set([parent, child]),
+        );
+        return {
+          context: "",
+          asOf: staged.asOf,
+          cursor: staged,
+          unavailableAnswerIds: [],
+          composition: {
+            mode: "full",
+            sensitive: true,
+            characters: 0,
+            eventCount: 0,
+            threadIds: [],
+            omitted: [],
+            coveredUntil: null,
+          },
+        };
+      }
+      if (name === "agentRun.checkPreparedContext") {
+        assert.equal(member, "owner");
+        assert.equal(input.channelId, "c");
+        assert.deepEqual(input.cursor, staged);
+        preflights++;
+        return { allowed: true };
+      }
       if (name === "aiThread.getSideHistory") {
         branchesRead++;
         assert.deepEqual(input, { aiThreadId: child });
         return {
           side: {
             parentAiThreadId: parent,
-            baseRunId: null,
+            baseRunId: baseRun,
+            external: { channelId: "c", excludeThreadIds: [parent, child] },
             history: [
               {
                 kind: "post",
@@ -577,8 +635,9 @@ test("another device restores the authorized parent version before the boundary 
                 kind: "item",
                 seq: 2,
                 revision: 1,
-                runId: crypto.randomUUID(),
-                postId: parent,
+                runId: baseRun,
+                sourceThreadId: parent,
+                postId: frozenAnswer,
                 role: "assistant",
                 text: "Finished intermediate message",
               },
@@ -630,6 +689,7 @@ test("another device restores the authorized parent version before the boundary 
       ["assistant", "Child answer"],
     ],
   );
+  assert.ok(preflights >= 1);
   assert.equal(logs.filter((x) => x.method === "turn/start").length, 1);
   assert.equal(logs.filter((x) => x.method === "thread/fork").length, 0);
 });

@@ -58,6 +58,15 @@ private final class Phone {
     }
     func close() { exact("Close") }
 
+    func findInPDF() {
+        // The floating controls hide while reading. Wake them with a single
+        // tap on the paper, as a reader would after pausing on the document.
+        let find = wait(web.buttons["Find in PDF"].firstMatch, "PDF search")
+        web.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.47)).tap()
+        XCTAssertTrue(find.wait(for: \.isHittable, toEqual: true, timeout: 2))
+        find.tap()
+    }
+
     func waitUntilLoaded() {
         let busy = web.staticTexts.matching(
             NSPredicate(format: "label IN %@", ["Loading…", "Opening file…", "Opening PDF…", "Rendering page…"])
@@ -567,7 +576,16 @@ final class PhoneFlow: XCTestCase {
         p.mirror(enabled: false)
         p.exact("Send")
         p.text("Please confirm the changes.")
-        p.capture("52-reply-sent")
+        let keyboard = p.app.keyboards.firstMatch
+        if keyboard.exists {
+            p.capture("reply-sent-typing")
+            let done = p.app.buttons["Done"].firstMatch
+            if done.exists && done.isHittable { done.tap() }
+        }
+        if keyboard.waitForNonExistence(timeout: 4) {
+            p.text("Please confirm the changes.")
+            p.capture("52-reply-sent")
+        }
         p.app.terminate()
         try p.launch()
         p.capture("77-home-read")
@@ -631,7 +649,7 @@ final class PhoneFlow: XCTestCase {
         p.wait(p.button("Go to page"), "Open PDF")
         p.waitUntilLoaded()
         p.capture("58-project-pdf")
-        p.exact("Find in PDF")
+        p.findInPDF()
         let search = p.wait(p.web.searchFields.firstMatch, "Find in PDF")
         search.tap()
         search.typeText("budget")
@@ -721,7 +739,14 @@ final class PhoneFlow: XCTestCase {
         p.tap("Campaign notes.md")
         p.text("Campaign notes")
         p.capture("58-attachment-markdown")
+        p.more()
+        p.menu("Refresh")
+        let notice = p.text("Already up to date")
+        p.capture("notes-current")
         p.back()
+        p.wait(p.button("Campaign notes.md"), "Back at the original post")
+        XCTAssertFalse(notice.exists)
+        p.capture("notes-post")
         p.tap("Campaign.pdf")
         p.wait(p.button("Go to page"), "PDF in the conversation")
         p.waitUntilLoaded()

@@ -22,6 +22,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { delegatedRead } from "../../delegated-posts.ts";
 import {
   type CommandContext,
   CommandError,
@@ -93,8 +94,11 @@ async function readablePosts(ctx: CommandContext, file: Attachment) {
       .orderBy(attachmentRefs.postId);
     posts.push(...refs.map(({ postId }) => postId));
   }
+  const access = delegatedRead(ctx);
+  await access?.check(posts);
   const visible: Thread[] = [];
   for (const id of posts) {
+    if (access?.hidden(id)) continue;
     const post = await findThread(ctx, id);
     if (post && !post.deletedAt) visible.push(post);
   }
@@ -113,7 +117,9 @@ async function authorized(ctx: CommandContext, id: string) {
   const file = await workspaceAttachment(ctx, id);
   if (!file) missing();
   if (file.threadId) {
-    if (!(await readablePosts(ctx, file)).length) missing();
+    const [post] = await readablePosts(ctx, file);
+    if (!post) missing();
+    delegatedRead(ctx)?.record(post.id, post.body);
   } else if (
     file.agentThreadId ||
     file.uploaderId !== ctx.actor.memberId ||

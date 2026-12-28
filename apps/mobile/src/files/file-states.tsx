@@ -6,6 +6,8 @@ import {
   FileImageIcon,
   FolderOpenIcon,
   GitCommitHorizontalIcon,
+  HourglassIcon,
+  LoaderCircleIcon,
   LockIcon,
   MonitorIcon,
   RefreshCwIcon,
@@ -84,7 +86,6 @@ export function Opening({
   text?: boolean;
   progress?: Progress;
 }) {
-  const Icon = fileIcon(name);
   if (text)
     return (
       <div
@@ -97,11 +98,24 @@ export function Opening({
         ))}
       </div>
     );
+  const known = progress && progress.total > 0;
+  const Icon = known ? fileIcon(name) : LoaderCircleIcon;
   return (
-    <div className="fr-state fr-centered" role="status">
-      <Icon size={24} strokeWidth={1.75} aria-hidden />
-      <b>{`Opening ${name}`}</b>
-      {progress && progress.total > 0 && (
+    <div
+      className="fr-state fr-centered"
+      data-opening={known ? "progress" : "pending"}
+    >
+      <Icon
+        className={known ? undefined : "spin"}
+        size={24}
+        strokeWidth={1.75}
+        aria-hidden
+      />
+      {!known && <HourglassIcon size={24} strokeWidth={1.75} aria-hidden />}
+      <b>
+        <span role="status">{`Opening ${name}`}</span>
+      </b>
+      {known && (
         <>
           <progress
             aria-label="File download"

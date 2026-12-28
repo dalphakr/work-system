@@ -926,6 +926,25 @@
   inset: min(0px, (100% - var(--m-hit)) / 2) 0;
 }
 
+.m-post .m-markdown .m-attachment-state {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  margin-top: 8px;
+  padding: 8px;
+  border-radius: var(--m-radius-sm);
+  background: var(--m-fill);
+  color: var(--m-ink-nav);
+  font: var(--t-secondary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dark .m-post .m-markdown .m-attachment-state {
+  color: var(--m-ink-2);
+}
+.m-post .m-markdown[data-large-files] .m-attachment-state {
+  padding-inline: 12px;
+}
 .m-post .m-markdown button.m-attachment[data-post-file] {
   display: flex;
   margin-top: 8px;
@@ -948,6 +967,9 @@
   background: var(--m-fill);
   border-radius: var(--m-radius-sm);
 }
+.m-post [data-attachment-return] .m-file-symbol {
+  background: var(--m-canvas);
+}
 .m-post .m-file-description {
   display: flex;
   flex-direction: column;
@@ -962,6 +984,99 @@
 .m-post .m-file-description small {
   font: var(--t-caption);
   font-weight: 400;
+}
+/* A Markdown hard break before a block file shouldn't create a blank row. */
+.m-post .m-markdown br:has(+ :is([data-post-file], .m-attachment-state)) {
+  display: none;
+}
+@media (max-width: 359px) {
+  .m-post .m-attachment[data-post-file] .m-file-symbol {
+    display: none;
+  }
+}
+.m-post .m-markdown[data-large-files] button[data-post-file] {
+  padding: 10px 12px;
+}
+.m-post .m-markdown[data-large-files] [data-post-file] .m-file-symbol {
+  display: none;
+}
+.m-post .m-markdown[data-large-files] [data-post-file] > svg {
+  width: 28px;
+  height: 28px;
+}
+.m-post .m-markdown[data-large-files] .m-file-description {
+  gap: 2px;
+}
+/* Let both parts share a line if they fit. Only the common prefix may
+   ellipsize when the distinguishing ending wraps to the next line. */
+.m-post .m-file-parts {
+  display: flex;
+  flex-wrap: wrap;
+}
+.m-post .m-file-parts > * {
+  max-width: 100%;
+}
+.m-post .m-file-parts > :first-child {
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+.m-post .m-markdown[data-large-files] .m-file-description > * {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+.m-channel-stream
+  .m-post:has([data-large-files] :is([data-post-file], .m-attachment-state))
+  .m-byline {
+  column-gap: 12px;
+  align-items: baseline;
+}
+.m-channel-stream
+  .m-post:has([data-large-files] :is([data-post-file], .m-attachment-state))
+  .m-when {
+  align-self: baseline;
+}
+.m-channel-stream:has(
+    [data-large-files] :is([data-post-file], .m-attachment-state)
+  )
+  > .m-day {
+  min-height: calc(1rem + 24px);
+}
+.m-channel-stream:has(
+    [data-large-files] :is([data-post-file], .m-attachment-state)
+  )
+  .m-date-label
+  svg {
+  width: min(0.875rem, 21px);
+  height: min(0.875rem, 21px);
+}
+/* Keep the full destination on the accessible textbox. */
+.m-timeline:has(
+    .m-channel-stream
+      [data-large-files]
+      :is([data-post-file], .m-attachment-state)
+  )
+  > .m-compose:not([data-expanded])
+  .m-writing[data-placeholder^="Message "]::before {
+  content: "Message";
+}
+.m-thread-stream[data-attachment-visit] .m-thread-panel > [data-target="true"],
+:root[data-apple]
+  .m-thread-stream[data-attachment-visit]
+  .m-thread-panel
+  > [data-target="true"]
+  .m-author
+  > .f-avatar {
+  animation: none;
+}
+.m-post .m-markdown button[data-post-file][data-attachment-return] {
+  background: var(--m-press);
+  outline: 2px solid var(--m-ink-2);
+  outline-offset: -2px;
+}
+.m-post [data-attachment-return] .m-file-description small {
+  color: var(--m-ink-nav);
 }
 .m-post .m-markdown button.m-attachment:has(img) {
   margin-top: 8px;

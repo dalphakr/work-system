@@ -6,6 +6,7 @@ import {
 import { externalTableChannels } from "@work-system/db/schema/table-comments";
 import { isDataChannel } from "@work-system/protocol/data-channels";
 import { and, eq, inArray, isNull } from "drizzle-orm";
+import { delegatedRead } from "../../delegated-posts.ts";
 import type { CommandContext } from "../../registry.ts";
 import { listProjects } from "../projects/access.ts";
 import {
@@ -79,13 +80,14 @@ export async function accessibleChannels(ctx: CommandContext) {
     );
   });
 }
+
 export type InboxFilter = {
   excludePrivateThreads?: boolean;
   excludeRunEvents?: boolean;
 };
 
 export async function scope(ctx: CommandContext, filter?: InboxFilter) {
-  return and(
+  const scope = and(
     inArray(
       threads.channelId,
       (await accessibleChannels(ctx)).map((c) => c.id),
@@ -94,4 +96,5 @@ export async function scope(ctx: CommandContext, filter?: InboxFilter) {
     sharedBranch(filter?.excludePrivateThreads),
     isNull(threads.deletedAt),
   );
+  return and(scope, await delegatedRead(ctx)?.feed(scope));
 }

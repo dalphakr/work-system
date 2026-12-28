@@ -78,12 +78,101 @@ export function refreshReactions(client: QueryClient, p: Access) {
   });
 }
 
-const connections = new Map<string, { count: number; close: () => void }>();
+type InvalidationListener = (event: {
+  type: string;
+  threadId?: string;
+  channelId?: string;
+  memberId?: string;
+}) => void;
+
+const listeners = new Map<string, Set<InvalidationListener>>();
+
+/** Observe the existing reader's socket. Never open a connection or retain event data. */
+export function subscribeConversationInvalidation(
+  session: Access["session"],
+  listener: InvalidationListener,
+): () => void {
+  const scope = accountKey(session);
+  if (connections.get(scope)?.interrupted()) {
+    listener({ type: "connection.closed" });
+    return () => {};
+  }
+  const current = listeners.get(scope) ?? new Set<InvalidationListener>();
+  listeners.set(scope, current);
+  current.add(listener);
+  return () => {
+    current.delete(listener);
+    if (!current.size) listeners.delete(scope);
+  };
+}
+
+const materialChanges = new Set([
+  "connection.closed",
+  "thread.updated",
+  "thread.deleted",
+  "thread.published",
+  "context.threadUpdated",
+  "context.channelUpdated",
+  "channel.updated",
+  "channel.memberLeft",
+  "member.updated",
+  "rdb.memberChanged",
+  "rdb.accessRevoked",
+  "rdb.updated",
+  "projects.issue.updated",
+  "projects.issue.removed",
+  "projects.pull.updated",
+  "projects.membershipChanged",
+  "projects.visibilityChanged",
+  "projects.repositoryAccessChanged",
+  "projects.deleted",
+  "fileChannel.pathChanged",
+  "dataChannel.pathChanged",
+]);
+
+function notifyReaders(scope: string, message: unknown) {
+  const current = listeners.get(scope);
+  if (
+    !current ||
+    !message ||
+    typeof message !== "object" ||
+    !("type" in message)
+  )
+    return;
+  const { type } = message;
+  if (typeof type !== "string" || !materialChanges.has(type)) return;
+  const data = "payload" in message ? message.payload : null;
+  const field = (name: string) => {
+    if (!data || typeof data !== "object") return;
+    const value = Reflect.get(data, name);
+    return typeof value === "string" ? value : undefined;
+  };
+  if (
+    type.startsWith("context.") &&
+    ["failed", "unavailable"].includes(field("state") ?? "")
+  )
+    return;
+  const event = {
+    type,
+    threadId: field("threadId"),
+    channelId: field("channelId"),
+    memberId:
+      field("memberId") ??
+      (type === "member.updated" ? field("id") : undefined),
+  };
+  for (const listener of current) listener(event);
+}
+
+const connections = new Map<
+  string,
+  { count: number; close: () => void; interrupted: () => boolean }
+>();
 function connect(p: Access, client: QueryClient, stamp?: string) {
   const scope = accountKey(p.session);
   let connection = connections.get(scope);
   if (!connection) {
     let closed = false;
+    let interrupted = false;
     let first = true;
     const observed = stamp ? observeInitialReads(client) : undefined;
 
@@ -124,6 +213,7 @@ function connect(p: Access, client: QueryClient, stamp?: string) {
       first = false;
       ws = new WebSocket(url);
       ws.onopen = () => {
+        interrupted = false;
         if (awaitingStamp) void recoverPosts().catch(() => {});
         else {
           refresh();
@@ -133,7 +223,9 @@ function connect(p: Access, client: QueryClient, stamp?: string) {
       };
       ws.onmessage = (event) => {
         try {
+          if (closed) return;
           const msg: unknown = JSON.parse(event.data);
+          notifyReaders(scope, msg);
           if (
             typeof msg === "object" &&
             msg &&
@@ -189,6 +281,8 @@ function connect(p: Access, client: QueryClient, stamp?: string) {
         }
       };
       ws.onclose = (event) => {
+        interrupted = true;
+        if (!closed) notifyReaders(scope, { type: "connection.closed" });
         if (awaitingStamp && !closed) refresh();
         observed?.stopObserving();
         if (!closed && event.code !== 4401)
@@ -200,6 +294,7 @@ function connect(p: Access, client: QueryClient, stamp?: string) {
     start();
     connection = {
       count: 0,
+      interrupted: () => interrupted,
       close: () => {
         closed = true;
         observed?.stopObserving();

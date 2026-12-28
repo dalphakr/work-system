@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { defineCommand } from "./command.ts";
+import { contextComposition, contextCursor } from "./context.ts";
 import { agentPostName, conversationCommands } from "./conversations.ts";
 import { applyDeletionNames } from "./data-apply.ts";
 import { pluginRun, toolCatalogProof } from "./plugins.ts";
@@ -764,48 +765,27 @@ export function takesTwoSteps(command: string, input: Record<string, unknown>) {
   );
 }
 export const confirmReason = z.string().trim().min(1).max(2000);
-// MCP tool names that differ from the command name with dots as underscores.
-const agentToolNames: Record<string, string> = {
-  "projects.issue.createFromThread": "issue_create_from_thread",
-  "projects.issue.update": "issue_update",
-  "projects.issue.regenerateTitle": "issue_regenerate_title",
-  "agentRun.previewAction": "agent_run_preview_action",
-  "context.getChannel": "context_get_channel",
-  "context.getThread": "context_get_thread",
-  "member.list": "list_members",
-  "member.get": "get_member",
-  "projects.list": "list_projects",
-  "projects.get": "get_project",
-  "channel.list": "list_channels",
-  "thread.list": "list_threads",
-  "thread.get": "get_thread",
-  "thread.search": "search_threads",
-  "issue.list": "list_issues",
-  "issue.get": "get_issue",
-  "pr.get": "get_pull_request",
-  "local.repo.getStatus": "local_repo_get_status",
-  "local.repo.getFileDiff": "local_repo_get_file_diff",
-  "local.repo.clearCurrentIssue": "local_repo_clear_current_issue",
-  "local.repo.setCurrentIssue": "local_repo_set_current_issue",
-  "local.repo.unlink": "local_repo_unlink",
-  "local.repo.commitAndPush": "local_repo_commit_and_push",
-  "local.repo.getDiff": "local_repo_get_diff",
-  "local.repo.link": "local_repo_link",
-  "local.repo.startBaseMerge": "local_repo_start_base_merge",
-  "local.repo.writeResolution": "local_repo_write_resolution",
-  "local.repo.completeBaseMerge": "local_repo_complete_base_merge",
-  "local.repo.abortBaseMerge": "local_repo_abort_base_merge",
-  "local.repo.cleanupMerged": "local_repo_cleanup_merged",
-};
-// The name of a command's tool in the run's tools/list.
-export function agentToolName(command: string) {
-  return agentToolNames[command] ?? command.replaceAll(".", "_");
-}
+export { agentToolName } from "./agent-tool-name.ts";
+
 const actionRef = z.strictObject({
   runId: z.uuid(),
   callId: actionCallId,
   command: delegatedActionName,
 });
+// The journal can refer to older text IDs. Only a verified post revision
+// in the run's original delivery makes one eligible for a preview.
+const sourceId = id.refine((value) => !value.includes("\0"));
+const contextSources = z
+  .array(
+    z.strictObject({
+      threadId: sourceId,
+      author: z.string().max(256),
+      preview: z.string().max(320),
+      private: z.boolean(),
+    }),
+  )
+  .max(4096);
+
 export const agentRunCommands = {
   previewAction: defineCommand({
     name: "agentRun.previewAction",
@@ -980,6 +960,7 @@ export const agentRunCommands = {
     name: "agentRun.update",
     description: "Synchronize one ordered device update, or heartbeat",
     input: owned.extend({
+      contextAccessId: z.uuid().optional(),
       pendingResults: z.array(pendingResult).optional(),
       pendingUpdateSeq: seq.optional(),
       catalog: toolCatalogProof.optional(),
@@ -997,6 +978,16 @@ export const agentRunCommands = {
     }),
     output: resultSyncAck,
   }),
+  checkPreparedContext: defineCommand({
+    name: "agentRun.checkPreparedContext",
+    description: "Recheck a pending delivery immediately before dispatch",
+    input: z.strictObject({
+      channelId: id,
+      threadId: id.optional(),
+      cursor: contextCursor,
+    }),
+    output: z.strictObject({ allowed: z.boolean() }),
+  }),
   syncChildLog: defineCommand({
     name: "agentRun.syncChildLog",
     description:
@@ -1009,11 +1000,24 @@ export const agentRunCommands = {
     description: "Read the current Agent answer and changes since a run cursor",
     input: z.strictObject({
       answerId: z.uuid(),
+      // An explicit local journal expansion. Never return the journal itself
+      // when this owner-only check is requested.
+      checkContextAccess: z
+        .strictObject({
+          runId: z.uuid(),
+          accessId: z.uuid(),
+          channelId: id,
+          threadId: id.optional(),
+          sourceThreadIds: z.array(sourceId).max(4096).optional(),
+        })
+        .optional(),
       after: cursor.default(0),
       limit: z.int().min(1).max(200).default(100),
     }),
     output: z.object({
       run: snapshot.nullable(),
+      contextAccessAllowed: z.boolean().optional(),
+      contextSources: contextSources.optional(),
       items: z.array(runLogRecord),
       nextCursor: cursor,
       hasMore: z.boolean(),
@@ -1044,9 +1048,30 @@ export {
 } from "./agent-run-projection.ts";
 
 // The device keeps original message text in its journal as well as in the answer.
-export const localRunJournal = agentRunCommands.get.output.extend({
+const localJournal = agentRunCommands.get.output.omit({ contextSources: true });
+export const localRunJournal = localJournal.extend({
   items: z.array(
     runLogRecord.extend({
+      // Only the originating device returns this. Automatic reads receive
+      // counts, never references or an access token.
+      contextReceipt: contextComposition
+        .pick({
+          mode: true,
+          parts: true,
+          sharedOriginals: true,
+          summarizedThreadIds: true,
+          abridgedThreadIds: true,
+          leftOutCount: true,
+        })
+        .extend({
+          state: z.enum(["pending", "available", "included", "unavailable"]),
+          sources: contextSources.optional(),
+          retryable: z.literal(true).optional(),
+          threadCount: cursor,
+          summarizedCount: cursor,
+          omittedCount: cursor,
+        })
+        .optional(),
       entry: z.union([
         textLogItem.extend({ detail: z.strictObject({ text: z.string() }) }),
         runLogItem,

@@ -496,6 +496,137 @@ test("a recording crosses attachment boundaries without changing bytes or restar
   expect(count(c.download.name)).toBe(20);
 });
 
+test("refresh belongs to the attachment visit and Back restores the exact card and draft", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  await signIn(page, scenario);
+  await text(page, "campaign-files").click();
+  const note = page.getByRole("button", { name: /^Open Campaign notes\.md/ });
+  const draft = "Keep this note here while I check the file.";
+  const opened = text(page, "This is a read-only attachment.");
+  const notice = text(page, "Already up to date");
+  await expect(note).toBeVisible();
+  await field(page).fill(draft);
+  await note.click();
+  await expect(opened).toBeVisible();
+  await button(page, "File menu").click();
+  await text(page, "Refresh").click();
+  await expect(notice).toBeVisible();
+  await button(page, "Back").click();
+  await expect(note).toBeFocused();
+  expect(await notice.count()).toBe(0);
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await expect(field(page)).toContainText(draft);
+  await note.click();
+  await expect(opened).toBeVisible();
+  expect(await notice.count()).toBe(0);
+  const hold = phone.delayNext(c.attachment.name);
+  try {
+    await button(page, "File menu").click();
+    await text(page, "Refresh").click();
+    await expect.poll(() => hold.received).toBe(true);
+    await button(page, "Back").click();
+    await expect(note).toBeFocused();
+  } finally {
+    hold.release();
+  }
+  await page.getByRole("button", { name: /^Open Outline\.wav/ }).click();
+  await expect(page.locator("audio")).toHaveCount(1);
+  await expect(notice).toHaveCount(0);
+  await button(page, "Back").click();
+  await expect(
+    page.getByRole("button", { name: /^Open Outline\.wav/ }),
+  ).toBeFocused();
+  await expect(field(page)).toContainText(draft);
+  expect(phone.commands).not.toContain(c.createThread.name);
+});
+
+test("the right copy reopens when filenames share a prefix and other attachments disappear", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  const owner = scenario.owner;
+  const upload = async (city: string) => {
+    const name = `June campaign notes and reports for multiple regions - ${city}.md`;
+    const bytes = Buffer.from(`# Details for ${city}`);
+    const id = randomUUID();
+    await owner(c.upload.name, {
+      id,
+      name,
+      size: bytes.length,
+      offset: 0,
+      data: bytes.toString("base64"),
+    });
+    return { name, id, link: `[${name}](attachment://${id})` };
+  };
+  const seoul = await upload("Seoul");
+  const busan = await upload("Busan");
+  const old = await upload("Cancelled");
+  const unavailable = `[Hidden charge code](attachment://${randomUUID()})`;
+  const id = randomUUID();
+  const update = (body: string) =>
+    owner(c.editThread.name, { threadId: id, body });
+  await owner(c.createThread.name, {
+    id,
+    channelId: scenario.channelId,
+    body: old.link,
+  });
+  await update("Superseded.");
+  await update(
+    [seoul.link, unavailable, busan.link, old.link, busan.link].join("\n\n"),
+  );
+  await page.setViewportSize({ width: 320, height: 710 });
+  await signIn(page, scenario);
+  await text(page, "discussion").click();
+  const post = page.locator(`[data-post="${id}"]`);
+  const feedback = post.locator(".m-attachment-state");
+  await expect(feedback).toHaveText([
+    "Attachment unavailable",
+    "Attachment deleted",
+  ]);
+  await expect(post).not.toContainText("Hidden charge code");
+  await expect(post).not.toContainText("Cancelled");
+  await page.evaluate(() => (document.documentElement.style.fontSize = "24px"));
+  const options = post.locator("[data-post-file]");
+  await expect(options).toHaveCount(3);
+  await expect(options.nth(2)).toHaveAccessibleName(
+    new RegExp(`^Open ${busan.name}`),
+  );
+  await expect(options.locator(".m-file-parts span:last-child")).toHaveText([
+    "Seoul.md",
+    "Busan.md",
+    "Busan.md",
+  ]);
+  expect(
+    await post
+      .locator(".m-file-parts span:last-child")
+      .evaluateAll((labels) =>
+        labels.every((el) => el.scrollWidth <= el.clientWidth + 1),
+      ),
+  ).toBe(true);
+  for (const status of await feedback.all()) {
+    expect(await status.evaluate((el: HTMLElement) => el.tabIndex)).toBe(-1);
+    await status.tap();
+    await expect(page.locator(".m-channel-stream")).toBeVisible();
+  }
+  await options.nth(2).click();
+  await expect(text(page, "Details for Busan")).toBeVisible();
+  await button(page, "Back").click();
+  await expect(options.nth(2)).toBeFocused();
+  await expect(post.locator("[data-attachment-return]")).toHaveCount(1);
+  await options.nth(0).click();
+  await expect(text(page, "Details for Seoul")).toBeVisible();
+  await update([unavailable, busan.link].join("\n\n"));
+  await button(page, "Back").click();
+  await expect(options).toHaveCount(1);
+  await expect(post.locator("[data-attachment-return]")).toHaveCount(0);
+  await expect(options).not.toBeFocused();
+  expect(phone.commands).not.toContain(c.createThread.name);
+});
+
 test("sharing, editing, nested replies and deliberate deletion update the other reader", async ({
   page,
   scenario,
@@ -1259,6 +1390,21 @@ test("a public database is readable on a phone without joining or acquiring writ
     page.locator(".dr-row").getByText("Anna Park", { exact: true }),
   ).toBeVisible();
   await page.screenshot({ path: info.outputPath("135-public-row.png") });
+  await button(page, "Customers").click();
+  const related = page.getByRole("region", { name: "Discussions" });
+  await expect(related.getByRole("heading")).toContainText("Discussions");
+  await expect(related.locator("h2 small")).toHaveText("1");
+  const post = related.getByRole("button");
+  await expect(post).toHaveCount(1);
+  await expect(post).toContainText("Please check the delivery status.");
+  await expect(post).toContainText("Jinsu Choi");
+  await page.screenshot({ path: info.outputPath("public-customer.png") });
+  await post.click();
+  await expect(posted(page, "Please check the delivery status.")).toBeVisible();
+  await expect(field(page)).toHaveCount(0);
+  await button(page, "Back").click();
+  await expect(post).toHaveCount(1);
+  await button(page, "Back").click();
   await expect(button(page, "Copy id")).toBeVisible();
   await button(page, "Back").click();
   await expect(text(page, "1001")).toBeVisible();

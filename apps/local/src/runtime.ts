@@ -1120,7 +1120,11 @@ export class Runtime {
         );
       const agents = this.agents;
       return lifetime.run(this.controller.signal, () =>
-        agents.command(name, input),
+        agents.command(
+          name,
+          input,
+          name === "local.agent.start" ? options?.signal : undefined,
+        ),
       );
     }
     if (name === "local.folder.grantInfo") {

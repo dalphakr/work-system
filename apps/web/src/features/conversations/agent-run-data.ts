@@ -10,13 +10,16 @@ import { z } from "zod";
 import type { ScreenProps } from "../../feature";
 import { hasLocalRuntime, localCommand } from "../local/client";
 import { harness } from "../local/harness";
+import {
+  passiveJournal,
+  type RunJournal,
+  type RunRecord,
+} from "./agent-run-context";
 import { key } from "./data";
 
+export type { RunJournal, RunRecord, RunSnapshot } from "./agent-run-context";
+
 type Access = Pick<ScreenProps, "command" | "session">;
-const journal = agentRunCommands.get.output;
-export type RunJournal = z.output<typeof journal>;
-export type RunRecord = RunJournal["items"][number];
-export type RunSnapshot = NonNullable<RunJournal["run"]>;
 export type RunFileChange = Extract<
   RunRecord["entry"],
   { kind: "file_change" }
@@ -209,14 +212,16 @@ export function useLocalAgentDetail(p: Access, threadId?: string) {
   });
 }
 
-async function readJournal(read: (after: number) => Promise<RunJournal>) {
+async function readJournal(
+  read: (after: number) => Promise<z.output<typeof localRunJournal>>,
+) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    let page = await read(0);
+    let page = passiveJournal(await read(0));
     const runId = page.run?.runId;
     const items = new Map(page.items.map((row) => [row.entry.seq, row]));
     while (page.run && page.hasMore) {
       const after = page.nextCursor;
-      page = await read(after);
+      page = passiveJournal(await read(after));
       if (page.run?.runId !== runId) break;
       for (const row of page.items) items.set(row.entry.seq, row);
       if (page.hasMore && page.nextCursor <= after)
@@ -242,7 +247,14 @@ export function useLocalAgentJournals(p: Access, detail?: LocalAgentDetail) {
       if (!threadId || !answerId) return [];
       return [
         {
-          queryKey: [...key(p), "local-agent-run", threadId, answerId, row.id],
+          queryKey: [
+            ...key(p),
+            "local-agent-run",
+            threadId,
+            answerId,
+            row.id,
+            detail?.thread.connectionId,
+          ],
           queryFn: () =>
             readJournal(async (after) =>
               localRunJournal.parse(
@@ -250,6 +262,7 @@ export function useLocalAgentJournals(p: Access, detail?: LocalAgentDetail) {
                   threadId,
                   answerId,
                   after,
+                  expectedWorkspaceId: p.session.workspace.id,
                   expectedMemberId: p.session.member.id,
                 }),
               ),

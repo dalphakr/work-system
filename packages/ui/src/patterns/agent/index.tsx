@@ -10,3 +10,4 @@ export * from "./restore-files-dialog";
 export * from "./run-duration";
 export * from "./thread-context-dialog";
 export * from "./work-log";
+export * from "./work-log-context";

@@ -119,6 +119,7 @@ export async function compactCodex(
   overrides: readonly PersonalFeature[],
   onStop: (stop: () => void) => void,
   provider?: ConstructorParameters<typeof Codex>[4],
+  beforeSend?: () => Promise<void>,
 ) {
   const rpc = new Codex(binary, cwd, undefined, overrides, provider);
   onStop(() => rpc.close());
@@ -154,7 +155,16 @@ export async function compactCodex(
   done.catch(() => {});
   try {
     await rpc.initialize();
-    await rpc.rpc("thread/resume", { ...resume, threadId: sessionId });
+    const opened = await rpc.rpc("thread/resume", {
+      ...resume,
+      threadId: sessionId,
+    });
+    if (
+      z.object({ id: z.string() }).safeParse(opened.thread).data?.id !==
+      sessionId
+    )
+      throw new Error("Codex did not resume the requested session.");
+    await beforeSend?.();
     await rpc.rpc("thread/compact/start", { threadId: sessionId });
     await done;
   } finally {

@@ -3,6 +3,7 @@ import { pluginThreadOrigins } from "@work-system/db/schema/plugins";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
+import { delegatedRead } from "../../delegated-posts.ts";
 import { CommandError, type Registry } from "../../registry.ts";
 import { indexThreadBody } from "../../thread-body-parts.ts";
 import { postingParent } from "../agent-runs/posting-parent.ts";
@@ -52,16 +53,23 @@ export function registerPrivateSync(registry: Registry) {
       )
       .orderBy(desc(threads.createdAt));
     const found = [];
+    const rooms = new Map<string, Awaited<ReturnType<typeof visibleChannel>>>();
     for (const row of candidates) {
-      const channel = await visibleChannel(ctx.db, ctx.actor, row.channelId);
-      if (channel)
-        found.push({
-          id: row.id,
-          channelId: row.channelId,
-          projectId: channel.projectId,
-          body: row.body,
-          createdAt: row.publishedAt ?? row.createdAt,
-        });
+      if (!rooms.has(row.channelId))
+        rooms.set(
+          row.channelId,
+          await visibleChannel(ctx.db, ctx.actor, row.channelId),
+        );
+      const channel = rooms.get(row.channelId);
+      if (!channel) continue;
+      delegatedRead(ctx)?.record(row.id, row.body);
+      found.push({
+        id: row.id,
+        channelId: row.channelId,
+        projectId: channel.projectId,
+        body: row.body,
+        createdAt: row.publishedAt ?? row.createdAt,
+      });
     }
     return { threads: found };
   });

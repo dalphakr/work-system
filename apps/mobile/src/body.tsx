@@ -24,8 +24,16 @@ import {
   LockKeyholeIcon,
   PaperclipIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { messageOf, type Thread } from "./api";
+import { rememberAttachment, useAttachmentReturn } from "./attachment-return";
 import { MessagePerson } from "./channels";
 import { postedSource, type ReaderSource } from "./files/document-data";
 import { inspect } from "./files/kinds";
@@ -33,6 +41,7 @@ import { ReaderMarkdown } from "./files/report";
 import { internalLink, readerAddress } from "./links";
 import { firstLine, nameOf, type Route } from "./navigation";
 import { useOpenLink } from "./reader-navigation";
+import { useLargeReaderText } from "./reader-text";
 import {
   type AttachmentBytes,
   download,
@@ -69,18 +78,71 @@ export function postFileIcon(name: string) {
   return FileIcon;
 }
 
+// Only mounted file cards in this post participate. A label in the raw
+// Markdown may refer to an unavailable file or differ from its real name.
+function fileNames() {
+  const cards = new Map<(prefix: number) => void, string>();
+  let queued = false;
+  function update() {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      // In sorted order the longest common prefix is with a neighbor.
+      const unique = [...new Set(cards.values())].sort();
+      const prefixes = new Map<string, number>();
+      for (const [index, name] of unique.entries()) {
+        const other = unique[index + 1];
+        if (!other) break;
+        let i = 0;
+        while (i < name.length && name[i] === other[i]) i++;
+        // Keep the entire distinguishing word and its extension together.
+        while (i && !/[\s_-]/u.test(name.charAt(i - 1))) i--;
+        prefixes.set(name, Math.max(i, prefixes.get(name) ?? 0));
+        prefixes.set(other, i);
+      }
+      for (const [set, value] of cards) set(prefixes.get(value) ?? 0);
+    });
+  }
+  return (name: string, split: (prefix: number) => void) => {
+    cards.set(split, name);
+    update();
+    return () => {
+      cards.delete(split);
+      update();
+    };
+  };
+}
+
+type FileNames = ReturnType<typeof fileNames>;
+
+function CardName({ name, names }: { name: string; names?: FileNames }) {
+  const [prefix, split] = useState(0);
+  useLayoutEffect(() => names?.(name, split), [name, names]);
+  if (!names || !prefix) return <b className="m-ellipsis">{name}</b>;
+  return (
+    <b className="m-file-parts">
+      <span>{name.slice(0, prefix)}</span>
+      <span>{name.slice(prefix)}</span>
+    </b>
+  );
+}
+
 function Attachment({
   refData,
   status,
   posted,
   channelId,
+  names,
 }: {
+  names?: FileNames;
   posted: boolean;
   channelId?: string;
   refData: MarkdownAttachmentReference;
-  status?: string;
+  status?: "ready" | "deleted" | "unavailable";
 }) {
-  const { go, api } = useApp();
+  const ui = useApp();
+  const { api } = ui;
   const { id, label, kind, page } = refData;
   const available = !status || status === "ready";
   const el = useRef<HTMLButtonElement>(null);
@@ -125,13 +187,19 @@ function Attachment({
       : undefined,
     preview.data?.preview,
   );
-  if (!available || info.isError)
+  if (!available || info.isError) {
+    const message =
+      status === "deleted" ? "Attachment deleted" : "Attachment unavailable";
+    // The post's capture and hold handlers exclude reader context. Keep
+    // this text inert even when the rest of the message opens its thread.
+    if (posted && ui.route.kind !== "context")
+      return <span className="fr-context m-attachment-state">{message}</span>;
     return (
       <span className="dim">
-        <PaperclipIcon size={14} />{" "}
-        {status === "deleted" ? "Attachment deleted" : "Attachment unavailable"}
+        <PaperclipIcon size={14} /> {message}
       </span>
     );
+  }
   const name = info.data?.name || label || "Attachment";
   const size = info.data && fileSize(info.data.size);
   const suffix = name.lastIndexOf(".");
@@ -142,11 +210,16 @@ function Attachment({
       type="button"
       ref={el}
       className="m-attachment"
-      data-post-file={posted && !url ? "" : undefined}
+      data-post-file={
+        posted && !url ? (page ? `${id}#page=${page}` : id) : undefined
+      }
       aria-label={
         posted ? `Open ${name}${!url && size ? `, ${size}` : ""}` : undefined
       }
-      onClick={() => go({ kind: "attachment", id, name, page, channelId })}
+      onClick={(event) => {
+        if (posted && !url) rememberAttachment(ui, event.currentTarget);
+        ui.go({ kind: "attachment", id, name, page, channelId });
+      }}
     >
       {url ? (
         <img src={url} alt={posted ? "" : name} />
@@ -156,7 +229,7 @@ function Attachment({
             <Icon aria-hidden size={20} strokeWidth={1.75} />
           </span>
           <span className="m-file-description">
-            <b className="m-ellipsis">{name}</b>
+            <CardName name={name} names={names} />
             <small className="m-ellipsis">
               {[extension, size].filter(Boolean).join(" · ")}
             </small>
@@ -329,6 +402,14 @@ export function DocumentBody({
     task = useCommand(),
     { people } = usePeople();
   const origin = ui.api.origin;
+  const body = useAttachmentReturn(ui, thread?.id);
+  const largeFiles = useLargeReaderText(
+    !!thread && ui.route.kind !== "context" && /attachment:\/\//i.test(source),
+  );
+  const names = useMemo(
+    () => (largeFiles ? fileNames() : undefined),
+    [largeFiles],
+  );
   const openLink = useOpenLink();
   const directory = useRead(
     projectCommands.list,
@@ -450,11 +531,17 @@ export function DocumentBody({
     ),
   };
   return (
-    <div className="m-markdown">
+    <div
+      ref={body}
+      className="m-markdown"
+      data-large-files={largeFiles || undefined}
+    >
       <MarkdownFileProvider value={context}>
         <MarkdownAttachmentsProvider
           render={(file) => (
             <Attachment
+              key={`${file.id}:${file.page ?? ""}`}
+              names={names}
               posted={!!thread}
               channelId={thread?.channelId}
               refData={file}

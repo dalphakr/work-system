@@ -12,8 +12,10 @@ import { publicRunRowItem } from "@work-system/protocol/run-row-tools";
 import { z } from "zod";
 import { LocalError } from "./http.ts";
 import type { PrivateThread, Run } from "./private-store.ts";
-import { eventSchema, RunLog } from "./run-log.ts";
-import { rowLogPayload } from "./run-row-privacy.ts";
+import { journalProjection } from "./run-events.ts";
+import { contextAssembledMethod, eventSchema, RunLog } from "./run-log.ts";
+import { trackedTools } from "./run-privacy.ts";
+import { rowLogPayload, trackedResponse } from "./run-row-privacy.ts";
 import { RunWidgets, serverAnswer } from "./run-widgets.ts";
 
 type Post = (name: string, input: unknown) => Promise<unknown>;
@@ -41,6 +43,7 @@ const readyDelivery = `d.bound=1 AND (d.done=0 OR
 export class RunDelivery {
   private readonly db: DatabaseSync;
   readonly widgets: RunWidgets;
+  onContextLost?: (run: Run) => void;
   // Projection state per run, applied through `seq`, so each batch continues after the last one.
   private readonly projections = new Map<
     string,
@@ -48,6 +51,10 @@ export class RunDelivery {
   >();
   constructor(db: DatabaseSync) {
     this.db = db;
+    db.exec(
+      `CREATE TABLE IF NOT EXISTS run_context_access(run_id TEXT PRIMARY KEY, access_id TEXT NOT NULL);
+       CREATE TABLE IF NOT EXISTS context_tool_runs(run_id TEXT PRIMARY KEY);`,
+    );
     this.widgets = new RunWidgets(db);
     const table = `CREATE TABLE IF NOT EXISTS run_delivery(run_id TEXT PRIMARY KEY,answer_id TEXT NOT NULL,device_key TEXT NOT NULL,device_name TEXT NOT NULL,harness TEXT NOT NULL,bound INTEGER DEFAULT 0 NOT NULL,position INTEGER DEFAULT 0 NOT NULL,update_seq INTEGER DEFAULT 0 NOT NULL,last_at INTEGER DEFAULT 0 NOT NULL,last_state TEXT,done INTEGER DEFAULT 0 NOT NULL,rejection TEXT,flight TEXT,retired INTEGER NOT NULL DEFAULT 0)`;
     db.exec(table);
@@ -69,6 +76,60 @@ export class RunDelivery {
     }
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS run_delivery_answer ON run_delivery(answer_id) WHERE retired=0;
       CREATE TABLE IF NOT EXISTS thread_choice_revisions(thread_id TEXT PRIMARY KEY,revision INTEGER NOT NULL)`);
+  }
+  /** Private provenance for the answer, bound before any model output.
+   * Already prepared flights are immutable, including across restarts. */
+  contextAccess(runId: string, accessId?: string) {
+    if (accessId)
+      this.db
+        .prepare("INSERT OR REPLACE INTO run_context_access VALUES(?,?)")
+        .run(runId, accessId);
+    else
+      this.db
+        .prepare("DELETE FROM run_context_access WHERE run_id=?")
+        .run(runId);
+  }
+  // A run can read a guarded excerpt after its original dispatch. Include
+  // every completed local answer on replay, even for an empty original input
+  // or an answer already present in a retained native session.
+  replayStatus(threadId: string, currentId?: string) {
+    const synced = new Set<string>(),
+      unverified = new Set<string>(),
+      discarded = new Set<string>();
+    const rows = this.db
+      .prepare(`SELECT d.answer_id,d.bound,d.done,d.rejection,
+      json_extract(r.data,'$.state') AS state,t.run_id AS delegated
+      FROM runs r JOIN run_delivery d ON d.run_id=r.id
+      LEFT JOIN context_tool_runs t ON t.run_id=r.id
+      WHERE r.thread_id=? AND d.retired=0 AND r.id<>?
+      AND NOT EXISTS(SELECT 1 FROM context_redactions x WHERE x.thread_id=r.thread_id AND x.post_id=d.answer_id)
+      AND NOT EXISTS(SELECT 1 FROM context_revisions x WHERE x.run_id=r.id AND x.suppressed=1)`)
+      .iterate(threadId, currentId ?? "");
+    for (const row of rows) {
+      const id = String(row.answer_id);
+      if (
+        row.done === 1 &&
+        row.bound === 1 &&
+        !row.rejection &&
+        row.state === "completed"
+      )
+        synced.add(id);
+      else if (
+        row.rejection ||
+        (row.delegated &&
+          (row.state === "failed" || row.state === "interrupted"))
+      )
+        discarded.add(id);
+      else if (row.delegated) unverified.add(id);
+    }
+    return { synced, unverified, discarded };
+  }
+  finished(runId: string) {
+    return !!this.db
+      .prepare(
+        "SELECT 1 FROM run_delivery WHERE run_id=? AND done=1 AND retired=0 AND rejection IS NULL",
+      )
+      .get(runId);
   }
   choiceRevision(threadId: string) {
     return Number(
@@ -104,6 +165,11 @@ export class RunDelivery {
         "Wait for this run to finish registering before changing an Issue.",
         409,
       );
+    // A delegated tool may extend the server's private manifest without
+    // producing a visible tool event. Until synced, its history is unverified.
+    this.db
+      .prepare("INSERT OR IGNORE INTO context_tool_runs VALUES(?)")
+      .run(runId);
     return z
       .string()
       .regex(/^[a-f0-9]{64}$/)
@@ -173,6 +239,7 @@ export class RunDelivery {
     }
   }
   private *events(runId: string, through = Number.MAX_SAFE_INTEGER, after = 0) {
+    const registered = trackedTools(this.db, runId);
     for (const r of this.db
       .prepare(
         "SELECT seq,data FROM run_events WHERE run_id=? AND seq>? AND seq<=? ORDER BY seq",
@@ -196,8 +263,11 @@ export class RunDelivery {
           .get(runId, key)?.id;
         if (typeof id === "string") event.generatedAttachmentId = id;
       }
-      event.payload = rowLogPayload(this.db, runId, event);
-      yield event;
+      event.payload = journalProjection(
+        event.method,
+        rowLogPayload(this.db, runId, event, registered),
+      );
+      yield { ...event, registered };
     }
   }
   private log(runId: string) {
@@ -212,6 +282,15 @@ export class RunDelivery {
     );
   }
   completedReferences(runId: string) {
+    // The pre-edit work log can contain the old final answer and excerpts.
+    if (
+      this.db
+        .prepare(
+          "SELECT 1 FROM context_revisions WHERE run_id=? AND revision>0",
+        )
+        .get(runId)
+    )
+      return [];
     const log = this.log(runId);
     for (const event of this.events(runId)) log.apply(event);
     return log.rows
@@ -249,7 +328,13 @@ export class RunDelivery {
       .get(threadId, baseRunId, activeRunId, activeRunId, cursor);
     return !pending;
   }
-  view(threadId: string, answerId: string, after: number, limit: number) {
+  view(
+    threadId: string,
+    answerId: string,
+    after: number,
+    limit: number,
+    contextOnly = false,
+  ) {
     const r = this.db
       .prepare(
         "SELECT d.device_name,d.update_seq,d.harness,r.data FROM run_delivery d JOIN runs r ON r.id=d.run_id WHERE d.answer_id=? AND d.retired=0 AND r.thread_id=?",
@@ -263,8 +348,16 @@ export class RunDelivery {
       log.apply(e);
       cursor = e.seq;
     }
+    // Completion updates the receipt's cursor, sometimes past the answer.
+    // An explicit one-row expansion addresses the receipt by its identity.
     const rows = log.rows
-        .filter((x) => x.cursor > after)
+        .filter(
+          (x) =>
+            x.cursor > after &&
+            (!contextOnly ||
+              (x.entry.kind === "context" &&
+                x.entry.method === contextAssembledMethod)),
+        )
         .sort((a, b) => a.cursor - b.cursor),
       items = rows.slice(0, limit);
     const pending = log.rows.flatMap((x) =>
@@ -407,7 +500,17 @@ export class RunDelivery {
       if (r.entry.kind !== "file_change" && !dirty.has(r.entry.seq)) continue;
       const { entry, patchChars } = projectRunLog(r.entry, patchBudget);
       patchBudget = Math.max(0, patchBudget - patchChars);
-      if (dirty.has(entry.seq)) projected.push(entry);
+      // Source IDs, omissions and summary references are private. Even old
+      // journal rows can be projected after a client upgrade.
+      if (dirty.has(entry.seq))
+        projected.push(
+          entry.kind === "context"
+            ? {
+                ...entry,
+                detail: { ...entry.detail, threadIds: [], omitted: [] },
+              }
+            : entry,
+        );
     }
     if (childOnly)
       return {
@@ -501,6 +604,12 @@ export class RunDelivery {
           r.done === 1,
         );
     if (!f) return false;
+    if (!r.flight && f.kind === "update") {
+      const access = this.db
+        .prepare("SELECT access_id FROM run_context_access WHERE run_id=?")
+        .get(runId);
+      if (access) f.input.contextAccessId = access.access_id;
+    }
     if (f.terminal && !r.flight) {
       const pending = this.widgets.pending(runId, Number(f.input.updateSeq));
       if (pending) Object.assign(f.input, pending);
@@ -522,11 +631,12 @@ export class RunDelivery {
       this.db
         .prepare("UPDATE run_delivery SET flight=? WHERE run_id=?")
         .run(JSON.stringify(f), runId);
+    const registered = trackedTools(this.db, runId);
     if (f.kind === "childLog") {
       if (Array.isArray(f.input.workLog) && f.input.workLog.length) {
         const input = c.syncChildLog.input.parse(body);
         input.workLog = input.workLog.map((entry) =>
-          publicRunRowItem(maskLegacyRunImage(entry)),
+          publicRunRowItem(maskLegacyRunImage(entry), registered),
         );
         const ack = c.syncChildLog.output.parse(
           await post(c.syncChildLog.name, input),
@@ -547,6 +657,14 @@ export class RunDelivery {
     }
     if (f.kind === "respond") {
       const input = c.respond.input.parse(body);
+      if (
+        r.flight &&
+        trackedResponse(this.db, runId, registered, { key: input.requestId })
+      ) {
+        delete input.feedback;
+        delete input.answer;
+        delete input.granted;
+      }
       const ack = c.respond.output.parse(await post(c.respond.name, input));
       if (
         ack.requestId !== input.requestId ||
@@ -558,10 +676,14 @@ export class RunDelivery {
       const input = c.update.input.parse(body);
       if (input.workLog)
         input.workLog = input.workLog.map((entry) =>
-          publicRunRowItem(maskLegacyRunImage(entry)),
+          publicRunRowItem(maskLegacyRunImage(entry), registered),
         );
       // A retry may reuse a flight persisted before account quotas were private.
       for (const item of input.workLog ?? []) {
+        if (item.kind === "context") {
+          item.detail.threadIds = [];
+          item.detail.omitted = [];
+        }
         if (
           item.method === "account/rateLimits/updated" &&
           item.kind === "unknown"
@@ -574,7 +696,34 @@ export class RunDelivery {
           throw Error("Incorrect update acknowledgment.");
         return ack;
       };
-      const ack = await update();
+      const ack = await update().catch((error: unknown) => {
+        if (
+          !(error instanceof LocalError) ||
+          error.code !== "context_changed" ||
+          !input.contextAccessId ||
+          closed()
+        )
+          throw error;
+        // A rejected delivery has not consumed this sequence. Retire it with
+        // a bodyless interruption. Persist that exact replacement before
+        // retrying, never transmit the answer without its provenance.
+        this.onContextLost?.(run);
+        const last = this.db
+          .prepare("SELECT max(seq) AS seq FROM run_events WHERE run_id=?")
+          .get(runId);
+        const interrupted: Flight = {
+          kind: "update",
+          terminal: true,
+          end: Number(last?.seq ?? f.end),
+          input: { updateSeq: input.updateSeq, state: "interrupted" },
+        };
+        this.db
+          .prepare("UPDATE run_delivery SET flight=? WHERE run_id=?")
+          .run(JSON.stringify(interrupted), runId);
+        this.projections.delete(runId);
+        return undefined;
+      });
+      if (!ack) return true;
       if (input.pendingUpdateSeq && !closed()) {
         const retired = () =>
           this.db

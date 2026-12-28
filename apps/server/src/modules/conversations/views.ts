@@ -20,8 +20,10 @@ import {
   isNotNull,
   isNull,
   ne,
+  or,
   sql,
 } from "drizzle-orm";
+import { delegatedRead } from "../../delegated-posts.ts";
 import { postTimes } from "../../post-times.ts";
 import type { CommandContext } from "../../registry.ts";
 import { threadPluginOrigins } from "../plugins/thread-origins.ts";
@@ -46,7 +48,25 @@ export async function threadViews(
   filter?: InboxFilter,
 ) {
   if (!rows.length) return [];
+  const access = delegatedRead(ctx);
+  if (access) {
+    await access.check(
+      rows.flatMap((r) => [
+        r.id,
+        ...r.path,
+        ...(r.sourceThreadId ? [r.sourceThreadId] : []),
+      ]),
+    );
+    rows = rows.filter((r) => !access.hidden(r.id));
+    if (!rows.length) return [];
+  }
   const ids = rows.map((row) => row.id);
+  const allowed = await access?.filter(
+    or(
+      inArray(threads.parentThreadId, ids),
+      inArray(threads.sourceThreadId, ids),
+    ),
+  );
   const visibleRows = rows.filter((row) => !row.deletedAt);
   const anchors = await rowAnchorViews(ctx, visibleRows);
   const sources = await threadPluginOrigins(
@@ -80,6 +100,7 @@ export async function threadViews(
     .where(
       and(
         inArray(threads.parentThreadId, ids),
+        allowed,
         visiblePost(ctx.actor.memberId),
         sharedBranch(filter?.excludePrivateThreads),
         isNull(threads.deletedAt),
@@ -139,6 +160,8 @@ export async function threadViews(
     .where(
       and(
         inArray(threads.sourceThreadId, ids),
+        allowed,
+        sharedBranch(filter?.excludePrivateThreads),
         isNotNull(threads.publishedAt),
         isNull(threads.deletedAt),
       ),
@@ -208,39 +231,58 @@ export async function threadViews(
     .select()
     .from(threadTeamMentions)
     .where(inArray(threadTeamMentions.threadId, ids));
+  // A page may contain many cards for the same original or channel. Batch
+  // the post lookup, then authorize and label each distinct source room once.
+  const originalIds = [
+    ...new Set(
+      visibleRows.flatMap((row) =>
+        row.sourceThreadId && !access?.hidden(row.sourceThreadId)
+          ? [row.sourceThreadId]
+          : [],
+      ),
+    ),
+  ];
+  const originals = originalIds.length
+    ? await ctx.db
+        .select({ post: threads, type: channels.type })
+        .from(threads)
+        .innerJoin(channels, eq(channels.id, threads.channelId))
+        .where(
+          and(
+            inArray(threads.id, originalIds),
+            visiblePost(ctx.actor.memberId),
+            sharedBranch(filter?.excludePrivateThreads),
+          ),
+        )
+    : [];
+  const byId = new Map(originals.map((record) => [record.post.id, record]));
+  const locations = new Map<string, string>();
+  for (const id of new Set(originals.map((row) => row.post.channelId))) {
+    const channel = await visibleChannel(ctx.db, ctx.actor, id);
+    if (channel) locations.set(id, (await channelView(ctx, channel)).name);
+  }
   const cloudAgentAuthor = await cloudAgentAuthors(ctx, [
     ...rows.map((row) => row.authorCloudAgentId),
+    ...originals.map(({ post }) => post.authorCloudAgentId),
     ...replies.flatMap(({ authors }) =>
       (authors ?? []).map(({ cloudAgentId }) => cloudAgentId),
     ),
   ]);
   const results = [];
   for (const row of rows) {
-    const [originalRecord] =
+    const originalRecord =
       row.sourceThreadId && !row.deletedAt
-        ? await ctx.db
-            .select({ post: threads, type: channels.type })
-            .from(threads)
-            .innerJoin(channels, eq(channels.id, threads.channelId))
-            .where(
-              and(
-                eq(threads.id, row.sourceThreadId),
-                visiblePost(ctx.actor.memberId),
-              ),
-            )
-        : [];
+        ? byId.get(row.sourceThreadId)
+        : undefined;
     const original = originalRecord?.post;
-    const origin = original
-      ? await visibleChannel(ctx.db, ctx.actor, original.channelId)
-      : null;
-    const source = origin ? original : null;
+    const source =
+      original && locations.has(original.channelId) ? original : null;
+    if (!row.deletedAt) access?.record(row.id, row.body);
+    if (source && !source.deletedAt) access?.record(source.id, source.body);
     const sourceAuthor = source
-      ? (await cloudAgentAuthors(ctx, [source.authorCloudAgentId]))(
-          source.authorCloudAgentId,
-          source.authorAgent,
-        )
+      ? cloudAgentAuthor(source.authorCloudAgentId, source.authorAgent)
       : null;
-    const location = origin ? (await channelView(ctx, origin)).name : "";
+    const location = source ? (locations.get(source.channelId) ?? "") : "";
     const closest = [...row.path, row.id].findLast((id) =>
       follows.some((f) => f.threadId === id),
     );
@@ -289,6 +331,8 @@ export async function threadViews(
       savedState,
       isFollowing: follows.some((f) => f.threadId === closest && f.following),
       ...row,
+      ...(access?.hidden(row.parentThreadId) && { parentThreadId: null }),
+      ...(access?.hidden(row.rootId) && { rootId: row.id }),
       ...cloudAgentAuthor(row.authorCloudAgentId, row.authorAgent),
       ...anchors.get(row.id),
       viaPlugin: sources.get(row.id)?.displayName ?? null,

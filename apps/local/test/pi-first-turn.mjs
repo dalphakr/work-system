@@ -38,13 +38,11 @@ test("a Work System turn reads its saved device model, streams the answer and re
     const request = JSON.parse(raw);
     // Answers the key check that local.models.connect sends before saving the connection.
     if (!request.stream) {
-      res
-        .writeHead(200, { "Content-Type": "application/json" })
-        .end(
-          JSON.stringify({
-            choices: [{ message: { role: "assistant", content: "OK" } }],
-          }),
-        );
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "OK" } }],
+        }),
+      );
       return;
     }
     assert.equal(request.model, "fixture-chat");
@@ -265,15 +263,18 @@ test("a Work System turn reads its saved device model, streams the answer and re
     await delay(25);
   }
   assert.equal(sideRun.state, "completed", sideRun.error);
-  assert.deepEqual(requests[2], [["user", "Side question"]]);
-  const inherited = systems[2]
+  assert.equal(requests[2].length, 2);
+  const [[role, history], request] = requests[2];
+  assert.equal(role, "user");
+  assert.deepEqual(request, ["user", "Side question"]);
+  assert.ok(!systems[2].includes(prompt) && !systems[2].includes(sideMarker));
+  const inherited = history
     .split("<conversation_history>\n")[1]
     ?.split("\n</conversation_history>")[0];
   assert.ok(inherited?.includes(prompt), systems[2]);
   assert.ok(inherited.includes(followUp));
   assert.ok(inherited.includes(answer));
   assert.ok(
-    systems[2].indexOf(sideMarker) >
-      systems[2].indexOf("</conversation_history>"),
+    history.indexOf(sideMarker) > history.indexOf("</conversation_history>"),
   );
 });
