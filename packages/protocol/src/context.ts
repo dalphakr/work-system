@@ -175,6 +175,8 @@ export const contextCommands = {
     input: z.object({
       threadId: id,
       parts: z.array(part).min(1).default(["preceding", "body", "following"]),
+      // A member preview uses typed Markdown sections without delivery envelopes.
+      preview: z.literal(true).optional(),
       excerpt: z
         .strictObject({
           sourceThreadId: id.max(200).optional(),

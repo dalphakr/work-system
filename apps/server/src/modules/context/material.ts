@@ -1,6 +1,8 @@
+import type { ContextFact } from "@work-system/db/schema/context";
 import type { CommandContext } from "../../registry.ts";
 import { maxDeliveredIds } from "./budget.ts";
 import type { Post } from "./data.ts";
+import { evidencePreview } from "./evidence-text.ts";
 import { personalExtracts } from "./extracts.ts";
 import { candidates, project } from "./grounded-memory.ts";
 import { eligible, maySummarize, version } from "./memory-sources.ts";
@@ -25,7 +27,13 @@ import {
 
 export type Parts = Record<Part, Piece[]>;
 type Cache = Awaited<ReturnType<typeof threadSummaries>>;
-type Summary = { ids: string[]; text: string; edited?: boolean };
+type Summary = {
+  ids: string[];
+  text: string;
+  edited?: boolean;
+  manual?: string;
+  facts?: ContextFact[];
+};
 
 function large(rows: Post[]) {
   return (
@@ -72,6 +80,7 @@ function applySummaries(
   anchor: Post,
   replacements: Map<string, Piece>,
   coveredIds: Set<string>,
+  preview?: boolean,
   revision?: Date | null,
 ) {
   const byId = new Map(rows.map((p) => [p.id, p]));
@@ -88,6 +97,7 @@ function applySummaries(
     if (!first) continue;
     replacements.set(first.id, {
       ...summaryPiece(selected, summary.text, anchor, revision),
+      ...(preview && { previewText: evidencePreview(summary) }),
       excerptKind: summary.edited ? "edited" : "summary",
       ...(summary.edited && {
         edit: manualDependency("following", anchor.id, summary.text, revision),
@@ -103,6 +113,7 @@ function useWhole(
   slice: Slice,
   replacements: Map<string, Piece>,
   coveredIds: Set<string>,
+  preview?: boolean,
 ) {
   const saved = cache.get(slice.anchor.id);
   if (!saved?.followingSummary || !covered(saved, slice.rows)) return false;
@@ -112,12 +123,15 @@ function useWhole(
         ids: saved.coveredIds,
         text: saved.followingSummary,
         edited: !!saved.followingEditedBy,
+        facts: saved.followingMemory?.facts,
+        manual: saved.followingManual?.text,
       },
     ],
     slice.rows,
     slice.anchor,
     replacements,
     coveredIds,
+    preview,
     saved.followingUpdatedAt,
   );
   return true;
@@ -131,6 +145,7 @@ export async function materialize(
     budget: number;
     frames?: number;
     viewing?: boolean;
+    preview?: boolean;
     allowWork: boolean;
     prefix?: Piece[];
   },
@@ -211,7 +226,10 @@ export async function materialize(
     if (whole.has(slice)) {
       const saved = cache.get(slice.anchor.id);
       const reusable = !oversized || !!saved?.followingEditedBy;
-      if (reusable && useWhole(cache, slice, replacements, coveredIds)) {
+      if (
+        reusable &&
+        useWhole(cache, slice, replacements, coveredIds, options.preview)
+      ) {
         if (!oversized) continue;
       } else if (followingIds.has(slice.anchor.id)) continue;
     }
@@ -269,6 +287,9 @@ export async function materialize(
             priority: rangePriority,
             ids: represented.map((p) => p.id),
             selectedFacts: projection.facts,
+            ...(options.preview && {
+              previewText: evidencePreview({ ...projection, ids: [...cited] }),
+            }),
             version: digest(represented.map(version)),
           },
         ),
@@ -289,7 +310,14 @@ export async function materialize(
       selected,
       generate ? deadline : 0,
     );
-    applySummaries(summaries, selected, group.anchor, replacements, coveredIds);
+    applySummaries(
+      summaries,
+      selected,
+      group.anchor,
+      replacements,
+      coveredIds,
+      options.preview,
+    );
     if (generate) allowance--;
   }
   const privateRows =
@@ -335,6 +363,12 @@ export async function materialize(
         direct: direct.has(p.id),
         visibleIds: frame.visibleIds,
       });
+      if (options.preview && body && !cached?.bodyEditedBy)
+        piece.previewText = evidencePreview({
+          text: body,
+          ids: piece.ids,
+          facts: cached?.bodyMemory?.facts,
+        });
       if (body && cached?.bodyEditedBy)
         piece.edit = manualDependency("body", p.id, body, cached.bodyUpdatedAt);
       result[part].push(piece);

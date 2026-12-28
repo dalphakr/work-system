@@ -5,6 +5,7 @@ import { type CommandContext, CommandError } from "../../registry.js";
 import { callWorkspaceModel } from "../account/model.js";
 import { neutralMarkdown } from "./conversation-content.ts";
 import type { Post } from "./data.js";
+import { compactFact, datedFact } from "./evidence-text.ts";
 import { publicBody } from "./memory-sources.js";
 import { constraint, tentative } from "./signals.ts";
 
@@ -260,17 +261,16 @@ export function project(
   // Keep each middle observation in this case instead of discarding it as a
   // repeated status template. Full times stay in the stored evidence.
   if (!manual && input.length && input.every((f) => f.kind === "Discussion")) {
-    const complete = input.map((f) => `- [${f.id}] ${f.quote}`).join("\n");
+    const complete = input.map(compactFact).join("\n");
     if (complete.length <= limit) return { text: complete, facts: input };
   }
   const facts: ContextFact[] = [];
   const seen = new Set<string>();
-  const line = (f: ContextFact) => `- ${f.kind} [${f.id} @ ${f.at}] ${f.quote}`;
   let remaining = limit - manual.length;
   for (const fact of priority(input, preferred)) {
     if (remaining < 1) break;
     if (seen.has(fact.quote)) continue;
-    const size = line(fact).length + (manual || facts.length ? 1 : 0);
+    const size = datedFact(fact).length + (manual || facts.length ? 1 : 0);
     if (size > remaining) continue;
     seen.add(fact.quote);
     remaining -= size;
@@ -279,7 +279,7 @@ export function project(
   facts.sort((a, b) => a.at.localeCompare(b.at));
   return {
     facts,
-    text: [manual, ...facts.map(line)].filter(Boolean).join("\n"),
+    text: [manual, ...facts.map(datedFact)].filter(Boolean).join("\n"),
   };
 }
 

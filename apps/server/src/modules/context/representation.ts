@@ -42,6 +42,9 @@ export type Piece = {
   abridged?: boolean;
   viewerPrivate?: boolean;
   leftOutCount?: number;
+  // Request-local alternative for member previews only. Both strings
+  // pass through the same link authorization before either can be read.
+  previewText?: string;
   selectedFacts?: ContextFact[];
   changedSummaries?: string[];
 };
@@ -204,11 +207,18 @@ export function renderPieces(items: Piece[]) {
   return lines.join("\n");
 }
 
+export function pieceContent(piece: Piece, preview = false) {
+  if (preview && piece.previewText !== undefined) return piece.previewText;
+  const bounds = piece.content;
+  return bounds ? piece.text.slice(bounds.start, bounds.end) : "";
+}
+
 // The boundaries come from the serializer, never from parsing user-authored
 // markup. In particular, a literal closing tag in Markdown is ordinary text.
 export function excerpts(
   pieces: Piece[],
   confirmedEarlier?: string,
+  preview = false,
 ): ContextExcerpt[] {
   return pieces.flatMap((p): ContextExcerpt[] => {
     const shared = p.shared ? { shared: true } : {};
@@ -228,8 +238,8 @@ export function excerpts(
       }));
     }
     if (!p.content) return [];
-    const text = p.text.slice(p.content.start, p.content.end);
-    if (!text && p.kind === "channel") return [];
+    const text = pieceContent(p, preview);
+    if (!text && (p.kind === "channel" || (preview && p.summarized))) return [];
     return [
       {
         kind:
@@ -246,8 +256,8 @@ export function excerpts(
   });
 }
 
-export function earlierMarkdown(pieces: Piece[]) {
-  return excerpts(pieces)
+export function earlierMarkdown(pieces: Piece[], preview = false) {
+  return excerpts(pieces, undefined, preview)
     .filter((p) => !p.shared && p.kind !== "removed")
     .map((p) => neutralMarkdown(p.text))
     .join("\n\n");

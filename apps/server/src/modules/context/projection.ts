@@ -35,17 +35,34 @@ export async function projectPieces(
   excluded?: ReadonlySet<string>,
 ) {
   const bodies = new Map<Piece, string>();
+  const previews = new Map<Piece, string>();
   for (const piece of pieces) {
     if (!piece.content || piece.excerptKind === "removed") continue;
     const body = piece.text.slice(piece.content.start, piece.content.end);
-    bodies.set(
-      piece,
-      (piece.summarized || piece.kind === "channel") && !piece.edit
-        ? neutralMarkdown(body)
-        : body,
-    );
+    const reusable =
+      (piece.summarized || piece.kind === "channel") && !piece.edit;
+    bodies.set(piece, reusable ? neutralMarkdown(body) : body);
+    if (piece.previewText !== undefined)
+      previews.set(
+        piece,
+        reusable ? neutralMarkdown(piece.previewText) : piece.previewText,
+      );
   }
-  const project = await projectLinks(ctx, bodies.values(), policy, excluded);
+  // Reformatting can change Markdown boundaries. Project both variants in
+  // one authorization batch, and recheck links retained by either variant.
+  const project = await projectLinks(
+    ctx,
+    previews.size
+      ? [...bodies.values(), ...previews.values()]
+      : bodies.values(),
+    policy,
+    excluded,
+  );
+  for (const [piece, body] of previews) {
+    const { text, links } = project(body);
+    piece.previewText = text;
+    if (links.length) piece.links = links;
+  }
   for (const [piece, body] of bodies) {
     if (!piece.content) continue;
     const { text, links } = project(body);
@@ -54,7 +71,8 @@ export async function projectPieces(
       piece.text = piece.text.slice(0, start) + text + piece.text.slice(end);
       piece.content = { start, end: start + text.length };
     }
-    if (links.length) piece.links = links;
+    if (links.length)
+      piece.links = piece.links ? [...piece.links, ...links] : links;
   }
 }
 

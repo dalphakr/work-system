@@ -228,6 +228,6 @@ export async function segmentSummaries(
     } else groups.push({ ids, facts: [...part.facts] });
   }
   return groups
-    .map(({ ids, facts }) => ({ ids, text: project(facts, 3000).text }))
+    .map(({ ids, facts }) => ({ ids, ...project(facts, 3000) }))
     .filter((r) => r.text);
 }

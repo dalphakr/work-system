@@ -5,6 +5,7 @@ import {
 import { type CommandContext, CommandError } from "../../registry.ts";
 import { type Channel, requireThread } from "../conversations/access.ts";
 import { loadPosts } from "./data.ts";
+import { evidencePreview } from "./evidence-text.ts";
 import { project } from "./grounded-memory.ts";
 import { contextChannelName, dataChannelLocation } from "./location.ts";
 import { materialize } from "./material.ts";
@@ -25,6 +26,7 @@ import {
   digest,
   excerpts,
   type Piece,
+  pieceContent,
   postPiece,
   wrapped,
 } from "./representation.ts";
@@ -41,7 +43,7 @@ import {
   validateFrames,
 } from "./share-graph.ts";
 import { completeFrames } from "./shared-frames.ts";
-import { bindPieces, delegatedContext } from "./tool-sources.ts";
+import { bindPieces, delegatedContext, memberViewer } from "./tool-sources.ts";
 
 const preceding = new Set<Part>(["preceding"]);
 
@@ -73,6 +75,7 @@ async function editedPrefix(
   f: Frame,
   deadline: number,
   checks: Frame[],
+  preview?: boolean,
 ) {
   if (
     !f.current ||
@@ -111,6 +114,7 @@ async function editedPrefix(
   const material = (
     await materialize(ctx, source, deadline, {
       budget: 24000,
+      preview,
       allowWork: false,
     })
   ).result.preceding;
@@ -156,9 +160,10 @@ async function editedPrefix(
         .filter((p) => p.summarized && changes.changed.includes(p))
         .flatMap((p) => p.ids),
       changes: [
-        ...excerpts(
-          material.filter((part) => changes.changed.includes(part)),
-        ).map((p) => ({ ...p, kind: "change" as const })),
+        ...excerpts(updated, undefined, preview).map((p) => ({
+          ...p,
+          kind: "change" as const,
+        })),
         ...changes.removed.map((s) => ({
           kind: "removed" as const,
           text: "",
@@ -198,6 +203,7 @@ async function sourceHeader(
   f: Frame,
   channels: Set<string>,
   covered: ReadonlySet<string>,
+  preview?: boolean,
 ) {
   if (channels.has(f.channel.id)) return [];
   channels.add(f.channel.id);
@@ -224,6 +230,16 @@ async function sourceHeader(
         ids: [],
         kind: "channel",
         location,
+        ...(preview &&
+          cached && {
+            previewText: evidencePreview({
+              text: summary,
+              ids: cached.sourceIds,
+              facts: projected?.facts ?? cached.memory?.facts,
+              edited: !!cached.editedBy,
+              manual: cached.manual?.text,
+            }),
+          }),
         ...(cached?.editedBy && {
           edit: manualDependency(
             "note",
@@ -245,6 +261,7 @@ async function sourceHeader(
 type PartOptions = Partial<Options> & {
   budget?: number;
   viewing?: boolean;
+  preview?: boolean;
   allowWork?: boolean;
 };
 export async function parts(
@@ -271,12 +288,13 @@ export async function parts(
   const build = async (f: Frame) => {
     const edit =
       f.via || options.requested.has("preceding")
-        ? await editedPrefix(ctx, f, deadline, checks)
+        ? await editedPrefix(ctx, f, deadline, checks, input.preview)
         : undefined;
     const data = await materialize(ctx, f, delegated ? 0 : deadline, {
       budget: Math.floor((input.budget ?? 120000) / frames.length),
       frames: frames.length,
       viewing: input.viewing && !f.via,
+      preview: input.preview,
       allowWork: input.allowWork !== false,
       prefix: edit?.prefix,
     });
@@ -326,8 +344,10 @@ export async function parts(
       f,
       channels,
       coverage.get(f.channel.id) ?? new Set(),
+      input.preview,
     );
-    if (delegated && header[0]?.version) headers.set(f, header[0].version);
+    if ((delegated || input.preview) && header[0]?.version)
+      headers.set(f, header[0].version);
     for (const p of [
       ...header,
       ...result.preceding,
@@ -421,14 +441,7 @@ export async function parts(
   if (input.viewing) {
     // The badge is a viewer property. Do not infer it from DM, RDB or
     // guarded visibility, and never persist it in a reusable summary.
-    if (
-      !ctx.actor.agentId &&
-      !ctx.actor.runId &&
-      !ctx.pluginPosts &&
-      !ctx.pluginSqlView &&
-      !ctx.authenticatedMentionAgent &&
-      !ctx.onBehalfOfCloudAgent
-    ) {
+    if (memberViewer(ctx)) {
       const personal = new Set(
         checks.flatMap((f) =>
           f.posts
@@ -461,11 +474,11 @@ export async function parts(
       const represented = primary.result[key].find(
         (p) => p.summarized && p.content,
       );
-      if (represented?.content)
-        saved.summary = represented.text.slice(
-          represented.content.start,
-          represented.content.end,
-        );
+      if (
+        represented?.content &&
+        !(input.preview && represented.previewText === "")
+      )
+        saved.summary = pieceContent(represented, input.preview);
       else primary.summaries[key] = null;
     }
     if (primary.edited) {

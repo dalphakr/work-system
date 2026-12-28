@@ -4,6 +4,17 @@ import { rememberExcerptAccess } from "../agent-runs/context-bindings.ts";
 import { references } from "./projection.ts";
 import type { Piece } from "./representation.ts";
 
+export function memberViewer(ctx: CommandContext) {
+  return (
+    !ctx.actor.agentId &&
+    !ctx.actor.runId &&
+    !ctx.pluginPosts &&
+    !ctx.pluginSqlView &&
+    !ctx.authenticatedMentionAgent &&
+    !ctx.onBehalfOfCloudAgent
+  );
+}
+
 export function delegatedContext(ctx: CommandContext) {
   return (
     !!ctx.actor.runId &&

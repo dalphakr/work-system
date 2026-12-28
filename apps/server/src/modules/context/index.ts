@@ -2,6 +2,7 @@ import {
   type ContextExcerpt,
   contextCommands as c,
 } from "@work-system/protocol/context";
+import { z } from "zod";
 import { CommandError, type Registry } from "../../registry.js";
 import { requireChannel, requireThread } from "../conversations/access.js";
 import { assemble, channelInfo, parts, precedingMaterial } from "./assemble.js";
@@ -20,6 +21,19 @@ import {
   resetThread,
   threadSummaries,
 } from "./summaries.js";
+import { memberViewer } from "./tool-sources.ts";
+
+// MCP builds its tools/list input schema from the registered command.
+// Keep the member-only switch out of the model's tool description.
+const getThread = {
+  ...c.getThread,
+  input: c.getThread.input.meta({
+    properties: z.toJSONSchema(c.getThread.input.omit({ preview: true }), {
+      io: "input",
+      unrepresentable: "any",
+    }).properties,
+  }),
+};
 
 export function register(registry: Registry) {
   registry.register(c.assemble, (input, ctx) => assemble(ctx, input));
@@ -32,9 +46,13 @@ export function register(registry: Registry) {
     ),
   );
   registry.register(
-    c.getThread,
-    async ({ threadId, parts: requested, excerpt }, ctx) => {
+    getThread,
+    async (
+      { threadId, parts: requested, excerpt, preview: requestedPreview },
+      ctx,
+    ) => {
       if (excerpt) return readExcerpt(ctx, threadId, excerpt);
+      const preview = requestedPreview === true && memberViewer(ctx);
       const thread = await requireThread(ctx, threadId);
       const channel = await requireChannel(ctx, thread.channelId);
       const info =
@@ -51,6 +69,7 @@ export function register(registry: Registry) {
           coveredUntil: info?.coveredUntil,
           requested: new Set(requested),
           viewing: true,
+          preview,
         },
       );
       let preceding: {
@@ -79,7 +98,7 @@ export function register(registry: Registry) {
               changesSinceEdit: edited.changes,
             }
           : {
-              summary: earlierMarkdown(material),
+              summary: earlierMarkdown(material, preview),
               editedBy: null,
               updatedAt: (builtAt ?? new Date()).toISOString(),
               sources,
@@ -109,12 +128,13 @@ export function register(registry: Registry) {
         },
       };
       for (const key of requested) {
-        output[key] = renderPieces(result[key]);
+        if (!preview) output[key] = renderPieces(result[key]);
         output.sections[key] = excerpts(
           result[key],
           key === "preceding" && edited?.row.threadId === threadId
             ? threadId
             : undefined,
+          preview,
         );
       }
       return output;
