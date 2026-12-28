@@ -756,6 +756,7 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   width: min(1.25rem, 30px);
   height: min(1.25rem, 30px);
 }
+.m-compose-tools .m-format-heading svg,
 .m-compose-tools .m-compose-attach svg {
   width: min(1.375rem, 33px);
   height: min(1.375rem, 33px);
