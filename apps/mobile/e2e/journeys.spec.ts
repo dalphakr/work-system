@@ -1499,7 +1499,14 @@ test("a project file remains linked when a reply becomes an issue", async ({
   await text(page, "Link a project file").click();
   await text(page, "Campaign.pdf").click();
   await expect(field(page)).toContainText("Campaign.pdf");
+  const file = field(page).locator('[data-kind="file"]');
+  const fileIcon = () =>
+    file.evaluate((el) => getComputedStyle(el, "::before").display);
+  await expect(file).toHaveText("Campaign.pdf");
+  expect(await fileIcon()).toBe("inline-block");
   await button(page, "Issue").click();
+  await expect(file).toHaveText("Campaign.pdf");
+  expect(await fileIcon()).toBe("inline-block");
   await button(page, "Send as issue").click();
 
   const received = async () =>
