@@ -305,6 +305,11 @@ async function device(t, kind) {
         posts: [root, ...(server.posts ?? [])].map((p) => ({
           rootId: root.id,
           authorId: p.authorId ?? owner,
+          ...(input.replayThreadId === root.id &&
+            p.replayPromptKey && {
+              replayPromptKey: p.replayPromptKey,
+              agentPostKind: p.agentPostKind,
+            }),
           post: {
             id: p.id,
             parent_id: p.parentThreadId,
@@ -3114,5 +3119,254 @@ test("interrupting the original-delivery check cannot expose a returned frozen a
   );
   assert.ok(
     !JSON.stringify(d.store.thread(id).side.history).includes(handover),
+  );
+});
+
+function remoteTurn(d) {
+  const root = {
+    id: randomUUID(),
+    channelId,
+    authorId: owner,
+    authorAgent: null,
+    projectId: null,
+    parentThreadId: anchor,
+    agentPostKind: "thread",
+    createdAt: "2026-12-27T00:00:00.000Z",
+    deletedAt: null,
+    isPrivate: true,
+    body: "Imported thread title",
+    replyCount: 3,
+  };
+  d.server.root = root;
+  const reply = {
+    ...root,
+    parentThreadId: root.id,
+    createdAt: asOf,
+    replyCount: 0,
+    replayPromptKey: "1".repeat(64),
+    agentPostKind: "prompt",
+  };
+  const prompt = {
+    ...reply,
+    id: "ea002233-4455-4677-8899-aabbccddeeff",
+    body: "Imported question",
+  };
+  const answer = {
+    ...reply,
+    id: "01002233-4455-4677-8899-aabbccddeeff",
+    body: "Imported response",
+    agentPostKind: "answer",
+    authorAgent: "Assistant",
+  };
+  const middle = {
+    ...reply,
+    id: "55002233-4455-4677-8899-aabbccddeeff",
+    body: "Unrelated slot",
+    replayPromptKey: undefined,
+  };
+  d.server.posts = [answer, middle, prompt];
+  return { root, prompt, answer, middle };
+}
+
+function assertTurn(rows, ...words) {
+  const text = JSON.stringify(rows);
+  let previous = -1;
+  for (const word of words) {
+    assert.equal(count(text, word), 1, word);
+    const index = text.indexOf(word);
+    assert.ok(index > previous, word);
+    previous = index;
+  }
+}
+
+for (const kind of ["codex", "claude", "work-system"]) {
+  test(
+    kind +
+      ": imported turns are available immediately at side preparation and never expand at redemption",
+    async (t) => {
+      const d = await device(t, kind);
+      const { root, prompt, answer, middle } = remoteTurn(d);
+      const removed = {
+        ...middle,
+        id: randomUUID(),
+        body: "Removed before redemption",
+      };
+      d.server.posts.push(removed);
+      const ref = await d.cmd("start", {
+        ...d.agent(),
+        channelId,
+        remoteThreadId: root.id,
+        prompt: "First local request",
+      });
+      const first = await d.done(ref);
+      assertTurn(
+        await d.rows(),
+        prompt.body,
+        middle.body,
+        answer.body,
+        first.prompt,
+      );
+      const { handle } = await d.cmd("prepareSide", {
+        parentAiThreadId: root.id,
+        channelId,
+      });
+      const late = {
+        ...middle,
+        id: randomUUID(),
+        body: "Arrived after opening",
+      };
+      d.server.posts = [answer, middle, prompt, late];
+      const offset = (await d.rows()).length;
+      const child = await d.cmd("startSide", {
+        ...d.agent(),
+        channelId,
+        parentAiThreadId: root.id,
+        parentThreadId: root.id,
+        sideHandle: handle,
+        prompt: "New child only",
+      });
+      await d.done(child);
+      const { history, manifest } = d.store.thread(child.threadId).side;
+      const expected = [
+        prompt.id,
+        middle.id,
+        answer.id,
+        first.promptId,
+        first.answerId,
+      ];
+      for (const rows of [history, manifest.history])
+        assert.deepEqual(
+          rows.map((p) => p.postId),
+          expected,
+        );
+      const sent = (await d.rows()).slice(offset);
+      assertTurn(
+        sent,
+        prompt.body,
+        middle.body,
+        answer.body,
+        first.prompt,
+        first.answer,
+        sideMarker,
+        "New child only",
+      );
+      for (const skipped of [removed.body, late.body])
+        assert.ok(!JSON.stringify(sent).includes(skipped));
+      assert.ok(d.calls.at(-1).replayAnswerIds.includes(answer.id));
+    },
+  );
+}
+
+test("an old imported order forces one rebuild, then stable resume and fresh fallback preserve the correction", async (t) => {
+  const d = await device(t, "codex");
+  const { root, prompt, answer, middle } = remoteTurn(d);
+  delete answer.replayPromptKey;
+  await d.done(
+    await d.cmd("start", {
+      ...d.agent(),
+      channelId,
+      remoteThreadId: root.id,
+      prompt: "On an older server",
+    }),
+  );
+  assertTurn(await d.rows(), answer.body, middle.body, prompt.body);
+  answer.replayPromptKey = prompt.replayPromptKey;
+  const send = async (question) => {
+    const offset = (await d.rows()).length;
+    await d.reply(root.id, question);
+    return (await d.rows()).slice(offset);
+  };
+  const rebuilt = await send("After upgrade");
+  assert.equal(rebuilt[0].method, "thread/start");
+  assertTurn(rebuilt, prompt.body, middle.body, answer.body, "After upgrade");
+  assert.deepEqual(
+    (await send("Stable")).map((r) => r.method),
+    ["thread/resume", "input"],
+  );
+  process.env.WS_CONTEXT_MODE = "reject";
+  assertTurn(
+    await send("Recover"),
+    prompt.body,
+    middle.body,
+    answer.body,
+    "Recover",
+  );
+});
+
+test("a restored inverted side projects only confirmed posts, keeps a same-ID item and never rewrites the old snapshot", async (t) => {
+  const d = await device(t, "codex");
+  const { root, prompt, answer } = remoteTurn(d);
+  const parent = randomUUID();
+  root.parentThreadId = parent;
+  const runId = randomUUID();
+  d.server.posts = [];
+  const post = {
+    kind: "post",
+    sourceThreadId: parent,
+    createdAt: asOf,
+    authorId: owner,
+    editedAt: null,
+    revision: 1,
+  };
+  const history = [
+    { ...post, role: "assistant", postId: answer.id, runId, text: answer.body },
+    {
+      ...post,
+      kind: "item",
+      role: "assistant",
+      postId: answer.id,
+      runId,
+      seq: 1,
+      text: "Frozen commentary",
+    },
+    { ...post, role: "user", postId: prompt.id, text: prompt.body },
+  ];
+  d.server.side = {
+    parentAiThreadId: parent,
+    baseRunId: runId,
+    external: {
+      channelId,
+      threadId: anchor,
+      excludeThreadIds: [parent, root.id],
+    },
+    history,
+  };
+  await d.done(
+    await d.cmd("start", {
+      ...d.agent(),
+      channelId,
+      remoteThreadId: root.id,
+      prompt: "Before correction",
+    }),
+  );
+  assertTurn(
+    await d.rows(),
+    answer.body,
+    "Frozen commentary",
+    prompt.body,
+    sideMarker,
+  );
+  const before = (await d.rows()).length;
+  d.server.side.replyPairs = [{ promptId: prompt.id, answerId: answer.id }];
+  await d.reply(root.id, "Correct the reference");
+  const after = (await d.rows()).slice(before);
+  assert.equal(after[0].method, "thread/start");
+  assertTurn(
+    after,
+    prompt.body,
+    "Frozen commentary",
+    answer.body,
+    sideMarker,
+    "Correct the reference",
+  );
+  assert.deepEqual(
+    d.store.thread(root.id).side.history.map((p) => p.text),
+    history.map((p) => p.text),
+  );
+  const offset = (await d.rows()).length;
+  await d.reply(root.id, "Continue corrected history");
+  assert.deepEqual(
+    (await d.rows()).slice(offset).map((r) => r.method),
+    ["thread/resume", "input"],
   );
 });

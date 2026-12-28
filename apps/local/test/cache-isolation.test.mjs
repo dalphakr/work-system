@@ -689,3 +689,103 @@ test("cached link permissions are tied to the exact authenticated text, never to
   hidden(texts(restored.messages).join("\n"));
   hidden(await readFile(file, "utf8"));
 });
+
+test("only a live complete owner pair can move two reply slots across pages", async (t) => {
+  const { state, read, cache, file } = await fixture(t);
+  const key = "d".repeat(64);
+  const at = "2026-12-21T01:01:00Z";
+  const answer = {
+    ...entry("01a221ac-53c4-7001-bd6b-45ef88f3bbf3", child, "Answer", child, {
+      agent: "Assistant",
+      posted_at: at,
+    }),
+    agentPostKind: "answer",
+    replayPromptKey: key,
+  };
+  const question = {
+    ...entry("03f04a99-9782-4b15-828d-10b83c61bd69", child, "Question", child, {
+      posted_at: at,
+    }),
+    agentPostKind: "prompt",
+    replayPromptKey: key,
+  };
+  const middle = entry(
+    "02a221ac-53c4-4000-a123-111111111111",
+    child,
+    "Middle",
+    child,
+    { posted_at: at },
+  );
+  const raw = ["Prompt", "Answer", "Middle", "Question"];
+  state.posts = [
+    answer,
+    middle,
+    question,
+    entry(child, child, "Prompt", parent),
+  ];
+  state.split = true;
+  const live = async () => texts((await read()).messages);
+  assert.deepEqual(await live(), ["Prompt", "Question", "Middle", "Answer"]);
+  assert.deepEqual(texts(await cache.history(child)), raw);
+  assert.doesNotMatch(await readFile(file, "utf8"), /replayPromptKey/);
+
+  for (const change of [
+    { replayPromptKey: undefined },
+    { replayPromptKey: "f".repeat(64) },
+    { agentPostKind: null },
+    { authorId: undefined, post: { ...answer.post, author: "owner" } },
+    { post: { ...answer.post, parent_id: other } },
+    { post: { ...answer.post, visibility: "public" } },
+  ]) {
+    state.changes.upsertPosts = [{ ...answer, ...change }];
+    assert.deepEqual(await live(), raw);
+  }
+  // A third claimant, a field smuggled inside post, and a stale response
+  // from a previous download are not confirmation.
+  state.changes.upsertPosts = [
+    { ...middle, agentPostKind: "prompt", replayPromptKey: key },
+  ];
+  assert.deepEqual(await live(), raw);
+  state.changes.upsertPosts = [];
+  state.posts[0] = {
+    ...answer,
+    replayPromptKey: undefined,
+    post: { ...answer.post, replayPromptKey: key },
+  };
+  assert.deepEqual(await live(), raw);
+  state.posts[0] = { ...answer, authorId: "other" };
+  await assert.rejects(read, { code: "cache_mismatch" });
+  state.posts[0] = answer;
+  state.changes.deletedPosts = [
+    { id: answer.post.id, channelId, rootId: parent },
+  ];
+  assert.deepEqual(await live(), ["Prompt", "Middle", "Question"]);
+  state.changes.deletedPosts = [
+    { id: question.post.id, channelId, rootId: null },
+  ];
+  assert.deepEqual(await live(), ["Prompt", "Answer", "Middle"]);
+});
+
+test("a disk substitution between the live export and side read cannot enter replay", async (t) => {
+  const { call, file, dir, state } = await fixture(t);
+  const cache = new ConversationCache(
+    dir,
+    "owner",
+    async (name, input) => {
+      const result = await call(name, input);
+      if (name === "aiThread.getSideHistory") {
+        const original = await readFile(file, "utf8");
+        await writeFile(
+          file,
+          original.replace("Only this answer", "Stale substitution"),
+        );
+      }
+      return result;
+    },
+    workspace,
+  );
+  state.posts = initial();
+  await assert.rejects(remoteConversation(cache, child, channelId), {
+    code: "not_found",
+  });
+});

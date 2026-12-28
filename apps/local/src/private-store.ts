@@ -12,6 +12,7 @@ import {
 import { z } from "zod";
 import { AgentAttachments } from "./agent-attachments.ts";
 import { codexReviewTarget } from "./codex-review.ts";
+import type { CacheMessage } from "./conversation-cache.ts";
 import { initializeDataReads } from "./data-read-access.ts";
 import { LocalError } from "./http.ts";
 import { postId } from "./post-id.ts";
@@ -558,6 +559,32 @@ export class PrivateStore {
     const checkpoints = this.retries.checkpoints;
     if (checkpoints.read(threadId)) checkpoints.invalidate(threadId);
     checkpoints.discardMemory(threadId);
+  }
+  // In the import transaction, seed the same reply mirror that a background
+  // refresh will replace. A side can open before that refresh ever runs.
+  // The mirror freezes candidates only. Consumption still checks live access.
+  seedImportedReplies(
+    thread: PrivateThread,
+    messages: readonly CacheMessage[],
+  ) {
+    if (!thread.imported) return;
+    const insert = this.db.prepare(
+      "INSERT OR IGNORE INTO remote_replies(id,thread_id,data) VALUES(?,?,?)",
+    );
+    for (const { metadata: m, content } of messages) {
+      if (m.thread_id === thread.id || !m.author) continue;
+      const reply: RemoteReply = {
+        id: m.thread_id,
+        parentId: m.parent_id,
+        author: m.author,
+        agent: m.agent,
+        visibility: m.visibility,
+        postedAt: m.posted_at,
+        editedAt: m.edited_at,
+        body: content.map((c) => c.text).join("\n"),
+      };
+      insert.run(reply.id, thread.id, JSON.stringify(reply));
+    }
   }
   /** Replies of an uploaded AI thread that this device did not write, oldest first. */
   remoteReplies(threadId: string): RemoteReply[] {

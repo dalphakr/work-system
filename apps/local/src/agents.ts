@@ -167,6 +167,8 @@ import {
   cachedHistory,
   captureBoundary,
   completedHistory,
+  orderedSide,
+  type RemoteReplay,
   referenceItem,
   referenceText,
   remoteConversation,
@@ -1431,7 +1433,7 @@ export class Agents {
           : available;
       checkSession();
       let t: PrivateThread;
-      let restored: CacheMessage[] | undefined;
+      let restored: RemoteReplay | undefined;
       if (startSide || name === "local.agent.start") {
         const p = z
           .object({
@@ -1493,7 +1495,7 @@ export class Agents {
           restoreId && cache
             ? await remoteConversation(cache, restoreId, p.channelId)
             : undefined;
-        if (remote) restored = source?.messages;
+        if (remote) restored = source;
         let parent: PrivateThread | undefined;
         if (parentId) {
           if (this.store.hasThread(parentId))
@@ -1580,7 +1582,7 @@ export class Agents {
                 409,
               );
           }
-          parent.side = authorized.side;
+          parent.side = orderedSide(authorized.side, authorized.sidePairs);
         }
         const history = parent ? (authorized?.messages ?? []) : [];
         if (parent) {
@@ -1607,7 +1609,7 @@ export class Agents {
             ? edit
               ? beforePromptBoundary(this.store, parent, history, edit.promptId)
               : frozen
-                ? frozen(parent, authorized?.messages)
+                ? frozen(parent, authorized?.messages, authorized?.pairs)
                 : captureBoundary(this.store, parent, history)
             : source?.side,
           parentThreadId:
@@ -1751,6 +1753,7 @@ export class Agents {
         const { requestId } = z.object({ requestId: z.uuid() }).parse(input);
         return this.store.transaction(() => {
           if (fresh) this.store.saveThread(t, false);
+          if (restored) this.store.seedImportedReplies(t, restored.messages);
           return this.store.queue.enqueue(
             t,
             requestId,
@@ -1899,6 +1902,7 @@ export class Agents {
         }
         if (fresh || switching || options.planMode !== undefined)
           this.store.saveThread(t, fresh && !t.imported);
+        if (restored) this.store.seedImportedReplies(t, restored.messages);
         const next = this.store.newRun(
           t,
           options.prompt,
@@ -2605,7 +2609,7 @@ export class Agents {
     connect: () => Promise<Mcp | undefined>,
     initial?: z.infer<typeof inputOptions>,
     post?: ContextPost,
-    restored?: CacheMessage[],
+    restored?: RemoteReplay,
     opening?: PreparedStart,
   ) {
     const context = new DeviceContext(

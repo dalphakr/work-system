@@ -1,9 +1,13 @@
-import { sideExternal } from "@work-system/protocol/side-history";
+import {
+  frozenReplyPairs,
+  sideExternal,
+} from "@work-system/protocol/side-history";
 import { z } from "zod";
 import { contextTooLarge } from "./context-budget.ts";
 import type { CacheMessage, ConversationCache } from "./conversation-cache.ts";
 import { LocalError } from "./http.ts";
 import type { PrivateStore, PrivateThread, Run } from "./private-store.ts";
+import { orderReplies, ReplayOrder, type ReplyPair } from "./replay-order.ts";
 import { memoryPolicy, type RecallOptions, recall } from "./thread-memory.ts";
 
 const passage = z
@@ -69,6 +73,21 @@ export const sideBoundary = z.object({
 });
 export type SideBoundary = z.infer<typeof sideBoundary>;
 
+export type RemoteReplay = { messages: CacheMessage[]; sidePairs: ReplyPair[] };
+
+// Keep the uploaded and persisted boundary in its original order. A live
+// correction is a delivery projection of those exact posts only.
+export function orderedSide(
+  side: SideBoundary | undefined,
+  pairs: ReplyPair[],
+) {
+  if (!side || !pairs.length) return side;
+  const history = orderReplies(side.history, pairs, (p) =>
+    p.kind === "post" ? p.postId : undefined,
+  );
+  return history === side.history ? side : { ...side, history };
+}
+
 // A device without the native session restores only references authorized by the server now.
 export async function remoteConversation(
   cache: ConversationCache,
@@ -79,7 +98,8 @@ export async function remoteConversation(
     await cache.authenticated();
     // 04 13-13: if the file is missing or channel.json is still syncing, fetch
     // from the server into the cache before reading history.
-    const root = await view.cacheThread(id);
+    const order = new ReplayOrder(id);
+    const root = await view.cacheThread(id, order);
     if (
       !root ||
       root.id !== id ||
@@ -94,6 +114,7 @@ export async function remoteConversation(
         404,
       );
     let side: SideBoundary | undefined;
+    let sidePairs: ReplyPair[] = [];
     if (root.parentThreadId) {
       const result = z
         .object({
@@ -103,6 +124,7 @@ export async function remoteConversation(
               external: sideExternal.optional(),
               baseRunId: z.uuid().nullable(),
               history: z.array(passage),
+              replyPairs: frozenReplyPairs.optional(),
             })
             .nullable(),
         })
@@ -126,6 +148,32 @@ export async function remoteConversation(
           "This private conversation is unavailable.",
           404,
         );
+      if (result?.replyPairs?.length && result.external) {
+        const parents = new Set(result.external.excludeThreadIds.slice(0, -1));
+        const posts = new Map(
+          result.history
+            .filter((p) => p.kind === "post")
+            .map((p) => [p.postId, p]),
+        );
+        sidePairs = result.replyPairs.filter(({ promptId, answerId }) => {
+          const p = posts.get(promptId),
+            a = posts.get(answerId);
+          return (
+            p?.role === "user" &&
+            a?.role === "assistant" &&
+            p.authorId === cache.owner &&
+            a.authorId === cache.owner &&
+            p.sourceThreadId &&
+            parents.has(p.sourceThreadId) &&
+            p.sourceThreadId === a.sourceThreadId &&
+            p.createdAt &&
+            p.createdAt === a.createdAt &&
+            a.postRunId &&
+            p.postRevision !== undefined &&
+            a.postRevision !== undefined
+          );
+        });
+      }
       if (result)
         side = {
           external: result.external,
@@ -140,7 +188,16 @@ export async function remoteConversation(
           activeHistory: [],
         };
     }
-    return { root, side, messages: await view.history(id, channelId) };
+    const rows = await view.history(id, channelId);
+    const pairs = order.pairs(rows, cache.owner);
+    return {
+      root,
+      side,
+      sidePairs,
+      pairs,
+      rows,
+      messages: orderReplies(rows, pairs, (m) => m.metadata.thread_id),
+    };
   });
 }
 

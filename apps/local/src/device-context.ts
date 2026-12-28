@@ -27,7 +27,12 @@ import type { PrivateStore, PrivateThread, Run } from "./private-store.ts";
 import { withDataChannelLocation } from "./run-location.ts";
 import { contextAssembledMethod } from "./run-log.ts";
 import { formatPluginScreenContext } from "./run-plugin-context.ts";
-import { remoteConversation, type SideBoundary } from "./side-conversation.ts";
+import {
+  orderedSide,
+  type RemoteReplay,
+  remoteConversation,
+  type SideBoundary,
+} from "./side-conversation.ts";
 
 import {
   checkedItems,
@@ -171,8 +176,11 @@ function scope(store: PrivateStore, thread: PrivateThread) {
   };
 }
 
-function digest(messages: CacheMessage[]) {
-  return createHash("sha256").update(JSON.stringify(messages)).digest("hex");
+function digest(messages: CacheMessage[], corrected?: SideBoundary) {
+  const payload = corrected
+    ? [messages, corrected.history.map((p) => p.postId)]
+    : messages;
+  return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
 }
 
 export function replayableRuns(
@@ -444,7 +452,8 @@ export class DeviceContext {
   private canRead = false;
   private newSession = false;
   private readonly initial?: Input;
-  private restored?: CacheMessage[];
+  private restored?: RemoteReplay;
+  private sidePairs: RemoteReplay["sidePairs"] = [];
   private opening?: PreparedStart;
   constructor(
     store: PrivateStore,
@@ -455,7 +464,7 @@ export class DeviceContext {
     cache?: ConversationCache,
     initial?: Input,
     post?: ContextPost,
-    restored?: CacheMessage[],
+    restored?: RemoteReplay,
     opening?: PreparedStart,
   ) {
     this.opening = opening;
@@ -580,7 +589,8 @@ export class DeviceContext {
     );
   }
   get side(): SideBoundary | undefined {
-    const side = this.authorized?.side ?? this.thread.side;
+    const side =
+      this.authorized?.side ?? orderedSide(this.thread.side, this.sidePairs);
     if (!side) return undefined;
     const hidden = this.state.redacted(this.thread.id);
     for (const id of this.state.redacted(side.parentAiThreadId)) hidden.add(id);
@@ -737,7 +747,8 @@ export class DeviceContext {
     // The import path has just authenticated and materialized the root. On
     // subsequent restores validate it again, never read a stale file alone.
     if (this.restored) {
-      this.remote = this.restored;
+      this.sidePairs = this.restored.sidePairs;
+      this.remote = this.restored.messages;
       this.restored = undefined;
     } else if (
       t.imported ||
@@ -776,6 +787,7 @@ export class DeviceContext {
         if (drift) this.scrub();
         this.store.saveThread(t, false);
       }
+      this.sidePairs = fresh.sidePairs;
       this.remote = fresh.messages;
     } else return;
     this.check();
@@ -792,7 +804,7 @@ export class DeviceContext {
     )
       this.reset();
     this.revision = this.state.revision(t.id);
-    this.considerHistory(authorizedSide);
+    this.considerHistory(orderedSide(authorizedSide, this.sidePairs));
     const { runs, unstarted } = this.store.harnessHistory(t.id);
     const local = new Set(runs.flatMap((r) => [r.promptId, r.answerId]));
     this.remote = this.remote.filter(
@@ -802,7 +814,13 @@ export class DeviceContext {
         (m.thread_id !== t.id || t.imported) &&
         content.some((p) => p.text.trim()),
     );
-    this.cacheDigest = digest(this.remote);
+    const ordered = orderedSide(t.side, this.sidePairs);
+    // Old checkpoints describe the raw order. Rebuild once if a frozen
+    // reference was corrected, then allow an unchanged session to resume.
+    this.cacheDigest = digest(
+      this.remote,
+      ordered === t.side ? undefined : ordered,
+    );
     this.canRead = true;
   }
   private replayIds() {

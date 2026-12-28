@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -8,6 +8,8 @@ import { openDatabase } from "@work-system/db/connection";
 import { members, user, workspaces } from "@work-system/db/schema/account";
 import { threads } from "@work-system/db/schema/conversations";
 import { eq } from "drizzle-orm";
+import { ConversationCache } from "../../../../local/src/conversation-cache.ts";
+import { remoteConversation } from "../../../../local/src/side-conversation.ts";
 import { makeRegistry } from "../../commands.ts";
 import { context } from "../../context.ts";
 
@@ -105,5 +107,219 @@ test("reply pages exchange only the two positions of an inverted, verified turn"
       page.threads.map((row) => row.id),
       expected.slice(0, position),
     );
+  }
+
+  const page = (extra = {}) =>
+    call("cache.exportChannel", { channelId, limit: 50, ...extra });
+  const replay = { replayThreadId: threadId };
+  const entry = (result, id) => result.posts.find((row) => row.post.id === id);
+  const pending = await page(replay);
+  assert.equal(entry(pending, answerId), undefined);
+  assert.ok(!JSON.stringify(pending).includes(answerId));
+  const complete = async ({ runId, deviceKey }) => {
+    const claim = await call("agentRun.claimQueued", {
+      runId,
+      deviceKey,
+      expectedRevision: 1,
+      requestId: randomUUID(),
+    });
+    assert.equal(claim.outcome, "claimed");
+    await call("agentRun.update", {
+      runId,
+      deviceKey,
+      updateSeq: 1,
+      state: "completed",
+      body: "Confirmed reply",
+    });
+  };
+  await complete(input);
+  const raw = await page();
+  assert.doesNotMatch(JSON.stringify(raw), /replayPromptKey/);
+  const scoped = await page(replay);
+  const key = entry(scoped, answerId).replayPromptKey;
+  assert.ok(key);
+  assert.equal(entry(scoped, promptId).replayPromptKey, key);
+  assert.equal(entry(scoped, middle).replayPromptKey, undefined);
+  assert.deepEqual(
+    scoped.posts.map((e) => e.post),
+    raw.posts.map((e) => e.post),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(await page({ replayThreadId: randomUUID() })),
+    /replayPromptKey/,
+  );
+
+  const peer = randomUUID();
+  await db
+    .insert(user)
+    .values({ id: peer, name: "Owner", email: "peer@example.test" });
+  await db
+    .insert(members)
+    .values({ id: peer, workspaceId: workspace.id, role: "member" });
+  await call("channel.addMembers", { channelId, memberIds: [peer] });
+  const foreign = await db.transaction((tx) =>
+    registry.commands
+      .get("cache.exportChannel")
+      .run(
+        { channelId, limit: 50, ...replay },
+        context(tx, { ...actor, memberId: peer, role: "member" }),
+      ),
+  );
+  assert.doesNotMatch(JSON.stringify(foreign), /replayPromptKey/);
+  assert.ok(!JSON.stringify(foreign).includes(promptId));
+  assert.ok(!JSON.stringify(foreign).includes(answerId));
+
+  // Force a page boundary between the two posts and collect their real
+  // catch-up delta. An answer page must not disclose an off-page prompt ID.
+  let pages = 0,
+    changes = 0;
+  const device = new ConversationCache(
+    join(directory, "device"),
+    memberId,
+    async (name, request) => {
+      if (name === "me.get")
+        return { member: { id: memberId }, workspace: { id: workspace.id } };
+      if (name === "cache.listChanges") changes++;
+      if (name !== "cache.exportChannel") return call(name, request);
+      pages++;
+      const result = await page({ ...request, limit: 1 });
+      if (entry(result, answerId))
+        assert.ok(!JSON.stringify(result).includes(promptId));
+      return result;
+    },
+    workspace.id,
+  );
+  const read = async () =>
+    (await remoteConversation(device, threadId, channelId)).messages
+      .map((m) => m.metadata.thread_id)
+      .filter((id) => id !== threadId);
+  assert.deepEqual(await read(), expected);
+  assert.equal(pages, 4);
+  assert.equal(changes, 1);
+  const disk = await readFile(await device.threadFilePath(threadId), "utf8");
+  assert.deepEqual(
+    disk
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).id)
+      .filter((id) => id !== threadId),
+    [answerId, middle, promptId],
+  );
+  assert.doesNotMatch(disk, /replayPromptKey/);
+
+  // A legacy upload is immutable. Only exact surviving frozen posts get
+  // pairing evidence. A fresh read after an edit cannot pair an old version.
+  const child = randomUUID();
+  const refs = [answerId, middle, promptId].map((postId) => ({
+    kind: "post",
+    postId,
+    text: entry(raw, postId).post.body,
+  }));
+  const side = {
+    parentAiThreadId: threadId,
+    baseRunId: input.runId,
+    history: refs,
+  };
+  const upload = () =>
+    call("thread.syncPrivate", {
+      id: child,
+      channelId,
+      kind: "thread",
+      body: "Legacy side question",
+      revision: 1,
+      parentThreadId: threadId,
+      side,
+    });
+  await upload();
+  const frozen = async () =>
+    (await call("aiThread.getSideHistory", { aiThreadId: child })).side;
+  assert.deepEqual((await frozen()).replyPairs, [{ promptId, answerId }]);
+  assert.deepEqual(
+    (await frozen()).history.map((p) => p.postId),
+    [answerId, middle, promptId],
+  );
+  await upload();
+  await call("thread.syncPrivate", {
+    id: promptId,
+    channelId,
+    kind: "prompt",
+    body: "Updated follow-up",
+    revision: 2,
+    parentThreadId: threadId,
+  });
+  assert.equal((await frozen()).replyPairs, undefined);
+  const newer = await page(replay);
+  assert.notEqual(entry(newer, promptId).replayPromptKey, key);
+  assert.equal(
+    entry(newer, answerId).replayPromptKey,
+    entry(newer, promptId).replayPromptKey,
+  );
+  await db
+    .update(threads)
+    .set({ deletedAt: new Date().toISOString() })
+    .where(eq(threads.id, promptId));
+  const removed = await page(replay);
+  assert.equal(entry(removed, promptId), undefined);
+  assert.equal(entry(removed, answerId).replayPromptKey, undefined);
+  assert.equal((await frozen()).replyPairs, undefined);
+
+  // Several parents still require one bounded lookup. Same-timestamp
+  // private posts with the same roles, names and bodies are not proof.
+  const turns = [];
+  for (let index = 0; index < 8; index++) {
+    const turn = {
+      ...input,
+      runId: randomUUID(),
+      requestId: randomUUID(),
+      promptId: randomUUID(),
+      answerId: randomUUID(),
+      parentThreadId: index % 2 ? middle : threadId,
+    };
+    await call("aiThread.sendPrompt", turn);
+    await complete(turn);
+    turns.push(turn);
+  }
+  const unbound = randomUUID();
+  await call("thread.syncPrivate", {
+    channelId,
+    parentThreadId: threadId,
+    id: unbound,
+    kind: "answer",
+    agentName: "Assistant",
+    body: "Confirmed reply",
+    createdAt: at,
+    revision: 1,
+  });
+  let lookups = 0;
+  const batch = await db.transaction(async (tx) => {
+    const logger = tx.session.logger;
+    tx.session.logger = {
+      logQuery(query) {
+        if (query.includes("confirmed_reply_pairs")) lookups++;
+      },
+    };
+    try {
+      return await registry.commands
+        .get("cache.exportChannel")
+        .run({ channelId, limit: 50, ...replay }, context(tx, actor));
+    } finally {
+      tx.session.logger = logger;
+    }
+  });
+  assert.equal(lookups, 1);
+  assert.equal(entry(batch, unbound).replayPromptKey, undefined);
+  for (const turn of turns) {
+    const marker = entry(batch, turn.promptId).replayPromptKey;
+    assert.ok(marker);
+    const answer = entry(batch, turn.answerId);
+    // Deep posting already advances the answer clock by one millisecond.
+    // Even a real queue binding cannot reorder those distinct instants.
+    if (turn.parentThreadId === middle) {
+      assert.notEqual(
+        answer.post.posted_at,
+        entry(batch, turn.promptId).post.posted_at,
+      );
+      assert.equal(answer.replayPromptKey, undefined);
+    } else assert.equal(answer.replayPromptKey, marker);
   }
 });
