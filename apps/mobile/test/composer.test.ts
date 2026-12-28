@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { splitFileLabel } from "../src/composer-file-lines.tsx";
 import {
   escapeText,
   linePrefix,
@@ -28,6 +29,22 @@ const origin = "https://workspace.example.test";
 const person = `[@Rin](member://${randomUUID()})`;
 const agent = `[@Rin](agent://${randomUUID()})`;
 const file = "[Agenda.md](/projects/MKT/files/meeting/Agenda.md)";
+
+test("file label layout preserves graphemes and keeps the extension with its stem", () => {
+  for (const [name, ending] of [
+    ["JuneBudget2026상세검토요청.md", "검토요청.md"],
+    ["north-🇰🇷👩‍💻e\u0301x.pdf", "🇰🇷👩‍💻e\u0301x.pdf"],
+    ["part.tar.gz", ".tar.gz"],
+    ["a.md", "a.md"],
+    [".gitignore", ""],
+    ["README", ""],
+    ["notes.", ""],
+  ] as const) {
+    const [prefix, tail] = splitFileLabel(name);
+    assert.equal(tail, ending);
+    assert.equal(prefix + tail, name);
+  }
+});
 const attachment = { id: randomUUID(), name: "Rate [24].txt", image: false };
 const note = `[${escapeText(attachment.name)}](attachment://${attachment.id})`;
 

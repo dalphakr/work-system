@@ -44,7 +44,14 @@ import { addressParts, fitAddress } from "./auth-layout";
 import { MenuRow } from "./foundation-list";
 import { activateHomeCounts, clearHomeCounts } from "./home-counts";
 import { useAppleContext } from "./ios";
-import { appleUI, native, observe, type Platform, pickFiles } from "./native";
+import {
+  appleUI,
+  hasCamera,
+  native,
+  observe,
+  type Platform,
+  pickFiles,
+} from "./native";
 import { Avatar, Confirm, Header, Page } from "./ui";
 import { useApp, useTask, useWorkspaceConfirmation } from "./workspace";
 import "./auth-fields.css";
@@ -1028,11 +1035,13 @@ export function Profile() {
                     icon={ImageIcon}
                     action={() => pick("photos")}
                   />
-                  <MenuRow
-                    label="Take photo"
-                    icon={CameraIcon}
-                    action={() => pick("camera")}
-                  />
+                  {hasCamera && (
+                    <MenuRow
+                      label="Take photo"
+                      icon={CameraIcon}
+                      action={() => pick("camera")}
+                    />
+                  )}
                   {member.avatar && (
                     <>
                       <div className="f-menu-sep" />

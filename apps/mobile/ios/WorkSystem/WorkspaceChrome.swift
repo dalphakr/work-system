@@ -606,9 +606,8 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
                 }
                 guard entry.key != nil || entry.disabled == true else { return nil }
                 var attributes: UIMenuElement.Attributes = []
-                if entry.disabled == true || (entry.image == "camera" && !UIImagePickerController.isSourceTypeAvailable(.camera)) {
-                    attributes.insert(.disabled)
-                }
+                if entry.image == "camera" && !WorkspaceMenuAnchor.hasCamera { return nil }
+                if entry.disabled == true { attributes.insert(.disabled) }
                 if entry.destructive == true { attributes.insert(.destructive) }
                 let action = UIAction(title: entry.title, image: image, attributes: attributes,
                                       state: entry.selected == true ? .on : .off) { [weak self] _ in

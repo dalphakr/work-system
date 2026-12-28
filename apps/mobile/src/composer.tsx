@@ -51,6 +51,7 @@ import {
   readEditor,
   selectEditor,
 } from "./composer-editor";
+import { finishFileTap } from "./composer-file-lines";
 import { ComposerIssueFields } from "./composer-issue";
 import {
   formatSlots,
@@ -89,7 +90,7 @@ import { MenuRow } from "./foundation-list";
 import { useAppleContext } from "./ios";
 import { type MessageEdits, useEditSave } from "./message-edit";
 import { canEdit } from "./message-menu";
-import { appleUI, pickFiles, randomId } from "./native";
+import { appleUI, hasCamera, pickFiles, randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
 import { firstTableComment } from "./reader-text";
 import { Avatar, IconButton, Row, State } from "./ui";
@@ -950,7 +951,7 @@ function WritingArea({
       icon: FolderIcon,
       run: () => choose("files"),
     },
-  ];
+  ].filter((choice) => choice.image !== "camera" || hasCamera);
   const projectLink = {
     title: "Link a project file",
     image: "doc.text",
@@ -1361,6 +1362,19 @@ function WritingArea({
                 selectEditor(e.currentTarget, caret.current);
               }
               setWriting(true);
+            }}
+            onPointerUp={(e) => {
+              if (
+                e.pointerType !== "touch" ||
+                !e.isPrimary ||
+                ui.api.platform !== "android"
+              )
+                return;
+              const editor = e.currentTarget;
+              requestAnimationFrame(() => {
+                if (editor === document.activeElement && !marked.current)
+                  finishFileTap(editor);
+              });
             }}
             onScroll={(e) =>
               e.currentTarget.toggleAttribute(

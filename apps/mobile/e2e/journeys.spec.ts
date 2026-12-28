@@ -1550,6 +1550,77 @@ test("a project file remains linked when a reply becomes an issue", async ({
   expect(await received()).toHaveLength(1);
 });
 
+test("the failed issue owns the retry even while a different reply is being written", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  await thread(page, scenario);
+  await page.setViewportSize({ width: 320, height: 475 });
+  const subject = "Review the local budget notes.";
+  await field(page).fill(subject);
+  await button(page, "Issue").tap();
+  const prefix =
+    "JuneBudget2026Drop2FinalPresentation서울캠페인현장비용및지역별최종집행금액상세";
+  const keep = `${prefix}검토요청.md`;
+  const remove = `${prefix}검토완료.md`;
+  await page
+    .locator("input[type=file]")
+    .last()
+    .setInputFiles(
+      [keep, remove].map((name) => ({
+        name,
+        mimeType: "text/markdown",
+        buffer: Buffer.from("June report"),
+      })),
+    );
+  for (const name of [keep, remove]) {
+    const tile = page.getByRole("listitem", { name, exact: true });
+    const label = tile.locator(".m-upload-text > span");
+    await expect(label).toHaveText(name);
+    await expect(tile).toContainText("11 B");
+    expect(
+      await label.evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+    ).toBe(true);
+  }
+  await button(page, `Remove ${remove}`).tap();
+  await expect(button(page, `Remove ${keep}`)).toBeVisible();
+  await expect(button(page, `Remove ${remove}`)).toHaveCount(0);
+  expect(await scenario.rejectNextPost()).toBe("rejection-ready");
+  await button(page, "Send as issue").tap();
+  const pending = page
+    .locator("[data-pending-id]")
+    .filter({ hasText: subject });
+  const retry = pending.getByRole("button", { name: "Try again" });
+  await expect(retry).toHaveAccessibleDescription(
+    /New issue in this thread.*Couldn't send/,
+  );
+  await expect(pending).toContainText(keep);
+  const attempt = await pending.getAttribute("data-pending-id");
+  const next = "Separate reply to follow.";
+  await field(page).fill(next);
+  await expect(button(page, "Issue")).toHaveAttribute("aria-pressed", "false");
+  await retry.tap();
+  await expect(pending).toHaveCount(0);
+  await expect(field(page)).toHaveText(next);
+  const received = c.listReplies.output
+    .parse(
+      await scenario.guest(c.listReplies.name, { threadId: scenario.threadId }),
+    )
+    .threads.filter((t) => t.body.includes(subject));
+  expect(received).toHaveLength(1);
+  expect(received[0]).toMatchObject({
+    id: attempt,
+    isIssue: true,
+    sendToChannel: false,
+  });
+  expect(received[0]?.body).toContain(keep);
+  expect(received[0]?.body).not.toContain(remove);
+  expect(
+    phone.commands.filter((name) => name === c.createThread.name),
+  ).toHaveLength(2);
+});
+
 test("a public database is readable on a phone without joining or acquiring write access", async ({
   page,
   scenario,

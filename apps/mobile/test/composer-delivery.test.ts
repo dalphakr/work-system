@@ -151,7 +151,9 @@ test("the failed tile precedes completed and active files with separate remove t
   assert.match(html, /Try again, Report.pdf/);
   assert.ok(html.includes(`aria-describedby="upload-error-${failed.id}"`));
   assert.ok(html.includes(`id="upload-error-${failed.id}"`));
-  assert.match(html, /m-upload-name">Report.pdf/);
+  const name = html.match(/class="m-upload-name"[^>]*>(.*?)<\/span>\s*<small/);
+  assert.equal(name?.[1]?.replace(/<[^>]*>/g, ""), "Report.pdf");
+  assert.match(html, /class="m-upload-tile" aria-label="Report\.pdf"/);
   assert.match(html, /m-upload-reason[^>]*role="alert"/);
   assert.match(html, /<span>Try again<\/span>/);
   assert.match(html, /Remove Report.pdf/);

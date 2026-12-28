@@ -2,6 +2,7 @@ import { maxAttachmentBytes } from "@work-system/protocol/conversations";
 import { FileTextIcon, PaperclipIcon, RotateCwIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { messageOf, type Workspace } from "./api";
+import { FileLabel } from "./composer-file-lines";
 import { uploadInset } from "./composer-layout";
 import {
   inPickerOrder,
@@ -152,14 +153,21 @@ export function UploadStrip({
       />
     );
     return (
-      <li key={item.id} id={item.id} className="m-upload-tile">
+      <li
+        key={item.id}
+        id={item.id}
+        className="m-upload-tile"
+        aria-label={file.name}
+      >
         <Thumbnail
           file={"file" in item ? item.file : previews.get(item)}
           percent={percent}
         />
         {job && error ? (
           <>
-            <span className="m-upload-name">{file.name}</span>
+            <span className="m-upload-name" dir="auto">
+              <FileLabel name={file.name} />
+            </span>
             <small
               className="m-upload-reason"
               id={`upload-error-${item.id}`}
@@ -186,7 +194,9 @@ export function UploadStrip({
         ) : (
           <>
             <span className="m-upload-text">
-              <span>{file.name}</span>
+              <span dir="auto">
+                <FileLabel name={file.name} />
+              </span>
               <small>
                 {percent !== undefined
                   ? `Uploading… ${percent}%`

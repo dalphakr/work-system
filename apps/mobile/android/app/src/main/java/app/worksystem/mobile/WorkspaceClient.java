@@ -1,6 +1,7 @@
 package app.worksystem.mobile;
 
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.util.Base64;
 import android.webkit.WebResourceResponse;
 import java.io.IOException;
@@ -46,12 +47,14 @@ final class WorkspaceClient {
     private final Consumer<JSONObject> send;
     private WebSocket socket;
     private String origin;
+    private final boolean hasCamera;
     private String cookie;
     private int generation;
     private boolean closed;
 
     WorkspaceClient(Context context, Consumer<JSONObject> send) throws Exception {
         this.send = send;
+        hasCamera = context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY);
         vault = new SessionVault(context);
         try (InputStream stream = context.getAssets().open("commands.json");
                 java.util.Scanner scanner = new java.util.Scanner(stream, "UTF-8")) {
@@ -180,7 +183,7 @@ final class WorkspaceClient {
             if (closed) throw new IOException();
             switch(op) {
                 case "restore":
-                    return object("origin",origin.isEmpty()?null:origin,"platform","android");
+                    return object("origin",origin.isEmpty()?null:origin,"platform","android","hasCamera",hasCamera);
                 case "bind":
                     String value = WorkspaceOrigin.validate(message.getString("origin"),
                             message.optBoolean("localConfirmed",false));

@@ -1,4 +1,4 @@
-import { fitFileLines } from "./composer-file-lines";
+import { fitFileLines, writeFileLabel } from "./composer-file-lines";
 import { type Caret, tokens } from "./composer-text";
 
 function raw(node: Node) {
@@ -184,7 +184,12 @@ export function paintEditor(
       chip.contentEditable = "false";
       chip.dataset.kind = token.kind;
       chip.dataset.source = body.slice(token.start, token.end);
-      chip.textContent = token.label;
+      if (
+        (token.kind === "file" || token.kind === "attachment") &&
+        root.classList.contains("m-writing")
+      )
+        writeFileLabel(chip, token.label);
+      else chip.textContent = token.label;
       target.appendChild(chip);
       start = token.end;
       offset = i + 1;

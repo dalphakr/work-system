@@ -361,9 +361,36 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
   font: var(--t-label);
 }
 .m-upload-text > span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+  hyphens: none;
+}
+.m-file-tail {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: baseline;
+}
+.m-compose-card[data-scroll-uploads] .m-compose-main {
+  align-items: center;
+  min-height: var(--editor-room);
+}
+:where(.m-compose-card[data-short-uploads])
+  .m-upload-list
+  > .m-upload-tile:only-child {
+  padding-block: 3px;
+}
+:where(.m-compose-card[data-short-uploads] .m-upload-tile:only-child)
+  .m-upload-text {
+  display: block;
+}
+:where(.m-compose-card[data-short-uploads] .m-upload-tile:only-child)
+  .m-upload-text
+  small {
+  margin-inline-start: 6px;
 }
 .m-upload-text small {
   color: var(--m-ink-2);
@@ -601,8 +628,23 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
 .m-pending-body:last-child {
   opacity: 0.55;
 }
+.m-delivery-issue {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font: var(--t-caption);
+  font-weight: 500;
+  color: var(--m-ink-nav);
+}
+.m-delivery-issue svg {
+  flex: none;
+}
 .m-delivery-error {
   margin-top: 6px;
+}
+.m-delivery-issue + .m-delivery-error {
+  margin-top: 4px;
 }
 .m-delivery-error [role="status"] {
   display: flex;
