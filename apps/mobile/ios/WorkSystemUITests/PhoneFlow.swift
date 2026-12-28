@@ -104,7 +104,25 @@ private final class Phone {
                 let focus = {
                     address.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.5)).tap()
                 }
-                XCTAssertTrue(address.wait(for: \.isHittable, toEqual: true, timeout: 20))
+                // WebKit can expose a field before its first layout. Querying
+                // hittability on an empty accessibility frame fails XCTest
+                // immediately, even when the caller supplies a timeout.
+                let ready = Date(timeIntervalSinceNow: 20)
+                var canTap = false
+                repeat {
+                    let frame = address.frame
+                    if !frame.isEmpty && !frame.isInfinite && !frame.isNull &&
+                        frame.intersects(app.frame) && address.isHittable {
+                        canTap = true
+                        break
+                    }
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+                } while Date() < ready
+                guard canTap else {
+                    capture("Workspace address not reachable")
+                    XCTFail("Workspace address did not become hittable")
+                    return
+                }
                 focus()
                 if !keyboard.waitForExistence(timeout: 12) {
                     // The first cold simulator session can miss input while the keyboard
