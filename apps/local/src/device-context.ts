@@ -109,7 +109,7 @@ async function currentProof(
 async function confirmHistory(
   post: ContextPost,
   target: { channelId: string; threadId?: string },
-  saved: HistoryProof,
+  saved: Pick<HistoryProof, "runId" | "answerId" | "accessId">,
 ) {
   const command = agentRunCommands.get;
   const result = command.output.safeParse(
@@ -658,7 +658,10 @@ export class DeviceContext {
   private candidate?: HistoryProjection;
   private authorized?: HistoryProjection;
   private readonly savedHistory?: HistoryProof;
-  private considerHistory(fresh: SideBoundary | undefined) {
+  private considerHistory(
+    fresh: SideBoundary | undefined,
+    raw: CacheMessage[],
+  ) {
     const t = this.thread;
     if (!this.cache || !this.store.rootSynced(t)) return;
     const proof = this.savedHistory;
@@ -670,10 +673,22 @@ export class DeviceContext {
       this.projection = latest;
       return;
     }
-    const current =
+    const ordered = orderedSide(fresh, this.sidePairs);
+    let current =
       latest?.digest === proof.digest
         ? latest
-        : historyProjection(t, this.cache, fresh, this.remote, proof.through);
+        : historyProjection(t, this.cache, ordered, this.remote, proof.through);
+    // Old readers sealed the raw server order. Check the original, exact
+    // prefix before projecting the confirmed swaps. Keep its original
+    // answer set, cutoff and digest, including after a previous regrant.
+    if (
+      current?.digest !== proof.digest &&
+      (ordered !== fresh || raw !== this.remote)
+    ) {
+      const prior = historyProjection(t, this.cache, fresh, raw, proof.through);
+      if (prior?.digest === proof.digest)
+        current = { ...prior, side: orderedSide(prior.side, this.sidePairs) };
+    }
     if (current && proof.digest === current.digest) {
       this.projection = latest;
       const hidden = this.state.redacted(t.id);
@@ -701,6 +716,7 @@ export class DeviceContext {
       this.state.discardMemory(t.id);
       this.reset();
     }
+    return this.candidate?.side;
   }
   private historyProof(): HistoryProof | undefined {
     const before = this.savedHistory;
@@ -740,6 +756,7 @@ export class DeviceContext {
     this.projection = undefined;
     const t = this.thread;
     let authorizedSide = t.side;
+    let raw: CacheMessage[] | undefined;
     if (!this.cache) {
       if (t.imported) throw unavailable();
       return;
@@ -787,6 +804,7 @@ export class DeviceContext {
         if (drift) this.scrub();
         this.store.saveThread(t, false);
       }
+      raw = fresh.rows;
       this.sidePairs = fresh.sidePairs;
       this.remote = fresh.messages;
     } else return;
@@ -804,7 +822,10 @@ export class DeviceContext {
     )
       this.reset();
     this.revision = this.state.revision(t.id);
-    this.considerHistory(orderedSide(authorizedSide, this.sidePairs));
+    const restoringSide = this.considerHistory(
+      authorizedSide,
+      raw ?? this.remote,
+    );
     const { runs, unstarted } = this.store.harnessHistory(t.id);
     const local = new Set(runs.flatMap((r) => [r.promptId, r.answerId]));
     this.remote = this.remote.filter(
@@ -814,12 +835,16 @@ export class DeviceContext {
         (m.thread_id !== t.id || t.imported) &&
         content.some((p) => p.text.trim()),
     );
-    const ordered = orderedSide(t.side, this.sidePairs);
+    // A previously restored answer may be absent from the stored visible
+    // subset. Its authenticated projection also participates in the order
+    // check, so an old inverted native session cannot silently resume.
+    const basis = restoringSide ? authorizedSide : t.side;
+    const ordered = orderedSide(basis, this.sidePairs);
     // Old checkpoints describe the raw order. Rebuild once if a frozen
     // reference was corrected, then allow an unchanged session to resume.
     this.cacheDigest = digest(
       this.remote,
-      ordered === t.side ? undefined : ordered,
+      ordered === basis ? undefined : ordered,
     );
     this.canRead = true;
   }
@@ -922,6 +947,85 @@ export class DeviceContext {
     if (!full) throw contextTooLarge();
     this.stage(full);
   }
+  // A process-local cursor may expire with the server. A rebuild always
+  // drops native state. Keep only a complete, freshly admitted replay whose
+  // last delivery is still bound to this attempt and its exact live sources.
+  private async verifiedRebuild(
+    cursor: Cursor,
+    target: { channelId: string; threadId?: string },
+  ) {
+    const t = this.thread;
+    const checkpoint = this.state.read(t.id);
+    const saved = checkpoint?.saved;
+    if (
+      !this.post ||
+      !this.canRead ||
+      !this.store.rootSynced(t) ||
+      !saved ||
+      checkpoint.uncertain ||
+      saved.ownerOnly ||
+      !cursor.receipt ||
+      !cursor.accessId ||
+      saved.cursor?.receipt !== cursor.receipt ||
+      saved.cursor.accessId !== cursor.accessId ||
+      this.candidate ||
+      this.withheld.size ||
+      this.state.redacted(t.id).size ||
+      this.state.revised(t.id).size ||
+      !saved.replay ||
+      !saved.frozen ||
+      (saved.historyProof
+        ? !this.projection
+        : saved.replay.length || saved.frozen.length)
+    )
+      return false;
+    const admitted = new Set(this.replay);
+    const frozen = new Set(this.frozen);
+    const runs = this.priorRuns;
+    const last = runs.at(-1);
+    if (
+      last?.state !== "completed" ||
+      !this.synced.has(last.answerId) ||
+      !admitted.has(last.answerId) ||
+      runs.some((r) => r.answer && !admitted.has(r.answerId)) ||
+      saved.replay.some((id) => !admitted.has(id)) ||
+      saved.frozen.some((id) => !frozen.has(id)) ||
+      this.side?.history.some(
+        (p) =>
+          p.role === "assistant" &&
+          !(p.kind === "item" ? frozen : admitted).has(p.postId),
+      )
+    )
+      return false;
+    // A frozen prefix can be sealed by a different completed delivery.
+    // Neither an unrelated historical proof nor the latest cursor alone
+    // can substitute for the other. Check both when the runs differ.
+    const proof = saved.historyProof;
+    if (proof) {
+      if (
+        !admitted.has(proof.answerId) ||
+        !runs.some((r) => r.id === proof.runId && r.answerId === proof.answerId)
+      )
+        return false;
+      if (proof.runId === last.id) {
+        if (proof.accessId !== cursor.accessId) return false;
+      } else {
+        if (!(await confirmHistory(this.post, target, proof))) return false;
+        this.check();
+      }
+    }
+    // This checks the owner's completed run, destination, exact access ID,
+    // all original source versions and subsequent tool dependencies. The
+    // new assembly also carries these dependencies into the pre-send check.
+    const allowed = await confirmHistory(this.post, target, {
+      runId: last.id,
+      answerId: last.answerId,
+      accessId: cursor.accessId,
+    });
+    this.check();
+    return allowed && this.revision === this.state.revision(t.id);
+  }
+
   private async assemble(
     cursor: Cursor | undefined,
     full: boolean,
@@ -986,9 +1090,21 @@ export class DeviceContext {
       composition.mode === "rebuild" ||
       (cursor && !full && composition.mode === "full")
     ) {
-      this.scrub();
-      this.replay = [];
-      this.frozen = [];
+      if (
+        composition.mode === "rebuild" &&
+        cursor &&
+        next.accessId &&
+        next.receipt &&
+        unavailableAnswerIds?.length === 0 &&
+        (await this.verifiedRebuild(cursor, target))
+      ) {
+        this.state.discardMemory(this.thread.id);
+        this.reset();
+      } else {
+        this.scrub();
+        this.replay = [];
+        this.frozen = [];
+      }
     }
     if (!cursor && composition.threadIds.some((id) => excluded.has(id))) {
       // A legacy full assembly can include the very conversation being

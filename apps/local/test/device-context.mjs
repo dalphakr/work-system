@@ -192,7 +192,8 @@ async function device(t, kind) {
   const snapshot = (cursor, full) => {
     const sequence = server.version;
     const mode =
-      sequence === 3 && cursor && cursor.sequence < 3
+      (sequence === 3 && cursor && cursor.sequence < 3) ||
+      (server.restart && cursor?.sequence === 1)
         ? "rebuild"
         : !cursor || full
           ? "full"
@@ -3368,5 +3369,216 @@ test("a restored inverted side projects only confirmed posts, keeps a same-ID it
   assert.deepEqual(
     (await d.rows()).slice(offset).map((r) => r.method),
     ["thread/resume", "input"],
+  );
+});
+
+async function restartDelivery(t, kind, { side = false } = {}) {
+  const d = await device(t, kind);
+  const { root, prompt, answer, middle } = remoteTurn(d);
+  const parent = randomUUID();
+  delete answer.replayPromptKey;
+  if (side) {
+    root.parentThreadId = parent;
+    d.server.posts = [];
+    const ref = (post, role) => ({
+      kind: "post",
+      sourceThreadId: parent,
+      role,
+      postId: post.id,
+      text: post.body,
+      authorId: owner,
+      createdAt: asOf,
+      editedAt: null,
+      revision: 1,
+      bodyHash: createHash("sha256").update(post.body).digest("hex"),
+      ...(role === "assistant" && { runId: randomUUID() }),
+    });
+    const prior = ref(answer, "assistant");
+    d.server.side = {
+      parentAiThreadId: parent,
+      baseRunId: prior.runId,
+      external: {
+        channelId,
+        threadId: anchor,
+        excludeThreadIds: [parent, root.id],
+      },
+      history: [prior, ref(middle, "user"), ref(prompt, "user")],
+    };
+  }
+  const first = await d.done(
+    await d.cmd("start", {
+      ...d.agent(),
+      channelId,
+      remoteThreadId: root.id,
+      prompt: "Prior local request",
+    }),
+  );
+  d.synced(first);
+  assert.ok(d.store.retries.checkpoints.read(root.id).saved.historyProof);
+  process.env.WS_CONTEXT_ANSWER = "Child's separate status";
+  const last = await d.reply(root.id, "Last request before restart");
+  d.synced(last);
+  const checkpoint = d.store.retries.checkpoints.read(root.id).saved;
+  assert.equal(checkpoint.historyProof.runId, first.id);
+  await d.restart();
+  d.server.restart = true;
+  d.server.version = 2;
+  if (side)
+    d.server.side.replyPairs = [{ promptId: prompt.id, answerId: answer.id }];
+  else answer.replayPromptKey = prompt.replayPromptKey;
+  const send = async (question, state) => {
+    const offset = (await d.rows()).length;
+    await d.reply(root.id, question, {}, state);
+    return (await d.rows()).slice(offset);
+  };
+  return { d, root, prompt, answer, middle, first, last, send };
+}
+
+for (const kind of ["codex", "claude", "work-system"]) {
+  test(
+    kind +
+      ": cold rebuild verifies the pre-upgrade frozen prefix and last delivery before replaying both generations",
+    async (t) => {
+      const { d, root, prompt, answer, middle, first, last, send } =
+        await restartDelivery(t, kind, { side: true });
+      const fresh = await send("Resume after restart");
+      assertTurn(
+        fresh,
+        prompt.body,
+        middle.body,
+        answer.body,
+        sideMarker,
+        first.prompt,
+        first.answer,
+        last.prompt,
+        last.answer,
+        "Resume after restart",
+      );
+      assert.ok(!fresh.some((r) => r.method === "thread/resume" || r.resume));
+      assert.deepEqual(
+        d.server.checks.map((r) => r.checkContextAccess.runId),
+        [first.id, last.id],
+      );
+      assert.equal(d.server.prepared.at(-1).cursor.sequence, 2);
+      assert.equal(d.store.retries.checkpoints.redacted(root.id).size, 0);
+      const stable = await send("Next stable turn");
+      if (kind === "codex")
+        assert.deepEqual(
+          stable.map((r) => r.method),
+          ["thread/resume", "input"],
+        );
+      if (kind === "claude") assert.ok(stable[0].resume);
+      assert.equal(
+        count(JSON.stringify(stable), answer.body),
+        kind === "work-system" ? 1 : 0,
+      );
+      assert.equal(d.server.checks.length, 2);
+    },
+  );
+}
+
+test("a cold main replay checks the prior prefix in recorded order and sends the corrected order once", async (t) => {
+  const { d, root, prompt, answer, middle, first, last, send } =
+    await restartDelivery(t, "codex");
+  const prior = d.store.retries.checkpoints.read(root.id).saved.historyProof;
+  const fresh = await send("Recover the main thread");
+  assertTurn(
+    fresh,
+    prompt.body,
+    middle.body,
+    answer.body,
+    first.prompt,
+    first.answer,
+    last.prompt,
+    last.answer,
+    "Recover the main thread",
+  );
+  assert.notEqual(
+    d.store.retries.checkpoints.read(root.id).saved.historyProof.digest,
+    prior.digest,
+  );
+  assert.deepEqual(
+    (await send("Next stable turn")).map((r) => r.method),
+    ["thread/resume", "input"],
+  );
+});
+
+for (const refusal of [
+  "prefix",
+  "latest",
+  "denied answer",
+  "edit",
+  "delete",
+  "missing proof",
+  "changed account",
+  "late withdrawal",
+]) {
+  test(`a cold rebuild cannot carry answers after ${refusal}`, async (t) => {
+    const { d, root, answer, first, last, send } = await restartDelivery(
+      t,
+      "codex",
+    );
+    if (refusal === "prefix") d.server.deniedRuns.add(first.id);
+    if (refusal === "latest") d.server.deniedRuns.add(last.id);
+    if (refusal === "denied answer") d.server.missing = answer.id;
+    if (refusal === "edit") answer.body = "New revision";
+    if (refusal === "delete")
+      d.server.posts = d.server.posts.filter((p) => p.id !== answer.id);
+    if (refusal === "missing proof")
+      d.store.db
+        .prepare(
+          "UPDATE device_context SET checkpoint=json_remove(checkpoint,'$.historyProof') WHERE thread_id=?",
+        )
+        .run(root.id);
+    if (refusal === "changed account") d.server.account = randomUUID();
+    if (refusal === "late withdrawal")
+      d.server.onPrepare = () => {
+        d.server.denied = true;
+      };
+    const blocked =
+      refusal === "changed account" || refusal === "late withdrawal";
+    const rows = await send(
+      "Revalidate this request",
+      blocked ? "failed" : "completed",
+    );
+    if (blocked)
+      assert.ok(
+        !rows.some((r) => ["input", "thread/inject_items"].includes(r.method)),
+      );
+    for (const value of ["Imported response", first.answer, last.answer])
+      assert.ok(!JSON.stringify(rows).includes(value), value);
+    assert.ok(!rows.some((r) => r.method === "thread/resume"));
+  });
+}
+
+test("upgrading after an old reader restored a raw prefix keeps only its verified answers", async (t) => {
+  const { d, root, prompt, answer, middle, first, last, send } =
+    await restartDelivery(t, "codex", { side: true });
+  delete d.server.side.replyPairs;
+  d.server.version = 3;
+  process.env.WS_CONTEXT_ANSWER = "After the first rebuild";
+  await send("Original rebuild");
+  d.server.version = 2;
+  d.server.restart = false;
+  const raw = await send("Old reader restoration");
+  assertTurn(raw, answer.body, middle.body, prompt.body);
+  assert.equal(
+    d.store.retries.checkpoints.read(root.id).saved.historyProof.restored,
+    true,
+  );
+  await d.restart();
+  d.server.side.replyPairs = [{ promptId: prompt.id, answerId: answer.id }];
+  const corrected = await send("Upgrade the restored session");
+  assertTurn(corrected, prompt.body, middle.body, answer.body, sideMarker);
+  for (const skipped of [first.answer, last.answer])
+    assert.ok(!JSON.stringify(corrected).includes(skipped));
+  assert.equal(d.server.checks.at(-1).checkContextAccess.runId, first.id);
+  assert.deepEqual(
+    (await send("Resume the corrected session")).map((m) => m.method),
+    ["thread/resume", "input"],
+  );
+  d.server.deniedRuns.add(first.id);
+  assert.ok(
+    !JSON.stringify(await send("Lose the old source")).includes(answer.body),
   );
 });
