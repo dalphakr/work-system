@@ -38,7 +38,13 @@ const asOf = "2026-12-28T00:00:00.000Z";
 
 // Record the real model request after the import, authorization, JSONL
 // selection and Pi's own tool and message budget have all run.
-async function capture(t, window, facts, prompt, denied = false) {
+async function capture(
+  t,
+  window,
+  facts,
+  prompt,
+  { denied = false, plain = false, maxTokens = 4096, legacy = false } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), "history-window-"));
   const previous = process.env.WORK_SYSTEM_LOCAL_DATA_DIR;
   process.env.WORK_SYSTEM_LOCAL_DATA_DIR = dir;
@@ -95,7 +101,8 @@ async function capture(t, window, facts, prompt, denied = false) {
       provider: "openai",
       baseUrl: `http://127.0.0.1:${provider.address().port}/v1`,
       contextWindow: window,
-      maxTokens: 4096,
+      maxTokens,
+      ...(legacy && { compat: { maxTokensField: "max_tokens" } }),
       input: ["text"],
       reasoning: false,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -176,7 +183,8 @@ async function capture(t, window, facts, prompt, denied = false) {
         posts,
       };
     if (name === "context.assemble") {
-      assert.ok(input.replayAnswerIds.includes(answer));
+      if (plain) assert.equal(input.threadId, parent);
+      else assert.ok(input.replayAnswerIds.includes(answer));
       return {
         context: current,
         asOf,
@@ -219,12 +227,24 @@ async function capture(t, window, facts, prompt, denied = false) {
     connectionId: runtime.agents.connection("work-system"),
     aiModelId: randomUUID(),
     model: "fixture",
-    remoteThreadId: id,
+    ...(plain
+      ? {
+          parentThreadId: parent,
+          context: current,
+          contextCursor: {
+            sequence: 1,
+            asOf,
+            accessId: randomUUID(),
+            receipt: "fixture",
+          },
+        }
+      : { remoteThreadId: id }),
     prompt,
   });
+  if (!plain) assert.equal(ref.threadId, id);
   for (let i = 0; i < 400; i++) {
     const run = runtime.agents.store
-      .runs(id)
+      .runs(ref.threadId)
       .find((r) => r.id === ref.runId && r.endedAt);
     if (run) {
       assert.equal(run.state, "completed", run.error);
@@ -248,7 +268,9 @@ for (const window of [8192, 16384]) {
       const withdrawn = name === "withdrawn";
       const prompt =
         facts === korean ? "무엇이 바뀌었고 누가 확인 중인가요?" : question;
-      const body = await capture(t, window, facts, prompt, withdrawn);
+      const body = await capture(t, window, facts, prompt, {
+        denied: withdrawn,
+      });
       const raw = JSON.stringify(body);
       assert.ok(body.tools.length > 0);
       const user = body.messages
@@ -289,6 +311,52 @@ for (const window of [8192, 16384]) {
       if (window === 16384) assert.equal(body.max_completion_tokens, 4096);
     });
   }
+}
+
+// No history block is required for system instructions, tools and the live
+// request to compete with the configured output ceiling.
+for (const [name, options] of [
+  ["a plain question", { plain: true }],
+  ["an import with no remaining history space", {}],
+  ["a legacy output field", { plain: true, legacy: true }],
+  ["a smaller configured reply", { plain: true, maxTokens: 512 }],
+  ["a larger window", { plain: true, window: 32768 }],
+]) {
+  test(`Work System bounds the final direct request for ${name}`, async (t) => {
+    const window = options.window ?? 8192;
+    let prompt = question;
+    if (!options.plain) {
+      const remaining =
+        characterBudget(window, "", agentInstructions(undefined, false), "") -
+        Buffer.byteLength(current);
+      for (let i = 1; ; i++) {
+        const line = `\n${i}차 점검에서 검증된 내용과 보류된 조치를 구분해 주세요.`;
+        if (Buffer.byteLength(prompt + line) >= remaining) break;
+        prompt += line;
+      }
+      assert.ok(remaining - Buffer.byteLength(prompt) < 100);
+    }
+    const body = await capture(t, window, small, prompt, options);
+    const user = body.messages.filter((m) => m.role === "user");
+    assert.equal(user.length, 1);
+    const text = user[0].content;
+    assert.equal(
+      typeof text === "string" ? text : text.map((part) => part.text).join(""),
+      `${current}\n<request>\n${prompt}\n</request>`,
+    );
+    assert.ok(body.tools.length > 0);
+    assert.ok(!JSON.stringify(body).includes("<conversation_history>"));
+    const field = options.legacy ? "max_tokens" : "max_completion_tokens";
+    const configured = options.maxTokens ?? 4096;
+    // Reconstruct the original ceiling before measuring the final body.
+    const raw = JSON.stringify({ ...body, [field]: configured });
+    const estimate =
+      Math.ceil(raw.length / 3 + (Buffer.byteLength(raw) - raw.length) * 0.85) +
+      64;
+    assert.ok(estimate <= inputLimit(window));
+    assert.equal(body[field], Math.min(configured, window - estimate));
+    assert.ok(body[field] > 0 && estimate + body[field] <= window);
+  });
 }
 
 test("a constrained child cannot take the parent's bytes or supply another boundary", async () => {

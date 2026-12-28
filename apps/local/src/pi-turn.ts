@@ -430,8 +430,10 @@ function newAgent(
   transformContext?: (messages: AgentMessage[]) => Promise<AgentMessage[]>,
   /** The tools each model request carries, when the run holds back some of its tools. */
   offered?: (tools: Tool[]) => Tool[],
-  replayWindow?: number,
 ) {
+  // Direct requests pay for the final tool schemas and live messages even
+  // when no imported history fits. Never substitute the fallback window.
+  const window = connection.model.contextWindow;
   const plan = connection.chatGPTPlan ? turn : undefined;
   const searches = plan?.record;
   return new Agent({
@@ -515,8 +517,8 @@ function newAgent(
             };
           },
         }
-      : replayWindow
-        ? { onPayload: (raw: unknown) => limitReplayOutput(raw, replayWindow) }
+      : window
+        ? { onPayload: (raw: unknown) => limitReplayOutput(raw, window) }
         : {}),
   });
 }
@@ -909,7 +911,6 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
       );
     },
     search?.offered,
-    !o.review && o.importedHistory ? connection.model.contextWindow : undefined,
   );
   const abort = () => agent.abort();
   o.signal.addEventListener("abort", abort, { once: true });
