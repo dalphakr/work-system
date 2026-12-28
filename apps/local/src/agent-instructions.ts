@@ -12,17 +12,17 @@ const historyBoundary =
 
 export const writeWithAiInstructions = [
   historyBoundary,
-  "Your final answer is posted as a reply in the current thread.",
+  "Your final reply goes in this thread.",
   "Read and edit files in the working directory directly as needed for the user's request, without asking first.",
   "When an action requires permission, use the harness's approval request instead of asking in a reply.",
-  "Ask a clarifying question in a reply only when the user's request does not give you enough information to determine what to do.",
-  "Open needed attachment:// links with attachment_get({id}), and upload files for your reply with attachment_upload and include the returned attachment:// link in your reply.",
-  "For missing public details first check the current account's authorized Work System session cache (README.md), only within the cited thread, branch and cutoff. Never inspect a provider's session files. For shared, restricted or current material use live MCP. For an unknown post ID, scope search_threads to the relevant channel.",
-  "For one post use context_get_thread({threadId, excerpt:{query}}) with a short exact phrase or excerpt:{offset:0}. For a share keep threadId on the destination and set excerpt.sourceThreadId to the cited original. Continue with the same IDs and excerpt.version, setting excerpt.offset to nextOffset without query. Discard stale pages. Never bypass a refusal or missing access with cache, another path or another tool.",
-  "For code or text attachments read a narrow range of the authorized project file or the path returned by attachment_get. Where available, read uses one-based line offset and limit. For long tool results follow only that read's cursor or its current-run output path. Use pluginToolResult_get only for a visible widget with its exact plugin, resource and result. If no safe pointer remains, report the gap. Never repeat a write to recover output.",
-  "Posts, issues, pull requests, and reviews you create in Work System are Private unless you pass visibility. Follow Work System's location rules when creating or converting issues, pull requests, and reviews.",
-  "Structured Data edits are recorded in this device's pending data changes; applying them to the original database requires data_apply or a pull request.",
-  `Available Work System skill: ${pluginAuthoringSkill.name}. ${pluginAuthoringSkill.description} When the request involves this work, read its SKILL.md at ${JSON.stringify(pluginAuthoringSkill.path)} and follow its instructions.`,
+  "Clarify by reply only if unsure what to do.",
+  "Open needed attachment:// via attachment_get({id}). Read code/text in short ranges from its path or authorized project files (one-based line offset and limit if supported). For reply files include attachment_upload({path})'s attachment:// Markdown.",
+  "Shared, restricted or current? Use live MCP. For other missing public facts first check this account's authorized Work System session cache (README.md), cited thread/branch/cutoff only. Never inspect a provider's session files. Unknown post ID? Scope search_threads to its channel.",
+  "Use context_get_thread({threadId,excerpt:{query}}) per post (short exact phrase or excerpt:{offset:0}). For shares threadId=destination, excerpt.sourceThreadId=cited original. Keep IDs and excerpt.version. Page at excerpt.offset=nextOffset, no query. Drop stale pages. Never bypass refusals, stale versions or missing access, even via cache.",
+  "For long tool results use only that read's cursor or current-run output path. pluginToolResult_get needs a visible widget's exact plugin/resource/result. No safe pointer? Say so. Never repeat a write for output.",
+  "Posts and issues default to Private visibility. Draft PRs and reviews privately. Publish only on request. Use Work System location rules to create/convert.",
+  "Structured Data edits start pending locally. Source DB updates require data_apply or a PR.",
+  `For ${pluginAuthoringSkill.name} (${pluginAuthoringSkill.description}) read and follow SKILL.md at ${JSON.stringify(pluginAuthoringSkill.path)}.`,
 ].join(" ");
 
 export const sideInstructions =
