@@ -304,7 +304,8 @@ if os.environ.get("MOBILE_STUDY") == "destination":
   expect(issue).toMatchObject({threadId:row.id,projectId:scenario.projectId,status:"todo"});
   const room = c.listThreads.output.parse(await scenario.guest(c.listThreads.name,{channelId:scenario.channelId}));
   expect(room.threads.filter(v=>v.body===body||v.id===row.id)).toHaveLength(0);
-  expect(replies.threads.filter(v => v.body.includes("Confirm delivery dates"))).toHaveLength(1);"""
+  expect(replies.threads.filter(v => v.body.includes("Confirm delivery dates"))).toHaveLength(1);
+  expect(replies.threads.some(v => v.body.includes("courier") || v.body.includes("weight first."))).toBe(false);"""
 probe.write_text(begin + "}) => {\n  test.setTimeout(1_650_000);\n" + setup + "\n"
                  + process + replies + checks + "\n});\n")
 subprocess.run(["git", "diff", "--exit-code", "--", "apps/mobile/src", "apps/mobile/ios/WorkSystem", "apps/mobile/public"],check=True)

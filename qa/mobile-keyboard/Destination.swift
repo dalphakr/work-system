@@ -43,4 +43,40 @@ final class PhoneFlow: XCTestCase {
         p.text(text)
         p.capture("delivered-issue")
     }
+
+    @MainActor
+    func testSecondDraftInDarkWithAndWithoutKeyboard() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.native("mobile.workspace")
+        p.native("Settings")
+        p.control("Dark").tap()
+        p.back()
+        p.thread()
+        let keyboard = p.app.keyboards.firstMatch
+        let editor = p.composer()
+        editor.tap()
+        p.wait(keyboard, "Edit with the keyboard up")
+        editor.typeText("Please book a courier.\nThe address is on page two.\nConfirm the weight first.")
+        p.mirror(enabled: true)
+        func checkMenu(_ name: String) {
+            p.exact("Attach")
+            p.wait(p.app.buttons["Link a project file"].firstMatch, "Project choice")
+            p.wait(p.app.buttons["Choose files"].firstMatch, "File choice")
+            p.wait(p.app.buttons["Photo library"].firstMatch, "Photo choice")
+            p.capture(name)
+            p.menu("Link a project file")
+            p.wait(p.button("README.md"), "Project file list")
+            p.close()
+            p.waitForDraft("Confirm the weight first.")
+            p.wait(p.button("Send to thread and"), "The destination is still checked")
+        }
+        checkMenu("multi-attachment-dark")
+        if keyboard.waitForExistence(timeout: 2) {
+            p.wait(p.app.buttons["Done"].firstMatch, "Dismiss keyboard").tap()
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 8))
+        }
+        checkMenu("multi-attachment-resting-dark")
+        p.capture("returned-draft-dark")
+    }
 }
