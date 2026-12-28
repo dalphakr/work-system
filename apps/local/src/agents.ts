@@ -3178,6 +3178,7 @@ export class Agents {
             delivery.historyCache,
             delivery.historyOptions,
           );
+          delivery.selectedImport(child);
           return `${referenceText(child)}\n\n${text}`;
         }
         if (downloaded.length) {
@@ -3190,6 +3191,7 @@ export class Agents {
               a.run.prompt,
               delivery.historyOptions.maxBytes,
             );
+          delivery.selectedImport(compact ?? cachedHistory(messages));
           if (compact) return `${referenceText(compact)}\n\n${text}`;
           const header = omittedNotice ? `${omittedNotice}\n` : "";
           return (
@@ -3243,6 +3245,7 @@ export class Agents {
               delivery.historyOptions,
             )
           : undefined;
+      if (preparedSide) delivery.selectedImport(preparedSide.child);
       const fallbackSide =
         boundary && fork
           ? await sideInjectionHistory(
@@ -3317,6 +3320,7 @@ export class Agents {
                 delivery.historyCache,
                 delivery.historyOptions,
               );
+              delivery.selectedImport(restoredHistory.child);
               const nextPrompt = withCacheDir(promptFor());
               return {
                 prompt:
@@ -4273,8 +4277,12 @@ export class Agents {
                 : undefined,
             )
           : undefined;
-        if (!boundary && !prior.length && truncated?.compact)
-          return truncated.compact.map(referenceItem);
+        if (!boundary && !prior.length && truncated) {
+          delivery.selectedImport(
+            truncated.compact ?? cachedHistory(truncated.messages),
+          );
+          if (truncated.compact) return truncated.compact.map(referenceItem);
+        }
         const restoredItems = truncated
           ? [
               ...(truncated.omittedNotice
@@ -4320,6 +4328,7 @@ export class Agents {
               delivery.historyCache,
               delivery.historyOptions,
             );
+            delivery.selectedImport(child);
             return child.map(referenceItem);
           }
           const side = await sideInjectionHistory(
@@ -4330,6 +4339,7 @@ export class Agents {
             delivery.historyCache,
             delivery.historyOptions,
           );
+          delivery.selectedImport(side.child);
           return [
             ...side.parent.map(referenceItem),
             {

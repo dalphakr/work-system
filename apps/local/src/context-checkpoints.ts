@@ -17,6 +17,17 @@ export type HistoryProof = z.output<typeof historyProof>;
 
 const checkpoint = z.object({
   historyProof: historyProof.optional(),
+  // A receipt can admit rows the adapter had no room to send. This private
+  // hint only requests a fresh projection. Unknown readers retain the proof.
+  nativeImport: z
+    .object({
+      version: z.literal(1),
+      // Exact row positions and the presence of a verified prompt label. No IDs or text.
+      rows: z.array(z.tuple([z.int().nonnegative(), z.boolean()])).max(4096),
+      externalBytes: z.int().nonnegative(),
+    })
+    .optional()
+    .catch(undefined),
   // Presentation only. This never authorizes a post or a session.
   revisedHistory: z.literal(true).optional(),
   // Never replay prompts or outputs from attempts skipped on recovery.
@@ -34,6 +45,46 @@ const checkpoint = z.object({
   maxCharacters: z.number().int().min(4096).max(120000).optional(),
 });
 export type Checkpoint = z.infer<typeof checkpoint>;
+
+// Compare projections only within one verified download and session. The
+// caller supplies already visible rows. No lookup or admission occurs here.
+export function nativeImportGap(
+  rows: readonly {
+    at: number;
+    role: "user" | "assistant";
+    createdAt?: string;
+    labelled: boolean;
+  }[],
+  coverage: Checkpoint["nativeImport"],
+) {
+  const previous = new Map(coverage?.rows);
+  const latest = rows.findLast((p) => p.role === "user");
+  const keys = new Set([
+    rows.find((p) => p.role === "user")?.at,
+    rows.findLast((p) => p.role === "assistant")?.at,
+    ...rows.filter((p) => p.labelled).map((p) => p.at),
+  ]);
+  // A different note sorted after a verified correction at the same
+  // instant must not displace it. This does not establish a reply link.
+  if (
+    latest &&
+    !rows.some((p) => p.labelled && p.createdAt === latest.createdAt)
+  )
+    keys.add(latest.at);
+  const required = rows.filter((p) => keys.has(p.at));
+  const covered = required
+    .filter((p) => previous.get(p.at) === p.labelled)
+    .map((p) => p.at);
+  const missing = required
+    .filter((p) => previous.get(p.at) !== p.labelled)
+    .map((p) => p.at);
+  if (!missing.length) return;
+  // Adding an incidental row cannot justify replacing a native session.
+  // Equal-size selections can still recover an omitted question or answer.
+  return (offered: ReadonlySet<number>) =>
+    covered.every((at) => offered.has(at)) &&
+    missing.some((at) => offered.has(at));
+}
 
 export function binding(thread: PrivateThread, run: Run) {
   return JSON.stringify([

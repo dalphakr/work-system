@@ -20,6 +20,7 @@ import {
   binding,
   type Checkpoint,
   type HistoryProof,
+  nativeImportGap,
 } from "./context-checkpoints.ts";
 import type { CacheMessage, ConversationCache } from "./conversation-cache.ts";
 import { LocalError } from "./http.ts";
@@ -28,11 +29,14 @@ import { withDataChannelLocation } from "./run-location.ts";
 import { contextAssembledMethod } from "./run-log.ts";
 import { formatPluginScreenContext } from "./run-plugin-context.ts";
 import {
+  cachedHistory,
+  completedHistory,
   editedHistory,
   orderedSide,
   type RemoteReplay,
   remoteConversation,
   type SideBoundary,
+  sideInjectionHistory,
 } from "./side-conversation.ts";
 
 import {
@@ -55,6 +59,8 @@ type Input = z.infer<typeof supplied>;
 type Cursor = z.infer<typeof contextCursor>;
 type Snapshot = z.infer<typeof contextCommands.assemble.output>;
 export type ContextPost = (name: string, input: unknown) => Promise<unknown>;
+const revisionWarning =
+  "Earlier answers are historical. They may refer to different wording.";
 const unavailable = () =>
   new LocalError(
     "context_unavailable",
@@ -408,7 +414,7 @@ export class DeviceContext {
   // affected question. The warning confers no access and implies no timing.
   get revisionNotice() {
     return this.revisedHistory && (!this.nativeResume || this.newSession)
-      ? "Earlier answers are historical. They may refer to different wording."
+      ? revisionWarning
       : undefined;
   }
   get reviewReference() {
@@ -673,6 +679,8 @@ export class DeviceContext {
   }
   private reset() {
     this.newSession = true;
+    this.nativeImport = undefined;
+    this.recoveringImport = undefined;
     this.thread.sessionId = null;
     this.setWindow(this.modelWindow);
     this.store.saveThread(this.thread, false);
@@ -1024,6 +1032,7 @@ export class DeviceContext {
   }
   get needsWindow() {
     if (this.modelWindow) return false;
+    if (this.pendingImport) return true;
     let bytes =
       Buffer.byteLength(this.external ?? "") +
       Buffer.byteLength(this.run.prompt) +
@@ -1046,24 +1055,148 @@ export class DeviceContext {
     }
     return false;
   }
-  private setWindow(window?: number, retained = 0) {
-    if (!window) return;
-    this.modelWindow = window;
-    this.budget = characterBudget(
+  private windowBudget(window: number, retained: number, fresh: boolean) {
+    return characterBudget(
       window,
       this.run.prompt,
       agentInstructions(this.run.settings, !!this.thread.side),
       [
         this.pluginText(
-          this.thread.harness === "work-system" ? null : this.thread.sessionId,
+          fresh || this.thread.harness === "work-system"
+            ? null
+            : this.thread.sessionId,
         ),
-        this.revisionNotice,
+        fresh && this.revisedHistory ? revisionWarning : this.revisionNotice,
         this.reviewText,
       ]
         .filter(Boolean)
         .join("\n"),
       retained,
     );
+  }
+  private setWindow(window?: number, retained = 0) {
+    if (!window) return;
+    this.modelWindow = window;
+    this.budget = this.windowBudget(window, retained, false);
+  }
+  private nativeImport?: Checkpoint["nativeImport"];
+  private recoveringImport?: ReturnType<typeof nativeImportGap>;
+
+  // Positions are meaningful only under the same authenticated download
+  // digest. Use absolute offsets so filtering one row cannot reassign another.
+  private importRows() {
+    const positions = new Map(
+      this.remote.map((m, i) => [m.metadata.thread_id, i]),
+    );
+    return cachedHistory(this.messages).flatMap((p) => {
+      const at = positions.get(p.postId);
+      return at === undefined
+        ? []
+        : [{ ...p, at, labelled: this.editedPrompts.has(p.postId) }];
+    });
+  }
+  private selectedRows(selected: SideBoundary["history"]) {
+    const offered = new Map(
+      selected.filter((p) => !p.sourceThreadId).map((p) => [p.postId, p]),
+    );
+    return this.importRows().filter((p) => {
+      const row = offered.get(p.postId);
+      return row?.role === p.role && row.text === p.text;
+    });
+  }
+  // The selection is tentative. Only a completed dispatch commits it.
+  selectedImport(rows: SideBoundary["history"]) {
+    if (!this.remote.length) return;
+    const selected = this.selectedRows(rows);
+    // Preparation can change between the estimate and the adapter. Verify
+    // the actual projection before the first history byte is released.
+    if (
+      this.recoveringImport &&
+      !this.recoveringImport(new Set(selected.map((p) => p.at)))
+    )
+      throw unavailable();
+    this.nativeImport = {
+      version: 1,
+      rows: selected.map((p) => [p.at, p.labelled]),
+      externalBytes: Buffer.byteLength(this.external ?? ""),
+    };
+  }
+  private get pendingImport() {
+    if (
+      !this.nativeResume ||
+      !this.thread.sessionId ||
+      this.newSession ||
+      this.run.reviewTarget ||
+      !this.cacheDigest ||
+      !this.canRead ||
+      !this.remote.length
+    )
+      return undefined;
+    return nativeImportGap(this.importRows(), this.nativeImport);
+  }
+  // Preview only the already filtered rows. The actual input is selected
+  // again after a full scoped assembly and released under its live proof.
+  private async retryImport(cursor?: Cursor) {
+    if (!this.modelWindow || !cursor?.receipt || !cursor.accessId || !this.post)
+      return;
+    const improves = this.pendingImport;
+    if (!improves) return;
+    const budget = this.windowBudget(this.modelWindow, 0, true);
+    if (!budget) return;
+    const better = async (externalBytes: number) => {
+      const maxBytes = budget - externalBytes;
+      if (maxBytes <= 0) return false;
+      const side = this.side;
+      let selected: Awaited<ReturnType<typeof sideInjectionHistory>>;
+      try {
+        selected = await sideInjectionHistory(
+          side?.history ?? [],
+          [
+            ...cachedHistory(this.messages),
+            ...completedHistory(this.priorRuns),
+          ],
+          side?.parentAiThreadId ?? this.thread.id,
+          this.thread.id,
+          this.historyCache,
+          {
+            query: this.run.prompt,
+            maxCharacters: historyLimit(maxBytes, undefined),
+            maxBytes,
+          },
+        );
+      } catch (error) {
+        // A fresh frozen boundary may not fit even when a delta still does.
+        if (error instanceof LocalError && error.code === "context_too_large")
+          return false;
+        throw error;
+      }
+      this.checkPrompt();
+      const offered = this.selectedRows(selected.child);
+      return improves(new Set(offered.map((p) => p.at)));
+    };
+    const expected = this.nativeImport?.externalBytes ?? 0;
+    if (!(await better(expected))) return;
+    const full = await this.assemble(cursor, true);
+    this.checkPrompt();
+    if (!full) throw unavailable();
+    // Revocation, changed scope and version drift have their own reset rules.
+    if (!this.thread.sessionId) return full;
+    if (!full.contextCursor?.accessId || !full.contextCursor.receipt)
+      throw unavailable();
+    const actual = Buffer.byteLength(
+      rendered(full, this.thread.channelId, this.workspace) ?? "",
+    );
+    if (actual !== expected && !(await better(actual))) {
+      this.nativeImport = {
+        version: 1,
+        rows: this.nativeImport?.rows ?? [],
+        externalBytes: actual,
+      };
+      return;
+    }
+    this.reset();
+    this.recoveringImport = improves;
+    return full;
   }
   private fits(text?: string) {
     return (
@@ -1075,7 +1208,14 @@ export class DeviceContext {
     if (!window || (this.modelWindow && this.modelWindow <= window)) return;
     this.setWindow(window);
     if (this.budget === 0) throw contextTooLarge();
-    if (!this.staged || this.fits(this.external)) return;
+    if (!this.staged) return;
+    if (this.fits(this.external)) {
+      const replacement = await this.retryImport(
+        this.state.read(this.thread.id)?.saved?.cursor,
+      );
+      if (replacement) this.stage(replacement);
+      return;
+    }
     if (this.thread.sessionId) this.reset();
     const full = await this.assemble(
       this.state.read(this.thread.id)?.saved?.cursor,
@@ -1716,7 +1856,16 @@ export class DeviceContext {
       this.check();
       const full =
         !t.sessionId || t.harness === "work-system" || !saved?.cursor;
-      const next = await this.assemble(saved?.cursor, full);
+      if (!full && saved && saved.imported === this.cacheDigest)
+        this.nativeImport = saved.nativeImport;
+      // Redacted answers stay invisible until the usual live replay and
+      // original delivery checks both succeed. Preview only after that.
+      const deferred = !full && !!this.candidate;
+      const replacement =
+        !full && !deferred ? await this.retryImport(saved?.cursor) : undefined;
+      let next = replacement ?? (await this.assemble(saved?.cursor, full));
+      if (deferred && this.authorized && next)
+        next = (await this.retryImport(saved?.cursor)) ?? next;
       this.checkPrompt();
       if (next) {
         if (prior && !saved?.cursor) this.scrub();
@@ -1857,10 +2006,34 @@ export class DeviceContext {
       allowed = await currentProof(this.post, this.destination, cursor);
       // The prepared receipt binds the answer versions and their sources.
       // Owner prompts in the excluded AI thread need a separate live read.
-      if (allowed && (this.revisionNotice || this.revisedPrefix)) {
+      if (
+        allowed &&
+        (this.revisionNotice || this.revisedPrefix || this.recoveringImport)
+      ) {
         if (!this.cache || !this.cacheDigest) throw unavailable();
         const t = this.thread;
         const fresh = await remoteConversation(this.cache, t.id, t.channelId);
+        if (this.recoveringImport && t.side) {
+          // Recheck only the issued parent slice. Later parent rows can
+          // neither widen it nor substitute for a withdrawn reference.
+          const frozen = this.side;
+          const live = orderedSide(fresh.side, fresh.sidePairs);
+          if (
+            !frozen ||
+            !live ||
+            frozen.runId !== live.runId ||
+            JSON.stringify(frozen.external) !== JSON.stringify(live.external)
+          )
+            throw unavailable();
+          const match = reconcileHistory(frozen.history, live.history);
+          if (
+            !match.intact ||
+            match.history.some(
+              (row, i) => row.createdAt !== frozen.history[i]?.createdAt,
+            )
+          )
+            throw unavailable();
+        }
         const latest = this.revisedPrefix?.latest;
         // A link can change without moving either row. Recheck it with
         // the same owner read before releasing a selected correction.
@@ -1987,6 +2160,7 @@ export class DeviceContext {
     this.state.commit(t.id, {
       ...this.checkpoint(),
       historyProof: this.historyProof(),
+      nativeImport: this.nativeImport,
     });
     if (
       this.compacted ||
