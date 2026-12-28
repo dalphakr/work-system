@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 import { accountCommands } from "@work-system/protocol/account";
+import { settingsCommands } from "@work-system/protocol/account-settings";
 import { contextCommands } from "@work-system/protocol/context";
 import {
   attachmentChunkBytes,
@@ -1284,6 +1285,62 @@ for (const interrupted of [false, true]) {
     }
   });
 }
+
+test("a person mention keeps its name together and wraps only when it cannot fit", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  const name = "Alexandria Montgomery-Fitzgerald";
+  await scenario.guest(settingsCommands.profile.name, { name });
+  const note = "Please confirm the launch budget";
+  const body = `${note} [@Jinsu Choi](member://${scenario.memberId}) with [@${name}](member://${scenario.peerId}) before the meeting.`;
+  const post = c.createThread.output.parse(
+    await scenario.guest(c.createThread.name, {
+      id: randomUUID(),
+      channelId: scenario.channelId,
+      body,
+    }),
+  );
+  await signIn(page, scenario);
+  await text(page, "discussion").click();
+  const row = page.getByRole("article").filter({ hasText: note }).last();
+  const self = row.locator("[data-member-mention-self]");
+  const author = row.locator(`[data-member-mention="${scenario.peerId}"]`);
+  await expect(self).toHaveText("@Jinsu Choi");
+  await expect(author).toHaveText(`@${name}`);
+  await page.evaluate(() => document.fonts.ready);
+  const lines = (link: typeof self) =>
+    link.evaluate((el) => {
+      const area = el.closest("p")?.getBoundingClientRect();
+      if (!area) throw Error("Missing message paragraph");
+      const rects = Array.from(el.getClientRects());
+      return {
+        count: new Set(rects.map((r) => Math.round(r.top))).size,
+        inside: rects.every(
+          (r) => r.left >= area.left - 1 && r.right <= area.right + 1,
+        ),
+      };
+    });
+  await expect.poll(() => lines(self)).toEqual({ count: 1, inside: true });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "24px";
+  });
+  await expect.poll(async () => (await lines(author)).count).toBeGreaterThan(1);
+  expect((await lines(author)).inside).toBe(true);
+  await expect.poll(() => lines(self)).toEqual({ count: 1, inside: true });
+  await page.setViewportSize({ width: 570, height: 760 });
+  await expect.poll(() => lines(author)).toEqual({ count: 1, inside: true });
+  await author.click();
+  await expect(button(page, "Send a message")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  const result = c.getThread.output.parse(
+    await scenario.owner(c.getThread.name, { threadId: post.id }),
+  );
+  expect(result.thread.body).toBe(body);
+  expect(phone.commands).not.toContain(c.editThread.name);
+});
 
 test("a profile photo is visible after upload, replacement and removal without signing in again", async ({
   page,
@@ -2968,6 +3025,10 @@ test("opening a closed group and then creating one with the same people keeps th
   await expect(text(page, "Launch team")).toHaveCount(0);
   async function choose() {
     await button(page, "New message").click();
+    const recipients = page.getByRole("textbox", { name: "To", exact: true });
+    await recipients.focus();
+    await recipients.press("Enter");
+    await expect(recipients).not.toBeFocused();
     await text(page, "Mina Kim").click();
     await text(page, "Anna Park").click();
     await button(page, "Next").click();
@@ -2988,7 +3049,14 @@ test("opening a closed group and then creating one with the same people keeps th
   await expect(
     page.getByRole("button", { name: /^Open Launch team/ }),
   ).toBeVisible();
-  await page.getByLabel("New group name").fill("Release planning");
+  const groupName = page.getByLabel("New group name");
+  await groupName.fill("Release planning");
+  await groupName.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(groupName).toBeFocused();
+  await groupName.press("Enter");
+  await expect(groupName).not.toBeFocused();
+  await expect(groupName).toHaveValue("Release planning");
+  expect(phone.commands).not.toContain(c.createGroup.name);
   await button(page, "Create new group").click();
   await expect(field(page)).toBeVisible();
   await expect(posted(page, "Original group only")).toHaveCount(0);

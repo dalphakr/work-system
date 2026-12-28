@@ -16,6 +16,22 @@ import { relativeTime } from "./navigation";
 import { Header, Page, Problem, State } from "./ui";
 import { useApp, useRead, useScreenState, useTask } from "./workspace";
 
+// Done closes the keyboard. Opening or creating a conversation always
+// requires the matching action, even while a name is being composed.
+export function finishMessageField(
+  event: React.KeyboardEvent<HTMLInputElement>,
+) {
+  if (
+    event.key !== "Enter" ||
+    event.nativeEvent.isComposing ||
+    event.nativeEvent.keyCode === 229 ||
+    event.defaultPrevented
+  )
+    return;
+  event.preventDefault();
+  event.currentTarget.blur();
+}
+
 export function useGroupMatches(
   ids: string[],
   group: boolean,
@@ -258,6 +274,7 @@ export function GroupMessage({
             maxLength={80}
             placeholder="e.g. Release planning"
             enterKeyHint="done"
+            onKeyDown={finishMessageField}
             autoComplete="off"
             readOnly={task.pending}
             onChange={(event) => {

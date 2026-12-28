@@ -829,7 +829,17 @@
 }
 .m-stream .m-post .work-markdown-mention[data-member-mention-self] {
   color: var(--m-ink);
-  background: color-mix(in srgb, var(--badge-amber) 18%, transparent);
+  background: color-mix(in srgb, var(--badge-amber) 20%, transparent);
+}
+.m-markdown[data-posted-mentions] a[data-member-mention] {
+  white-space: nowrap;
+}
+.m-markdown[data-posted-mentions] a[data-wrap-name] {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 /* The sheet's bottom fade is for scrolling menu rows. It must never

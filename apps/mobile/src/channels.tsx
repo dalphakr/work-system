@@ -86,7 +86,11 @@ import {
   recentFirst,
   supportsSubChannels,
 } from "./foundation-state";
-import { GroupMessage, useGroupMatches } from "./group-message";
+import {
+  finishMessageField,
+  GroupMessage,
+  useGroupMatches,
+} from "./group-message";
 import { homeCounts, placeholderRows, rememberHomeCounts } from "./home-counts";
 import { type MenuEntry, useAppleContext } from "./ios";
 import { appleUI, isForeground, observe } from "./native";
@@ -1335,6 +1339,7 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
           autoComplete="off"
           autoCapitalize="none"
           enterKeyHint="done"
+          onKeyDown={finishMessageField}
           autoCorrect="off"
           disabled={task.pending}
           onChange={(event) => {
