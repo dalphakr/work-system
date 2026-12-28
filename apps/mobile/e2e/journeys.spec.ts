@@ -2680,3 +2680,63 @@ test("compact search retains the issue filter across people and channel results 
   ).toBeVisible();
   expect(phone.commands).not.toContain(c.createGroup.name);
 });
+
+test("a new mention during read confirmation survives cancel and the actions stay legible", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  await signIn(page, scenario);
+  const count = async () =>
+    c.summary.output.parse(await scenario.owner(c.summary.name, {}))
+      .notifications;
+  await page.getByRole("tab", { name: /Activity/ }).click();
+  await page
+    .getByRole("button", { name: /^Unread/ })
+    .first()
+    .click();
+  await page.locator(".f-note-row.unread").first().waitFor();
+  const open = button(page, "Mark all as read");
+  const modal = dialog(page);
+  const action = modal.getByRole("button", {
+    name: "Mark all as read",
+    exact: true,
+  });
+  const check = async () => {
+    await expect(action).toBeEnabled();
+    const body = modal.locator(".m-sheet-body");
+    await expect
+      .poll(() => body.evaluate((el) => el.scrollHeight - el.clientHeight))
+      .toBeLessThanOrEqual(1);
+    await expect(body).toHaveCSS("mask-image", "none");
+    await expect(action).toBeInViewport({ ratio: 1 });
+    expect(
+      await action.evaluate((el) => el.getBoundingClientRect().height),
+    ).toBeGreaterThanOrEqual(48);
+  };
+  await open.click();
+  await check();
+  const previous = await count();
+  await scenario.guest(c.createThread.name, {
+    id: randomUUID(),
+    channelId: scenario.channelId,
+    body: `[@Jinsu Choi](member://${scenario.memberId}) Check the orders by city.`,
+  });
+  await expect.poll(count).toBeGreaterThan(previous);
+  const added = await count();
+  await modal.getByRole("button", { name: "Cancel" }).click();
+  await expect(modal).toBeHidden();
+  expect(await count()).toBe(added);
+  await open.click();
+  await page.setViewportSize({ width: 320, height: 564 });
+  await page.locator("html").evaluate((el) => {
+    el.style.fontSize = "30px";
+  });
+  await check();
+  await action.click();
+  await expect(modal).toBeHidden();
+  await expect.poll(count).toBe(0);
+  expect(
+    phone.commands.filter((command) => command === c.readAll.name),
+  ).toHaveLength(1);
+});

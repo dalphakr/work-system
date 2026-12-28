@@ -235,13 +235,7 @@
   flex-wrap: wrap;
 }
 .f-dialog .dlg-actions button {
-  position: relative;
   white-space: normal;
-}
-.f-dialog .dlg-actions button::after {
-  content: "";
-  position: absolute;
-  inset: -4px 0;
 }
 .m-sheet:not(.f-dialog) .f-confirm {
   padding: 12px var(--m-gutter);
