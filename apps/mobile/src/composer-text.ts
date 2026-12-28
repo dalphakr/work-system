@@ -57,21 +57,22 @@ export function tokens(body: string, origin: string) {
   return parts.sort((a, b) => a.start - b.start || b.end - a.end);
 }
 
-export function visibleText(body: string, origin: string, onlyFiles = false) {
+export function visibleText(body: string, origin: string) {
   let text = "",
     at = 0;
   for (const token of tokens(body, origin)) {
-    if (token.start < at || (onlyFiles && token.kind !== "file")) continue;
+    if (token.start < at) continue;
     text += body.slice(at, token.start) + token.label;
     at = token.end;
   }
   return text + body.slice(at);
 }
 
-export function messageBody(value: Draft, origin: string) {
-  const text = value.issue ? visibleText(value.body, origin, true) : value.body;
+export function messageBody(value: Draft) {
+  // Issue creation omits the separate file_mentions field. Its Markdown
+  // still carries the selected project and path for the server to resolve.
   return [
-    text,
+    value.body,
     ...value.files.map(
       (f) =>
         (f.image ? "!" : "") +

@@ -46,7 +46,7 @@ test("quoted and pasted references keep distinct identities and escaped labels",
     visibleText(body, origin),
     "> @Rin @Rin\n> Agenda.md\n\nRate [24].txt",
   );
-  assert.equal(messageBody(draft.parse({ body }), origin), body);
+  assert.equal(messageBody(draft.parse({ body })), body);
   const sample = "회의 전에 @";
   assert.equal(
     triggerAt(sample, { start: sample.length, end: sample.length }),
@@ -55,8 +55,9 @@ test("quoted and pasted references keep distinct identities and escaped labels",
   assert.equal(triggerAt("a@b", { start: 3, end: 3 }), undefined);
 });
 
-test("issue mode keeps uploaded notes, visible file names and mention IDs", () => {
-  const body = `${person} ${file}`;
+test("issue mode keeps each project link, uploaded notes and mention IDs", () => {
+  const second = "[Agenda.md](/projects/MKT/files/archive/Agenda.md)";
+  const body = `${person} ${file} and ${second}`;
   const value = draft.parse({
     body,
     files: [attachment],
@@ -67,7 +68,11 @@ test("issue mode keeps uploaded notes, visible file names and mention IDs", () =
       assigneeId: null,
     },
   });
-  assert.equal(messageBody(value, origin), `${person} Agenda.md\n\n${note}`);
+  assert.equal(messageBody(value), `${body}\n\n${note}`);
+  assert.equal(
+    visibleText(messageBody(value), origin),
+    "@Rin Agenda.md and Agenda.md\n\nRate [24].txt",
+  );
   assert.equal(value.body, body);
 });
 

@@ -1486,6 +1486,44 @@ test("a reply switched to Issue stays in the thread even if the author previousl
   );
 });
 
+test("a project file remains linked when a reply becomes an issue", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  await thread(page, scenario);
+  const subject = "Check the corrected total in";
+  await field(page).fill(`${subject} `);
+  await page.getByRole("checkbox", { name: /Also send/ }).check();
+  await button(page, "Attach").tap();
+  await text(page, "Link a project file").click();
+  await text(page, "Campaign.pdf").click();
+  await expect(field(page)).toContainText("Campaign.pdf");
+  await button(page, "Issue").click();
+  await button(page, "Send as issue").click();
+
+  const received = async () =>
+    c.listReplies.output
+      .parse(
+        await scenario.guest(c.listReplies.name, {
+          threadId: scenario.threadId,
+        }),
+      )
+      .threads.filter((t) => t.body.includes(subject));
+  await expect.poll(async () => (await received()).length).toBe(1);
+  const [issue] = await received();
+  expect(issue).toMatchObject({
+    isIssue: true,
+    sendToChannel: false,
+    file_mentions: [
+      { projectId: scenario.projectId, path: "assets/Campaign.pdf" },
+    ],
+  });
+  await text(page, "Campaign.pdf").click();
+  await expect(page.locator(".m-pdf-paper canvas").first()).toBeVisible();
+  await expect.poll(() => phone.mediaResponses.includes(200)).toBe(true);
+});
+
 test("a public database is readable on a phone without joining or acquiring write access", async ({
   page,
   scenario,
