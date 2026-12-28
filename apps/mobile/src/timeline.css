@@ -121,28 +121,45 @@
   color: var(--m-ink-2);
   font-weight: 400;
 }
+/* The dock includes its top padding in the editor's available-space
+   calculation. Reserve the target there without remounting the editor. */
 .m-jump {
-  height: 0;
+  flex: none;
+  height: var(--m-hit);
   position: relative;
   z-index: 3;
 }
+.m-jump:has(~ .m-compose) {
+  height: 0;
+}
+.m-jump ~ .m-compose:not(:has(.m-suggestions, .m-compose-file-search)) {
+  padding-top: calc(var(--m-hit) + 8px);
+}
+.m-jump:has(~ .m-compose :is(.m-suggestions, .m-compose-file-search)) {
+  display: none;
+}
 .m-jump button {
   position: absolute;
-  bottom: 4px;
+  top: 4px;
+  right: var(--m-gutter);
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: calc(var(--m-hit) - 8px);
-  padding: 0 14px 0 12px;
+  padding-inline: 10px 12px;
   border-radius: 999px;
   font: var(--t-label);
   font-weight: 600;
   font-size: min(0.875rem, 20px);
   line-height: 1.2;
   white-space: nowrap;
-  color: var(--primary-foreground);
-  background: var(--primary);
-  box-shadow: var(--m-shadow-float);
+  color: var(--m-ink);
+  background: var(--m-raised);
+  box-shadow: inset 0 0 0 1px var(--m-line-strong);
+}
+.m-jump :where(button) > svg {
+  width: min(1.125rem, 27px);
+  height: min(1.125rem, 27px);
 }
 .m-jump button::after {
   content: "";
@@ -152,26 +169,24 @@
 .m-jump button:where(:active) {
   opacity: 0.85;
 }
-/* Reserve a full target above the writing surface. A picker temporarily
-   owns this space, but the jump must return when the picker closes. */
-.m-jump:has(+ .m-compose :is(.m-suggestions, .m-compose-file-search)) {
-  visibility: hidden;
+.m-timeline:not(:has(.m-suggestions, .m-compose-file-search))
+  > .m-scroll:has(+ .m-jump) {
+  --arrival-fade: 20px;
+  mask-image: linear-gradient(
+    transparent,
+    black var(--arrival-top, 0px),
+    black calc(100% - var(--arrival-fade)),
+    transparent
+  );
 }
-:root:is([data-text="large"], [data-keyboard])
-  .m-jump
-  + .m-compose:not(:has(.m-suggestions, .m-compose-file-search)) {
-  padding-top: calc(var(--m-hit) + 8px);
+.m-timeline:not(:has(.m-suggestions, .m-compose-file-search))
+  > .m-scroll[data-short-reading]:has(+ .m-jump) {
+  --arrival-fade: 8px;
 }
-:where(:root:is([data-text="large"], [data-keyboard]))
-  .m-jump:where(:has(+ .m-compose))
-  button {
-  top: 4px;
-  bottom: auto;
-  right: var(--m-gutter);
-  padding-inline: 10px 12px;
-  color: var(--m-ink);
-  background: var(--m-raised);
-  box-shadow: inset 0 0 0 1px var(--m-line-strong);
+:root[data-apple]
+  .m-timeline
+  > .m-scroll:not([data-tabs-at-edge]):has(+ .m-jump) {
+  --arrival-top: 8px;
 }
 .m-event {
   width: 100%;
@@ -379,14 +394,24 @@
   top: 0;
   z-index: 4;
 }
-.m-thread-stream
-  .m-line-tabs[role="tablist"]:not([aria-hidden])[data-keyboard] {
-  position: relative;
+:root[data-apple]
+  .m-thread-stream
+  .m-line-tabs[role="tablist"]:not([aria-hidden]) {
+  top: 8px;
 }
-/* The soft keyboard releases the pinned row. Hide its remaining bottom
-   edge with the label, including the selected rule and any count. */
-.m-thread-stream
-  .m-line-tabs[data-keyboard][data-past-label]:not(:has(:focus-visible)) {
+:root[data-keyboard]
+  .m-scroll:not([data-tabs-at-edge])
+  .m-thread-stream
+  .m-line-tabs[role="tablist"]:not([aria-hidden]) {
+  position: relative;
+  top: auto;
+}
+/* A strip already above the reader travels with the conversation until
+   the keyboard closes. Never hide the label of a pinned or focused tab. */
+:root[data-keyboard]
+  .m-scroll:not([data-tabs-at-edge])
+  .m-thread-stream
+  .m-line-tabs[data-past-label]:not(:has(:focus-visible)) {
   opacity: 0;
   pointer-events: none;
 }
