@@ -25,6 +25,7 @@ import {
 import { useApp } from "../workspace";
 import { cycleSort, displayCell, type Sort } from "./read";
 import {
+  alignColumnStops,
   baselineOffsets,
   edgeFade,
   fitColumns,
@@ -226,7 +227,7 @@ function useWidths(
         pair,
         prefix,
       );
-      const widths = fitColumns(
+      const preferred = fitColumns(
         columns,
         measured,
         viewport,
@@ -234,6 +235,7 @@ function useWidths(
         large,
         fit?.width,
       );
+      const widths = alignColumnStops(columns, preferred, viewport);
       const room =
         (widths[0] ?? 0) - gutter - (columns.length === 1 ? gutter : 12);
       const keyLayout: KeyLayout = (value) =>

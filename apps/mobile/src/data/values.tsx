@@ -120,6 +120,54 @@ export function fitColumns(
   );
 }
 
+// The end of a native scroll range is also a resting position. Align it
+// with a real header so a numeric suffix cannot appear beside the pinned key.
+export function alignColumnStops(
+  columns: Column[],
+  sizes: number[],
+  viewport: number,
+) {
+  const lane = viewport - (sizes[0] ?? 0);
+  if (
+    sizes.length < 2 ||
+    lane <= 0 ||
+    sizes.reduce((sum, w) => sum + w, 0) <= viewport
+  )
+    return sizes;
+
+  const widths = sizes.map((size, i) => (i ? Math.min(size, lane) : size));
+  let first = widths.length;
+  let free = lane;
+  let text: number | undefined;
+  while (first > 1) {
+    const size = widths[first - 1] ?? 0;
+    if (size > free) break;
+    first--;
+    free -= size;
+    const column = columns[first];
+    if (column && !column.primary_key && !numeric(column.type)) text ??= first;
+  }
+  // Prefer showing more text. Otherwise the right-aligned last number gets
+  // extra space on its leading side.
+  const fill = text ?? widths.length - 1;
+  widths[fill] = (widths[fill] ?? 0) + free;
+
+  // Work backwards so extending a column never disturbs a later stop.
+  for (let start = first - 1; start > 0; start--) {
+    let space = lane;
+    for (let i = start; i < widths.length && space > 0; i++) {
+      const size = widths[i] ?? 0;
+      if (size > space) {
+        if (numeric(columns[i]?.type ?? ""))
+          widths[start] = (widths[start] ?? 0) + space;
+        break;
+      }
+      space -= size;
+    }
+  }
+  return widths;
+}
+
 // Display splits never change the strings used for sorting, navigation or copy.
 export function keyParts(text: string) {
   const last = text.lastIndexOf("-");
