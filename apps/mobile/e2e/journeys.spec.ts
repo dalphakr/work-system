@@ -1578,7 +1578,8 @@ test("the failed issue owns the retry even while a different reply is being writ
     const tile = page.getByRole("listitem", { name, exact: true });
     const label = tile.locator(".m-upload-text > span");
     await expect(label).toHaveText(name);
-    await expect(tile).toContainText("11 B");
+    await expect(tile.locator(".m-upload-ready")).toHaveText("Uploaded 11 B");
+    await expect(tile.locator(".m-upload-ready svg")).toBeVisible();
     expect(
       await label.evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
     ).toBe(true);
@@ -1616,9 +1617,121 @@ test("the failed issue owns the retry even while a different reply is being writ
   });
   expect(received[0]?.body).toContain(keep);
   expect(received[0]?.body).not.toContain(remove);
+  const card = page.getByRole("button", {
+    name: `Open ${keep}, 11 B`,
+    exact: true,
+  });
+  const label = card.locator(".m-file-description b");
+  await expect(label).toHaveText(keep);
+  await expect(label.locator("span:last-child")).toHaveText(/검토요청\.md$/);
+  await card.tap();
+  await expect(text(page, "June report")).toBeVisible();
+  await button(page, "Back").tap();
+  await expect(field(page)).toHaveText(next);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "32px";
+  });
+  await expect(card.locator(".m-file-full")).toHaveText(keep);
+  expect(
+    await label.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth + 1 &&
+        el.clientHeight > parseFloat(getComputedStyle(el).lineHeight),
+    ),
+  ).toBe(true);
   expect(
     phone.commands.filter((name) => name === c.createThread.name),
   ).toHaveLength(2);
+});
+
+test("matching failed replies keep their original destinations when retried out of order", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  await thread(page, scenario);
+  const shared = "Confirm the June totals before Friday.";
+  const nextDraft = "다음 메시지는 조금 있다가 작성할게요.";
+  const fieldBox = field(page);
+  const enter = async (issue: boolean) => {
+    await fieldBox.fill(shared);
+    const option = page.getByRole("checkbox", { name: /Also send to/ });
+    if (issue) {
+      await button(page, "Issue").click();
+    } else {
+      await option.check();
+    }
+    expect(await scenario.rejectNextPost()).toBe("rejection-ready");
+    await page
+      .getByRole("button", {
+        name: issue ? /^Send as issue$/ : /^Send to thread and/,
+      })
+      .last()
+      .click();
+  };
+  const threadMatches = async () =>
+    c.listReplies.output
+      .parse(
+        await scenario.guest(c.listReplies.name, {
+          threadId: scenario.threadId,
+        }),
+      )
+      .threads.filter((t) => t.body === shared);
+  const channelMatches = async () =>
+    c.listThreads.output
+      .parse(
+        await scenario.guest(c.listThreads.name, {
+          channelId: scenario.channelId,
+        }),
+      )
+      .threads.filter((t) => t.body === shared);
+  const pending = page.locator("[data-pending-id]").filter({ hasText: shared });
+  const retries = pending.getByRole("button", { name: "Try again" });
+  await enter(false);
+  await expect(retries).toHaveCount(1);
+  const channelId = await pending.getAttribute("data-pending-id");
+  await enter(true);
+  await expect(retries).toHaveCount(2);
+  expect(await threadMatches()).toHaveLength(0);
+  expect(await channelMatches()).toHaveLength(0);
+  const issue = pending.filter({ hasText: "New issue in this thread" });
+  await expect(issue).toHaveCount(1);
+  expect(channelId).toBeTruthy();
+  const issueId = await issue.getAttribute("data-pending-id");
+  expect(issueId).toBeTruthy();
+  expect(issueId).not.toBe(channelId);
+  await fieldBox.fill(nextDraft);
+  const retryIssue = issue.getByRole("button", { name: "Try again" });
+  await expect(retryIssue).toHaveAccessibleDescription(
+    /New issue in this thread/,
+  );
+  await retryIssue.tap();
+  await expect.poll(threadMatches).toHaveLength(1);
+  expect((await threadMatches())[0]).toMatchObject({
+    id: issueId,
+    isIssue: true,
+    sendToChannel: false,
+  });
+  expect(await channelMatches()).toHaveLength(0);
+  await expect(retries).toHaveCount(1);
+  expect(await pending.getAttribute("data-pending-id")).toBe(channelId);
+  await expect(retries).not.toHaveAccessibleDescription(/New issue/);
+  await expect(fieldBox).toHaveText(nextDraft);
+  await retries.tap();
+  await expect(pending).toHaveCount(0);
+  await expect.poll(threadMatches).toHaveLength(2);
+  await expect.poll(channelMatches).toHaveLength(1);
+  const all = await threadMatches();
+  expect(
+    all.filter((t) => t.id === channelId && t.sendToChannel && !t.isIssue),
+  ).toHaveLength(1);
+  expect(
+    all.filter((t) => t.id === issueId && !t.sendToChannel && t.isIssue),
+  ).toHaveLength(1);
+  await expect(fieldBox).toHaveText(nextDraft);
+  expect(phone.commands.filter((n) => n === c.createThread.name)).toHaveLength(
+    4,
+  );
 });
 
 test("a public database is readable on a phone without joining or acquiring write access", async ({
@@ -3075,6 +3188,7 @@ test("a blocked Send never queues a reply and an unrelated upload cannot hide a 
       text(page, "Not sent. Tap Send after the upload."),
     ).toBeVisible();
     await expect(page.locator(".m-upload-text")).toContainText("Uploading");
+    await expect(page.locator(".m-upload-ready")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("upload-pressed.png") });
     first.reject = true;
   } finally {
@@ -3083,6 +3197,7 @@ test("a blocked Send never queues a reply and an unrelated upload cannot hide a 
   const error = page.locator(".m-upload-reason");
   const advice = text(page, "Not sent. Try again or remove, then tap Send.");
   await expect(error).toContainText("Couldn't upload");
+  await expect(page.locator(".m-upload-ready")).toHaveCount(0);
   await expect(advice).toBeVisible();
   await uploadInput.setInputFiles({
     name: "Notes.md",

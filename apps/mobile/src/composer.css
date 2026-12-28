@@ -398,6 +398,12 @@ html[data-input="keyboard"] .m-compose-form :is(input, select, textarea):focus {
   font-weight: 400;
   overflow-wrap: anywhere;
 }
+.m-upload-ready {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
 .m-upload-next {
   color: var(--m-ink);
   font: var(--t-caption);

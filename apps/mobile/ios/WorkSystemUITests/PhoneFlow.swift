@@ -86,6 +86,25 @@ private final class Phone {
         if intro.exists && intro.isHittable { intro.tap() }
     }
 
+    // A cold WebView can publish its field before it has a layout. Don't
+    // query hittability against an empty accessibility frame.
+    private func focusAddress(_ address: XCUIElement) {
+        let ready = Date(timeIntervalSinceNow: 20)
+        repeat {
+            if address.exists {
+                let frame = address.frame
+                if !frame.isEmpty && !frame.isInfinite && !frame.isNull &&
+                    frame.intersects(app.frame) && address.isHittable {
+                    address.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.5)).tap()
+                    return
+                }
+            }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+        } while Date() < ready
+        capture("Workspace address not reachable")
+        XCTFail("Workspace address did not become hittable")
+    }
+
     func launch(alternate: Bool = false) throws {
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -107,40 +126,21 @@ private final class Phone {
             XCTAssertTrue(origin.hasPrefix("http://127.0.0.1:"))
             let password = try XCTUnwrap(env[prefix + "PASSWORD"])
             if web.buttons["Continue"].exists {
-                let address = wait(web.textFields.firstMatch, "Workspace address")
+                var address = wait(web.textFields.firstMatch, "Workspace address")
                 if !alternate { capture("01-connect") }
                 let keyboard = app.keyboards.firstMatch
-                let focus = {
-                    address.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.5)).tap()
-                }
-                // WebKit can expose a field before its first layout. Querying
-                // hittability on an empty accessibility frame fails XCTest
-                // immediately, even when the caller supplies a timeout.
-                let ready = Date(timeIntervalSinceNow: 20)
-                var canTap = false
-                repeat {
-                    let frame = address.frame
-                    if !frame.isEmpty && !frame.isInfinite && !frame.isNull &&
-                        frame.intersects(app.frame) && address.isHittable {
-                        canTap = true
-                        break
-                    }
-                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
-                } while Date() < ready
-                guard canTap else {
-                    capture("Workspace address not reachable")
-                    XCTFail("Workspace address did not become hittable")
-                    return
-                }
-                focus()
+                focusAddress(address)
                 if !keyboard.waitForExistence(timeout: 12) {
-                    // The first cold simulator session can miss input while the keyboard
-                    // service starts. Reattach before any data or command is submitted.
+                    // A cold simulator can lose the WebKit accessibility process
+                    // during keyboard startup. Activate would reuse its stale field.
+                    // Relaunch only before entering anything, never after submitting.
                     capture("Address keyboard not presented on first touch")
-                    XCUIDevice.shared.press(.home)
-                    app.activate()
-                    _ = wait(address, "Return to the untouched address field")
-                    if !keyboard.waitForExistence(timeout: 2) { focus() }
+                    app.terminate()
+                    app.launch()
+                    let next = wait(web.buttons["Continue"].firstMatch, "Fresh connection screen")
+                    XCTAssertFalse(next.isEnabled)
+                    address = wait(web.textFields.firstMatch, "Return to the untouched address field")
+                    focusAddress(address)
                 }
                 wait(keyboard, "Address keyboard")
                 finishKeyboardIntro()
@@ -347,10 +347,10 @@ private final class Phone {
         XCTAssertTrue(orders.wait(for: \.isHittable, toEqual: true, timeout: 8))
         try checkpoint("next-rows")
         orders.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
-        // Confirm navigation separately from the server response without
-        // snapshotting hundreds of WebKit cells while the grid is loading.
-        wait(app.navigationBars.buttons["mobile.action.0"].firstMatch, "Table discussion control")
+        // Even a native button lookup can snapshot WebKit during a route
+        // change. Wait for this visit's server response before either query.
         try checkpoint("rows", timeout: 85)
+        wait(app.navigationBars.buttons["mobile.action.0"].firstMatch, "Table discussion control")
         return firstOrder()
     }
 

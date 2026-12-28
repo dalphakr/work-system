@@ -991,6 +991,24 @@
   font: var(--t-label);
   color: var(--m-ink);
 }
+.m-post .m-file-middle {
+  display: flex;
+  align-items: baseline;
+}
+.m-post .m-file-description .m-file-full {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.m-post .m-file-description .m-ellipsis {
+  white-space: pre;
+}
+.m-post .m-file-full > .m-ellipsis {
+  display: block;
+}
+.m-post .m-file-middle > :last-child {
+  flex: none;
+  white-space: pre;
+}
 .m-post .m-file-description small {
   font: var(--t-caption);
   font-weight: 400;

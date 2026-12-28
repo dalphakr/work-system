@@ -35,6 +35,8 @@ import {
 import { messageOf, type Thread } from "./api";
 import { rememberAttachment, useAttachmentReturn } from "./attachment-return";
 import { MessagePerson } from "./channels";
+import { FileLabel } from "./composer-file-lines";
+import { fileCardName } from "./file-card-name";
 import { postedSource, type ReaderSource } from "./files/document-data";
 import { inspect } from "./files/kinds";
 import { ReaderMarkdown } from "./files/report";
@@ -118,14 +120,69 @@ function fileNames() {
 
 type FileNames = ReturnType<typeof fileNames>;
 
-function CardName({ name, names }: { name: string; names?: FileNames }) {
+function LargeCardName({ name, names }: { name: string; names: FileNames }) {
   const [prefix, split] = useState(0);
-  useLayoutEffect(() => names?.(name, split), [name, names]);
-  if (!names || !prefix) return <b className="m-ellipsis">{name}</b>;
+  useLayoutEffect(() => names(name, split), [name, names]);
+  if (!prefix)
+    return (
+      <b dir="auto" className="m-file-full">
+        <FileLabel name={name} />
+      </b>
+    );
   return (
     <b className="m-file-parts">
       <span>{name.slice(0, prefix)}</span>
       <span>{name.slice(prefix)}</span>
+    </b>
+  );
+}
+
+let fileMetrics: CanvasRenderingContext2D | null | undefined;
+
+function CardName({ name }: { name: string }) {
+  const element = useRef<HTMLElement>(null);
+  const [parts, setParts] = useState({ at: 0, wrap: false });
+  useLayoutEffect(() => {
+    const label = element.current;
+    if (!label?.closest(".m-post")) return;
+    fileMetrics ??= document.createElement("canvas").getContext("2d");
+    const canvas = fileMetrics;
+    if (!canvas) return;
+    const measure = (text: string) => canvas.measureText(text).width;
+    function fit() {
+      if (!label?.isConnected || !canvas || !label.clientWidth) return;
+      const style = getComputedStyle(label);
+      canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const next = fileCardName(name, label.clientWidth - 0.5, measure);
+      setParts((old) =>
+        old.at === next.at && old.wrap === next.wrap ? old : next,
+      );
+    }
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(label);
+    document.fonts.addEventListener("loadingdone", fit);
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", fit);
+    };
+  }, [name]);
+  return (
+    <b
+      ref={element}
+      dir="auto"
+      className={
+        parts.wrap ? "m-file-full" : parts.at ? "m-file-middle" : "m-ellipsis"
+      }
+    >
+      {parts.at ? (
+        <>
+          <span className="m-ellipsis">{name.slice(0, parts.at)}</span>
+          <span>{name.slice(parts.at)}</span>
+        </>
+      ) : (
+        name
+      )}
     </b>
   );
 }
@@ -231,7 +288,11 @@ function Attachment({
             <Icon aria-hidden size={20} strokeWidth={1.75} />
           </span>
           <span className="m-file-description">
-            <CardName name={name} names={names} />
+            {names ? (
+              <LargeCardName name={name} names={names} />
+            ) : (
+              <CardName name={name} />
+            )}
             <small className="m-ellipsis">
               {[extension, size].filter(Boolean).join(" · ")}
             </small>

@@ -1,5 +1,11 @@
 import { maxAttachmentBytes } from "@work-system/protocol/conversations";
-import { FileTextIcon, PaperclipIcon, RotateCwIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  FileTextIcon,
+  PaperclipIcon,
+  RotateCwIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { messageOf, type Workspace } from "./api";
 import { FileLabel } from "./composer-file-lines";
@@ -197,11 +203,15 @@ export function UploadStrip({
               <span dir="auto">
                 <FileLabel name={file.name} />
               </span>
-              <small>
-                {percent !== undefined
-                  ? `Uploading… ${percent}%`
-                  : file.size !== undefined && fileSize(file.size)}
-              </small>
+              {percent !== undefined ? (
+                <small>Uploading… {percent}%</small>
+              ) : (
+                <small className="m-upload-ready">
+                  <CheckIcon aria-hidden size="1em" />
+                  <span className="sr-only">Uploaded </span>
+                  {file.size !== undefined && fileSize(file.size)}
+                </small>
+              )}
               {hint}
             </span>
             {removeButton}
