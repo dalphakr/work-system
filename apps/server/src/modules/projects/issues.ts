@@ -45,8 +45,10 @@ import { actingAgentName } from "../agent-runs/acting-agent.ts";
 import {
   findThread,
   missing,
+  readThread,
   requireChannel,
   requireThread,
+  sharedBranch,
   visiblePost,
 } from "../conversations/access.ts";
 import { notify, setFollow } from "../conversations/activity.ts";
@@ -76,6 +78,7 @@ import {
   applyIssueChange,
   type DelegatedPullEffects,
   delegatedPullEffects,
+  requireIssueOnly,
 } from "./pulls.ts";
 export const ended = (status: IssueStatus) =>
   status === "completed" || status === "closed";
@@ -143,12 +146,15 @@ export async function issueContext(
   ctx: CommandContext,
   threadId: string,
   write: ProjectWrite = false,
-  rejectNonProjectAsIneligible = false,
+  options: {
+    rejectNonProjectAsIneligible?: boolean;
+    excludePrivateThreads?: boolean;
+  } = {},
 ) {
-  const thread = await requireThread(ctx, threadId);
+  const thread = await readThread(ctx, threadId, options.excludePrivateThreads);
   const channel = await requireChannel(ctx, thread.channelId);
   if (!channel.projectId) {
-    if (rejectNonProjectAsIneligible)
+    if (options.rejectNonProjectAsIneligible)
       throw new CommandError(
         "thread_not_eligible",
         "This thread cannot be converted to an issue.",
@@ -434,7 +440,7 @@ async function designate(
     ctx,
     threadId,
     true,
-    existingThread,
+    { rejectNonProjectAsIneligible: existingThread },
   );
   if (row) {
     if (existingThread)
@@ -644,18 +650,22 @@ function registerIssueActions(
           await validateAssignee(ctx, project.id, changes.assigneeId);
           assigned = changes.assigneeId;
         }
-        const pullEffects = await delegatedPullEffects(
-          ctx,
-          threadId,
-          project,
-          changes.status,
-          parsedUpdate.confirmMerges,
-          mixedMergeBlock,
-        );
-        readyPulls = pullEffects.readyPulls;
-        mergePulls = pullEffects.mergePulls;
-        closePulls = pullEffects.closePulls;
-        twoSteps = pullEffects.twoSteps;
+        if (parsedUpdate.issueOnly) {
+          await requireIssueOnly(ctx, threadId, changes.status);
+        } else {
+          const pullEffects = await delegatedPullEffects(
+            ctx,
+            threadId,
+            project,
+            changes.status,
+            parsedUpdate.confirmMerges,
+            mixedMergeBlock,
+          );
+          readyPulls = pullEffects.readyPulls;
+          mergePulls = pullEffects.mergePulls;
+          closePulls = pullEffects.closePulls;
+          twoSteps = pullEffects.twoSteps;
+        }
       }
       return {
         requiresApproval,
@@ -724,7 +734,9 @@ export function registerIssues(
   );
   registry.register(c.get, async (input, ctx) => {
     const threadId = await issueThreadId(ctx, input);
-    const { row, project, thread } = await issueContext(ctx, threadId);
+    const { row, project, thread } = await issueContext(ctx, threadId, false, {
+      excludePrivateThreads: input.excludePrivateThreads,
+    });
     if (thread.deletedAt) return missing();
     const hasPullRequests = await hasPullThread(ctx, threadId);
     const dataPulls = hasPullRequests
@@ -786,7 +798,15 @@ export function registerIssues(
   });
   registry.register(
     c.update,
-    async ({ threadId, requestId, confirmMerges, ...changes }, ctx) => {
+    async (
+      { threadId, issueOnly, requestId, confirmMerges, ...changes },
+      ctx,
+    ) => {
+      if (issueOnly && (requestId || confirmMerges))
+        throw new CommandError(
+          "invalid_input",
+          "An issue-only edit cannot confirm a merge.",
+        );
       const statusOnly =
         changes.status !== undefined && Object.keys(changes).length === 1;
       const { project, thread, row } = statusOnly
@@ -837,18 +857,22 @@ export function registerIssues(
       if (changes.assigneeId && changes.assigneeId !== row.assigneeId) {
         await validateAssignee(ctx, project.id, changes.assigneeId);
       }
-      await applyIssueChange(
-        ctx,
-        threadId,
-        project,
-        thread.channelId,
-        changes,
-        confirmMerges,
-        requestId,
-        activeRuntime?.(),
-        sqlAvailable,
-        mixedMergeBlock,
-      );
+      if (issueOnly) {
+        await requireIssueOnly(ctx, threadId, changes.status);
+      } else {
+        await applyIssueChange(
+          ctx,
+          threadId,
+          project,
+          thread.channelId,
+          changes,
+          confirmMerges,
+          requestId,
+          activeRuntime?.(),
+          sqlAvailable,
+          mixedMergeBlock,
+        );
+      }
       const [next] = await ctx.db
         .update(projectIssues)
         .set({
@@ -954,11 +978,12 @@ export function registerIssues(
         assigneeId,
         cursor,
         includeCounts,
+        excludePrivateThreads,
       },
       ctx,
     ) => {
       if (projectId) await requireProject(ctx, projectId);
-      if (ancestorId) await requireThread(ctx, ancestorId);
+      if (ancestorId) await readThread(ctx, ancestorId, excludePrivateThreads);
       const membership = and(
         eq(projectMembers.projectId, projects.id),
         eq(projectMembers.userId, ctx.actor.memberId),
@@ -970,6 +995,7 @@ export function registerIssues(
           isNotNull(projectMembers.userId),
         ),
         visiblePost(ctx.actor.memberId),
+        sharedBranch(excludePrivateThreads),
         isNull(threads.deletedAt),
         ctx.pluginPosts,
         mine

@@ -53,9 +53,12 @@ export async function readExcerpt(
   ctx: CommandContext,
   threadId: string,
   input: Request,
+  excludePrivateThreads?: boolean,
 ) {
   const sourceThreadId = input.sourceThreadId ?? threadId;
-  const source = await excerptSource(ctx, threadId, sourceThreadId);
+  const resolve = () =>
+    excerptSource(ctx, threadId, sourceThreadId, excludePrivateThreads);
+  const source = await resolve();
   const { version, role } = source;
   const stale = () =>
     new CommandError(
@@ -80,8 +83,7 @@ export async function readExcerpt(
   }
   // The private binding and link checks can await other reads. A changed
   // projection must roll back the binding and return no part of the page.
-  if ((await excerptSource(ctx, threadId, sourceThreadId)).version !== version)
-    throw stale();
+  if ((await resolve()).version !== version) throw stale();
   return {
     threadId,
     // Required by the original getThread schema. No context parts are built.

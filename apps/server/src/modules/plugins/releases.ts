@@ -303,7 +303,10 @@ export async function recognizedTypes(
   );
 }
 
-export async function listActiveFileTypes(ctx: CommandContext) {
+export async function listActiveFileTypes(
+  ctx: CommandContext,
+  { forProjectPreview = false }: { forProjectPreview?: boolean } = {},
+) {
   const installations = await installed(ctx);
   const ranks = new Map(
     installations.map((r) => [r.plugin.id, r.plugin.typeOrder]),
@@ -317,6 +320,16 @@ export async function listActiveFileTypes(ctx: CommandContext) {
           return (
             await recognizedTypes(ctx, plugin, metadata.fileTypes)
           ).flatMap((type) => {
+            // The bundled editor also registers ordinary text and code (including
+            // WebVTT). Its registration alone must not make these custom files.
+            // Keep all custom handlers, even ones sharing a name or extension.
+            if (
+              forProjectPreview &&
+              type.kind === "file" &&
+              isBuiltin(plugin) &&
+              plugin.path === "text-editor"
+            )
+              return [];
             const { file, preview } = fileTypeEntrypoints(
               plugin,
               metadata,

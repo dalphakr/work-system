@@ -11,7 +11,11 @@ import {
   channelContexts,
   threadContexts,
 } from "@work-system/db/schema/context";
-import { channelMembers, channels } from "@work-system/db/schema/conversations";
+import {
+  channelMembers,
+  channels,
+  threads,
+} from "@work-system/db/schema/conversations";
 import { and, eq } from "drizzle-orm";
 import { listenToCommands } from "../../../test/command-http.fixture.mjs";
 import { signup } from "../../../test/directory-session.fixture.mjs";
@@ -219,8 +223,9 @@ test("member preview uses current, authorized conversation evidence", {
       const tool = (await rpc("tools/list", {})).tools.find(
         (x) => x.name === "context_get_thread",
       );
-      assert.ok(!Object.hasOwn(tool.inputSchema.properties, "preview"));
-      for (const extra of [{}, { preview: true }]) {
+      for (const name of ["preview", "summariesOnly", "excludePrivateThreads"])
+        assert.ok(!Object.hasOwn(tool.inputSchema.properties, name));
+      for (const extra of [{}, { preview: true }, { summariesOnly: true }]) {
         const response = await rpc("tools/call", {
           name: tool.name,
           arguments: { threadId: root.id, parts: both, ...extra },
@@ -354,8 +359,30 @@ test("member preview uses current, authorized conversation evidence", {
       assert.ok(!JSON.stringify(denied).includes(secret.id));
       assert.ok(!JSON.stringify(denied).includes("proofreader"));
       assert.deepEqual(await stored(root.id), row);
+      const mobile = await invoke(reader, "context.getThread", {
+        threadId: root.id,
+        parts: both,
+        summariesOnly: true,
+        excludePrivateThreads: true,
+      });
+      assert.deepEqual(mobile.summaries, denied.summaries);
       await joinRoom(privateRoom);
       assert.deepEqual(await preview(root.id, both), appended);
+      const reset = (revision) =>
+        invoke(reader, "context.editThread", {
+          threadId: root.id,
+          part: "following",
+          reset: revision,
+          excludePrivateThreads: true,
+        });
+      await assert.rejects(reset(mobile.summaries.following), {
+        code: "summary_changed",
+      });
+      assert.equal(await reset(appended.summaries.following), null);
+      const cleared = await stored(root.id);
+      assert.equal(cleared.followingMemory, null);
+      assert.equal(cleared.followingManual, null);
+      assert.deepEqual(cleared.bodyManual, row.bodyManual);
     },
   );
 
@@ -365,6 +392,124 @@ test("member preview uses current, authorized conversation evidence", {
       threadId: root.id,
       body,
     });
+  const phone = (threadId, options = {}) =>
+    invoke(author, "context.getThread", {
+      threadId,
+      excludePrivateThreads: true,
+      ...options,
+    });
+  await t.test(
+    "mobile Earlier filters before the root limit and attributes only the displayed Markdown",
+    async () => {
+      const channel = await room("Shift notes");
+      const root = await post(channel, "Morning 📋");
+      const draft = await post(channel, "Personal note", root.id, "private");
+      const reply = await post(channel, "Ask again", root.id);
+      const link = `[personal draft](thread://${draft.id})`;
+      await invoke(author, "thread.update", {
+        threadId: reply.id,
+        body: `Ask ${link}.`,
+      });
+      for (let i = 0; i < 10; i++)
+        await post(channel, `Private entry ${i}`, undefined, "private");
+      const focus = await post(channel, "Next shift");
+      const desktop = await preview(focus.id, earlier, author);
+      const cached = await stored(focus.id);
+      const compact = { parts: earlier, summariesOnly: true };
+      const result = await phone(focus.id, compact);
+      const note = result.summaries.preceding;
+      assert.deepEqual(Object.keys(result).sort(), ["summaries", "threadId"]);
+      assert.deepEqual(note.sources, [root.id, reply.id]);
+      const masked = "Ask Private conversation.";
+      assert.equal(note.summary, [root.body, masked].join("\n\n"));
+      assert.deepEqual(
+        note.bylines,
+        [root, reply].map((p) => ({
+          threadId: p.id,
+          author: "Author",
+          postedAt: new Date(p.publishedAt ?? p.createdAt).toISOString(),
+          codeUnits: p === root ? root.body.length : masked.length,
+        })),
+      );
+      assert.deepEqual(await stored(focus.id), cached);
+      assert.equal(desktop.summaries.preceding.bylines, undefined);
+      assert.equal(
+        (await read(focus.id, earlier)).summaries.preceding.bylines,
+        undefined,
+      );
+      const edit = {
+        threadId: focus.id,
+        part: "preceding",
+        excludePrivateThreads: true,
+      };
+      const receipt = await invoke(author, "context.editThread", {
+        ...edit,
+        summary: `Review ${link}`,
+      });
+      assert.equal(receipt.summary, "Review Private conversation");
+      const edited = (await phone(focus.id, compact)).summaries.preceding;
+      assert.equal(edited.summary, receipt.summary);
+      assert.equal(edited.bylines, undefined);
+      assert.equal(
+        (await preview(focus.id, earlier, author)).summaries.preceding.summary,
+        `Review ${link}`,
+      );
+      assert.equal(
+        await invoke(author, "context.editThread", { ...edit, reset: edited }),
+        null,
+      );
+      await assert.rejects(
+        invoke(author, "context.editThread", {
+          ...edit,
+          threadId: draft.id,
+          summary: "Unavailable",
+        }),
+        { code: "not_found" },
+      );
+    },
+  );
+
+  await t.test(
+    "mobile context and excerpt pages stop at a private branch on a shared path",
+    async () => {
+      const source = await post(await room("Origin"), "Shared source");
+      const draft = await post(
+        source.channelId,
+        "Personal appendix",
+        source.id,
+        "private",
+      );
+      const via = await share(await room("Via"), source, "Forwarded");
+      const card = await share(await room("Destination"), via, "Open this");
+      const page = (sourceThreadId) =>
+        phone(card.id, { excerpt: { sourceThreadId } });
+      const full = await preview(card.id, earlier, author);
+      assert.ok(visible(full.sections.preceding).includes(draft.body));
+      const filtered = await phone(card.id, { parts: earlier, preview: true });
+      assert.ok(visible(filtered.sections.preceding).includes(source.body));
+      assert.ok(!JSON.stringify(filtered).includes(draft.id));
+      assert.ok(!JSON.stringify(filtered).includes(draft.body));
+      assert.equal((await page(source.id)).excerpt.text, source.body);
+      await assert.rejects(page(draft.id), { code: "not_found" });
+      await assert.rejects(phone(draft.id, { excerpt: {} }), {
+        code: "not_found",
+      });
+      // Simulate a legacy forwarding path through an owner's private post.
+      await db
+        .update(threads)
+        .set({ isPrivate: true })
+        .where(eq(threads.id, via.id));
+      const cut = await phone(card.id);
+      for (const post of [source, via, draft]) {
+        assert.ok(!JSON.stringify(cut).includes(post.id));
+        assert.ok(!JSON.stringify(cut).includes(post.body));
+      }
+      await assert.rejects(page(source.id), { code: "not_found" });
+      const desktop = await preview(card.id, earlier, author);
+      assert.ok(visible(desktop.sections.preceding).includes(source.body));
+    },
+  );
+
   const channelRow = async (id) =>
     (
       await db
@@ -485,6 +630,13 @@ test("member preview uses current, authorized conversation evidence", {
       );
       assert.ok(!JSON.stringify(own.summaries).includes(personal.id));
       assert.ok(!own.summaries.preceding.summary.includes("Private draft"));
+      const mobile = await phone(target.id, {
+        parts: earlier,
+        summariesOnly: true,
+      });
+      assert.ok(mobile.summaries.preceding.summary.includes(segment.text));
+      assert.equal(mobile.summaries.preceding.bylines, undefined);
+      assert.ok(!JSON.stringify(mobile).includes(personal.id));
     },
   );
 

@@ -35,6 +35,7 @@ import {
 import { markdownText } from "./activity.ts";
 import { cloudAgentAuthors } from "./cloud-agent-access.ts";
 import { channelLocationLabel } from "./location.ts";
+import type { InboxFilter } from "./scope.ts";
 import { threadViews } from "./views.ts";
 
 type Note = typeof notifications.$inferSelect;
@@ -57,10 +58,15 @@ const runData = z.object({
   runId: z.uuid().optional(),
   sessionRequest: z.unknown().optional(),
 });
-export async function notificationViews(ctx: CommandContext, rows: Item[]) {
+export async function notificationViews(
+  ctx: CommandContext,
+  rows: Item[],
+  filter?: InboxFilter,
+) {
   const views = await threadViews(
     ctx,
     rows.map((item) => item.row),
+    filter,
   );
   const viewsById = new Map(views.map((view) => [view.id, view]));
   const actors = await ctx.db

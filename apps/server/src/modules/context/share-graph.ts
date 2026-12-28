@@ -12,6 +12,7 @@ import {
   type Post,
   recentRoots,
   replayExclusions,
+  sharedThreadPolicy,
 } from "./data.ts";
 import { dataChannelLocation } from "./location.ts";
 import { currentChannel } from "./memory-sources.ts";
@@ -45,6 +46,7 @@ function admitted(readable: Readable, post: Post) {
 export type Options = {
   requested: ReadonlySet<Part>;
   readable?: Readable;
+  excludePrivateThreads?: boolean;
   coveredUntil?: string | null;
   excluded: ReadonlySet<string>;
   branches?: string[];
@@ -93,7 +95,9 @@ export async function frame(
   via?: string,
   into?: string,
 ) {
-  const { readable, requested } = options;
+  const { readable, requested, excludePrivateThreads } = options;
+  const policy =
+    readable?.source ?? sharedThreadPolicy(ctx, excludePrivateThreads);
   const excluded = via
     ? await replayExclusions(
         ctx,
@@ -113,12 +117,14 @@ export async function frame(
           before: target ? (target.publishedAt ?? target.createdAt) : undefined,
           after: options.coveredUntil,
           publicOnly: readable === publicOnly,
+          excludePrivateThreads,
         });
   const roots = target ? [target.rootId, ...recent] : recent;
   const loaded = roots.length
     ? await loadPosts(ctx, channel, {
         rootIds: roots,
-        policy: readable?.source,
+        policy,
+        excludePrivateThreads,
       })
     : [];
   const posts = readable ? loaded.filter((p) => admitted(readable, p)) : loaded;
@@ -163,6 +169,8 @@ export async function frame(
     into,
     excluded,
     readable,
+    policy,
+    excludePrivateThreads,
     hops: [] as string[],
   };
 }
@@ -197,7 +205,7 @@ export async function shareGraph(
       )
         continue;
       seen.add(id);
-      const source = await findThread(ctx, id);
+      const source = await findThread(ctx, id, options.excludePrivateThreads);
       if (
         !source ||
         source.deletedAt ||
@@ -276,7 +284,11 @@ export async function validateFrames(ctx: CommandContext, frames: Frame[]) {
     )
       stale();
     if (f.via && f.current) {
-      const source = await findThread(ctx, f.current.id);
+      const source = await findThread(
+        ctx,
+        f.current.id,
+        f.excludePrivateThreads,
+      );
       if (
         !source ||
         source.deletedAt ||
@@ -287,7 +299,8 @@ export async function validateFrames(ctx: CommandContext, frames: Frame[]) {
     if (!f.posts.length) continue;
     const fresh = await loadPosts(ctx, channel, {
       ids: f.posts.map((p) => p.id),
-      policy: f.readable?.source,
+      policy: f.policy,
+      excludePrivateThreads: f.excludePrivateThreads,
     });
     if (fresh.length === f.posts.length && digest(fresh) === digest(f.posts))
       continue;

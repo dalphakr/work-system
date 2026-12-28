@@ -43,6 +43,10 @@ import {
   pluginOpenInput,
 } from "@work-system/protocol/plugins";
 import { fileCommands, issueIdentifier } from "@work-system/protocol/projects";
+import type {
+  ReaderRequest,
+  ReaderSource,
+} from "@work-system/protocol/reader-document";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -1413,6 +1417,100 @@ export async function localDocumentQuery(
     );
   } finally {
     await recheck();
+  }
+}
+
+// Use a real PB-07 File view for the duration of one first-party read. The
+// SQL pool must see its committed row. No screen, tool or ticket leaves here.
+export async function readBundledMarkdownData(
+  registry: Registry,
+  ctx: CommandContext,
+  source: Extract<ReaderSource, { kind: "file" }>,
+  request: ReaderRequest,
+) {
+  const { commitNow } = ctx;
+  if (!commitNow || !currentRequest().sessionId || isAgentActor(ctx.actor))
+    throw forbidden();
+  const [reader] = await ctx.db
+    .select({ pluginId: plugins.id, releaseId: plugins.activeReleaseId })
+    .from(plugins)
+    .where(
+      and(
+        eq(plugins.workspaceId, ctx.actor.workspaceId),
+        eq(plugins.sourceType, "bundled"),
+        eq(plugins.path, "markdown"),
+        eq(plugins.enabled, true),
+      ),
+    );
+  if (!reader) throw missing();
+  const refOrigin = await bindProjectRef(ctx, source);
+  if (source.refOrigin && !isDeepStrictEqual(source.refOrigin, refOrigin))
+    throw missing();
+  const input = installedBound.parse({
+    ...reader,
+    entrypoint: "file",
+    fileSource: "remote",
+    projectId: source.projectId,
+    filePath: source.path,
+    ref: source.ref,
+    refOrigin,
+    workspaceId: ctx.actor.workspaceId,
+    memberId: ctx.actor.memberId,
+    issued: Date.now(),
+  });
+  const { p, r, t, entry } = await view(registry, ctx, input);
+  if (
+    !isBuiltin(p) ||
+    !entry.screen ||
+    r.catalog.metadata.runOn !== null ||
+    !t.file
+  )
+    throw missing();
+  // Translate the Git revision from projects.files.read[AtRef] to the
+  // content-bound etag checked by host() both before and after each query.
+  const { etag } = await readBoundMarkdown(
+    registry,
+    ctx,
+    t.file,
+    source.revision,
+  );
+  const revision = { etag, revision: 0 };
+  const recheckOrigin = async () => {
+    if (
+      source.ref &&
+      !isDeepStrictEqual(
+        refOrigin,
+        await bindProjectRef(ctx, { ...source, refOrigin }),
+      )
+    )
+      throw missing();
+  };
+  const id = await commitNow((db) => issue({ ...ctx, db }, input));
+  try {
+    switch (request.kind) {
+      case "query":
+        return await host(registry, ctx, id, runDocQuery.name, {
+          query_id: request.block,
+          variables: request.variables,
+          fresh: request.fresh,
+          revision,
+        });
+      case "dropdown":
+        return await host(registry, ctx, id, listDropdownOptions.name, {
+          inputId: request.inputId,
+          query: request.query,
+          revision,
+        });
+      case "metric":
+        return await host(registry, ctx, id, runDocMetric.name, {
+          metric: request.metric,
+          fresh: request.fresh,
+          revision,
+        });
+    }
+  } finally {
+    await commitNow((db) => closeView(id, { ...ctx, db }));
+    await recheckOrigin();
   }
 }
 

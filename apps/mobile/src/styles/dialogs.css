@@ -1,0 +1,151 @@
+.f-menu-row {
+  display: flex;
+  align-items: center;
+  gap: var(--m-gap);
+  width: 100%;
+  min-height: 52px;
+  padding: 6px var(--m-gutter);
+  text-align: left;
+  font: var(--t-row);
+  color: var(--m-ink);
+}
+.f-menu-row:active,
+.f-menu-row.pressed {
+  background: var(--m-press-raised);
+}
+.f-flex {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.f-flex > .lucide {
+  color: var(--m-ink-2);
+  flex: none;
+}
+
+.f-menu-row > .lucide:first-child {
+  width: var(--m-slot);
+  color: var(--m-ink);
+}
+.f-menu-row > span {
+  flex: 1;
+  min-width: 0;
+}
+.f-menu-row > .f-avatar {
+  flex: none;
+}
+.f-menu-row small {
+  display: block;
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+.f-menu-row em {
+  font: var(--t-secondary);
+  font-style: normal;
+  color: var(--m-ink-2);
+}
+.f-menu-row[data-danger] {
+  color: var(--destructive);
+}
+.f-menu-row[data-danger] > .lucide:first-child {
+  color: var(--destructive);
+}
+.f-menu-row[disabled] {
+  opacity: 0.4;
+}
+.f-menu-sep {
+  height: 1px;
+  margin: 8px var(--m-gutter);
+  background: var(--m-line);
+}
+.f-flex > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.f-dialog {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  top: 50%;
+  max-width: 340px;
+  margin: 0 auto;
+  transform: translateY(-50%) scale(0.96);
+  opacity: 0;
+  transition:
+    transform 180ms var(--m-ease),
+    opacity 140ms;
+  background: var(--m-raised);
+  --m-focus-gap: var(--m-raised);
+  border-radius: var(--m-radius-lg);
+  box-shadow: var(--m-shadow-float);
+  padding: 20px 20px 12px;
+  pointer-events: auto;
+}
+.f-dialog.in {
+  transform: translateY(-50%);
+  opacity: 1;
+}
+.f-dialog h2 {
+  margin: 0 0 8px;
+  font: var(--t-heading);
+}
+.f-dialog p {
+  margin: 0;
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+.f-dialog .dlg-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin: 16px -8px 0 0;
+}
+.f-dialog .dlg-actions button {
+  /* The target must stay in flow. Extending it below the last row makes
+     a fitted dialog scroll and puts the fade over its active buttons. */
+  min-height: var(--m-hit);
+  padding: 0 14px;
+  white-space: nowrap;
+  border-radius: var(--m-radius-sm);
+  font: var(--t-label);
+  color: var(--m-ink);
+}
+.f-dialog .dlg-actions button:active {
+  background: var(--m-press-raised);
+}
+.f-dialog .dlg-actions button[data-danger] {
+  color: var(--destructive);
+}
+.f-dialog .dlg-actions.stacked {
+  flex-direction: column-reverse;
+  align-items: flex-end;
+}
+@keyframes m-enter-push {
+  from {
+    transform: translateX(28px);
+    opacity: 0.4;
+  }
+}
+@keyframes m-enter-pop {
+  from {
+    transform: translateX(-28px);
+    opacity: 0.4;
+  }
+}
+@keyframes m-enter-tab {
+  from {
+    opacity: 0.5;
+  }
+}
+.f-view.enter-push {
+  animation: m-enter-push 220ms var(--m-ease);
+}
+.f-view.enter-pop {
+  animation: m-enter-pop 220ms var(--m-ease);
+}
+.f-view.enter-tab {
+  animation: m-enter-tab 140ms linear;
+}

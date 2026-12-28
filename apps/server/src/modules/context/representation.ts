@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ContextFact } from "@work-system/db/schema/context";
 import type {
+  ContextByline,
   ContextExcerpt,
   DataContextLocation,
 } from "@work-system/protocol/context";
@@ -254,6 +255,41 @@ export function excerpts(
       },
     ];
   });
+}
+
+// Boundaries refer to the final Markdown, including any link substitutions.
+// Never assign a generated, mixed or manually edited range to one author.
+export function earlierBylines(pieces: Piece[], posts: Post[]) {
+  if (!pieces.length) return;
+  const byId = new Map(posts.map((p) => [p.id, p]));
+  const bylines: ContextByline[] = [];
+  for (const piece of pieces) {
+    const id = piece.ids[0];
+    const post = id && byId.get(id);
+    if (
+      !post ||
+      piece.ids.length !== 1 ||
+      piece.summarized ||
+      piece.shared ||
+      piece.changes ||
+      !post.public ||
+      post.deletedAt ||
+      post.agent ||
+      post.kind === "answer" ||
+      post.type === "activity" ||
+      !post.author
+    )
+      return;
+    const codeUnits = earlierMarkdown([piece], true).length;
+    if (!codeUnits) return;
+    bylines.push({
+      threadId: post.id,
+      author: post.author,
+      postedAt: iso(postTimes(post).posted_at),
+      codeUnits,
+    });
+  }
+  return bylines;
 }
 
 export function earlierMarkdown(pieces: Piece[], preview = false) {

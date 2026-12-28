@@ -1,0 +1,332 @@
+.dr-table .m-scroll {
+  scrollbar-width: none;
+  padding-bottom: calc(var(--bottom) + 12px);
+}
+.dr-table.has-grid .m-scroll {
+  border-top: 1px solid var(--m-line);
+  padding-bottom: 0;
+  scroll-padding-top: calc(var(--m-hit) + 1px);
+}
+.dr-table.has-grid .m-scroll[data-grid-ready] {
+  scroll-snap-type: x mandatory;
+}
+/* A fixed-layout table in a grid track can keep its initial equal columns
+   in WebKit after measurement. A non-shrinking flex item honors the colgroup.
+   Overlay the edge on the table only, including its header and loading rows. */
+.dr-grid-frame {
+  display: flex;
+  --dr-edge-size: 32px;
+  --dr-edge-shadow: rgb(0 0 0 / 18%);
+}
+.dark .dr-grid-frame {
+  --dr-edge-shadow: rgb(0 0 0 / 60%);
+}
+.dr-grid-edge {
+  flex: none;
+  margin-left: calc(-1 * var(--dr-edge-size));
+  position: sticky;
+  right: 0;
+  z-index: 4;
+  pointer-events: none;
+  width: var(--dr-edge-size);
+}
+.dr-table .m-scroll[data-more] .dr-grid-edge::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-right: 1px solid var(--m-line-strong);
+  box-shadow: inset -6px 0 8px -6px var(--dr-edge-shadow);
+}
+.dr-table .m-scroll[data-more] .dr-grid-edge::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--dr-fade);
+  background: linear-gradient(
+    to left,
+    var(--m-canvas) min(4px, var(--dr-fade)),
+    transparent
+  );
+}
+.dr-grid {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font: var(--t-secondary);
+}
+.dr-grid :is(th, td) {
+  padding: 0;
+  text-align: left;
+  white-space: nowrap;
+  background: var(--m-canvas);
+  border-bottom: 1px solid var(--m-line);
+  height: var(--m-hit);
+}
+.dr-grid th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  font: var(--t-label);
+  color: var(--m-ink-2);
+  border-bottom-color: var(--m-line-strong);
+}
+.dr-grid th:not(:first-child) {
+  scroll-snap-align: none start;
+}
+.dr-grid th:not([aria-sort="none"]) {
+  color: var(--m-ink);
+}
+.dr-grid button {
+  font: inherit;
+  color: inherit;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+  height: 100%;
+  text-align: inherit;
+  padding: 0 12px;
+  white-space: nowrap;
+  line-height: inherit;
+}
+.dr-grid th button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--m-hit);
+  font: inherit;
+  color: inherit;
+}
+.dr-grid th button[aria-disabled="true"] {
+  cursor: default;
+}
+.dr-grid svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.dr-key-lines {
+  display: block;
+  min-width: 0;
+  font-size: min(0.875rem, 28px);
+  line-height: 1.25rem;
+}
+.dr-key-lines > span {
+  display: block;
+}
+.dr-key-lines > :where(span:first-child) {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--m-ink-2);
+}
+.dr-name-lines,
+.dr-next-label,
+.dr-name-lines > span {
+  display: block;
+  min-width: 0;
+}
+.dr-name-lines > :where(span:first-child) {
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+.dr-grid th button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dr-grid th[data-number] button {
+  justify-content: flex-end;
+}
+.dr-grid td {
+  overflow: hidden;
+  color: var(--m-ink);
+}
+.dr-grid :where(tbody:not([aria-busy])) td:where(:not(:first-child)) {
+  padding-inline: 12px;
+  text-overflow: ellipsis;
+}
+.dr-grid
+  :where(tbody:not([aria-busy]))
+  td:where(:not(:first-child)):last-child {
+  padding-right: var(--m-gutter);
+}
+.dr-grid tbody:not([aria-busy]) tr {
+  cursor: pointer;
+}
+.dr-grid td[data-number] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.dr-grid td[data-muted] {
+  color: var(--m-ink-2);
+  font-size: 0.8125rem;
+}
+.dr-grid td[data-ref] span {
+  text-decoration: underline;
+  text-decoration-color: var(--m-line-strong);
+  text-underline-offset: 3px;
+}
+.dr-grid td svg {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 4px;
+  color: var(--m-ink-2);
+}
+.dr-grid :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+.dr-grid th:first-child {
+  z-index: 3;
+}
+.dr-grid td:first-child {
+  font-weight: 500;
+}
+.dr-grid :is(th, td):first-child button {
+  padding-left: var(--m-gutter);
+}
+.dr-grid :is(th, td):last-child button {
+  padding-right: var(--m-gutter);
+}
+.dr-table .m-scroll[data-x] .dr-grid :is(th, td):first-child {
+  box-shadow:
+    1px 0 0 var(--m-line-strong),
+    6px 0 8px -6px var(--dr-edge-shadow);
+}
+.dr-grid td:has(.dr-key-lines) button {
+  padding-block: 4px;
+}
+@container dr-view (width < 360px) {
+  .dr-key-lines,
+  .dr-grid:has(.dr-key-lines) th:not([data-number]) button {
+    font-size: min(0.875rem, 24px);
+  }
+  .dr-key-lines {
+    line-height: 1rem;
+  }
+}
+/* Keep the name and the pinned key in the same native table row. Their
+   natural height is shared by the remaining columns at every snap. */
+.dr-grid:where([data-paired]) th:not([data-number]) button {
+  font-size: min(0.875rem, 24px);
+}
+.dr-grid[data-paired] :is(th:nth-child(2) button, td[data-name]) {
+  padding-right: var(--m-gutter);
+}
+.dr-grid[data-compact-name] :is(th:nth-child(2) button, td[data-name]) {
+  padding-left: 8px;
+}
+.dr-grid td[data-name] {
+  vertical-align: middle;
+}
+.dr-grid :where(tr[data-pair]) td:first-child,
+.dr-grid td:has(> .dr-name-lines, > .dr-next-label) {
+  vertical-align: top;
+}
+.dr-grid :where(tr[data-pair]) td:first-child button {
+  display: flex;
+  align-items: flex-start;
+  height: auto;
+  padding-block: 8px;
+  min-height: var(--m-hit);
+}
+.dr-grid tr[data-pair] .dr-key-lines,
+.dr-grid td[data-name],
+.dr-grid td:has(> .dr-next-label) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+.dr-grid td[data-name],
+.dr-grid td:has(> .dr-next-label) {
+  padding-block: 8px;
+}
+.dr-grid tr[data-pair] :is(.dr-key-lines, .dr-name-lines, .dr-next-label) {
+  margin-top: var(--dr-shift, 0px);
+}
+.dr-grid tr[data-pair] .dr-key-lines {
+  width: 100%;
+}
+.dr-grid tr[data-pair] .dr-key-lines > span:first-child {
+  text-wrap: balance;
+}
+.dr-baseline {
+  display: inline-block;
+  vertical-align: baseline;
+  width: 0;
+  height: 0;
+}
+@container dr-view (width < 360px) {
+  .dr-grid td[data-name] {
+    font-size: min(0.875rem, 24px);
+    line-height: 1rem;
+  }
+}
+.dr-grid tbody[aria-busy] td {
+  padding: 0 12px;
+}
+.dr-grid tbody tr:active td {
+  background: var(--m-press);
+}
+.dr-grid td[data-number] .dr-skelbar {
+  margin-left: auto;
+}
+.dr-grid th button:focus-visible {
+  outline: 2px solid var(--m-ink-2);
+  outline-offset: -4px;
+  border-radius: 8px;
+}
+.dr-grid td button:focus-visible {
+  outline: none;
+}
+.dr-ring {
+  position: absolute;
+  z-index: 5;
+  display: none;
+  border-radius: 12px;
+  border: 2px solid var(--m-focus-halo);
+  box-shadow: 0 0 0 3px var(--m-focus-glow);
+  pointer-events: none;
+}
+.dr-table .m-scroll:has(td button:focus-visible) .dr-ring:not([hidden]) {
+  display: block;
+}
+.dr-gridfoot,
+.dr-table .dr-state {
+  position: sticky;
+  left: 0;
+  width: 100%;
+}
+.dr-gridfoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px var(--m-gutter) calc(var(--bottom) + 16px);
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+
+.dr-gridfoot[data-complete] {
+  padding-block: 0 calc(var(--bottom) + 12px);
+}
+@container dr-view (width < 19rem) {
+  .dr-gridfoot:not([data-complete]) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .dr-table .dr-state {
+    padding-top: 32px;
+  }
+}
+.dr-table .dr-state > svg {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+.dr-table .dr-state button svg {
+  width: 1rem;
+  height: 1rem;
+}

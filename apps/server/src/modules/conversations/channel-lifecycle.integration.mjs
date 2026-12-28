@@ -182,11 +182,21 @@ test("channel managers archive, restore and move channels and project owners cho
   assert.deepEqual(await updatedSince(before), [], "already archived");
   const listed = (await plain.run("channel.list", {})).map(({ id }) => id);
   assert.ok(!listed.includes(translation.id), "gone from the sidebar");
+  const directory = await plain.run("channel.list", { archived: true });
+  const archiveTime = directory.find(
+    ({ id }) => id === translation.id,
+  )?.archivedAt;
+  assert.ok(archiveTime, "the archived room has a recorded archive time");
+  assert.equal(new Date(archiveTime).toISOString(), archiveTime);
+  assert.equal(archived.archivedAt, archiveTime);
+  const archivedDetails = await plain.run("channel.get", {
+    channelId: translation.id,
+  });
+  assert.equal(archivedDetails.archivedAt, archiveTime);
   assert.ok(
-    (await plain.run("channel.list", { archived: true })).some(
-      ({ id }) => id === translation.id,
-    ),
-    "found under Archived",
+    directory
+      .filter((room) => !room.archived)
+      .every((room) => !Object.hasOwn(room, "archivedAt")),
   );
 
   // In an archived channel, account-only actions go on and changes are
@@ -244,6 +254,16 @@ test("channel managers archive, restore and move channels and project owners cho
   });
   assert.equal(restored.archived, false);
   assert.equal(restored.isMain, true);
+  assert.equal(Object.hasOwn(restored, "archivedAt"), false);
+  const activeDetails = await plain.run("channel.get", {
+    channelId: restored.id,
+  });
+  assert.equal(Object.hasOwn(activeDetails, "archivedAt"), false);
+  const activeInDirectory = (
+    await plain.run("channel.list", { archived: true })
+  ).find(({ id }) => id === restored.id);
+  assert.ok(activeInDirectory);
+  assert.equal(Object.hasOwn(activeInDirectory, "archivedAt"), false);
   assert.deepEqual(await updatedSince(before), [translation.id]);
   assert.deepEqual(
     await participants(translation.id),

@@ -45,6 +45,7 @@ export const projectRef = z.object({ projectId: id });
 export const issueRef = z.object({ threadId: id });
 const issueLookup = z
   .object({
+    excludePrivateThreads: z.boolean().optional(),
     threadId: id.optional(),
     identifier: id
       .optional()
@@ -120,6 +121,9 @@ export const mergeConfirmation = z.object({
   method: mergeMethod.optional(),
 });
 export const updateIssue = issueRef.merge(issueFields.partial()).extend({
+  // Refuse a transition that also changes a linked pull request. Strict
+  // parsing makes older servers reject this intent rather than ignore it.
+  issueOnly: z.literal(true).optional(),
   requestId: z.uuid().optional(),
   confirmMerges: z.array(mergeConfirmation).max(100).optional(),
 });
@@ -449,6 +453,7 @@ const issueListCursor = z.object({
 });
 const issueListInput = z
   .object({
+    excludePrivateThreads: z.boolean().optional(),
     projectId: id.optional(),
     ancestorId: id.optional(),
     mine: z.boolean().default(false),
@@ -717,6 +722,19 @@ export const pullRequest = z.object({
   updatedAt: z.string(),
 });
 export type PullRequest = z.infer<typeof pullRequest>;
+
+/** Side effects of an issue transition on a linked file, mixed or data pull.
+ * The selection UI and the server's write-time check must agree. */
+export function issuePullEffect(
+  status: IssueStatus,
+  state: PullRequest["state"],
+) {
+  if (state === "closed" || state === "merged") return;
+  if (status === "need_review" && state === "draft") return "ready";
+  if (status === "closed" && state !== "files_merged") return "close";
+  if (status === "completed")
+    return state === "files_merged" ? "apply" : "merge";
+}
 const reviewBody = z.string().trim().max(64000);
 const reviewVerdict = z.enum(["comment", "approve", "request_changes"]);
 const inline = z.object({

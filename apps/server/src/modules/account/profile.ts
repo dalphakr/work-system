@@ -5,6 +5,28 @@ import { account, avatars, user } from "@work-system/db/schema/account";
 import { verifyPassword } from "better-auth/crypto";
 import { and, eq } from "drizzle-orm";
 import { CommandError } from "../../registry.js";
+import { principal, type RequestState } from "./auth.js";
+
+export async function avatarResponse(
+  tx: Transaction,
+  state: RequestState,
+  memberId: string,
+) {
+  await principal(tx, state);
+  const [photo] = await tx
+    .select()
+    .from(avatars)
+    .where(eq(avatars.memberId, memberId));
+  if (!photo) throw new CommandError("not_found", "Photo not found.", 404);
+  return new Response(Buffer.from(photo.data, "base64"), {
+    headers: {
+      "content-type": "image/webp",
+      "cache-control": "private, max-age=3600",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
 export async function confirmPassword(
   db: Transaction,
   memberId: string,

@@ -1,0 +1,196 @@
+.m-loading,
+.m-empty,
+.m-problem,
+.m-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--ui-size);
+  padding: 18px var(--page-padding);
+  overflow-wrap: anywhere;
+}
+.m-loading {
+  min-height: 108px;
+}
+.m-empty {
+  min-height: 122px;
+  flex-direction: column;
+  text-align: center;
+  padding-block: 28px;
+}
+.m-problem {
+  color: var(--destructive);
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  text-align: left;
+  justify-items: start;
+}
+.m-problem svg {
+  margin-top: 2px;
+}
+.m-problem button {
+  grid-column: 2;
+  color: var(--foreground);
+}
+.m-form > .m-problem {
+  padding: 0;
+}
+.m-status {
+  padding: 6px 16px;
+  font-size: var(--caption);
+  background: var(--muted);
+}
+.m-toast {
+  position: fixed;
+  bottom: calc(76px + var(--bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 90%;
+  box-shadow: var(--shadow-sm);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 500;
+  padding: 10px 16px;
+  border-radius: 12px;
+  z-index: 100;
+  overflow-wrap: anywhere;
+  width: max-content;
+  font-size: var(--ui-size);
+}
+@keyframes m-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.spin {
+  animation: m-turn 0.9s linear infinite;
+}
+.m-primary,
+.m-outline,
+.m-danger,
+.m-ghost {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--target);
+  flex-shrink: 0;
+  border-radius: 9px;
+  font-weight: 500;
+  font-size: var(--ui-size);
+  padding: 6px 14px;
+  text-align: center;
+  line-height: 1.3;
+}
+.m-primary,
+.m-primary:not(:disabled):active {
+  color: var(--primary-foreground);
+  background: var(--primary);
+}
+:is(.m-primary, .m-danger):active {
+  opacity: 0.78;
+}
+.m-danger,
+.m-danger:not(:disabled):active {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+}
+.m-outline {
+  color: var(--foreground);
+  border: 1px solid var(--input);
+}
+.m-inline,
+.m-footer-actions,
+.m-photo,
+.m-account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.m-account {
+  padding: 8px;
+}
+.m-account > div,
+.m-address > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.m-account strong,
+.m-account small,
+.m-address small {
+  display: block;
+}
+.m-footer-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.m-photo {
+  flex-wrap: wrap;
+}
+.m-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px var(--page-padding);
+}
+.m-form h2 {
+  font-size: 1rem;
+  line-height: 1.35;
+  font-weight: 500;
+}
+.m-form label:not(.m-check, .m-outline) {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 500;
+}
+.m-form label small {
+  font-weight: 400;
+}
+.m-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--ui-size);
+  min-height: var(--target);
+}
+.m-check input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--primary);
+}
+.m-form input:not([type="file"], [type="checkbox"], [type="radio"]),
+.m-form textarea,
+.m-form select,
+.m-field {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--input);
+  background: var(--background);
+  border-radius: 9px;
+  padding: 10px 12px;
+  min-height: var(--target);
+  font-weight: 400;
+  font-size: 1rem;
+}
+/* WebKit gives native date editors intrinsic side insets on iPhone.
+   Let them shrink to their field without suppressing the native picker. */
+.m-form input:is([type="date"], [type="time"], [type="datetime-local"]) {
+  max-width: 100%;
+  min-inline-size: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.m-form input::-webkit-date-and-time-value {
+  min-width: 0;
+  text-align: start;
+}

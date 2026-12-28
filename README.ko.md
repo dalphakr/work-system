@@ -169,6 +169,8 @@ Work System에서 [내 Mac의 파일](https://work-system.dalpha.so/ko/docs/file
 | 기존 팀에 참여 | [Work System](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg) | [초대 링크를 여세요.](https://work-system.dalpha.so/ko/docs/start/join/) |
 | Linux에서 팀 서버 운영 | [Docker 빌드 아카이브](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-Server-Docker.tar.gz) | [서버를 실행](https://work-system.dalpha.so/ko/docs/hosting/docker/)한 뒤 Mac 앱에서 연결하세요. |
 
+[iPhone 또는 Android 앱을 빌드](apps/mobile/README.md)하고 기존 워크스페이스 주소와 계정으로 로그인하세요. 스레드에 답하고 이슈를 수정하거나 프로젝트 파일과 데이터베이스를 읽을 수 있습니다.
+
 ### 설치 후 첫 작업
 
 팀 채널이나 나와의 DM에서 [스레드를 시작](https://work-system.dalpha.so/ko/docs/start/first-thread/)하세요. [로컬 Agent](https://work-system.dalpha.so/ko/docs/agents/local/)를 연결하고 답글에서 **Write with AI**를 선택한 뒤 “우리가 합의한 내용과 아직 결정하지 못한 내용을 정리해 줘.”라고 요청해 보세요. GitHub 계정 없이도 가능합니다.

@@ -30,6 +30,7 @@ import {
   type IssueStatus,
   issueCommands,
   issueIdentifier,
+  issuePullEffect,
   type MergeMethod,
   projectFileTypesCommand,
   pullActivityDetails,
@@ -892,6 +893,30 @@ function openPulls(ctx: CommandContext, issueId: string) {
     .orderBy(projectPulls.number)
     .for("update");
 }
+// Check the live link under the same issue lock as the update. An earlier
+// issue view cannot tell us whether a new pull has since been attached.
+export async function requireIssueOnly(
+  ctx: CommandContext,
+  issueId: string,
+  status?: IssueStatus,
+) {
+  if (status !== "need_review" && status !== "completed" && status !== "closed")
+    return;
+  const files = await openPulls(ctx, issueId);
+  const data = files.length
+    ? undefined
+    : await standaloneIssuePull(ctx, issueId);
+  if (
+    files.some((pull) => issuePullEffect(status, pull.state)) ||
+    (data && issuePullEffect(status, data.state))
+  )
+    throw new CommandError(
+      "linked_pull_change",
+      "This status would also change a linked pull request.",
+      409,
+    );
+}
+
 /**
  * Pull requests an Issue completion merged on GitHub before it rolled back,
  * by pull request ID with the merged head. Only a resend of the same request

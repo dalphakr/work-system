@@ -1,0 +1,272 @@
+.dr-settings {
+  container: dr-settings / inline-size;
+}
+.dark .dr-settings {
+  --m-control-line: #6b6b6b;
+}
+.dr-settings .m-scroll {
+  padding-top: 8px;
+  padding-bottom: calc(var(--bottom) + 12px);
+}
+.dr-settings .dr-description {
+  padding-top: 4px;
+}
+.dr-settings .f-appbar .ab-text {
+  margin-right: 0;
+  white-space: nowrap;
+}
+.dr-settings fieldset {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.dr-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--m-gap);
+  min-height: var(--m-row-2);
+  padding: 8px var(--m-gutter);
+  font: var(--t-row);
+}
+.dr-option:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 var(--m-gutter);
+  border-bottom: 1px solid var(--m-line);
+}
+.dr-select span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dr-option > span {
+  flex: 1;
+  min-width: 0;
+}
+.dr-option > span > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dr-option > span > span > span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.dr-option small {
+  display: block;
+  margin-top: 2px;
+  color: var(--m-ink-2);
+  font: var(--t-secondary);
+  overflow-wrap: anywhere;
+}
+.dr-option input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.dr-option i {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--m-control-line, #8a8a8a);
+  display: grid;
+  place-items: center;
+  color: transparent;
+}
+.dr-option input:checked + i {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.dr-option input:focus-visible + i {
+  outline: 2px solid var(--m-focus-halo);
+  outline-offset: 3px;
+}
+.dr-option:has(:disabled) {
+  opacity: 0.4;
+}
+.dr-option:active {
+  background: var(--m-press);
+}
+.dr-form {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 4px var(--m-gutter) 24px;
+  display: grid;
+  gap: 16px;
+}
+.dr-form > p {
+  margin: 0;
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+.dr-form > .dr-button {
+  justify-self: start;
+}
+.dr-form .dr-filter {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 8px;
+  align-items: end;
+  padding-bottom: 16px;
+}
+/* The fieldset has an accessible group name. Keep its visible heading
+   and Remove in a regular grid row so WebKit measures their full height. */
+.dr-rule-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  font: var(--t-row);
+  font-weight: 600;
+  color: var(--m-ink);
+}
+.dr-link {
+  font: var(--t-label);
+  color: var(--m-ink);
+  padding: 0 8px;
+  min-height: var(--m-hit);
+  min-width: var(--m-hit);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 8px;
+  position: relative;
+}
+.dr-filter .dr-link {
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+  margin-right: -8px;
+  min-height: 36px;
+  gap: 4px;
+}
+.dr-filter .dr-link::after {
+  content: "";
+  position: absolute;
+  height: var(--m-hit);
+  width: 100%;
+}
+.dr-filter label {
+  display: grid;
+  gap: 6px;
+  font: var(--t-label);
+  min-width: 0;
+}
+.dr-wide {
+  grid-column: 1 / -1;
+}
+.dr-input,
+.dr-select {
+  min-height: var(--m-control-lg);
+  border-radius: var(--m-radius);
+  border: 1px solid var(--m-line-strong);
+  background: var(--input-surface);
+  padding: 0 12px;
+  font: var(--t-body);
+  color: var(--m-ink);
+  width: 100%;
+  min-width: 0;
+  appearance: none;
+  caret-color: var(--m-ink);
+}
+.dr-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  text-align: left;
+}
+.dr-select svg {
+  color: var(--m-ink-2);
+}
+.dr-select:active {
+  background: var(--m-press);
+}
+.dr-error {
+  display: flex;
+  gap: 6px;
+  align-items: start;
+  overflow-wrap: anywhere;
+  font: var(--t-secondary);
+  color: var(--destructive);
+  margin-top: -6px;
+}
+.dr-filter > .dr-wide {
+  margin-top: 12px;
+}
+.dr-filter > .dr-error {
+  margin-top: 6px;
+}
+.dr-filters .m-scroll {
+  scroll-padding-block: 16px;
+}
+.dr-filter :is(.dr-input, .dr-select)[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+
+.dr-filter-help {
+  display: none;
+  color: var(--destructive);
+  margin-top: 4px;
+}
+.dr-filter .dr-select,
+.dr-filter .dr-input {
+  line-height: min(1.5rem, 46px);
+}
+.dr-error svg {
+  margin-top: 0.125rem;
+}
+.dr-option > span svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.dr-filter .dr-select svg,
+.dr-filter .dr-link svg,
+.dr-filter .dr-error svg,
+.dr-form > .dr-button svg {
+  width: 1rem;
+  height: 1rem;
+}
+html[data-input="keyboard"] .dr-filter .dr-input.m-focus-field:focus {
+  border-color: transparent;
+  box-shadow: none;
+  outline: 2px solid var(--m-ink-2);
+  outline-offset: -2px;
+}
+html[data-input="keyboard"] .dr-filter .dr-input[aria-invalid="true"]:focus {
+  outline-color: var(--destructive);
+}
+@container dr-settings (width < 19rem) {
+  .dr-form .dr-filter {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dr-filter-help {
+    display: block;
+  }
+  .dr-filter > label + label {
+    margin-top: 12px;
+  }
+  .dr-filter .dr-link {
+    min-height: var(--m-hit);
+  }
+  :root[data-platform="android"] .dr-columns .f-appbar {
+    height: auto;
+    min-height: var(--m-appbar);
+    padding-block: 4px;
+  }
+  :root[data-platform="android"] .dr-columns .ab-title {
+    height: auto;
+  }
+  :root[data-platform="android"] .dr-columns .ab-title b > span {
+    white-space: normal;
+  }
+}

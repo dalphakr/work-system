@@ -3,7 +3,7 @@ import {
   formatDataContextLocation,
 } from "@work-system/protocol/context";
 import { type CommandContext, CommandError } from "../../registry.ts";
-import { type Channel, requireThread } from "../conversations/access.ts";
+import { type Channel, readThread } from "../conversations/access.ts";
 import { loadPosts } from "./data.ts";
 import { evidencePreview } from "./evidence-text.ts";
 import { project } from "./grounded-memory.ts";
@@ -24,6 +24,7 @@ import {
 import {
   attr,
   digest,
+  earlierBylines,
   excerpts,
   type Piece,
   pieceContent,
@@ -53,14 +54,16 @@ async function earlierFrame(
   id: string,
   readable: Options["readable"],
   excluded: ReadonlySet<string>,
+  excludePrivateThreads?: boolean,
 ) {
-  const target = await requireThread(ctx, id);
+  const target = await readThread(ctx, id, excludePrivateThreads);
   if (target.channelId !== channel.id) stale();
   const { cached } = await channelSnapshot(ctx, channel, excluded);
   const source = await frame(ctx, channel, target, {
     requested: preceding,
     excluded,
     readable,
+    excludePrivateThreads,
     coveredUntil: cached?.coveredUntil?.toISOString(),
   });
   if (!source) stale();
@@ -109,6 +112,7 @@ async function editedPrefix(
     holder.threadId,
     publicOnly,
     f.excluded,
+    f.excludePrivateThreads,
   );
   checks.push(source);
   const material = (
@@ -122,7 +126,7 @@ async function editedPrefix(
   // Resolve each source before combining the change records. A Markdown
   // definition in one post must never authorize a label in another post.
   const updated = material.filter((p) => changes.changed.includes(p));
-  await projectPieces(ctx, updated, f.readable?.source, f.excluded);
+  await projectPieces(ctx, updated, f.policy, f.excluded);
   const appended = renderChanges(changes);
   const piece = wrapped(
     `<edited_preceding thread="${attr(holder.threadId)}" edited_at="${holder.updatedAt.toISOString()}">\n`,
@@ -187,6 +191,7 @@ async function editedPrefix(
       holder.threadId,
       f.readable,
       f.excluded,
+      f.excludePrivateThreads,
     );
     checks.push(inherited);
     prior.push(...inherited.slices);
@@ -262,6 +267,7 @@ type PartOptions = Partial<Options> & {
   budget?: number;
   viewing?: boolean;
   preview?: boolean;
+  bylines?: boolean;
   allowWork?: boolean;
 };
 export async function parts(
@@ -277,7 +283,9 @@ export async function parts(
     requested: input.requested ?? allParts,
     excluded: input.excluded ?? new Set(),
   };
-  const target = threadId ? await requireThread(ctx, threadId) : undefined;
+  const target = threadId
+    ? await readThread(ctx, threadId, options.excludePrivateThreads)
+    : undefined;
   if (target && target.channelId !== channel.id)
     throw new CommandError("not_found", "Thread not found.", 404);
   const main = await frame(ctx, channel, target, options);
@@ -396,12 +404,7 @@ export async function parts(
       if (version !== digest([cached, location])) stale();
     }
     await validateFrames(ctx, checks);
-    await validateProjection(
-      ctx,
-      delivered,
-      options.readable?.source,
-      primaryLocation,
-    );
+    await validateProjection(ctx, delivered, main.policy, primaryLocation);
   };
   const pieces = [
     ...primary.result.preceding,
@@ -425,7 +428,7 @@ export async function parts(
     completeFrames(pieces).frames.apply(pieces);
   // All roles use the same authorized text before sizing, packing and
   // computing the receipt. Shared headers retain their own raw proofs.
-  await projectPieces(ctx, pieces, options.readable?.source, options.excluded);
+  await projectPieces(ctx, pieces, main.policy, options.excluded);
   const restricted = new Set(
     checks.flatMap((f) =>
       f.posts.filter((p) => !p.public && !p.deletedAt).map((p) => p.id),
@@ -503,6 +506,10 @@ export async function parts(
   }
   return {
     ...primary,
+    bylines:
+      input.bylines && !primary.edited
+        ? earlierBylines(primary.material, main.posts)
+        : undefined,
     location,
     validate,
     sensitive:
@@ -528,6 +535,7 @@ export async function precedingMaterial(
   channel: Channel,
   threadId: string,
   deadline: number,
+  excludePrivateThreads?: boolean,
 ) {
   const source = await earlierFrame(
     ctx,
@@ -535,6 +543,7 @@ export async function precedingMaterial(
     threadId,
     publicOnly,
     new Set(),
+    excludePrivateThreads,
   );
   const data = await materialize(ctx, source, deadline, {
     budget: 120000,

@@ -150,6 +150,7 @@ export const entityLink = z.strictObject({
   key: z.array(z.string()).min(1).max(32),
 });
 const rowRequest = original.extend({
+  excludePrivateThreads: z.boolean().optional(),
   entityLink: entityLink.optional(),
   includeEditSource: z.literal(true).optional(),
   schema: columnName,
@@ -248,7 +249,10 @@ export const tableCommands = {
     name: "table.list",
     description:
       "List tables and views in a database schema, as a data branch has them when one is given",
-    input: structureRead.extend({ schema: z.string().min(1) }),
+    input: structureRead.extend({
+      schema: z.string().min(1),
+      excludePrivateThreads: z.boolean().optional(),
+    }),
     output: z.object({ tables: z.array(table) }),
     agentReadable: true,
   }),

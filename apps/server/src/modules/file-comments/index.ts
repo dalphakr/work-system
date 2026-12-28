@@ -17,7 +17,7 @@ import {
   CommandError,
   type Registry,
 } from "../../registry.ts";
-import { visiblePost } from "../conversations/access.ts";
+import { sharedBranch, visiblePost } from "../conversations/access.ts";
 import {
   type PostInput,
   postedAt,
@@ -89,7 +89,8 @@ export function register(registry: Registry) {
     }
     return { channelId };
   });
-  registry.register(fileCommentCommands.get, async (file, ctx) => {
+  registry.register(fileCommentCommands.get, async (input, ctx) => {
+    const { excludePrivateThreads, ...file } = input;
     const project = await requireProject(ctx, file.projectId);
     const pathState = await readDefaultPathState(ctx, file);
     const canPost =
@@ -107,15 +108,25 @@ export function register(registry: Registry) {
     if (!row) return empty;
     const visible = and(
       eq(threads.channelId, row.channelId),
-      isNull(threads.parentThreadId),
       isNull(threads.deletedAt),
       visiblePost(ctx.actor.memberId),
+      sharedBranch(excludePrivateThreads),
     );
+    const root = and(visible, isNull(threads.parentThreadId));
     const [total] = await ctx.db
       .select({ value: count() })
       .from(threads)
-      .where(visible);
-    if (!total?.value) return empty;
+      .where(root);
+    if (!total?.value) {
+      // FC-11 counts live roots. A deleted root can still lead to a visible
+      // reply (T-22). Keep its channel reachable without restoring the quote.
+      const [survivor] = await ctx.db
+        .select({ id: threads.id })
+        .from(threads)
+        .where(visible)
+        .limit(1);
+      return survivor ? { ...empty, channelId: row.channelId } : empty;
+    }
     const anchors = await ctx.db
       .select({
         threadId: threads.id,
@@ -130,7 +141,7 @@ export function register(registry: Registry) {
         fileCommentAnchors,
         eq(fileCommentAnchors.threadId, threads.id),
       )
-      .where(visible)
+      .where(root)
       .orderBy(asc(postedAt), asc(threads.createdAt), asc(threads.id));
     return {
       channelId: row.channelId,

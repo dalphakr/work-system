@@ -4,17 +4,19 @@ import {
   threadReads,
   threads,
 } from "@work-system/db/schema/conversations";
-import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { delegatedRead } from "../../delegated-posts.ts";
 import { postedAt } from "../../post-times.ts";
 import type { CommandContext } from "../../registry.ts";
 import {
   missing,
-  requireThread,
+  readThread,
+  sharedBranch,
   type Thread,
   visibleNotification,
   visiblePost,
 } from "./access.ts";
+import type { InboxFilter } from "./scope.ts";
 
 // Old mentions have no origin. If the post was edited, read them in its detail.
 const editMention = sql`(${notifications.type} = 'mention' and coalesce(
@@ -33,7 +35,11 @@ const detailNotice = or(
 );
 // Aggregated reactions and run notices may change in place. A receipt identifies the observed row version.
 const noticeKey = sql<string>`md5(${notifications.id} || ':' || ${notifications}.xmin::text)`;
-function detailTargets(ctx: CommandContext, threadId: string) {
+function detailTargets(
+  ctx: CommandContext,
+  threadId: string,
+  filter?: InboxFilter,
+) {
   const answers = ctx.db
     .select({ id: agentRuns.answerId })
     .from(agentRuns)
@@ -46,6 +52,8 @@ function detailTargets(ctx: CommandContext, threadId: string) {
   return and(
     eq(notifications.userId, ctx.actor.memberId),
     eq(notifications.read, false),
+    sharedBranch(filter?.excludePrivateThreads),
+    filter?.excludeRunEvents ? ne(notifications.type, "agent_run") : undefined,
     or(
       eq(notifications.threadId, threadId),
       and(
@@ -64,12 +72,16 @@ function detailTargets(ctx: CommandContext, threadId: string) {
     detailNotice,
   );
 }
-export async function detailNoticeKeys(ctx: CommandContext, threadId: string) {
+export async function detailNoticeKeys(
+  ctx: CommandContext,
+  threadId: string,
+  filter?: InboxFilter,
+) {
   const rows = await ctx.db
     .select({ key: noticeKey })
     .from(notifications)
     .innerJoin(threads, eq(threads.id, notifications.threadId))
-    .where(detailTargets(ctx, threadId))
+    .where(detailTargets(ctx, threadId, filter))
     .orderBy(notifications.id);
   return rows.map((r) => r.key);
 }
@@ -106,8 +118,9 @@ export async function markThreadRead(
   threadId: string,
   lastVisibleReplyId?: string | null,
   keys?: string[],
+  filter?: InboxFilter,
 ) {
-  const root = await requireThread(ctx, threadId);
+  const root = await readThread(ctx, threadId, filter?.excludePrivateThreads);
   const children = and(
     eq(threads.parentThreadId, root.id),
     eq(threads.channelId, root.channelId),
@@ -170,14 +183,14 @@ export async function markThreadRead(
   const observed =
     keys ??
     (lastVisibleReplyId === undefined
-      ? await detailNoticeKeys(ctx, root.id)
+      ? await detailNoticeKeys(ctx, root.id, filter)
       : []);
   const detailIds = observed.length
     ? ctx.db
         .select({ id: notifications.id })
         .from(notifications)
         .innerJoin(threads, eq(threads.id, notifications.threadId))
-        .where(detailTargets(ctx, root.id))
+        .where(detailTargets(ctx, root.id, filter))
     : undefined;
   const match = or(
     posted ? inArray(notifications.id, posted) : undefined,

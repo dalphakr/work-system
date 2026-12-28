@@ -1,0 +1,242 @@
+.fr-code {
+  min-width: 100%;
+  width: max-content;
+  padding: 8px 0 calc(20px + var(--bottom));
+  font: 0.8125rem / 1.25rem var(--m-mono);
+  tab-size: 2;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.fr-code[data-wrap] {
+  width: auto;
+}
+.fr-code-line {
+  display: flex;
+  min-height: 1.25rem;
+}
+.fr-line-number {
+  position: sticky;
+  left: 0;
+  flex: none;
+  padding-right: 12px;
+  text-align: right;
+  color: var(--m-ink-2);
+  background: var(--m-canvas);
+  font-variant-numeric: tabular-nums;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.fr-line-source {
+  white-space: pre;
+  padding-right: var(--m-gutter);
+  flex: 1;
+}
+.fr-code[data-wrap] .fr-line-source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.fr-code[data-wrap] .fr-chunk:not(:has([data-target])) {
+  content-visibility: auto;
+}
+.fr-offscreen {
+  white-space: pre;
+  overflow: hidden;
+  height: 100%;
+  padding-left: 44px;
+}
+.fr-code[data-wrap] .fr-offscreen {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fr-quoted {
+  display: inline-block;
+  vertical-align: top;
+  max-width: 100%;
+  text-indent: 0;
+}
+.fr-code-line[data-comment] {
+  color: var(--m-ink-2);
+}
+.fr-code-line[data-target],
+.fr-code-line[data-target] .fr-line-number {
+  background: var(--m-fill);
+}
+.fr-code-line[data-target] .fr-line-number {
+  color: var(--m-ink);
+  box-shadow: inset 2px 0 0 var(--m-ink);
+}
+.m-file-document {
+  padding: 12px var(--m-gutter) calc(24px + var(--bottom));
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.m-file-document .m-markdown .work-markdown-body {
+  font: var(--t-body);
+  color: var(--m-ink);
+}
+.m-file-document .work-markdown-body > * {
+  margin: 0;
+}
+.m-file-document .work-markdown-body > * + * {
+  margin-top: 12px;
+}
+.m-file-document .m-markdown .work-markdown-body h1 {
+  font: 600 1.625rem / 2rem var(--m-font);
+  letter-spacing: -0.02em;
+}
+.m-file-document .m-markdown .work-markdown-body h2 {
+  font: var(--t-title);
+  letter-spacing: -0.015em;
+  margin-top: 28px;
+}
+.m-file-document .m-markdown .work-markdown-body h3 {
+  font: var(--t-heading);
+  margin-top: 24px;
+}
+.m-file-document .work-markdown-body > :is(h1, h2, h3):first-child {
+  margin-top: 0;
+}
+.m-file-document .work-markdown-body :is(h1, h2, h3) + * {
+  margin-top: 8px;
+}
+.m-file-document .work-markdown-body :is(ul, ol) {
+  padding-left: 22px;
+  display: grid;
+  gap: 4px;
+}
+.m-file-document .work-markdown-body ul.contains-task-list {
+  list-style: none;
+  padding-left: 0;
+  gap: 0;
+}
+.m-file-document .work-markdown-body li.task-list-item {
+  display: block;
+  position: relative;
+  margin: 0;
+  padding: 5px 0 5px calc(0.875em + 8px);
+}
+.m-file-document .work-markdown-body li.task-list-item input[type="checkbox"] {
+  position: absolute;
+  left: 0;
+  top: calc(5px + 0.3125em);
+  width: 0.875em;
+  height: 0.875em;
+  margin: 0;
+  opacity: 1;
+  color: var(--m-ink-2);
+  pointer-events: none;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+}
+.m-file-document .work-markdown-body li.task-list-item input:checked::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  background: currentColor;
+  clip-path: polygon(4% 51%, 18% 37%, 39% 58%, 82% 15%, 96% 29%, 39% 86%);
+}
+.m-file-document .work-markdown-body li.task-list-item:has(> input:checked) {
+  color: var(--m-ink-2);
+}
+.m-file-document .work-markdown-body a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--m-ink-2);
+  text-underline-offset: 3px;
+}
+.m-file-document .work-markdown-body code {
+  font: 0.875rem / 1.25rem var(--m-mono);
+  background: var(--m-fill);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.m-file-document
+  .m-markdown
+  .work-markdown-body
+  :is(pre, .work-markdown-table) {
+  margin-inline: calc(var(--m-gutter) * -1);
+  padding-inline: var(--m-gutter);
+  max-width: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.m-file-document .work-markdown-body pre {
+  padding-block: 12px;
+  background: var(--m-fill);
+  font: 0.8125rem / 1.25rem var(--m-mono);
+}
+.m-file-document .work-markdown-body pre code {
+  background: none;
+  padding: 0;
+  font: inherit;
+}
+.m-file-document .work-markdown-body blockquote {
+  border-left: 2px solid var(--m-line-strong);
+  padding-left: 12px;
+  color: var(--m-ink-2);
+}
+.m-file-document .work-markdown-table table {
+  border-collapse: collapse;
+  font: var(--t-secondary);
+  min-width: 100%;
+}
+.m-file-document .work-markdown-table :is(th, td) {
+  text-align: left;
+  padding: 9px 16px 9px 0;
+  border: 0;
+  border-bottom: 1px solid var(--m-line);
+  white-space: nowrap;
+}
+.m-file-document .work-markdown-table th {
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+  border-bottom-color: var(--m-line-strong);
+}
+/* GFM alignment is emitted as inline text-align by the Markdown renderer. */
+.m-file-document
+  .work-markdown-table
+  :is(th, td):is([align="right"], [style*="text-align: right"]) {
+  text-align: right;
+  padding-right: 0;
+  padding-left: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.m-file-document .m-markdown button.m-attachment:has(img) {
+  width: 100%;
+  border: 0;
+  border-radius: var(--m-radius);
+  background: var(--m-fill);
+}
+.m-file-document .work-markdown-body img {
+  display: block;
+  width: 100%;
+  max-height: none;
+  border-radius: var(--m-radius);
+  background: var(--m-fill);
+}
+.m-file-document .work-markdown-body figcaption {
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+  margin-top: 6px;
+}
+
+.m-file-document .work-markdown-body [data-slot="file-mention-chip"] {
+  height: auto;
+  min-height: 26px;
+  padding: 3px 8px 3px 6px;
+  gap: 6px;
+  font: var(--t-label);
+  background: var(--m-fill);
+  border-radius: 6px;
+}
+.m-file-document [data-slot="file-mention-chip"] svg {
+  width: 16px;
+  height: 16px;
+}
+.m-file-document .work-markdown-body img {
+  border: 1px solid var(--m-line);
+}

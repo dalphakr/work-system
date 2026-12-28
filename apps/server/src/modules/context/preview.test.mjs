@@ -34,7 +34,13 @@ test("the member preview opt-in does not change the delegated tool schema", () =
   const server = registry.commands.get(getThread.name).definition.input;
   assert.deepEqual(
     toSchema(server),
-    toSchema(getThread.input.omit({ preview: true })),
+    toSchema(
+      getThread.input.omit({
+        preview: true,
+        summariesOnly: true,
+        excludePrivateThreads: true,
+      }),
+    ),
   );
   assert.equal(server.parse({ ...input, preview: true }).preview, true);
 });

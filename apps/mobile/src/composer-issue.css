@@ -1,0 +1,296 @@
+.m-compose-issue-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.m-issue-fields {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 4px 8px 0;
+  font: var(--t-label);
+}
+.m-issue-field {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-width: var(--m-hit);
+  min-height: var(--m-hit);
+  padding: 4px 14px;
+  border-radius: 999px;
+  font: inherit;
+  color: var(--m-ink);
+  text-align: center;
+}
+.m-issue-field::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 4px;
+  border-radius: inherit;
+  background: var(--m-canvas);
+}
+.m-issue-field svg {
+  width: min(1rem, 24px);
+  height: min(1rem, 24px);
+  color: var(--m-ink-nav);
+}
+.m-issue-field[data-unset] {
+  color: var(--m-ink-2);
+}
+.m-issue-field input[type="date"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  opacity: 0;
+}
+.m-short-priority,
+.m-issue-fields[data-fit="icons"] button .m-issue-value,
+.m-issue-fields[data-fit="tight"] .m-issue-value:has(+ .m-short-priority),
+.m-issue-fields[data-fit="priority-icon"]
+  .m-issue-field:first-child
+  .m-issue-value {
+  display: none;
+}
+.m-issue-fields[data-fit="tight"] .m-short-priority {
+  display: inline;
+}
+.m-issue-fields:not([data-fit="full"]) .m-issue-field {
+  padding-inline: 11px;
+  gap: 4px;
+}
+.m-mirror-held {
+  flex: 0 0 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 2px 8px 4px;
+  font: var(--t-secondary);
+  color: color-mix(in srgb, var(--m-ink-2) 84%, var(--m-ink));
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.m-mirror-held svg {
+  width: 18px;
+  height: 16px;
+  margin-top: calc((1lh - 16px) / 2);
+}
+.m-mirror-held :where(span[aria-hidden]) {
+  display: none;
+}
+.m-issue-fields[data-fit="paired"] {
+  display: grid;
+  grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+  padding: 0 4px;
+}
+.m-issue-fields[data-fit="paired"] .m-issue-field {
+  padding-inline: 9px;
+  line-height: min(1.25rem, 36px);
+  overflow-wrap: anywhere;
+}
+:where(.m-issue-fields[data-fit="paired"]) .m-issue-field svg {
+  width: 20px;
+  height: 20px;
+}
+html[data-input="keyboard"] .m-issue-field:has(input:focus) {
+  outline: 2px solid var(--m-focus-halo);
+  outline-offset: -2px;
+}
+.m-issue-fields:is([data-fit="priority-icon"], [data-fit="icons"])
+  .m-issue-field:first-child,
+.m-issue-fields[data-fit="icons"] button.m-issue-field {
+  width: var(--m-hit);
+  padding-inline: 4px;
+}
+.m-issue-fields[data-fit="paired"] .m-issue-field:first-child {
+  padding-inline: 8px;
+}
+:where(.m-issue-fields[data-fit="paired"]) .m-issue-field:first-child svg {
+  display: none;
+}
+.m-issue-fields[data-fit="paired"] .m-issue-field:first-child[data-unset] {
+  color: var(--m-ink-nav);
+}
+.m-issue-fields[data-fit="paired"] label.m-issue-field {
+  justify-self: start;
+  max-width: 100%;
+  padding-inline: 12px;
+}
+.m-issue-fields[data-fit="paired"] label.m-issue-field[data-unset] {
+  padding-inline: 7px;
+}
+.m-issue-fields[data-fit="paired"] .m-mirror-held {
+  grid-column: 1 / -1;
+}
+.m-compose[data-compact-tools] .m-mirror-held {
+  position: relative;
+  font: var(--t-caption);
+  font-weight: 400;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+}
+.m-compose[data-compact-tools]
+  .m-issue-fields[data-fit="paired"]
+  .m-mirror-held {
+  grid-column: 2;
+}
+:where(.m-compose)[data-compact-tools] .m-mirror-held svg {
+  display: none;
+}
+.m-compose[data-compact-tools] .m-mirror-held :where(span:not([aria-hidden])) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.m-compose[data-compact-tools] .m-mirror-held :where(span[aria-hidden]) {
+  display: inline;
+}
+.m-issue-choice,
+.m-issue-choices > button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  gap: var(--m-gap);
+  overflow-wrap: anywhere;
+}
+.m-issue-choices > button {
+  padding: 6px var(--m-gutter);
+  min-height: 52px;
+  font: var(--t-row);
+  color: var(--m-ink);
+}
+.m-issue-choices small,
+.m-issue-editor .m-issue-guidance,
+.m-issue-empty {
+  display: block;
+  color: var(--m-ink-2);
+  font: var(--t-secondary);
+}
+.m-issue-choices small {
+  text-wrap: balance;
+}
+.m-issue-status > button > svg:first-child {
+  width: min(1.25rem, 30px);
+  height: min(1.25rem, 30px);
+}
+.m-issue-choices .m-no-assignee {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px dashed var(--m-line-strong);
+  border-radius: 50%;
+  color: var(--m-ink-nav);
+}
+.m-issue-empty {
+  padding: 12px var(--m-gutter);
+}
+.m-issue-people .f-searchrow {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding: 0 var(--m-gutter) 8px;
+  background: var(--m-raised);
+}
+.m-issue-people > button {
+  scroll-margin-block-start: calc(var(--m-hit) + 8px);
+}
+.m-sheet:not(.f-dialog):has(
+  .m-sheet-body:not([hidden]) > .m-issue-people .f-searchrow:focus-within
+),
+.m-sheet-panel:has(
+  .m-sheet-body:not([hidden]) > .m-issue-people .f-searchrow:focus-within
+) {
+  max-height: calc(100dvh - var(--top) - 10px);
+  height: calc(100dvh - var(--top) - 10px);
+}
+.m-sheet-body.fade-end:has(
+  > :is(.m-issue-choices, .m-issue-calendar, .m-issue-entry)
+) {
+  mask-image: none;
+}
+.m-sheet-panel:has(
+    > .m-sheet-body:not([hidden]) > :is(.m-issue-choices, .m-issue-calendar)
+  )
+  > header
+  h2 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.m-issue-calendar {
+  padding-inline: 12px;
+}
+.m-issue-month {
+  display: flex;
+  align-items: center;
+  padding-left: 4px;
+}
+.m-issue-month b {
+  flex: 1;
+  font: var(--t-row);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.m-issue-days {
+  min-inline-size: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  row-gap: 2px;
+}
+.m-issue-days > span {
+  min-height: 28px;
+  display: grid;
+  place-items: center;
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+.m-issue-days button {
+  min-height: 44px;
+  width: min(44px, 100%);
+  justify-self: center;
+  border-radius: 50%;
+  font: var(--t-row);
+  color: var(--m-ink);
+}
+.m-issue-choices > button:active {
+  background: var(--m-press-raised);
+}
+.m-issue-choices > button > span:not(.f-avatar, .m-no-assignee) {
+  min-width: 0;
+  flex: 1;
+}
+.m-issue-days button[aria-current="date"] {
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--m-ink-2);
+}
+.m-issue-days button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: none;
+}
+.m-issue-clear {
+  min-height: var(--m-hit);
+  padding: 0 var(--m-gutter);
+  margin: 4px 0 0 -12px;
+  font: var(--t-label);
+}
+:root[data-platform="ios"] .m-sheet.f-dialog .m-issue-notice .dlg-actions {
+  flex-direction: column;
+}
+:root[data-platform="ios"] .m-issue-notice .dlg-actions button {
+  flex: none;
+  width: 100%;
+}
+:root[data-platform="ios"] .m-issue-notice .dlg-actions .m-issue-view {
+  font-weight: 600;
+}

@@ -6,14 +6,15 @@ import { and, desc, eq, exists, isNull, notExists, or, sql } from "drizzle-orm";
 import { delegatedRead } from "../../delegated-posts.ts";
 import type { Registry } from "../../registry.ts";
 import { requireProject } from "../projects/access.ts";
-import { requireThread, visiblePost } from "./access.ts";
+import { readThread, sharedBranch, visiblePost } from "./access.ts";
 import { readableFileMentions } from "./file-mention-records.ts";
 import { scope } from "./scope.ts";
 import { threadViews } from "./views.ts";
 
 export function registerFileMentions(registry: Registry) {
-  registry.register(c.listFiles, async ({ threadId }, ctx) => {
-    const root = await requireThread(ctx, threadId);
+  registry.register(c.listFiles, async (input, ctx) => {
+    const { threadId, excludePrivateThreads } = input;
+    const root = await readThread(ctx, threadId, excludePrivateThreads);
     const access = delegatedRead(ctx);
     await access?.require(root.id);
     const rows = await ctx.db
@@ -29,6 +30,7 @@ export function registerFileMentions(registry: Registry) {
         and(
           eq(channels.id, root.channelId),
           visiblePost(ctx.actor.memberId),
+          sharedBranch(excludePrivateThreads),
           isNull(threads.deletedAt),
           ctx.pluginPosts,
           or(eq(threads.id, root.id), sql`${root.id}=any(${threads.path})`),
@@ -69,7 +71,8 @@ export function registerFileMentions(registry: Registry) {
       ),
     };
   });
-  registry.register(c.fileMentions, async ({ projectId, path }, ctx) => {
+  registry.register(c.fileMentions, async (input, ctx) => {
+    const { projectId, path, excludePrivateThreads } = input;
     await requireProject(ctx, projectId);
     // Older posts and body writers outside thread.update may have no current
     // index. Resolve those only when their body can contain a file reference.
@@ -111,7 +114,7 @@ export function registerFileMentions(registry: Registry) {
       .innerJoin(channels, eq(channels.id, threads.channelId))
       .where(
         and(
-          await scope(ctx),
+          await scope(ctx, { excludePrivateThreads }),
           or(
             exists(target),
             and(
@@ -144,6 +147,7 @@ export function registerFileMentions(registry: Registry) {
       threads: await threadViews(
         ctx,
         hits.map((r) => r.thread),
+        { excludePrivateThreads },
       ),
     };
   });

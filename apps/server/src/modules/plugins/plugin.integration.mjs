@@ -41,6 +41,7 @@ import {
 import { builtinExtensions } from "@work-system/plugin-runtime";
 import { pluginCommands } from "@work-system/protocol/plugins";
 import { fileCommands } from "@work-system/protocol/projects";
+import { isCustomFilePath } from "@work-system/protocol/server-preview";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { context } from "../../context.ts";
@@ -3318,6 +3319,29 @@ test("immutable releases, real sandbox and caller-scoped MCP bridge", {
   });
   const textEditor = (await builtins()).find((p) => p.name === "text-editor");
   assert.ok(textEditor);
+  // Only a server-bundled registration is transparent to GitHub text preview.
+  // A package with the very same name, path, types and release remains custom.
+  await db.transaction(async (tx) => {
+    const ctx = context(tx, member);
+    const check = async (custom) => {
+      const types = await listActiveFileTypes(ctx, { forProjectPreview: true });
+      for (const path of ["src/main.ts", "video/intro.VTT", "notes.txt"])
+        assert.equal(isCustomFilePath(types, path), custom, path);
+    };
+    await check(false);
+    const setType = (sourceType) =>
+      tx
+        .update(plugins)
+        .set({ sourceType })
+        .where(eq(plugins.id, textEditor.id));
+    await setType("package");
+    await check(true);
+    await setType("bundled");
+    assert.equal(
+      isCustomFilePath(await listActiveFileTypes(ctx), "video/intro.vtt"),
+      true,
+    );
+  });
   for (const args of [{ attachmentId: textId }, plain]) {
     assert.deepEqual(await call(owner, "plugin.resolveAttachment", args), {
       viewer: {

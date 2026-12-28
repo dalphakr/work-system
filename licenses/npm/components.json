@@ -12969,7 +12969,7 @@
     "notices": {
       "LICENSE": "417c6c9f11c44a2e16b4"
     },
-    "scope": "development",
+    "scope": "runtime",
     "sha256": "0a84d56d5f62eacd2877fc9bd3d760cf69766a343208a9377e3680e7cb731c0f",
     "source": "https://registry.npmjs.org/tldts-core/-/tldts-core-7.6.10.tgz",
     "version": "7.6.10"
@@ -12981,7 +12981,7 @@
     "notices": {
       "LICENSE": "417c6c9f11c44a2e16b4"
     },
-    "scope": "development",
+    "scope": "runtime",
     "sha256": "0f323a1d14a21383b68a9d4ac3c5774b8ccb0158f8c181427f5c6c85165296f8",
     "source": "https://registry.npmjs.org/tldts/-/tldts-7.6.10.tgz",
     "version": "7.6.10"

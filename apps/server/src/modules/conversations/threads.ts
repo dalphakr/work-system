@@ -54,10 +54,12 @@ import {
   findThread,
   hasVisibleContent,
   missing,
+  readThread,
   requireChannel,
   requireJoinedChannel,
   requireThread,
   shareDestination,
+  sharedBranch,
   type Thread,
   visibleChannel,
   visiblePost,
@@ -374,7 +376,7 @@ async function listPage(
   position: TimelinePosition<
     string,
     { threadId: string } | { eventId: string } | { at: string }
-  >,
+  > & { excludePrivateThreads?: boolean },
   limit: number,
   // 01 C-23: mixes the channel's sub-channel events into the page.
   withEvents = false,
@@ -398,7 +400,9 @@ async function listPage(
       : undefined;
   if (around && "eventId" in around && !eventAnchor) missing();
   const cursor =
-    cursorId && !eventAnchor ? await requireThread(ctx, cursorId) : null;
+    cursorId && !eventAnchor
+      ? await readThread(ctx, cursorId, position.excludePrivateThreads)
+      : null;
   if (cursor && cursor.channelId !== channelId) {
     if (!children) missing();
     const [included] = await ctx.db
@@ -520,7 +524,8 @@ async function listPage(
             children && and(isNotNull(children.id), publicChildRoot),
           ),
           visiblePost(ctx.actor.memberId),
-          hasVisibleContent(ctx.actor.memberId),
+          sharedBranch(position.excludePrivateThreads),
+          hasVisibleContent(ctx.actor.memberId, position.excludePrivateThreads),
           anchorPredicate,
           permitted,
           bound(side),
@@ -566,7 +571,7 @@ async function listPage(
   );
   for (const row of rows) if (row.event) readAccess?.record(row.event.threadId);
   const items = rows.flatMap((row) => row.thread ?? []);
-  const views = await threadViews(ctx, items);
+  const views = await threadViews(ctx, items, position);
   const broadcastReplies = parentId
     ? []
     : items.filter((t) => t.sendToChannel && t.parentThreadId);
@@ -786,7 +791,16 @@ export function registerThreads(
   registry.register(
     c.listThreads,
     async (
-      { channelId, before, after, around, limit, subChannels, row_anchor },
+      {
+        channelId,
+        before,
+        after,
+        around,
+        limit,
+        subChannels,
+        row_anchor,
+        excludePrivateThreads,
+      },
       ctx,
     ) => {
       const channel = await requireChannel(ctx, channelId);
@@ -796,7 +810,7 @@ export function registerThreads(
         ctx,
         channelId,
         null,
-        { before, after, around },
+        { before, after, around, excludePrivateThreads },
         limit,
         !row_anchor && subChannels === "events",
         subChannels === "threads" ? childFeedChannels(ctx, channel) : undefined,
@@ -804,13 +818,17 @@ export function registerThreads(
       );
     },
   );
-  registry.register(c.listReplies, async ({ threadId, before, limit }, ctx) => {
-    const t = await requireThread(ctx, threadId);
-    await delegatedRead(ctx)?.require(t.id);
-    return listPage(ctx, t.channelId, t.id, { before }, limit);
-  });
-  registry.register(c.getThread, async ({ threadId }, ctx) => {
-    const t = await requireThread(ctx, threadId);
+  registry.register(
+    c.listReplies,
+    async ({ threadId, limit, ...position }, ctx) => {
+      const t = await readThread(ctx, threadId, position.excludePrivateThreads);
+      await delegatedRead(ctx)?.require(t.id);
+      return listPage(ctx, t.channelId, t.id, position, limit);
+    },
+  );
+  registry.register(c.getThread, async (input, ctx) => {
+    const { threadId, excludePrivateThreads } = input;
+    const t = await readThread(ctx, threadId, excludePrivateThreads);
     const access = delegatedRead(ctx);
     await access?.require(t.id);
     const allowed = await access?.filter(
@@ -821,7 +839,7 @@ export function registerThreads(
           )
         : eq(threads.parentThreadId, t.id),
     );
-    const observed = await detailNoticeKeys(ctx, threadId);
+    const observed = await detailNoticeKeys(ctx, threadId, input);
     const ancestors = t.path.length
       ? await ctx.db
           .select()
@@ -833,27 +851,29 @@ export function registerThreads(
       : [];
     // The publish dialog counts live descendants. The disclosure in a public
     // thread counts the current reader's direct rows, just like listReplies.
-    const [privateReplies] = await ctx.db
-      .select({ total: count() })
-      .from(threads)
-      .where(
-        and(
-          eq(threads.channelId, t.channelId),
-          eq(threads.authorId, ctx.actor.memberId),
-          eq(threads.isPrivate, true),
-          allowed,
-          visiblePost(ctx.actor.memberId),
-          t.isPrivate
-            ? and(
-                isNull(threads.deletedAt),
-                sql`${t.id} = any(${threads.path})`,
-              )
-            : and(
-                eq(threads.parentThreadId, t.id),
-                hasVisibleContent(ctx.actor.memberId),
-              ),
-        ),
-      );
+    const [privateReplies] = excludePrivateThreads
+      ? []
+      : await ctx.db
+          .select({ total: count() })
+          .from(threads)
+          .where(
+            and(
+              eq(threads.channelId, t.channelId),
+              eq(threads.authorId, ctx.actor.memberId),
+              eq(threads.isPrivate, true),
+              allowed,
+              visiblePost(ctx.actor.memberId),
+              t.isPrivate
+                ? and(
+                    isNull(threads.deletedAt),
+                    sql`${t.id} = any(${threads.path})`,
+                  )
+                : and(
+                    eq(threads.parentThreadId, t.id),
+                    hasVisibleContent(ctx.actor.memberId),
+                  ),
+            ),
+          );
     const [inlineReview] = ancestors.some((row) => row.type === "pr")
       ? await ctx.db
           .select({ threadId: inlineComments.threadId })
@@ -882,10 +902,11 @@ export function registerThreads(
               ),
             )
         : [];
-    const [thread, ...ancestorViews] = await threadViews(ctx, [
-      t,
-      ...ancestors,
-    ]);
+    const [thread, ...ancestorViews] = await threadViews(
+      ctx,
+      [t, ...ancestors],
+      { excludePrivateThreads },
+    );
     if (!thread) throw new Error("Missing thread view.");
     return {
       ...(standalone && { standaloneDataPull: true as const }),
@@ -1096,8 +1117,9 @@ export function registerThreads(
       return threadView(ctx, share);
     },
   );
-  registry.register(c.listShares, async ({ threadId }, ctx) => {
-    await requireThread(ctx, threadId);
+  registry.register(c.listShares, async (input, ctx) => {
+    const { threadId, excludePrivateThreads } = input;
+    await readThread(ctx, threadId, excludePrivateThreads);
     await delegatedRead(ctx)?.require(threadId);
     const shares = await ctx.db
       .select()
@@ -1107,6 +1129,7 @@ export function registerThreads(
           eq(threads.sourceThreadId, threadId),
           isNull(threads.deletedAt),
           visiblePost(ctx.actor.memberId),
+          sharedBranch(excludePrivateThreads),
         ),
       )
       .orderBy(desc(threads.createdAt));
@@ -1116,6 +1139,7 @@ export function registerThreads(
     return threadViews(
       ctx,
       shares.filter((row) => visible.has(row.channelId)),
+      { excludePrivateThreads },
     );
   });
   registry.register(

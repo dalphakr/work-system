@@ -3,6 +3,7 @@ import {
   channelAgents,
   channelMembers,
   channels,
+  notifications,
   threads,
 } from "@work-system/db/schema/conversations";
 import {
@@ -12,31 +13,48 @@ import {
 import { dataChannelDisplay } from "@work-system/db/schema/table-comments";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { isDataChannel } from "@work-system/protocol/data-channels";
-import { and, eq, exists, isNull, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import {
   type CommandContext,
   CommandError,
   type Registry,
 } from "../../registry.ts";
-import { requireProject } from "../projects/access.ts";
+import { listProjects, requireProject } from "../projects/access.ts";
 import {
   dataChannelTarget,
   tableChannelTarget,
 } from "../structured-data/table-comments.ts";
 import {
   type Channel,
+  channelContributors,
+  channelProjection,
   channelView,
   denied,
   direct,
+  memberChannelReads,
   readableChannel,
+  recordedArchiveTimes,
   requireChannel,
+  unreadChannelNotification,
   visibleChannel,
+  visibleChannelTotals,
   visiblePost,
 } from "./access.ts";
 import { managesChannel, requireChannelManager } from "./channel-manager.ts";
 import { childFeedChannels } from "./child-feed.ts";
 import {
   isFirstProjectFolderChannel,
+  projectFolderMains,
   projectParentChannels,
 } from "./folder-main.ts";
 import { addGroupMembers, leaveGroup, updateGroup } from "./group-direct.ts";
@@ -243,29 +261,91 @@ export function registerChannels(registry: Registry) {
   );
 
   registry.register(c.listChannels, async ({ joinedOnly, archived }, ctx) => {
+    // Only ordinary rooms belong in this directory. listProjects uses the
+    // same visibility, membership and repository grants as readProject.
     const candidates = await ctx.db
       .select()
       .from(channels)
       .where(
         and(
           eq(channels.workspaceId, ctx.actor.workspaceId),
+          inArray(channels.type, ["workspace", "project"]),
           archived ? undefined : eq(channels.archived, false),
         ),
       )
       .orderBy(channels.folderPath, channels.createdAt, channels.id);
-    const result = [];
-    for (const channel of candidates) {
-      if (
-        channel.type === "file" ||
-        isDataChannel(channel.type) ||
-        direct(channel) ||
-        !(await visibleChannel(ctx.db, ctx.actor, channel.id))
+    const projects = new Map(
+      (candidates.some((c) => c.projectId)
+        ? [
+            ...(await listProjects(ctx, false, false)),
+            ...(await listProjects(ctx, true, false)),
+          ]
+        : []
+      ).map((project) => [project.id, project]),
+    );
+    const visible = candidates.filter(
+      (c) => !c.projectId || projects.has(c.projectId),
+    );
+    const reads = await memberChannelReads(ctx, visible);
+    const rooms = joinedOnly ? visible.filter((c) => reads.has(c.id)) : visible;
+    if (!rooms.length) return [];
+
+    // Use one array parameter, even for very large directories.
+    const roomIds = rooms.map((c) => c.id);
+    const archiveTimes = await recordedArchiveTimes(ctx, rooms);
+    const members = await ctx.db
+      .select({ id: channelMembers.channelId, total: count() })
+      .from(channelMembers)
+      .where(
+        sql`${channelMembers.channelId} = any(${sql.param(roomIds)}::text[])`,
       )
-        continue;
-      const view = await channelView(ctx, channel);
-      if (!joinedOnly || view.joined) result.push(view);
+      .groupBy(channelMembers.channelId);
+    const memberCounts = new Map(members.map((row) => [row.id, row.total]));
+    const mentions = await ctx.db
+      .select({
+        id: threads.channelId,
+        total: count(),
+        ...channelContributors(ctx),
+      })
+      .from(notifications)
+      .innerJoin(threads, eq(threads.id, notifications.threadId))
+      .where(
+        and(
+          sql`${threads.channelId} = any(${sql.param([...reads.keys()])}::text[])`,
+          unreadChannelNotification(ctx.actor.memberId, true),
+        ),
+      )
+      .groupBy(threads.channelId);
+    const visibleCount = await visibleChannelTotals(ctx, mentions);
+    const mentionCounts = new Map(
+      mentions.map((row) => [row.id, visibleCount(row)]),
+    );
+
+    // Resolve each folder against the full project, including unjoined rooms.
+    const folders = new Map<string, Set<string>>();
+    for (const room of rooms) {
+      if (room.type !== "project" || !room.projectId || room.archived) continue;
+      const paths = folders.get(room.projectId) ?? new Set<string>();
+      paths.add(room.folderPath);
+      folders.set(room.projectId, paths);
     }
-    return result;
+    const mains = new Set<string>();
+    for (const [id, paths] of folders) {
+      for (const main of await projectFolderMains(ctx, id, [...paths]))
+        mains.add(main.id);
+    }
+    return rooms.map((channel) => {
+      const read = reads.get(channel.id);
+      return channelProjection(ctx, channel, {
+        archivedAt: archiveTimes.get(channel.id),
+        member: read?.member,
+        project: channel.projectId ? projects.get(channel.projectId) : null,
+        isMain: mains.has(channel.id),
+        memberCount: memberCounts.get(channel.id) ?? 0,
+        unreadCount: read?.unreadCount ?? 0,
+        unreadNotifications: mentionCounts.get(channel.id) ?? 0,
+      });
+    });
   });
   registry.register(
     c.setSubChannelDisplay,

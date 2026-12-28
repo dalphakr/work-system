@@ -218,8 +218,24 @@ test("Channel and direct reply badges count eligible posts and respect muted not
   });
   const channelCount = (value) =>
     value.channels.find((row) => row.channelId === channelId).count;
+  // The batched channel directory and a single-channel read must use the
+  // same approved answers, including when the mobile filters are applied.
+  async function checkBadges(unreadCount, unreadNotifications) {
+    const list = await plain("channel.list", { joinedOnly: true });
+    const one = await plain("channel.get", { channelId });
+    for (const row of [one, list.find((item) => item.id === channelId)]) {
+      assert.equal(row.unreadCount, unreadCount);
+      assert.equal(row.unreadNotifications, unreadNotifications);
+    }
+    const filtered = await plain(summary, {
+      excludePrivateThreads: true,
+      excludeRunEvents: true,
+    });
+    assert.equal(channelCount(filtered), unreadCount);
+  }
   const prior = await member(summary);
   assert.equal(channelCount(prior), 1);
+  await checkBadges(1, 0);
   assert.ok(prior.unreadThreadIds.includes(run.root));
   assert.deepEqual(await plain(summary), prior);
   await f.call("thread.update", { threadId: source.id, body: "New decision" });
@@ -227,7 +243,7 @@ test("Channel and direct reply badges count eligible posts and respect muted not
   assert.ok(!after.unreadThreadIds.includes(run.root));
   assert.ok(!after.unreadChannelIds.includes(channelId));
   assert.equal(channelCount(after), 0);
-  assert.equal((await plain("channel.get", { channelId })).unreadCount, 0);
+  await checkBadges(0, 0);
   assert.deepEqual(await member(summary), prior);
   await member("channel.setNotificationLevel", { channelId, level: "muted" });
   await f.db.insert(notifications).values({
@@ -247,10 +263,7 @@ test("Channel and direct reply badges count eligible posts and respect muted not
   assert.equal(muted.notifications, 1);
   assert.equal(muted.dock, 0);
   assert.equal(channelCount(muted), 0);
-  assert.equal(
-    (await plain("channel.get", { channelId })).unreadNotifications,
-    0,
-  );
+  await checkBadges(0, 0);
   assert.ok(muted.unreadThreadIds.includes(run.root));
   assert.ok(!muted.unreadThreadIds.includes(run.answerId));
   assert.equal((await member(summary)).dock, 1);

@@ -31,6 +31,7 @@ import { threadLinkCounts } from "../projects/thread-link-counts.ts";
 import { rowAnchorViews } from "../structured-data/table-comments.ts";
 import {
   channelView,
+  sharedBranch,
   type Thread,
   visibleChannel,
   visiblePost,
@@ -39,8 +40,13 @@ import { bodyAttachmentStates } from "./attachments.ts";
 import { cloudAgentAuthors } from "./cloud-agent-access.ts";
 import { readableFileMentions } from "./file-mention-records.ts";
 import { threadReactionGroups } from "./reactions.ts";
+import type { InboxFilter } from "./scope.ts";
 
-export async function threadViews(ctx: CommandContext, rows: Thread[]) {
+export async function threadViews(
+  ctx: CommandContext,
+  rows: Thread[],
+  filter?: InboxFilter,
+) {
   if (!rows.length) return [];
   const access = delegatedRead(ctx);
   if (access) {
@@ -67,7 +73,11 @@ export async function threadViews(ctx: CommandContext, rows: Thread[]) {
     ctx,
     visibleRows.map((row) => row.id),
   );
-  const counts = await threadLinkCounts(ctx, visibleRows);
+  const counts = await threadLinkCounts(
+    ctx,
+    visibleRows,
+    filter?.excludePrivateThreads,
+  );
   const repliers = ctx.db
     .select({
       parentId: threads.parentThreadId,
@@ -92,6 +102,7 @@ export async function threadViews(ctx: CommandContext, rows: Thread[]) {
         inArray(threads.parentThreadId, ids),
         allowed,
         visiblePost(ctx.actor.memberId),
+        sharedBranch(filter?.excludePrivateThreads),
         isNull(threads.deletedAt),
         ne(threads.type, "activity"),
       ),
@@ -128,6 +139,7 @@ export async function threadViews(ctx: CommandContext, rows: Thread[]) {
   const replies = await ctx.db
     .select({
       id: ranked.parentId,
+      latest: sql<string>`max(${ranked.latest})`.mapWith(threads.createdAt),
       total: sql<number>`sum(${ranked.total})`.mapWith(Number),
       authorIds: sql<string[]>`array_to_json((array_agg(${ranked.authorId}
         order by ${ranked.latest} desc, ${ranked.authorId})
@@ -149,6 +161,7 @@ export async function threadViews(ctx: CommandContext, rows: Thread[]) {
       and(
         inArray(threads.sourceThreadId, ids),
         allowed,
+        sharedBranch(filter?.excludePrivateThreads),
         isNotNull(threads.publishedAt),
         isNull(threads.deletedAt),
       ),
@@ -238,6 +251,7 @@ export async function threadViews(ctx: CommandContext, rows: Thread[]) {
           and(
             inArray(threads.id, originalIds),
             visiblePost(ctx.actor.memberId),
+            sharedBranch(filter?.excludePrivateThreads),
           ),
         )
     : [];
@@ -349,6 +363,9 @@ export async function threadViews(ctx: CommandContext, rows: Thread[]) {
             }
           : null,
       replyCount: replyActivity?.total ?? 0,
+      ...(filter?.excludePrivateThreads && {
+        lastReplyAt: replyActivity?.latest ?? null,
+      }),
       replyAuthorIds: replyActivity?.authorIds ?? [],
       replyAuthors: (replyActivity?.authors ?? []).map(
         ({ authorId, cloudAgentId, githubAuthor, alias }) => ({

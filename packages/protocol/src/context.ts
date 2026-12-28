@@ -45,6 +45,15 @@ const target = z
   .object({ channelId: id.optional(), threadId: id.optional() })
   .refine((v) => !!(v.channelId || v.threadId), "Choose a channel or thread.");
 const date = z.iso.datetime({ offset: true });
+// The reader uses these boundaries only when the earlier context consists
+// entirely of authorized messages. Their Markdown remains in summary once.
+const byline = z.object({
+  threadId: id,
+  author: z.string().min(1),
+  postedAt: date,
+  codeUnits: z.number().int().positive(),
+});
+export type ContextByline = z.infer<typeof byline>;
 const part = z.enum(["preceding", "body", "following"]);
 // Longest saved summary per thread context part.
 const summaryLimits = { body: 2000, following: 3000, preceding: 24000 };
@@ -83,6 +92,11 @@ export const contextCursor = z.object({
     .max(32768)
     .regex(/^[A-Za-z0-9_-]+$/)
     .optional(),
+});
+const editTarget = z.object({
+  threadId: id,
+  part,
+  excludePrivateThreads: z.boolean().optional(),
 });
 const saved = z.object({
   summary: z.string(),
@@ -174,6 +188,9 @@ export const contextCommands = {
       "Read selected thread context, or pass excerpt for one bounded original Markdown page only. For shares keep threadId on the destination and put the original post ID in excerpt.sourceThreadId. Continue with the same IDs, version and nextOffset as offset.",
     input: z.object({
       threadId: id,
+      excludePrivateThreads: z.boolean().optional(),
+      // Client readers can request the editable Markdown without Agent envelopes.
+      summariesOnly: z.literal(true).optional(),
       parts: z.array(part).min(1).default(["preceding", "body", "following"]),
       // A member preview uses typed Markdown sections without delivery envelopes.
       preview: z.literal(true).optional(),
@@ -232,6 +249,7 @@ export const contextCommands = {
           .extend({
             sources: z.array(id),
             changesSinceEdit: z.number().int().nonnegative(),
+            bylines: z.array(byline).optional(),
           })
           .nullable()
           .optional(),
@@ -243,8 +261,8 @@ export const contextCommands = {
     name: "context.editThread",
     description: "Edit or reset a saved thread context part",
     input: z.union([
-      z
-        .object({ threadId: id, part, summary: z.string().trim().min(1) })
+      editTarget
+        .extend({ summary: z.string().trim().min(1) })
         .superRefine((value, issue) => {
           const limit = summaryLimits[value.part];
           if (value.summary.length > limit)
@@ -254,8 +272,17 @@ export const contextCommands = {
               message: `Keep the summary under ${limit} characters.`,
             });
         }),
-      // 04 8-14: Reset discards the edit and rebuilds the part.
-      z.object({ threadId: id, part, reset: z.literal(true) }),
+      // A confirmation can outlive the revision on screen. Keep the original
+      // desktop command, but never let an old server silently drop a guard.
+      editTarget.extend({
+        reset: z.union([
+          z.literal(true),
+          saved.extend({
+            editedBy: id,
+            summary: z.string().max(summaryLimits.preceding),
+          }),
+        ]),
+      }),
     ]),
     output: saved.nullable(),
   }),

@@ -69,6 +69,7 @@ import {
   registerDataQuery,
 } from "./modules/structured-data/query.ts";
 import { registerRdb } from "./modules/structured-data/rdb.ts";
+import { registerDocumentReader } from "./modules/structured-data/reader-document.ts";
 import {
   type RowOverlay,
   registerRowEdits,
@@ -140,6 +141,7 @@ export function makeRegistry(
         );
   };
   registerDocumentQuery(registry, current, rowOverlay, sqlAvailable);
+  registerDocumentReader(registry);
   registerEntities(registry, current);
   registerEntityDetail(registry, current, rowOverlay);
   registerMetricQuery(registry, current, rowOverlay, sqlAvailable);
@@ -221,6 +223,7 @@ function isCancellableSql(name: unknown) {
     name === "docQuery.run" ||
     name === "docQuery.runMetric" ||
     name === "docQuery.listDropdownOptions" ||
+    name === "reader.documentData" ||
     name === "plugin.runLocalDocumentMetric" ||
     name === "plugin.runLocalDocumentQuery" ||
     name === "plugin.listLocalDocumentDropdownOptions" ||

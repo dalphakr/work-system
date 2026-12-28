@@ -70,6 +70,10 @@ export async function projectLinks(
     projected.get(source) ?? { text: source, links: [] };
 }
 
-export async function excerptLinks(ctx: CommandContext, markdown: string) {
-  return (await projectLinks(ctx, [markdown]))(markdown);
+export async function excerptLinks(
+  ctx: CommandContext,
+  markdown: string,
+  policy?: SourcePolicy,
+) {
+  return (await projectLinks(ctx, [markdown], policy))(markdown);
 }

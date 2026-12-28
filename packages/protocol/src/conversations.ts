@@ -124,6 +124,8 @@ export const conversationChannel = z.object({
   isMain: z.boolean().optional(),
   joined: z.boolean(),
   archived: z.boolean(),
+  /** Recorded archive time, if known. Omitted for active channels. */
+  archivedAt: z.iso.datetime().optional(),
   unread: z.boolean(),
   lastReadAt: z.string().nullable(),
   lastReadCreatedAt: z.string().nullable().optional(),
@@ -291,6 +293,9 @@ export const threadLocationTarget = z.discriminatedUnion("kind", [
 export type ThreadLocationTarget = z.output<typeof threadLocationTarget>;
 
 export const feedThread = conversationThread.extend({
+  // A scoped feed can include direct-reply metadata without fetching the replies.
+  lastReplyAt: z.string().nullable().optional(),
+  unreadReplyCount: z.number().int().nonnegative().optional(),
   location: z.string(),
   locationTarget: threadLocationTarget.nullable().optional(),
   parentFirstLine: z.string().nullable(),
@@ -317,7 +322,17 @@ function command<N extends string, I extends z.ZodType, O extends z.ZodType>(
     agentReadable,
   });
 }
+// Narrow the query before paging. A client that does not display these rows
+// needs the same filter on the list, its count and its continuation cursor.
+const sharedPosts = {
+  excludePrivateThreads: z.boolean().optional(),
+};
+const inboxFilter = {
+  ...sharedPosts,
+  excludeRunEvents: z.boolean().optional(),
+};
 const page = {
+  ...sharedPosts,
   before: id.optional(),
   limit: z.number().int().min(1).max(100).default(50),
 };
@@ -343,7 +358,20 @@ export type ChannelEventItem = z.infer<typeof channelEventItem>;
 const timeline = z.object({
   threads: z.array(conversationThread),
   nextBefore: id.nullable(),
+  // Only around and after requests include this cursor.
+  nextAfter: id.nullable().optional(),
 });
+const replyPage = threadId
+  .extend({
+    ...page,
+    after: id.optional(),
+    around: z.strictObject({ threadId: id }).optional(),
+  })
+  .refine(
+    (value) =>
+      [value.before, value.after, value.around].filter(Boolean).length <= 1,
+    "Choose one of before, after, or around.",
+  );
 // 01 R-04, C-14: a channel timeline can open around an item or a time and
 // page toward newer items from there. Only one position is allowed.
 const channelPage = channelId
@@ -368,10 +396,7 @@ const channelPage = channelId
       [value.before, value.after, value.around].filter(Boolean).length <= 1,
     "Choose one of before, after, or around.",
   );
-// nextAfter is only sent for after and around requests, so clients that
-// predate it keep reading the same response.
 const channelTimeline = timeline.extend({
-  nextAfter: id.nullable().optional(),
   // Only for subChannels "events", oldest first like threads. nextBefore and
   // nextAfter then name the page's outermost thread or event.
   events: z.array(channelEventItem).optional(),
@@ -577,7 +602,7 @@ export const conversationCommands = {
   listFiles: command(
     "thread.listFiles",
     "List files mentioned in the accessible branch",
-    threadId,
+    threadId.extend(sharedPosts),
     z.object({
       files: z.array(
         z.object({
@@ -593,14 +618,14 @@ export const conversationCommands = {
   fileMentions: command(
     "file.listMentions",
     "List visible posts that directly mention a file",
-    z.object({ projectId: id, path: relativeFilePath }),
+    z.object({ projectId: id, path: relativeFilePath, ...sharedPosts }),
     z.object({ threads: z.array(conversationThread) }),
     true,
   ),
   followed: command(
     "thread.listFollowed",
     "List followed branches",
-    z.object({ ...paging, filter: readFilter }),
+    z.object({ ...paging, ...inboxFilter, filter: readFilter }),
     z.array(feedThread),
     true,
   ),
@@ -609,6 +634,7 @@ export const conversationCommands = {
     "List posts you sent",
     z.object({
       ...paging,
+      ...inboxFilter,
       before: sentCursor.optional(),
       privateOnly: z.boolean().optional(),
       channelId: id.optional(),
@@ -619,7 +645,7 @@ export const conversationCommands = {
   sentChannels: command(
     "thread.listSentChannels",
     "List readable channels with posts you sent",
-    z.object({}),
+    z.object(sharedPosts),
     z.array(z.object({ id, name: z.string() })),
     true,
   ),
@@ -630,6 +656,7 @@ export const conversationCommands = {
     "List saved posts",
     z.object({
       ...paging,
+      ...inboxFilter,
       state: z.enum(["saved", "completed"]).default("saved"),
     }),
     z.array(feedThread),
@@ -638,7 +665,7 @@ export const conversationCommands = {
   savedCount: command(
     "later.savedCount",
     "Count your accessible saved posts",
-    z.object({}),
+    z.object(sharedPosts),
     z.object({ count: z.number().int() }),
     true,
   ),
@@ -662,6 +689,7 @@ export const conversationCommands = {
     "List your notifications",
     z.object({
       ...paging,
+      ...inboxFilter,
       limit: z.number().int().min(1).max(100).default(50),
       before: z
         .object({
@@ -696,6 +724,7 @@ export const conversationCommands = {
     "thread.markRead",
     "Mark a thread read through its last visible direct reply",
     threadId.extend({
+      ...inboxFilter,
       lastVisibleReplyId: id.nullable().optional(),
       detailNoticeKeys: z.array(z.string().regex(/^[0-9a-f]{32}$/)).optional(),
     }),
@@ -723,7 +752,7 @@ export const conversationCommands = {
   summary: command(
     "unread.getSummary",
     "Get unread counts",
-    z.object({}),
+    z.object(inboxFilter),
     z.object({
       channels: z.array(z.object({ channelId: id, count: z.number() })),
       unreadChannelIds: z.array(id),
@@ -930,14 +959,14 @@ export const conversationCommands = {
   listReplies: command(
     "thread.listReplies",
     "Read direct replies",
-    threadId.extend(page),
+    replyPage,
     timeline,
     true,
   ),
   getThread: command(
     "thread.get",
     "Read a thread and its ancestors",
-    threadId,
+    threadId.extend(inboxFilter),
     z.object({
       thread: conversationThread,
       ancestors: z.array(conversationThread),
@@ -1158,7 +1187,7 @@ export const conversationCommands = {
   listShares: command(
     "thread.listShares",
     "Read accessible shares",
-    threadId,
+    threadId.extend(sharedPosts),
     z.array(conversationThread),
     true,
   ),

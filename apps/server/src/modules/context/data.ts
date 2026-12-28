@@ -27,10 +27,11 @@ import {
 } from "drizzle-orm";
 import type { CommandContext } from "../../registry.js";
 import { unavailableAnswerIds } from "../agent-runs/context-access.ts";
-import type { SourcePolicy } from "../agent-runs/context-sources.ts";
+import { requested, type SourcePolicy } from "../agent-runs/context-sources.ts";
 import {
   type Channel,
-  type Thread,
+  findThread,
+  sharedBranch,
   visiblePost,
 } from "../conversations/access.js";
 import { projectFolderMains } from "../conversations/folder-main.ts";
@@ -88,6 +89,32 @@ export async function channelScope(ctx: CommandContext, channel: Channel) {
 }
 // Cached public summaries may be reused by readers outside the review's RDB.
 const publicTree = sql<boolean>`${threads.dataReviewRdbId} is null and not ${threads.isPrivate} and not exists (select 1 from ${threads} a where a.id=any(${threads.path}) and (a.is_private or a.data_review_rdb_id is not null))`;
+// The same display scope must apply to links and to posts behind an Agent
+// answer, even when the member can read their private drafts on desktop.
+// liveVersions and channelVersions still enforce all normal access checks.
+export function sharedThreadPolicy(
+  ctx: CommandContext,
+  excludePrivateThreads?: boolean,
+): SourcePolicy | undefined {
+  if (
+    !excludePrivateThreads ||
+    ctx.authenticatedMentionAgent ||
+    ctx.onBehalfOfCloudAgent
+  )
+    return;
+  const policy: SourcePolicy = async (source) =>
+    !!(await findThread(ctx, source.id, true));
+  policy.batch = async (ids) => {
+    const rows = await ctx.db
+      .select({ id: threads.id })
+      .from(threads)
+      .where(and(requested(ids), sharedBranch(true)));
+    return new Set(rows.map((row) => row.id));
+  };
+  policy.channels = async (ids) => new Set(ids);
+  return policy;
+}
+
 export async function loadPosts(
   ctx: CommandContext,
   channel: Channel,
@@ -95,7 +122,8 @@ export async function loadPosts(
     rootIds?: string[];
     publicOnly?: boolean;
     ids?: string[];
-    policy?: (source: Thread) => Promise<boolean>;
+    excludePrivateThreads?: boolean;
+    policy?: SourcePolicy;
   } = {},
 ) {
   const loaded = await ctx.db
@@ -148,6 +176,7 @@ export async function loadPosts(
       and(
         eq(threads.channelId, channel.id),
         filter.publicOnly ? publicTree : undefined,
+        sharedBranch(filter.excludePrivateThreads),
         visiblePost(ctx.actor.memberId),
         ctx.pluginPosts,
         filter.rootIds
@@ -193,6 +222,7 @@ export async function recentRoots(
     before?: string;
     after?: string | null;
     publicOnly?: boolean;
+    excludePrivateThreads?: boolean;
   },
 ) {
   const posted = sql`coalesce(${threads.publishedAt},${threads.createdAt})`;
@@ -209,6 +239,7 @@ export async function recentRoots(
           visiblePost(ctx.actor.memberId),
           ctx.pluginPosts,
           options?.publicOnly ? publicTree : undefined,
+          sharedBranch(options?.excludePrivateThreads),
           except ? sql`${threads.id} <> ${except}` : undefined,
           // 04 8-4: top-level preceding threads are posted before this post
           // and after the channel Context's covered_until timestamp.

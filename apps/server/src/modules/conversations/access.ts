@@ -1,4 +1,5 @@
 import type { Transaction } from "@work-system/db";
+import { channelArchiveTimes } from "@work-system/db/schema/channel-directory";
 import {
   channelAgents,
   channelMembers,
@@ -40,6 +41,7 @@ import { emitDmLatest } from "./dm-latest.ts";
 import { projectFolderMains } from "./folder-main.ts";
 import { participants } from "./people.ts";
 import {
+  type ChannelReadCursor,
   isUnreadAfterCursor,
   usesSeparateChannelReads,
 } from "./read-cursor.ts";
@@ -286,15 +288,38 @@ export function visiblePost(userId: string | SQL) {
   );
 }
 
-export const hasVisibleContent = (
-  memberId: string,
-) => sql`(${threads.deletedAt} is null or exists (
-  select 1 from ${threads} d where ${threads.id} = any(d.path) and d.deleted_at is null
-  and ${visibleDataReview(sql`d.data_review_rdb_id`, memberId)}
-  and (not d.is_private or d.author_id = ${memberId})
-  and not exists (select 1 from ${threads} a where a.id = any(d.path) and a.is_private and a.author_id <> ${memberId})))`;
+/** A display filter in addition to visiblePost. It never grants read access. */
+export function sharedBranch(
+  excludePrivateThreads?: boolean,
+  isPrivate: SQLWrapper = threads.isPrivate,
+  path: SQLWrapper = threads.path,
+) {
+  if (!excludePrivateThreads) return;
+  return sql`(not ${isPrivate} and not exists (
+    select 1 from ${threads} hidden where hidden.id = any(${path}) and hidden.is_private
+  ))`;
+}
 
-export async function findThread(ctx: CommandContext, threadId: string) {
+export function hasVisibleContent(
+  memberId: string,
+  excludePrivateThreads?: boolean,
+) {
+  const visibleDescendant =
+    sharedBranch(excludePrivateThreads, sql`d.is_private`, sql`d.path`) ??
+    sql`
+    (not d.is_private or d.author_id = ${memberId})
+    and not exists (select 1 from ${threads} a where a.id = any(d.path) and a.is_private and a.author_id <> ${memberId})`;
+  return sql`(${threads.deletedAt} is null or exists (
+    select 1 from ${threads} d where ${threads.id} = any(d.path) and d.deleted_at is null
+    and ${visibleDataReview(sql`d.data_review_rdb_id`, memberId)}
+    and ${visibleDescendant}))`;
+}
+
+export async function findThread(
+  ctx: CommandContext,
+  threadId: string,
+  excludePrivateThreads?: boolean,
+) {
   const [t] = await ctx.db
     .select()
     .from(threads)
@@ -302,7 +327,8 @@ export async function findThread(ctx: CommandContext, threadId: string) {
       and(
         eq(threads.id, threadId),
         visiblePost(ctx.actor.memberId),
-        hasVisibleContent(ctx.actor.memberId),
+        sharedBranch(excludePrivateThreads),
+        hasVisibleContent(ctx.actor.memberId, excludePrivateThreads),
       ),
     );
   if (!t || !(await visibleChannel(ctx.db, ctx.actor, t.channelId)))
@@ -310,12 +336,20 @@ export async function findThread(ctx: CommandContext, threadId: string) {
   return t;
 }
 
+export async function readThread(
+  ctx: CommandContext,
+  threadId: string,
+  excludePrivateThreads?: boolean,
+) {
+  return (await findThread(ctx, threadId, excludePrivateThreads)) ?? missing();
+}
+
 export async function requireThread(
   ctx: CommandContext,
   threadId: string,
   access: "read" | "write" | "author" | "data-only" | "data-author" = "read",
 ) {
-  let t = (await findThread(ctx, threadId)) ?? missing();
+  let t = await readThread(ctx, threadId);
   if (access !== "read") {
     await requireChannel(
       ctx,
@@ -327,7 +361,7 @@ export async function requireThread(
       .from(threads)
       .where(eq(threads.id, t.id))
       .for("update");
-    t = (await findThread(ctx, threadId)) ?? missing();
+    t = await readThread(ctx, threadId);
     if (t.deletedAt || t.type === "activity") missing();
     if (
       (access === "author" || access === "data-author") &&
@@ -371,6 +405,124 @@ export function channelDisplayName(
         : channel.name;
 }
 
+function unreadChannelPost(
+  memberId: string,
+  cursor: ChannelReadCursor | typeof channelMembers | undefined,
+) {
+  return and(
+    visiblePost(memberId),
+    sql`${threads.authorId} is distinct from ${memberId}`,
+    ne(threads.type, "activity"),
+    isNotNull(threads.publishedAt),
+    isNull(threads.deletedAt),
+    cursor ? isUnreadAfterCursor(cursor) : undefined,
+    or(isNull(threads.parentThreadId), eq(threads.sendToChannel, true)),
+  );
+}
+
+// Only delegated badge reads need the generated contributors. Collect their
+// IDs under the same cursor and visibility rules as the count, never bodies.
+export function channelContributors(ctx: CommandContext) {
+  return (
+    delegatedRead(ctx)?.channelBadges && {
+      answers: sql<
+        string[] | null
+      >`array_agg(${threads.id}) filter (where ${generatedPost})`,
+    }
+  );
+}
+
+type ChannelTotal = { total: number; answers?: string[] | null };
+
+// Check all rooms together, including repeated notices for one answer.
+export async function visibleChannelTotals(
+  ctx: CommandContext,
+  entries: (ChannelTotal | undefined)[],
+) {
+  const access = delegatedRead(ctx);
+  if (access?.channelBadges)
+    await access.check(entries.flatMap((entry) => entry?.answers ?? []));
+  return (entry?: ChannelTotal) =>
+    (entry?.total ?? 0) -
+    (entry?.answers?.filter((id) => access?.hidden(id)).length ?? 0);
+}
+
+// The caller supplies visible channels. Keep memberships with zero posts and
+// never use channel_members as the read position of a file or data pane.
+export async function memberChannelReads(
+  ctx: CommandContext,
+  visible: Channel[],
+) {
+  const ids = visible
+    .filter((c) => !usesSeparateChannelReads(c.type))
+    .map((c) => c.id);
+  const rows = await ctx.db
+    .select({
+      member: channelMembers,
+      total: count(threads.id),
+      ...channelContributors(ctx),
+    })
+    .from(channelMembers)
+    .innerJoin(channels, eq(channels.id, channelMembers.channelId))
+    .leftJoin(
+      threads,
+      and(
+        eq(threads.channelId, channelMembers.channelId),
+        ne(channels.type, "self"),
+        unreadChannelPost(ctx.actor.memberId, channelMembers),
+      ),
+    )
+    .where(
+      and(
+        eq(channelMembers.userId, ctx.actor.memberId),
+        eq(channels.workspaceId, ctx.actor.workspaceId),
+        sql`${channelMembers.channelId} = any(${sql.param(ids)}::text[])`,
+      ),
+    )
+    .groupBy(channelMembers.channelId, channelMembers.userId);
+  const visibleCount = await visibleChannelTotals(ctx, rows);
+  return new Map(
+    rows.map((row) => [
+      row.member.channelId,
+      { member: row.member, unreadCount: visibleCount(row) },
+    ]),
+  );
+}
+
+export function unreadChannelNotification(
+  memberId: string,
+  mentionsOnly: boolean,
+) {
+  return and(
+    visiblePost(memberId),
+    isNull(threads.deletedAt),
+    eq(notifications.userId, memberId),
+    eq(notifications.read, false),
+    sql`${notifications.type} not in ('reaction','share')`,
+    mentionsOnly ? eq(notifications.type, "mention") : undefined,
+  );
+}
+
+// Only look up authorized, currently archived rooms. A missing record
+// means the archive date is unknown, including for older workspaces.
+export async function recordedArchiveTimes(
+  ctx: CommandContext,
+  rooms: readonly Pick<Channel, "id" | "archived">[],
+) {
+  const ids = rooms.filter((room) => room.archived).map((room) => room.id);
+  const times = new Map<string, string>();
+  if (!ids.length) return times;
+  const rows = await ctx.db
+    .select()
+    .from(channelArchiveTimes)
+    .where(
+      sql`${channelArchiveTimes.channelId} = any(${sql.param(ids)}::text[])`,
+    );
+  for (const row of rows)
+    times.set(row.channelId, row.archivedAt.toISOString());
+  return times;
+}
+
 export async function channelView(
   ctx: CommandContext,
   channel: Channel,
@@ -395,14 +547,7 @@ export async function channelView(
     : channel.type === "file"
       ? !!project?.role
       : !!member;
-  // Use the same cursor, author and visibility predicates as the count.
-  // Only a delegated badge needs the generated contributors, never bodies.
-  const access = delegatedRead(ctx);
-  const contributors = access?.channelBadges && {
-    answers: sql<
-      string[] | null
-    >`array_agg(${threads.id}) filter (where ${generatedPost})`,
-  };
+  const contributors = channelContributors(ctx);
   const [unread] =
     (readCursor || separateReads) && channel.type !== "self"
       ? await ctx.db
@@ -411,16 +556,7 @@ export async function channelView(
           .where(
             and(
               eq(threads.channelId, channel.id),
-              visiblePost(ctx.actor.memberId),
-              sql`${threads.authorId} is distinct from ${ctx.actor.memberId}`,
-              ne(threads.type, "activity"),
-              isNotNull(threads.publishedAt),
-              isNull(threads.deletedAt),
-              readCursor ? isUnreadAfterCursor(readCursor) : undefined,
-              or(
-                sql`${threads.parentThreadId} is null`,
-                eq(threads.sendToChannel, true),
-              ),
+              unreadChannelPost(ctx.actor.memberId, readCursor),
             ),
           )
       : [];
@@ -434,36 +570,79 @@ export async function channelView(
       : [];
   const [unseen] = member
     ? await ctx.db
-        .select({ count: count(), ...contributors })
+        .select({ total: count(), ...contributors })
         .from(notifications)
         .innerJoin(threads, eq(threads.id, notifications.threadId))
         .where(
           and(
             eq(threads.channelId, channel.id),
-            visiblePost(ctx.actor.memberId),
-            isNull(threads.deletedAt),
-            eq(notifications.userId, ctx.actor.memberId),
-            eq(notifications.read, false),
-            sql`${notifications.type} not in ('reaction','share')`,
-            !direct(channel) || member.notificationLevel === "muted"
-              ? eq(notifications.type, "mention")
-              : undefined,
+            unreadChannelNotification(
+              ctx.actor.memberId,
+              !direct(channel) || member.notificationLevel === "muted",
+            ),
           ),
         )
     : [];
-  const timeline = unread?.answers ?? [];
-  const notices = unseen?.answers ?? [];
-  if (timeline.length || notices.length)
-    await access?.check([...timeline, ...notices]);
-  const hidden = (id: string) => access?.hidden(id);
-  const unreadCount = (unread?.total ?? 0) - timeline.filter(hidden).length;
+  const visibleCount = await visibleChannelTotals(ctx, [unread, unseen]);
+  return channelProjection(ctx, channel, {
+    archivedAt: channel.archived
+      ? (await recordedArchiveTimes(ctx, [channel])).get(channel.id)
+      : undefined,
+    member,
+    readCursor,
+    project,
+    isMain: folderMain?.id === channel.id,
+    joined,
+    people,
+    memberCount: members?.total ?? 0,
+    unreadCount: visibleCount(unread),
+    unreadNotifications: visibleCount(unseen),
+    subChannelDisplay:
+      (channel.type === "schema" || channel.type === "rdb") && joined
+        ? await dataDisplayMode(ctx, channel.id)
+        : member?.subChannelDisplay,
+  });
+}
+
+// Both the directory and individual reads expose the same channel fields.
+export function channelProjection(
+  ctx: CommandContext,
+  channel: Channel,
+  {
+    member,
+    readCursor = member,
+    archivedAt,
+    project,
+    isMain,
+    joined = !!member,
+    people = [],
+    memberCount,
+    unreadCount,
+    unreadNotifications,
+    subChannelDisplay = member?.subChannelDisplay,
+  }: {
+    member: typeof channelMembers.$inferSelect | undefined;
+    readCursor?: ChannelReadCursor;
+    archivedAt?: string;
+    project: Awaited<ReturnType<typeof readProject>> | null;
+    isMain: boolean;
+    joined?: boolean;
+    people?: Awaited<ReturnType<typeof participants>>;
+    memberCount: number;
+    unreadCount: number;
+    unreadNotifications: number;
+    subChannelDisplay?: typeof channelMembers.$inferSelect.subChannelDisplay;
+  },
+) {
+  const separateReads = usesSeparateChannelReads(channel.type);
   return {
     ...channel,
+    ...(channel.archived && archivedAt && { archivedAt }),
     name: channelDisplayName(channel, people, ctx.actor.memberId),
     ...(channel.type === "group_dm" && { groupName: channel.name }),
-    isMain: folderMain?.id === channel.id,
+    isMain,
     participants: people,
-    unreadNotifications: (unseen?.count ?? 0) - notices.filter(hidden).length,
+    unreadNotifications,
     // The same conditions as requireChannel(write): a project channel also
     // needs the member's repository access (02 P-06, 03 PJ-20).
     canPost:
@@ -473,17 +652,14 @@ export async function channelView(
       !project?.archived &&
       !channel.archived &&
       !(channel.type === "dm" && people.some((p) => !p.active)),
-    subChannelDisplay:
-      (channel.type === "schema" || channel.type === "rdb") && joined
-        ? await dataDisplayMode(ctx, channel.id)
-        : (member?.subChannelDisplay ?? "events"),
+    subChannelDisplay: subChannelDisplay ?? "events",
     notificationLevel:
       channel.type === "dm" || channel.type === "group_dm"
         ? member?.notificationLevel === "muted"
           ? "muted"
           : "all"
         : (member?.notificationLevel ?? "mentions"),
-    memberCount: members?.total ?? 0,
+    memberCount,
     joined,
     // The column reads as Postgres text ("2026-12-02 03:01:02.123+00"). The
     // web sends this value back as thread.listInChannel around.at

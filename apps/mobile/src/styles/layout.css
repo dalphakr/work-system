@@ -1,0 +1,346 @@
+:root {
+  --m-canvas: var(--background);
+  --m-raised: #ffffff;
+  --m-press: var(--accent);
+  --m-press-raised: var(--secondary);
+  --m-fill: var(--secondary);
+  --m-line: var(--border);
+  --m-line-strong: var(--input);
+  --m-tab-indicator: #e5e5e5;
+  --m-tab-indicator-press: #d4d4d4;
+  --m-skel: #e3e3e3;
+  --m-focus-halo: rgb(10 10 10 / 50%);
+  --m-focus-glow: rgb(10 10 10 / 14%);
+  --m-focus-gap: var(--m-canvas);
+  --m-scrim: rgb(0 0 0 / 32%);
+  --m-shadow: 0 1px 3px rgb(0 0 0 / 10%), 0 1px 2px -1px rgb(0 0 0 / 10%);
+  --m-shadow-float: 0 8px 24px rgb(0 0 0 / 12%), 0 1px 3px rgb(0 0 0 / 8%);
+
+  --m-ink: var(--foreground);
+  --m-ink-nav: var(--sidebar-foreground);
+  --m-ink-2: var(--muted-foreground);
+  --m-unread: var(--primary);
+
+  --m-font:
+    "Geist Variable", "Pretendard Variable", ui-sans-serif, system-ui,
+    sans-serif;
+  --m-mono:
+    "Geist Mono Variable", ui-monospace, "Pretendard Variable", monospace;
+  --t-title: 600 1.375rem / 1.75rem var(--m-font);
+  --t-heading: 600 1.125rem / 1.5rem var(--m-font);
+  --t-body: 400 1rem / 1.5rem var(--m-font);
+  --t-row: 400 1rem / 1.375rem var(--m-font);
+  --t-label: 500 0.875rem / 1.25rem var(--m-font);
+  --t-secondary: 400 0.875rem / 1.25rem var(--m-font);
+  --t-caption: 500 0.75rem / 1rem var(--m-font);
+  --t-title-tracking: -0.02em;
+
+  --m-gutter: 16px;
+  --m-slot: 24px;
+  --m-gap: 12px;
+  --m-key-text: 52px;
+  --m-indent: 36px;
+
+  --m-hit: 44px;
+  --m-row: 48px;
+  --m-row-2: 64px;
+  --m-icon: 20px;
+  --m-icon-sm: 16px;
+  --m-control-lg: 48px;
+  --m-control: 40px;
+  --m-control-sm: 32px;
+  --m-radius-sm: 8px;
+  --m-radius: 10px;
+  --m-radius-lg: 14px;
+  --m-appbar: 56px;
+  --m-tabbar: 64px;
+
+  --m-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --m-fast: 120ms;
+  --m-sheet: 260ms;
+
+  --safe-top: var(--top);
+  --safe-bottom: var(--bottom);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
+  --top: env(safe-area-inset-top, 0px);
+  --bottom: env(safe-area-inset-bottom, 0px);
+  --target: var(--m-hit);
+  --page-padding: max(
+    16px,
+    env(safe-area-inset-left, 0px),
+    env(safe-area-inset-right, 0px)
+  );
+  --soft-ink: var(--muted-foreground);
+  --surface: var(--sidebar);
+  --line: 1px solid var(--border);
+  --edge: max(4px, calc(var(--page-padding) - 12px));
+  --ui-size: 0.875rem;
+  --caption: 0.75rem;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+:root[data-platform="android"] {
+  --m-hit: 48px;
+}
+.dark {
+  --m-raised: #171717;
+  --m-press: #171717;
+  --m-press-raised: #262626;
+  --m-fill: #1f1f1f;
+  --m-line: rgb(255 255 255 / 8%);
+  --m-line-strong: #333333;
+  --m-tab-indicator: #3a3a3a;
+  --m-tab-indicator-press: #4d4d4d;
+  --m-skel: #333333;
+  --m-focus-halo: rgb(255 255 255 / 45%);
+  --m-focus-glow: rgb(255 255 255 / 14%);
+  --m-scrim: rgb(0 0 0 / 60%);
+  --m-shadow: 0 0 0 1px rgb(255 255 255 / 6%);
+  --m-shadow-float:
+    0 0 0 1px rgb(255 255 255 / 8%), 0 12px 32px rgb(0 0 0 / 60%);
+}
+:root[data-apple] {
+  --top: var(--ios-top, env(safe-area-inset-top, 0px));
+  --bottom: var(--ios-bottom, env(safe-area-inset-bottom, 0px));
+}
+:root[data-apple] .m-shell[data-root] {
+  padding-bottom: var(--bottom);
+}
+body,
+html,
+#root {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body {
+  font-family: var(--m-font);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  font-size: var(--ui-size);
+  line-height: 1.45;
+  word-break: normal;
+  background: var(--m-canvas);
+  color: var(--foreground);
+}
+#root {
+  isolation: isolate;
+}
+strong,
+b {
+  font-weight: 600;
+}
+small,
+.dim {
+  color: var(--soft-ink);
+}
+small {
+  font-size: var(--caption);
+  line-height: 1.45;
+}
+svg {
+  flex-shrink: 0;
+}
+button,
+a,
+input,
+textarea,
+select,
+[role="button"] {
+  touch-action: manipulation;
+}
+button,
+summary,
+[role="button"] {
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+button:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+:where(button, a, [role="button"], [tabindex], summary):focus-visible {
+  outline: 2px solid var(--m-ink-2);
+  outline-offset: -2px;
+}
+:is(input, textarea, select, [contenteditable="true"]):focus,
+:is(input, textarea, select, [contenteditable="true"]):focus-visible {
+  outline: none;
+}
+/* Android WebView may pair dark selected glyphs with a dark highlight.
+   Set both colors together, leaving system contrast modes in control. */
+@media (forced-colors: none) {
+  :root[data-platform="android"] {
+    --m-selection-blue: #3f6ea4;
+    --m-selection-ink: var(--m-canvas);
+    --m-selection-fill: color-mix(
+      in srgb,
+      var(--m-selection-blue) 82%,
+      var(--m-ink)
+    );
+  }
+  :root[data-platform="android"].dark {
+    --m-selection-fill: color-mix(
+      in srgb,
+      var(--m-selection-blue) 55%,
+      var(--m-ink)
+    );
+  }
+  :root[data-platform="android"]
+    :where(
+      .m-writing[contenteditable="true"],
+      .m-writing[contenteditable="true"] *,
+      textarea,
+      input:not([type]),
+      input[type="text"],
+      input[type="search"],
+      input[type="email"],
+      input[type="tel"],
+      input[type="url"]
+    )::selection {
+    color: var(--m-selection-ink);
+    background-color: var(--m-selection-fill);
+  }
+}
+html[data-input="keyboard"] .m-focus-field:focus-within {
+  box-shadow:
+    0 0 0 2px var(--m-focus-gap),
+    0 0 0 4px var(--m-focus-halo),
+    0 0 0 7px var(--m-focus-glow);
+}
+html[data-input="keyboard"] .m-focus-field[data-invalid]:focus-within {
+  box-shadow:
+    0 0 0 2px var(--m-focus-gap),
+    0 0 0 4px color-mix(in srgb, var(--destructive) 75%, transparent),
+    0 0 0 7px color-mix(in srgb, var(--destructive) 20%, transparent);
+}
+html[data-input="keyboard"] .m-focus-field.flush:focus-within {
+  box-shadow: none;
+  background-image: linear-gradient(var(--m-focus-halo), var(--m-focus-halo));
+  background-size: calc(100% - 2 * var(--m-gutter)) 2px;
+  background-position: center bottom;
+  background-repeat: no-repeat;
+}
+
+html[data-input="keyboard"]
+  :is(input, textarea, select, [contenteditable="true"]):focus:not(
+    .m-focus-field *,
+    .m-focus-field
+  ) {
+  box-shadow: inset 0 -2px var(--m-focus-halo);
+}
+:where(button:not(:disabled)):active,
+.m-row[data-pressed],
+a:active {
+  background: var(--accent);
+}
+.m-shell,
+.m-page {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.m-shell {
+  padding-top: var(--top);
+  height: 100%;
+  background: var(--m-canvas);
+  max-width: 900px;
+  margin: 0 auto;
+}
+.m-page {
+  background: var(--m-canvas);
+}
+.m-scroll {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+  padding-bottom: max(var(--bottom), 12px);
+}
+.m-page:has(.m-scroll + *) > .m-scroll,
+.m-shell[data-root] .m-scroll {
+  padding-bottom: 0;
+}
+:root[data-apple] .m-shell[data-root] .m-scroll {
+  padding-bottom: 12px;
+}
+/* One fixed alpha mask. Animating mask layers on the same scroll timeline
+   as the end opacity left a hard cut in WKWebView after a tab switch. */
+:root[data-apple] .m-shell[data-root] > .m-page > .m-scroll {
+  --list-start: 0;
+  --list-end: 0;
+  mask-image: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / calc(1 - var(--list-start))) 0,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.957)) 3px,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.844)) 6px,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.684)) 9px,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.5)) 12px,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.316)) 15px,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.156)) 18px,
+    rgb(0 0 0 / calc(1 - var(--list-start) * 0.043)) 21px,
+    black 24px,
+    black calc(100% - 24px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.043)) calc(100% - 21px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.156)) calc(100% - 18px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.316)) calc(100% - 15px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.5)) calc(100% - 12px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.684)) calc(100% - 9px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.844)) calc(100% - 6px),
+    rgb(0 0 0 / calc(1 - var(--list-end) * 0.957)) calc(100% - 3px),
+    rgb(0 0 0 / calc(1 - var(--list-end))) 100%
+  );
+}
+/* Extend the viewport to the glass buttons only where there is no
+   intervening toolbar. The first row stays still and the scroll range
+   remains unchanged. */
+:root[data-apple] .m-shell[data-root] > .m-page > .m-scroll:first-child {
+  margin-top: -10px;
+  padding-top: 10px;
+  scroll-padding-top: 22px;
+}
+.m-ellipsis {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.m-avatar {
+  flex: none;
+  display: inline-flex;
+  position: relative;
+  border-radius: 50%;
+  align-items: center;
+  justify-content: center;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  border: var(--line);
+  overflow: hidden;
+  font-weight: 500;
+  line-height: 1;
+}
+.m-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.m-icon {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex: none;
+  width: var(--target);
+  height: var(--target);
+  border-radius: 10px;
+  color: var(--sidebar-foreground);
+}

@@ -1,8 +1,10 @@
 import { threadContexts } from "@work-system/db/schema/context";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { type CommandContext, CommandError } from "../../registry.js";
 import type { Channel } from "../conversations/access.js";
-import { loadPosts, type Post } from "./data.js";
+import { loadPosts, type Post, sharedThreadPolicy } from "./data.js";
+import { evidencePreview } from "./evidence-text.ts";
+import { excerptLinks } from "./excerpt-links.ts";
 import { fingerprint } from "./memory-sources.js";
 import { type PrecedingPiece, precedingSources } from "./preceding.ts";
 import {
@@ -151,10 +153,74 @@ export async function resetThread(
   channel: Channel,
   threadId: string,
   part: "body" | "following" | "preceding",
+  expected: true | { updatedAt: string; editedBy: string; summary: string },
+  excludePrivateThreads?: boolean,
 ) {
   await ctx.db.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`context:thread:${threadId}`},0))`,
   );
+  if (expected !== true) {
+    // Compare the exact member-visible revision while holding the row lock.
+    // Other sections can change independently. The stored text may include
+    // citations or a link that was masked in this reader's confirmation.
+    const revisions = {
+      preceding: [
+        threadContexts.preceding,
+        threadContexts.precedingEditedBy,
+        threadContexts.precedingUpdatedAt,
+      ],
+      body: [
+        threadContexts.bodySummary,
+        threadContexts.bodyEditedBy,
+        threadContexts.bodyUpdatedAt,
+      ],
+      following: [
+        threadContexts.followingSummary,
+        threadContexts.followingEditedBy,
+        threadContexts.followingUpdatedAt,
+      ],
+    } as const;
+    const [summary, author, changed] = revisions[part];
+    const [row] = await ctx.db
+      .select({
+        text: summary,
+        ids: threadContexts.coveredIds,
+        memory: threadContexts.followingMemory,
+        manual: threadContexts.followingManual,
+      })
+      .from(threadContexts)
+      .where(
+        and(
+          eq(threadContexts.threadId, threadId),
+          eq(author, expected.editedBy),
+          eq(changed, new Date(expected.updatedAt)),
+        ),
+      )
+      .for("update");
+    const text =
+      part === "following" && row?.text
+        ? evidencePreview({
+            text: row.text,
+            ids: row.ids,
+            facts: row.memory?.facts,
+            edited: true,
+            manual: row.manual?.text,
+          })
+        : row?.text;
+    const projected = text
+      ? await excerptLinks(
+          ctx,
+          text,
+          sharedThreadPolicy(ctx, excludePrivateThreads),
+        )
+      : null;
+    if (!projected || projected.text !== expected.summary)
+      throw new CommandError(
+        "summary_changed",
+        "The summary changed. Review the latest edit before resetting.",
+        409,
+      );
+  }
   const now = new Date();
   const cleared = {
     preceding: {

@@ -1,0 +1,469 @@
+.m-file-pdf:has(.m-pdf-port) > .m-scroll {
+  background: var(--m-fill);
+  overflow: hidden;
+}
+:root[data-apple]
+  .m-shell:not(:has(> .f-net))
+  .m-file-pdf
+  > .m-scroll:first-child:has(> .fr-notice-dock:first-child + .m-pdf-port) {
+  margin-top: clamp(-10px, var(--m-hit) - var(--top), 0px);
+}
+.m-file-pdf .fr-notice-dock:has(+ .m-pdf-port) {
+  flex: none;
+  padding-bottom: 8px;
+}
+.m-file-pdf .fr-notice-dock:has(+ .m-pdf-port > .fr-pdf-cue) {
+  padding-bottom: 0;
+}
+.m-pdf-port {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  touch-action: pan-x pan-y;
+}
+.fr-pdf-cue {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px var(--m-gap) 4px;
+  color: var(--m-ink-2);
+  font: var(--t-caption);
+  background: var(--m-fill);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.fr-pdf-cue[data-last] {
+  position: sticky;
+  top: -8px;
+  z-index: 2;
+}
+:root[data-platform="android"] .fr-pdf-cue[data-last] {
+  box-shadow: 0 1px var(--m-line);
+}
+.fr-notice-dock + .m-pdf-port::before {
+  content: "";
+  display: block;
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  height: 1px;
+  margin-bottom: -1px;
+  background: var(--m-line);
+  pointer-events: none;
+}
+:root[data-apple] .fr-notice-dock + .m-pdf-port::before {
+  height: 1.375rem;
+  margin-bottom: -1.375rem;
+  background: linear-gradient(
+    to bottom,
+    var(--m-fill),
+    transparent min(100%, var(--pdf-overlap, 0px))
+  );
+}
+.fr-pdf-stack {
+  position: relative;
+  margin-bottom: calc(var(--bottom) + 64px);
+}
+.m-pdf-paper {
+  background: white;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 14%);
+  position: absolute;
+  left: 12px;
+  overflow: hidden;
+  color: #1f1f1f;
+  isolation: isolate;
+}
+.dark .m-pdf-paper {
+  box-shadow: var(--m-shadow);
+}
+.m-pdf-paper[data-loading] {
+  background: #f0f0f0;
+  display: grid;
+  place-items: center;
+  color: #8a8a8a;
+}
+.m-pdf-paper > div:first-child,
+.m-pdf-paper canvas,
+.m-pdf-text {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.m-pdf-text {
+  fill: transparent;
+  white-space: pre;
+  mix-blend-mode: multiply;
+}
+.m-pdf-text text {
+  pointer-events: all;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.m-pdf-text rect[data-find] {
+  fill: #ffd54c8c;
+  pointer-events: none;
+}
+.m-pdf-text rect[data-current] {
+  fill: #f59e0b;
+  stroke: #f59e0b;
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+.m-pdf-text a rect {
+  pointer-events: all;
+}
+.m-pdf-text text::selection {
+  background: #87bcff77;
+}
+.fr-pdf-float {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--bottom) + 12px);
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  pointer-events: none;
+}
+.fr-pdf-float > * {
+  pointer-events: auto;
+  position: relative;
+  isolation: isolate;
+  border-radius: 20px;
+  display: inline-flex;
+  align-items: center;
+}
+.fr-pdf-float > *::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--m-raised);
+  border-radius: inherit;
+  box-shadow: var(--m-shadow-float);
+}
+/* Only the paint recedes. Leave native buttons in the accessibility tree
+   and in Tab order, including in WebViews that skip transparent buttons. */
+.fr-pdf-float[data-idle]:not(:focus-within) > * {
+  pointer-events: none;
+}
+.fr-pdf-float[data-idle]:not(:focus-within) > *::before,
+.fr-pdf-float[data-idle]:not(:focus-within) :is(span, i, svg) {
+  opacity: 0;
+}
+.fr-pdf-float button {
+  position: relative;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 40px;
+  font: var(--t-label);
+  font-variant-numeric: tabular-nums;
+  color: var(--m-ink);
+}
+.fr-pdf-float button::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: max(100%, var(--m-hit));
+}
+.fr-pdf-float button:where(:active),
+.fr-pdf-float > button:where(:active)::before {
+  background: var(--m-press-raised);
+}
+.fr-pdf-float :where(div) button:where(:first-child) {
+  width: 48px;
+  border-radius: 20px 0 0 20px;
+}
+.fr-pdf-float :where(div) button:where(:last-child) {
+  min-width: 72px;
+  border-radius: 0 20px 20px 0;
+  padding: 0 16px 0 12px;
+}
+.fr-pdf-float i {
+  width: 1px;
+  height: 20px;
+  background: var(--m-line-strong);
+}
+.fr-pdf-float > button {
+  min-width: 76px;
+  padding: 0 14px;
+  gap: 6px;
+}
+.fr-pdf-float > button svg,
+.fr-dock :where(.m-icon):last-child {
+  color: var(--m-ink-2);
+}
+.fr-dock {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  row-gap: 4px;
+  flex-wrap: wrap;
+  padding: 6px 4px calc(6px + var(--bottom)) var(--m-gutter);
+  background: var(--m-canvas);
+  border-top: 1px solid var(--m-line);
+  color: var(--m-ink-2);
+  font: var(--t-label);
+  position: relative;
+  font-variant-numeric: tabular-nums;
+}
+.fr-dock > label:where(:not(.fr-dock-field)) {
+  margin-right: 10px;
+}
+.fr-dock > span {
+  margin-inline: 10px;
+}
+.fr-dock .m-icon {
+  color: var(--m-ink);
+}
+.fr-dock .m-icon:disabled {
+  opacity: 0.4;
+}
+.fr-dock-field {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  background: var(--m-fill);
+  border: 1px solid transparent;
+  height: max(var(--m-control), calc(1.5rem + 12px));
+  border-radius: var(--m-radius);
+  width: 76px;
+  padding: 0 10px 0 12px;
+}
+.fr-dock-field[data-invalid],
+.fr-password input[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.fr-dock input {
+  min-width: 0;
+  flex: 1;
+  height: max(var(--m-hit), calc(1.5rem + 12px));
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  box-shadow: none;
+  font: var(--t-body);
+  color: var(--m-ink);
+  caret-color: var(--m-ink);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.fr-dock input::-webkit-inner-spin-button,
+.fr-dock input::-webkit-search-decoration,
+.fr-dock input::-webkit-search-cancel-button {
+  display: none;
+}
+.fr-dock button:where([type="submit"]) {
+  min-width: var(--m-hit);
+  min-height: var(--m-hit);
+  margin-left: auto;
+  padding: 0 8px;
+  font: var(--t-label);
+  color: var(--m-ink);
+  border-radius: var(--m-radius-sm);
+}
+.m-pdf-find {
+  container: pdf-find / inline-size;
+}
+.m-pdf-find .fr-dock-field {
+  flex: 1;
+  margin: 0;
+  padding: 0 10px;
+  height: max(36px, calc(1.5rem + 12px));
+  border-radius: 18px;
+}
+:root[data-platform="android"] .m-pdf-find .fr-dock-field {
+  height: max(48px, calc(1.5rem + 16px));
+  padding: 0 14px 0 16px;
+  border-radius: 24px;
+}
+.m-file-pdf .fr-notice-dock svg {
+  width: 1rem;
+  height: 1rem;
+}
+:root[data-platform="android"] .m-pdf-find .fr-dock-field > svg {
+  width: 20px;
+  height: 20px;
+}
+.m-pdf-find input {
+  text-align: start;
+  padding: 0 8px;
+}
+.m-pdf-find small {
+  flex: none;
+  display: flex;
+  align-items: center;
+  margin-left: 8px;
+  white-space: nowrap;
+  font: var(--t-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--m-ink-2);
+}
+.m-pdf-find small[data-none] {
+  color: var(--m-ink);
+}
+@media (max-width: 360px) {
+  .m-pdf-find .fr-dock-field > svg {
+    display: none;
+  }
+  .m-pdf-find input {
+    padding-left: 2px;
+  }
+}
+@container pdf-find (max-width: 16rem) {
+  .m-pdf-find .fr-dock-field {
+    flex: 1 0 100%;
+  }
+  .m-pdf-find .fr-dock-field + button {
+    margin-left: auto;
+  }
+}
+:root[data-apple] .m-pdf-port {
+  mask-image: linear-gradient(
+    to top,
+    transparent 0,
+    black calc(var(--bottom) + 16px)
+  );
+}
+:root[data-apple] .m-pdf-port:has(~ .fr-dock) {
+  mask-image: linear-gradient(to top, transparent 0, black 16px);
+}
+.fr-pdf-damaged {
+  flex: 1;
+  justify-content: center;
+  padding-block: 32px calc(72px + var(--bottom));
+}
+.fr-password {
+  padding: 48px 24px calc(40px + var(--bottom));
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+  text-align: center;
+  max-width: 380px;
+  margin: 0 auto;
+  width: 100%;
+}
+.fr-password .fr-lock {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--m-fill);
+  display: grid;
+  place-items: center;
+}
+.fr-password b {
+  font: 500 1rem / 1.375rem var(--m-font);
+}
+.fr-password p {
+  margin: -10px 0 0;
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+.fr-password label {
+  display: grid;
+  gap: 6px;
+  font: var(--t-label);
+  width: 100%;
+  text-align: left;
+}
+.fr-password input {
+  min-height: var(--m-control-lg);
+  border-radius: var(--m-radius);
+  border: 1px solid var(--m-line-strong);
+  background: var(--input-surface);
+  padding: 0 12px;
+  font: var(--t-body);
+  color: var(--m-ink);
+  width: 100%;
+  min-width: 0;
+  appearance: none;
+}
+.fr-password [role="alert"] {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font: var(--t-secondary);
+  color: var(--destructive);
+  margin-top: -10px;
+  justify-self: start;
+}
+.fr-password button {
+  width: 100%;
+  min-height: var(--m-control-lg);
+  border-radius: var(--m-radius);
+  font: 500 1rem / 1.5rem var(--m-font);
+}
+.m-file-pdf .fr-notice-dock > .fr-notice {
+  padding: 6px 6px 6px 12px;
+}
+.m-file-pdf .fr-notice-dock button {
+  min-height: var(--m-control-sm);
+  padding-inline: 10px;
+}
+.m-file-pdf .fr-notice-dock > .fr-notice[data-stacked] {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  align-items: start;
+  row-gap: 6px;
+  padding: 12px;
+}
+@media (orientation: landscape) and (min-width: 640px) {
+  .fr-password {
+    max-width: 760px;
+    padding: 24px 24px calc(16px + var(--bottom));
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 300px) auto;
+    column-gap: 12px;
+    row-gap: 0;
+    justify-items: start;
+    text-align: left;
+  }
+  .fr-password > .fr-lock {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+  .fr-password > b {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+  }
+  .fr-password > p {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: start;
+    margin: 2px 0 0;
+  }
+  .fr-password > label {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+    margin-left: 20px;
+    width: auto;
+    justify-self: stretch;
+  }
+  .fr-password > button {
+    grid-column: 4;
+    grid-row: 1 / span 2;
+    align-self: end;
+    width: auto;
+    min-width: 112px;
+  }
+  .fr-password > [role="alert"] {
+    grid-column: 3 / span 2;
+    grid-row: 3;
+    margin: 6px 0 0 20px;
+  }
+}

@@ -30,15 +30,22 @@ import {
   EllipsisIcon,
   RotateCwIcon,
 } from "lucide-react";
-import { type ReactNode, useId } from "react";
+import {
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+  useId,
+} from "react";
 import {
   Area,
   AreaChart,
   Bar,
   BarChart,
+  type BarShapeProps,
   CartesianGrid,
   Line,
   LineChart,
+  Rectangle,
   XAxis,
   YAxis,
 } from "recharts";
@@ -255,19 +262,55 @@ export type EvidenceChartProps = {
 /** `<LineChart>`, `<BarChart>`, and `<AreaChart>` in the default Evidence look, colored by the chart tokens. */
 export function EvidenceChart({
   status,
+  onMenuAction,
+  ...plot
+}: EvidenceChartProps) {
+  return (
+    <EvidenceFrame
+      status={status}
+      emptyText="No data to display"
+      placeholderClassName="h-64"
+      onMenuAction={onMenuAction}
+    >
+      <EvidenceChartPlot {...plot} />
+    </EvidenceFrame>
+  );
+}
+
+/** Use the same plot in surfaces that supply their own contextual actions. */
+export function EvidenceChartPlot({
   type,
   title,
   data,
   x,
   series,
-  onMenuAction,
-}: EvidenceChartProps) {
+  barLayout,
+  barPresentation,
+}: Omit<EvidenceChartProps, "status" | "onMenuAction"> & {
+  barLayout?: Pick<
+    ComponentProps<typeof BarChart>,
+    "barCategoryGap" | "maxBarSize" | "margin"
+  >;
+  /** A reader with its own accessible selection and readout can supply the axes and wrap each mark. */
+  barPresentation?: {
+    xAxis: Pick<
+      ComponentProps<typeof XAxis>,
+      "interval" | "tick" | "height" | "tickSize"
+    >;
+    yAxis: Pick<
+      ComponentProps<typeof YAxis>,
+      "ticks" | "domain" | "tickMargin" | "tickSize" | "interval"
+    >;
+    renderBar: (index: number, mark: ReactElement) => ReactElement;
+  };
+}) {
   const config: ChartConfig = Object.fromEntries(
     series.map((item, index) => [
       item.key,
       { label: item.label, color: `var(--chart-${(index % 5) + 1})` },
     ]),
   );
+  const presentation = type === "bar" ? barPresentation : undefined;
   const axes = [
     <CartesianGrid key="grid" vertical={false} />,
     <XAxis
@@ -276,6 +319,7 @@ export function EvidenceChart({
       tickLine={false}
       axisLine={false}
       tickMargin={8}
+      {...presentation?.xAxis}
     />,
     <YAxis
       key="y"
@@ -283,8 +327,11 @@ export function EvidenceChart({
       axisLine={false}
       width={40}
       tickFormatter={(value: number) => compactNumber.format(value)}
+      {...presentation?.yAxis}
     />,
-    <ChartTooltip key="tooltip" content={<ChartTooltipContent />} />,
+    !presentation && (
+      <ChartTooltip key="tooltip" content={<ChartTooltipContent />} />
+    ),
   ];
   let chart: ReactNode;
   if (type === "line") {
@@ -305,7 +352,12 @@ export function EvidenceChart({
     );
   } else if (type === "bar") {
     chart = (
-      <BarChart data={data} margin={{ left: 0, right: 8, top: 8 }}>
+      <BarChart
+        data={data}
+        margin={{ left: 0, right: 8, top: 8 }}
+        {...barLayout}
+        {...(presentation && { accessibilityLayer: false })}
+      >
         {axes}
         {series.map((item) => (
           <Bar
@@ -313,6 +365,27 @@ export function EvidenceChart({
             dataKey={item.key}
             fill={chartColor(item.key)}
             radius={4}
+            {...(presentation && {
+              isAnimationActive: false,
+              shape: ({
+                originalDataIndex,
+                x,
+                y,
+                width,
+                height,
+              }: BarShapeProps) =>
+                presentation.renderBar(
+                  originalDataIndex,
+                  <Rectangle
+                    x={x}
+                    y={y}
+                    width={width}
+                    height={height}
+                    fill={chartColor(item.key)}
+                    radius={[4, 4, 0, 0]}
+                  />,
+                ),
+            })}
           />
         ))}
       </BarChart>
@@ -335,21 +408,14 @@ export function EvidenceChart({
     );
   }
   return (
-    <EvidenceFrame
-      status={status}
-      emptyText="No data to display"
-      placeholderClassName="h-64"
-      onMenuAction={onMenuAction}
-    >
-      <figure className="flex flex-col gap-2">
-        {title && (
-          <figcaption className="text-sm font-medium">{title}</figcaption>
-        )}
-        <ChartContainer config={config} className="aspect-auto h-56 w-full">
-          {chart}
-        </ChartContainer>
-      </figure>
-    </EvidenceFrame>
+    <figure className="flex flex-col gap-2">
+      {title && (
+        <figcaption className="text-sm font-medium">{title}</figcaption>
+      )}
+      <ChartContainer config={config} className="aspect-auto h-56 w-full">
+        {chart}
+      </ChartContainer>
+    </figure>
   );
 }
 

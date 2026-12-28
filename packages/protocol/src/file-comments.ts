@@ -53,7 +53,9 @@ export const fileCommentCommands = {
   get: defineCommand({
     name: "fileChannel.get",
     description: "Read visible comments attached to a project file",
-    input: fileAddress,
+    input: fileAddress.extend({
+      excludePrivateThreads: z.boolean().optional(),
+    }),
     output: channelInfo,
     agentReadable: true,
   }),

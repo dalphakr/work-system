@@ -28,7 +28,10 @@ import { mime } from "./files.ts";
 import { forbidden, missing } from "./releases.ts";
 
 type Range = { start: number; end: number };
-function rangeOf(value: string | null, size: number): Range | null | false {
+export function rangeOf(
+  value: string | null,
+  size: number,
+): Range | null | false {
   if (value === null) return null;
   const m = /^bytes=(\d*)-(\d*)$/i.exec(value.trim());
   if (!m || (!m[1] && !m[2]) || size === 0) return false;
@@ -188,7 +191,7 @@ function attachmentStream(
     },
   });
 }
-function sliceStream(
+export function sliceStream(
   body: ReadableStream<Uint8Array>,
   skip: number,
   length: number,

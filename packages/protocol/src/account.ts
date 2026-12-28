@@ -135,9 +135,13 @@ export const accountCommands = {
   getSession: defineCommand({
     name: "me.get",
     description: "Get the current member and workspace",
-    input: empty.extend({ includeReadStamp: z.literal(true).optional() }),
+    input: empty.extend({
+      includeReadStamp: z.literal(true).optional(),
+      includeDiscussionScope: z.literal(true).optional(),
+    }),
     output: identity.extend({
       initialReadStamp: z.string().length(43).optional(),
+      supportsDiscussionScope: z.literal(true).optional(),
       preferences: z.object({
         navigation: z.record(z.string(), z.string()),
         floatingClickOutside: floatingClickOutside.default("keepOpen"),

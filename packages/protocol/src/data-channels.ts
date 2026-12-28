@@ -62,7 +62,9 @@ export const dataChannelCommands = {
   get: defineCommand({
     name: "dataChannel.get",
     description: "Read the current viewer's data channel comment count",
-    input: dataChannelAddress,
+    input: dataChannelAddress.safeExtend({
+      excludePrivateThreads: z.boolean().optional(),
+    }),
     output: z.object({
       channelId: z.string().nullable(),
       canPost: z.boolean(),

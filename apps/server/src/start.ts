@@ -8,9 +8,8 @@ import { fileURLToPath } from "node:url";
 import { getRequestListener, type HttpBindings } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { installationSecret, openDatabase } from "@work-system/db/connection";
-import { avatars, workspaces } from "@work-system/db/schema/account";
+import { workspaces } from "@work-system/db/schema/account";
 import { generationWriteOverlay } from "@work-system/db/write-overlay";
-import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { isAllowedProofOrigin } from "./address-identity-origins.ts";
 import { appNotice } from "./app-notice.ts";
@@ -37,6 +36,7 @@ import { mcpResponse } from "./mcp.js";
 import type { RequestState } from "./modules/account/auth.js";
 import { principal } from "./modules/account/auth.js";
 import { startModelRecovery } from "./modules/account/model.ts";
+import { avatarResponse } from "./modules/account/profile.ts";
 import { requests } from "./modules/account/request.ts";
 import { stopServerCodex } from "./modules/account/server-codex/logins.ts";
 import { bindLegacySubscriptions } from "./modules/account/server-codex/migration.ts";
@@ -56,6 +56,7 @@ import {
 } from "./modules/plugins/runtime.ts";
 import { receiveGithubCallback } from "./modules/projects/callback.js";
 import { sealStoredGithubSecrets } from "./modules/projects/github-secrets.ts";
+import { registerProjectMediaHttp } from "./modules/projects/media.ts";
 import { startProjectSync } from "./modules/projects/sync.js";
 import { syncGithubWebhook } from "./modules/projects/webhook-sync.ts";
 import { inheritedContainerControl } from "./modules/structured-data/container-control.ts";
@@ -311,6 +312,7 @@ function requestState(request: Request, peer: string): RequestState {
   };
 }
 registerCommandHttp(app, database.db, registry, requestState, attachWorkspace);
+registerProjectMediaHttp(app, database.db, registry, requestState);
 app.post("/mcp", (c) =>
   mcpResponse(
     c.req.raw,
@@ -384,21 +386,9 @@ app.get("/api/avatars/:id", async (c) => {
     c.req.raw,
     c.env.incoming.socket.remoteAddress ?? "",
   );
-  return database.db.transaction(async (tx) => {
-    await principal(tx, state);
-    const [photo] = await tx
-      .select()
-      .from(avatars)
-      .where(eq(avatars.memberId, c.req.param("id")));
-    if (!photo) throw new CommandError("not_found", "Photo not found.", 404);
-    return new Response(Buffer.from(photo.data, "base64"), {
-      headers: {
-        "content-type": "image/webp",
-        "cache-control": "private, max-age=3600",
-        "x-content-type-options": "nosniff",
-      },
-    });
-  });
+  return database.db.transaction((tx) =>
+    avatarResponse(tx, state, c.req.param("id")),
+  );
 });
 app.all("/api/*", () =>
   Response.json(

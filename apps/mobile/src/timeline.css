@@ -1,0 +1,828 @@
+.m-timeline .m-scroll {
+  /* Keep pinned section tabs inside the feed. A suggestion above the
+     composer must receive the tap even when the keyboard covers half the view. */
+  isolation: isolate;
+  overflow-anchor: none;
+}
+.m-timeline .m-more {
+  position: relative;
+  font-size: var(--caption);
+}
+.m-stream {
+  padding-bottom: 12px;
+}
+.m-stream-tail > .m-compose-outbox {
+  max-height: none;
+  overflow: visible;
+}
+.m-channel-stream {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding-bottom: 22px;
+}
+.m-channel-stream::before {
+  content: "";
+  margin-top: auto;
+}
+.m-channel-stream > * {
+  flex: none;
+  min-width: 0;
+}
+.m-line-tabs {
+  display: flex;
+  gap: 20px;
+  align-items: stretch;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--m-canvas);
+  padding-inline: var(--page-padding);
+  border-bottom: 1px solid var(--m-line);
+  scrollbar-width: none;
+}
+.m-line-tabs::-webkit-scrollbar {
+  display: none;
+}
+.m-line-tabs button {
+  flex: none;
+  position: relative;
+  min-height: var(--target);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+  color: var(--m-ink-2);
+  font: var(--t-label);
+  white-space: nowrap;
+}
+.m-line-tabs .m-count {
+  font: var(--t-caption);
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+  background: none;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+}
+.m-day,
+.m-new,
+.m-jump,
+.m-event {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.m-day {
+  position: relative;
+  min-height: 40px;
+  pointer-events: none;
+}
+.m-day button {
+  pointer-events: auto;
+  min-height: var(--target);
+  margin-block: calc((40px - var(--target)) / 2);
+  position: relative;
+  font: var(--t-caption);
+  display: flex;
+  align-items: center;
+  color: var(--m-ink-nav);
+}
+.m-day > .m-date-label {
+  font: var(--t-caption);
+  color: var(--m-ink-nav);
+}
+.m-day .m-date-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 12px;
+  min-height: 28px;
+  border: 1px solid var(--m-line-strong);
+  border-radius: 99px;
+  background: var(--m-canvas);
+}
+.m-new {
+  padding: 6px var(--page-padding);
+  color: var(--m-unread);
+  gap: 8px;
+  font: var(--t-caption);
+  font-weight: 600;
+}
+.m-new::before {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--m-unread);
+  opacity: 0.55;
+}
+.m-new-day {
+  order: -1;
+  color: var(--m-ink-2);
+  font-weight: 400;
+}
+/* The dock includes its top padding in the editor's available-space
+   calculation. Reserve the target there without remounting the editor. */
+.m-jump {
+  flex: none;
+  height: var(--m-hit);
+  position: relative;
+  z-index: 3;
+}
+.m-jump:has(~ .m-compose) {
+  height: 0;
+}
+.m-jump ~ .m-compose:not(:has(.m-suggestions, .m-compose-file-search)) {
+  padding-top: calc(var(--m-hit) + 8px);
+}
+.m-jump:has(~ .m-compose :is(.m-suggestions, .m-compose-file-search)) {
+  display: none;
+}
+.m-jump button {
+  position: absolute;
+  top: 4px;
+  right: var(--m-gutter);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(var(--m-hit) - 8px);
+  padding-inline: 10px 12px;
+  border-radius: 999px;
+  font: var(--t-label);
+  font-weight: 600;
+  font-size: min(0.875rem, 20px);
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--m-ink);
+  background: var(--m-raised);
+  box-shadow: inset 0 0 0 1px var(--m-line-strong);
+}
+.m-jump :where(button) > svg {
+  width: min(1.125rem, 27px);
+  height: min(1.125rem, 27px);
+}
+.m-jump button::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+.m-jump button:where(:active) {
+  opacity: 0.85;
+}
+.m-timeline:not(:has(.m-suggestions, .m-compose-file-search))
+  > .m-scroll:has(+ .m-jump) {
+  --arrival-fade: 20px;
+  mask-image: linear-gradient(
+    transparent,
+    black var(--arrival-top, 0px),
+    black calc(100% - var(--arrival-fade)),
+    transparent
+  );
+}
+.m-timeline:not(:has(.m-suggestions, .m-compose-file-search))
+  > .m-scroll[data-short-reading]:has(+ .m-jump) {
+  --arrival-fade: 8px;
+}
+:root[data-apple]
+  .m-timeline
+  > .m-scroll:not([data-tabs-at-edge]):has(+ .m-jump) {
+  --arrival-top: 8px;
+}
+.m-event {
+  width: 100%;
+  text-align: left;
+  color: var(--m-ink-2);
+  font: var(--t-secondary);
+  padding: 10px var(--page-padding);
+  border-bottom: var(--line);
+  justify-content: flex-start;
+  min-height: var(--target);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.m-chat-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 64px max(32px, var(--page-padding)) 32px;
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+  gap: 4px;
+}
+.m-channel-stream .m-chat-state {
+  padding-bottom: 34px;
+}
+.m-timeline:has(> .m-compose[data-expanded]) .m-first-comment {
+  padding-bottom: 20px;
+}
+:where(.m-timeline:has(> .m-compose[data-expanded])) .m-first-comment > span,
+.m-channel-stream[data-first]:has(> .m-stream-tail > .m-compose-outbox)
+  > :is(.m-first-comment, .m-chat-loading) {
+  display: none;
+}
+.m-thread-panel[data-full] > .m-chat-state {
+  padding-block: 28px 20px;
+}
+:where(.m-thread-panel[data-full]) > .m-chat-state > svg {
+  width: min(1.5rem, 36px);
+  height: min(1.5rem, 36px);
+}
+.m-chat-state strong {
+  margin-top: 8px;
+  color: var(--m-ink);
+  font: var(--t-row);
+  font-weight: 500;
+}
+.m-chat-state button {
+  min-height: var(--m-control);
+  margin-top: 16px;
+  padding-inline: 16px;
+  border-radius: var(--m-radius);
+  color: var(--m-ink);
+  font: var(--t-label);
+}
+.m-stream-tail:empty,
+.m-stream-tail[hidden],
+.m-thread-panel:has(> .m-stream-tail:not([hidden]) [data-pending-id])
+  > .m-chat-state {
+  display: none;
+}
+.m-chat-loading {
+  padding: 12px var(--page-padding) 10px;
+}
+.m-chat-loading > div {
+  position: relative;
+  margin-inline-start: var(--m-key-text);
+  display: grid;
+  gap: 12px;
+  padding-top: 4px;
+}
+.m-chat-loading > div + div {
+  margin-top: 18px;
+}
+.m-chat-loading > div::before,
+.m-chat-loading span {
+  background: var(--m-skel);
+  border-radius: 99px;
+}
+.m-chat-loading > div::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--m-key-text));
+  width: 40px;
+  height: 40px;
+}
+.m-chat-loading span {
+  width: 78%;
+  height: 10px;
+}
+.m-loading-issue {
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius);
+  padding: 12px;
+  min-width: 0;
+}
+.m-loading-issue > span {
+  display: block;
+}
+.m-chat-loading span:first-child {
+  width: min(128px, 80%);
+}
+.m-chat-loading span:last-child {
+  width: 52%;
+}
+.m-loading-issue > span:first-child {
+  width: 72px;
+  margin: 5px 0 14px;
+}
+.m-loading-issue > span:nth-child(2) {
+  width: 70%;
+  height: 12px;
+  margin-bottom: 15px;
+}
+.m-loading-chips,
+.m-loading-reactions,
+.m-loading-pull {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.m-loading-chips {
+  flex-wrap: wrap;
+}
+.m-loading-reactions {
+  margin-top: -4px;
+  gap: 6px;
+}
+.m-loading-chips i,
+.m-loading-reactions i {
+  border: 1px solid var(--m-line);
+  border-radius: var(--m-radius-sm);
+  display: grid;
+  place-items: center;
+  height: var(--loading-chip);
+  padding-inline: 10px;
+}
+.m-loading-chips i::before,
+.m-loading-reactions i::before {
+  content: "";
+  height: 10px;
+  width: 64px;
+  background: var(--m-skel);
+  border-radius: 99px;
+}
+.m-loading-reactions i {
+  border-radius: 99px;
+}
+.m-loading-reactions i::before {
+  width: 30px;
+}
+.m-loading-chips i:nth-child(2)::before {
+  width: 108px;
+}
+.m-loading-chips i:nth-child(3)::before {
+  width: 100px;
+}
+.m-loading-chips i:last-child::before {
+  width: 60px;
+}
+.m-loading-reactions i:last-child::before {
+  width: 18px;
+  height: 18px;
+}
+.m-loading-pull {
+  border-top: 1px solid var(--m-line);
+  margin: 12px -12px -12px;
+  padding-inline: 12px;
+  min-height: var(--m-hit);
+}
+.m-loading-pull > span:first-child {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+.m-loading-pull > span:last-child {
+  width: 56%;
+}
+.m-chat-loading > div:nth-child(2) span:nth-child(2) {
+  width: 64%;
+}
+.m-chat-loading > div:nth-child(2) span:last-child {
+  width: 38%;
+}
+.m-line-tabs button[aria-selected="true"] {
+  color: var(--m-ink);
+}
+.m-line-tabs button[aria-selected="true"]::after {
+  position: absolute;
+  content: "";
+  inset: auto 0 -1px;
+  background: var(--primary);
+  height: 2px;
+  border-radius: 1px;
+}
+.m-line-tabs button:active,
+.m-day button:active {
+  background: none;
+}
+.m-day button:active .m-date-label {
+  background: var(--m-press);
+}
+.m-thread-stream {
+  padding-bottom: 8px;
+}
+:root[data-apple] .m-thread-stream {
+  padding-top: 8px;
+}
+/* Fade the scrollable labels over an opaque surface. The New divider
+   and message text pass behind this strip while it is pinned. */
+.m-thread-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--m-canvas);
+}
+.m-thread-tabs .m-line-tabs {
+  position: relative;
+  gap: clamp(16px, 24px - 0.25rem, 20px);
+}
+:root[data-apple] .m-thread-tabs {
+  top: 8px;
+}
+:root[data-keyboard] .m-scroll:not([data-tabs-at-edge]) .m-thread-tabs {
+  position: relative;
+  top: auto;
+}
+/* A strip already above the reader travels with the conversation until
+   the keyboard closes. Never hide the label of a pinned or focused tab. */
+:root[data-keyboard]
+  .m-scroll:not([data-tabs-at-edge])
+  .m-thread-tabs:has(.m-line-tabs[data-past-label]):not(:has(:focus-visible)) {
+  opacity: 0;
+  pointer-events: none;
+}
+.m-thread-stream .m-line-tabs button::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: max(100%, var(--m-hit));
+  transform: translateX(-50%);
+}
+.m-thread-stream .m-line-tabs button {
+  font: var(--t-label);
+  font-size: min(0.875rem, 21px);
+  line-height: min(1.25rem, 30px);
+}
+.m-thread-stream .m-line-tabs .m-count {
+  font: var(--t-caption);
+  font-size: min(0.75rem, 18px);
+  line-height: min(1rem, 24px);
+  font-variant-numeric: tabular-nums;
+  min-width: 1ch;
+  text-align: end;
+  padding: 0;
+}
+.m-thread-stream .m-line-tabs [aria-busy="true"] .m-count {
+  background: var(--m-fill);
+  border-radius: 3px;
+  height: 0.75rem;
+}
+.m-line-tabs[data-more-end] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+.m-line-tabs[data-more-start] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+}
+.m-line-tabs[data-more-start][data-more-end] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 32px,
+    #000 calc(100% - 32px),
+    transparent
+  );
+}
+.m-thread-panel {
+  padding-top: 6px;
+}
+.m-thread-panel :is(button, a) {
+  scroll-margin-top: var(--m-hit);
+}
+.m-thread-panel > [data-target="true"] {
+  animation: m-reply-target 2.6s ease-out;
+}
+@keyframes m-reply-target {
+  0%,
+  62% {
+    background-color: color-mix(in srgb, var(--m-ink) 8%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+/* The author's avatar would otherwise blend into the target background. */
+:root[data-apple]
+  .m-thread-panel
+  > [data-target="true"]
+  .m-author
+  > :where(.f-avatar) {
+  animation: m-reply-ring 2.6s ease-out;
+}
+@keyframes m-reply-ring {
+  0%,
+  62% {
+    box-shadow: 0 0 0 1px var(--m-line-strong);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .m-thread-panel > [data-target="true"],
+  :root[data-apple]
+    .m-thread-panel
+    > [data-target="true"]
+    .m-author
+    > .f-avatar {
+    animation-timing-function: step-end;
+  }
+}
+.m-deleted-notice {
+  border-top: 1px solid var(--m-line);
+  padding: 12px var(--page-padding) calc(8px + var(--bottom));
+  font: var(--t-secondary);
+  color: var(--m-ink-nav);
+}
+.m-floating-day {
+  position: sticky;
+  top: 0;
+  height: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.m-floating-day .m-day {
+  min-height: 44px;
+}
+
+.m-file-event,
+.m-share-post {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 12px;
+  min-height: var(--m-hit);
+  width: 100%;
+  text-align: start;
+  padding: 8px var(--page-padding);
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+  overflow-wrap: anywhere;
+}
+.m-file-event > svg {
+  margin: 2px auto 0;
+}
+.m-file-event > :where(span),
+.m-share-post > :where(span) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.m-file-event b {
+  font-weight: 500;
+  color: var(--m-ink);
+}
+.m-share-post {
+  padding-block: 10px;
+  color: var(--m-ink-nav);
+}
+.m-share-post > :where(span) {
+  gap: 2px;
+}
+.m-share-post b {
+  color: var(--m-ink);
+  font-weight: 600;
+}
+.m-share-post .m-ellipsis {
+  color: var(--m-ink);
+  font: var(--t-body);
+}
+.m-file-event time,
+.m-share-post time {
+  margin-inline-start: 6px;
+  color: var(--m-ink-2);
+  font: var(--t-caption);
+  font-weight: 400;
+  white-space: nowrap;
+}
+/* Each skeleton row uses the same keyline and vertical rhythm as a post. */
+.m-thread-loading {
+  padding-block: 8px;
+}
+.m-thread-loading > :where(div) {
+  min-height: 40px;
+}
+.m-thread-loading > div:nth-child(2) span:last-child {
+  width: 44%;
+}
+.m-line-tabs + .m-thread-loading > div:first-child span:nth-child(2) {
+  width: 60%;
+}
+.m-line-tabs + .m-thread-loading > div:first-child span:last-child {
+  width: 34%;
+}
+[data-loading-original] .m-line-tabs button:disabled {
+  padding-inline-end: calc(6px + min(0.5rem, 12px));
+}
+/* The pending row is neutral until the counts arrive. */
+.m-thread-stream .m-line-tabs[aria-hidden] button:disabled {
+  opacity: 1;
+  color: var(--m-ink-2);
+}
+.m-line-tabs[aria-hidden] button[aria-selected="true"]::after {
+  content: none;
+}
+.m-thread-stream[data-loading-original] {
+  --loading-chip: max(var(--m-control-sm), calc(1.25rem + 8px));
+}
+[data-loading-original]
+  .m-thread-loading:first-child
+  > div
+  > span:nth-child(3) {
+  width: 52%;
+}
+[data-loading-original] .m-line-tabs button:disabled[aria-selected="true"] {
+  color: var(--m-ink);
+}
+[data-loading-original] .m-line-tabs button[aria-selected="true"]::after {
+  content: "";
+}
+@media (prefers-reduced-motion: no-preference) {
+  .m-thread-loading > div::before,
+  .m-thread-loading :where(span) {
+    animation: m-pulse 1.5s ease-in-out infinite;
+  }
+}
+.m-thread-wait {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.m-thread-wait .m-compose-card {
+  display: flex;
+  align-items: center;
+  min-height: var(--m-hit);
+  padding: 0 12px 0 0;
+  font: var(--t-body);
+}
+.m-thread-wait svg {
+  width: min(1.375rem, 33px);
+  height: min(1.375rem, 33px);
+  margin-inline: calc((var(--m-hit) - min(1.375rem, 33px)) / 2);
+  color: var(--m-ink-nav);
+}
+.m-thread-wait > .m-compose-card > :where(span) {
+  padding: 10px 0 10px 2px;
+  color: color-mix(in srgb, var(--m-ink-2) 94%, var(--m-ink));
+}
+:root[data-apple] .m-scroll > .m-chat-state[role="alert"] {
+  padding-top: 72px;
+}
+
+.m-thread-note {
+  display: flex;
+  align-items: center;
+  min-height: var(--m-row);
+  margin: 0;
+  padding: 4px var(--page-padding) 4px var(--m-key-text);
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+.m-file-event > svg,
+.m-thread-panel :where(.f-row2 .slot) > svg,
+.m-thread-file > svg:first-child {
+  width: min(1.25rem, 30px);
+  height: min(1.25rem, 30px);
+}
+html[data-text="large"] .m-thread-panel .f-row2 .l1 > b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* Use Post's location slot for the discussion file. Keep the article as
+   the long-press region and the file immediately above the reaction row. */
+.m-thread-stream[data-file-thread] > .m-post[data-root] {
+  display: flex;
+  flex-direction: column;
+  reading-flow: flex-visual;
+}
+.m-thread-stream[data-file-thread] > .m-post > .m-post-content {
+  display: contents;
+}
+.m-thread-stream[data-file-thread] > .m-post > .m-post-content > * {
+  margin-inline-start: var(--indent);
+  min-width: 0;
+}
+.m-thread-stream[data-file-thread] > .m-post > .m-post-content > .m-body {
+  position: relative;
+  margin-top: 2px;
+}
+.m-thread-stream[data-file-thread] > .m-post > .m-post-content > .m-body ~ * {
+  order: 2;
+  max-width: calc(100% - var(--indent));
+}
+.m-thread-stream[data-file-thread] > .m-post > .m-location {
+  order: 1;
+  margin: 12px 0 0 var(--indent);
+  overflow: visible;
+}
+.m-thread-stream .m-location .m-thread-file {
+  display: flex;
+  position: relative;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--m-hit);
+  max-width: 420px;
+  padding: 4px 12px;
+  text-align: start;
+  white-space: normal;
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius);
+  color: var(--m-ink);
+  font: var(--t-label);
+}
+.m-thread-file > :where(span) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding-block: 4px;
+}
+.m-thread-file small {
+  font: var(--t-caption);
+  font-weight: 400;
+  color: var(--m-ink-2);
+  overflow-wrap: anywhere;
+}
+.m-thread-file > svg:first-child {
+  color: var(--m-ink-nav);
+}
+.m-thread-file > svg:last-child {
+  color: var(--m-ink-2);
+  width: min(1rem, 24px);
+  height: min(1rem, 24px);
+  stroke-width: 2;
+}
+.m-thread-stream .m-thread-file:active,
+.m-share-post:active,
+.m-file-event:active {
+  background: var(--m-press);
+}
+
+/* Match the label line plus breathing room at large text without
+   shrinking the native hit areas at the default size. */
+.m-stream {
+  --thread-chip: max(32px, calc(1.25rem + 8px));
+  --thread-inset: max(0px, calc((var(--m-hit) - var(--thread-chip)) / 2));
+}
+.m-stream .m-reactions {
+  --chip-inset: var(--thread-inset);
+  row-gap: max(0px, calc(4px - var(--thread-inset) * 2));
+}
+.m-stream .m-reactions + .m-post-links {
+  margin-block: max(var(--thread-inset), calc(4px - var(--thread-inset)))
+    calc(-1 * var(--thread-inset));
+}
+.m-stream .m-reactions > button > :where(span),
+.m-stream .m-post-links > button > :where(span) {
+  height: auto;
+  min-height: var(--thread-chip);
+}
+.m-stream .m-reactions .m-emoji {
+  font-size: min(1rem, 24px);
+  line-height: 1;
+}
+.m-stream .m-reactions > button:where(:not([data-reaction])) svg {
+  width: min(1.125rem, 27px);
+  height: min(1.125rem, 27px);
+}
+.m-stream .m-reply-faces > .f-avatar {
+  /* Only the reply stack scales with the reader’s text size. */
+  min-width: min(1.25rem, 30px);
+  min-height: min(1.25rem, 30px);
+  font-size: min(0.5625rem, 13.5px);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.m-stream .m-reply-faces > .f-avatar > svg {
+  width: min(0.625rem, 15px);
+  height: min(0.625rem, 15px);
+}
+.m-stream .m-reply-dot {
+  right: -3px;
+  box-shadow: 0 0 0 2px var(--m-canvas);
+}
+
+.m-timeline
+  :is(
+    .m-line-tabs button,
+    .m-file-event,
+    .m-share-post,
+    .m-thread-file,
+    .m-thread-issue,
+    .f-row2
+  ):focus-visible {
+  outline: none;
+}
+html[data-input="keyboard"]
+  .m-timeline
+  :is(.m-line-tabs button, .m-thread-file):focus-visible {
+  box-shadow: inset 0 0 0 2px var(--m-ink-2);
+}
+html[data-input="keyboard"]
+  .m-timeline
+  :is(.m-file-event, .m-share-post, .m-thread-issue, .f-row2):focus-visible {
+  position: relative;
+  box-shadow: none;
+}
+html[data-input="keyboard"]
+  .m-timeline
+  :is(
+    .m-file-event,
+    .m-share-post,
+    .m-thread-issue,
+    .f-row2
+  ):focus-visible::before {
+  content: "";
+  position: absolute;
+  inset: 2px 8px;
+  border-radius: 12px;
+  border: 2px solid var(--m-focus-halo);
+  box-shadow: 0 0 0 3px var(--m-focus-glow);
+  pointer-events: none;
+}

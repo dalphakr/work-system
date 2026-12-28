@@ -174,6 +174,7 @@ export const getEntity = defineCommand({
     "Read an Entity key row, its related rows and visible row threads",
   agentReadable: true,
   input: z.strictObject({
+    excludePrivateThreads: z.boolean().optional(),
     rdb: z.string().min(1),
     entity: entityName,
     entityId: z.uuid().optional(),

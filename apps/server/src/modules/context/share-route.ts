@@ -10,9 +10,11 @@ import {
 } from "../agent-runs/context-sources.ts";
 import {
   missing,
+  sharedBranch,
   visibleChannel,
   visiblePost,
 } from "../conversations/access.ts";
+import { sharedThreadPolicy } from "./data.ts";
 import { maxDeliveredIds } from "./limits.ts";
 
 // Spend the same source budget on the destination and on every ancestor
@@ -23,8 +25,17 @@ export const branchCost = (row: { path: string[] }) => 1 + row.path.length;
 // Discover routing IDs only. UNION deduplicates a cycle. A post can only
 // forward through a card on its own parent path, never a sibling's card.
 // No body or address is read from this list until the path is authorized.
-async function candidates(ctx: CommandContext, from: string, to: string) {
+async function candidates(
+  ctx: CommandContext,
+  from: string,
+  to: string,
+  excludePrivateThreads?: boolean,
+) {
   if (from === to) return [from];
+  const shared = and(
+    sharedBranch(excludePrivateThreads),
+    sharedBranch(excludePrivateThreads, sql`leaf.is_private`, sql`leaf.path`),
+  );
   const rows = await ctx.db.execute<{ id: string }>(sql`
     with recursive route(id) as (
       select ${from}::text
@@ -39,6 +50,7 @@ async function candidates(ctx: CommandContext, from: string, to: string) {
         and ${threads.sourceThreadId} is not null and ${threads.deletedAt} is null
         and ${directMembership(ctx.actor.memberId)}
         and ${visiblePost(ctx.actor.memberId)}
+        ${shared ? sql`and ${shared}` : sql``}
         ${ctx.pluginPosts ? sql`and ${ctx.pluginPosts}` : sql``}
     )
     select id from route limit ${shareCapacity}
@@ -50,11 +62,18 @@ export async function excerptRoute(
   ctx: CommandContext,
   threadId: string,
   sourceId: string,
+  excludePrivateThreads?: boolean,
 ) {
   const shared = threadId !== sourceId;
-  const targets = await candidates(ctx, threadId, sourceId);
+  const targets = await candidates(
+    ctx,
+    threadId,
+    sourceId,
+    excludePrivateThreads,
+  );
   const visible = and(
     isNull(threads.deletedAt),
+    sharedBranch(excludePrivateThreads),
     visiblePost(ctx.actor.memberId),
     ctx.pluginPosts,
   );
@@ -111,7 +130,11 @@ export async function excerptRoute(
         .where(and(requested([...ancestors]), visible))
     : [];
   const routes = new Map([...nodes, ...parents].map((r) => [r.id, r]));
-  const denied = await unavailableAnswerIds(ctx, [...routes.keys()]);
+  const denied = await unavailableAnswerIds(
+    ctx,
+    [...routes.keys()],
+    sharedThreadPolicy(ctx, excludePrivateThreads),
+  );
   const channelsRead = new Map([[channel.id, true]]);
   const allowed = async (node: typeof source) => {
     if (denied.has(node.id)) return false;

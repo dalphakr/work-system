@@ -13,7 +13,7 @@ import {
   channelRdbId,
   readableDataRdbs,
 } from "../structured-data/data-channel-access.ts";
-import { direct, visiblePost } from "./access.ts";
+import { direct, sharedBranch, visiblePost } from "./access.ts";
 
 export async function accessibleChannels(ctx: CommandContext) {
   const all = await ctx.db
@@ -80,13 +80,20 @@ export async function accessibleChannels(ctx: CommandContext) {
     );
   });
 }
-export async function scope(ctx: CommandContext) {
+
+export type InboxFilter = {
+  excludePrivateThreads?: boolean;
+  excludeRunEvents?: boolean;
+};
+
+export async function scope(ctx: CommandContext, filter?: InboxFilter) {
   const scope = and(
     inArray(
       threads.channelId,
       (await accessibleChannels(ctx)).map((c) => c.id),
     ),
     visiblePost(ctx.actor.memberId),
+    sharedBranch(filter?.excludePrivateThreads),
     isNull(threads.deletedAt),
   );
   return and(scope, await delegatedRead(ctx)?.feed(scope));

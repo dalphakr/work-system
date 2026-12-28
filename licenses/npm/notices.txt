@@ -4419,11 +4419,11 @@ tinyspy 4.0.6 (MIT, development)
 https://registry.npmjs.org/tinyspy/-/tinyspy-4.0.6.tgz
   [551dde9639240832bb19] LICENCE
 
-tldts-core 7.6.10 (MIT, development)
+tldts-core 7.6.10 (MIT, runtime)
 https://registry.npmjs.org/tldts-core/-/tldts-core-7.6.10.tgz
   [417c6c9f11c44a2e16b4] LICENSE
 
-tldts 7.6.10 (MIT, development)
+tldts 7.6.10 (MIT, runtime)
 https://registry.npmjs.org/tldts/-/tldts-7.6.10.tgz
   [417c6c9f11c44a2e16b4] LICENSE
 

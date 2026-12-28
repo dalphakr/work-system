@@ -6,6 +6,7 @@ import { commandFailure } from "../src/commands.ts";
 import { context } from "../src/context.ts";
 import { mcpResponse } from "../src/mcp.ts";
 import { principal } from "../src/modules/account/auth.ts";
+import { avatarResponse } from "../src/modules/account/profile.ts";
 import { requests } from "../src/modules/account/request.ts";
 import {
   cliPath,
@@ -15,19 +16,24 @@ import {
 import { cloudAgentMcpResponse } from "../src/modules/cloud-agents/mcp.ts";
 import { oauthRoutes } from "../src/modules/cloud-agents/oauth.ts";
 import { packageResponse } from "../src/modules/plugins/device-runtime.ts";
+import { registerProjectMediaHttp } from "../src/modules/projects/media.ts";
 
 export async function listenToCommands(t, db, registry, secret) {
   const app = new Hono();
   let loseReply = false;
   const beforeCommand = new Map();
+  const afterCommand = new Map();
   app.use("/api/commands/*", async (c, next) => {
+    const after = afterCommand.get(c.req.path);
+    afterCommand.delete(c.req.path);
     const intercept = beforeCommand.get(c.req.path);
     if (intercept) {
       beforeCommand.delete(c.req.path);
-      const response = await intercept();
+      const response = await intercept(c.req.raw);
       if (response) return response;
     }
     await next();
+    if (after) c.res = await after(c.res);
     if (
       loseReply &&
       c.res.ok &&
@@ -69,6 +75,11 @@ export async function listenToCommands(t, db, registry, secret) {
     setupCode: "",
   });
   registerCommandHttp(app, db, registry, requestState);
+  registerProjectMediaHttp(app, db, registry, requestState);
+  app.get("/api/avatars/:id", (c) => {
+    const state = requestState(c.req.raw, c.env.incoming.socket.remoteAddress);
+    return db.transaction((tx) => avatarResponse(tx, state, c.req.param("id")));
+  });
   // The CLI download a Cloud Agent updates itself from, as in start.ts.
   app.get(cliPath, () => new Response(cliScript));
   // The cloud Agents' read-only MCP and its OAuth server, as in start.ts.
@@ -139,6 +150,9 @@ export async function listenToCommands(t, db, registry, secret) {
     invoke,
     beforeNextCommand(name, intercept) {
       beforeCommand.set("/api/commands/" + name, intercept);
+    },
+    afterNextCommand(name, intercept) {
+      afterCommand.set("/api/commands/" + name, intercept);
     },
     loseNextPostReply: () => {
       loseReply = true;

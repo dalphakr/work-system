@@ -1,0 +1,199 @@
+.dr-metric .m-scroll {
+  padding-block: 8px calc(var(--bottom) + 12px);
+}
+.dr-metric .dr-chips {
+  min-height: 52px;
+}
+.dr-metric:not(.dr-metric-compact)
+  .dr-chips[data-more]:not(:has(:focus-visible)) {
+  mask-image: linear-gradient(to left, transparent, black 32px);
+}
+.dr-metric .dr-chip {
+  gap: 4px;
+  padding-left: 10px;
+}
+.dr-disclose small,
+.dr-total small,
+.dr-metric .dr-chip small {
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+.dr-metric .dr-chip small {
+  margin-right: 2px;
+}
+.dr-metric .dr-description {
+  padding-top: 4px;
+}
+.dr-metric .dr-summary {
+  padding-top: 12px;
+}
+.dr-divider {
+  margin: 8px var(--m-gutter);
+  border-top: 1px solid var(--m-line);
+}
+.dr-kv-head,
+.dr-kv {
+  position: relative;
+  align-items: center;
+  padding-inline: var(--m-gutter);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.dr-kv-head {
+  display: flex;
+  justify-content: space-between;
+  min-height: 36px;
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+.dr-kv-head::after,
+.dr-kv::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 var(--m-gutter);
+  border-bottom: 1px solid var(--m-line);
+}
+.dr-kv-head::after {
+  border-color: var(--m-line-strong);
+}
+.dr-kv {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) fit-content(65%);
+  gap: 6px 12px;
+  padding-block: 10px;
+  min-height: 56px;
+  align-content: center;
+  font: var(--t-row);
+  text-align: left;
+}
+.dr-disclose span {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.dr-kv > span:first-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dr-kv > span:nth-child(2) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.dr-diagnostic svg {
+  color: var(--destructive);
+  margin-top: 6px;
+}
+.dr-kv [data-muted],
+.dr-disclose svg {
+  color: var(--m-ink-2);
+}
+.dr-bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--m-fill);
+  overflow: hidden;
+}
+.dr-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--m-ink-2);
+}
+.dr-disclose {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: var(--m-row);
+  padding: 0 var(--m-gutter);
+  font: var(--t-label);
+}
+.dr-disclose[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.dr-total {
+  padding: 20px var(--m-gutter) 24px;
+  display: grid;
+  gap: 4px;
+}
+.dr-total strong {
+  font: 600 2.25rem / 2.75rem var(--m-font);
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.dr-diagnostic {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 0 var(--m-gutter) 12px;
+  font: var(--t-secondary);
+  overflow-wrap: anywhere;
+}
+
+.dr-metric-compact .m-scroll {
+  padding-top: 16px;
+}
+.dr-metric-compact .dr-chips {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.dr-metric-compact .dr-chip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  min-height: var(--m-hit);
+  max-width: 100%;
+  padding-block: 4px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dr-metric-compact .dr-chip small {
+  align-self: start;
+  margin-top: 0.125rem;
+}
+.dr-metric-compact .dr-chip > span {
+  overflow: visible;
+}
+.dr-metric-compact .dr-chip svg,
+.dr-metric-compact .dr-state svg {
+  width: 1rem;
+  height: 1rem;
+  stroke-width: 1.75;
+}
+.dr-metric-compact .dr-chips + .dr-description {
+  padding-top: 12px;
+}
+.dr-metric-compact .dr-state {
+  display: block;
+  margin-inline: var(--m-gutter);
+  border-top: 1px solid var(--m-line);
+  padding: 12px 0;
+}
+.dr-metric-compact .dr-chips + .dr-state {
+  margin-top: 12px;
+}
+.dr-metric-compact .dr-state > svg {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 0 8px 0 0;
+}
+.dr-metric-compact .dr-state b {
+  vertical-align: middle;
+}
+.dr-metric-compact .dr-state p {
+  margin: 4px auto 0;
+  max-width: none;
+}
+.dr-metric-compact .dr-state .dr-button {
+  display: flex;
+  width: fit-content;
+  min-height: var(--m-hit);
+  margin: 12px auto 0;
+}
+.dr-metric-compact .dr-disclose {
+  min-height: var(--m-row-2);
+}

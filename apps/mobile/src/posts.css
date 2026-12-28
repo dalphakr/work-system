@@ -1,0 +1,1152 @@
+.m-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--soft-ink);
+  min-height: var(--target);
+  width: 100%;
+  font-weight: 500;
+}
+.m-reactors {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.m-reactor-filters {
+  display: flex;
+  flex: none;
+  padding: 0 var(--m-gutter);
+  gap: 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--m-line);
+}
+.m-reactor-filters button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex: none;
+  padding: 0 4px;
+  gap: 6px;
+  min-height: var(--m-hit);
+  min-width: var(--m-hit);
+  font: var(--t-label);
+  font-variant-numeric: tabular-nums;
+  color: var(--m-ink-2);
+}
+.m-reactor-filters :where(button) span {
+  font-size: min(1.25rem, 26px);
+}
+.m-reactor-filters button[aria-selected="true"] {
+  box-shadow: inset 0 -2px var(--m-ink);
+  color: var(--m-ink);
+  font-weight: 600;
+}
+.m-reactors [role="tabpanel"] {
+  padding: 4px var(--m-gutter) 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.m-reactor {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: max(60px, calc(2.625rem + 16px));
+  padding-block: 8px;
+  font: var(--t-row);
+  overflow-wrap: anywhere;
+}
+.m-reactor small {
+  display: block;
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+.m-reactor .m-agent-label {
+  margin-inline-start: 6px;
+}
+.m-reactor .f-avatar {
+  width: 32px;
+  height: 32px;
+}
+.m-post {
+  --indent: var(--m-key-text);
+  position: relative;
+  min-width: 0;
+  padding: 10px var(--page-padding);
+  overflow-wrap: anywhere;
+  font: var(--t-body);
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.m-post :is(input, textarea, pre, code, [contenteditable="true"]) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+.m-post svg,
+.m-activity svg {
+  stroke-width: 1.75;
+  flex: none;
+}
+.m-post-content {
+  /* The timestamp's extended target must never intercept the first line. */
+  position: relative;
+  margin-inline-start: var(--indent);
+  min-width: 0;
+}
+.m-post-content > small,
+.m-flag {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 4px;
+  font: var(--t-caption);
+}
+.m-byline,
+.m-author,
+.m-when,
+.m-action-list,
+.m-reply-faces,
+.m-related,
+.m-location,
+.m-activity,
+.m-shared small {
+  display: flex;
+  align-items: center;
+}
+.m-byline {
+  position: relative;
+  min-height: 1.375rem;
+  gap: 6px;
+  margin-inline-start: var(--indent);
+  color: var(--m-ink-2);
+}
+.m-author {
+  min-width: 0;
+  max-width: 68%;
+  text-align: start;
+  font: var(--t-row);
+  color: var(--m-ink);
+}
+.m-author > .f-avatar {
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--indent));
+  top: 0;
+}
+.m-author::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  inset-inline-start: calc(-1 * var(--indent) - 4px);
+  width: var(--m-hit);
+  height: var(--m-hit);
+}
+.m-author strong {
+  font-weight: 600;
+}
+.m-when {
+  position: relative;
+  min-height: var(--m-hit);
+  margin-block: calc((1.375rem - var(--m-hit)) / 2);
+  min-width: min(var(--m-hit), 32%);
+  gap: 6px;
+  line-height: 1rem;
+  font-size: var(--caption);
+  white-space: nowrap;
+  overflow: hidden;
+  align-self: center;
+}
+.m-when time {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.m-when small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: inherit;
+}
+.m-byline .m-icon {
+  position: absolute;
+  inset-inline-end: -8px;
+  top: -10px;
+  opacity: 0;
+  pointer-events: none;
+}
+.m-byline .m-icon:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  background: var(--m-canvas);
+}
+.m-byline :is(button:active) {
+  background: transparent;
+}
+.m-shared {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  max-width: 100%;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius);
+  font: var(--t-secondary);
+}
+.m-shared small {
+  font: var(--t-caption);
+  font-weight: 400;
+  color: var(--m-ink-2);
+  gap: 6px;
+  min-width: 0;
+}
+.m-shared strong {
+  color: var(--m-ink);
+  font-weight: 600;
+  min-width: 0;
+}
+.m-shared > .m-share-snippet {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.m-body[data-folded] > div:first-child {
+  max-height: 45dvh;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 85%, transparent 100%);
+}
+.m-body .m-more {
+  margin-bottom: -8px;
+  text-align: left;
+  justify-content: flex-start;
+}
+.m-body > .m-shared:first-child {
+  margin-top: 0;
+}
+.m-markdown {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.m-markdown .work-markdown-body {
+  font-size: var(--ui-size);
+  line-height: 1.5;
+  max-width: 100%;
+  margin: 0;
+  min-width: 0;
+}
+.m-markdown .work-markdown-body :is(p, ul, ol, li, pre, blockquote) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.m-markdown pre,
+.m-markdown table,
+.m-markdown .work-markdown-table,
+.m-markdown .katex-display {
+  overflow: auto;
+  max-width: 100%;
+}
+.m-markdown :is(video, img) {
+  max-width: 100%;
+  height: auto;
+  max-height: 50vh;
+  object-fit: contain;
+}
+.m-markdown button.m-attachment,
+.m-attachment {
+  align-items: center;
+  display: inline-flex;
+  max-width: 100%;
+  min-height: var(--target);
+  gap: 8px;
+  padding: 0 10px;
+  border: var(--line);
+  border-radius: 9px;
+  vertical-align: middle;
+}
+.m-markdown button.m-attachment:has(img) {
+  min-width: min(100%, var(--m-hit));
+  padding: 0;
+  display: flex;
+  overflow: hidden;
+}
+.m-attachment small {
+  flex: none;
+}
+.m-markdown .m-reference {
+  display: inline;
+  text-align: left;
+  font-weight: 500;
+  line-height: inherit;
+  white-space: normal;
+  background: var(--muted);
+  border-radius: 4px;
+  padding: 0 3px;
+}
+.m-markdown .dim svg {
+  display: inline;
+}
+.m-markdown .work-markdown-body h1 {
+  font-size: 1.625rem;
+}
+.m-markdown .work-markdown-body h2 {
+  font-size: 1.375rem;
+}
+.m-markdown .work-markdown-body h3 {
+  font-size: 1.125rem;
+}
+.m-post .m-markdown .work-markdown-body {
+  font: var(--t-body);
+  color: var(--m-ink);
+}
+.m-post .work-markdown-body p + p {
+  margin-top: 8px;
+}
+.m-post .work-markdown-body > :first-child {
+  margin-top: 0;
+}
+.m-post .work-markdown-body > :last-child {
+  margin-bottom: 0;
+}
+.m-activity,
+.m-related,
+.m-location {
+  font: var(--t-caption);
+  font-weight: 400;
+  color: var(--m-ink-2);
+  gap: 6px;
+  min-height: 24px;
+}
+.m-location {
+  white-space: nowrap;
+  overflow: hidden;
+}
+.m-location button {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  min-height: 32px;
+}
+.m-activity {
+  justify-content: center;
+  text-align: center;
+  padding: 6px var(--page-padding);
+}
+.m-related {
+  margin-inline-start: calc(var(--indent) - 20px);
+  max-width: calc(100% - var(--indent) + 20px);
+  margin-bottom: 2px;
+  text-align: left;
+}
+.m-related strong {
+  color: var(--m-ink-nav);
+  font-weight: 500;
+}
+.m-issue {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: var(--target);
+  width: 100%;
+  border: var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  margin-top: 12px;
+  align-items: flex-start;
+  justify-content: center;
+  font-size: var(--ui-size);
+  text-align: left;
+}
+.m-issue > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+.m-issue > span small {
+  flex: none;
+}
+.m-issue strong {
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-issue .m-date {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--foreground);
+}
+.m-issue[data-list] {
+  border: none;
+  padding: 12px var(--page-padding);
+  margin: 0;
+  border-radius: 0;
+}
+.m-issue[data-list] + .m-issue {
+  border-top: var(--line);
+}
+.m-issue[data-list] > small {
+  padding-left: 21px;
+  text-transform: capitalize;
+}
+.m-post-issue {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  width: 100%;
+  gap: 4px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: var(--m-radius);
+  border: 1px solid var(--m-line-strong);
+  text-align: left;
+  font: var(--t-label);
+}
+.m-post-issue strong {
+  font-weight: 500;
+}
+.m-issue-id {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+.m-issue-id > .m-issue-number {
+  margin-inline-end: auto;
+}
+.m-post-issue .m-issue-id {
+  min-height: 20px;
+}
+.m-post-issue .m-issue-id > svg {
+  color: var(--m-ink-nav);
+  stroke-width: 2;
+}
+.m-post-issue .m-issue-id > .m-issue-ready {
+  color: var(--success);
+}
+.m-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--target), 1fr));
+  padding: 4px var(--page-padding);
+  align-items: center;
+  justify-items: center;
+}
+.m-emoji-grid > button {
+  min-height: var(--target);
+  width: 100%;
+  font-size: 1.375rem;
+  border-radius: 9px;
+}
+.m-emoji-grid > :where(button)[aria-pressed="true"] {
+  background: var(--accent);
+}
+.m-action-list {
+  flex-wrap: wrap;
+  gap: 0 6px;
+  margin-block: 0 -8px;
+}
+.m-action-list > .m-reaction-button,
+.m-post-links > :where(button) {
+  min-height: var(--target);
+  min-width: var(--target);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: var(--t-label);
+  flex: none;
+}
+.m-action-list > button > span {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  border-radius: 999px;
+  gap: 8px;
+  color: var(--m-ink-nav);
+}
+.m-reactions {
+  --chip-inset: calc((var(--m-hit) - 32px) / 2);
+  margin-block: calc(8px - var(--chip-inset)) calc(-1 * var(--chip-inset));
+}
+:where(.m-reactions) + .m-post-links {
+  margin-block: calc((var(--m-hit) - 32px) / 2) calc((32px - var(--m-hit)) / 2);
+}
+.m-reactions > button > span {
+  border: 1px solid var(--m-line-strong);
+  gap: 6px;
+  padding: 0 10px;
+  height: max(32px, 1.25rem);
+}
+.m-reactions > :where(button:not([data-reaction])) {
+  justify-content: flex-start;
+}
+.m-reactions > button:not([data-reaction]) > span {
+  padding-inline: 9px;
+  color: var(--m-ink-2);
+}
+.m-action-list > button[aria-pressed="true"] > span,
+.m-action-list > button:active > span {
+  background: var(--m-press);
+  border-color: var(--m-ink-2);
+  color: var(--m-ink);
+  font-weight: 600;
+}
+.m-action-list > button:active {
+  background: transparent;
+}
+.m-reactions > button[aria-pressed="true"] > span {
+  background: var(--m-fill);
+}
+.m-post-links {
+  gap: 0 20px;
+}
+.m-post-links > button[data-unread] > span {
+  font-weight: 600;
+  color: var(--m-ink);
+}
+.m-post-links > button:not(:has(.m-reply-faces)) > span {
+  color: var(--m-ink-2);
+  gap: 6px;
+}
+.m-reply-faces {
+  position: relative;
+  gap: 2px;
+}
+.m-reply-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 100%;
+  background: var(--m-unread);
+}
+.m-emoji {
+  font-size: 16px;
+}
+.m-inline-error {
+  color: var(--destructive);
+  font-size: var(--caption);
+}
+.m-plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.m-emoji-picker .f-searchrow {
+  margin: 0 var(--m-gutter) 8px;
+}
+.m-emoji-picker {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.m-emoji-results {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.m-emoji-results .m-emoji-title {
+  padding: 10px var(--m-gutter) 4px;
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+.m-emoji-picker p[role="status"] {
+  padding: 24px var(--m-gutter);
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+.m-emoji-picker .m-emoji-grid {
+  padding: 0 8px;
+  grid-template-columns: repeat(auto-fill, minmax(var(--m-hit), 1fr));
+}
+.m-emoji-picker .m-emoji-grid > button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  height: var(--m-hit);
+  background: transparent;
+  font-size: 26px;
+  font-family:
+    "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  border-radius: var(--m-radius);
+}
+.m-emoji-picker .m-emoji-grid > button[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  z-index: -1;
+  border: 1.5px solid var(--m-ink-2);
+  border-radius: 9px;
+  background: var(--m-press-raised);
+}
+.m-emoji-picker .m-emoji-grid > button[aria-pressed="true"] > span:first-child {
+  transform: translate(-1px, 1px);
+}
+.m-emoji-check {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  right: 2px;
+  top: 1px;
+  width: 14px;
+  height: 14px;
+  color: var(--m-canvas);
+  background: var(--m-ink);
+  border-radius: 50%;
+  pointer-events: none;
+}
+:where(.m-emoji-picker) .m-emoji-grid > button:active {
+  background: var(--m-press-raised);
+}
+/* Keep the bar, title and search still while the results scroll. */
+.m-sheet:not(.f-dialog):has(
+  > .m-sheet-panel
+    > .m-sheet-body:not([hidden])
+    > :is(.m-emoji-picker, .m-reactors)
+) {
+  --reaction-top: var(--safe-top);
+  max-height: calc(100dvh - var(--reaction-top) - var(--m-gap));
+}
+.m-shell:has(.f-appbar)
+  + .m-sheet:not(.f-dialog):has(
+    > .m-sheet-panel
+      > .m-sheet-body:not([hidden])
+      > :is(.m-emoji-picker, .m-reactors)
+  ) {
+  --reaction-top: calc(var(--safe-top) + var(--m-appbar));
+}
+.m-sheet-body:not([hidden]):has(> :is(.m-emoji-picker, .m-reactors)) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 12px;
+  mask-image: none;
+}
+.m-sheet-panel[data-large]:has(
+  > .m-sheet-body:not([hidden]) > .m-emoji-picker
+) {
+  /* Six rows, three category labels and the fixed sheet controls. */
+  height: calc(6 * var(--m-hit) + 3rem + 166px + var(--safe-bottom));
+}
+:root[data-platform="android"]
+  .m-sheet-panel[data-large]:has(
+    > .m-sheet-body:not([hidden]) > .m-emoji-picker
+  ) {
+  height: calc(6 * var(--m-hit) + 3rem + 174px + var(--safe-bottom));
+}
+@media (max-height: 680px) and (max-width: 359px) {
+  :root[data-keyboard]
+    .m-sheet:not(.f-dialog):has(
+      > .m-sheet-panel > .m-sheet-body:not([hidden]) > .m-emoji-picker
+    ) {
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px);
+  }
+  :root[data-keyboard][data-platform="ios"] .m-emoji-picker .f-search {
+    min-height: var(--m-hit);
+    border-block: 4px solid transparent;
+    border-radius: 22px;
+    background-clip: padding-box;
+  }
+  :root[data-keyboard][data-platform="android"] .m-emoji-picker .f-searchrow {
+    margin-block: 4px 16px;
+  }
+  :root[data-keyboard][data-platform="android"]
+    .m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .m-emoji-picker)
+    > header {
+    min-height: 52px;
+  }
+  :root[data-keyboard][data-platform="android"]
+    .m-sheet-panel:has(> .m-sheet-body:not([hidden]) > .m-emoji-picker)
+    > .m-sheet-grab {
+    height: 24px;
+  }
+  .m-emoji-results .m-emoji-title {
+    padding-block: 6px 2px;
+  }
+  .m-emoji-results .m-emoji-title:first-child {
+    display: flex;
+    align-items: center;
+    min-height: var(--m-hit);
+    padding-block: 4px;
+  }
+}
+
+.m-thread-stream .m-post {
+  padding-block: 8px;
+}
+.m-thread-stream .m-post[data-root] {
+  padding-block: 10px 12px;
+}
+.m-thread-panel > div:has(> .m-post) + div:has(> .m-post) {
+  margin-top: 2px;
+}
+.m-stream .m-related {
+  margin-inline-start: 32px;
+}
+.m-thread-stream .m-post-content {
+  margin-top: 2px;
+  word-break: keep-all;
+}
+.m-thread-stream .m-byline {
+  flex-wrap: wrap;
+  row-gap: 0;
+  align-items: baseline;
+}
+.m-thread-stream .m-author {
+  max-width: 100%;
+}
+.m-thread-stream .m-when {
+  align-self: center;
+  min-height: var(--m-hit);
+  margin-block: calc((1.375rem - var(--m-hit)) / 2);
+  font: var(--t-caption);
+  font-weight: 400;
+  overflow: visible;
+  max-width: 100%;
+}
+.m-thread-stream [data-root] .m-when {
+  min-height: auto;
+  margin: 0;
+  flex-wrap: wrap;
+  white-space: normal;
+  text-align: start;
+  row-gap: 0;
+}
+.m-parent-post {
+  padding: 8px var(--page-padding) 4px;
+  position: relative;
+  overflow-wrap: anywhere;
+}
+.m-parent-post::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--page-padding) + 15px);
+  top: 48px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--m-line-strong);
+  border-radius: 1px;
+}
+.m-parent-link {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  text-align: start;
+  font: var(--t-body);
+}
+.m-parent-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  font: var(--t-row);
+}
+.m-parent-name :where(strong) {
+  font-weight: 600;
+}
+.m-parent-name time {
+  font: var(--t-caption);
+  font-weight: 400;
+  color: var(--m-ink-2);
+}
+.m-parent-excerpt {
+  display: -webkit-box;
+  margin-top: 2px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  color: var(--m-ink-nav);
+}
+.m-parent-post .m-post-issue {
+  width: calc(100% - 44px);
+  margin-inline-start: 44px;
+}
+.m-deleted-thread {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  column-gap: var(--m-gap);
+  align-items: start;
+  color: var(--m-ink-2);
+  font: var(--t-secondary);
+}
+.m-deleted-thread .m-location {
+  grid-column: 1 / -1;
+}
+.m-deleted-thread > div > :where(p),
+.m-deleted-link {
+  display: block;
+  text-align: start;
+  margin-top: 9px;
+  font: var(--t-secondary);
+}
+.m-deleted-link {
+  position: relative;
+  width: 100%;
+}
+.m-deleted-link::before {
+  content: "";
+  position: absolute;
+  inset: -9px 0 -5px calc(-1 * var(--indent));
+}
+.m-deleted-thread .m-post-links {
+  margin-block: calc(6px + (32px - var(--m-hit)) / 2)
+    calc((32px - var(--m-hit)) / 2);
+}
+.m-deleted-thread > :where(span) {
+  border: 1px dashed var(--m-line-strong);
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--m-ink-nav);
+}
+.m-thread-stream .m-agent-label,
+.m-reactor .m-agent-label {
+  align-self: center;
+  padding: 0 6px;
+  font: var(--t-caption);
+  color: var(--m-ink-nav);
+  background: var(--m-fill);
+}
+.m-stream .m-post .work-markdown-mention {
+  color: var(--m-ink);
+  padding-inline: 2px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--m-ink) 6%, transparent);
+}
+.m-stream .m-post .work-markdown-mention[data-member-mention-self] {
+  color: var(--m-ink);
+  background: color-mix(in srgb, var(--badge-amber) 20%, transparent);
+}
+.m-markdown[data-posted-mentions] a[data-member-mention] {
+  white-space: nowrap;
+}
+.m-markdown[data-posted-mentions] a[data-wrap-name] {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* The sheet's bottom fade is for scrolling menu rows. It must never
+   wash out a confirmation action when the dialog replaces the menu. */
+.m-sheet.f-dialog .m-sheet-body:has(> .m-delete-confirm) {
+  mask-image: none;
+  margin-inline-end: -8px;
+  padding-inline-end: 8px;
+}
+.m-sheet.f-dialog:has(.m-delete-confirm) header h2 {
+  margin-bottom: 8px;
+}
+.m-delete-confirm .f-confirm :where(p) {
+  white-space: pre-line;
+}
+.m-sheet.f-dialog .m-delete-confirm .dlg-actions {
+  margin-inline-end: -8px;
+}
+.m-post[data-editing]:not([data-deleting]) {
+  background: color-mix(in srgb, var(--m-ink) 5%, transparent);
+  box-shadow: inset 3px 0 var(--m-ink);
+}
+.m-post[data-editing] .m-byline {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.m-edit-marker {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--m-ink);
+  font: var(--t-caption);
+}
+.m-post .m-edit-marker svg {
+  stroke-width: 2;
+}
+.m-post[data-edit-saved]:not([data-deleting]) {
+  background: color-mix(in srgb, var(--m-ink) 2%, transparent);
+}
+.m-post[data-deleting] {
+  background: color-mix(in srgb, var(--destructive) 9%, transparent);
+}
+.m-removing-time,
+.m-post[data-removing] .m-when time {
+  display: none;
+}
+.m-post[data-removing] .m-removing-time {
+  display: inline;
+  font: var(--t-caption);
+  color: var(--m-ink-2);
+}
+.m-post[data-removing] :is(.m-author strong, .m-when small, .m-body) {
+  opacity: 0.45;
+}
+.m-delete-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.m-delete-feedback {
+  margin-block: 6px 4px;
+  overflow-wrap: anywhere;
+}
+.m-delete-feedback [role="alert"] {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  font: var(--t-caption);
+  color: var(--destructive);
+}
+.m-delete-feedback [role="alert"] svg {
+  flex: none;
+  margin-top: 1px;
+}
+.m-delete-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.m-delete-feedback .m-delete-choices button {
+  position: relative;
+  min-height: 38px;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  font: var(--t-label);
+}
+.m-delete-feedback .m-delete-choices button::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, (100% - var(--m-hit)) / 2) 0;
+}
+
+.m-post .m-markdown .m-attachment-state {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  margin-top: 8px;
+  padding: 8px;
+  border-radius: var(--m-radius-sm);
+  background: var(--m-fill);
+  color: var(--m-ink-nav);
+  font: var(--t-secondary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dark .m-post .m-markdown .m-attachment-state {
+  color: var(--m-ink-2);
+}
+.m-post .m-markdown[data-large-files] .m-attachment-state {
+  padding-inline: 12px;
+}
+.m-post .m-markdown button.m-attachment[data-post-file] {
+  display: flex;
+  margin-top: 8px;
+  width: 100%;
+  max-width: 360px;
+  min-height: 56px;
+  border: 1px solid var(--m-line-strong);
+  border-radius: var(--m-radius);
+  padding: 6px 12px 6px 8px;
+  gap: 12px;
+  color: var(--m-ink-2);
+}
+.m-post .m-attachment .m-file-symbol {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  color: var(--m-ink-nav);
+  background: var(--m-fill);
+  border-radius: var(--m-radius-sm);
+}
+.m-post [data-attachment-return] .m-file-symbol {
+  background: var(--m-canvas);
+}
+.m-post .m-file-description {
+  display: flex;
+  flex-direction: column;
+  text-align: start;
+  min-width: 0;
+  flex: 1;
+}
+.m-post .m-file-description b {
+  font: var(--t-label);
+  color: var(--m-ink);
+}
+.m-post .m-file-middle {
+  display: flex;
+  align-items: baseline;
+}
+.m-post .m-file-description .m-file-full {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.m-post .m-file-description .m-ellipsis {
+  white-space: pre;
+}
+.m-post .m-file-full > .m-ellipsis {
+  display: block;
+}
+.m-post .m-file-middle > :last-child {
+  flex: none;
+  white-space: pre;
+}
+.m-post .m-file-description small {
+  font: var(--t-caption);
+  font-weight: 400;
+}
+/* A Markdown hard break before a block file shouldn't create a blank row. */
+.m-post .m-markdown br:has(+ :is([data-post-file], .m-attachment-state)) {
+  display: none;
+}
+@media (max-width: 359px) {
+  .m-post .m-attachment[data-post-file] .m-file-symbol {
+    display: none;
+  }
+}
+.m-post .m-markdown[data-large-files] button[data-post-file] {
+  padding: 10px 12px;
+}
+.m-post .m-markdown[data-large-files] [data-post-file] .m-file-symbol {
+  display: none;
+}
+.m-post .m-markdown[data-large-files] [data-post-file] > svg {
+  width: 28px;
+  height: 28px;
+}
+.m-post .m-markdown[data-large-files] .m-file-description {
+  gap: 2px;
+}
+/* Let both parts share a line if they fit. Only the common prefix may
+   ellipsize when the distinguishing ending wraps to the next line. */
+.m-post .m-file-parts {
+  display: flex;
+  flex-wrap: wrap;
+}
+.m-post .m-file-parts > * {
+  max-width: 100%;
+}
+.m-post .m-file-parts > :first-child {
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+.m-post .m-markdown[data-large-files] .m-file-description > * {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+.m-channel-stream
+  .m-post:has([data-large-files] :is([data-post-file], .m-attachment-state))
+  .m-byline {
+  column-gap: 12px;
+  align-items: baseline;
+}
+.m-channel-stream
+  .m-post:has([data-large-files] :is([data-post-file], .m-attachment-state))
+  .m-when {
+  align-self: baseline;
+}
+.m-channel-stream:has(
+    [data-large-files] :is([data-post-file], .m-attachment-state)
+  )
+  > .m-day {
+  min-height: calc(1rem + 24px);
+}
+.m-channel-stream:has(
+    [data-large-files] :is([data-post-file], .m-attachment-state)
+  )
+  .m-date-label
+  svg {
+  width: min(0.875rem, 21px);
+  height: min(0.875rem, 21px);
+}
+/* Keep the full destination on the accessible textbox. */
+.m-timeline:has(
+    .m-channel-stream
+      [data-large-files]
+      :is([data-post-file], .m-attachment-state)
+  )
+  > .m-compose:not([data-expanded])
+  .m-writing[data-placeholder^="Message "]::before {
+  content: "Message";
+}
+.m-thread-stream[data-attachment-visit] .m-thread-panel > [data-target="true"],
+:root[data-apple]
+  .m-thread-stream[data-attachment-visit]
+  .m-thread-panel
+  > [data-target="true"]
+  .m-author
+  > .f-avatar {
+  animation: none;
+}
+.m-post .m-markdown button[data-post-file][data-attachment-return] {
+  background: var(--m-press);
+  outline: 2px solid var(--m-ink-2);
+  outline-offset: -2px;
+}
+.m-post [data-attachment-return] .m-file-description small {
+  color: var(--m-ink-nav);
+}
+.m-post .m-markdown button.m-attachment:has(img) {
+  margin-top: 8px;
+  max-width: min(100%, 320px);
+  max-height: 280px;
+  border-radius: var(--m-radius);
+  background: var(--m-fill);
+}
+.m-post .m-markdown .m-attachment img {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  object-fit: cover;
+}
+
+:root[data-platform="ios"]
+  .m-sheet-panel:has(
+    > .m-sheet-body:not([hidden]) > :is(.m-emoji-picker, .m-reactors)
+  )
+  > header
+  .m-icon:last-child {
+  border-radius: 50%;
+  margin-right: -7px;
+}
+:root[data-platform="ios"]
+  .m-sheet-panel:has(
+    > .m-sheet-body:not([hidden]) > :is(.m-emoji-picker, .m-reactors)
+  )
+  > header
+  .m-icon:last-child
+  svg {
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  padding: 7px;
+  border-radius: 50%;
+  background: var(--m-fill);
+  stroke-width: 2;
+}
+
+:root[data-input="keyboard"] .m-emoji-grid > button:focus-visible,
+:root[data-input="keyboard"] .m-reactor-filters button:focus-visible {
+  outline-offset: -3px;
+}

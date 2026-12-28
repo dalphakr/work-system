@@ -24,7 +24,7 @@ import {
   pullActivities,
   repositoryGrants,
 } from "@work-system/db/schema/projects";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { execute, makeRegistry } from "../src/commands.ts";
 import { principal } from "../src/modules/account/auth.ts";
 import { QueryRuntime } from "../src/modules/structured-data/query.ts";
@@ -140,6 +140,15 @@ test("DB-05 Issue and PR directory rows agree with the current reader and lifecy
   ]);
   assert.equal(Date.parse(i[9]), Date.parse("2026-11-24T09:30:00.000Z"));
   assert.equal(i[10], null);
+  const editOnly = (changes) =>
+    cmd(a, "projects.issue.update", {
+      threadId: issueId,
+      issueOnly: true,
+      ...changes,
+    });
+  // A client without a merge flow can still complete an unlinked issue.
+  assert.equal((await editOnly({ status: "completed" })).status, "completed");
+  await editOnly({ status: "todo" });
   for (const status of ["completed", "todo", "closed"]) {
     await cmd(a, "projects.issue.update", { threadId: issueId, status });
     const current = await getIssue(b);
@@ -173,6 +182,13 @@ test("DB-05 Issue and PR directory rows agree with the current reader and lifecy
   const getThread = (who, id) =>
     cmd(who, "thread.get", { threadId: id }).then((r) => r.thread);
   const draftPost = await getThread(a, draft);
+  // The linked-items summary and the actual reply list share a scope.
+  assert.equal((await getThread(a, issueId)).linkCounts.draftPullRequests, 1);
+  const scoped = await cmd(a, "thread.get", {
+    threadId: issueId,
+    excludePrivateThreads: true,
+  });
+  assert.equal(scoped.thread.linkCounts.draftPullRequests, 0);
   const [d] = await query(a, "select * from work_system.pull_requests");
   assert.deepEqual(d.slice(0, 6), [draft, draft, issueId, null, "draft", a.id]);
   assert.equal(Date.parse(d[6]), Date.parse(draftPost.createdAt));
@@ -210,6 +226,80 @@ test("DB-05 Issue and PR directory rows agree with the current reader and lifecy
     changedFiles: 1,
     reviewRequired: false,
   });
+  // A pull changes between opening the form and acquiring the issue lock.
+  // Wait for the actual blocked query, not a delay before starting the edit.
+  async function concurrentTransition(table, id, state) {
+    let pending;
+    await db.transaction(async (tx) => {
+      await tx
+        .select({ id: projectIssues.threadId })
+        .from(projectIssues)
+        .where(eq(projectIssues.threadId, issueId))
+        .for("update");
+      await tx.update(table).set({ state }).where(eq(table.threadId, id));
+      const [{ pid }] = await tx.execute(sql`select pg_backend_pid() as pid`);
+      pending = editOnly({
+        status: "need_review",
+        title: "Waiting for review",
+      }).then(
+        (value) => ({ value }),
+        (error) => ({ error }),
+      );
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        const [{ waiting }] = await db.execute(sql`
+          select exists(select from pg_stat_activity
+             where ${pid}::integer = any(pg_blocking_pids(pid))
+             and query like '%project_issues%') as waiting
+        `);
+        if (waiting) break;
+        assert.ok(
+          Date.now() < deadline,
+          "Edit did not wait for the issue lock",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    });
+    return pending;
+  }
+  async function checkPullImpact(table, id) {
+    const setState = (state) =>
+      db.update(table).set({ state }).where(eq(table.threadId, id));
+    const refused = { code: "linked_pull_change", status: 409 };
+    const blocked = await concurrentTransition(table, id, "draft");
+    assert.equal(blocked.error?.code, refused.code);
+    assert.equal(blocked.error.status, refused.status);
+    assert.equal((await getIssue(b)).title, "Ship");
+    for (const status of ["closed", "need_review", "completed"]) {
+      await assert.rejects(editOnly({ status }), refused);
+    }
+    assert.equal((await getIssue(b)).status, "todo");
+    assert.equal((await editOnly({ priority: "low" })).priority, "low");
+    await editOnly({ priority: "high" });
+    const allowed = await concurrentTransition(table, id, "open");
+    assert.ifError(allowed.error);
+    assert.equal(allowed.value.status, "need_review");
+    assert.equal((await getIssue(b)).title, "Waiting for review");
+    await editOnly({ title: "Ship" });
+    await assert.rejects(
+      editOnly({ status: "completed", title: "Never applied" }),
+      refused,
+    );
+    await assert.rejects(editOnly({ status: "closed" }), refused);
+    assert.equal((await getIssue(b)).title, "Ship");
+    await editOnly({ status: "todo" });
+    if (table === projectPulls) {
+      await setState("files_merged");
+      await assert.rejects(editOnly({ status: "completed" }), refused);
+      assert.equal((await editOnly({ status: "closed" })).status, "closed");
+    }
+    await setState("closed");
+    assert.equal((await editOnly({ status: "completed" })).status, "completed");
+    await setState("merged");
+    assert.equal((await editOnly({ status: "closed" })).status, "closed");
+    await editOnly({ status: "todo" });
+  }
+  await checkPullImpact(projectPulls, gh);
   await db.insert(pullActivities).values({
     id: randomUUID(),
     pullId: gh,
@@ -256,29 +346,26 @@ test("DB-05 Issue and PR directory rows agree with the current reader and lifecy
     body: "Data only",
   });
   await db.update(threads).set({ type: "pr" }).where(eq(threads.id, data));
-  await db
-    .insert(dataOnlyPulls)
-    .values({
-      threadId: data,
-      issueId,
-      title: "Data only",
-      state: "merged",
-      version: 2,
-      changes: [],
-      requestHash: "fixture",
-    });
+  await db.insert(dataOnlyPulls).values({
+    threadId: data,
+    issueId,
+    title: "Data only",
+    state: "merged",
+    version: 2,
+    changes: [],
+    requestHash: "fixture",
+  });
   const applyId = randomUUID();
-  await db
-    .insert(dataPullHistory)
-    .values({
-      id: applyId,
-      pullId: data,
-      rdbId: ws,
-      memberId: a.id,
-      version: 1,
-      changes: [],
-      createdAt: merged,
-    });
+  await db.insert(dataPullHistory).values({
+    id: applyId,
+    pullId: data,
+    rdbId: ws,
+    memberId: a.id,
+    version: 1,
+    changes: [],
+    createdAt: merged,
+  });
+  await checkPullImpact(dataOnlyPulls, data);
   const sqlData = `select github_number,merged_at from work_system.pull_requests where id='${data}'`;
   assert.deepEqual(await query(b, sqlData), [[null, null]]);
   await db
@@ -302,6 +389,38 @@ test("DB-05 Issue and PR directory rows agree with the current reader and lifecy
   await assert.rejects(cmd(b, "projects.issue.get", { threadId: hidden }), {
     code: "not_found",
   });
+  // A private issue posted last still ranks first on its author's desktop.
+  // The phone needs the first shared issue, not an empty page and a count of two.
+  const recent = { projectId, order: "recent", limit: 1, includeCounts: true };
+  const original = await cmd(a, "projects.issue.list", recent);
+  assert.equal(original.issues[0].threadId, hidden);
+  assert.equal(original.hasMore, true);
+  assert.deepEqual(original.counts, { open: 2, done: 0 });
+  const shared = { excludePrivateThreads: true };
+  const first = await cmd(a, "projects.issue.list", { ...recent, ...shared });
+  assert.deepEqual(
+    first.issues.map((i) => i.threadId),
+    [issueId],
+  );
+  assert.equal(first.hasMore, false);
+  assert.deepEqual(first.counts, { open: 1, done: 0 });
+  for (const lookup of [{ threadId: hidden }, { identifier: "TEAM-007" }]) {
+    await assert.rejects(
+      cmd(a, "projects.issue.get", { ...lookup, ...shared }),
+      {
+        code: "not_found",
+      },
+    );
+  }
+  await assert.rejects(
+    cmd(a, "projects.issue.list", { ancestorId: hidden, ...shared }),
+    { code: "not_found" },
+  );
+  assert.equal(
+    (await cmd(a, "projects.issue.get", { ...shared, threadId: issueId }))
+      .threadId,
+    issueId,
+  );
   for (const who of [a, b]) {
     const { issues } = await cmd(who, "projects.issue.list", { projectId });
     assert.deepEqual(
