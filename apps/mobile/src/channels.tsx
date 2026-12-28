@@ -1165,9 +1165,24 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
     if (!row || !viewport) return;
     // Scroll the candidates only. The token strip and action stay in place
     // while the keyboard changes the usable height.
-    function reveal() {
-      row?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
+    const reveal = () => {
+      const view = viewport.getBoundingClientRect();
+      const picked = row.getBoundingClientRect();
+      const next = row.nextElementSibling;
+      const end = next?.matches(".f-row2")
+        ? next.getBoundingClientRect().bottom
+        : picked.bottom;
+      // Include the next identity when both rows fit above the action.
+      const last = end - picked.top <= view.height ? end : picked.bottom;
+      const inset = Math.max(
+        0,
+        Math.min(12, (view.height - (last - picked.top)) / 2),
+      );
+      if (picked.top < view.top + inset || picked.height > view.height)
+        viewport.scrollTop += picked.top - view.top - inset;
+      else if (last > view.bottom - inset)
+        viewport.scrollTop += last - view.bottom + inset;
+    };
     reveal();
     const size = new ResizeObserver(reveal);
     size.observe(viewport);
@@ -1196,10 +1211,9 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
             !p.active && `${p.name} ${p.email}`.toLowerCase().includes(needle),
         )
       : undefined;
-  const first = people.people
-    .get(ids[0] ?? "")
-    ?.name.trim()
-    .split(/\s+/)[0];
+  const recipient = people.people.get(ids[0] ?? "");
+  const first = recipient?.name.trim().split(/\s+/)[0];
+  const openFailure = !channel && !group && task.error ? recipient : undefined;
   const disabled =
     task.pending || !ids.length || unavailable || !people.isSuccess || !ready;
   if (group && reviewing) {
@@ -1342,15 +1356,36 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
       footer={
         !ids.length && (adding || !channel) ? null : (
           <div className="dock-bar">
+            {openFailure && (
+              <div
+                className="dm-open-error f-error"
+                role="alert"
+                id="dm-open-error"
+              >
+                <CircleAlertIcon aria-hidden size={16} />
+                <div>
+                  Couldn’t open the chat with {openFailure.name}.
+                  <p className="f-help">
+                    {task.error instanceof RequestError
+                      ? messageOf(task.error)
+                      : "Can’t reach the server."}
+                  </p>
+                </div>
+              </div>
+            )}
             <button
               type="button"
               className="f-btn filled wide"
               disabled={disabled}
               aria-busy={task.pending}
+              aria-describedby={openFailure ? "dm-open-error" : undefined}
               onClick={() => {
                 if (disabled) return;
                 if (group) setReviewing(true);
-                else task.run(start);
+                else {
+                  if (!channel) input.current?.blur();
+                  task.run(start);
+                }
               }}
             >
               {channel ? (
@@ -1368,6 +1403,10 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
                   <LoaderCircleIcon className="spin" size={18} aria-hidden />{" "}
                   Opening…
                 </>
+              ) : openFailure ? (
+                <>
+                  <RotateCwIcon size={18} aria-hidden /> Try again
+                </>
               ) : ids[0] === self || !first ? (
                 "Message"
               ) : (
@@ -1379,7 +1418,7 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
       }
     >
       {channel && recipientField}
-      <Problem error={task.error} />
+      {!openFailure && <Problem error={task.error} />}
       {channel && (
         <Problem error={existing.error} retry={() => void existing.refetch()} />
       )}
@@ -1426,7 +1465,9 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
                 <div className="f-section">
                   <h2>
                     {term
-                      ? "Matches"
+                      ? channel
+                        ? "Matches"
+                        : `Matches for “${term}”`
                       : channel
                         ? "People not in this channel"
                         : "People"}

@@ -154,7 +154,14 @@ html[data-input="keyboard"] .auth-check input:focus-visible + i {
   flex: none;
   height: calc(var(--safe-bottom) + 12px + var(--auth-covered, 0px));
 }
-:root[data-platform="ios"] .auth-scroll[data-sign-in] {
+/* Keep the invitation and address reachable above the two editable fields. */
+.auth-scroll[data-compact-invite] .auth-form {
+  gap: 12px;
+}
+.auth-scroll[data-compact-invite] .auth-form .f-field:has(.f-value) {
+  margin-bottom: 12px;
+}
+:root[data-platform="ios"] .auth-scroll:is([data-sign-in], [data-invite]) {
   --auth-fade: 0;
   mask-image: linear-gradient(
     to bottom,

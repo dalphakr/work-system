@@ -1,4 +1,9 @@
-import { authScrollDelta, signInPosition } from "./auth-layout";
+import {
+  authScrollDelta,
+  compactInvite,
+  invitePosition,
+  signInPosition,
+} from "./auth-layout";
 import { observe } from "./native";
 
 type Bounds = Pick<DOMRect, "top" | "bottom">;
@@ -30,10 +35,14 @@ export function watchAuthFields(panel: HTMLDivElement | null) {
   let caretFrame = 0;
   let layoutFrame = 0;
   let covered = 0;
-  const clearEdge = ios && signIn;
+  const fields =
+    ios && panel.hasAttribute("data-invite")
+      ? Array.from(form.querySelectorAll(".f-field"))
+      : null;
+  const clearEdge = ios && (signIn || !!fields);
 
   function fit() {
-    if (!panel || !submit) return;
+    if (!panel || !form || !submit) return;
     const view = panel.getBoundingClientRect();
     // Only add scroll room for any visual overlap left by the host.
     const bottom = viewport
@@ -46,6 +55,7 @@ export function watchAuthFields(panel: HTMLDivElement | null) {
     }
     const field = document.activeElement;
     if (!(field instanceof HTMLInputElement) || !panel.contains(field)) {
+      if (fields) panel.removeAttribute("data-compact-invite");
       if (clearEdge && !panel.matches(":focus-within")) {
         panel.style.setProperty("--auth-covered", `${overlap}px`);
         panel.scrollTop = 0;
@@ -53,6 +63,39 @@ export function watchAuthFields(panel: HTMLDivElement | null) {
       return;
     }
     const active = field.closest(".f-field") ?? field;
+    if (fields) {
+      const visible = {
+        top: Math.max(view.top, viewport?.offsetTop ?? 0),
+        bottom,
+      };
+      const [, name, password] = fields;
+      if (name && password) {
+        panel.toggleAttribute(
+          "data-compact-invite",
+          compactInvite(
+            visible,
+            name.getBoundingClientRect(),
+            password.getBoundingClientRect(),
+            submit.getBoundingClientRect(),
+          ),
+        );
+      }
+      const offset = invitePosition(
+        visible,
+        fields.map((item) => item.getBoundingClientRect()),
+        active.getBoundingClientRect(),
+        submit.getBoundingClientRect(),
+        panel.scrollTop,
+      );
+      // A wrapped address can move the start to Name even on a tall
+      // screen. Add only the travel missing below the form's 24pt inset.
+      const end =
+        form.getBoundingClientRect().bottom + panel.scrollTop - offset;
+      const extra = offset ? Math.max(0, Math.ceil(bottom - end - 24)) : 0;
+      panel.style.setProperty("--auth-covered", `${overlap + extra}px`);
+      if (panel.scrollTop !== offset) panel.scrollTop = offset;
+      return;
+    }
     if (clearEdge) {
       // Inline feedback can push just the bottom of the wordmark into
       // the dissolve. Clear the whole brand row along with the other lines.

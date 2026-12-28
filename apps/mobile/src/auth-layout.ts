@@ -66,6 +66,47 @@ export function authScrollDelta(
   return 0;
 }
 
+const inviteFade = 24;
+const joinClearance = 12;
+
+export function compactInvite(
+  view: Bounds,
+  name: Bounds,
+  password: Bounds,
+  submit: Bounds,
+) {
+  // Reconstruct the uncompressed height so resizing the form cannot
+  // alternate between the two gap sizes on a short phone.
+  const normalHeight =
+    name.bottom -
+    name.top +
+    20 +
+    (password.bottom - password.top) +
+    24 +
+    (submit.bottom - submit.top);
+  return normalHeight > view.bottom - view.top - inviteFade - joinClearance;
+}
+
+// Keep the first complete invitation field through Join between the
+// 24pt fade and the keyboard. Never scroll past the active field to fit Join.
+export function invitePosition(
+  view: Bounds,
+  fields: readonly Bounds[],
+  active: Bounds,
+  submit: Bounds,
+  scrollTop: number,
+) {
+  const top = view.top + inviteFade;
+  const bottom = view.bottom - joinClearance;
+  if (submit.bottom + scrollTop <= bottom) return 0;
+  const first = fields.find(
+    (field) =>
+      field.top <= active.top && submit.bottom - field.top <= bottom - top,
+  );
+  const start = first ?? active;
+  return Math.max(0, Math.round(scrollTop + start.top - top));
+}
+
 // The iPhone scrollport starts below the status bar. Measure from the
 // unscrolled form so Next and Previous settle at the same position as a tap.
 export function signInPosition(

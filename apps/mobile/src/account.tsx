@@ -364,6 +364,7 @@ export function Connect({
         ref={watchAuthFields}
         className="auth-scroll"
         data-sign-in={signingIn || undefined}
+        data-invite={invite || undefined}
         key={formKey}
       >
         <div className="auth">

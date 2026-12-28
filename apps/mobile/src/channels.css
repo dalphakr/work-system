@@ -513,9 +513,31 @@
     max-height: calc(var(--token-line) + 13px);
   }
 }
+:root[data-platform="android"] .dm-picker .f-tokens > .to {
+  display: flex;
+  align-items: center;
+  min-height: var(--token-line);
+}
 .dm-picker .f-tokens > input {
   caret-color: var(--m-ink);
   min-width: 5rem;
+}
+/* Only the empty prompt moves. The IME and the native caret keep the
+   same text origin when the first character arrives or is deleted. */
+.dm-picker .f-token + input:focus::placeholder {
+  text-indent: 4px;
+}
+.dm-picker .dm-open-error {
+  margin: 4px 0 12px;
+  font: var(--t-label);
+  overflow-wrap: anywhere;
+}
+.dm-picker .dm-open-error .f-help {
+  margin-top: 2px;
+}
+.dm-picker .dock-bar:has(.dm-open-error) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .dm-picker .f-token {
   padding-inline: 12px 4px;
@@ -568,10 +590,34 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.dm-picker .f-row2[aria-pressed="true"] .l1 > b,
-.dm-picker .f-row2[aria-pressed="true"] .l2 > span:first-child {
+.dm-picker .f-row2 .l1 > b,
+.dm-picker .f-row2 .l2 > span:first-child {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+@container recipients (width <= 340px) {
+  :root[data-keyboard] .dm-picker:has(.f-token) .f-row2.a32 {
+    min-height: 54px;
+    padding-block: 5px;
+  }
+  :root[data-platform="android"][data-keyboard]
+    .dm-picker:has(.f-token)
+    .f-row2.a32 {
+    min-height: 56px;
+    padding-block: 3px;
+  }
+  :root[data-platform="android"][data-keyboard]
+    .dm-picker:has(.to + .f-token + input)
+    .f-row2.a32 {
+    gap: 8px;
+    padding-block: 6px;
+  }
+  :root[data-platform="android"][data-keyboard]
+    .dm-picker:has(.to + .f-token + input)
+    .f-row2
+    > .f-pick {
+    margin-left: 0;
+  }
 }
 :is(.channel-details, .channel-people) .f-row {
   --channel-glyph: 20px;
