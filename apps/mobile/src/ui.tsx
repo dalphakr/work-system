@@ -571,11 +571,17 @@ export function Sheet({
   useLayoutEffect(() => {
     const el = layer.current;
     if (!el) return;
-    // Android has no leading close button. Focusing its first input here
-    // would open the keyboard over the last reaction rows on every visit.
-    if (el.querySelector(".m-sheet-body:not([hidden]) > .m-emoji-picker"))
-      el.autofocus = true;
-    el.showModal();
+    // Android WebView can ignore autofocus on <dialog> and focus its
+    // first input. Keep search out of the initial focus traversal only.
+    const picker = el.querySelector<HTMLElement>(
+      ".m-sheet-body:not([hidden]) > .m-emoji-picker",
+    );
+    if (picker) picker.inert = true;
+    try {
+      el.showModal();
+    } finally {
+      if (picker) picker.inert = false;
+    }
     // After typing, showModal() can transfer the editor's focus indicator
     // to the first command. Touch opened the sheet, not that command.
     if (
