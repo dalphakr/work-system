@@ -749,7 +749,7 @@ html[data-text="large"] .fr-query-head .fr-result-meta > span {
 .m-stream[data-query-origin] > * {
   translate: 0 var(--fr-shift, 0px);
 }
-.m-stream[data-query-origin] > :is(.m-floating-day, .m-line-tabs),
+.m-stream[data-query-origin] > :is(.m-floating-day, .m-thread-tabs),
 .m-timeline:has(.m-stream[data-query-origin]) > .m-jump {
   visibility: hidden;
 }

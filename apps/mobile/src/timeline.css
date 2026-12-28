@@ -397,20 +397,22 @@
 :root[data-apple] .m-thread-stream {
   padding-top: 8px;
 }
-.m-thread-stream .m-line-tabs[role="tablist"]:not([aria-hidden]) {
+/* Fade the scrollable labels over an opaque surface. The New divider
+   and message text pass behind this strip while it is pinned. */
+.m-thread-tabs {
   position: sticky;
   top: 0;
   z-index: 4;
+  background: var(--m-canvas);
 }
-:root[data-apple]
-  .m-thread-stream
-  .m-line-tabs[role="tablist"]:not([aria-hidden]) {
+.m-thread-tabs .m-line-tabs {
+  position: relative;
+  gap: clamp(16px, 24px - 0.25rem, 20px);
+}
+:root[data-apple] .m-thread-tabs {
   top: 8px;
 }
-:root[data-keyboard]
-  .m-scroll:not([data-tabs-at-edge])
-  .m-thread-stream
-  .m-line-tabs[role="tablist"]:not([aria-hidden]) {
+:root[data-keyboard] .m-scroll:not([data-tabs-at-edge]) .m-thread-tabs {
   position: relative;
   top: auto;
 }
@@ -418,8 +420,7 @@
    the keyboard closes. Never hide the label of a pinned or focused tab. */
 :root[data-keyboard]
   .m-scroll:not([data-tabs-at-edge])
-  .m-thread-stream
-  .m-line-tabs[data-past-label]:not(:has(:focus-visible)) {
+  .m-thread-tabs:has(.m-line-tabs[data-past-label]):not(:has(:focus-visible)) {
   opacity: 0;
   pointer-events: none;
 }

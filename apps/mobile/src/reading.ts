@@ -48,7 +48,7 @@ function postAt(el: HTMLDivElement, mode: "first" | "last") {
     picker?.getBoundingClientRect().top ?? port.bottom,
   );
   const tabs = el
-    .querySelector(".m-thread-stream > .m-line-tabs")
+    .querySelector(".m-thread-stream > .m-thread-tabs")
     ?.getBoundingClientRect();
   for (let n = 0; n < list.length; n++) {
     const item = list[mode === "first" ? n : list.length - n - 1];

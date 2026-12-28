@@ -666,7 +666,8 @@ test("the right copy reopens when filenames share a prefix and other attachments
   ]);
   await expect(post).not.toContainText("Hidden charge code");
   await expect(post).not.toContainText("Cancelled");
-  await page.evaluate(() => (document.documentElement.style.fontSize = "24px"));
+  await phone.fontScale(1.5);
+  await expect(page.locator("html")).toHaveCSS("font-size", "24px");
   const options = post.locator("[data-post-file]");
   await expect(options).toHaveCount(3);
   await expect(options.nth(2)).toHaveAccessibleName(
@@ -1486,6 +1487,48 @@ test("a reply switched to Issue stays in the thread even if the author previousl
   );
 });
 
+test("a system text change keeps the selected thread tab and its count clear of the fade", async ({
+  page,
+  phone,
+  scenario,
+}) => {
+  await thread(page, scenario);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await phone.fontScale(2);
+  const tabs = page.getByRole("tablist", { name: "Thread sections" });
+  const replies = tabs.getByRole("tab", { name: /^Replies/ });
+  const files = tabs.getByRole("tab", { name: /^Files/ });
+  const visible = () =>
+    tabs.evaluate((row) => {
+      const surface = row.parentElement;
+      const button = row.querySelector('[aria-selected="true"]');
+      if (!surface || !button) return false;
+      const bounds = row.getBoundingClientRect();
+      const selected = button.getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(row).paddingLeft) - 1;
+      return (
+        getComputedStyle(surface).backgroundColor ===
+          getComputedStyle(row).backgroundColor &&
+        getComputedStyle(surface).backgroundColor !== "rgba(0, 0, 0, 0)" &&
+        selected.left >= bounds.left + pad &&
+        selected.right <= bounds.right - pad
+      );
+    });
+  await expect(tabs).toHaveAttribute("data-more-end", "");
+  await expect.poll(visible).toBe(true);
+  await replies.focus();
+  await page.keyboard.press("End");
+  await expect(files).toHaveAttribute("aria-selected", "true");
+  await expect(tabs).toHaveAttribute("data-more-start", "");
+  await expect.poll(visible).toBe(true);
+  await phone.fontScale(1.5);
+  await page.setViewportSize({ width: 412, height: 790 });
+  await expect.poll(visible).toBe(true);
+  await replies.click();
+  await expect(replies).toHaveAttribute("aria-selected", "true");
+  await expect.poll(visible).toBe(true);
+});
+
 test("a project file remains linked when a reply becomes an issue", async ({
   page,
   scenario,
@@ -1628,9 +1671,8 @@ test("the failed issue owns the retry even while a different reply is being writ
   await expect(text(page, "June report")).toBeVisible();
   await button(page, "Back").tap();
   await expect(field(page)).toHaveText(next);
-  await page.evaluate(() => {
-    document.documentElement.style.fontSize = "32px";
-  });
+  await phone.fontScale(2.25);
+  await expect(page.locator("html")).toHaveCSS("font-size", "32px");
   await expect(card.locator(".m-file-full")).toHaveText(keep);
   expect(
     await label.evaluate(
@@ -1639,6 +1681,10 @@ test("the failed issue owns the retry even while a different reply is being writ
         el.clientHeight > parseFloat(getComputedStyle(el).lineHeight),
     ),
   ).toBe(true);
+  await phone.fontScale(1);
+  await expect(page.locator("html")).toHaveCSS("font-size", "16px");
+  await expect(label.locator("span:last-child")).toHaveText(/검토요청\.md$/);
+  await expect(field(page)).toHaveText(next);
   expect(
     phone.commands.filter((name) => name === c.createThread.name),
   ).toHaveLength(2);

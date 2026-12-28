@@ -1560,41 +1560,43 @@ function Replies({
           issueIdentifier={identifier}
           pullSummary={pullSummary}
         />
-        <LineTabs
-          label="Thread sections"
-          reserveCounts
-          options={[
-            { value: "Replies", label: "Replies", count: directCount },
-            {
-              value: "Shares",
-              label: "Shares",
-              count: sectionCount(shares.status, shared.length),
-            },
-            ...(showIssues
-              ? [
-                  {
-                    value: "Issues" as const,
-                    label: "Issues",
-                    count: sectionCount(
-                      issues.status,
-                      linked.length,
-                      issues.hasNextPage,
-                      ui.me.supportsDiscussionScope
-                        ? post.linkCounts?.issues
-                        : undefined,
-                    ),
-                  },
-                ]
-              : []),
-            {
-              value: "Files",
-              label: "Files",
-              count: sectionCount(files.status, mentions.length),
-            },
-          ]}
-          current={section}
-          select={select}
-        />
+        <div className="m-thread-tabs">
+          <LineTabs
+            label="Thread sections"
+            reserveCounts
+            options={[
+              { value: "Replies", label: "Replies", count: directCount },
+              {
+                value: "Shares",
+                label: "Shares",
+                count: sectionCount(shares.status, shared.length),
+              },
+              ...(showIssues
+                ? [
+                    {
+                      value: "Issues" as const,
+                      label: "Issues",
+                      count: sectionCount(
+                        issues.status,
+                        linked.length,
+                        issues.hasNextPage,
+                        ui.me.supportsDiscussionScope
+                          ? post.linkCounts?.issues
+                          : undefined,
+                      ),
+                    },
+                  ]
+                : []),
+              {
+                value: "Files",
+                label: "Files",
+                count: sectionCount(files.status, mentions.length),
+              },
+            ]}
+            current={section}
+            select={select}
+          />
+        </div>
         <div
           id="m-thread-panel"
           role="tabpanel"

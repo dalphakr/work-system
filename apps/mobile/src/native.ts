@@ -42,6 +42,7 @@ export type NativeEvent = {
   token?: string;
   dark?: boolean;
   keyboard?: number;
+  fontScale?: number;
   captionScale?: number;
   left?: number;
   right?: number;
@@ -161,6 +162,19 @@ function receive(text: string) {
         "data-keyboard",
         packet.keyboard > 0,
       );
+    if (
+      packet.event === "insets" &&
+      typeof document !== "undefined" &&
+      typeof packet.fontScale === "number" &&
+      Number.isFinite(packet.fontScale) &&
+      packet.fontScale > 0
+    ) {
+      // Scale rem-based text and spacing together. Native menus and the
+      // video caption preference remain under system control.
+      const root = document.documentElement;
+      const size = `${Math.min(2, packet.fontScale) * 16}px`;
+      if (root.style.fontSize !== size) root.style.fontSize = size;
+    }
     if (
       packet.event === "insets" &&
       typeof document !== "undefined" &&

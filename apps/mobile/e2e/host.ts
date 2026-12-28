@@ -311,6 +311,14 @@ export async function browserHost(
       transfers.clear();
     },
     lifecycle,
+    fontScale: (size: number) =>
+      page.evaluate(
+        (fontScale) =>
+          (window as Host).workSystemReceive(
+            JSON.stringify({ event: "insets", keyboard: 0, fontScale }),
+          ),
+        size,
+      ),
     captionScale: (size: number) =>
       page.evaluate(
         (scale) =>

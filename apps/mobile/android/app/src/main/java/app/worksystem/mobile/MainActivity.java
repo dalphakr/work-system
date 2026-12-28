@@ -106,6 +106,9 @@ public final class MainActivity extends Activity {
         applyAppearance(deviceDark());
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         WebSettings settings = web.getSettings();
+        // Report the system scale to the document instead. WebView text
+        // zoom also magnifies fixed type caps without their line boxes.
+        settings.setTextZoom(100);
         settings.setJavaScriptEnabled(true);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
@@ -245,7 +248,8 @@ public final class MainActivity extends Activity {
         float density = getResources().getDisplayMetrics().density;
         var captions = getSystemService(android.view.accessibility.CaptioningManager.class);
         send(WorkspaceClient.object("event","insets","top",0,"bottom",0,"left",0,"right",0,
-                "keyboard", keyboard / density, "captionScale", captions == null ? 1f : captions.getFontScale()));
+                "keyboard", keyboard / density, "fontScale", getResources().getConfiguration().fontScale,
+                "captionScale", captions == null ? 1f : captions.getFontScale()));
     }
 
     private void showFailure(String text) {

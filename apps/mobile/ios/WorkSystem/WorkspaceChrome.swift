@@ -228,6 +228,9 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         super.traitCollectionDidChange(previous)
         guard isViewLoaded, browser != nil else { return }
         let traits = traitCollection
+        if traits.preferredContentSizeCategory != previous?.preferredContentSizeCategory {
+            reportInsets(force: true)
+        }
         if traits.verticalSizeClass != previous?.verticalSizeClass ||
             traits.horizontalSizeClass != previous?.horizontalSizeClass ||
             traits.userInterfaceStyle != previous?.userInterfaceStyle ||
@@ -362,8 +365,12 @@ final class WorkspaceChrome: UITabBarController, UITabBarControllerDelegate,
         guard force || insets != previousInsets || keyboard != previousKeyboard else { return }
         previousInsets = insets
         previousKeyboard = keyboard
+        let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+        let standard = UIFont.preferredFont(forTextStyle: .body, compatibleWith:
+            UITraitCollection(preferredContentSizeCategory: .large))
         send?(["event": "insets", "top": insets.top, "bottom": insets.bottom,
                "left": insets.left, "right": insets.right, "keyboard": keyboard,
+               "fontScale": body.pointSize / standard.pointSize,
                "captionScale": MACaptionAppearanceGetRelativeCharacterSize(.user, nil)])
     }
 
