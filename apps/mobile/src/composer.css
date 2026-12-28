@@ -900,7 +900,8 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
 :is(.m-compose-token, .m-pending-body span):is(
   [data-kind="file"],
   [data-kind="attachment"]
-)::before {
+)::before,
+.m-compose-token[data-file-lines] > span:first-child::before {
   content: "";
   display: inline-block;
   margin-right: 4px;
@@ -911,6 +912,94 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   mask:
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' fill='none' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M5 2h9l6 6v12q0 2-2 2H5q-1 0-1-2V4q0-2 1-2ZM14 2v6h6M8 12h8M8 16h8M8 8h2'/%3E%3C/svg%3E")
     center / contain no-repeat;
+}
+
+/* A file stays together when the line only has room for its icon. Only
+   the name wraps, with continuation lines aligned to the first letter. */
+:is(.m-writing .m-compose-token, .m-pending-body span):is(
+  [data-kind="file"],
+  [data-kind="attachment"]
+) {
+  --file-glyph: min(0.875rem, 21px);
+  --file-inset: 0px;
+  position: relative;
+  display: inline-block;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  padding-inline-start: calc(var(--file-inset) + var(--file-glyph) + 4px);
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  hyphens: none;
+  unicode-bidi: isolate;
+  text-align: start;
+  vertical-align: baseline;
+}
+.m-writing .m-compose-token:is([data-kind="file"], [data-kind="attachment"]) {
+  --file-inset: 5px;
+  max-inline-size: calc(100% - 0.45em);
+  padding-block: 0;
+  padding-inline-end: var(--file-inset);
+  box-shadow: none;
+  background: none;
+  isolation: isolate;
+}
+:is(.m-writing .m-compose-token, .m-pending-body span):is(
+  [data-kind="file"],
+  [data-kind="attachment"]
+)::before,
+.m-writing .m-compose-token[data-file-lines] > span:first-child::before {
+  position: absolute;
+  inset-inline-start: var(--file-inset);
+  inset-block-start: calc((1lh - var(--file-glyph)) / 2);
+  width: var(--file-glyph);
+  height: var(--file-glyph);
+  margin: 0;
+  pointer-events: none;
+}
+.m-writing
+  .m-compose-token:is([data-kind="file"], [data-kind="attachment"]):not(
+    [data-file-lines]
+  )::after,
+.m-writing .m-compose-token[data-file-lines] > span::after {
+  content: "";
+  position: absolute;
+  inset: 1px 0;
+  z-index: -1;
+  border: 1px solid var(--m-line-strong);
+  border-radius: 6px;
+  background: var(--m-canvas);
+  pointer-events: none;
+}
+.m-writing .m-compose-token[data-file-lines] {
+  display: inline;
+  position: static;
+  padding: 0;
+  white-space: normal;
+}
+.m-writing .m-compose-token[data-file-lines]::before {
+  content: none;
+}
+.m-writing .m-compose-token[data-file-lines] > span {
+  display: inline-block;
+  position: relative;
+  isolation: isolate;
+  inline-size: calc(100% - 0.45em);
+  padding-inline: calc(var(--file-inset) + var(--file-glyph) + 4px)
+    var(--file-inset);
+  white-space: pre;
+}
+.m-writing .m-compose-token[data-file-lines] > span:not(:first-child)::after {
+  inset-block-start: 0;
+  border-top: 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+.m-writing .m-compose-token[data-file-lines] > span:not(:last-child)::after {
+  inset-block-end: 0;
+  border-bottom: 0;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
 }
 .m-suggestions {
   position: absolute;

@@ -1,4 +1,5 @@
 import { type RefObject, useLayoutEffect } from "react";
+import { fitFileLines } from "./composer-file-lines";
 
 // Work from the resized page. The native host already accounts for the IME,
 // accessory bar and system bars, so the keyboard must never be subtracted twice.
@@ -430,6 +431,7 @@ export function useComposerLayout(
       root.toggleAttribute("data-compact-tools", compact);
       root.toggleAttribute("data-compact-upload", clampUpload);
       sizeFields?.(font);
+      fitFileLines(editor);
       line = Number.parseFloat(getComputedStyle(editor).lineHeight);
       if (!line || space <= 0) return;
       const firstField = fields?.firstElementChild;
@@ -541,7 +543,16 @@ export function useComposerLayout(
       )
         revealCaret(editor, card, line);
     };
-    const resize = new ResizeObserver(fit);
+    // Reflowing a wrapped token can resize the editor, its card and its
+    // scrollport together. Never write their sizes inside resize delivery.
+    let frame = 0;
+    const resize = new ResizeObserver(() => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        fit();
+      });
+    });
     for (const el of [
       page,
       scroll,
@@ -610,14 +621,18 @@ export function useComposerLayout(
         typing();
     };
     editor.addEventListener("input", typing);
+    const refreshFiles = () => fitFileLines(editor, true);
+    document.fonts.addEventListener("loadingdone", refreshFiles);
     if (tail) document.addEventListener("selectionchange", moveCaret);
     card.addEventListener("scroll", edges);
     window.visualViewport?.addEventListener("resize", fit);
     fit();
     return () => {
+      cancelAnimationFrame(frame);
       resize.disconnect();
       contents.disconnect();
       editor.removeEventListener("input", typing);
+      document.fonts.removeEventListener("loadingdone", refreshFiles);
       document.removeEventListener("selectionchange", moveCaret);
       tail?.style.removeProperty("--delivery-trim");
       card.removeEventListener("scroll", edges);
