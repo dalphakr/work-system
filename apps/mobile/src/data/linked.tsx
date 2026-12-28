@@ -7,6 +7,7 @@ import { visibleText } from "../composer-text";
 import { readDiscussion } from "../discussion";
 import type { Route } from "../navigation";
 import { firstLine, postDate } from "../navigation";
+import { useLargeReaderText } from "../reader-text";
 import { Avatar } from "../ui";
 import { useApp, usePeople, useRead } from "../workspace";
 import { describeCount, linkedPreview, rowAddress } from "./read";
@@ -121,6 +122,7 @@ export function LinkedRecords({
   record: ReturnType<typeof useOpenRecord>;
 }) {
   const ui = useApp();
+  const large = useLargeReaderText();
   return (
     <>
       {ui.api.scopedDiscussions && !!detail.threads.length && (
@@ -151,14 +153,18 @@ export function LinkedRecords({
               <small>{describeCount(count, link.count_kind)}</small>
             </h2>
             {link.rows.map((item, i) => {
-              const { title, summary } = linkedPreview(
+              const { title, summary, date } = linkedPreview(
                 item,
                 link.column_groups,
+                large,
               );
               return (
                 <button
                   className="dr-related"
-                  aria-label={[title, summary].filter(Boolean).join(" · ")}
+                  data-dated={date ? "" : undefined}
+                  aria-label={[title, summary, date]
+                    .filter(Boolean)
+                    .join(" · ")}
                   type="button"
                   key={i}
                   onClick={() => {
@@ -169,7 +175,19 @@ export function LinkedRecords({
                   }}
                 >
                   <span>{title}</span>
-                  {summary && <small>{summary}</small>}
+                  {summary && (
+                    <small>
+                      {summary}
+                      {date && <time dateTime={date}>{date}</time>}
+                    </small>
+                  )}
+                  {date && (
+                    <ChevronRightIcon
+                      size={32}
+                      strokeWidth={1.75}
+                      aria-hidden
+                    />
+                  )}
                 </button>
               );
             })}

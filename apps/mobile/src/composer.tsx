@@ -87,6 +87,7 @@ import { type MessageEdits, useEditSave } from "./message-edit";
 import { canEdit } from "./message-menu";
 import { appleUI, pickFiles, randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
+import { firstTableComment, useLargeReaderText } from "./reader-text";
 import { IconButton, Row, State } from "./ui";
 import { useApp, useProjects, useRead } from "./workspace";
 import "./composer.css";
@@ -436,12 +437,19 @@ function WritingArea({
       ? nameOf(channel, me.member.id)
       : `# ${channel.name}`
     : "";
+  const tableComment =
+    !channel && !edit && !parent ? firstTableComment(discussion) : undefined;
+  const firstComment = useLargeReaderText(!!tableComment)
+    ? tableComment
+    : undefined;
   const label = edit
     ? "Edit message"
     : parent
       ? "Reply…"
       : discussion
-        ? "Comment…"
+        ? firstComment
+          ? "Comment"
+          : "Comment…"
         : `Message ${project ? `${project.name} > ` : ""}${destination}`;
   const hasIssue = !!current.issue;
   const canIssue =
@@ -1195,7 +1203,7 @@ function WritingArea({
             ref={input}
             className="m-writing"
             role="textbox"
-            aria-label={label}
+            aria-label={firstComment ?? label}
             aria-multiline="true"
             aria-readonly={busy}
             aria-placeholder={label}

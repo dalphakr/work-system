@@ -5,13 +5,15 @@ import {
   ChartNoAxesCombinedIcon,
   ChevronDownIcon,
   CircleAlertIcon,
+  RotateCwIcon,
+  WifiOffIcon,
 } from "lucide-react";
 import { useMemo } from "react";
-import { unavailable } from "../api";
+import { RequestError, unavailable } from "../api";
 import { useAppleContext } from "../ios";
 import { randomId } from "../native";
 import type { Route } from "../navigation";
-
+import { useLargeReaderText } from "../reader-text";
 import { Empty, Page } from "../ui";
 import { useApp, useRead, useScreenState } from "../workspace";
 import { useCloseOnAccessLoss } from "./access";
@@ -192,9 +194,14 @@ export function MetricPage({
     return { entries, max };
   }, [values]);
   const count = results.entries.length;
+  const compact = useLargeReaderText(valid, true);
+  const offline =
+    query.isError &&
+    (!(query.error instanceof RequestError) || query.error.status === 0);
+  const retry = () => void query.refetch();
   return (
     <Page
-      className="dr-metric"
+      className={compact ? "dr-metric dr-metric-compact" : "dr-metric"}
       header={
         <ReaderBar
           title={route.name}
@@ -246,7 +253,7 @@ export function MetricPage({
           ) : (
             <>
               <div
-                ref={metricOverflow}
+                ref={compact ? undefined : metricOverflow}
                 key={canFilter ? "dated" : "undated"}
                 className="dr-chips"
                 role="toolbar"
@@ -293,19 +300,40 @@ export function MetricPage({
               {metric.description && (
                 <p className="dr-description">{metric.description}</p>
               )}
-              {query.isError ? (
+              {compact && offline ? (
+                <DataState
+                  alert
+                  icon={WifiOffIcon}
+                  title="Load failed"
+                  text="Can't reach the server."
+                  action={
+                    <button className="dr-button" type="button" onClick={retry}>
+                      <RotateCwIcon size={16} aria-hidden />
+                      Try again
+                    </button>
+                  }
+                />
+              ) : query.isError ? (
                 <DataFailure
                   noun="these results"
                   error={query.error}
-                  retry={() => void query.refetch()}
+                  retry={retry}
                 />
               ) : !values ? (
                 <Loading />
               ) : !count && period !== "All time" ? (
                 <DataState
                   icon={ChartNoAxesCombinedIcon}
-                  title={`No results in the ${period.toLowerCase()}`}
-                  text="Choose a longer period to see results."
+                  title={
+                    compact
+                      ? "No results"
+                      : `No results in the ${period.toLowerCase()}`
+                  }
+                  text={
+                    compact
+                      ? "Try a longer period."
+                      : "Choose a longer period to see results."
+                  }
                   action={
                     <button
                       type="button"
