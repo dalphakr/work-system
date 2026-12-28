@@ -249,6 +249,72 @@ test("thread scope, source provenance and verified delivery", {
   );
 
   await t.test(
+    "a fully quoted path keeps every citation and its raw boundaries without ranking",
+    async () => {
+      const channel = await room("Relay");
+      const root = await post(channel, "Relay origin.");
+      const path = [root];
+      for (let i = 1; i <= 40; i++)
+        path.push(await post(channel, `Relay mark ${i}.`, path.at(-1).id));
+      const target = path.at(-1).id;
+      const inner = path.slice(2, -4);
+      const before = calls.length;
+      const cold = await read(target, {}, reader);
+      const warm = await read(target, {}, reader);
+      assert.equal(calls.length, before);
+      assert.equal(warm.context, cold.context);
+      assert.deepEqual(
+        cold.composition.threadIds,
+        path.map((p) => p.id),
+      );
+      assert.deepEqual(
+        cold.composition.summarizedThreadIds,
+        inner.map((p) => p.id),
+      );
+      assert.deepEqual(
+        [...cold.context.matchAll(/^<thread id="([^"]+)"/gm)].map((m) => m[1]),
+        [...path.slice(0, 2), ...path.slice(-4)].map((p) => p.id),
+      );
+      assert.ok(
+        cold.context.includes(
+          [
+            `<following summarized="true" thread="${root.id}" first="${inner[0].id}" last="${inner.at(-1).id}">`,
+            ...inner.map((p) => `- [${p.id}] ${p.body}`),
+            "</following>",
+          ].join("\n"),
+        ),
+      );
+      for (const p of path) assert.equal(occurrences(cold.context, p.body), 1);
+      const again = await read(target, { cursor: warm.cursor }, reader);
+      assert.equal(again.context, "");
+      const changed = inner[12];
+      const body = "Relay mark in the east hall.";
+      await run(owner, "thread.update", { threadId: changed.id, body });
+      const edit = await read(target, { cursor: warm.cursor }, reader);
+      assert.equal(edit.composition.mode, "rebuild");
+      assert.ok(!edit.context.includes(changed.body));
+      assert.equal(occurrences(edit.context, body), 1);
+      const omitted = inner[5];
+      const cut = await read(
+        target,
+        { cursor: edit.cursor, excludeThreadIds: [omitted.id] },
+        reader,
+      );
+      assert.equal(cut.composition.mode, "rebuild");
+      assert.ok(!cut.context.includes(omitted.body));
+      assert.ok(!cut.composition.threadIds.includes(omitted.id));
+      await db
+        .update(threads)
+        .set({ isPrivate: true })
+        .where(eq(threads.id, omitted.id));
+      await assert.rejects(read(target, { cursor: cut.cursor }, reader), {
+        code: "not_found",
+      });
+      assert.equal(calls.length, before);
+    },
+  );
+
+  await t.test(
     "manual Earlier, no event cursor, safe Markdown, scoped sections, reset and redelivery",
     async () => {
       const channel = await room("Editorial");

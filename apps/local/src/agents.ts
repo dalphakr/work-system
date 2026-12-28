@@ -55,6 +55,7 @@ import {
   type ContextPost,
   DeviceContext,
   deviceContextFields,
+  matchesDownload,
   type PreparedStart,
   prepareDeviceStart,
   replayableRuns,
@@ -167,6 +168,8 @@ import {
   cachedHistory,
   captureBoundary,
   completedHistory,
+  orderedSide,
+  type RemoteReplay,
   referenceItem,
   referenceText,
   remoteConversation,
@@ -1431,7 +1434,7 @@ export class Agents {
           : available;
       checkSession();
       let t: PrivateThread;
-      let restored: CacheMessage[] | undefined;
+      let restored: RemoteReplay | undefined;
       if (startSide || name === "local.agent.start") {
         const p = z
           .object({
@@ -1493,7 +1496,7 @@ export class Agents {
           restoreId && cache
             ? await remoteConversation(cache, restoreId, p.channelId)
             : undefined;
-        if (remote) restored = source?.messages;
+        if (remote) restored = source;
         let parent: PrivateThread | undefined;
         if (parentId) {
           if (this.store.hasThread(parentId))
@@ -1580,7 +1583,7 @@ export class Agents {
                 409,
               );
           }
-          parent.side = authorized.side;
+          parent.side = orderedSide(authorized.side, authorized.sidePairs);
         }
         const history = parent ? (authorized?.messages ?? []) : [];
         if (parent) {
@@ -1607,7 +1610,7 @@ export class Agents {
             ? edit
               ? beforePromptBoundary(this.store, parent, history, edit.promptId)
               : frozen
-                ? frozen(parent, authorized?.messages)
+                ? frozen(parent, authorized?.messages, authorized?.pairs)
                 : captureBoundary(this.store, parent, history)
             : source?.side,
           parentThreadId:
@@ -1751,6 +1754,7 @@ export class Agents {
         const { requestId } = z.object({ requestId: z.uuid() }).parse(input);
         return this.store.transaction(() => {
           if (fresh) this.store.saveThread(t, false);
+          if (restored) this.store.seedImportedReplies(t, restored.messages);
           return this.store.queue.enqueue(
             t,
             requestId,
@@ -1899,6 +1903,7 @@ export class Agents {
         }
         if (fresh || switching || options.planMode !== undefined)
           this.store.saveThread(t, fresh && !t.imported);
+        if (restored) this.store.seedImportedReplies(t, restored.messages);
         const next = this.store.newRun(
           t,
           options.prompt,
@@ -2605,7 +2610,7 @@ export class Agents {
     connect: () => Promise<Mcp | undefined>,
     initial?: z.infer<typeof inputOptions>,
     post?: ContextPost,
-    restored?: CacheMessage[],
+    restored?: RemoteReplay,
     opening?: PreparedStart,
   ) {
     const context = new DeviceContext(
@@ -2700,7 +2705,11 @@ export class Agents {
     const promptFor = (sessionId?: string | null) =>
       this.store.retries.input(
         a.run,
-        [pluginContexts.text(sessionId), delivery.reviewReference]
+        [
+          pluginContexts.text(sessionId),
+          delivery.revisionNotice,
+          delivery.reviewReference,
+        ]
           .filter(Boolean)
           .join("\n"),
         sessionId ? undefined : location,
@@ -3169,16 +3178,21 @@ export class Agents {
             delivery.historyCache,
             delivery.historyOptions,
           );
+          delivery.selectedImport(child);
           return `${referenceText(child)}\n\n${text}`;
         }
         if (downloaded.length) {
-          const { messages, omittedNotice } = truncateHistoryForInjection(
-            downloaded,
-            t.id,
-            cacheFilePath,
-            delivery.historyOptions.maxCharacters,
-            a.run.prompt,
-          );
+          const { messages, omittedNotice, compact } =
+            truncateHistoryForInjection(
+              downloaded,
+              t.id,
+              cacheFilePath,
+              delivery.historyOptions.maxCharacters,
+              a.run.prompt,
+              delivery.historyOptions.maxBytes,
+            );
+          delivery.selectedImport(compact ?? cachedHistory(messages));
+          if (compact) return `${referenceText(compact)}\n\n${text}`;
           const header = omittedNotice ? `${omittedNotice}\n` : "";
           return (
             "Previous Work System conversation (read-only history):\n" +
@@ -3231,6 +3245,7 @@ export class Agents {
               delivery.historyOptions,
             )
           : undefined;
+      if (preparedSide) delivery.selectedImport(preparedSide.child);
       const fallbackSide =
         boundary && fork
           ? await sideInjectionHistory(
@@ -3305,6 +3320,7 @@ export class Agents {
                 delivery.historyCache,
                 delivery.historyOptions,
               );
+              delivery.selectedImport(restoredHistory.child);
               const nextPrompt = withCacheDir(promptFor());
               return {
                 prompt:
@@ -4256,8 +4272,17 @@ export class Agents {
               cacheFilePath,
               delivery.historyOptions.maxCharacters,
               a.run.prompt,
+              !boundary && !prior.length
+                ? delivery.historyOptions.maxBytes
+                : undefined,
             )
           : undefined;
+        if (!boundary && !prior.length && truncated) {
+          delivery.selectedImport(
+            truncated.compact ?? cachedHistory(truncated.messages),
+          );
+          if (truncated.compact) return truncated.compact.map(referenceItem);
+        }
         const restoredItems = truncated
           ? [
               ...(truncated.omittedNotice
@@ -4303,6 +4328,7 @@ export class Agents {
               delivery.historyCache,
               delivery.historyOptions,
             );
+            delivery.selectedImport(child);
             return child.map(referenceItem);
           }
           const side = await sideInjectionHistory(
@@ -4313,6 +4339,7 @@ export class Agents {
             delivery.historyCache,
             delivery.historyOptions,
           );
+          delivery.selectedImport(side.child);
           return [
             ...side.parent.map(referenceItem),
             {
@@ -4638,8 +4665,9 @@ export class Agents {
     };
   }
   private async authorizedContext(t: PrivateThread) {
-    if (this.store.retries.checkpoints.read(t.id))
-      await this.cache?.authenticated();
+    const checkpoint = this.store.retries.checkpoints.read(t.id);
+    const imported = !t.side && checkpoint?.saved?.imported;
+    if (checkpoint) await this.cache?.authenticated();
     if (this.closed || this.cache?.closed) return false;
     if (this.store.rootSynced(t)) {
       if (!this.cache) return false;
@@ -4648,6 +4676,7 @@ export class Agents {
       if (this.closed || this.cache !== cache || cache.closed) return false;
       if (
         reconcileAuthenticated(this.store, t, fresh.messages, cache.owner) ||
+        (imported && !matchesDownload(this.store, t, fresh, imported)) ||
         this.store.thread(t.id).sessionId !== t.sessionId
       )
         throw new LocalError(
@@ -4668,7 +4697,25 @@ export class Agents {
       checkedItems(this.store, t.side, this.store.rootSynced(t)) !== t.side
     )
       return false;
-    return validateCheckpoint(this.store, t, this.cache?.call);
+    const verify = await validateCheckpoint(this.store, t, this.cache?.call);
+    const cache = this.cache;
+    if (!verify || !imported || !cache || !this.store.rootSynced(t))
+      return verify;
+    // Check again after adapter setup. Leave the prior proof intact so
+    // the next ordinary turn can rebuild from the changed conversation.
+    return async () => {
+      const fresh = await remoteConversation(cache, t.id, t.channelId);
+      if (
+        cache !== this.cache ||
+        !matchesDownload(this.store, t, fresh, imported)
+      )
+        throw new LocalError(
+          "history_changed",
+          "The conversation changed before compaction.",
+          409,
+        );
+      return typeof verify === "function" ? verify() : verify;
+    };
   }
   private async runCompaction(
     t: PrivateThread,

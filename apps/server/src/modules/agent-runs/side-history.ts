@@ -32,6 +32,7 @@ import {
 } from "../conversations/access.ts";
 
 import { unavailableAnswerIds } from "./context-access.ts";
+import { frozenReplyPairs } from "./replay-pairs.ts";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const missing = () =>
@@ -555,13 +556,16 @@ export function registerSideHistory(registry: Registry) {
     const before = branch.beforePromptId
       ? await findThread(ctx, branch.beforePromptId)
       : null;
+    const history = ancestry.flatMap((id) => pages.get(id) ?? []);
+    const replyPairs = await frozenReplyPairs(ctx, history);
     return {
       side: {
         external,
         parentAiThreadId: branch.parentAiThreadId,
         baseRunId: base && !denied.size && !blockedItems.size ? base.id : null,
         beforePromptId: before && !before.deletedAt ? before.id : null,
-        history: ancestry.flatMap((id) => pages.get(id) ?? []),
+        history,
+        ...(replyPairs.length && { replyPairs }),
       },
     };
   });

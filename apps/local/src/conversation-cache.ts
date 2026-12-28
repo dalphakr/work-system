@@ -35,6 +35,7 @@ import {
 import { LocalError } from "./http.ts";
 import { hash } from "./projects.ts";
 import type { RealtimeEvent } from "./realtime-events.ts";
+import type { ReplayOrder } from "./replay-order.ts";
 
 const post = z.object({
   id: z.string(),
@@ -118,6 +119,7 @@ type Download = {
   byRoot: Map<string, Map<string, CachePostLine>>;
   context: CacheChannelContext | null;
   authors: Map<string, string>;
+  replay?: ReplayOrder;
 };
 
 type Call = (name: string, input: unknown) => Promise<unknown>;
@@ -461,7 +463,7 @@ export class ConversationCache {
   // name and must never establish the identity of an AI session owner.
   private readonly replayAuthors = new Map<
     string,
-    { version: string; id: string }
+    { version: string; id: string; tagged: boolean }
   >();
   // Disk alone, including a copied device profile, cannot grant link access.
   // Retain only digests of link-bearing lines from the last successful read.
@@ -795,8 +797,12 @@ export class ConversationCache {
   private async readHistory(
     id: string,
     channelId?: string,
+    live = false,
   ): Promise<CacheMessage[]> {
+    // Trust the scope from this download, never a tag edited on disk.
+    const verified = live && this.replayAuthors.get(id)?.tagged;
     const filePath = await this.threadFilePath(id);
+    if (!filePath && verified) throw unavailable();
     if (!filePath) return [];
     const raw = await readFile(filePath, "utf8");
     if (!raw.trim())
@@ -831,6 +837,7 @@ export class ConversationCache {
       if (dirname(filePath) === this.legacyDir) return [];
       const selected = conversationLines(parsedNew, id);
       const root = selected.find((line) => line.id === id);
+      if (verified && (!root || root.deleted)) throw unavailable();
       if (!root || root.deleted) return [];
       if (channelId && root.channel_id !== channelId) throw unavailable();
       const meta = await this.readChannelMeta(root.channel_id);
@@ -848,10 +855,13 @@ export class ConversationCache {
       const relevant = selected
         .filter((line) => !line.deleted)
         .sort(comparePostLines);
+      if (verified && relevant.length !== this.replayAuthors.size)
+        throw unavailable();
       return relevant.map((line) => {
         const identity = this.replayAuthors.get(line.id);
         const linked = hasCacheAddress(line.body);
         const version = identity || linked ? hash(serializePostLine(line)) : "";
+        if (verified && identity?.version !== version) throw unavailable();
         const authorId = identity?.version === version ? identity.id : "";
         if (linked && this.linkedVersions.get(line.id) !== version)
           line.body = offlineMarkdown(line.body);
@@ -865,6 +875,7 @@ export class ConversationCache {
       });
     }
 
+    if (verified) throw unavailable();
     // Before migration the per-account store used one file per root. Never
     // replay unverified assistant content or attach an unrelated legacy file.
     const initial = parsedLegacy.find((m) => m.metadata.thread_id === id);
@@ -912,7 +923,9 @@ export class ConversationCache {
   // single operation. Give them the in-queue methods to avoid self-waiting.
   serial<T>(
     fn: (
-      view: Pick<ConversationCache, "cacheThread" | "history">,
+      view: Pick<ConversationCache, "history"> & {
+        cacheThread(id: string, replay?: ReplayOrder): Promise<Post>;
+      },
     ) => Promise<T>,
   ): Promise<T> {
     const task = this.work
@@ -923,8 +936,9 @@ export class ConversationCache {
             "The desktop session has ended.",
           );
         return fn({
-          cacheThread: (id) => this.downloadThread(id),
-          history: (id, channelId) => this.readHistory(id, channelId),
+          cacheThread: (id, replay) =>
+            this.downloadThread(id, undefined, replay),
+          history: (id, channelId) => this.readHistory(id, channelId, true),
         });
       })
       .catch(async (error: unknown) => {
@@ -1174,7 +1188,11 @@ export class ConversationCache {
     }
   }
 
-  private async exportChannelFull(channelId: string, expected?: Post) {
+  private async exportChannelFull(
+    channelId: string,
+    expected?: Post,
+    replay?: ReplayOrder,
+  ) {
     if (this.closed) return null;
     this.syncingIds.add(channelId);
     let cursor: { postedAt: string; id: string } | undefined;
@@ -1195,6 +1213,7 @@ export class ConversationCache {
           await this.call(request.name, {
             channelId,
             ...(cursor ? { cursor } : {}),
+            ...(replay && { replayThreadId: replay.threadId }),
             limit: 200,
           }).catch(async (error: unknown) => {
             if (
@@ -1223,6 +1242,7 @@ export class ConversationCache {
         lastContext = page.context;
         for (const entry of page.posts) {
           this.validateEntry(entry, channelId);
+          replay?.record(entry);
           if (
             expected?.id === entry.post.id &&
             (entry.post.deleted ||
@@ -1277,7 +1297,12 @@ export class ConversationCache {
         shared_roots: sharedRoots,
         shared_locations: shared,
       };
-      const download: Download = { byRoot, context: lastContext, authors };
+      const download: Download = {
+        byRoot,
+        context: lastContext,
+        authors,
+        replay,
+      };
       // An earlier page may already be stale by the time the last arrives.
       // Reconcile dependencies from the start cursor before marking it ready.
       if (seenCursors.size) {
@@ -1361,13 +1386,10 @@ export class ConversationCache {
   ) {
     for (const line of lines) {
       const author = authors.get(line.id);
-      if (
-        author &&
-        !line.deleted &&
-        (line.id === id || line.ai_thread_id === id)
-      )
+      if (!line.deleted && (line.id === id || line.ai_thread_id === id))
         this.replayAuthors.set(line.id, {
-          id: author,
+          id: author ?? "",
+          tagged: line.ai_thread_id === id,
           version: hash(serializePostLine(line)),
         });
     }
@@ -1435,6 +1457,7 @@ export class ConversationCache {
     const result = cacheCommands.listChanges.output.parse(
       await this.call(cacheCommands.listChanges.name, {
         channelIds: [...ready.keys()],
+        ...(download?.replay && { replayThreadId: download.replay.threadId }),
         cursor,
       }),
     );
@@ -1463,6 +1486,7 @@ export class ConversationCache {
       if (!ready.has(post.channel_id)) continue;
       this.validateEntry(entry, post.channel_id);
       if (download) {
+        download.replay?.record(entry);
         if (entry.authorId) download.authors.set(post.id, entry.authorId);
         else download.authors.delete(post.id);
       }
@@ -1728,7 +1752,11 @@ export class ConversationCache {
     return this.serial(() => this.downloadThread(id));
   }
 
-  private async downloadThread(id: string, locations?: Locations) {
+  private async downloadThread(
+    id: string,
+    locations?: Locations,
+    replay?: ReplayOrder,
+  ) {
     this.replayAuthors.clear();
     this.linkedVersions.clear();
     try {
@@ -1756,6 +1784,7 @@ export class ConversationCache {
           const snapshot = await this.exportChannelFull(
             thread.channelId,
             thread,
+            replay,
           );
           if (!snapshot?.current || this.closed)
             throw new LocalError(

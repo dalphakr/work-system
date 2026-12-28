@@ -31,6 +31,16 @@ const signals = {
   proposal:
     /\b(?:proposal|propose\w*|suggest\w*|maybe|might|draft|tentative|consider\w*)\b|제안|검토|가설|추측|아마/iu,
 };
+// Treat constraints and withdrawals as a unit when quoting a user request.
+export function containsRestriction(text: string) {
+  return (
+    signals.constraint.test(text) ||
+    /\b(?:withdr\w*|revok\w*|cancel\w*|retract\w*|forbid\w*|hold|denied|rejected)\b|취소|철회|폐기|보류|거부|지[ ]*마/iu.test(
+      text,
+    )
+  );
+}
+
 type Signal = keyof typeof signals;
 const categories = Object.keys(signals) as Signal[];
 
