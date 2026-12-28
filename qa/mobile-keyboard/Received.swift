@@ -7,6 +7,11 @@ final class PhoneFlow: XCTestCase {
         p.text("Kicking off the mobile pass").tap()
         let file = p.wait(p.button("검토요청.md"), "Original long filename")
         p.wait(p.button("Verify the revised amounts"), "Completed issue title")
+        if !file.isHittable || file.frame.maxY > p.app.frame.maxY - 162 {
+            let start = p.web.coordinate(withNormalizedOffset: CGVector(dx: 0.79, dy: 0.76))
+            start.press(forDuration: 0.1, thenDragTo: p.web.coordinate(withNormalizedOffset: CGVector(dx:0.79,dy:0.37)))
+        }
+        XCTAssertTrue(file.wait(for: \.isHittable, toEqual:true, timeout:10))
         p.capture("received-title")
         file.tap()
         p.text("The full report follows the latest project budget.")
@@ -68,6 +73,17 @@ final class PhoneFlow: XCTestCase {
         p.capture("ready-photo")
         p.exact("Send")
         p.text("Check the marked image")
+        XCTAssertTrue(p.app.keyboards.firstMatch.waitForNonExistence(timeout:12))
+        let sent = p.wait(p.button("Open photo.png"), "Photo in the delivered reply")
+        XCTAssertTrue(sent.wait(for: \.isHittable, toEqual:true, timeout:10))
         p.capture("received-photo")
+        print("Attached image hit target",sent.frame)
+        XCTAssertGreaterThanOrEqual(sent.frame.width,44)
+        XCTAssertGreaterThanOrEqual(sent.frame.height,44)
+        sent.coordinate(withNormalizedOffset: CGVector(dx:0.22,dy:0.26)).tap()
+        p.wait(p.button("Zoom in"),"Image reader")
+        p.capture("open-photo")
+        p.back()
+        p.wait(p.button("Open photo.png"), "Same reply after Back")
     }
 }
