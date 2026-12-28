@@ -1505,8 +1505,23 @@ test("a public database is readable on a phone without joining or acquiring writ
   await expect(page.getByText("Join on desktop to view")).toHaveCount(0);
   await warehouse.click();
   await text(page, "sales").click();
-  await text(page, "orders").click();
   const grid = page.locator(".dr-table .m-scroll");
+  const firstPage = phone.delayNext("table.rows");
+  try {
+    await text(page, "orders").click();
+    await expect.poll(() => firstPage.received).toBe(true);
+    await expect(grid.locator('tbody[aria-busy="true"]')).toBeVisible();
+    // Reproduce a browser snapping to the last header while only the
+    // skeleton is present. No position has been saved for this table yet.
+    await grid.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+    });
+    await expect
+      .poll(() => grid.evaluate((el) => el.scrollLeft))
+      .toBeGreaterThan(0);
+  } finally {
+    firstPage.release();
+  }
   await expect(text(page, "1001")).toBeVisible();
   await expect
     .poll(() => grid.evaluate((el) => el.scrollWidth - el.clientWidth))
@@ -1528,6 +1543,10 @@ test("a public database is readable on a phone without joining or acquiring writ
   if (!id || !customer || !total) throw Error("Missing order fields");
   expect(customer.left).toBeCloseTo(id.right, 0);
   expect(total.right).toBeLessThanOrEqual(402);
+  await grid.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth;
+  });
+  await expect(grid).not.toHaveAttribute("data-more", "");
   const distance = await grid.evaluate((el) => {
     el.scrollLeft = 96;
     return el.scrollLeft;
