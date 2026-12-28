@@ -180,8 +180,8 @@ function evidence(
       ]),
     // Keep this digest only until dispatch. It includes the refreshed
     // conversation, while the checkpoint contains no message bodies.
-    snapshot: () =>
-      hash([fresh.messages, fresh.side, fresh.sidePairs, prompts, bindings]),
+    snapshot: (messages = fresh.messages) =>
+      hash([messages, fresh.side, fresh.sidePairs, prompts, bindings]),
   };
 }
 
@@ -371,12 +371,44 @@ export async function recoverPosts(
   }
   for (const id of data.answers.keys())
     if (!selected.has(id)) data.answers.delete(id);
-  const digest = data.snapshot();
+  let digest = data.snapshot();
+  // The outbox can publish this turn's own prompt between the authenticated
+  // read and either release check. It is already the current input, never
+  // historical evidence. Allow exactly that append once, then pin it too.
+  let awaitingPrompt = !fresh.messages.some(
+    (m) => m.metadata.thread_id === run.promptId,
+  );
   return {
     answers: data.answers,
     async recheck(current) {
       const now = evidence(store, thread, prefix, current, owner, mode);
-      if (!now || now.snapshot() !== digest) return false;
+      if (!now) return false;
+      const latest = now.snapshot();
+      if (latest !== digest) {
+        const row = current.messages.at(-1);
+        const m = row?.metadata;
+        if (
+          !awaitingPrompt ||
+          current.messages.length !== fresh.messages.length + 1 ||
+          !m ||
+          m.thread_id !== run.promptId ||
+          m.parent_id !== (run.parentThreadId ?? thread.id) ||
+          m.author !== owner ||
+          m.visibility !== "private" ||
+          m.kind !== "prompt" ||
+          m.shared_from ||
+          m.agent ||
+          m.edited_at !== null ||
+          row.role !== "user" ||
+          row.content.length !== 1 ||
+          row.content[0]?.type !== "input_text" ||
+          row.content[0].text !== run.prompt ||
+          now.snapshot(current.messages.slice(0, -1)) !== digest
+        )
+          return false;
+        awaitingPrompt = false;
+        digest = latest;
+      }
       if (
         earlier &&
         !(await Promise.all(producers.map((b) => check(b)))).every(Boolean)

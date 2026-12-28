@@ -107,7 +107,12 @@ function trial(t, count = 3) {
     replay: ids,
     frozen: [],
   };
-  const current = { id: uuid() };
+  const current = {
+    id: uuid(),
+    promptId: uuid(),
+    prompt: "What remains?",
+    state: "running",
+  };
   const marker = observeLoss(
     store,
     thread,
@@ -150,7 +155,19 @@ function trial(t, count = 3) {
   };
   const restore = (verify = check) =>
     recoverPosts(store, thread, current, cp, download, owner, base, verify);
-  return { store, thread, runs, cp, restore, check, calls, download, base };
+  return {
+    store,
+    thread,
+    runs,
+    cp,
+    restore,
+    check,
+    calls,
+    download,
+    base,
+    owner,
+    current,
+  };
 }
 
 test("a cold regrant checks each producer and the whole later input, without reopening an old journal", async (t) => {
@@ -222,5 +239,69 @@ for (const [label, sql] of [
     const { store, runs, restore } = trial(t);
     store.db.prepare(sql).run(runs[0].runId);
     assert.equal(await restore(), undefined);
+  });
+}
+
+function syncedPrompt({ current, owner, thread }) {
+  return {
+    type: "message",
+    role: "user",
+    content: [{ type: "input_text", text: current.prompt }],
+    metadata: {
+      thread_id: current.promptId,
+      author: owner,
+      visibility: "private",
+      parent_id: thread.id,
+      kind: "prompt",
+      agent: null,
+      edited_at: null,
+      posted_at: thread.createdAt,
+    },
+  };
+}
+for (const step of [1, 2]) {
+  test(`the exact outgoing prompt can sync at release check ${step} without changing history`, async (t) => {
+    const f = trial(t);
+    const restored = await f.restore();
+    if (step === 2) assert.equal(await restored.recheck(f.download), true);
+    const next = structuredClone(f.download.messages);
+    next.push(syncedPrompt(f));
+    const fresh = { ...f.download, messages: next };
+    const count = f.calls.length;
+    assert.equal(await restored.recheck(fresh), true);
+    assert.equal(f.calls.length, count + 1);
+    assert.equal(await restored.recheck(fresh), true);
+    assert.equal(await restored.recheck(f.download), false);
+  });
+}
+for (const mutation of [
+  "other request",
+  "other author",
+  "edited",
+  "different scope",
+  "answer",
+  "shared",
+  "different ID",
+  "prior revision",
+  "duplicate",
+  "removed prior",
+]) {
+  test(`a synced prompt cannot mask a change to the recovery snapshot: ${mutation}`, async (t) => {
+    const f = trial(t);
+    const restored = await f.restore();
+    const row = syncedPrompt(f),
+      messages = structuredClone(f.download.messages);
+    if (mutation === "other request") row.content[0].text = "Something else";
+    if (mutation === "other author") row.metadata.author = uuid();
+    if (mutation === "edited") row.metadata.edited_at = f.thread.createdAt;
+    if (mutation === "different scope") row.metadata.parent_id = uuid();
+    if (mutation === "answer") row.role = "assistant";
+    if (mutation === "shared") row.metadata.shared_from = uuid();
+    if (mutation === "different ID") row.metadata.thread_id = uuid();
+    if (mutation === "prior revision") messages[0].content[0].text = "Revised";
+    if (mutation === "duplicate") messages.push(row);
+    if (mutation === "removed prior") messages.shift();
+    messages.push(row);
+    assert.equal(await restored.recheck({ ...f.download, messages }), false);
   });
 }
