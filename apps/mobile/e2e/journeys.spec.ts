@@ -1390,6 +1390,21 @@ test("a public database is readable on a phone without joining or acquiring writ
     page.locator(".dr-row").getByText("Anna Park", { exact: true }),
   ).toBeVisible();
   await page.screenshot({ path: info.outputPath("135-public-row.png") });
+  await button(page, "Customers").click();
+  const related = page.getByRole("region", { name: "Discussions" });
+  await expect(related.getByRole("heading")).toContainText("Discussions");
+  await expect(related.locator("h2 small")).toHaveText("1");
+  const post = related.getByRole("button");
+  await expect(post).toHaveCount(1);
+  await expect(post).toContainText("Please check the delivery status.");
+  await expect(post).toContainText("Jinsu Choi");
+  await page.screenshot({ path: info.outputPath("public-customer.png") });
+  await post.click();
+  await expect(posted(page, "Please check the delivery status.")).toBeVisible();
+  await expect(field(page)).toHaveCount(0);
+  await button(page, "Back").click();
+  await expect(post).toHaveCount(1);
+  await button(page, "Back").click();
   await expect(button(page, "Copy id")).toBeVisible();
   await button(page, "Back").click();
   await expect(text(page, "1001")).toBeVisible();

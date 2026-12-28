@@ -576,7 +576,16 @@ final class PhoneFlow: XCTestCase {
         p.mirror(enabled: false)
         p.exact("Send")
         p.text("Please confirm the changes.")
-        p.capture("52-reply-sent")
+        let keyboard = p.app.keyboards.firstMatch
+        if keyboard.exists {
+            p.capture("reply-sent-typing")
+            let done = p.app.buttons["Done"].firstMatch
+            if done.exists && done.isHittable { done.tap() }
+        }
+        if keyboard.waitForNonExistence(timeout: 4) {
+            p.text("Please confirm the changes.")
+            p.capture("52-reply-sent")
+        }
         p.app.terminate()
         try p.launch()
         p.capture("77-home-read")
