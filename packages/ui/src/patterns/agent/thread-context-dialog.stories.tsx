@@ -4,71 +4,210 @@ import * as React from "react";
 import {
   ThreadContextDialogContent,
   type ThreadContextDialogContentProps,
+  ThreadContextDiscardDialog,
+  type ThreadContextExcerpt,
   type ThreadContextPart,
 } from "./thread-context-dialog";
 
-// Example context of a reply under "Dashboard redesign" in Project A > # 잡담 (vault docs/디자인/예시 데이터.md).
-
-const earlierSource = [
-  "Jinsu Choi started the thread to redesign the client dashboard for mobile (PRA-001).",
-  "",
-  "- Anna proposed daily and weekly metric widgets.",
-  "- James asked to keep the current navigation until feedback comes in.",
-].join("\n");
-
-const earlier = (
-  <>
-    <p>
-      Jinsu Choi started the thread to redesign the client dashboard for mobile
-      (PRA-001).
-    </p>
-    <ul>
-      <li>Anna proposed daily and weekly metric widgets.</li>
-      <li>
-        James asked to keep the current navigation until feedback comes in.
-      </li>
-    </ul>
-  </>
-);
-
-const replies = (
-  <>
-    <p>The team agreed on the widget list and split the work.</p>
-    <ul>
-      <li>Anna takes the daily metrics widget, due Nov 20.</li>
-      <li>James takes the weekly metrics widget, due Nov 27.</li>
-      <li>Dark mode waits until the navigation change ships (PRA-005).</li>
-    </ul>
-  </>
-);
-
+const markdown = {
+  earlier: "Keep the current navigation until feedback comes in.",
+  body: "Check the dashboard on a small screen.",
+  replies: "The team agreed to show daily and weekly metrics.",
+};
+const source = { label: "Dashboard redesign", onOpen: () => {} };
+const original: ThreadContextExcerpt = {
+  id: "post",
+  kind: "original",
+  author: "Alex",
+  at: "December 27, 2026",
+  content: <p>{markdown.body}</p>,
+  onOpen: source.onOpen,
+};
+const edit: ThreadContextExcerpt = {
+  id: "saved",
+  kind: "edited",
+  content: <p>{markdown.earlier}</p>,
+};
+const change: ThreadContextExcerpt = {
+  ...original,
+  id: "revision",
+  kind: "change",
+  afterEdit: true,
+  content: <p>The navigation labels passed the review.</p>,
+};
+const summary: ThreadContextExcerpt = {
+  id: "summary",
+  kind: "summary",
+  count: 36,
+  coversReplies: true,
+  content: <p>{markdown.replies}</p>,
+  onOpen: source.onOpen,
+};
+const latest: ThreadContextExcerpt = {
+  ...original,
+  id: "latest",
+  private: true,
+  outsideSummary: true,
+  at: "Dec 27, 2026 · 3:40 PM",
+  content: <p>Check contrast in dark mode.</p>,
+};
 const baseArgs: ThreadContextDialogContentProps = {
   part: "earlier",
   canEdit: true,
   earlier: {
-    content: earlier,
-    updatedAt: "2 hours ago",
+    excerpts: [edit, change],
+    updatedAt: "just now",
+    hasEdit: true,
     editedBy: "Anna",
-    builtFrom: [{ label: "Dashboard redesign" }, { label: "# 잡담" }],
+    builtFrom: [source],
     changesSinceEdit: 1,
+    hasEditableText: true,
   },
-  body: { updatedAt: "2 hours ago" },
+  body: { excerpts: [original] },
   replies: {
-    content: replies,
+    excerpts: [summary, latest],
     updatedAt: "12 minutes ago",
-    coversUntil: "Nov 19, 3:42 PM",
+    hasEditableText: true,
   },
 };
+const editedBody = {
+  excerpts: [
+    { ...edit, content: <p>{markdown.body}</p>, onOpen: source.onOpen },
+  ],
+  hasEditableText: true,
+  hasEdit: true,
+  editedBy: "Anna",
+  updatedAt: "2 hours ago",
+};
+const editedReplies = {
+  ...baseArgs.replies,
+  hasEdit: true,
+  editedBy: "Anna",
+  excerpts: [{ ...summary, kind: "edited" as const }, latest],
+};
 
-function ControlledDialog(args: ThreadContextDialogContentProps) {
-  const [part, setPart] = React.useState<ThreadContextPart>(args.part);
+function ControlledDialog({
+  initialDrafts = {},
+  initialDiscard = false,
+  initialError = false,
+  ...args
+}: ThreadContextDialogContentProps & {
+  initialDrafts?: Partial<typeof markdown>;
+  initialDiscard?: boolean;
+  initialError?: boolean;
+}) {
+  const [part, setPart] = React.useState(args.part);
+  const [parts, setParts] = React.useState({
+    earlier: args.earlier,
+    body: args.body,
+    replies: args.replies,
+  });
+  const [drafts, setDrafts] = React.useState(initialDrafts);
+  const [saved, setSaved] = React.useState(markdown);
+  const [open, setOpen] = React.useState(true);
+  const [discard, setDiscard] = React.useState(initialDiscard);
+  const [error, setError] = React.useState(initialError);
+  const tabs: ThreadContextPart[] = ["earlier", "body", "replies"];
+  const dirty = tabs.filter(
+    (tab) => drafts[tab] !== undefined && drafts[tab] !== saved[tab],
+  );
+  const value = drafts[part];
+  const setDraft = (value?: string) => {
+    setError(false);
+    setDrafts({ ...drafts, [part]: value });
+  };
+  function restore() {
+    setParts({
+      ...parts,
+      [part]:
+        part === "earlier"
+          ? { builtFrom: [source], excerpts: [original], hasEditableText: true }
+          : part === "body"
+            ? {
+                ...editedBody,
+                hasEdit: false,
+                excerpts: [{ ...original, kind: "summary" }],
+              }
+            : baseArgs.replies,
+    });
+    setSaved({
+      ...saved,
+      [part]: part === "earlier" ? markdown.body : markdown[part],
+    });
+  }
   return (
-    <Dialog open>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (args.editing?.saving || discard) return;
+        if (!next && dirty.length) setDiscard(true);
+        else setOpen(next);
+      }}
+    >
       <ThreadContextDialogContent
         {...args}
+        {...parts}
         part={part}
         onPartChange={setPart}
+        onEdit={() => setDraft(saved[part])}
+        dirtyParts={args.dirtyParts ?? dirty}
+        onReset={restore}
+        onRetry={() => setParts({ ...parts, [part]: baseArgs[part] })}
+        onRefresh={() =>
+          setParts({
+            ...parts,
+            [part]: { ...parts[part], updatedAt: "just now" },
+          })
+        }
+        editing={
+          args.editing ??
+          (value === undefined
+            ? undefined
+            : {
+                value,
+                error:
+                  error && part === args.part
+                    ? "Your draft is still here."
+                    : undefined,
+                onValueChange: setDraft,
+                onCancel: () => setDraft(),
+                onSave: () => {
+                  const [first, ...rest] = parts[part].excerpts ?? [];
+                  setParts({
+                    ...parts,
+                    [part]: {
+                      ...parts[part],
+                      updatedAt: "just now",
+                      editedBy: "Alex",
+                      hasEdit: true,
+                      excerpts: [
+                        {
+                          ...first,
+                          id: "saved",
+                          kind: "edited",
+                          content: <p>{value}</p>,
+                        },
+                        ...rest,
+                      ],
+                    },
+                  });
+                  setSaved({ ...saved, [part]: value });
+                  setDraft();
+                },
+              })
+        }
       />
+      {discard && (
+        <ThreadContextDiscardDialog
+          parts={dirty}
+          onKeepEditing={() => setDiscard(false)}
+          onDiscard={() => {
+            setDiscard(false);
+            setDrafts({});
+            setOpen(false);
+          }}
+        />
+      )}
     </Dialog>
   );
 }
@@ -83,52 +222,119 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
-
-/** The earlier context with its sources. Anna edited it, and a parent post changed since (rule 8-14). */
 export const Earlier: Story = {};
-
-/** A body without a summary is sent as written, so there is nothing to edit. */
 export const Body: Story = { args: { part: "body" } };
-
-/** The replies summary and the last reply it covers. */
 export const Replies: Story = { args: { part: "replies" } };
-
-/** Members who can't reply only read it. */
-export const Viewer: Story = { args: { canEdit: false } };
-
-export const Editing: Story = {
-  render: function EditingStory(args) {
-    const [value, setValue] = React.useState(earlierSource);
-    return (
-      <Dialog open>
-        <ThreadContextDialogContent
-          {...args}
-          editing={{
-            value,
-            onValueChange: setValue,
-            onSave: () => {},
-            onCancel: () => setValue(earlierSource),
-          }}
-        />
-      </Dialog>
-    );
+export const BodySummary: Story = {
+  args: {
+    part: "body",
+    body: {
+      hasEditableText: true,
+      updatedAt: "2 hours ago",
+      excerpts: [{ ...original, kind: "summary" }],
+    },
   },
 };
-
-export const Loading: Story = {
-  args: { part: "replies", replies: { state: "loading" } },
+export const EditedBody: Story = { args: { part: "body", body: editedBody } };
+export const EditedReplies: Story = {
+  args: { part: "replies", replies: editedReplies },
 };
-
+export const Viewer: Story = { args: { canEdit: false } };
+export const Empty: Story = {
+  args: { part: "replies", replies: { excerpts: [] } },
+};
+export const Loading: Story = {
+  args: { earlier: { builtFrom: [source], state: "loading" } },
+};
+export const Unavailable: Story = {
+  args: {
+    earlier: {
+      builtFrom: [],
+      excerpts: [{ kind: "removed", id: "gone", protectedOrigin: true }],
+    },
+  },
+};
+export const LoadError: Story = {
+  args: { earlier: { builtFrom: [], state: "error" } },
+};
 export const Updating: Story = {
   args: {
     part: "replies",
     replies: { ...baseArgs.replies, state: "updating" },
   },
 };
-
 export const UpdateFailed: Story = {
+  args: { part: "replies", replies: { ...baseArgs.replies, state: "failed" } },
+};
+export const ResetFailed: Story = {
+  args: { earlier: { ...baseArgs.earlier, resetFailed: true } },
+};
+export const ResetWithoutSources: Story = {
+  args: { earlier: { ...baseArgs.earlier, builtFrom: [] } },
+};
+export const Minimal: Story = {
   args: {
     part: "replies",
-    replies: { ...baseArgs.replies, state: "failed" },
+    replies: {
+      excerpts: [{ kind: "summary", id: "legacy", content: summary.content }],
+    },
   },
+};
+export const MixedHistory: Story = {
+  args: {
+    earlier: {
+      ...baseArgs.earlier,
+      excerpts: [
+        edit,
+        change,
+        { kind: "removed", id: "removed", afterEdit: true },
+        {
+          ...original,
+          shared: true,
+          author: "Alexandra Richardson-Wood",
+          content: <p>{"Review notes ".repeat(60)}</p>,
+        },
+        { kind: "removed", id: "unresolved" },
+      ],
+    },
+  },
+};
+export const AggregateOnly: Story = {
+  args: {
+    earlier: {
+      ...baseArgs.earlier,
+      excerpts: [edit, { ...change, afterEdit: undefined }],
+    },
+  },
+};
+export const Editing: Story = {
+  render: (args) => (
+    <ControlledDialog {...args} initialDrafts={{ earlier: markdown.earlier }} />
+  ),
+};
+const unsaved = {
+  earlier: "Keep only daily metrics.",
+  replies: "Review the labels together.",
+};
+export const Saving: Story = {
+  args: {
+    dirtyParts: ["earlier"],
+    editing: {
+      value: unsaved.earlier,
+      saving: true,
+      onValueChange: () => {},
+      onCancel: () => {},
+      onSave: () => {},
+    },
+  },
+};
+export const SaveFailed: Story = {
+  render: (args) => (
+    <ControlledDialog {...args} initialDrafts={unsaved} initialError />
+  ),
+};
+export const DiscardDrafts: Story = {
+  render: (args) => (
+    <ControlledDialog {...args} initialDrafts={unsaved} initialDiscard />
+  ),
 };

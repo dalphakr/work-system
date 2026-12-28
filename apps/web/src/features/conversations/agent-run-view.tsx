@@ -38,6 +38,7 @@ import {
   RunRequestCard,
   workLogItems,
 } from "./agent-run-cards";
+import { AgentRunContext, type ContextReader } from "./agent-run-context-entry";
 import {
   agentActive,
   type LocalAgentDetail,
@@ -64,7 +65,13 @@ export type AgentRunView = {
   run: RunSnapshot;
   items: readonly RunRecord[];
   own: boolean;
+  contextOnOtherDevice?: boolean;
   local?: {
+    contextOwner?: {
+      memberId: string;
+      channelId: string;
+      connectionId: string;
+    };
     send: (
       requestId: NativeRequest["requestId"],
       responseId: string,
@@ -81,11 +88,18 @@ export type AgentRunView = {
     fileRestores: readonly LocalFileRestore[];
   };
 };
-type ViewProps = Pick<ScreenProps, "session" | "command" | "navigate">;
+type ViewProps = Pick<
+  ScreenProps,
+  "session" | "command" | "navigate" | "focused"
+>;
 
 export function localAgentRuns(
   detail: LocalAgentDetail,
-  journals: readonly { data?: RunJournal; refetch: () => Promise<unknown> }[],
+  journals: readonly {
+    data?: RunJournal;
+    isSuccess?: boolean;
+    refetch: () => Promise<unknown>;
+  }[],
   refresh: () => Promise<unknown>,
   session: ScreenProps["session"],
   reportError: (message: string) => void,
@@ -125,6 +139,16 @@ export function localAgentRuns(
         items: query.data?.items ?? [],
         own: true,
         local: {
+          contextOwner:
+            query.isSuccess &&
+            detail.ownerId === session.member.id &&
+            detail.sync?.state !== "rejected"
+              ? {
+                  memberId: detail.ownerId,
+                  channelId: detail.thread.channelId,
+                  connectionId: detail.thread.connectionId,
+                }
+              : undefined,
           compactions: detail.compactions.filter((c) => c.runId === run.runId),
           fileRestores: detail.fileRestores.filter(
             (r) => r.runId === run.runId,
@@ -208,6 +232,7 @@ export function useAgentRunPane(
   root: RefObject<HTMLElement | null>,
   views: readonly AgentRunView[],
 ) {
+  const contextReader = useRef<AbortController | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [inView, setInView] = useState<ReadonlySet<string>>(() => new Set());
   const [reveal, setReveal] = useState<CardLocation>();
@@ -331,9 +356,12 @@ export function useAgentRunPane(
       : undefined;
   return {
     composer,
+    contextReader,
     open,
-    onOpenChange: (runId: string, value: boolean) =>
-      setOpen((previous) => ({ ...previous, [runId]: value })),
+    onOpenChange: (runId: string, value: boolean) => {
+      if (value) contextReader.current?.abort();
+      setOpen((previous) => ({ ...previous, [runId]: value }));
+    },
   };
 }
 
@@ -360,6 +388,8 @@ export function agentReplyAvatarTooltip({
 export function AgentRunReply({
   p,
   view,
+  contextReader,
+  contextVisible,
   source,
   bodyLink,
   size,
@@ -377,6 +407,8 @@ export function AgentRunReply({
 }: {
   p: ViewProps;
   view: AgentRunView;
+  contextReader: ContextReader;
+  contextVisible: boolean;
   source: string;
   bodyLink?: ReactNode;
   size?: ThreadSize;
@@ -651,6 +683,17 @@ export function AgentRunReply({
     run.deviceName,
     !!local,
     images,
+    (row) => (
+      <AgentRunContext
+        p={p}
+        row={row}
+        run={run}
+        reader={contextReader}
+        visible={contextVisible && open === true}
+        owner={view.own && contextVisible ? local?.contextOwner : undefined}
+        elsewhere={view.contextOnOtherDevice ? otherDevice : undefined}
+      />
+    ),
   );
   const rowLog = useRunRowLog(p, run, view.own && !!local);
   const workLog = [

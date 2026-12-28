@@ -75,6 +75,14 @@ The device marks delivery uncertain before dispatch and commits the checkpoint o
 
 After access changes, a past answer can return to history only if the device can verify its earlier delivery against the current reader, frozen boundary and source revisions. A different source revision requires new evidence. A newly visible update cannot extend a side conversation’s parent history.
 
+### Inspecting a conversation
+
+`View context` reads the current discussion. Earlier shows how the selected branch began. Body and Replies show the selected post and the discussion below it. A saved edit affects other authorized readers in the indicated scope. Reset rebuilds only that section. Each tab holds its own unsaved draft. Automatic updates keep the edit separate from later changes. Record personal instructions in a private conversation. Saving an edit to a shared summary would also change what other readers receive.
+
+The work log describes what the device sent for one answer. The Context row groups posts by section and distinguishes full text, shortened passages, summaries and omitted entries. A change since an edit can also count as a source. A turn with no new context can still use earlier material in an intact session.
+
+`Show sent context` requests the workspace discussion text for that answer on the originating device. This view excludes the prompt, agent history, instructions, plugin data and attachments. The application checks the owner and current source versions before returning the text. Source links use current post previews. The ordinary journal query excludes the private text and previews. Closing the detail or losing access discards the temporary view. Publishing a conversation leaves the private delivery record with its owner.
+
 ## 데이터
 
 08 DE-14의 `data.apply`는 리뷰를 꺼 둔 기본 RDB의 구성원이 원본 브랜치에서 선택한 행 변경을 요청 ID와 함께 받는다. 제한된 쓰기 역할로 원본을 반영하고 요청 결과와 이력을 한 트랜잭션에 저장한다. 충돌 시 원본 변경을 모두 취소하고 충돌 결과를 보존한다. 기기는 성공 응답의 변경 ID와 버전이 같은 기록만 정리한다. 응답이 유실돼 그 버전이 기기에 남아 있어도 원본 브랜치 미리보기는 같은 회원·RDB의 성공 영수증에 있는 정확한 버전을 다시 적용하지 않는다. Agent 기록은 기기에서 변경을 합친 뒤 실행 위임으로 `data.attestRecordedChange`를 호출해 증명을 받는다. 서버는 워크스페이스·회원·실행·확정된 DataChange를 결속하며, 반영 시점에는 현재 구성원의 권한과 제출된 기록 증명을 각각 확인한다. 사람 기록에는 증명이 필요 없다.
