@@ -149,79 +149,100 @@ test("large followed feeds avoid a full scan per branch", async (t) => {
   const { db } = f;
   const channel = await f.channel("History");
   const size = 1024;
-  await db.execute(sql`
-    insert into ${threads} (id, root_id, channel_id, author_id, is_private, body, path)
-    select 'root-' || i, 'root-' || i, ${channel}, ${f.member.id}, false, 'Topic', '{}'
-    from generate_series(1, ${size}::int) i
-  `);
-  await db.execute(sql`
-    insert into ${threads} (id, root_id, channel_id, author_id, is_private, body, parent_thread_id, path)
-    select 'reply-' || id, id, channel_id, author_id, false, 'Reply', id, array[id]
-    from ${threads}
-  `);
-  await db.execute(sql`
-    insert into ${threadFollows} (user_id, thread_id, following)
-    select ${f.owner.id}, id, true from ${threads}
-    where parent_thread_id is null
-  `);
-  await db.execute(sql`
-    insert into ${notifications} (id, user_id, thread_id, type)
-    select 'note-' || id, ${f.owner.id}, id, 'reply' from ${threads}
-    where parent_thread_id is not null
-  `);
+  const registry = makeRegistry();
+  const root = (i) => `root-${String(i).padStart(31, "0")}`;
+  const run = async (ctx, name, input = {}) => {
+    // Both commands also read other parts of the inbox. Measure only the
+    // branch SELECT, using its actual parameters and the same transaction.
+    const session = ctx.db.session;
+    const previous = session.logger;
+    const statements = [];
+    session.logger = {
+      logQuery(query, params) {
+        if (query.includes('"thread_follows"') && query.includes('"threads"'))
+          statements.push({ query, params });
+      },
+    };
+    try {
+      const result = await registry.commands.get(name).run(input, ctx);
+      assert.equal(statements.length, 1);
+      const [{ query, params }] = statements;
+      assert.match(query, /^select /i);
+      const [row] = await session.client.unsafe(
+        `explain (analyze, buffers, timing off, format json) ${query}`,
+        params,
+      );
+      const plan = row["QUERY PLAN"][0].Plan;
+      const blocks = plan["Shared Hit Blocks"] + plan["Shared Read Blocks"];
+      // Allow multiple passes and indexed lookups without depending on a
+      // particular join strategy, cache warmth or elapsed time.
+      assert.ok(
+        blocks > 0 && blocks < 64 * size,
+        `${name} accessed ${blocks} blocks`,
+      );
+      t.diagnostic(
+        `${name} (${input.filter ?? "counts"}) accessed ${blocks} blocks`,
+      );
+      return result;
+    } finally {
+      session.logger = previous;
+    }
+  };
+  const check = async (ctx) => {
+    assert.equal((await run(ctx, "unread.getSummary")).threads, size);
+    for (const filter of ["all", "unread"]) {
+      const limit = filter === "all" ? 7 : 20;
+      assert.deepEqual(
+        ids(await run(ctx, "thread.listFollowed", { filter, limit })),
+        Array.from({ length: limit }, (_, i) => root(i + 1)),
+      );
+    }
+  };
+  // Seed both authors' automatic follows. Keep the burst uncommitted until
+  // both commands finish so auto-analyze cannot see this batch mid-check.
+  await f.as(f.owner, async (ctx) => {
+    await ctx.db.execute(sql`
+      insert into ${threads} (id, root_id, channel_id, author_id, is_private, body, path)
+      select 'root-' || lpad(i::text, 31, '0'), 'root-' || lpad(i::text, 31, '0'),
+        ${channel}, ${f.owner.id}, false, 'Independent topic ' || i, '{}'
+      from generate_series(1, ${size}::int) i
+    `);
+    await ctx.db.execute(sql`
+      insert into ${threads} (id, root_id, channel_id, author_id, is_private, body, parent_thread_id, path)
+      select gen_random_uuid()::text, id, channel_id, ${f.member.id}, false, 'Response to topic ' || id, id, array[id]
+      from ${threads}
+    `);
+    await ctx.db.execute(sql`
+      insert into ${threadFollows} (user_id, thread_id, following)
+      select ${f.owner.id}, id, true from ${threads}
+      where parent_thread_id is null
+      union all
+      select ${f.member.id}, id, true from ${threads}
+    `);
+    await ctx.db.execute(sql`
+      insert into ${notifications} (id, user_id, thread_id, type)
+      select gen_random_uuid()::text, ${f.owner.id}, id, 'reply' from ${threads}
+      where parent_thread_id is not null
+    `);
+    await check(ctx);
+  });
   await db.execute(
     sql`analyze ${threads}, ${threadFollows}, ${notifications}, ${channelMembers}`,
   );
-  const registry = makeRegistry();
-  const run = (name, input = {}) =>
-    f.as(f.owner, async (ctx) => {
-      // Measure the delta on the same connection. A backend can also have
-      // pending table statistics from earlier setup and command transactions.
-      const visits = async () => {
-        const [row] = await ctx.db.execute(sql`
-          select sum(seq_tup_read + idx_tup_fetch)::int as total
-          from pg_stat_xact_user_tables
-          where schemaname = 'work_system_internal'
-            and relname in ('threads', 'conversation_notifications', 'thread_follows')
-        `);
-        return row.total;
-      };
-      const before = await visits();
-      const result = await registry.commands.get(name).run(input, ctx);
-      const visited = (await visits()) - before;
-      // Budget several passes and indexed lookups, never one pass per follow.
-      assert.ok(
-        visited > 0 && visited < 64 * size,
-        `${name} visited ${visited} rows`,
-      );
-      t.diagnostic(
-        `${name} (${input.filter ?? "counts"}) visited ${visited} rows`,
-      );
-      return result;
-    });
-  assert.equal((await run("unread.getSummary")).threads, size);
-  for (const filter of ["all", "unread"])
-    assert.deepEqual(
-      ids(await run("thread.listFollowed", { filter, limit: 3 })),
-      ["root-1", "root-10", "root-100"],
-    );
+  await f.as(f.owner, check);
 
   // Burst under an existing follow, before refreshing statistics. The reader
   // automatically follows each authored post but still has one badge per root.
   await db.execute(sql`
     with replies as (
       insert into ${threads} (id, root_id, channel_id, author_id, is_private, body, parent_thread_id, path)
-      select 'own-' || i, 'root-1', ${channel}, ${f.owner.id}, false, 'Mine', 'root-1', array['root-1']
+      select 'own-' || i, ${root(1)}, ${channel}, ${f.owner.id}, false, 'Mine', ${root(1)}, array[${root(1)}::text]
       from generate_series(1, ${size}::int) i returning id
     )
     insert into ${threadFollows} (user_id, thread_id, following)
     select ${f.owner.id}, id, true from replies
   `);
-  assert.equal((await run("unread.getSummary")).threads, size);
-  assert.deepEqual(
-    ids(await run("thread.listFollowed", { filter: "unread", limit: 1 })),
-    ["root-1"],
-  );
+  await f.as(f.owner, check);
 
   // A single deep follow in the same channel should still see the last reply.
   await db.delete(threadFollows);
@@ -311,13 +332,18 @@ test("a run-bound followed page binds the returned post and excludes answers wit
     return response.json();
   }
   const feed = "thread.listFollowed";
-  // Only raw reads apply the additional answer-dependency check. The summary
-  // still counts the member's run notice as well as the new reply.
   const memberPage = await f.call(feed, { filter: "unread" });
   assert.ok(ids(memberPage).includes(generated.answerId));
   assert.ok(!ids(await read(feed)).includes(generated.answerId));
   assert.deepEqual(ids(await read(feed, { filter: "unread" })), [live.id]);
-  assert.equal((await read("unread.getSummary")).threads, memberPage.length);
+  assert.equal(
+    (await f.call("unread.getSummary", {})).threads,
+    memberPage.length,
+  );
+  const summary = await read("unread.getSummary");
+  assert.equal(summary.threads, 1);
+  assert.ok(summary.unreadThreadIds.includes(live.id));
+  assert.ok(!summary.unreadThreadIds.includes(generated.answerId));
   const [binding] = await f.db
     .select()
     .from(contextBindings)

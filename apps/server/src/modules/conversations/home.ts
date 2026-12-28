@@ -13,6 +13,7 @@ import { projects } from "@work-system/db/schema/projects";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { isDataChannel } from "@work-system/protocol/data-channels";
 import { and, count, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { delegatedRead } from "../../delegated-posts.ts";
 import {
   type CommandContext,
   CommandError,
@@ -50,6 +51,8 @@ async function followedBranches(
   page?: { offset: number; limit: number },
 ) {
   const { memberId, workspaceId } = ctx.actor;
+  const visible = await scope(ctx);
+  const allowed = await delegatedRead(ctx)?.followed(visible);
   // Test membership against visible posts below. Keeping this set independent
   // of each follow avoids rescanning notifications when statistics are stale.
   const unread =
@@ -64,29 +67,31 @@ async function followedBranches(
         ))`
       : sql``;
 
-  // A post at depth d occurs at path[d] in its descendants. Scan each relevant
-  // root once and expand only the range of followed depths. Check visibility
-  // against the full path before slicing it, including private ancestors.
+  // Each post's path plus its own ID is indexed by depth, starting at one.
+  // Project only depths that have a candidate in this root. Materialize that
+  // narrow projection so a bad follow estimate cannot repeat the expansion
+  // and full-path visibility checks for each branch on a page.
   return sql`(
     with active as (
       select thread_id from ${threadFollows} where user_id = ${memberId} and following
     ), followed as (
       select ${threads.id}, ${threads.channelId}, ${threads.rootId},
         cardinality(${threads.path}) + 1 as depth
-      from active join ${threads} on ${threads.id} = active.thread_id
-      where ${await scope(ctx)}
+      from ${threads}
+      where ${threads.id} = any(array(select thread_id from active))
+        and ${and(visible, allowed)}
         and (
           select bool_or(parent.id in (select thread_id from active))
           from unnest(${threads.path}) parent(id)
         ) is not true
     ), roots as (
-      select root_id, min(depth) as first_depth, max(depth) as last_depth
+      select root_id, array_agg(distinct depth) as depths
       from followed group by root_id
-    ), posts as (
+    ), posts as materialized (
       select id, channel_id, root_id, ${postedAt} as posted_at,
-        unnest(array_append(path[first_depth:last_depth], id)) as branch_id
+        (array_append(path, id))[unnest(roots.depths)] as branch_id
       from ${threads} join roots using (root_id)
-      where ${threads.deletedAt} is null and ${visiblePost(memberId)}
+      where ${threads.deletedAt} is null and ${and(visiblePost(memberId), allowed)}
     )
     select f.id, max(p.posted_at) as latest
     from followed f join posts p
