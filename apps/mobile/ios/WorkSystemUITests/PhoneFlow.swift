@@ -728,7 +728,14 @@ final class PhoneFlow: XCTestCase {
     func test12Attachments() throws {
         let p = Phone(self)
         try p.launch()
-        p.tap("campaign-files")
+        // Wait for the restored Home row to be reachable before the one tap.
+        // Verify navigation separately from resolving the attachment cards.
+        let channel = p.wait(p.web.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "# campaign-files")
+        ).firstMatch, "Campaign files channel")
+        XCTAssertTrue(channel.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        channel.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.5)).tap()
+        p.wait(p.app.navigationBars.buttons["mobile.back"].firstMatch, "Opened the campaign files channel")
         p.wait(p.button("Campaign.pdf"), "Chat attachments")
         p.capture("58-attachments")
         p.tap("Outline.wav")

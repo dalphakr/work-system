@@ -24,7 +24,12 @@ final class ConversationTitle: UIButton {
         super.init(frame: .zero)
         heading.text = title
         context.text = subtitle
-        context.textColor = .secondaryLabel
+        context.textColor = UIColor { traits in
+            let dark = traits.userInterfaceStyle == .dark
+            let increased = traits.accessibilityContrast == .high
+            let level: CGFloat = increased ? (dark ? 212 : 64) : (dark ? 163 : 115)
+            return UIColor(white: level / 255, alpha: 1)
+        }
         for label in [heading, context] {
             label.textAlignment = .center
             label.adjustsFontForContentSizeCategory = true

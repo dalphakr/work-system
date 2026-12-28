@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { isDataChannel } from "@work-system/protocol/data-channels";
 import { type Project, projectCommands } from "@work-system/protocol/projects";
 import {
   ArchiveIcon,
@@ -28,6 +29,7 @@ import {
   LogOutIcon,
   type LucideIcon,
   MailOpenIcon,
+  MessageSquareOffIcon,
   MessageSquareShareIcon,
   MessageSquareTextIcon,
   MessagesSquareIcon,
@@ -2673,6 +2675,18 @@ export function Join({ channel }: { channel: Channel }) {
         canPost={channel.canPost}
         onSent={() => {}}
       />
+    );
+  if (
+    ui.route.kind === "thread" &&
+    !channel.archived &&
+    !channel.canPost &&
+    (channel.type === "file" || isDataChannel(channel.type))
+  )
+    return (
+      <div className="dock-bar m-join m-readonly-reply">
+        <MessageSquareOffIcon size={16} strokeWidth={1.75} aria-hidden />
+        <span>You can't reply to this thread.</span>
+      </div>
     );
   return (
     <div className="dock-bar m-join">

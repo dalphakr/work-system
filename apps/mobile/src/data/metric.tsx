@@ -25,6 +25,7 @@ import {
   MenuRows,
   ReaderBar,
   useDataDiscussion,
+  useLookupFailure,
 } from "./reader";
 import { Properties } from "./table";
 import { groupDigits, type Period, periodBounds, periods } from "./values";
@@ -198,6 +199,8 @@ export function MetricPage({
   const offline =
     query.isError &&
     (!(query.error instanceof RequestError) || query.error.status === 0);
+  const failure = useLookupFailure("Metric view", data, db, query);
+  if (failure) return failure;
   const retry = () => void query.refetch();
   return (
     <Page

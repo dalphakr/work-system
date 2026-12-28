@@ -10,7 +10,7 @@ import { useCloseOnAccessLoss } from "./access";
 
 import { LinkedRecords } from "./linked";
 import { displayCell } from "./read";
-import { DataState } from "./reader";
+import { DataState, useLookupFailure } from "./reader";
 import { RecordFields } from "./record";
 import { useOpenRecord } from "./table";
 
@@ -35,7 +35,6 @@ export function EntityPage({
     true,
     "data",
   );
-  useCloseOnAccessLoss(state.isError);
   const detail = state.isSuccess ? state.data : undefined,
     entity = detail?.entity;
   const description = useRead(
@@ -49,9 +48,16 @@ export function EntityPage({
     detail?.state === "ready" && !!entity,
     "data",
   );
+  const failure = useLookupFailure(
+    "Entity",
+    state,
+    detail?.state === "ready" ? description : undefined,
+  );
+  useCloseOnAccessLoss(state.isError || !!failure);
   const record = useOpenRecord(
     detail?.state === "ready" ? detail.linked.flatMap((link) => link.rows) : [],
   );
+  if (failure) return failure;
   const label =
     entity?.label_column && detail?.row
       ? displayCell(

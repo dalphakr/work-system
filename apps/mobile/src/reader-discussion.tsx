@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type Discussion, readDiscussion } from "./discussion";
+import { firstSourceName } from "./reader-text";
 import { useApp } from "./workspace";
 
 export function useReaderDiscussion(target: Discussion | undefined) {
@@ -27,7 +28,15 @@ export function useReaderDiscussion(target: Discussion | undefined) {
     detail,
     label,
     open() {
-      ui.go({ kind: "discussion", discussion: target, title: "Comments" });
+      ui.go({
+        kind: "discussion",
+        discussion: target,
+        title: "Comments",
+        firstSource:
+          data.canPost && data.channelId === null
+            ? firstSourceName(ui.route, target)
+            : undefined,
+      });
     },
   };
 }

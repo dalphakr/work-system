@@ -69,10 +69,15 @@ function ConversationChoice({
       : post?.mine
         ? "You"
         : post?.authorName;
-  const preview = post && (by ? `${by}: ${post.preview}` : post.preview);
+  const preview = post?.preview.trim()
+    ? by
+      ? `${by}: ${post.preview}`
+      : post.preview
+    : undefined;
   return (
     <button
       className="f-row2 a32 group-choice"
+      data-title-only={(!preview && !time) || undefined}
       type="button"
       disabled={pending}
       aria-busy={opening || undefined}

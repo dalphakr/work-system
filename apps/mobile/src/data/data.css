@@ -90,6 +90,26 @@
   font: var(--t-secondary);
   max-width: 300px;
 }
+.dr-recovery .m-scroll {
+  padding-bottom: var(--bottom);
+}
+.dr-recovery .dr-state {
+  padding-inline: var(--page-padding);
+}
+.dr-recovery .dr-state p {
+  text-wrap: balance;
+}
+.dr-recovery .dr-state p span {
+  display: inline-block;
+}
+:root[data-platform="ios"] .dr-recovery .dr-state > svg {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+:root[data-platform="ios"] .dr-recovery .dr-button svg {
+  width: 1rem;
+  height: 1rem;
+}
 .dr-button,
 .dr-chip {
   display: inline-flex;

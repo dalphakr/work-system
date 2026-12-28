@@ -1,8 +1,11 @@
 import { fileMentionTokens } from "@work-system/markdown/file-mentions";
+import { accountCommands } from "@work-system/protocol/account";
 import {
   conversationCommands as c,
   type SelectedFileMention,
 } from "@work-system/protocol/conversations";
+import { projectCommands } from "@work-system/protocol/projects";
+import { rdbCommands } from "@work-system/protocol/rdb";
 import {
   AtSignIcon,
   BoldIcon,
@@ -15,6 +18,7 @@ import {
   FileTextIcon,
   FolderClosedIcon,
   FolderIcon,
+  Heading2Icon,
   ImagesIcon,
   ItalicIcon,
   LinkIcon,
@@ -87,8 +91,8 @@ import { type MessageEdits, useEditSave } from "./message-edit";
 import { canEdit } from "./message-menu";
 import { appleUI, pickFiles, randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
-import { firstTableComment, useLargeReaderText } from "./reader-text";
-import { IconButton, Row, State } from "./ui";
+import { firstTableComment } from "./reader-text";
+import { Avatar, IconButton, Row, State } from "./ui";
 import { useApp, useProjects, useRead } from "./workspace";
 import "./composer.css";
 
@@ -104,6 +108,8 @@ type Props = {
   cancel?: () => void;
   quote?: string;
   discussion?: Discussion;
+  firstSource?: string;
+  mentionSource?: string | null;
   canPost?: boolean;
   visibleIds?: readonly string[];
   previousReplyAt?: string;
@@ -127,7 +133,7 @@ const options = [
     icon: SquareCodeIcon,
   },
   { name: "Checklist", text: "- [ ] ", icon: ListChecksIcon },
-  { name: "Heading", text: "## ", icon: TypeIcon },
+  { name: "Heading", text: "## ", icon: Heading2Icon },
 ];
 
 // Only show whole formatting targets. A swipe or the last control pages the
@@ -370,6 +376,101 @@ function EditSession(
   );
 }
 
+// Before a channel exists, only a reader-authorized parent can scope the
+// channel directory. Never use its posting grant or its Agent permissions.
+function FirstMentions({
+  target,
+  source,
+  term,
+  insert,
+}: {
+  target: Discussion;
+  source?: string | null;
+  term: string;
+  insert: (text: string) => void;
+}) {
+  const people = useRead(c.mentionable, { channelId: source ?? "" }, !!source);
+  const file = target.kind === "file";
+  const project = useRead(
+    projectCommands.get,
+    { projectId: file ? target.file.projectId : "" },
+    !source && file,
+    "files",
+  );
+  const db = useRead(
+    rdbCommands.get,
+    { rdbId: file ? "" : target.data.rdb },
+    !source && !file,
+    "data",
+  );
+  const scope = file ? project : db;
+  const directory = useRead(
+    accountCommands.listMembers,
+    { status: "active" },
+    !source && scope.isSuccess && (file || scope.data.visibility === "public"),
+    "members",
+  );
+  const privateDb = !file && db.isSuccess && db.data.visibility === "private";
+  // A private table may not have a discussion channel until the first send.
+  // Its member list is scoped by the database, not the workspace directory.
+  const roster = useRead(
+    rdbCommands.listMembers,
+    { rdbId: file ? "" : target.data.rdb },
+    !source && privateDb,
+    "data",
+  );
+  const query = source
+    ? people
+    : !scope.isSuccess
+      ? scope
+      : privateDb
+        ? roster
+        : directory;
+  const candidates = source
+    ? people.data
+    : privateDb
+      ? roster.data?.members
+      : directory.data?.members.filter(
+          (person) =>
+            person.active &&
+            (!file ||
+              project.data?.visibility === "public" ||
+              project.data?.members.some((m) => m.userId === person.id)),
+        );
+  const needle = term.normalize().toLocaleLowerCase();
+  const personLabel = (person: { name: string; email?: string | null }) =>
+    person.email ? `${person.name}, ${person.email}` : person.name;
+  const matches = candidates?.filter((person) =>
+    personLabel(person).normalize().toLocaleLowerCase().includes(needle),
+  );
+  return (
+    <section className="m-suggestions m-mentions" aria-label="Mentions">
+      <State query={query}>
+        {matches?.length ? (
+          <div className="m-mention-people">
+            {matches.length > 1 && <h3>People</h3>}
+            {matches.map((person) => (
+              <Row
+                key={person.id}
+                label={person.name}
+                aria-label={personLabel(person)}
+                prefix={<Avatar name={person.name} size={40} />}
+                onClick={() =>
+                  insert(
+                    `[@${escapeText(person.name)}](member://${person.id}) `,
+                  )
+                }
+              />
+            ))}
+          </div>
+        ) : (
+          <p>No matches</p>
+        )}
+      </State>
+    </section>
+  );
+}
+
 function WritingArea({
   channel,
   parent,
@@ -378,6 +479,8 @@ function WritingArea({
   cancel,
   quote,
   discussion,
+  firstSource,
+  mentionSource,
   onPending,
   underPullRequest,
   session,
@@ -437,19 +540,16 @@ function WritingArea({
       ? nameOf(channel, me.member.id)
       : `# ${channel.name}`
     : "";
-  const tableComment =
-    !channel && !edit && !parent ? firstTableComment(discussion) : undefined;
-  const firstComment = useLargeReaderText(!!tableComment)
-    ? tableComment
-    : undefined;
+  const firstComment =
+    firstSource && discussion && !edit && !parent
+      ? (firstTableComment(discussion) ?? `Comment on ${firstSource}`)
+      : undefined;
   const label = edit
     ? "Edit message"
     : parent
       ? "Reply…"
       : discussion
-        ? firstComment
-          ? "Comment"
-          : "Comment…"
+        ? (firstComment ?? "Comment…")
         : `Message ${project ? `${project.name} > ` : ""}${destination}`;
   const hasIssue = !!current.issue;
   const canIssue =
@@ -777,7 +877,10 @@ function WritingArea({
     show(
       "Link a project file",
       <FilePicker
-        projectId={channel?.projectId ?? undefined}
+        projectId={
+          channel?.projectId ??
+          (discussion?.kind === "file" ? discussion.file.projectId : undefined)
+        }
         term={token?.slice(2)}
         select={(project, path) => {
           const url =
@@ -1140,6 +1243,14 @@ function WritingArea({
           </button>
         </div>
       )}
+      {trigger?.startsWith("@") && firstComment && discussion && !channel && (
+        <FirstMentions
+          target={discussion}
+          source={mentionSource}
+          term={trigger.slice(1)}
+          insert={(value) => pickMention(trigger, value)}
+        />
+      )}
       {trigger?.startsWith("@") && channel && (
         <Mentions
           channel={channel}
@@ -1203,7 +1314,7 @@ function WritingArea({
             ref={input}
             className="m-writing"
             role="textbox"
-            aria-label={firstComment ?? label}
+            aria-label={label}
             aria-multiline="true"
             aria-readonly={busy}
             aria-placeholder={label}
@@ -1212,9 +1323,11 @@ function WritingArea({
             suppressContentEditableWarning
             data-placeholder={!current.body && !composing ? label : undefined}
             data-short-placeholder={
-              !edit && !parent && !discussion && project
-                ? `Message ${destination}`
-                : undefined
+              firstComment
+                ? "Comment"
+                : !edit && !parent && !discussion && project
+                  ? `Message ${destination}`
+                  : undefined
             }
             onFocus={(e) => {
               if (document.documentElement.dataset.input === "keyboard") {
@@ -1424,7 +1537,7 @@ function WritingArea({
                     icon={AtSignIcon}
                     className="m-compose-mention"
                     label="Mention someone"
-                    disabled={busy || !channel}
+                    disabled={busy || (!channel && !firstComment)}
                     onClick={() => {
                       const start = caret.current.start;
                       insert(

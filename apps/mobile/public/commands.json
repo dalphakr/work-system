@@ -92,6 +92,7 @@
   "pullRequest.getDataChanges",
   "rdb.list",
   "rdb.get",
+  "rdb.listMembers",
   "schema.list",
   "table.list",
   "table.rows",

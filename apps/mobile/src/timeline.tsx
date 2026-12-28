@@ -4,6 +4,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import {
+  channelFeedItems,
   type FileActivity,
   isChannelReadPost,
 } from "@work-system/protocol/channel-feed";
@@ -612,7 +613,7 @@ function useHistoryScroll(
   };
 }
 
-function Conversation({
+function ChannelHeader({
   channel,
   route,
 }: {
@@ -620,35 +621,92 @@ function Conversation({
   route: ChannelRoute;
 }) {
   const ui = useApp(),
-    summary = useSummary(),
     projects = useProjects();
   const name = nameOf(channel, ui.me.member.id);
-  const id = channel.id;
   const title = [
     projects.data?.projects.find((p) => p.id === channel.projectId)?.name,
     channel.folderPath,
   ]
     .filter(Boolean)
     .join(" / ");
+  const ordinary = channel.type === "workspace" || channel.type === "project";
+  const actions = () => ui.show(name, <ChannelActions channel={channel} />);
+  const channelMenu = useChannelMenu(channel);
+  return (
+    <Header
+      title={ordinary ? `# ${name}` : name}
+      context={
+        channel.type === "group_dm"
+          ? `${channel.memberCount} people`
+          : title || route.subtitle
+      }
+      menu={channelMenu}
+      action={
+        <IconButton
+          icon={EllipsisVerticalIcon}
+          label="Conversation menu"
+          onClick={actions}
+        />
+      }
+      onTitle={actions}
+    />
+  );
+}
+
+type FirstComment = {
+  id?: string;
+  title: string;
+  database?: string;
+  schema?: string;
+  mentionSource?: string | null;
+  receipt?: Thread;
+  sent: (post: Thread) => void;
+};
+
+// Keep the same Page, delivery host and draft mounted while the first post
+// gives the reader a channel. Only the timeline reads need a channel ID.
+export function Conversation({
+  channel,
+  route,
+  first,
+}:
+  | { channel: ChannelInfo; route: ChannelRoute; first?: never }
+  | { channel?: ChannelInfo; route?: never; first: FirstComment }) {
+  const ui = useApp(),
+    summary = useSummary();
   const discussion =
     ui.route.kind === "discussion" ? ui.route.discussion : undefined;
+  const file = discussion?.kind === "file" ? discussion.file : undefined;
+  const id = channel?.id ?? first?.id ?? "";
   const rowAnchor = discussion?.kind === "data" ? discussion.anchor : undefined;
-  const ordinary = channel.type === "workspace" || channel.type === "project";
-  useScreenState("timeline-channel", id);
+  const ordinary = channel?.type === "workspace" || channel?.type === "project";
+  const [, rememberChannel] = useScreenState("timeline-channel", id);
+  useLayoutEffect(() => {
+    if (id) rememberChannel(id);
+  }, [id, rememberChannel]);
   const [cursor] = useScreenState(
     "channel-cursor",
     channelReadCursorOf(channel),
   );
   const [start, setStart] = useScreenState<string | null | undefined>(
     "channel-start",
-    route.at ??
-      (channel.unread && cursor && !rowAnchor ? cursor.at : undefined),
+    route?.at ??
+      (channel?.unread && cursor && !rowAnchor ? cursor.at : undefined),
   );
-  const queries = channelPages(ui.api, channel, start);
-  const dataParent = channel.type === "schema" || channel.type === "rdb";
+  const queries = channelPages(
+    ui.api,
+    channel ?? {
+      id,
+      type: file ? "file" : "table",
+      projectId: file?.projectId ?? null,
+    },
+    start,
+  );
+  const dataParent = channel?.type === "schema" || channel?.type === "rdb";
   const mode = dataParent ? (channel.subChannelDisplay ?? "events") : undefined;
   const posts = useInfiniteQuery({
     ...queries.posts,
+    enabled: !!id,
     ...(rowAnchor || dataParent
       ? {
           queryKey: [...queries.posts.queryKey, rowAnchor, mode] as const,
@@ -687,8 +745,15 @@ function Conversation({
   });
   const waiting = posts.isPending || (fileFeed && files.isPending);
   const denied = unavailable(posts.error);
+  const receipt = waiting && first?.receipt;
   const rows =
-    denied || waiting ? [] : channelItems(posts, fileFeed ? files : undefined);
+    !id || denied
+      ? []
+      : receipt
+        ? channelFeedItems([receipt], [], false, false)
+        : waiting
+          ? []
+          : channelItems(posts, fileFeed ? files : undefined);
   const unreadThreads = useMemo(
     () => new Set(summary.data?.unreadThreadIds),
     [summary.data?.unreadThreadIds],
@@ -697,12 +762,13 @@ function Conversation({
   const later = posts.hasPreviousPage || (fileFeed && files.hasPreviousPage);
   const busy = posts.isFetching || (fileFeed && files.isFetching);
   const ready =
+    !!id &&
     posts.isSuccess &&
     !waiting &&
     !posts.isPlaceholderData &&
     !(fileFeed && files.isPlaceholderData);
   const dateAnchor =
-    start && route.at
+    start && route?.at
       ? rows.find((row) => row.at >= Date.parse(start))
       : undefined;
   const readable: Thread[] = [];
@@ -718,7 +784,7 @@ function Conversation({
     undefined,
   );
   const anchor =
-    firstUnread === undefined && !route.at
+    firstUnread === undefined && !route?.at
       ? readable.find(
           (row) => !row.deletedAt && isPostAfterReadCursor(row, cursor),
         )?.id
@@ -726,7 +792,7 @@ function Conversation({
   const lastRow = rows.at(-1);
   const last = lastRow && itemId(lastRow);
   const view = useReadingPosition(
-    ready,
+    ready || !!first,
     last,
     "end",
     ready && !later && (readable.length || !earlier) ? readable : undefined,
@@ -738,7 +804,11 @@ function Conversation({
   }, [ready, firstUnread, anchor, later, freeze, view.newer]);
   const hold = useVisibleRead(
     view.el,
-    { kind: "channel", id, enabled: ready && (channel.joined || !ordinary) },
+    {
+      kind: "channel",
+      id,
+      enabled: ready && !!channel && (channel.joined || !ordinary),
+    },
     last,
   );
   function loadEarlier() {
@@ -768,48 +838,36 @@ function Conversation({
       view.bottom();
     }
   };
-  const actions = () => ui.show(name, <ChannelActions channel={channel} />);
-  const canPost = channel.canPost && !channel.archived && !denied;
+  const canPost =
+    !denied && (channel ? channel.canPost && !channel.archived : !!first);
   const edits = useMessageEdits(view.el, canPost, (key) => {
     const match = rows.find(
       (row) => row.kind === "post" && row.post.id === key,
     );
     return match?.kind === "post" ? match.post : undefined;
   });
-  const channelMenu = useChannelMenu(channel);
-  const head = (
-    <Header
-      title={ordinary ? `# ${name}` : name}
-      context={
-        channel.type === "group_dm"
-          ? `${channel.memberCount} people`
-          : title || route.subtitle
-      }
-      menu={channelMenu}
-      action={
-        <IconButton
-          icon={EllipsisVerticalIcon}
-          label="Conversation menu"
-          onClick={actions}
-        />
-      }
-      onTitle={actions}
-    />
+  const head = first ? (
+    <FirstHeader first={first} projectId={file?.projectId} denied={denied} />
+  ) : (
+    <ChannelHeader channel={channel} route={route} />
   );
   const [deliveryHost, setDeliveryHost] = useState<HTMLDivElement | null>(null);
   const composer = canPost ? (
     <Composer
       channel={channel}
       discussion={discussion}
+      firstSource={first?.title}
+      mentionSource={first?.mentionSource}
       edits={edits}
       canPost={canPost}
       visibleIds={visibleIds}
       onPending={view.bottom}
-      onSent={() => {
+      onSent={(post) => {
+        first?.sent(post);
         if (!edits.editing && view.following()) move();
       }}
     />
-  ) : denied ? null : (
+  ) : denied || !channel ? null : (
     <Join channel={channel} />
   );
   return (
@@ -831,9 +889,18 @@ function Conversation({
         </>
       }
     >
-      <div className="m-stream m-channel-stream">
+      <div
+        className="m-stream m-channel-stream"
+        data-first={first ? "" : undefined}
+      >
         <ScrollingDay view={view.el} move={move} />
-        {waiting && !posts.isError && <ChannelLoading />}
+        {first && !id && (
+          <div className="m-chat-state m-first-comment" role="status">
+            <strong>No comments yet</strong>
+            <span>Start the first thread.</span>
+          </div>
+        )}
+        {id && waiting && !receipt && !posts.isError && <ChannelLoading />}
         {posts.isError && (
           <ChatError
             error={posts.error}
@@ -858,6 +925,7 @@ function Conversation({
           <More pending={busy} label="Earlier messages" load={loadEarlier} />
         )}
         {ready &&
+          channel &&
           !rows.length &&
           !earlier &&
           !later &&
@@ -875,7 +943,7 @@ function Conversation({
                 <span>
                   {channel.joined
                     ? "Start the first thread."
-                    : `Start the first thread in # ${name}.`}
+                    : `Start the first thread in # ${channel.name}.`}
                 </span>
               )}
             </div>
@@ -934,10 +1002,50 @@ function Conversation({
     </Page>
   );
 }
-export function ChannelScreen({ route }: { route: ChannelRoute }) {
+function FirstHeader({
+  first,
+  projectId,
+  denied,
+}: {
+  first: FirstComment;
+  projectId?: string;
+  denied: boolean;
+}) {
+  const projects = useProjects();
+  const project = projects.isSuccess
+    ? projects.data.projects.find((row) => row.id === projectId)
+    : undefined;
+  const label = projectId ? "Comments" : "Discussion";
+  if (denied) return <Header title={label} />;
+  const location = projectId
+    ? project?.name
+    : [first.database, first.schema].filter(Boolean).join(" / ");
+  return (
+    <Header
+      title={first.title}
+      context={location ? `${label} · ${location}` : label}
+    />
+  );
+}
+
+export function ChannelScreen({
+  route,
+  postingAllowed = true,
+}: {
+  route: ChannelRoute;
+  postingAllowed?: boolean;
+}) {
   const channel = useRead(c.getChannel, { channelId: route.id });
   if (channel.data && !unavailable(channel.error))
-    return <Conversation key={route.id} route={route} channel={channel.data} />;
+    return (
+      <Conversation
+        key={route.id}
+        route={route}
+        channel={
+          postingAllowed ? channel.data : { ...channel.data, canPost: false }
+        }
+      />
+    );
   return (
     <Page
       customScroll
