@@ -90,17 +90,30 @@
         p.tap("Campaign.pdf")
         p.wait(p.button("Go to page"), "PDF")
         p.waitUntilLoaded()
-        let action = p.wait(p.web.buttons["Find in PDF"].firstMatch, "PDF search toolbar")
-        guard action.wait(for: \.isHittable, toEqual: true, timeout: 12) else {
-            p.capture("pdf-toolbar-unreachable")
-            XCTFail("The file was loaded but search was unavailable.")
-            return
-        }
-        action.tap()
+        p.findInPDF()
         let search = p.wait(p.web.searchFields.firstMatch, "Find in PDF")
         search.tap()
         p.wait(p.app.keyboards.firstMatch, "Keyboard")
         search.typeText("bookkeeping")
         p.text("No results")
         p.capture("97-pdf-empty")
+    }
+
+    @MainActor
+    func testFMentionAtEdge() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.thread()
+        let editor=p.composer()
+        editor.tap()
+        p.wait(p.app.keyboards.firstMatch, "Reply keyboard")
+        editor.typeText("Sounds good. I’ll pair with @")
+        let candidate=p.wait(p.button("Mina Kim,"), "Third person")
+        p.capture("45-mentions")
+        print("LAST_MENTION", candidate.frame, editor.frame)
+        XCTAssertLessThanOrEqual(candidate.frame.maxY, editor.frame.minY)
+        candidate.tap()
+        XCTAssertTrue(candidate.waitForNonExistence(timeout:5))
+        p.waitForDraft("Mina Kim")
+        p.capture("mention-chosen")
     }

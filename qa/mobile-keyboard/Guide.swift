@@ -14,7 +14,7 @@
         phone.tap("안내서.pdf")
         phone.wait(phone.button("Go to page"), "Guide document")
         phone.waitUntilLoaded()
-        phone.exact("Find in PDF")
+        phone.findInPDF()
         let search = phone.wait(phone.web.searchFields.firstMatch, "Find in PDF")
         search.tap()
         phone.wait(keyboard, "Find keyboard")

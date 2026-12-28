@@ -119,6 +119,8 @@ final class PhoneFlow: XCTestCase {
         settle()
         phone.capture("04-fresh")
         print(keyboard.debugDescription.suffix(12500))
+        let last = phone.text("I’ll check the numbers.")
+        print("FOLLOW_START", last.frame, editor.frame)
         try record("return")
         let keys: [([String], String)] = [
             (["ㅎ","히읗"], "ㅎ"), (["ㅏ","아"],"하"), (["ㄴ","니은"],"한"),
@@ -141,6 +143,10 @@ final class PhoneFlow: XCTestCase {
             settle()
             phone.capture("05-compose-" + String(i))
             let actual = editor.value as? String
+            let itemFrame = last.frame
+            let draftFrame = editor.frame
+            print("FOLLOW_STEP", i, "reply", itemFrame, "draft", draftFrame)
+            XCTAssertLessThanOrEqual(itemFrame.maxY, draftFrame.minY + 1, "Last reply still visible while composing")
             print("Step", i, "expected", step.1, "accessibility", actual ?? "<unreported>")
             if i == 0 { try record("stop") }
             XCTAssertTrue(keyboard.exists, "Software keyboard closed at " + String(i))
@@ -148,5 +154,11 @@ final class PhoneFlow: XCTestCase {
         phone.exact("Send")
         phone.text("한글")
         phone.capture("06-delivered")
+        let done=app.buttons["Done"].firstMatch
+        if done.exists && done.isHittable { done.tap() }
+        if keyboard.waitForNonExistence(timeout: 6) {
+            phone.text("한글")
+            phone.capture("delivery-keyboard-down")
+        }
     }
 }

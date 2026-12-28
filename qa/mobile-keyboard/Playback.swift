@@ -33,6 +33,8 @@ final class PhoneFlow: XCTestCase {
         p.capture("135-public-row")
         p.tap("Customers")
         p.text("1001")
+        p.control("Discussions")
+        p.wait(p.button("Please check the delivery status."), "Public entity discussion")
         p.capture("public-customer")
         p.back()
         p.wait(p.button("Copy id"), "Return to the public order")

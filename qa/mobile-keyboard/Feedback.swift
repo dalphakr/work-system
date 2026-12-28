@@ -59,13 +59,22 @@ final class PhoneFlow: XCTestCase {
         print("RECORDING_READY_MS", Int(1000*Date().timeIntervalSince(start)), enabled)
         p.text("Long recording.wav")
         p.capture("132-recording")
+        ready.tap()
+        let pause = p.wait(p.web.buttons["Pause Long recording.wav"].firstMatch, "Audio playing")
+        let elapsed = p.web.staticTexts.matching(NSPredicate(format:"label MATCHES %@", "0:[0-5][1-9]")).firstMatch
+        let first = p.wait(elapsed, "Recording position advanced").label
         p.more()
         p.menu("Refresh")
-        RunLoop.current.run(until:Date(timeIntervalSinceNow:2.5))
-        p.text("Long recording.wav")
+        let notice = p.text("Already up to date")
         p.capture("133-recording-refresh")
+        XCTAssertTrue(pause.exists)
+        let advanced = p.web.staticTexts.matching(NSPredicate(format:"label MATCHES %@ AND label != %@", "0:[0-5][1-9]", first)).firstMatch
+        let later = p.wait(advanced, "Playback continued through refresh").label
+        XCTAssertTrue(later > first)
+        print("AUDIO_POSITION",first,later)
         p.back()
         p.wait(p.button("Campaign.pdf"),"Return to files")
+        XCTAssertFalse(notice.exists)
         XCTAssertTrue(shown,"The opening state should be announced before the player appears.")
     }
 

@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        study: [reading, guide, playback]
+        study: [typing, recording, entity]
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: product
-          ref: 338c16da14622c396cc450adc2f1c6517c467e65
+          ref: e38a8178a790f415b669a00d1f5eb3c24e2cda15
           persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
@@ -38,7 +38,6 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @work-system/mobile build
           pnpm exec playwright install chromium
-          if [ "$MOBILE_STUDY" = reading ]; then export EXTRA_SCREENS=1 STUDY_RETAKES=1; fi
           python3 ../study/qa/mobile-keyboard/prepare.py
       - name: Run the interaction scenario on the iPhone simulator
         working-directory: product

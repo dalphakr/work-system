@@ -18,12 +18,17 @@ reading = os.environ.get("MOBILE_STUDY", "reading") == "reading"
 recording = os.environ.get("MOBILE_STUDY") == "recording"
 context = os.environ.get("MOBILE_STUDY") == "context"
 feedback = recording or os.environ.get("MOBILE_STUDY") == "feedback"
-playback = os.environ.get("MOBILE_STUDY") == "playback"
+public_record = os.environ.get("MOBILE_STUDY") == "entity"
+playback = os.environ.get("MOBILE_STUDY") == "playback" or public_record
 tests = Path(__file__).with_name("Activity.swift" if activity else "Playback.swift" if playback else "Feedback.swift" if feedback or context else "Reading.swift" if reading else "Keyboard.swift").read_text()
 extra = Path(__file__).with_name("ExtraScreens.swift").read_text() if os.environ.get("EXTRA_SCREENS") else ""
+if public_record:
+    tests = tests[:tests.index("    @MainActor\n    private func player")] + "}\n"
 if os.environ.get("MOBILE_STUDY") == "rooms":
     tests = Path(__file__).with_name("Rooms.swift").read_text()
 if recording:
+    screens = Path(__file__).with_name("ExtraScreens.swift").read_text()
+    extra = screens[screens.index("    @MainActor\n    func testEEmptySearch"):]
     tests = "final class PhoneFlow: XCTestCase {\n" + tests[tests.index("    @MainActor\n    func testBSizeLimit"):tests.index("    @MainActor\n    func testDEditContext")] + "}\n"
 if context:
     tests = "final class PhoneFlow: XCTestCase {\n" + tests[tests.index("    @MainActor\n    func testDEditContext"):]
@@ -43,7 +48,7 @@ script = root / "scripts/simulator.sh"
 s = script.read_text()
 cut = s.index("xcodebuild -project", s.index("ditto -c -k"))
 s = s[:cut] + s[s.index("xcrun simctl bootstatus",cut):]
-if feedback or playback:
+if feedback or (playback and not public_record):
     s = s.replace("pnpm exec playwright test", "export MOBILE_MEDIA_LIMITS=1\npnpm exec playwright test")
 if os.environ.get("MOBILE_STUDY") in ("guide","photo"):
     at=s.index('xcrun simctl bootstatus "$device"')
@@ -80,6 +85,8 @@ if playback:
     checks = """  expect((await membership())?.my_role).toBeNull();
   console.log("Server media responses", scenario.mediaResponses);
   expect(scenario.mediaResponses).toEqual(expect.arrayContaining([200,204]));"""
+if public_record:
+    checks = """  expect((await membership())?.my_role).toBeNull();"""
 if reading:
     checks = """  const first="Please check the delivery date.";
   const next="I will check the numbers here.";
