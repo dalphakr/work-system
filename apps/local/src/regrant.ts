@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import type { Checkpoint, HistoryProof } from "./context-checkpoints.ts";
+import {
+  type Checkpoint,
+  type HistoryProof,
+  inputFingerprint,
+} from "./context-checkpoints.ts";
 import type { PrivateStore, PrivateThread, Run } from "./private-store.ts";
 import type { remoteConversation } from "./side-conversation.ts";
 
@@ -13,6 +17,9 @@ const hash = (value: unknown) =>
 // Bound the extra producer lookups on a regrant without rejecting a long
 // conversation. The later binding must still cover its entire original set.
 const maxProducers = 32;
+// The preceding case repeats producer checks at dispatch. Limit it to one
+// complete batch rather than selecting a subset of a longer predecessor.
+const batchSize = 4;
 
 function evidence(
   store: PrivateStore,
@@ -20,7 +27,7 @@ function evidence(
   runs: Run[],
   fresh: Download,
   owner: string,
-  restoring: boolean,
+  mode: "loss" | "full" | "preceding",
 ) {
   const rows = store.db
     .prepare(`
@@ -45,6 +52,23 @@ function evidence(
     .all(thread.id, JSON.stringify(runs.map((r) => r.id)));
   if (rows.length !== runs.length) return;
   const receipts = new Map(rows.map((row) => [row.id, row]));
+  // Only a clean withdrawal or a single later edit of the witness fits
+  // this case. These flags can disqualify a delivery, never authorize it.
+  if (mode === "preceding") {
+    const witness = receipts.get(runs.at(-2)?.id ?? "");
+    const tail = receipts.get(runs.at(-1)?.id ?? "");
+    const initial = thread.side ? 0 : 1;
+    const revision = Number(witness?.revision);
+    if (
+      !witness ||
+      !tail ||
+      (revision !== initial && revision !== initial + 1) ||
+      Number(witness.suppressed) !== (revision === initial ? initial : 0) ||
+      Number(tail.revision) !== revision ||
+      Number(tail.suppressed) !== Number(revision > 0)
+    )
+      return;
+  }
   const messages = new Map(
     fresh.messages.map((m) => [m.metadata.thread_id, m]),
   );
@@ -82,30 +106,41 @@ function evidence(
       p.metadata.kind !== (r.promptId === thread.id ? "thread" : "prompt")
     )
       return;
-    if (restoring) {
+    if (mode !== "loss") {
       // Only the first suppression caused by losing synchronized
       // parent answers is eligible. Prompt and answer revisions must
       // independently match their live versions below and on the server.
+      if (!row.post_id || row.logged || row.channel_id || row.anchor_id) return;
+      // Neither of these outputs is part of the preceding input. The
+      // missing terminal answer is never requested. The visible witness
+      // supplies a run binding only, even if its output looks unchanged.
+      const tail = mode === "preceding" && r === runs.at(-1);
+      const witness = mode === "preceding" && r === runs.at(-2);
       if (
-        !row.post_id ||
-        row.logged ||
-        row.channel_id ||
-        row.anchor_id ||
-        (row.revision &&
-          (thread.side || row.revision !== 1 || !row.suppressed)) ||
-        !a ||
-        a.role !== "assistant" ||
-        a.metadata.author !== owner ||
-        a.metadata.kind !== "answer" ||
-        a.metadata.visibility !== "private" ||
-        a.metadata.parent_id !== thread.id ||
-        a.metadata.shared_from ||
-        !a.metadata.agent
+        tail
+          ? !!a
+          : a?.role !== "assistant" ||
+            a.metadata.author !== owner ||
+            a.metadata.kind !== "answer" ||
+            a.metadata.visibility !== "private" ||
+            a.metadata.parent_id !== thread.id ||
+            a.metadata.shared_from ||
+            !a.metadata.agent
       )
         return;
-      const text = a.content.map((c) => c.text).join("\n");
-      if (!text.trim() || text !== r.answer) return;
-      answers.set(r.answerId, text);
+      if (!tail && !witness) {
+        if (
+          !a ||
+          (mode === "preceding" &&
+            Number(row.revision) !== (thread.side ? 0 : 1)) ||
+          (row.revision &&
+            (thread.side || row.revision !== 1 || !row.suppressed))
+        )
+          return;
+        const text = a.content.map((c) => c.text).join("\n");
+        if (!text.trim() || text !== r.answer) return;
+        answers.set(r.answerId, text);
+      }
     } else if (
       a ||
       row.post_id ||
@@ -177,7 +212,7 @@ export function observeLoss(
     .runs.filter((r) => r.id !== run.id);
   const last = runs.at(-1);
   if (!last || runs.length < 2 || runs.length > 4096) return;
-  const data = evidence(store, thread, runs, fresh, owner, false);
+  const data = evidence(store, thread, runs, fresh, owner, "loss");
   const replay = new Set(saved.replay);
   if (
     !data ||
@@ -187,9 +222,21 @@ export function observeLoss(
     runs.slice(0, -1).some((r) => !replay.has(r.answerId))
   )
     return;
+  const earlier = data.bindings.at(-2);
+  const preceding =
+    earlier &&
+    saved.preceding &&
+    runs.length >= 3 &&
+    runs.length <= batchSize + 2 &&
+    saved.replay.at(-1) === earlier.answerId &&
+    inputFingerprint(thread.id, earlier, saved.replay.slice(0, -1)) ===
+      saved.preceding
+      ? saved.preceding
+      : undefined;
   return {
     version: 1,
     size: runs.length,
+    ...(preceding && { preceding }),
     fingerprint: data.fingerprint(saved.historyProof, saved.replay),
   };
 }
@@ -208,6 +255,7 @@ export async function recoverPosts(
   owner: string,
   base: string[],
   check: Check,
+  excluded?: ReadonlySet<string>,
 ): Promise<Regrant | undefined> {
   const proof = saved.historyProof;
   const loss = saved.regrant;
@@ -218,7 +266,7 @@ export async function recoverPosts(
     !saved.cursor.accessId ||
     !saved.replay ||
     saved.frozen?.length !== 0 ||
-    saved.excludedAttempts?.length ||
+    saved.excludedAttempts?.some((id) => !excluded?.has(id)) ||
     saved.ownerOnly ||
     run.reviewTarget
   )
@@ -226,20 +274,44 @@ export async function recoverPosts(
   const runs = store
     .harnessHistory(thread.id)
     .runs.filter((r) => r.id !== run.id);
-  const last = runs.at(-1);
-  if (last?.state !== "completed" || !store.delivery.finished(last.id)) return;
   const { size } = loss;
+  // Never move the seal by removing runs from its original prefix.
+  const tail = runs
+    .slice(size)
+    .filter(
+      (r) =>
+        !(
+          excluded?.has(r.id) &&
+          r.endedAt &&
+          (r.state === "failed" || r.state === "interrupted")
+        ),
+    );
+  const last = tail.at(-1);
   if (
-    size >= runs.length ||
-    !base.length ||
-    runs.slice(size).some((r) => r.state !== "completed")
+    !last ||
+    !store.delivery.finished(last.id) ||
+    runs.length - size - tail.length !== (excluded?.size ?? 0) ||
+    // A parent created here may contain only local turns. In that case
+    // the ordered local IDs below must match the entire sealed input.
+    (!base.length && (thread.side || thread.imported)) ||
+    tail.some((r) => r.state !== "completed")
   )
     return;
   const prefix = runs.slice(0, size);
-  const data = evidence(store, thread, prefix, fresh, owner, true);
+  // Select one independently recorded input before any access request.
+  // A missing projected ID or a denied check never selects a shorter list.
+  const earlier =
+    !!loss.preceding &&
+    size >= 3 &&
+    size <= batchSize + 2 &&
+    !fresh.messages.some(
+      (m) => m.metadata.thread_id === prefix.at(-1)?.answerId,
+    );
+  const mode = earlier ? "preceding" : "full";
+  const data = evidence(store, thread, prefix, fresh, owner, mode);
   if (!data) return;
-  const seal = data.bindings.at(-1);
-  if (!seal) return;
+  const terminal = data.bindings.at(-1);
+  if (!terminal) return;
   if (
     thread.side
       ? !data.bindings.some(
@@ -248,9 +320,9 @@ export async function recoverPosts(
             b.answerId === proof.answerId &&
             b.accessId === proof.accessId,
         )
-      : seal.runId !== proof.runId ||
-        seal.answerId !== proof.answerId ||
-        seal.accessId !== proof.accessId ||
+      : terminal.runId !== proof.runId ||
+        terminal.answerId !== proof.answerId ||
+        terminal.accessId !== proof.accessId ||
         proof.through !== prefix.at(-2)?.answerId
   )
     return;
@@ -262,7 +334,19 @@ export async function recoverPosts(
   )
     return;
   // The final output is absent from its own input. It is never a candidate.
-  const producers = data.bindings.slice(0, -1);
+  const seal = earlier ? data.bindings.at(-2) : terminal;
+  if (!seal) return;
+  const producers = data.bindings.slice(0, earlier ? -2 : -1);
+  if (earlier) {
+    // The full loss fingerprint above is a veto on drift only. Check the
+    // independently committed order and submit only this earlier binding.
+    if (
+      ids.pop() !== seal.answerId ||
+      inputFingerprint(thread.id, seal, ids) !== loss.preceding ||
+      (thread.side && !producers.some((p) => p.runId === proof.runId))
+    )
+      return;
+  }
   // Keep the opening goal and the most recent answers in their original order.
   if (producers.length > maxProducers)
     producers.splice(1, producers.length - maxProducers);
@@ -270,13 +354,14 @@ export async function recoverPosts(
   // A retained native session already consumed these exact attempts. Its
   // subsequent assembly still checks every ID and inherited dependency.
   const retained =
+    !earlier &&
     thread.sessionId &&
     thread.sessionId === saved.session &&
     producers.every((b) => admitted.has(b.answerId));
   if (!(await check(seal, ids))) return;
   const selected = new Set<string>();
-  for (let i = 0; i < producers.length; i += 4) {
-    const batch = producers.slice(i, i + 4);
+  for (let i = 0; i < producers.length; i += batchSize) {
+    const batch = producers.slice(i, i + batchSize);
     if (
       !retained &&
       !(await Promise.all(batch.map((b) => check(b)))).every(Boolean)
@@ -290,8 +375,14 @@ export async function recoverPosts(
   return {
     answers: data.answers,
     async recheck(current) {
-      const now = evidence(store, thread, prefix, current, owner, true);
-      return !!now && now.snapshot() === digest && (await check(seal, ids));
+      const now = evidence(store, thread, prefix, current, owner, mode);
+      if (!now || now.snapshot() !== digest) return false;
+      if (
+        earlier &&
+        !(await Promise.all(producers.map((b) => check(b)))).every(Boolean)
+      )
+        return false;
+      return check(seal, ids);
     },
   };
 }

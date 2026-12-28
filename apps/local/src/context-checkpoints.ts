@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { contextCursor } from "@work-system/protocol/context";
 import { z } from "zod";
@@ -15,7 +16,32 @@ const historyProof = z.object({
 });
 export type HistoryProof = z.output<typeof historyProof>;
 
+// One exact preceding admission. Server projections preserve request order,
+// so a later list alone cannot prove the order of an earlier delivery.
+export function inputFingerprint(
+  thread: string,
+  binding: Pick<HistoryProof, "runId" | "answerId" | "accessId">,
+  replay: string[],
+) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        thread,
+        binding.runId,
+        binding.answerId,
+        binding.accessId,
+        replay,
+      ]),
+    )
+    .digest("hex");
+}
+
+const preceding = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .optional();
 const checkpoint = z.object({
+  preceding,
   historyProof: historyProof.optional(),
   // A receipt can admit rows the adapter had no room to send. This private
   // hint only requests a fresh projection. Unknown readers retain the proof.
@@ -39,6 +65,7 @@ const checkpoint = z.object({
       version: z.literal(1),
       size: z.int().min(2).max(4096),
       fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+      preceding,
     })
     .optional(),
   cursor: contextCursor.optional(),
@@ -168,10 +195,67 @@ export class ContextCheckpoints {
       ON CONFLICT(thread_id) DO UPDATE SET uncertain=1`)
       .run(id);
   }
+  // Only commit() can publish this hint. A dispatch invalidates the native
+  // session, but never overwrites the preceding completed admission.
+  private precedingInput(id: string, next: Checkpoint) {
+    if (
+      !next.replay?.length ||
+      next.regrant ||
+      !next.historyProof ||
+      next.historyProof.restored ||
+      !next.cursor?.receipt ||
+      !next.cursor.accessId
+    )
+      return;
+    const previous = this.read(id)?.saved;
+    const answerId = next.replay.at(-1);
+    if (
+      !answerId ||
+      !previous?.replay?.length ||
+      !previous.historyProof ||
+      previous.historyProof.restored ||
+      previous.regrant ||
+      previous.ownerOnly ||
+      previous.binding !== next.binding ||
+      previous.frozen?.length !== 0 ||
+      previous.excludedAttempts?.length ||
+      !previous.cursor?.receipt ||
+      !previous.cursor.accessId ||
+      previous.replay.length + 1 !== next.replay.length ||
+      previous.replay.some((key, i) => key !== next.replay?.[i])
+    )
+      return;
+    const { accessId } = previous.cursor;
+    const row = this.db
+      .prepare(`SELECT r.id FROM run_delivery d
+      JOIN runs r ON r.id=d.run_id JOIN context_log l ON l.run_id=r.id
+      JOIN run_context_access a ON a.run_id=r.id
+      WHERE d.answer_id=? AND d.retired=0 AND d.done=1 AND d.bound=1
+        AND d.last_state='completed' AND d.rejection IS NULL
+        AND r.thread_id=? AND a.access_id=?`)
+      .get(answerId, id, accessId);
+    if (typeof row?.id !== "string") return;
+    const proof = previous.historyProof;
+    if (
+      proof.through
+        ? proof.runId !== row.id ||
+          proof.answerId !== answerId ||
+          proof.accessId !== accessId ||
+          proof.through !== previous.replay.at(-1)
+        : next.historyProof.through || next.historyProof.digest !== proof.digest
+    )
+      return;
+    return inputFingerprint(
+      id,
+      { runId: row.id, answerId, accessId },
+      previous.replay,
+    );
+  }
   commit(id: string, data: Checkpoint) {
+    const preceding = this.precedingInput(id, data);
     this.db
       .prepare("INSERT OR REPLACE INTO device_context VALUES(?,?,0)")
-      .run(id, JSON.stringify(checkpoint.parse(data)));
+      .run(id, JSON.stringify(checkpoint.parse({ ...data, preceding })));
   }
   redacted(id: string) {
     return new Set(

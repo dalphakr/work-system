@@ -229,25 +229,25 @@ export function matchesDownload(
   );
 }
 
-export function replayableRuns(
+function priorAttempts(
   store: PrivateStore,
   id: string,
   current?: Run,
   withheld?: ReadonlySet<string>,
 ) {
   const hidden = store.retries.checkpoints.redacted(id);
-  const excluded = new Set(
-    store.retries.checkpoints.read(id)?.saved?.excludedAttempts,
-  );
+  const saved = store.retries.checkpoints.read(id)?.saved;
+  const excluded = new Set(saved?.excludedAttempts);
   const revised = store.retries.checkpoints.revised(id);
   return store
     .harnessHistory(id)
     .runs.filter(
-      (r) =>
+      (r, index) =>
         r.id !== current?.id &&
         r.answerId !== current?.answerId &&
         !(
-          excluded.has(r.id) &&
+          (excluded.has(r.id) ||
+            (saved?.regrant && index >= saved.regrant.size)) &&
           (r.state === "failed" || r.state === "interrupted")
         ) &&
         !hidden.has(r.promptId) &&
@@ -263,6 +263,16 @@ export function replayableRuns(
           ? { ...r, summary: "", planMode: false }
           : r,
     );
+}
+
+// The proof checks still see unsuccessful attempts, even before a reduced
+// checkpoint exists. Only the model history omits them. Retry is a new run.
+function replayable(r: Run) {
+  return r.state !== "failed" && r.state !== "interrupted";
+}
+
+export function replayableRuns(...args: Parameters<typeof priorAttempts>) {
+  return priorAttempts(...args).filter(replayable);
 }
 
 function isSensitive(input: Input) {
@@ -617,7 +627,10 @@ export class DeviceContext {
     return this.state.read(this.thread.id)?.saved?.boundary;
   }
   get priorRuns() {
-    const runs = replayableRuns(
+    return this.attempts.filter(replayable);
+  }
+  private get attempts() {
+    const runs = priorAttempts(
       this.store,
       this.thread.id,
       this.run,
@@ -689,6 +702,7 @@ export class DeviceContext {
     this.store.saveThread(this.thread, false);
   }
   private regrant?: Regrant;
+  private verifiedReturn = false;
   private loss?: ReturnType<typeof observeLoss>;
   private scrub() {
     this.regrant = undefined;
@@ -740,6 +754,7 @@ export class DeviceContext {
     });
   }
   private readonly skipped = new Set<string>();
+  private readonly failedReturns = new Set<string>();
   private readonly excludedAnswers = new Set<string>();
   private readonly excludedRuns = new Set<string>();
   private projection?: HistoryProjection;
@@ -842,13 +857,43 @@ export class DeviceContext {
       this.state.discardMemory(t.id);
       this.reset();
     }
-    // Additions, as well as losses, change native history. A stable recovery
-    // can use a delta once the new session has actually received its prefix.
-    if (proof.restored !== !!this.candidate) {
+    return this.candidate?.side;
+  }
+  private restrictHistory(saved?: Checkpoint) {
+    const t = this.thread;
+    const candidate = this.candidate;
+    if (candidate && !t.side) {
+      // A matching imported prefix can include echoes of local answers.
+      // Keep its veto, but only the separate regrant may restore those
+      // outputs. Older imported checkpoints without a seal fail closed.
+      const imported = new Set(
+        this.remote
+          .filter((m) => m.role === "assistant")
+          .map((m) => m.metadata.thread_id),
+      );
+      // The loss marker can be retired when an interrupted return cannot
+      // be proved. Its exclusions must still veto an ordinary local replay.
+      if (
+        saved?.regrant ||
+        saved?.excludedAttempts?.length ||
+        t.imported ||
+        imported.size
+      ) {
+        const hidden = this.state.redacted(t.id);
+        const answers = new Map(
+          [...candidate.answers].filter(
+            ([id]) => imported.has(id) && hidden.has(id),
+          ),
+        );
+        this.candidate =
+          this.regrant || answers.size ? { ...candidate, answers } : undefined;
+      }
+    }
+    // Compare the actual restoration, not a discarded local candidate.
+    if (this.savedHistory && this.savedHistory.restored !== !!this.candidate) {
       this.state.discardMemory(t.id);
       this.reset();
     }
-    return this.candidate?.side;
   }
   private historyProof(): HistoryProof | undefined {
     const before = this.savedHistory;
@@ -883,6 +928,7 @@ export class DeviceContext {
     return before && { ...before, restored: false };
   }
   private async readRemote() {
+    this.verifiedReturn = false;
     this.regrant = undefined;
     this.loss = undefined;
     // A restored side can itself invalidate the native cursor below. Only
@@ -1019,13 +1065,14 @@ export class DeviceContext {
         target &&
         post &&
         download &&
-        !prior?.uncertain &&
         !this.skipped.size &&
         !this.withheld.size &&
         !this.revisedPrefix &&
         this.store.rootSynced(t) &&
-        (!t.side || restoringSide)
+        (!t.side || restoringSide) &&
+        (await this.verifyReturn(saved, !!prior?.uncertain, target, post))
       ) {
+        this.verifiedReturn = true;
         const base = restoringSide
           ? restoringSide.history
               .filter((p) => p.role === "assistant")
@@ -1046,6 +1093,7 @@ export class DeviceContext {
             this.check();
             return ok;
           },
+          this.excludedRuns,
         );
       }
       // A denial, a new recovery or a smaller admitted set invalidates
@@ -1060,6 +1108,7 @@ export class DeviceContext {
         this.reset();
       }
     }
+    this.restrictHistory(saved);
     this.canRead = true;
   }
   private replayIds() {
@@ -1300,6 +1349,27 @@ export class DeviceContext {
   // successors before projecting any input. Keep their original records
   // for the user. An explicit retry has a new run ID.
   private separateAttempts(saved?: Checkpoint) {
+    if (saved?.regrant) {
+      // The reduced delivery owns the cursor. The earlier seal cannot
+      // identify its failed successors. Quarantine them even on denial.
+      const known = new Set(saved.excludedAttempts);
+      const runs = this.store.harnessHistory(this.thread.id).runs;
+      for (const r of runs.slice(saved.regrant.size)) {
+        if (
+          r.id !== this.run.id &&
+          r.endedAt &&
+          (r.state === "failed" || r.state === "interrupted")
+        ) {
+          this.excludedRuns.add(r.id);
+          if (!known.has(r.id)) this.failedReturns.add(r.id);
+        }
+      }
+      if (this.failedReturns.size) {
+        this.state.discardMemory(this.thread.id);
+        this.reset();
+      }
+      return;
+    }
     const proof = saved?.historyProof;
     if (
       !proof?.through ||
@@ -1373,20 +1443,24 @@ export class DeviceContext {
       last.answerId !== proof.answerId
     )
       return false;
+    return (
+      this.committed(last.id, proof.accessId, this.thread.parentThreadId) &&
+      this.failedDeliveries(this.skipped, uncertain)
+    );
+  }
+
+  private committed(id: string, accessId: string, anchor?: string | null) {
     // The original completed attempt must still have its own committed
     // journal and exact access binding, independent of the failed tail.
-    const previous = this.store.db
+    return !!this.store.db
       .prepare(`SELECT 1 FROM context_log l
       JOIN run_context_access a ON a.run_id=l.run_id
       JOIN context_receipts c ON c.run_id=l.run_id
       WHERE l.run_id=? AND a.access_id=? AND c.channel_id=? AND c.anchor_id IS ?`)
-      .get(
-        last.id,
-        proof.accessId,
-        this.thread.channelId,
-        this.thread.parentThreadId,
-      );
-    if (!previous) return false;
+      .get(id, accessId, this.thread.channelId, anchor ?? null);
+  }
+
+  private failedDeliveries(ids: ReadonlySet<string>, uncertain?: boolean) {
     // Only a recorded dispatch explains uncertainty here. A failed turn
     // may have produced output, but none of that attempt is ever replayed.
     // A preflight-only attempt must be empty. Neither can have a committed
@@ -1403,11 +1477,62 @@ export class DeviceContext {
       AND (a.run_id IS NOT NULL OR (json_extract(r.data,'$.answer')='' AND json_extract(r.data,'$.summary')=''))
       AND NOT EXISTS(SELECT 1 FROM context_tool_runs WHERE run_id=r.id)
       AND NOT EXISTS(SELECT 1 FROM context_log WHERE run_id=r.id)`)
-      .all(this.thread.id, JSON.stringify([...this.skipped]));
+      .all(this.thread.id, JSON.stringify([...ids]));
     return (
-      rows.length === this.skipped.size &&
-      rows.some((r) => r.sent === 1) === uncertain
+      rows.length === ids.size &&
+      (uncertain === undefined || rows.some((r) => r.sent === 1) === uncertain)
     );
+  }
+
+  private async verifyReturn(
+    saved: Checkpoint,
+    uncertain: boolean,
+    target: { channelId: string; threadId?: string },
+    post: ContextPost,
+  ) {
+    if (
+      saved.excludedAttempts?.length &&
+      !this.failedDeliveries(new Set(saved.excludedAttempts))
+    )
+      return false;
+    if (!this.failedReturns.size) return !uncertain;
+    // Only a detached, explained failure can bridge the gap. Check the
+    // last accepted delivery independently of the sealed historical prefix.
+    const last = this.attempts.at(-1);
+    const tail = this.store
+      .harnessHistory(this.thread.id)
+      .runs.filter((r) => r.id !== this.run.id)
+      .slice(-this.failedReturns.size - 1);
+    const accessId = saved.cursor?.accessId;
+    if (
+      !this.newSession ||
+      this.thread.sessionId ||
+      !accessId ||
+      !saved.cursor?.receipt ||
+      !saved.replay ||
+      saved.frozen?.length !== 0 ||
+      saved.ownerOnly ||
+      this.run.reviewTarget ||
+      !last?.answer ||
+      last.state !== "completed" ||
+      tail[0]?.id !== last.id ||
+      !tail.slice(1).every((r) => this.failedReturns.has(r.id)) ||
+      !this.synced.has(last.answerId) ||
+      this.state.revised(this.thread.id).has(last.id) ||
+      this.store.parentSyncState(last.promptId) !== "synced" ||
+      this.store.parentSyncState(last.answerId) !== "synced" ||
+      !this.failedDeliveries(this.failedReturns, uncertain) ||
+      !this.committed(last.id, accessId, target.threadId)
+    )
+      return false;
+    const valid = await confirmHistory(
+      post,
+      target,
+      { runId: last.id, answerId: last.answerId, accessId },
+      saved.replay.length ? saved.replay : undefined,
+    );
+    this.check();
+    return valid && this.revision === this.state.revision(this.thread.id);
   }
 
   // A process-local cursor may expire with the server. A rebuild always
@@ -1447,7 +1572,7 @@ export class DeviceContext {
       return false;
     const admitted = new Set(this.replay);
     const frozen = new Set(this.frozen);
-    const runs = this.priorRuns;
+    const runs = this.attempts;
     const last = runs.at(-1);
     if (
       this.skipped.size &&
@@ -1634,6 +1759,13 @@ export class DeviceContext {
       unavailableAnswerIds,
     }: Snapshot = result.data;
     if (composition.mode === "delta" && !cursor) throw unavailable();
+    // Recovered answers require both live preflights even when the external
+    // context is empty and no ordinary history candidate matched.
+    if (
+      this.regrant &&
+      (!next.accessId || !next.receipt || !unavailableAnswerIds)
+    )
+      throw unavailable();
     if (
       !unavailableAnswerIds &&
       (this.synced.size ||
@@ -1760,7 +1892,7 @@ export class DeviceContext {
     const prior = this.state.read(t.id);
     const saved = prior?.saved;
     this.separateAttempts(saved);
-    const last = this.priorRuns.at(-1);
+    const last = this.attempts.at(-1);
     this.checkPrompt();
     if (this.initial?.contextAssembly) {
       const opening = this.opening;
@@ -2051,7 +2183,7 @@ export class DeviceContext {
     const excluded = new Set(
       this.state.read(this.thread.id)?.saved?.excludedAttempts,
     );
-    for (const id of this.skipped) excluded.add(id);
+    for (const id of this.excludedRuns) excluded.add(id);
     return {
       ...(excluded.size && { excludedAttempts: [...excluded] }),
       cursor: this.staged?.contextCursor,
@@ -2250,13 +2382,17 @@ export class DeviceContext {
       ...this.checkpoint(),
       historyProof: this.historyProof(),
       nativeImport: this.nativeImport,
+      // Once the cursor advances we can no longer verify a failed return
+      // against its reduced delivery. Never carry an unverified gap forward.
       regrant:
-        this.state.read(t.id)?.saved?.regrant ??
-        (!this.replay.length &&
-        !this.frozen.length &&
-        stage.contextCursor?.receipt
-          ? this.loss
-          : undefined),
+        this.failedReturns.size && !this.verifiedReturn
+          ? undefined
+          : (this.state.read(t.id)?.saved?.regrant ??
+            (!this.replay.length &&
+            !this.frozen.length &&
+            stage.contextCursor?.receipt
+              ? this.loss
+              : undefined)),
     });
     if (
       this.compacted ||

@@ -216,7 +216,7 @@ async function device(t, kind) {
         sequence,
         asOf,
         receipt: `receipt_${sequence}`,
-        ...(sequence !== 3 && { accessId }),
+        ...(sequence !== 3 && { accessId: server.accessId ?? accessId }),
       },
       composition: {
         parts: {
@@ -4214,3 +4214,127 @@ test("history injection followed by cancellation detaches the native session wit
   );
   assert.doesNotMatch(JSON.stringify(rows), /Cancelled intent/);
 });
+
+for (const cause of [
+  "partial",
+  "refused",
+  "denied",
+  "tools",
+  "missing log",
+  "lost source",
+  "missing dispatch",
+  "wrong anchor",
+  "missing producer",
+  "partial projection",
+]) {
+  test(`failed regrant followed by a new request with ${cause}`, async (t) => {
+    const { d, root, answer, first, last, send } = await restartDelivery(
+      t,
+      "codex",
+      { echoes: true },
+    );
+    const all = d.server.posts;
+    for (const r of [first, last]) {
+      all.find((p) => p.id === r.promptId).replayPromptKey = createHash(
+        "sha256",
+      )
+        .update(r.id)
+        .digest("hex");
+    }
+    d.server.posts = all.filter((p) => !p.authorAgent);
+    d.server.accessId = randomUUID();
+    process.env.WS_CONTEXT_ANSWER = "Kept reduced reply";
+    const reduced = await d.reply(root.id, "Separate reduced question");
+    synchronize(d, reduced);
+    d.server.root = root;
+    d.server.posts = [...all, ...d.server.posts];
+    d.server.restart = false;
+    const prior = d.store.retries.checkpoints.read(root.id).saved;
+    assert.equal(prior.regrant.size, 2);
+    assert.notEqual(prior.historyProof.accessId, prior.cursor.accessId);
+    assert.deepEqual(prior.replay, []);
+    let count = 0;
+    d.server.onPrepare = () => {
+      if (++count === 2 && cause === "denied") d.server.denied = true;
+    };
+    process.env.WS_CONTEXT_MODE = cause === "refused" ? "refuse" : "fail";
+    process.env.WS_CONTEXT_ANSWER = "Unfinished return output";
+    // An older delivered prompt may have exactly the same text.
+    const repeat = cause === "refused";
+    const interrupted = await send(
+      repeat ? first.prompt : "Do not replay this request",
+      "failed",
+    );
+    const failed = d.store.runs(root.id).at(-1);
+    assert.deepEqual(
+      interrupted.map((r) => r.method),
+      [
+        "thread/start",
+        "thread/inject_items",
+        ...(cause === "denied" ? [] : ["input"]),
+      ],
+    );
+    assert.ok(JSON.stringify(interrupted).includes(first.answer));
+    assert.deepEqual(d.store.retries.checkpoints.read(root.id).saved, prior);
+    assert.equal(d.store.thread(root.id).sessionId, null);
+    if (cause === "tools")
+      d.store.db
+        .prepare("INSERT INTO context_tool_runs VALUES(?)")
+        .run(failed.id);
+    if (cause === "missing log")
+      d.store.db
+        .prepare("DELETE FROM context_log WHERE run_id=?")
+        .run(reduced.id);
+    if (cause === "lost source") d.server.deniedRuns.add(reduced.id);
+    if (cause === "missing dispatch")
+      d.store.db
+        .prepare("DELETE FROM run_context_access WHERE run_id=?")
+        .run(failed.id);
+    if (cause === "wrong anchor")
+      d.store.db
+        .prepare("UPDATE context_receipts SET anchor_id=? WHERE run_id=?")
+        .run(randomUUID(), reduced.id);
+    if (cause === "missing producer") d.server.deniedRuns.add(first.id);
+    if (cause === "partial projection") d.server.sources = [answer.id];
+    d.server.denied = false;
+    delete d.server.onPrepare;
+    process.env.WS_CONTEXT_MODE = "";
+    process.env.WS_CONTEXT_ANSWER = "A separate answer";
+    await d.restart();
+    const next = await send("Independent request");
+    const text = JSON.stringify(next);
+    assert.doesNotMatch(
+      text,
+      /Do not replay this request|Unfinished return output/,
+    );
+    assert.equal(next[0].method, "thread/start");
+    assert.notEqual(next[0].session, interrupted[0].session);
+    assert.ok(
+      !text.includes(failed.promptId) && !text.includes(failed.answerId),
+    );
+    if (repeat) {
+      assert.equal(text.split(first.prompt).length - 1, 1);
+      assert.ok(text.includes(first.promptId));
+    }
+    assert.deepEqual(
+      d.store.retries.checkpoints.read(root.id).saved.excludedAttempts,
+      [failed.id],
+    );
+    if (cause === "partial" || cause === "refused") {
+      assertTurn(
+        next,
+        answer.body,
+        first.answer,
+        reduced.answer,
+        "Independent request",
+      );
+      assert.ok(!text.includes(last.answer));
+      const completed = d.store.runs(root.id).at(-1);
+      d.synced(completed);
+      assert.deepEqual(
+        (await send("Follow up")).map((m) => m.method),
+        ["thread/resume", "input"],
+      );
+    } else assert.ok(!text.includes(first.answer));
+  });
+}
