@@ -1,3 +1,5 @@
+import {isIPad} from "../../ipad/platform.ts";
+import { exportBlob } from "../../ipad/native.ts";
 import { Button } from "@work-system/ui/components/ui/button";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { cn } from "@work-system/ui/lib/utils";
@@ -89,6 +91,7 @@ export function AttachmentRow({
 }
 
 export function saveAttachment(blob: Blob, name: string) {
+  if(isIPad()){void exportBlob(blob,name).catch(()=>{ window.alert("Couldn’t save the file. Try again."); });return;}
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

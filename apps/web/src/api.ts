@@ -1,3 +1,5 @@
+import { isIPad } from "./ipad/platform.ts";
+import { filterIPadCommandResult,allowIPadCommand } from "./ipad/builtins.ts";
 import { runReadHeaders } from "@work-system/protocol/agent-run-read";
 import {
   type CommandDefinition,
@@ -64,6 +66,7 @@ export async function requestCommand(
   input: unknown = {},
   signal?: AbortSignal,
 ): Promise<unknown> {
+  if (isIPad() && !allowIPadCommand(name,input)) throw new CommandError("forbidden","Only built-in apps are available on this iPad.",403);
   const bodyText = JSON.stringify(await deviceInput(name, input));
   const hostHeaders =
     typeof window === "undefined"
@@ -111,7 +114,7 @@ export async function requestCommand(
       result.data?.error.details,
     );
   }
-  return body;
+  return isIPad() ? filterIPadCommandResult(name,body) : body;
 }
 
 export function parseCommandInput<S extends z.ZodType>(

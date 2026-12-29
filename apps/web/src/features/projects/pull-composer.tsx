@@ -36,7 +36,7 @@ import { useComposerFocus } from "../conversations/composer-focus";
 import { ConversationFileMentions } from "../conversations/file-mentions";
 import {
   connectProjectFolder,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localRuntimeUnavailable,
 } from "../local/client";
@@ -406,7 +406,7 @@ function Editor({
     !!open && !paths.length && draft.draft !== (open.state === "draft");
   const needsComparison =
     !stateOnly && !draft.attempt?.pushed && !(priv && paths.length);
-  const desktop = hasLocalRuntime(),
+  const desktop = hasProjectRuntime(),
     missing =
       local.error instanceof LocalCommandError &&
       ["not_connected", "folder_missing"].includes(local.error.code);

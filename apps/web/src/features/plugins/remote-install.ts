@@ -4,6 +4,7 @@ import {
   remoteMcpUrl,
 } from "@work-system/protocol/plugins";
 import type { SidebarProps } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
 
 export type RemoteSource = {
   source: "remote";
@@ -18,6 +19,7 @@ export async function inspectRemote(
   name: string | undefined,
   signal: AbortSignal,
 ) {
+  if (isIPad()) throw Error("Plugin installation is unavailable on iPad.");
   const address = remoteMcpUrl.safeParse(url.trim());
   if (!address.success)
     throw new Error(

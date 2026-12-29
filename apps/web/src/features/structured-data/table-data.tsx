@@ -31,7 +31,7 @@ import { copyText } from "../../clipboard";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
 import { locationUrl } from "../../location-url";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { columnKind } from "./column-kind";
 import { type CreatedTableRef, sameCreatedTable } from "./created-table";
 import {
@@ -254,7 +254,7 @@ export function OriginalTableData({
   const canRead =
     (!readsBranch && branchReady) ||
     (!!branch &&
-      !(hasLocalRuntime() && branches.isPending) &&
+      !(hasProjectRuntime() && branches.isPending) &&
       !source.loading &&
       !source.error &&
       targetReady);

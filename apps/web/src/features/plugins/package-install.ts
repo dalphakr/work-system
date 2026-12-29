@@ -1,6 +1,7 @@
 import { pluginCommands as c } from "@work-system/protocol/plugins";
 import type { z } from "zod";
 import type { SidebarProps } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
 import { createUuid } from "../../uuid.ts";
 import { uploadFile } from "../conversations/attachment-transfer.ts";
 
@@ -15,6 +16,7 @@ async function uploadPackage(
   { file, uploadId }: PackageUpload,
   signal: AbortSignal,
 ) {
+  if (isIPad()) throw Error("Plugin installation is unavailable on iPad.");
   if (!/\.zip$/i.test(file.name)) throw new Error("Choose a .zip file.");
   await uploadFile(command, session, uploadId, file, () => {}, signal);
   signal.throwIfAborted();

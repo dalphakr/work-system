@@ -100,7 +100,7 @@ import {
   type Selected as ThreadMenuSelected,
 } from "../conversations/thread-menu";
 import {
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
 } from "../local/client";
@@ -313,7 +313,7 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
   });
   const localFolderStatus = useQuery({
     queryKey: [...projectKey(p), "review-folder", q.data?.projectId ?? ""],
-    enabled: hasLocalRuntime() && !!q.data?.projectId && !!project.data?.role,
+    enabled: hasProjectRuntime() && !!q.data?.projectId && !!project.data?.role,
     retry: false,
     queryFn: async (): Promise<"linked" | "unlinked" | "missing"> => {
       try {
@@ -331,7 +331,7 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
     },
   });
   const onLinkLocalFolder =
-    hasLocalRuntime() &&
+    hasProjectRuntime() &&
     project.data?.role &&
     (localFolderStatus.data === "unlinked" ||
       localFolderStatus.data === "missing")

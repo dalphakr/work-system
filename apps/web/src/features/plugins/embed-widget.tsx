@@ -6,6 +6,7 @@ import {
 } from "@work-system/ui/patterns/plugin/plugin-widget";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { isIPad } from "../../ipad/platform.ts";
 import type * as DocumentPreview from "./document-preview";
 import type {
   DeviceAllowWidget,
@@ -298,6 +299,11 @@ export function bind(host: Window, proof: string) {
       return;
     }
     if (retired) return;
+    if (isIPad() && (data?.savedWidget || data?.deviceAllow)) {
+      retired = true;
+      event.ports[0]?.close();
+      return;
+    }
     if (!started && data?.projectDocument) {
       started = true;
       projectDocument = data.projectDocument;

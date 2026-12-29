@@ -33,7 +33,7 @@ import { useGitHubConnected } from "../projects/github-gate";
 import {
   canWriteProjectFiles,
   connectProjectFolder,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
   msg,
@@ -120,7 +120,7 @@ export function useFileActions(
     };
   }, [scope]);
   const projectWritable = canWriteProjectFiles(project);
-  const canWrite = projectWritable && local && hasLocalRuntime();
+  const canWrite = projectWritable && local && hasProjectRuntime();
   const createRequested =
     request?.action === "new-file" || request?.action === "new-folder";
   async function refresh() {

@@ -4,6 +4,7 @@ import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import type { pluginCommands } from "@work-system/protocol/plugins";
 import { z } from "zod";
 import { CommandError } from "../../api.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import type { answerWidgetFiles } from "./answer-widget-files";
 import { withOpenaiFallback } from "./openai-compat-transport.ts";
 import { resourceDocument } from "./sandbox.ts";
@@ -39,6 +40,10 @@ export function connectResultGuest(
     widgetState?: WidgetStateStore;
   },
 ) {
+  if (isIPad()) {
+    events.failed();
+    return () => {};
+  }
   const lifetime = new AbortController();
   const signal = AbortSignal.any([parentSignal, lifetime.signal]);
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;

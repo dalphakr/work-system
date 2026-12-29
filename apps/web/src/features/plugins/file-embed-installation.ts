@@ -1,8 +1,10 @@
 import { pluginCommands } from "@work-system/protocol/plugins";
 import { CommandError, callCommand } from "../../api.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import type { parentDocument } from "./document-reference.ts";
 import type { PreparedEmbed } from "./embed-lease.ts";
 import type { PluginView } from "./gateway.ts";
+import { iPadInstallation } from "./ipad-gateway.ts";
 import { savedWidgetReleaseChanged } from "./saved-widget.ts";
 import type { viewAccess } from "./view-access.ts";
 
@@ -18,6 +20,7 @@ export async function fileViewerStatus(
   knownName?: string,
 ) {
   try {
+    if (isIPad()) return await iPadInstallation(pluginId, signal);
     return await callCommand(
       {
         ...pluginCommands.get,

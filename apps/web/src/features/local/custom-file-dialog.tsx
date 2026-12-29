@@ -14,7 +14,7 @@ import { callCommand } from "../../api";
 import type { Navigate, Session } from "../../feature";
 import {
   connectProjectFolder,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
   localRuntimeUnavailable,
@@ -306,7 +306,7 @@ function Form({
   );
 }
 export async function showNewCustomFile(request: Request): Promise<Result> {
-  if (!hasLocalRuntime()) throw Error(localRuntimeUnavailable);
+  if (!hasProjectRuntime()) throw Error(localRuntimeUnavailable);
   const authorized = (
     await callCommand(projectCommands.list, {}, request.signal)
   ).projects.filter((p) => p.role && !p.archived && p.access === "granted");

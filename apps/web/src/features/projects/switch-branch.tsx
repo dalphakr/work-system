@@ -25,7 +25,7 @@ import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
 import {
   connectProjectFolder,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
   localRuntimeUnavailable,
@@ -116,12 +116,12 @@ export function SwitchBranch({
       <Button
         variant="outline"
         disabled={
-          !hasLocalRuntime() ||
+          !hasProjectRuntime() ||
           !writable ||
           (!current && ["completed", "closed"].includes(issue.status)) ||
           switching.pending
         }
-        title={!hasLocalRuntime() ? localRuntimeUnavailable : undefined}
+        title={!hasProjectRuntime() ? localRuntimeUnavailable : undefined}
         onClick={() => project && switching.start(project, issue, current)}
       >
         {current ? "Clear current issue" : "Set as current issue"}

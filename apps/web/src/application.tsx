@@ -1,3 +1,4 @@
+import { isIPad } from "./ipad/platform.ts";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@work-system/ui/components/ui/button";
 import { RotateCwIcon } from "lucide-react";
@@ -121,9 +122,9 @@ export function Application({ features }: { features: readonly Feature[] }) {
   if (state.kind === "account") {
     const Auth = features.find((feature) => feature.authScreen)?.authScreen;
     if (Auth)
-      return (
+      {const form=(
         <Auth
-          key={state.route.kind}
+          key ={state.route.kind}
           route={state.route}
           command={callCommand}
           message={state.message}
@@ -137,6 +138,7 @@ export function Application({ features }: { features: readonly Feature[] }) {
           }}
         />
       );
+       return isIPad()?<div className="ipad-access">{form}</div>:form;}
   }
   return (
     <main

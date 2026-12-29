@@ -40,6 +40,7 @@ import {
   historyAccessChanged,
   historyIssueChanged,
 } from "../../history-access";
+import { isIPad } from "../../ipad/platform.ts";
 import { noticeRefresh } from "../../notification-delivery";
 import {
   type DraftFrameKind,
@@ -104,6 +105,7 @@ import {
   type WorkingCopyComments,
 } from "./gateway";
 import captureInput from "./guest-input.js?raw";
+import { assertIPadView } from "./ipad-gateway.ts";
 import { isIssueReference, readFileIssue } from "./issue-reference";
 import { type JobBinding, jobBinding, jobFile } from "./job-access.ts";
 import { jobSession } from "./job-session";
@@ -299,6 +301,7 @@ export function mountBridge(
   access: ReturnType<typeof viewAccess>,
   embedded?: EmbeddedPeer,
 ) {
+  if (isIPad()) assertIPadView(target, view);
   const peer = embedded?.window ?? frame.contentWindow;
   if (!peer) throw new Error("Plugin frame is unavailable.");
   const depth = embedded?.depth ?? 2;
@@ -2182,6 +2185,8 @@ export function mountBridge(
       await ensureDocument(lifetime);
       requireDeclaration();
       const reference = savedWidgetReference(markdown);
+      if (isIPad() && reference)
+        throw new CommandError("not_found", "Preview unavailable.", 404);
       if (
         reference &&
         (target.entrypoint === "file" || target.entrypoint === "preview")

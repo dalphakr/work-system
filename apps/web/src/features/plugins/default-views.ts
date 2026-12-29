@@ -1,7 +1,9 @@
 import { pluginCommands } from "@work-system/protocol/plugins";
 import { CommandError, callCommand, refusedInput } from "../../api.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import { type FileResource, fileTargets, pluginFileViews } from "./entries.ts";
 import { installedHandler, projectTypes } from "./file-handlers.ts";
+import { iPadCatalog } from "./ipad-gateway.ts";
 import type { PluginTarget } from "./location.ts";
 
 export interface DefaultFileViews {
@@ -13,6 +15,44 @@ export interface DefaultFileViews {
   previewHeader?: boolean;
 }
 
+type Viewer = NonNullable<
+  ReturnType<typeof pluginCommands.resolveAttachment.output.parse>["viewer"]
+>;
+
+// Preserve an authorized included default. If a workspace has selected an
+// external handler, choose a packaged viewer without changing that workspace.
+export async function availableViewer(
+  viewer: Viewer | null,
+  resource: FileResource,
+  signal?: AbortSignal,
+) {
+  if (!isIPad() || !viewer) return viewer;
+  const plugins = await iPadCatalog(signal);
+  const selected = plugins.find((p) => p.id === viewer.pluginId);
+  if (selected) {
+    if (selected.activeReleaseId !== viewer.releaseId)
+      throw new CommandError(
+        "revision_changed",
+        "The file viewer changed.",
+        409,
+      );
+    if ("filePath" in resource && !pluginFileViews(selected, resource))
+      return null;
+    return viewer;
+  }
+  for (const plugin of plugins) {
+    const views = pluginFileViews(plugin, resource);
+    if (!views) continue;
+    const entry = plugin.entrypoints.find((e) => e.type === "preview");
+    return {
+      pluginId: plugin.id,
+      releaseId: plugin.activeReleaseId,
+      preview: views.preview ? { header: entry?.header ?? true } : null,
+    };
+  }
+  return null;
+}
+
 /** Only an opened File requests contents. Preview and menu callers remain selection-only. */
 export async function resolveAttachmentOpening(
   resource: Extract<FileResource, { attachmentId: string }>,
@@ -21,11 +61,12 @@ export async function resolveAttachmentOpening(
   const { attachmentId } = resource;
   const command = pluginCommands.resolveAttachment;
   try {
-    const { viewer, opening } = await callCommand(
+    const { viewer: candidate, opening } = await callCommand(
       command,
       { attachmentId, includeSmallText: true },
       signal,
     );
+    const viewer = await availableViewer(candidate, resource, signal);
     signal.throwIfAborted();
     return viewer
       ? { view: fileTargets(viewer.pluginId, resource, !!viewer.preview).file }
@@ -60,7 +101,7 @@ export async function resolveDefaultFileViews(
     resource.ref ||
     resource.fileSource === "remote"
   ) {
-    const { viewer } =
+    const { viewer: candidate } =
       "attachmentId" in resource
         ? await callCommand(
             pluginCommands.resolveAttachment,
@@ -79,6 +120,7 @@ export async function resolveDefaultFileViews(
             },
             signal,
           );
+    const viewer = await availableViewer(candidate, resource, signal);
     if (!viewer) return null;
     return {
       releaseId: viewer.releaseId,

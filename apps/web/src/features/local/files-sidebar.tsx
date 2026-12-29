@@ -39,7 +39,7 @@ import { projectSettingsTitle } from "../projects/project-destination";
 import { useBranchSwitch } from "../projects/switch-branch";
 import {
   canWriteProjectFiles,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
   msg,
@@ -209,7 +209,7 @@ function Menu(
         p.session.member.id,
         project.id,
       ],
-      enabled: projectPickerOpen && project.id !== id && hasLocalRuntime(),
+      enabled: projectPickerOpen && project.id !== id && hasProjectRuntime(),
       retry: false,
       queryFn: async () =>
         z
@@ -243,7 +243,7 @@ function Menu(
     !!data && p.projects.isSuccess && canWriteProjectFiles(current);
   const options = useQuery({
     queryKey: [...projectKey(p), "file-issue-options", id],
-    enabled: issuePickerOpen && writable && hasLocalRuntime(),
+    enabled: issuePickerOpen && writable && hasProjectRuntime(),
     retry: false,
     queryFn: ({ signal }) => fileIssueOptions(p.command, id, signal),
   });
@@ -353,14 +353,14 @@ function Menu(
           source: (
             v.id === id
               ? local
-              : hasLocalRuntime() && checkout[i]?.isSuccess
+              : hasProjectRuntime() && checkout[i]?.isSuccess
           )
             ? "local"
             : "remote",
           branch:
             v.id === id
               ? branch
-              : hasLocalRuntime() && checkout[i]?.isSuccess
+              : hasProjectRuntime() && checkout[i]?.isSuccess
                 ? checkout[i].data.branch
                 : v.defaultBranch,
         }))}
@@ -403,7 +403,7 @@ function Menu(
           if (
             p.current &&
             writable &&
-            hasLocalRuntime() &&
+            hasProjectRuntime() &&
             !switching.pending &&
             options.isSuccess &&
             next &&
@@ -415,14 +415,14 @@ function Menu(
           if (
             p.current &&
             writable &&
-            hasLocalRuntime() &&
+            hasProjectRuntime() &&
             !switching.pending &&
             currentIssue
           )
             switching.start(p.current, currentIssue.issue, true);
         }}
         projectId={id}
-        client={hasLocalRuntime() ? "desktop" : "runtime-disconnected"}
+        client={hasProjectRuntime() ? "desktop" : "runtime-disconnected"}
         state={
           menuQuery.isPending
             ? "loading"
@@ -441,7 +441,7 @@ function Menu(
           return type && typeIcon(type, path);
         }}
         customFileTypes={templates
-          .filter(() => !hasLocalRuntime() || canWriteProjectFiles(current))
+          .filter(() => !hasProjectRuntime() || canWriteProjectFiles(current))
           .map((t) => ({
             extension: t.extension,
             name: t.name,
@@ -491,7 +491,7 @@ function Menu(
         }
         retrying={menuQuery.isFetching}
         onRetry={() => void menuQuery.refetch({ cancelRefetch: false })}
-        onLinkFolder={hasLocalRuntime() ? () => void actions.link() : undefined}
+        onLinkFolder={hasProjectRuntime() ? () => void actions.link() : undefined}
         onOpenFile={(path, target) =>
           open(
             path,

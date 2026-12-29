@@ -19,7 +19,7 @@ import { z } from "zod";
 import { CommandError } from "../../api";
 import type { ScreenProps, Session } from "../../feature";
 import {
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
 } from "../local/client";
@@ -106,7 +106,7 @@ const list = z.object({
 export function useDeviceBranches(p: Connection) {
   return useQuery({
     queryKey: [...projectKey(p), "device-data-branches"],
-    enabled: hasLocalRuntime(),
+    enabled: hasProjectRuntime(),
     retry: false,
     refetchInterval: 15000,
     queryFn: async () =>

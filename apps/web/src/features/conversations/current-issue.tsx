@@ -19,7 +19,7 @@ import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
 import {
   connectProjectFolder,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
 } from "../local/client";
@@ -61,7 +61,7 @@ export function useComposerIssue(
   parentId?: string,
 ) {
   const cache = useQueryClient(),
-    desktop = hasLocalRuntime(),
+    desktop = hasProjectRuntime(),
     connected = useGitHubConnected(),
     notices = useFrameToastManager();
   const account = [p.session.workspace.id, p.session.member.id];

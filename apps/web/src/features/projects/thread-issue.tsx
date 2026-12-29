@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
 import { locationUrl } from "../../location-link";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { useProjectBranch } from "./branch-badge";
 import { useIssueUpdate } from "./complete-issue";
 import { type Connection, useAction, useData } from "./data";
@@ -163,7 +163,7 @@ export function ProjectThreadIssue({ p, threadId }: Props) {
   const isCurrent = !!branch && current.data?.threadId === threadId;
   const maySwitch =
     project &&
-    hasLocalRuntime() &&
+    hasProjectRuntime() &&
     !isCurrent &&
     issue.status !== "completed" &&
     issue.status !== "closed";

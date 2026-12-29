@@ -22,7 +22,7 @@ import { z } from "zod";
 import type { ScreenProps } from "../../feature";
 import { LoadErrorEmpty } from "../../load-error";
 import {
-  hasLocalRuntime,
+  hasProjectRuntime,
   localCommand,
   localRuntimeUnavailable,
 } from "../local/client";
@@ -97,7 +97,7 @@ export function PrivatePullDialog(
         dataTargets: targets,
         draft: draft.draft,
       };
-      if (!hasLocalRuntime()) throw Error(localRuntimeUnavailable);
+      if (!hasProjectRuntime()) throw Error(localRuntimeUnavailable);
       if (targets.length && !data.complete)
         throw Error(
           data.origin.data

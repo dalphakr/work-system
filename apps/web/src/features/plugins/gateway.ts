@@ -13,14 +13,21 @@ import {
 } from "@work-system/protocol/plugins";
 import { z } from "zod";
 import { CommandError, callCommand, parseCommandInput } from "../../api.ts";
+import {
+  allowIPadCommand,
+  filterIPadCommandResult,
+  iPadBuiltin,
+} from "../../ipad/builtins.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import { createUuid } from "../../uuid.ts";
-import { hasLocalRuntime, localCommand } from "../local/client.ts";
+import { hasProjectRuntime, localCommand } from "../local/client.ts";
 import { rememberAppNames } from "./app-address.ts";
 import { checkoutStamp, workingCopyCommentAddress } from "./comment-origin.ts";
 import { devView } from "./dev-view.ts";
 import { fileSession } from "./file-session.ts";
 import { folderAssetPicker, localFolderDocument } from "./folder-assets.ts";
 import { globalFileList } from "./global-files.ts";
+import { assertIPadView, openIPadView } from "./ipad-gateway.ts";
 import type { PluginTarget } from "./location.ts";
 import { duringToolCall } from "./tool-calls.ts";
 
@@ -64,14 +71,15 @@ export async function catalog(
   recheck = false,
 ) {
   if (source === "dev") {
-    if (!hasLocalRuntime()) return [];
+    if (isIPad() || !hasProjectRuntime()) return [];
     return devCatalog.parse(
       await localCommand("local.plugin.listDev", recheck ? { recheck } : {}),
     ).plugins;
   }
   const { plugins } = await callCommand(commands.list, {}, signal);
-  rememberAppNames(plugins);
-  return plugins;
+  const available = isIPad() ? plugins.filter(iPadBuiltin) : plugins;
+  rememberAppNames(available);
+  return available;
 }
 export type EmbedDeclaration = Pick<
   z.input<typeof pluginOpenInput>,
@@ -111,9 +119,22 @@ export async function openView(
     fileKind?: "file" | "folder";
   },
 ): Promise<PluginView> {
+  if (
+    isIPad() &&
+    (target.source !== "installed" ||
+      deviceReleaseId !== undefined ||
+      options?.fileKind === "folder")
+  )
+    throw new CommandError(
+      "forbidden",
+      "This app is unavailable on iPad.",
+      403,
+    );
   const { source, ref, ...rest } = target;
   const { fileTypes, fileKind, ...declaration } = options ?? {};
-  const kind = fileKind ?? (await localFileKind(target, fileTypes));
+  const kind = isIPad()
+    ? fileKind
+    : (fileKind ?? (await localFileKind(target, fileTypes)));
   const input = parseCommandInput(pluginOpenInput, {
     ...rest,
     // 06 FS-03: a pinned commit stays local on a device with a linked folder.
@@ -123,6 +144,7 @@ export async function openView(
     ...(kind && { fileKind: kind }),
     size: target.entrypoint === "preview" ? size : undefined,
   });
+  if (isIPad()) return openIPadView(target, input);
   if (source === "installed" && !deviceReleaseId) {
     if (input.refOrigin?.kind === "local-head")
       return commands.open.output.parse(
@@ -154,6 +176,7 @@ export function viewGateway(
   workingCopyComments?: WorkingCopyComments,
   builtinQueryFile = false,
 ) {
+  if (isIPad()) assertIPadView(target, view);
   const local = !!view.hostViewId;
   function check() {
     signal.throwIfAborted();
@@ -190,7 +213,7 @@ export function viewGateway(
     target.entrypoint === "global" &&
     !target.ref &&
     !linked &&
-    hasLocalRuntime()
+    hasProjectRuntime()
       ? globalFileList(
           (input) =>
             callCommand(
@@ -277,6 +300,8 @@ export function viewGateway(
     },
     async tool(name: string, args: Record<string, unknown> = {}) {
       check();
+      if (isIPad())
+        throw new CommandError("forbidden", "This view has no tools.", 403);
       const input = { viewId, name, arguments: args };
       // The tool can ask for the member's input over this view (07 PB-09).
       const result = await duringToolCall(viewId, () =>
@@ -290,6 +315,12 @@ export function viewGateway(
     async resource(uri: string, readSignal = signal, withDraft = false) {
       check();
       const input = { viewId, uri };
+      if (isIPad() && !allowIPadCommand(commands.readResource.name, input))
+        throw new CommandError(
+          "forbidden",
+          "This resource is unavailable.",
+          403,
+        );
       let result: unknown;
       let localRead: Awaited<ReturnType<typeof files.read>> | undefined;
       const hostFile = uri.startsWith("ws-file://");
@@ -334,7 +365,8 @@ export function viewGateway(
       input: { viewId: string; uri: string },
       readSignal: AbortSignal,
     ) {
-      const local = () => localCommand("local.plugin.mediaUrl", input);
+      const local = () =>
+        localCommand("local.plugin.mediaUrl", input, readSignal);
       const remote = () => callCommand(commands.mediaUrl, input, readSignal);
       const isFile = input.uri.startsWith("ws-file://");
       if (isFile && globalFiles)
@@ -364,16 +396,22 @@ export function viewGateway(
         )
           return listProjectFiles(localFile, query);
       }
+      if (isIPad() && !allowIPadCommand(commands.hostCommand.name, input))
+        throw new CommandError(
+          "forbidden",
+          "This command is unavailable.",
+          403,
+        );
       const result = await callCommand(commands.hostCommand, input, signal);
       check();
-      return result;
+      return isIPad() ? filterIPadCommandResult(input.name, result) : result;
     },
     async write(params: unknown) {
       check();
       const file = view.hostContext.file;
       if (
         !file?.writable ||
-        !hasLocalRuntime() ||
+        !hasProjectRuntime() ||
         target.ref ||
         target.entrypoint !== "file"
       )
@@ -404,7 +442,7 @@ export function viewGateway(
           "This file isn't part of this view.",
           403,
         );
-      if (target.fileSource !== "local" || !hasLocalRuntime())
+      if (target.fileSource !== "local" || !hasProjectRuntime())
         throw new CommandError(
           "forbidden",
           "Link a local folder to open this file.",

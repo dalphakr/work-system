@@ -3,7 +3,7 @@ import { Badge } from "@work-system/ui/components/ui/badge";
 import { GitBranch } from "lucide-react";
 import { z } from "zod";
 import type { Session } from "../../feature";
-import { hasLocalRuntime, localCommand } from "../local/client";
+import { hasProjectRuntime, localCommand } from "../local/client";
 export function useProjectBranch(session: Session, projectId?: string) {
   const query = useQuery({
     queryKey: [
@@ -16,7 +16,7 @@ export function useProjectBranch(session: Session, projectId?: string) {
       z
         .object({ branch: z.string() })
         .parse(await localCommand("local.getStatus", { projectId })),
-    enabled: !!projectId && hasLocalRuntime(),
+    enabled: !!projectId && hasProjectRuntime(),
     refetchInterval: 5000,
     retry: false,
   });

@@ -10,6 +10,7 @@ import { flushSync } from "react-dom";
 import { CommandError } from "../../api";
 import type { Session } from "../../feature";
 import { useFramePlacement } from "../../frame-header";
+import { isIPad } from "../../ipad/platform.ts";
 import { workspaceOrigin } from "../../registered-workspaces";
 import { sweepBlockWidgetStates } from "./block-widget-sweep";
 import { useInstalledCatalog } from "./catalog-data";
@@ -28,7 +29,7 @@ type AnswerWidgetProps = {
 };
 
 export function InstalledAnswerWidget(props: AnswerWidgetProps) {
-  if (!props.session.member.active) return null;
+  if (isIPad() || !props.session.member.active) return null;
   const key = JSON.stringify([
     workspaceOrigin(),
     props.session.workspace.id,

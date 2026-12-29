@@ -10,7 +10,7 @@ import { callCommand } from "../../api";
 import type { ScreenLocation, Session } from "../../feature";
 import { catalogKey } from "../plugins/catalog-data";
 import { pluginCommentOrigin } from "../plugins/comment-origin";
-import { hasLocalRuntime, LocalCommandError, localCommand } from "./client";
+import { hasProjectRuntime, LocalCommandError, localCommand } from "./client";
 import { readFileTypes } from "./dev-file-types";
 import { fileProjectQuery, readRemoteTree } from "./file-data";
 import { useRemoteFileEvents } from "./file-events";
@@ -159,12 +159,12 @@ export function useFileCommentPresence(
     enabled,
     refetchOnMount: "always",
     refetchInterval:
-      address?.source !== "remote" && hasLocalRuntime() ? 2000 : false,
+      address?.source !== "remote" && hasProjectRuntime() ? 2000 : false,
     queryFn: async ({ signal }): Promise<FileCommentPresence> => {
       if (!address || !defaultBranch) return unknown;
       const { projectId, path, source } = address;
       const file = { projectId, path };
-      if (source !== "remote" && hasLocalRuntime()) {
+      if (source !== "remote" && hasProjectRuntime()) {
         const current = await localPresence(
           session,
           file,

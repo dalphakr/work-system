@@ -21,7 +21,7 @@ import type { z } from "zod";
 import { CommandError } from "../../api";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { projectKey, retryBusyDataCommand } from "./data";
 import { useProjectEvents } from "./live";
 import { preferredMergeMethod, saveMergeMethod } from "./merge-method";
@@ -154,7 +154,7 @@ function MergeControls({
         merged.projectId !== pr.projectId ||
         merged.headSha !== plan.headSha ||
         merged.issueId !== pr.issueId ||
-        !hasLocalRuntime()
+        !hasProjectRuntime()
       )
         return;
       // PR titles are editable. Only the linked issue supplies the display key.

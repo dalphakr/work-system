@@ -3,6 +3,7 @@ import { pluginCommands } from "@work-system/protocol/plugins";
 import { useEffect } from "react";
 import { callCommand } from "../../api";
 import type { Session } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
 import { hasLocalRuntime } from "../local/client";
 import { catalog, type Source } from "./gateway";
 export const catalogKey = (session: Session) =>
@@ -50,7 +51,7 @@ export function useCatalog(session: Session) {
   const development = useQuery({
     queryKey: [...key, "dev"],
     queryFn: ({ signal }) => readDevCatalog(signal),
-    enabled: hasLocalRuntime(),
+    enabled: !isIPad() && hasLocalRuntime(),
     // A Dev Global reopens when this list reports a new release. The local
     // runtime rebuilds it within about 0.1 s of a file change, so this poll is
     // most of the time between an edit and the new screen (07 3.5: 2 s).
@@ -74,7 +75,7 @@ export function useCatalog(session: Session) {
     installed,
     development,
     rows: [
-      ...(development.data ?? []).map((item) => ({
+      ...(isIPad() ? [] : (development.data ?? [])).map((item) => ({
         item,
         source: "dev" as const,
       })),

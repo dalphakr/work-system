@@ -83,6 +83,8 @@ import {
 } from "../../frame-header";
 import { FrameDocumentRevision } from "../../frame-host";
 import { useFrameToastManager } from "../../frame-toast";
+import { iPadBuiltin, iPadScreen } from "../../ipad/builtins.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import { FrameNavigation, locationUrl } from "../../location-link";
 import {
   fromPinnedParent,
@@ -99,7 +101,7 @@ import {
   AttachmentTabActions,
 } from "../local/attachment-tab-header";
 import {
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
 } from "../local/client";
@@ -492,7 +494,7 @@ function InstalledFileHeader({
     path,
     branch,
     commitSha: file.ref,
-    client: hasLocalRuntime() ? "desktop" : "runtime-disconnected",
+    client: hasProjectRuntime() ? "desktop" : "runtime-disconnected",
     hasCurrentIssue: !!issue.data,
     change,
     commentCount: comments.error ? null : (comments.data?.threadCount ?? null),
@@ -627,7 +629,7 @@ export function PluginSurface(props: PluginSurfaceProps) {
     !!target.ref &&
     target.fileSource === "remote" &&
     !!target.projectId &&
-    hasLocalRuntime();
+    hasProjectRuntime();
   const tree = useQuery({
     ...fileTreeQuery(props.session, target.projectId ?? ""),
     enabled: pinnedRemote,
@@ -851,6 +853,7 @@ function PluginSurfaceBody({
   const boundTarget = confirmed?.refOrigin
     ? { ...target, refOrigin: confirmed.refOrigin }
     : target;
+  const builtinName = isIPad() && plugin ? iPadBuiltin(plugin) : plugin?.name;
   const builtinReader =
     !parentViewId &&
     !widget &&
@@ -859,7 +862,7 @@ function PluginSurfaceBody({
     target.entrypoint === "file" &&
     !target.ref &&
     !!plugin?.builtIn &&
-    (plugin.name === "media" || plugin.name === "pdf") &&
+    (builtinName === "media" || builtinName === "pdf") &&
     plugin.activeReleaseId === view?.releaseId;
   const builtinQueryFile =
     !parentViewId &&
@@ -867,20 +870,20 @@ function PluginSurfaceBody({
     target.fileSource === "local" &&
     target.entrypoint === "file" &&
     !!plugin?.builtIn &&
-    plugin.name === "markdown" &&
+    builtinName === "markdown" &&
     plugin.runOn === null &&
     plugin.activeReleaseId === view?.releaseId;
   const nativeMedia =
     target.source === "installed" &&
     !!plugin?.builtIn &&
-    plugin.name === "media" &&
+    builtinName === "media" &&
     (target.entrypoint === "file" || target.entrypoint === "preview");
   // 06 FM-02: only the Markdown plugin the server bundles may frame https
   // pages for `{% iframe %}`. A package's own manifest can't ask for it.
   const framePages =
     target.source === "installed" &&
     !!plugin?.builtIn &&
-    plugin.name === "markdown" &&
+    builtinName === "markdown" &&
     plugin.activeReleaseId === view?.releaseId;
   const grantId = view?.hostViewId ?? view?.viewId;
   useLayoutEffect(() => {
@@ -989,11 +992,12 @@ function PluginSurfaceBody({
     active = plugin?.activeReleaseId;
   const devVersion = target.source === "dev" ? active : undefined;
   const missing =
-    (target.source === "dev" ? development.isSuccess : installed.isSuccess) &&
-    (!plugin || plugin.status === "disabled");
+    (isIPad() && target.source !== "installed") ||
+    ((target.source === "dev" ? development.isSuccess : installed.isSuccess) &&
+      (!plugin || plugin.status === "disabled"));
   const unavailable =
-    (target.source === "dev" && !hasLocalRuntime()) ||
-    (plugin?.runOn === "device" && !hasLocalRuntime());
+    (target.source === "dev" && !hasProjectRuntime()) ||
+    (plugin?.runOn === "device" && !hasProjectRuntime());
   const previousRelease =
     target.source === "installed" &&
     !!view &&
@@ -1134,7 +1138,7 @@ function PluginSurfaceBody({
     target.source === "installed" &&
     (existing ? !!existing.hostViewId : plugin?.runOn === "device");
   const hasProjectFile = !!target.projectId && !!target.filePath;
-  const localRuntime = hasLocalRuntime();
+  const localRuntime = hasProjectRuntime();
   const checkDeviceFolder = needsDeviceFolderCheck({
     device,
     projectFile: hasProjectFile,
@@ -1188,6 +1192,7 @@ function PluginSurfaceBody({
   // The sidecar first discovers device entrypoints after this member allows the package.
   const unsupported =
     homeAbsent ||
+    (isIPad() && !!plugin && !iPadScreen(plugin, target)) ||
     (!!plugin && !device && !previousRelease && !hasEntry(plugin, target));
   const blocked = !!missing || unavailable || unsupported;
   useEffect(() => {
@@ -1228,7 +1233,7 @@ function PluginSurfaceBody({
     view.hostContext.member.id === session.member.id &&
     !denied &&
     (!checking ||
-      (preserve && target.entrypoint === "file" && plugin?.name !== "media"));
+      (preserve && target.entrypoint === "file" && builtinName !== "media"));
   const mountedSource =
     (!!plugin && !blocked && (!device || !!deviceRelease)) || preserve;
   const openedDevVersion =
@@ -1286,7 +1291,7 @@ function PluginSurfaceBody({
           ),
         })),
         deviceRelease ||
-          (opening.entrypoint === "global" && hasLocalRuntime()) ||
+          (opening.entrypoint === "global" && hasProjectRuntime()) ||
           opening.source === "dev" ||
           opening.fileSource === "local"
           ? (input) => localCommand("local.plugin.closeView", input)
@@ -1605,7 +1610,8 @@ function PluginSurfaceBody({
       // 06 FE-02: a project member on a desktop without the folder can link it
       // from the notice. Readers and pinned commits stay read only.
       else if (
-        hasLocalRuntime() &&
+        !isIPad() &&
+        hasProjectRuntime() &&
         target.fileSource === "remote" &&
         !target.ref &&
         view?.hostContext.file?.canComment
@@ -1618,7 +1624,7 @@ function PluginSurfaceBody({
         showPluginFileReadOnlyNotice(
           {
             kind:
-              hasLocalRuntime() || target.ref
+              hasProjectRuntime() || target.ref
                 ? "read-only"
                 : "runtime-disconnected",
           },
@@ -1628,12 +1634,13 @@ function PluginSurfaceBody({
     dirty: () => !!view?.edits.dirty,
     deleted: setDeleted,
     navigate(next) {
-      if (next !== path)
+      if (!isIPad() && next !== path)
         navigate(pluginLocation({ ...boundTarget, path: next }, name), {
           target: "current",
         });
     },
     requestModal(modal) {
+      if (isIPad()) return;
       navigate(
         pluginLocation({ ...boundTarget, modal }, plugin?.displayName ?? name),
         { target: "drawer" },
@@ -2758,6 +2765,7 @@ function PluginSurfaceBody({
   if (widget && unsupported) {
     if (
       plugin &&
+      (!isIPad() || iPadScreen(plugin, target)) &&
       fileSurfaces(plugin, target.filePath ?? "", undefined, target.source).file
     )
       return (

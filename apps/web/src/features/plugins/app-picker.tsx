@@ -8,6 +8,8 @@ import {
 import { createRoot } from "react-dom/client";
 import { callCommand } from "../../api";
 import { historyAccessChanged } from "../../history-access";
+import { iPadBuiltin } from "../../ipad/builtins.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import { canRetryPicker } from "./picker-data";
 
 type App = AppMenuApp & {
@@ -242,7 +244,9 @@ export function createAppPicker(
     void callCommand(pluginCommands.list, {}, lifetime.signal).then(
       ({ plugins }) => {
         apps = plugins
-          .filter((p) => p.status === "enabled")
+          .filter(
+            (p) => p.status === "enabled" && (!isIPad() || iPadBuiltin(p)),
+          )
           .map((p) => ({
             pluginId: p.id,
             releaseId: p.activeReleaseId,

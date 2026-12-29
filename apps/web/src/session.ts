@@ -1,3 +1,4 @@
+import { workspaceSocket } from "./ipad/native.ts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { accountCommands } from "@work-system/protocol/account";
 import { navigation } from "@work-system/protocol/account-settings";
@@ -77,7 +78,7 @@ export function useWorkspaceSession(
       lifetime.signal,
     );
     let delay = 500,
-      socket: WebSocket | undefined;
+      socket: ReturnType<typeof workspaceSocket> | undefined;
     let retry: number | undefined, warn: number | undefined;
     const refreshModels = () => {
       void client.invalidateQueries({
@@ -133,7 +134,7 @@ export function useWorkspaceSession(
       if (stream.after === 0) url.searchParams.set("from", "latest");
       const initialConnection = firstConnection;
       firstConnection = false;
-      const current = new WebSocket(url);
+      const current = workspaceSocket(url);
       socket = current;
       current.onopen = () => {
         release.open();

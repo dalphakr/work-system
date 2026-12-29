@@ -5,7 +5,7 @@ import { DataDiff } from "@work-system/ui/patterns/structured-data/data-diff";
 import { z } from "zod";
 import type { ScreenProps } from "../../feature";
 import { LoadErrorLine } from "../../load-error";
-import { hasLocalRuntime, localCommand } from "../local/client";
+import { hasProjectRuntime, localCommand } from "../local/client";
 import { DefinitionYamlDiff } from "../structured-data/definition-diff";
 import { projectKey } from "./data";
 import { dataPullDiffs } from "./data-pull-diff";
@@ -21,7 +21,7 @@ export function usePrivatePullData(
   useProjectEvents(p.session);
   const origin = useQuery({
     queryKey: [...projectKey(p), "private-pull-device", threadId, issueId],
-    enabled: !!issueId && ids.length > 0 && hasLocalRuntime(),
+    enabled: !!issueId && ids.length > 0 && hasProjectRuntime(),
     gcTime: 0,
     retry: false,
     queryFn: async () =>

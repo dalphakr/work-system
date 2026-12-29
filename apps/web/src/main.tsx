@@ -1,3 +1,5 @@
+import {lazy,Suspense} from "react";
+import { isIPad } from "./ipad/platform.ts";
 import "@work-system/ui/styles/globals.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
@@ -12,9 +14,11 @@ limitNativeContextMenu(window);
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
+const app=<Application features={featureModules} />;
+const TabletEntry=lazy(()=>import("./ipad/entry.tsx"));
 createRoot(root).render(
   <QueryClientProvider client={client}>
-    <Application features={featureModules} />
+    {isIPad()? <Suspense fallback={null}><TabletEntry>{app}</TabletEntry></Suspense>:app}
     <ExternalLinkNotices />
   </QueryClientProvider>,
 );

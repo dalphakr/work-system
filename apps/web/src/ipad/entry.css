@@ -1,0 +1,13 @@
+.ipad-access, .ipad-workspace {
+ position:relative;
+ width:100%;
+ height:100%;
+ min-height:0;
+ overflow:hidden;
+}
+.ipad-access { overflow:auto; }
+.ipad-access main {min-height:100%;}
+.ipad-access [data-slot="input"], .ipad-access button { height:44px; }
+.ipad-access [data-slot="card-title"] { font-size:18px; font-weight:500; }
+.ipad-access [data-slot="input"]:focus { outline:0; box-shadow:0 0 0 2px var(--ring); }
+.ipad-access [data-slot="input"]:focus-visible { border-color:var(--muted-foreground); }

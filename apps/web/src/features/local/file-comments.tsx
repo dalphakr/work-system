@@ -58,7 +58,7 @@ import {
 import {
   canWriteProjectFiles,
   file as documentFile,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
   msg,
@@ -135,7 +135,7 @@ export function FileComments(props: ScreenProps) {
   );
 }
 async function readSource(file: FileAddress) {
-  if (hasLocalRuntime()) {
+  if (hasProjectRuntime()) {
     try {
       return documentFile.parse(await localCommand("local.files.read", file));
     } catch (e) {

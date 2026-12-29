@@ -1,3 +1,4 @@
+import { workspaceSocket } from "../../ipad/native.ts";
 import {
   type QueryClient,
   useQuery,
@@ -184,7 +185,7 @@ function connect(subscriber: Subscriber) {
       observed = undefined;
     };
 
-    let ws: WebSocket | undefined;
+    let ws: ReturnType<typeof workspaceSocket> | undefined;
     let timer: number | undefined;
     let cursor = 0;
     let refreshTimer: number | undefined;
@@ -225,7 +226,7 @@ function connect(subscriber: Subscriber) {
       if (cursor === 0) url.searchParams.set("from", "latest");
       let awaitingStamp = first && !!stamp && cursor === 0;
       first = false;
-      ws = new WebSocket(url);
+      ws = workspaceSocket(url);
       ws.onopen = () => {
         if (closed) return;
         interrupted = false;

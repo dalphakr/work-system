@@ -14,7 +14,7 @@ import {
 } from "../projects/change-selection";
 import {
   file,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
   projectInfo,
@@ -102,7 +102,7 @@ export async function readRemoteTree(projectId: string, signal?: AbortSignal) {
   );
 }
 export async function listing(id: string) {
-  if (hasLocalRuntime())
+  if (hasProjectRuntime())
     try {
       return {
         ...tree.parse(

@@ -16,7 +16,7 @@ import {
 } from "../../frame-header";
 import { LocalDiffContent } from "../projects/local-change-diff";
 import { readLocalPatch } from "../projects/local-patch";
-import { change, hasLocalRuntime, localCommand } from "./client";
+import { change, hasProjectRuntime, localCommand } from "./client";
 
 export const runChangesLocation = z.object({
   threadId: z.uuid(),
@@ -54,7 +54,7 @@ export function RunChangesScreen(
           expectedWorkspaceId: p.session.workspace.id,
         }),
       ),
-    enabled: hasLocalRuntime(),
+    enabled: hasProjectRuntime(),
     networkMode: "always",
     retry: false,
     refetchInterval: 15000,
@@ -69,7 +69,7 @@ export function RunChangesScreen(
       />
     </FrameHeader>
   );
-  if (!hasLocalRuntime())
+  if (!hasProjectRuntime())
     return (
       <>
         {header}

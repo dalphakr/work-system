@@ -6269,6 +6269,19 @@
   },
   {
     "license": "MIT",
+    "lockDigest": "bda3dbc58988af56d60e7b64c7c6717373d997cebe95fc2d9070999912f94ba2e671fbbb248a8829c3b29c386159892c86752056a90d73d6b9eea38884676b11",
+    "name": "async-lock",
+    "notices": {
+      "AUTHORS": "0ecdb1a5bf47cb079478",
+      "LICENSE": "b61efa80a6e86b02f82f"
+    },
+    "scope": "runtime",
+    "sha256": "b50ab886f5d94c1646433cda759a2ab4222db8ab44a3dc80d5f086befa7864d9",
+    "source": "https://registry.npmjs.org/async-lock/-/async-lock-1.6.0.tgz",
+    "version": "1.6.0"
+  },
+  {
+    "license": "MIT",
     "lockDigest": "5dccfd974cfbcbdc90f6b7436b1966688e2e2477ff4fc83d84e13325cb04a97d928c28f8276d2e2bbfa57640c731ba490caefac05ef110883173fbd296c7f0e7",
     "name": "atomically",
     "notices": {
@@ -6461,6 +6474,19 @@
   },
   {
     "license": "MIT",
+    "lockDigest": "153882a4dc6dc226591c465b71b4c87198c44552029fdcaafe90c591397de7f031cc3d6768172d37b60eebcae233f80b48363bb1dacc6f2f21a1f00362ebaa38",
+    "name": "buffer",
+    "notices": {
+      "AUTHORS.md": "fe91523dfc4cdb65d7c4",
+      "LICENSE": "caf96060dc6de2af3adc"
+    },
+    "scope": "runtime",
+    "sha256": "555b6f49224afcf6b2c5a9aea7cd34a7f443f395b10532bc5580022d57aa51f5",
+    "source": "https://registry.npmjs.org/buffer/-/buffer-6.0.3.tgz",
+    "version": "6.0.3"
+  },
+  {
+    "license": "MIT",
     "lockDigest": "0dd1fcd7fccf2d54b5d445205aaded12eff19fe13396394c628a0335dcd61271616b7477341329315d54a982298d81d5fd282914a3085f53a1ee8d3a4a333fa0",
     "name": "bundle-name",
     "notices": {
@@ -6626,6 +6652,19 @@
     "sha256": "a8bcf3309162b18c914f4f2440d0a5b176e3735e0787108b3be2d4ae7f470611",
     "source": "https://registry.npmjs.org/class-variance-authority/-/class-variance-authority-0.7.1.tgz",
     "version": "0.7.1"
+  },
+  {
+    "license": "Apache-2.0",
+    "lockDigest": "6cb4a9b40cb63f4b3a854e0fcee20c2a630925213a80b5c61f5727b43bbb6d625492cbee33eed178e2bad66a3350b12b62f3fa6b5e6b9d8974cc50de7fea723f",
+    "name": "clean-git-ref",
+    "notices": {
+      "SPDX/Apache-2.0.txt": "c274f80372d90c012937",
+      "package.json": "0869d1f0055f53b0618e"
+    },
+    "scope": "runtime",
+    "sha256": "79c9965d5c4809a7dfd5114355f3f2d2cb3be0ce0e7e1de21b26bbb0af8b9064",
+    "source": "https://registry.npmjs.org/clean-git-ref/-/clean-git-ref-2.0.1.tgz",
+    "version": "2.0.1"
   },
   {
     "license": "MIT",
@@ -6854,6 +6893,18 @@
     "sha256": "32242124397140800e1238a252b4cd74669d58c81b655d9d3721789b56c1c1ff",
     "source": "https://registry.npmjs.org/cors/-/cors-2.8.6.tgz",
     "version": "2.8.6"
+  },
+  {
+    "license": "Apache-2.0",
+    "lockDigest": "44e9b308aad39cec326cf709029000e960568a3db71d57c654d2aaaab669bb264e1ea2b60b01d2be91aecadfd434dbda22311df17e48146a78321f887b520725",
+    "name": "crc-32",
+    "notices": {
+      "LICENSE": "15f4a4066e49ca29f5f5"
+    },
+    "scope": "runtime",
+    "sha256": "997be573c3d33817c9e01aba3f4f71ad2ad425f375e846e39f0d0e8b3b24c657",
+    "source": "https://registry.npmjs.org/crc-32/-/crc-32-1.2.2.tgz",
+    "version": "1.2.2"
   },
   {
     "license": "MIT",
@@ -7157,6 +7208,18 @@
   },
   {
     "license": "MIT",
+    "lockDigest": "696df9c9933a05bff8a099599dc307d8b0a866d2574d1c444b5eef137868462a305369161da24a1644810e70d1f9c9bd27ef5085799113221fbf4a638bd7a309",
+    "name": "decompress-response",
+    "notices": {
+      "license": "1529f88b367509508712"
+    },
+    "scope": "runtime",
+    "sha256": "d57e4c5b047bcea4c47cb4cabc14f360d3399389a14ef5a7ce524d181d2a3b4f",
+    "source": "https://registry.npmjs.org/decompress-response/-/decompress-response-6.0.0.tgz",
+    "version": "6.0.0"
+  },
+  {
+    "license": "MIT",
     "lockDigest": "5b3331de65bdf1237ece7de181e99fe0ecdd9b23618612b3e40cb4a547d088c4377b583ec664c95a9fe929dc0a55785d4a4004188233a9eb96acbde657f0176c",
     "name": "dedent",
     "notices": {
@@ -7310,6 +7373,19 @@
     "sha256": "aed0b5ba97cc3aba851946766b1e4804e92a0d3b2051e047eed4e8bf508ecd5f",
     "source": "https://registry.npmjs.org/devlop/-/devlop-1.1.0.tgz",
     "version": "1.1.0"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "892abc9e03ceb742b9dc0e9e56be1de4a9fa18daccda7419b42ef8d29cc8ae21ed9f8a4e436972cc45d0301795716111374c9eedf841b24f4f6cb2d03a7531fe",
+    "name": "diff3",
+    "notices": {
+      "diff3.js": "a29a4e3b38aaf57dfe82",
+      "onp.js": "f043a08344db7241e399"
+    },
+    "scope": "runtime",
+    "sha256": "1abdd1d1104c38e7cb5d9f7db1dbff27ae8e2b5a259e7f7d6bb885f5528b3f07",
+    "source": "https://registry.npmjs.org/diff3/-/diff3-0.0.3.tgz",
+    "version": "0.0.3"
   },
   {
     "license": "BSD-3-Clause",
@@ -8712,6 +8788,18 @@
     "version": "0.7.3"
   },
   {
+    "license": "BSD-3-Clause",
+    "lockDigest": "75ccaa843bd7d42e3a95765c56a0a92be16d31141574830debf0dfe63b36ce8b94b2a1bb23ab05c62b480beeca60adbd29d5ce2c776ef732f8b059e85509ea68",
+    "name": "ieee754",
+    "notices": {
+      "LICENSE": "9d78a7400453b7f19223"
+    },
+    "scope": "runtime",
+    "sha256": "8ef14b9b397e339db89db97881fb714f49319d8f0eb1275901f45567b28f9dac",
+    "source": "https://registry.npmjs.org/ieee754/-/ieee754-1.2.1.tgz",
+    "version": "1.2.1"
+  },
+  {
     "license": "MIT",
     "lockDigest": "86c053354a904c3c245ad71d608da2d3a63f9d4044b0d10324a8d676280bbde832f240ee2404bcb91969924710a721172f467fa630f2e4706632344227682afa",
     "name": "ignore",
@@ -9166,6 +9254,18 @@
     "sha256": "ee061ea130b299fbbd08805d17cb361e88cc3ba2ffc7f412e0f4512481462811",
     "source": "https://registry.npmjs.org/isexe/-/isexe-3.1.5.tgz",
     "version": "3.1.5"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "1f37b55a279030ebaf56cac6d44228f0a3f55c9be14124efa122cf2d24132bdc92801cd67d070e4efbd903f0cb793b4a3e9e6e01f5304a66496715aca8143772",
+    "name": "isomorphic-git",
+    "notices": {
+      "LICENSE.md": "526c461610c029bc7ebb"
+    },
+    "scope": "runtime",
+    "sha256": "64908c2f275c44f5711f6cfd97b7afda3e2eb15dc21cff497df334b503420e41",
+    "source": "https://registry.npmjs.org/isomorphic-git/-/isomorphic-git-1.46.0.tgz",
+    "version": "1.46.0"
   },
   {
     "license": "MIT",
@@ -10537,6 +10637,18 @@
   },
   {
     "license": "MIT",
+    "lockDigest": "cf4c9623ee050ebaf0792f199ade048f91dd266932d79f8bd9ee96827dfe88ae5f5b36fa4f77e1345ab6f8c79345bd3ae1ce96af837fc2fd03cd04e33731cd19",
+    "name": "mimic-response",
+    "notices": {
+      "license": "1529f88b367509508712"
+    },
+    "scope": "runtime",
+    "sha256": "321e9b7c155cd47183de9d9cdbd6c37bca8187e15b11a42443883330c063dd54",
+    "source": "https://registry.npmjs.org/mimic-response/-/mimic-response-3.1.0.tgz",
+    "version": "3.1.0"
+  },
+  {
+    "license": "MIT",
     "lockDigest": "23d8f0327d3b4b2fc8c0e8f7cd59158a4d894ef8296b29036448a02fa471e8df4b6cccb0c1448cb71113fbb955a032cb7773b7217c09c2fbae9ecf1407f1de02",
     "name": "min-indent",
     "notices": {
@@ -10570,6 +10682,19 @@
     "sha256": "350a76c115b393c19d24654834261e5dc9f0e8cc5e08f3937fa80140f3e4ce83",
     "source": "https://registry.npmjs.org/minimist/-/minimist-1.2.8.tgz",
     "version": "1.2.8"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "d683e37ee2d06b671aa2b25433c1d5f251a0582734aaa00ed4c36ffe4d391b8aac966b27755ff959d359aea0a2caa8b3df0a2189ad888f607bc360ebeff232ac",
+    "name": "minimisted",
+    "notices": {
+      "SPDX/MIT.txt": "77361b97446d3e66ccbe",
+      "package.json": "cca0274002b420c46f5a"
+    },
+    "scope": "runtime",
+    "sha256": "9ea43abfc0b769c3c7e3d7628838c1516e52a07614616d63028b163d2ecf46f6",
+    "source": "https://registry.npmjs.org/minimisted/-/minimisted-2.0.1.tgz",
+    "version": "2.0.1"
   },
   {
     "license": "BlueOak-1.0.0",
@@ -10983,6 +11108,20 @@
     "version": "2.2.0"
   },
   {
+    "license": "(MIT AND Zlib)",
+    "lockDigest": "e212c1f0fcb8cd971ee6ce3277d5f3a29ab056fff218d855d4197c353982ab5efadc778adbe130553bfe95e19e2f5dc39e1db07dbaa8c153d70883b4cf8b5a63",
+    "name": "pako",
+    "notices": {
+      "LICENSE": "9bce71206bb197a44eea",
+      "SPDX/Zlib.txt": "93bbf912f82f210f3f67",
+      "lib/zlib/deflate.js": "4125652cdbd6fdba9b60"
+    },
+    "scope": "runtime",
+    "sha256": "0d4028dc0352a740c30cbfd772917f2744986d42bfa0b06ec7642bffe7ad3941",
+    "source": "https://registry.npmjs.org/pako/-/pako-1.0.11.tgz",
+    "version": "1.0.11"
+  },
+  {
     "license": "MIT",
     "lockDigest": "186d804185a82e02fcefb81020a7913c63b5c45f7e786d6e8c86f9b284b980fbcb435cb6a3c14bf74c3641635d7fd237eb5329a7bef6e9cfa58f7534a8ad6e1b",
     "name": "parse-entities",
@@ -11317,6 +11456,18 @@
     "sha256": "697b463be3cdbd9ffc8f4194fd5019a69ddf95875fb703d78b2b115cc9e740a8",
     "source": "https://registry.npmjs.org/picomatch/-/picomatch-4.0.7.tgz",
     "version": "4.0.7"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "b81f3490115bfed7ddebc6d595e1bd4f9186b063e326b2c05294793d922b8419c86914d0463a9d252b082a438fe8e00815b8fb18eadcb9d739a4d8d9fa0795da",
+    "name": "pify",
+    "notices": {
+      "license": "c9808a775260db5602f6"
+    },
+    "scope": "runtime",
+    "sha256": "8a7f5d035664b819be5102bb93c8d5f63e067dfc5a8638f6f853d87678906b4b",
+    "source": "https://registry.npmjs.org/pify/-/pify-4.0.1.tgz",
+    "version": "4.0.1"
   },
   {
     "license": "MIT",
@@ -12553,6 +12704,30 @@
     "sha256": "9d3b58a811ecf6a641537387289274cd14f5bb912a27e4f1f2a74182bca8b795",
     "source": "https://registry.npmjs.org/signal-exit/-/signal-exit-4.1.0.tgz",
     "version": "4.1.0"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "71216d00fb518658efebd20ad214d5650f8e7c4f6778f8bfaed266c395231de57256ba04a895cfd6c173b4a532d6a53ec6fcf7bbfb1f6092daf78edbee700dd9",
+    "name": "simple-concat",
+    "notices": {
+      "LICENSE": "df12b5d07fbd3cf2891a"
+    },
+    "scope": "runtime",
+    "sha256": "6afccb749cab9f33158ad30a51797a8e7e7b4cc7e09151d5537c6dcd8882763e",
+    "source": "https://registry.npmjs.org/simple-concat/-/simple-concat-1.0.1.tgz",
+    "version": "1.0.1"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "6ebbfba795a01f48e6409af56430df2833927965a0f8e572a46f7d03fe6f6063ea27aa7189a1cbcbc9f1b458c103ba0c6b4d5e6c0f607e1d6e30216a3ae5f1bc",
+    "name": "simple-get",
+    "notices": {
+      "LICENSE": "df12b5d07fbd3cf2891a"
+    },
+    "scope": "runtime",
+    "sha256": "f902a1ee61bb7c404b631914833ddcd480dfc20350b275a7e72d45c589459754",
+    "source": "https://registry.npmjs.org/simple-get/-/simple-get-4.0.1.tgz",
+    "version": "4.0.1"
   },
   {
     "license": "MIT",

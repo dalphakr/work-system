@@ -29,7 +29,7 @@ import {
   frameLayouts,
   useFramePlacement,
 } from "../../frame-header";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { projectKey } from "../projects/data";
 import { dataRequestId } from "../projects/data-apply";
 import {
@@ -109,14 +109,14 @@ function DeviceChanges(p: ScreenProps) {
             ));
       if (!branch) return null;
       if (retained) {
-        if (!hasLocalRuntime()) return null;
+        if (!hasProjectRuntime()) return null;
         if (!(await retainedThread(p.command, branch, signal))) return null;
       }
       const issue =
         !retained && branch !== "original"
           ? await p.command(issueCommands.get, { threadId: branch }, signal)
           : undefined;
-      if (!hasLocalRuntime())
+      if (!hasProjectRuntime())
         return { branch, database, groups: [], elsewhere: true };
       const { changes, pendingApplies, hash, recordedRowNames } =
         await deviceSnapshot(deviceScope(p.session, database.id, branch));

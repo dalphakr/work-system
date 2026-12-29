@@ -19,7 +19,7 @@ import type { ScreenLocation, SidebarProps } from "../../feature";
 import { locationUrl } from "../../location-link";
 import {
   connectProjectFolder,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
 } from "../local/client";
@@ -73,7 +73,7 @@ export function useHomeProjectActions(
   p: SidebarProps,
   projects: readonly Project[],
 ) {
-  const desktop = hasLocalRuntime(),
+  const desktop = hasProjectRuntime(),
     action = useAction(p);
   useProjectEvents(p.session);
   // Only the device folder is polled, for a branch switched outside the app.

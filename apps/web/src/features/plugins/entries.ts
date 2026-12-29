@@ -3,11 +3,12 @@ import type {
   pluginOpenResult,
 } from "@work-system/protocol/plugins";
 import type { z } from "zod";
+import { iPadBuiltin, iPadScreen } from "../../ipad/builtins.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import { type PluginTarget, pluginTarget } from "./location.ts";
 
 type PluginItem = z.output<typeof pluginItem>;
 
-type Metadata = Pick<PluginItem, "fileTypes" | "entrypoints" | "runOn">;
 // A File entrypoint can run an opening tool. Its host grant identifies the
 // document independently of the tool's result or anything sent by the guest.
 export function isProjectFileScreen(
@@ -34,11 +35,13 @@ export function isProjectFileScreen(
  * The device rejects a view it doesn't provide when it opens (PE-09).
  */
 export function fileSurfaces(
-  plugin: Metadata,
+  plugin: PluginItem,
   path: string,
   kind?: "file" | "folder",
   source: PluginTarget["source"] = "installed",
 ) {
+  if (isIPad() && (source !== "installed" || !iPadBuiltin(plugin)))
+    return { file: false, preview: false };
   const name = path.split("/").at(-1) ?? "",
     dot = name.lastIndexOf(".");
   if (dot < 1) return { file: false, preview: false };
@@ -60,7 +63,12 @@ export function fileSurfaces(
   const file = registered && matches("file");
   return { file, preview: file && matches("preview") };
 }
-export function hasEntry(plugin: Metadata, target: PluginTarget) {
+export function hasEntry(plugin: PluginItem, target: PluginTarget) {
+  if (
+    isIPad() &&
+    (target.source !== "installed" || !iPadScreen(plugin, target))
+  )
+    return false;
   if (target.attachmentId) {
     // The server resolves the attachment name, extension and read scope when opening.
     return (
@@ -96,7 +104,7 @@ export type FileResource = Pick<
 
 /** Resolve both surfaces from the workspace registration chosen for this file. */
 export function pluginFileViews(
-  plugin: Pick<PluginItem, "status" | "id"> & Metadata,
+  plugin: PluginItem,
   resource: FileResource,
   source: PluginTarget["source"] = "installed",
 ): { file: PluginTarget; preview?: PluginTarget } | undefined {
