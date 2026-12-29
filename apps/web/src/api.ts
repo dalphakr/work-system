@@ -9,6 +9,7 @@ import type { z } from "zod";
 import { deviceInput } from "./device.ts";
 import { allowIPadCommand, filterIPadCommandResult } from "./ipad/builtins.ts";
 import { isIPad } from "./ipad/platform.ts";
+import { tabletRequestSignal } from "./ipad/session-requests.ts";
 
 export class CommandError extends Error {
   readonly code: string;
@@ -66,6 +67,7 @@ export async function requestCommand(
   input: unknown = {},
   signal?: AbortSignal,
 ): Promise<unknown> {
+  signal = tabletRequestSignal(signal);
   if (isIPad() && !allowIPadCommand(name, input))
     throw new CommandError(
       "forbidden",

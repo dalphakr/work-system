@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
 import { registerBranchSave } from "../src/features/projects/branch-save.ts";
 import {
   planTabletAddress,
@@ -330,4 +332,79 @@ test("a registration moved during confirmation cannot inherit a stale link and p
     WorkspaceSaveBlocked,
   );
   assert.equal(calls.length, 2);
+});
+
+test("a failed selection preserves active requests and a committed change retires both transports", async (t) => {
+  const server = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    mode: "ipad",
+    configFile: false,
+    logLevel: "error",
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+    appType: "custom",
+  });
+  t.after(() => server.close());
+  const { installWorkspaceBridge: install } = await server.ssrLoadModule(
+    "/src/ipad/registrations.ts",
+  );
+  const { requestCommand } = await server.ssrLoadModule("/src/api.ts");
+  const { tabletRequest } = await server.ssrLoadModule("/src/ipad/git/disk.ts");
+  const { visibleReadSignal } = await server.ssrLoadModule(
+    "/src/ipad/session-requests.ts",
+  );
+  globalThis.window = Object.assign(new EventTarget(), { clearTimeout });
+  globalThis.document = new EventTarget();
+  const sent = new Map();
+  let refuse = true;
+  t.mock.method(globalThis, "fetch", async (path, { signal }) => {
+    if (path === "/__ipad/registrations")
+      return Response.json({ value: snapshot });
+    if (path === "/__ipad/choose") {
+      assert.equal(visibleReadSignal().aborted, true);
+      assert.equal(signal.aborted, false);
+      return refuse
+        ? Response.json(
+            { error: { code: "busy", message: "Busy." } },
+            { status: 409 },
+          )
+        : Response.json({ value: { ...snapshot, active: second.id } });
+    }
+    sent.set(path, signal);
+    return Response.json({ value: {} });
+  });
+  const bridge = install({ manage() {}, changed() {}, add() {} });
+  t.after(() => {
+    bridge.stop();
+    delete globalThis.window;
+    delete globalThis.document;
+  });
+  await bridge.refresh();
+  const caller = new AbortController();
+  await tabletRequest("checkout", {}, caller.signal);
+  await requestCommand("channel.list", {});
+  const file = sent.get("/__ipad/checkout");
+  const list = sent.get("/api/commands/channel.list");
+  await assert.rejects(bridge.choose({ id: second.id }, second), {
+    code: "busy",
+  });
+  assert.equal(visibleReadSignal().aborted, false);
+  assert.equal(file.aborted, false);
+  assert.equal(list.aborted, false);
+  const one = new AbortController();
+  await requestCommand("projects.list", {}, one.signal);
+  one.abort();
+  assert.equal(sent.get("/api/commands/projects.list").aborted, true);
+  assert.equal(list.aborted, false);
+  refuse = false;
+  await bridge.choose({ id: second.id }, second);
+  assert.equal(caller.signal.aborted, false);
+  assert.equal(file.aborted, true);
+  assert.equal(list.aborted, true);
+  assert.equal(visibleReadSignal().aborted, true);
+  await assert.rejects(requestCommand("unread.getSummary", {}), {
+    name: "AbortError",
+  });
+  await assert.rejects(tabletRequest("journal", {}), { name: "AbortError" });
+  assert.equal(sent.size, 3);
 });

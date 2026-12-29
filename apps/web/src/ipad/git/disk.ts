@@ -1,6 +1,7 @@
 import { Buffer } from "buffer/index.js";
 import type { HttpClient } from "isomorphic-git";
 import { LocalCommandError } from "../../features/local/client.ts";
+import { tabletRequestSignal } from "../session-requests.ts";
 
 // isomorphic-git's browser entry point uses the Buffer API. Keep this polyfill
 // confined to the lazy iPad module, never a window belonging to a guest.
@@ -49,7 +50,7 @@ export async function tabletRequest<T>(
     headers: { "Content-Type": "application/json" },
     redirect: "error",
     credentials: "same-origin",
-    signal,
+    signal: tabletRequestSignal(signal),
   });
   const data = (await response.json()) as NativeReply<T>;
   if ("error" in data)
@@ -206,7 +207,7 @@ export function tabletGitHttp(
       if (body) for await (const part of body) parts.push(part);
       const response = await fetch("/__ipad/git", {
         method: "POST",
-        signal: signal ?? gitSignal,
+        signal: tabletRequestSignal(signal ?? gitSignal),
         credentials: "same-origin",
         redirect: "error",
         headers: { "Content-Type": "application/json" },

@@ -7,7 +7,7 @@ import { layoutKey, removeStorage } from "../storage.ts";
 import { sameRegistration } from "../unread.ts";
 import { tabletRequest } from "./git/disk.ts";
 import { padAction } from "./native.ts";
-import { stopVisibleReads } from "./reading.ts";
+import { retireTabletDocument, stopVisibleReads } from "./session-requests.ts";
 import { WorkspaceSaveBlocked } from "./workspace-save-blocked.ts";
 
 export type Saved = RegistrationIdentity & {
@@ -124,7 +124,10 @@ export function installWorkspaceBridge(actions: {
       if (replacesDocument && (!target || target.id === selected))
         restoreReads = stopVisibleReads();
       const result = await run();
-      if (replacesDocument?.(result)) restoreReads = undefined;
+      if (restoreReads && replacesDocument?.(result)) {
+        restoreReads = undefined;
+        retireTabletDocument();
+      }
       return result;
     } finally {
       restoreReads?.();
@@ -346,6 +349,10 @@ export function installWorkspaceBridge(actions: {
       return verifyRegistration(row, candidate);
     },
   };
+  function leaving(event: PageTransitionEvent) {
+    if (!event.persisted) retireTabletDocument();
+  }
+  window.addEventListener("pagehide", leaving);
   window.workSystemWorkspaces = bridge;
   window.addEventListener("work-system:workspace-unread-ready", start);
   window.addEventListener("work-system:workspace-unread-stop", pause);
@@ -365,6 +372,7 @@ export function installWorkspaceBridge(actions: {
       }
     },
     stop() {
+      window.removeEventListener("pagehide", leaving);
       lifetime.abort();
       pause();
       window.removeEventListener("work-system:workspace-unread-ready", start);

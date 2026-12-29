@@ -106,7 +106,15 @@ test("a cold link waits for Add, a warm handoff preserves drafts, and a signed-o
     .first();
   const draft = "Recheck the release notes after the handoff.";
   const problems: string[] = [];
-  page.on("pageerror", (e) => problems.push(e.name));
+  page.on("pageerror", (e) => {
+    // WebKit places the requested origin in the error name. Report only the
+    // local command, never an account link or its full URL.
+    const route =
+      /\/(?:api\/commands|__ipad)\/([a-zA-Z.]+)\s+due to access control checks/.exec(
+        e.message,
+      );
+    problems.push(route ? `Blocked request to ${route[1]}` : e.name);
+  });
   const delayedRead = Promise.withResolvers<void>();
   let sent = false;
   try {

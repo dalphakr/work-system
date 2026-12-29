@@ -129,7 +129,7 @@ import {
 import { useFrameToastManager } from "../../frame-toast";
 import { useTabletReadingAnchor } from "../../ipad/chat.ts";
 import { isIPad } from "../../ipad/platform.ts";
-import { visibleReadSignal } from "../../ipad/reading.ts";
+import { visibleReadSignal } from "../../ipad/session-requests.ts";
 import { LoadErrorEmpty, LoadErrorLine } from "../../load-error";
 import { LocationLink, locationUrl } from "../../location-link";
 import { createUuid } from "../../uuid";
