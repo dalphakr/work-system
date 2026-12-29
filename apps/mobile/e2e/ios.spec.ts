@@ -234,7 +234,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     false,
   );
   const received = c.listReplies.output.parse(
-    await scenario.guest(c.listReplies.name, { threadId: scenario.timelineId }),
+    await scenario.guest(c.listReplies.name, { threadId: scenario.spacingId }),
   );
   expect(
     received.threads.filter(
@@ -259,6 +259,10 @@ test("the native iPhone app talks to the same workspace as Android", async ({
   ).toMatchObject([
     { isPrivate: true, sendToChannel: false, authorId: scenario.memberId },
   ]);
+  const publicTimeline = c.listReplies.output.parse(
+    await scenario.guest(c.listReplies.name, { threadId: scenario.timelineId }),
+  );
+  expect(publicTimeline.threads).toHaveLength(0);
   expect(received.threads.some((row) => row.body === privateReply)).toBe(false);
   const feed = c.listThreads.output.parse(
     await scenario.owner(c.listThreads.name, { channelId: scenario.channelId }),

@@ -86,6 +86,7 @@ export interface Scenario {
   channelId: string;
   threadId: string;
   timelineId: string;
+  spacingId: string;
   replyId: string;
   directId: string;
   database: string;
@@ -505,10 +506,12 @@ export const test = base.extend<{ scenario: Scenario }>({
       const timelineId = (
         await message(owner, "Can you review the timeline before Friday?")
       ).id;
-      await message(
-        guest,
-        "Spacing tokens are updated. Dark mode screenshots are in #design-review.",
-      );
+      const spacingId = (
+        await message(
+          guest,
+          "Spacing tokens are updated. Dark mode screenshots are in #design-review.",
+        )
+      ).id;
       const directId = (await owner(chat.openDirect.name, { memberId: peerId }))
         .id;
       await message(guest, "Are we ready for the review?", {
@@ -634,6 +637,7 @@ export const test = base.extend<{ scenario: Scenario }>({
         channelId,
         threadId,
         timelineId,
+        spacingId,
         replyId,
         directId,
         database,
