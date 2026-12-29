@@ -2,6 +2,8 @@
 
 Open your workspace, edit a project, and send a pull request from an iPad. The iPad app uses the desktop workspace, including its app rail, tabs, side-by-side views, and review tools. Git and the working files live on the iPad. An existing Work System server handles shared work. You can use the app without pairing a computer.
 
+![A project channel and its thread open side by side in Work System for iPad](screenshots/channel-and-thread.png)
+
 ## Join a workspace
 
 1. Open **Work System** and enter the workspace HTTPS address, or paste an invitation link. For a local server, confirm the HTTP warning only on a network you trust.
