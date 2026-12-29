@@ -15,9 +15,11 @@ export function tabletLayout(width: number, height: number, split: boolean) {
   return {
     portrait,
     columns,
-    narrow: width < 1024 || (split && columns && width < sidebarWidth + splitWidth),
+    narrow:
+      width < 1024 || (split && columns && width < sidebarWidth + splitWidth),
     railFits: width >= railWidth + paneWidth + paneInset,
-    sidebarLimit: split && columns ? width - splitWidth : width - paneWidth - paneInset,
+    sidebarLimit:
+      split && columns ? width - splitWidth : width - paneWidth - paneInset,
     singlePane: split && !columns && height < 740,
   };
 }
@@ -28,21 +30,26 @@ export function tabletViewport() {
   const visual = window.visualViewport;
   return {
     width: window.innerWidth,
-    height: visual?.scale === 1 && visual.height > 0
-      ? Math.min(window.innerHeight, visual.height)
-      : window.innerHeight,
+    height:
+      visual?.scale === 1 && visual.height > 0
+        ? Math.min(window.innerHeight, visual.height)
+        : window.innerHeight,
   };
 }
 
 export function useTabletLayout(split: boolean) {
-  const [size, setSize] = useState(() => isIPad() ? tabletViewport() : undefined);
+  const [size, setSize] = useState(() =>
+    isIPad() ? tabletViewport() : undefined,
+  );
   useLayoutEffect(() => {
     if (!isIPad()) return;
     const root = document.documentElement;
     const update = () => {
       const next = tabletViewport();
       root.style.setProperty("--ipad-viewport", `${next.height}px`);
-      setSize((prev) => prev?.width === next.width && prev.height === next.height ? prev : next);
+      setSize((prev) =>
+        prev?.width === next.width && prev.height === next.height ? prev : next,
+      );
     };
     update();
     window.addEventListener("resize", update);
@@ -61,6 +68,58 @@ export function useTabletLayout(split: boolean) {
 export function selectedPaneLayout(state: Layout, tab: MainTab): Layout {
   return {
     ...state,
-    tabs: state.tabs.map((item) => item === tab ? { ...item, panes: [item.selected] } : item),
+    tabs: state.tabs.map((item) =>
+      item === tab ? { ...item, panes: [item.selected] } : item,
+    ),
+  };
+}
+
+/** Fade only the scroll distance still available beyond an edge. */
+export function watchTabletEdges() {
+  const horizontal =
+    '.ws-tab-scroll, .ws-floats, [role="tablist"][aria-label="Frame"]';
+  const vertical = '[data-slot="menu-list"], [data-slot="settings-body"]';
+  const cleanup: (() => void)[] = [];
+  // Settings mounts in a portal after the workspace commits.
+  const ready = requestAnimationFrame(() => {
+    for (const el of document.querySelectorAll<HTMLElement>(
+      `${horizontal}, ${vertical}`,
+    )) {
+      const across = el.matches(horizontal);
+      const update = () => {
+        const start = across ? el.scrollLeft : el.scrollTop;
+        const range = across
+          ? el.scrollWidth - el.clientWidth
+          : el.scrollHeight - el.clientHeight;
+        el.style.setProperty(
+          "--ipad-fade-start",
+          `${Math.max(0, Math.min(across ? 14 : 15, start))}px`,
+        );
+        el.style.setProperty(
+          "--ipad-fade-end",
+          `${Math.max(0, Math.min(across ? 22 : 15, range - start))}px`,
+        );
+      };
+      const resize = new ResizeObserver(update);
+      const observe = () => {
+        resize.disconnect();
+        resize.observe(el);
+        for (const child of el.children) resize.observe(child);
+        update();
+      };
+      const added = new MutationObserver(observe);
+      added.observe(el, { childList: true });
+      observe();
+      el.addEventListener("scroll", update);
+      cleanup.push(() => {
+        el.removeEventListener("scroll", update);
+        added.disconnect();
+        resize.disconnect();
+      });
+    }
+  });
+  return () => {
+    cancelAnimationFrame(ready);
+    for (const stop of cleanup) stop();
   };
 }

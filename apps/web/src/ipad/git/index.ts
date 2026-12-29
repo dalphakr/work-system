@@ -13,7 +13,7 @@ const locks=new Map<string, Promise<void>>();
 // Only one writer may replace a work tree or move HEAD at a time. One tab's
 // late save must observe the other tab's new revision before checking its own.
 export async function withTabletRepo<T>(
- projectId:string,run:(repo:Repo)=>Promise<T>,signal?:AbortSignal
+ projectId:string,run:(repo:Repo)=>Promise<T>,signal?:AbortSignal,folder?:{method:"clone"|"existing";grantId:string}
 ):Promise<T>{
  if(!projectId) throw new LocalCommandError("invalid_input","Choose a project.");
  const before=locks.get(projectId) ?? Promise.resolve();
@@ -23,11 +23,18 @@ export async function withTabletRepo<T>(
  await before;
  try {
   signal?.throwIfAborted();
-  const access=await tabletRequest<RepositoryAccess>("checkout",{projectId},signal);
+  const access=await tabletRequest<RepositoryAccess>("checkout",{projectId,folder},signal);
   if(access.identity.projectId!==projectId || !access.lease)
     throw new LocalCommandError("forbidden","This working copy belongs to another project.");
   const repo:Repo={...access,dir:"/repo",fs:tabletDisk(access.lease,signal), http:tabletGitHttp(access,signal)};
-  return await run(repo);
+  if(!folder && await hasRepository(repo)){
+    await requireRepository(repo);
+    const {recover}=await import("./ops/transaction.ts");
+    await recover(repo);
+  }
+  const result=await run(repo);
+  if(folder) await tabletRequest("folder",{lease:repo.lease},signal);
+  return result;
  }finally{
   finish();
   if(locks.get(projectId)===next)locks.delete(projectId);

@@ -1,3 +1,4 @@
+import { accountCommands } from "@work-system/protocol/account";
 import {
   createToastManager,
   Toaster,
@@ -12,7 +13,12 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import { failureReason } from "../../action-failure";
+import { callCommand } from "../../api";
+import type { Session } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
+import { account } from "../../ipad/repository/identity";
 import { createUuid } from "../../uuid";
+import { saveBeforeBranchSwitch } from "../projects/branch-save";
 import {
   chooseLocalFolder,
   LocalCommandError,
@@ -20,6 +26,12 @@ import {
   msg,
   type Project,
 } from "./client";
+
+type Options = {
+  existingOnly?: boolean;
+  signal?: AbortSignal;
+  session?: Session;
+};
 
 function errorFor(error: unknown, path: string): LinkLocalFolderError {
   if (error instanceof LocalCommandError) {
@@ -31,6 +43,11 @@ function errorFor(error: unknown, path: string): LinkLocalFolderError {
   }
   return { kind: "git", message: msg(error) };
 }
+function defaultChoice(method: LinkLocalFolderMethod) {
+  return isIPad() && method === "clone"
+    ? { grantId: "ipad-documents", path: "On My iPad / Work System" }
+    : null;
+}
 function Picker({
   project,
   initial,
@@ -38,17 +55,26 @@ function Picker({
   options,
   connected,
   finish,
+  identity,
 }: {
+  identity?: ReturnType<typeof account>;
   project: Project;
   initial: LinkLocalFolderMethod;
   afterCreate: boolean;
-  options?: { existingOnly?: boolean; signal?: AbortSignal };
+  options?: Options;
   connected: <T>(run: () => Promise<T>) => Promise<T>;
   finish: (linkedPath: string | null) => void;
 }) {
+  function invoke(name: string, fields: object) {
+    return localCommand(
+      name,
+      identity ? { ...fields, ...identity, projectId: project.id } : fields,
+      identity && name !== "local.cancelClone" ? options?.signal : undefined,
+    );
+  }
   const [method, setMethod] = useState(initial),
     [choice, setChoice] = useState<{ grantId: string; path: string } | null>(
-      null,
+      defaultChoice(initial),
     ),
     [error, setError] = useState<LinkLocalFolderError>(),
     [percent, setPercent] = useState<number>(),
@@ -60,7 +86,7 @@ function Picker({
     const stop = () => {
       closed.current = true;
       if (current.current)
-        void localCommand("local.cancelClone", {
+        void invoke("local.cancelClone", {
           taskId: current.current,
         }).catch(() => {});
       finish(null);
@@ -83,7 +109,7 @@ function Picker({
       if (!grant || closed.current) return;
       const { path } = z
         .object({ path: z.string() })
-        .parse(await localCommand("local.folder.grantInfo", grant));
+        .parse(await invoke("local.folder.grantInfo", grant));
       if (!closed.current) setChoice({ ...grant, path });
     } catch (e) {
       if (!closed.current) setError(errorFor(e, ""));
@@ -99,7 +125,7 @@ function Picker({
       current.current = taskId;
       setPercent(0);
       timer = setInterval(() => {
-        void localCommand("local.cloneProgress", { taskId })
+        void invoke("local.cloneProgress", { taskId })
           .then((v) => {
             const n = z
               .object({ percent: z.number().optional() })
@@ -110,8 +136,16 @@ function Picker({
       }, 250);
     }
     try {
+      if (identity) {
+        await saveBeforeBranchSwitch({
+          workspaceId: identity.expectedWorkspaceId,
+          memberId: identity.expectedMemberId,
+          projectId: project.id,
+        });
+        if (closed.current) return;
+      }
       await connected(() =>
-        localCommand("local.connectFolder", {
+        invoke("local.connectFolder", {
           projectId: project.id,
           name: project.name,
           repository: project.repository,
@@ -133,7 +167,7 @@ function Picker({
         const stopped =
           e instanceof LocalCommandError && e.code === "cancelled";
         setError(stopped ? undefined : errorFor(e, choice.path));
-        setChoice(null);
+        setChoice(defaultChoice(method));
       }
     } finally {
       clearInterval(timer);
@@ -148,7 +182,7 @@ function Picker({
     if (closed.current) return;
     closed.current = true;
     if (current.current)
-      void localCommand("local.cancelClone", { taskId: current.current }).catch(
+      void invoke("local.cancelClone", { taskId: current.current }).catch(
         () => {},
       );
     finish(null);
@@ -156,7 +190,7 @@ function Picker({
   function cancel() {
     if (current.current) {
       const taskId = current.current;
-      void localCommand("local.cancelClone", { taskId }).then(
+      void invoke("local.cancelClone", { taskId }).then(
         () => {
           // Right after creating the project, Cancel during a clone stops only the clone (LF-09).
           if (!afterCreate) close();
@@ -177,13 +211,16 @@ function Picker({
   return (
     <LinkLocalFolderDialog
       open
+      device={isIPad() ? "iPad" : undefined}
       afterCreate={afterCreate}
       projectName={project.name}
       repository={project.repository}
       method={method}
       existingOnly={options?.existingOnly}
       clonePath={
-        choice && method === "clone" ? `${choice.path}/${name}` : undefined
+        choice && method === "clone"
+          ? `${choice.path}${isIPad() ? " / " : "/"}${name}`
+          : undefined
       }
       existingPath={choice && method === "existing" ? choice.path : undefined}
       cloneProgress={percent}
@@ -191,7 +228,7 @@ function Picker({
       onMethodChange={(m) => {
         if (busy || (m === "clone" && options?.existingOnly)) return;
         setMethod(m);
-        setChoice(null);
+        setChoice(defaultChoice(m));
         setError(undefined);
       }}
       onChooseFolder={() => void choose()}
@@ -204,14 +241,21 @@ function Picker({
     />
   );
 }
-export function showLinkFolder(
+export async function showLinkFolder(
   project: Project,
   method: LinkLocalFolderMethod,
   afterCreate = false,
   connected: <T>(run: () => Promise<T>) => Promise<T> = (run) => run(),
-  options?: { existingOnly?: boolean; signal?: AbortSignal },
+  options?: Options,
 ) {
   if (options?.signal?.aborted) return Promise.resolve(false);
+  const identity = isIPad()
+    ? account(
+        options?.session ??
+          (await callCommand(accountCommands.getSession, {}, options?.signal)),
+      )
+    : undefined;
+  if (options?.signal?.aborted) return false;
   const element = document.createElement("div");
   document.body.append(element);
   const root = createRoot(element);
@@ -242,6 +286,7 @@ export function showLinkFolder(
       <Toaster toastManager={notices}>
         <Picker
           project={project}
+          identity={identity}
           initial={method}
           afterCreate={afterCreate}
           options={options}

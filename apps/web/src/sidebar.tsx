@@ -68,6 +68,9 @@ import type { Edit } from "./frame";
 import { historySteps } from "./history-access";
 import { HistoryButton } from "./history-button";
 import { WorkspaceHome } from "./home-menu";
+import { iPadBuiltin } from "./ipad/builtins";
+import { tabletLayout, tabletViewport } from "./ipad/shell";
+import { TabletAgentNavigation } from "./ipad/shell-navigation";
 import {
   activeTab,
   clearHistory,
@@ -81,8 +84,6 @@ import {
   type SidebarMode,
   selectApp,
 } from "./layout";
-import { iPadBuiltin } from "./ipad/builtins";
-import { tabletLayout, tabletViewport } from "./ipad/shell";
 import { workspaceOrigin } from "./registered-workspaces";
 import { RemoveRegistrationDialog } from "./remove-registration-dialog";
 import { SidebarResize, sidebarWidth } from "./sidebar-resize";
@@ -493,7 +494,9 @@ export function Sidebar({
   }
   const resizable = !narrow && !collapsed && !preview && !(tablet && rail);
   const split = tab.panes.length === 2;
-  const widthLimit = tablet ? sidebarWidth(tablet.sidebarLimit) : sidebarLimit(split, viewport);
+  const widthLimit = tablet
+    ? sidebarWidth(tablet.sidebarLimit)
+    : sidebarLimit(split, viewport);
   const width = sidebarWidth(
     tablet && rail ? undefined : state.sidebarWidth,
     preview || (tablet && rail) ? Infinity : widthLimit,
@@ -517,7 +520,9 @@ export function Sidebar({
         layout={!rail && portrait ? "portrait" : "landscape"}
         railOnly={rail && collapsed}
         onDismissOverlay={
-          !collapsed && (narrow || preview || (tablet && rail)) ? dismiss : undefined
+          !collapsed && (narrow || preview || (tablet && rail))
+            ? dismiss
+            : undefined
         }
         onPreviewApp={rail ? onPreviewApp : undefined}
         onLeavePreview={rail ? onPointerLeave : undefined}
@@ -813,7 +818,8 @@ export function Sidebar({
                         ? "flex flex-1 flex-col"
                         : id === "databases"
                           ? "flex min-h-0 flex-1 flex-col"
-                          : id === "custom-apps"
+                          : id === "custom-apps" ||
+                              (tablet && id === "private-agents")
                             ? "-mx-1"
                             : undefined
                     }
@@ -828,7 +834,9 @@ export function Sidebar({
                         {title}
                       </h2>
                     )}
-                    {tablet && id === "custom-apps" ? (
+                    {tablet && id === "private-agents" ? (
+                      <TabletAgentNavigation {...sidebarProps} />
+                    ) : tablet && id === "custom-apps" ? (
                       <BuiltInAppsOnly value>
                         <Section {...sidebarProps} />
                       </BuiltInAppsOnly>
@@ -848,8 +856,10 @@ export function Sidebar({
           preferredWidth={state.sidebarWidth}
           readLimit={() => {
             if (!tablet) return sidebarLimit(split, sidebarViewport());
-            const {width, height} = tabletViewport();
-            return sidebarWidth(tabletLayout(width,height,split).sidebarLimit);
+            const { width, height } = tabletViewport();
+            return sidebarWidth(
+              tabletLayout(width, height, split).sidebarLimit,
+            );
           }}
           onResize={(next) =>
             edit((s) => {

@@ -217,6 +217,8 @@ export type DataDiffProps = {
   structure?: DataStructureDiff;
   /** YAML line diff of an Entity or Metric View definition, drawn with `@pierre/diffs`. */
   definition?: ReactNode;
+  /** Filter the loaded snapshot when the host has no server-side filter. */
+  filterLoaded?: boolean;
   filter?: DataDiffFilter;
   onFilterChange?: (filter: DataDiffFilter) => void;
   /** More rows are left for the filter. */
@@ -290,6 +292,7 @@ export function DataDiff({
   rows,
   structure,
   definition,
+  filterLoaded,
   filter = "all",
   onFilterChange,
   hasMore = false,
@@ -312,6 +315,9 @@ export function DataDiff({
   comments,
   className,
 }: DataDiffProps) {
+  const [localFilter, setLocalFilter] = useState<DataDiffFilter>("all");
+  const local = filterLoaded && !onFilterChange;
+  const visibleRows = local && localFilter !== "all" ? rows?.filter(row => row.change === localFilter) : rows;
   const [showAllColumns, setShowAllColumns] = useState(false);
   const shownColumns =
     columns === undefined || rows === undefined || showAllColumns
@@ -369,17 +375,17 @@ export function DataDiff({
       >
         {structure !== undefined && <StructureDiff structure={structure} />}
         {definition}
-        {shownColumns !== undefined && rows !== undefined && (
+        {shownColumns !== undefined && visibleRows !== undefined && (
           <>
             <div
               data-slot="data-diff-toolbar"
               className="flex flex-wrap items-center gap-2 border-b px-3 py-2"
             >
               <Tabs
-                value={filter}
+                value={local ? localFilter : filter}
                 onValueChange={(next) => {
                   const picked = filters.find((item) => item.value === next);
-                  if (picked !== undefined) onFilterChange?.(picked.value);
+                  if (picked !== undefined) { if (local) setLocalFilter(picked.value); else onFilterChange?.(picked.value); }
                 }}
               >
                 <TabsList size="sm">
@@ -401,7 +407,7 @@ export function DataDiff({
                 </Button>
               )}
             </div>
-            {rows.length === 0 ? (
+            {visibleRows.length === 0 ? (
               <p className="px-3 py-4 text-sm text-muted-foreground">No rows</p>
             ) : (
               <div className="overflow-x-auto">
@@ -422,7 +428,7 @@ export function DataDiff({
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((row) => (
+                    {visibleRows.map((row) => (
                       <DiffRow
                         key={row.key}
                         row={row}

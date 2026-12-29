@@ -1,3 +1,4 @@
+import { isIPad } from "../../ipad/platform";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { cloudAgentServiceNames } from "@work-system/protocol/cloud-agent-author";
 import { dataHistoryCommands } from "@work-system/protocol/data-history";
@@ -231,7 +232,7 @@ export function OriginalTableHistory({
               }
             >
               {diffs.map((group) => (
-                <DataDiff key={group.target.id} {...group} defaultOpen />
+                <DataDiff filterLoaded={isIPad()} key={group.target.id} {...group} defaultOpen />
               ))}
               {item.changes.map((change) => (
                 <RetainedValues key={change.id} change={change} />

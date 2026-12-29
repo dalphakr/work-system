@@ -44,6 +44,7 @@ import {
   type ChooseChannelsContent,
   ChooseChannelsDialogContent,
 } from "@work-system/ui/screens/ai-models/choose-channels-dialog";
+import { ScreenBody } from "@work-system/ui/screens/ai-models/screen-parts";
 import {
   type WorkSystemActionSettings,
   WorkSystemActionsDialogContent,
@@ -57,6 +58,7 @@ import { failureText, notifyFailure } from "../../action-failure";
 import { callCommand } from "../../api";
 import type { ScreenProps, Session, SidebarProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform.ts";
 import { modelListKey } from "../../model-recovery";
 import { noticeRefresh } from "../../notification-delivery";
 import { providerName } from "../account/model-form";
@@ -778,7 +780,33 @@ const addedDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 /** The Agents screen of the AI Models & Agents app (v0.1 04, 화면). */
-export function AgentSettings({ session, placement, command }: ScreenProps) {
+export function AgentSettings(props: ScreenProps) {
+  if (!isIPad()) return <DeviceAgentSettings {...props} />;
+  const layout =
+    props.placement === "drawer"
+      ? "drawer"
+      : props.placement === "floating"
+        ? "narrow"
+        : "wide";
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-ipad-cloud="">
+      <AgentsAppTabHeader layout={layout} screen="agents" />
+      <ScreenBody
+        size={
+          layout === "narrow"
+            ? "floating"
+            : props.placement === "split" || layout === "drawer"
+              ? "compact"
+              : "standard"
+        }
+      >
+        <CloudAgents session={props.session} command={props.command} />
+      </ScreenBody>
+    </div>
+  );
+}
+
+function DeviceAgentSettings({ session, placement, command }: ScreenProps) {
   const client = useQueryClient();
   const notify = useFailureNotice();
   const { query: registrations, update } = useAgentRegistrations(session);
@@ -1184,12 +1212,28 @@ export function AgentSettings({ session, placement, command }: ScreenProps) {
     </>
   );
 }
+// Restored desktop addresses must go through the current member's server
+// thread read on iPad. Never attempt to read or resume a device session.
+function SharedAgentThread(p: ScreenProps) {
+  return <Timeline {...p} location={{ ...p.location, kind: "thread" }} />;
+}
+
 export function AgentThread(p: ScreenProps) {
+  return isIPad() ? <SharedAgentThread {...p} /> : <DeviceAgentThread {...p} />;
+}
+function DeviceAgentThread(p: ScreenProps) {
   usePrivateSync(p.session);
   return <Timeline {...p} />;
 }
 
-export function CachedThread({ session, location, navigate }: ScreenProps) {
+export function CachedThread(p: ScreenProps) {
+  return isIPad() ? (
+    <SharedAgentThread {...p} />
+  ) : (
+    <DeviceCachedThread {...p} />
+  );
+}
+function DeviceCachedThread({ session, location, navigate }: ScreenProps) {
   const read = useQuery({
     queryKey: [
       "cached-agent",

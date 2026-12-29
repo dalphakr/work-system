@@ -1,6 +1,52 @@
 import Darwin
 import Foundation
 
+/// A user-selected directory or the app's visible Documents directory. It is
+/// never an arbitrary path from JavaScript. Existing checkouts grant access
+/// to the chosen directory only, not to its parent or its siblings.
+final class RepositoryMount: Sendable {
+    let root: URL
+    let child: String?
+    let creating: Bool
+    private let scoped: Bool
+
+    init(root: URL, child: String?, creating: Bool, scoped: Bool = false) {
+        self.root = root
+        self.child = child
+        self.creating = creating
+        self.scoped = scoped
+    }
+
+    deinit {
+        if scoped { root.stopAccessingSecurityScopedResource() }
+    }
+
+    func relative(_ path: [String]) throws -> [String]? {
+        guard let head = path.first else { return nil }
+        let tail = path.dropFirst()
+        if head == "repo" {
+            if let child {
+                try validate(child)
+                guard !child.utf8.contains(47), child != ".git" else { throw POSIXError(.EACCES) }
+                return [child] + tail
+            }
+            return Array(tail)
+        }
+        guard head.hasPrefix("clone-") else { return nil }
+        guard creating, child != nil, UUID(uuidString:String(head.dropFirst(6))) != nil else {
+            throw POSIXError(.EACCES)
+        }
+        return [".work-system-" + head] + tail
+    }
+
+    func openRoot() throws -> Int32 {
+        guard root.isFileURL, root.path != "/", !root.path.utf8.contains(0) else { throw POSIXError(.EACCES) }
+        var path = root.path
+        if path.hasPrefix("/var/") || path.hasPrefix("/tmp/") { path = "/private" + path }
+        return try checked(open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY))
+    }
+}
+
 /// One instance owns a dedicated, app-private directory. The native host verifies
 /// access and derives the scope. Only the trusted repository service can address Git metadata.
 actor RepositoryDisk {
@@ -26,17 +72,42 @@ actor RepositoryDisk {
         let exclusive: Bool?
     }
 
-    func call(scope: String, body: Data) throws -> Data {
+    func call(scope: String, body: Data, mount: RepositoryMount? = nil) throws -> Data {
         do {
             guard scope.utf8.count == 64,
                   scope.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
             else { throw POSIXError(.EACCES) }
             try Task.checkCancellation()
             let request = try JSONDecoder().decode(Request.self, from: body)
-            let path = try components(request.path)
-            let destination = try request.to.map(components)
-            if base < 0 { base = try openStorage(root) }
-            let directory = try Entry(base, scope).openDirectory(create: true)
+            let logical = try components(request.path)
+            let target = try request.to.map(components)
+            let path: [String]
+            let destination: [String]?
+            let directory: Int32
+            let mounted: Bool
+            if let mount, let mapped = try mount.relative(logical) {
+                if logical == ["repo"], !["stat","lstat","readdir"].contains(request.op) {
+                    throw POSIXError(.EBUSY)
+                }
+                if let target {
+                    guard let mappedTarget = try mount.relative(target),
+                          (!mappedTarget.isEmpty && target != ["repo"]) ||
+                           (mount.creating && target == ["repo"] && logical.count == 1 &&
+                            logical.first?.hasPrefix("clone-") == true && request.exclusive == true)
+                    else { throw POSIXError(.EACCES) }
+                    destination = mappedTarget
+                } else { destination = nil }
+                path = mapped
+                directory = try mount.openRoot()
+                mounted = true
+            } else {
+                if let target, let mount, try mount.relative(target) != nil { throw POSIXError(.EACCES) }
+                path = logical
+                destination = target
+                if base < 0 { base = try openStorage(root) }
+                directory = try Entry(base, scope).openDirectory(create: true)
+                mounted = false
+            }
             defer { close(directory) }
             return try withEntry(directory, path) { item in
                 switch request.op {
@@ -68,7 +139,7 @@ actor RepositoryDisk {
                     if item.info?.isFolder == true { throw POSIXError(.EISDIR) }
                     if request.exclusive == true, item.info != nil { throw POSIXError(.EEXIST) }
                     let mode = request.mode ?? item.info?.st_mode ?? 0o600
-                    try replace(item, scope: scope, data: data, mode: mode)
+                    try replace(item, scope: scope, data: data, mode: mode, mounted:mounted)
                 case "rename":
                     guard let to = destination else { throw POSIXError(.EINVAL) }
                     guard !path.isEmpty, !to.isEmpty else { throw POSIXError(.EBUSY) }
@@ -108,9 +179,12 @@ actor RepositoryDisk {
     // One private staging slot per scope, never visible in the virtual tree. A
     // crash before rename leaves the prior contents in place and a discardable
     // pending file. Never truncate a caller's destination or an existing link.
-    private func replace(_ item: Entry, scope: String, data: Data, mode: mode_t) throws {
-        let pending = ".\(scope).pending"
+    private func replace(_ item: Entry, scope: String, data: Data, mode: mode_t, mounted: Bool) throws {
+        // Stage on the destination volume. A provider can live on another disk.
+        let base = mounted ? item.parent : self.base
+        let pending = mounted ? ".work-system-\(UUID().uuidString).tmp" : ".\(scope).pending"
         let stale = try Entry(base, pending)
+        if mounted && stale.info != nil { throw POSIXError(.EEXIST) }
         if let info = stale.info {
             guard !info.isFolder else { throw POSIXError(.EISDIR) }
             try checked(unlinkat(base, pending, 0))
@@ -403,16 +477,24 @@ extension RepositoryDisk {
         let nanoseconds: Int
     }
 
-    func media(scope: String, path: String, match: MediaID? = nil) throws -> (MediaID, FileHandle?) {
+    func media(scope: String, path: String, match: MediaID? = nil, mount: RepositoryMount? = nil) throws -> (MediaID, FileHandle?) {
         guard scope.utf8.count == 64,
               scope.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
         else { throw POSIXError(.EACCES) }
         let parts = try components("/repo/" + path)
         guard !parts.contains(".git") else { throw POSIXError(.EACCES) }
-        if base < 0 { base = try openStorage(root) }
-        let directory = try Entry(base, scope).openDirectory()
+        let directory: Int32
+        let selected: [String]
+        if let mount, let mapped = try mount.relative(parts) {
+            directory = try mount.openRoot()
+            selected = mapped
+        } else {
+            if base < 0 { base = try openStorage(root) }
+            directory = try Entry(base, scope).openDirectory()
+            selected = parts
+        }
         defer { close(directory) }
-        return try withEntry(directory, parts) { item in
+        return try withEntry(directory, selected) { item in
             let info = try item.require()
             guard !info.isFolder else { throw POSIXError(.EISDIR) }
             let id = MediaID(inode: info.st_ino, size: Int(info.st_size), seconds: info.st_mtimespec.tv_sec,

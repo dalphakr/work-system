@@ -29,6 +29,12 @@ import type {
   SidebarProps,
 } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform";
+import { account } from "../../ipad/repository/identity";
+import {
+  RepositoryLinks,
+  useLinkRepository,
+} from "../../ipad/repository/links";
 import { readStorage, readStorageJson, writeStorage } from "../../storage.ts";
 import { defaultFileIcons } from "../plugins/file-tab-icon";
 import { FileTypeIcon } from "../plugins/installed-app-icon";
@@ -212,11 +218,12 @@ function Menu(
       enabled: projectPickerOpen && project.id !== id && hasProjectRuntime(),
       retry: false,
       queryFn: async () =>
-        z
-          .object({ branch: z.string() })
-          .parse(
-            await localCommand("local.getStatus", { projectId: project.id }),
-          ),
+        z.object({ branch: z.string() }).parse(
+          await localCommand("local.getStatus", {
+            projectId: project.id,
+            ...(isIPad() && { ...account(p.session), checkoutOnly: true }),
+          }),
+        ),
     })),
   });
   const access = useQuery(fileProjectQuery(p.session, id));
@@ -229,6 +236,7 @@ function Menu(
   const data = current && !tree.isError ? tree.data : undefined;
   const local = data?.local ?? false,
     branch = tree.data?.branch ?? p.current?.defaultBranch ?? "";
+  const linkRepository = useLinkRepository(p.session, current, local);
   const issue = useCurrentFileIssue(
     p.session,
     id,
@@ -491,7 +499,13 @@ function Menu(
         }
         retrying={menuQuery.isFetching}
         onRetry={() => void menuQuery.refetch({ cancelRefetch: false })}
-        onLinkFolder={hasProjectRuntime() ? () => void actions.link() : undefined}
+        onLinkFolder={
+          isIPad()
+            ? () => void linkRepository()
+            : hasProjectRuntime()
+              ? () => void actions.link()
+              : undefined
+        }
         onOpenFile={(path, target) =>
           open(
             path,
@@ -543,6 +557,16 @@ function Menu(
           } else actions.act(action, file);
         }}
       />
+      {isIPad() && current && p.projects.isSuccess && (
+        <RepositoryLinks
+          p={p}
+          project={current}
+          issue={currentIssue?.issue}
+          linked={local}
+          link={linkRepository}
+          branch={branch}
+        />
+      )}
       {actions.dialogs}
       {switching.dialog}
     </>

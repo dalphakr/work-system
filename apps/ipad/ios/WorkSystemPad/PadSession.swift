@@ -58,13 +58,16 @@ actor PadSession {
     let cache: PadCache
     let journal: DataJournal
     let repositories: PadRepositories
+    let exchangeGit: GitTransport.Exchange
     var sockets = [String: PadSocket]()
     var tickets = [String: PadMedia]()
     var localOrigin = ""
     var active: PadRegistration? { vault.active }
     private var authTransition = false
 
-    init(root: URL, state: PadVault, persist: @escaping (PadVault) throws -> Void) {
+    init(root: URL, state: PadVault, exchangeGit: @escaping GitTransport.Exchange = GitTransport.exchange,
+         persist: @escaping (PadVault) throws -> Void) {
+        self.exchangeGit = exchangeGit
         self.vault = state
         self.persist = persist
         journal = DataJournal(root:root.appendingPathComponent("Changes",isDirectory:true))

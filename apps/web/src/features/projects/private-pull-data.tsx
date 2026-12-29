@@ -1,3 +1,4 @@
+import { isIPad } from "../../ipad/platform";
 import { useQuery } from "@tanstack/react-query";
 import { pullCommands } from "@work-system/protocol/projects";
 import { DataChanges } from "@work-system/ui/patterns/pr/data-changes";
@@ -122,7 +123,7 @@ export function PrivatePullData({
         dataPullDiffs(source.changes, targets[0]?.databaseName ?? "")
           .filter((group) => ids.includes(group.target.id))
           .map((group) => (
-            <DataDiff
+            <DataDiff filterLoaded={isIPad()}
               key={group.target.id}
               {...group}
               defaultOpen

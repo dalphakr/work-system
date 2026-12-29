@@ -112,6 +112,10 @@ async function invokeDevice<T>(run: () => Promise<T>, signal?: AbortSignal) {
 }
 
 export function chooseLocalFolder(signal?: AbortSignal) {
+  if (isIPad())return invokeDevice(async()=>{
+    const {padAction}=await import("../../ipad/native.ts");
+    return padAction<{grantId:string}|null>("folder");
+  },signal);
   return invokeDevice(
     async () => (await window.workSystemLocal?.chooseFolder()) ?? null,
     signal,

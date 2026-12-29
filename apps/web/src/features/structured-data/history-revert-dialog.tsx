@@ -1,3 +1,4 @@
+import { isIPad } from "../../ipad/platform";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { canonicalJson } from "@work-system/protocol/canonical-json";
 import { dataHistoryCommands } from "@work-system/protocol/data-history";
@@ -427,7 +428,7 @@ export function HistoryRevertDialog({
                     );
                   })}
                   {normal.map((group) => (
-                    <DataDiff key={group.target.id} {...group} defaultOpen />
+                    <DataDiff filterLoaded={isIPad()} key={group.target.id} {...group} defaultOpen />
                   ))}
                 </section>
               )}
@@ -449,7 +450,7 @@ export function HistoryRevertDialog({
                     will be skipped.
                   </summary>
                   {conflicts.map((group) => (
-                    <DataDiff key={group.target.id} {...group} defaultOpen />
+                    <DataDiff filterLoaded={isIPad()} key={group.target.id} {...group} defaultOpen />
                   ))}
                   {Array.from(data.skippedRows, ([id, change]) => (
                     <section key={id}>

@@ -28,6 +28,7 @@ import { useEffect, useRef, useState } from "react";
 import { notifyFailure } from "../../action-failure";
 import { CommandError, refusedInput } from "../../api";
 import { copyText } from "../../clipboard";
+import { isIPad } from "../../ipad/platform";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
 import { locationUrl } from "../../location-url";
@@ -981,6 +982,7 @@ export function OriginalTableData({
         onDeleteRows={enableRowActions ? rowEdits.onDeleteRows : undefined}
         content={content}
         grid={{
+          touch: isIPad(),
           ...(rowEdits.hasEditableRows && rowEdits.grid),
           referenceOptions: referenceRows.options,
           referenceSearch: referenceRows.search,

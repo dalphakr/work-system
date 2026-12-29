@@ -14,7 +14,8 @@ html[data-platform="ipad"] {
     overflow: hidden;
     overscroll-behavior: none;
   }
-  #root, .ipad-workspace > .h-dvh {
+  #root,
+  .ipad-workspace > .h-dvh {
     height: var(--ipad-height);
     font-size: 14px;
     line-height: 20px;
@@ -53,33 +54,51 @@ html[data-platform="ipad"] {
   }
   .ws-shell[data-tablet-cover] .ws-top {
     visibility: hidden;
+    opacity: 0;
   }
   .ws-sidebar-backdrop {
     background: var(--overlay);
   }
   .ws-side[data-rail-preview] [data-slot="menu-list-area"] {
-    box-shadow: 0 0 0 1px var(--ipad-rule), var(--shadow-md);
-  }
-  .ws-side[data-rail-preview] [data-slot="app-menu"],
-  .ws-side.is-collapsed [data-slot="app-menu"] {
-    padding-inline-end: 0;
+    box-shadow:
+      0 0 0 1px var(--ipad-rule),
+      var(--shadow-md);
   }
   .ws-side [data-slot="app-menu"] {
     padding: 0 8px;
     gap: 0;
     pointer-events: auto;
   }
-  [data-slot="app-menu"] > div, [data-slot="menu-header"] > div {
+  .ws-side[data-rail-preview] [data-slot="app-menu"],
+  .ws-side.is-collapsed [data-slot="app-menu"] {
+    padding-inline-end: 0;
+  }
+  [data-slot="app-menu"] > div,
+  [data-slot="menu-header"] > div {
     padding: 0;
     gap: 0;
   }
-  :is([data-slot="app-list"], [data-slot="app-menu"], [data-slot="menu-header"],
-    [data-slot="tab-header"], [data-slot="header-actions"], [data-slot="sidebar-group-label"]) button,
-  [data-tab-end], [data-slot="dialog-close"], [data-slot="notifications-menu-header"] button {
+  :is(
+      [data-slot="app-list"],
+      [data-slot="app-menu"],
+      [data-slot="menu-header"],
+      [data-slot="tab-header"],
+      [data-slot="header-actions"],
+      [data-slot="sidebar-group-label"]
+    )
+    button,
+  [data-tab-end],
+  [data-slot="dialog-close"],
+  [data-slot="notifications-menu-header"] button {
     min-width: var(--ipad-hit);
     min-height: var(--ipad-hit);
   }
-  :is([data-slot="app-list"], [data-slot="app-menu"], [data-slot="menu-header"] button[aria-label]) svg,
+  :is(
+      [data-slot="app-list"],
+      [data-slot="app-menu"],
+      [data-slot="menu-header"] button[aria-label]
+    )
+    svg,
   [data-slot="notifications-menu-header"] button[aria-label] svg {
     width: 18px;
     height: 18px;
@@ -87,14 +106,14 @@ html[data-platform="ipad"] {
   [data-slot="app-list"] {
     padding-bottom: 4px;
   }
-  [data-slot="app-list"] > div:first-child {
+  [data-slot="app-list"] > div:where(:first-child) {
     padding: 4px;
     gap: 4px;
   }
-  [data-slot="app-list"] > div:first-child > div {
+  [data-slot="app-list"] > :where(div:first-child) > div {
     gap: 4px;
   }
-  [data-slot="app-list"] > button:not([data-app-id]) {
+  [data-slot="app-list"] > button:where(:not([data-app-id])) {
     display: grid;
     place-items: center;
   }
@@ -117,7 +136,7 @@ html[data-platform="ipad"] {
     font-size: 11px;
     padding: 0 4px;
   }
-  [data-slot="app-button"]:has([data-slot="unread-badge"]) svg {
+  [data-slot="app-button"]:has([data-slot="unread-badge"]) :where(svg) {
     margin-top: 4px;
   }
   [data-slot="menu-header"] {
@@ -141,13 +160,17 @@ html[data-platform="ipad"] {
   [data-slot="sidebar-items-separator"] > * {
     background: var(--ipad-rule);
   }
-  [data-slot="sidebar-menu-item"], [data-slot="sidebar-sub-menu-item"],
-  [data-slot="sidebar-sub-menu-item"] button, [data-slot="sidebar-group-label"],
-  [data-slot="sidebar-items-skeleton"], [data-slot="sidebar-folder-label"] {
+  [data-slot="sidebar-menu-item"],
+  [data-slot="sidebar-sub-menu-item"],
+  [data-slot="sidebar-sub-menu-item"] button,
+  [data-slot="sidebar-group-label"],
+  [data-slot="sidebar-items-skeleton"],
+  [data-slot="sidebar-folder-label"] {
     min-height: var(--ipad-hit);
     flex-shrink: 0;
   }
-  [data-slot="sidebar-menu-item"], [data-slot="sidebar-sub-menu-item"] button {
+  [data-slot="sidebar-menu-item"],
+  [data-slot="sidebar-sub-menu-item"] button {
     padding-right: 10px;
     font-weight: 400;
   }
@@ -164,7 +187,8 @@ html[data-platform="ipad"] {
     padding-right: 4px;
     gap: 2px;
   }
-  [data-slot="sidebar-group-label"]:has(button[aria-label^="More actions"]) > span:first-child {
+  [data-slot="sidebar-group-label"]:has(button[aria-label^="More actions"])
+    > span:first-child {
     font-size: 14px;
     color: var(--foreground);
     font-weight: 500;
@@ -173,15 +197,19 @@ html[data-platform="ipad"] {
     color: var(--muted-foreground);
     font-weight: 500;
   }
-  [data-slot="sidebar-items"]:has(button[aria-label^="More actions"]) [data-slot="sidebar-menu-item"] {
+  [data-slot="sidebar-items"]:has(button[aria-label^="More actions"])
+    [data-slot="sidebar-menu-item"] {
     padding-left: 20px;
   }
-  :is([data-slot="sidebar-items"], [data-slot="app-list"]) button[aria-current="page"],
+  :is([data-slot="sidebar-items"], [data-slot="app-list"])
+    button[aria-current="page"],
   [data-slot="sidebar-preview-item"][aria-current="page"] {
     background: var(--ipad-selection);
     color: var(--foreground);
   }
-  [data-slot="sidebar-items"] [data-slot="sidebar-preview-item"] button[aria-current="page"] {
+  [data-slot="sidebar-items"]
+    [data-slot="sidebar-preview-item"]
+    button[aria-current="page"] {
     background: transparent;
   }
   [data-slot="sidebar-items"] [data-slot="unread-badge"] {
@@ -189,7 +217,8 @@ html[data-platform="ipad"] {
     font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
-  [data-slot="sidebar-items"] [data-slot="unread-badge"][data-variant="secondary"] {
+  [data-slot="sidebar-items"]
+    [data-slot="unread-badge"][data-variant="secondary"] {
     background: none;
     color: var(--sidebar-foreground);
   }
@@ -198,6 +227,10 @@ html[data-platform="ipad"] {
     padding-inline: 8px;
     justify-content: space-between;
     gap: 12px;
+  }
+  /* The bell menu and Account > Settings still open notification preferences. */
+  [data-slot="notifications-menu-header"] [aria-label="Notification settings"] {
+    display: none;
   }
   [data-slot="notifications-menu-header"] button[aria-pressed] {
     font-size: 14px;
@@ -249,7 +282,26 @@ html[data-platform="ipad"] {
   [data-tablet-layout="stack"] .ws-divider::before {
     inset: -6px 0;
   }
-  .ws-floats, .ws-tab-scroll {
+  [data-slot="menu-list"],
+  [data-slot="settings-body"],
+  .ws-tab-scroll,
+  .ws-floats,
+  [role="tablist"][aria-label="Frame"] {
+    mask-image: linear-gradient(
+      var(--ipad-fade-axis, 180deg),
+      transparent,
+      black var(--ipad-fade-start, 0px),
+      black calc(100% - var(--ipad-fade-end, 0px)),
+      transparent
+    );
+  }
+  .ws-tab-scroll,
+  .ws-floats,
+  [role="tablist"][aria-label="Frame"] {
+    --ipad-fade-axis: 90deg;
+  }
+  .ws-floats,
+  .ws-tab-scroll {
     height: 44px;
     gap: 4px;
     scrollbar-width: none;
@@ -265,14 +317,15 @@ html[data-platform="ipad"] {
   }
   [data-tab-scroll] > [data-tab-item]:not([data-split-group]) {
     max-width: min(240px, 100%);
-    min-width: min(120px, 100%);
+    min-width: 120px;
   }
   [data-tab-scroll] > [data-split-group],
-  [data-tab-scroll][data-tab-overflow] > [data-split-group]:has([data-scroll-active]) {
+  [data-tab-scroll][data-tab-overflow]
+    > [data-split-group]:has([data-scroll-active]) {
     width: clamp(268px, 40vw, 420px);
     max-width: calc(100% - 20px);
   }
-  [data-slot="tab"] > div:not([data-slot="separator"]) {
+  [data-slot="tab"] > :where(div:not([data-slot="separator"])) {
     max-width: 100%;
     gap: 0;
     padding-right: 0;
@@ -294,7 +347,8 @@ html[data-platform="ipad"] {
     width: 14px;
     height: 14px;
   }
-  [data-slot="tab"] button[aria-label^="Close "]:has(.rounded-full):not(:focus-visible, :hover) {
+  [data-slot="tab"]
+    button[aria-label^="Close "]:has(.rounded-full):not(:focus-visible) {
     pointer-events: none;
   }
   .ws-floating-bounds {
@@ -308,30 +362,37 @@ html[data-platform="ipad"] {
   [data-slot="tab-frame"] {
     border-color: var(--ipad-rule);
   }
-  [data-slot="tab-header"], [data-frame-header-fallback] {
+  [data-slot="tab-header"],
+  [data-frame-header-fallback] {
     padding-block: 4px;
-    min-height: 52px;
+    height: 52px;
     flex: none;
   }
-  [data-slot="tab-header"] button:not([aria-current]) {
+  [data-slot="tab-header"] :where(button:not([aria-current])) {
     font-weight: 400;
   }
-  [data-slot="tab-header"] nav button {
+  [data-slot="tab-header"] nav :where(button) {
     padding-inline: 10px;
   }
-  [data-slot="header-actions"], [data-slot="tab-header"] > div {
+  [data-slot="header-actions"],
+  [data-slot="tab-header"] > :where(div) {
     gap: 0;
   }
 
   /* Portalled controls use the same touch sizes as the shell. */
-  [role="menu"] [role^="menuitem"], [role="listbox"] [role="option"] {
+  [role="menu"] [role^="menuitem"],
+  [role="listbox"] [role="option"] {
     min-height: var(--ipad-hit);
     padding-inline: 12px;
     gap: 10px;
     font-size: 14px;
   }
-  [role="menu"], [data-slot="history-popover"] {
-    max-height: min(var(--available-height, 100dvh), calc(var(--ipad-height) - 16px));
+  [role="menu"],
+  [data-slot="history-popover"] {
+    max-height: min(
+      var(--available-height, 100dvh),
+      calc(var(--ipad-height) - 16px)
+    );
     max-width: calc(100vw - 16px);
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -340,11 +401,21 @@ html[data-platform="ipad"] {
     border: 1px solid var(--ipad-rule);
     box-shadow: var(--shadow-md);
   }
-  [data-slot="history-popover"] button,
-  [data-slot="new-tab-browse"] button,
-  [data-slot="recent-searches"] button,
-  [data-slot="search-screen"] :is([role="tablist"], [role="tab"], [data-slot="input-group"]),
-  [data-slot="dialog-content"] :is(select, [data-slot="input"], [data-slot="tabs-list"], button:not([role="radio"], [role="checkbox"])) {
+  :is(
+      [data-slot="history-popover"],
+      [data-slot="new-tab-browse"],
+      [data-slot="recent-searches"]
+    )
+    :where(button),
+  [data-slot="search-screen"]
+    :is([role="tablist"], [role="tab"], [data-slot="input-group"]),
+  [data-slot="dialog-content"]
+    :is(
+      select,
+      [data-slot="input"],
+      [data-slot="tabs-list"],
+      button:not([role="radio"], [role="checkbox"])
+    ) {
     min-height: var(--ipad-hit);
   }
   [data-slot="search-screen"] [data-slot="section-tabs"] {
@@ -356,17 +427,20 @@ html[data-platform="ipad"] {
   [data-slot="dialog-content"]:has([data-slot="settings-body"]) {
     height: min(700px, calc(var(--ipad-height) - 32px));
   }
-  [data-slot="dialog-content"] [data-slot="tabs-list"] button {
+  [data-slot="dialog-content"]
+    [data-slot="tabs-list"]
+    :where(button[role="tab"]) {
     min-height: 40px;
   }
-  [data-slot="dialog-close"] svg {
+  [data-slot="dialog-close"] :where(svg) {
     width: 16px;
     height: 16px;
   }
-  [aria-label="Back to Settings"] + span {
+  [aria-label="Back to Settings"] + :where(span) {
     height: 44px;
   }
-  [data-slot="dialog-title"], [data-view="detail"] header h2 {
+  [data-slot="dialog-title"],
+  [data-view="detail"] header h2 {
     font-weight: 500;
   }
   [data-slot="settings-body"] select {
@@ -377,7 +451,7 @@ html[data-platform="ipad"] {
   }
 
   @media (max-width: 600px) {
-    [data-slot="tab"] > div:not([data-slot="separator"]) {
+    [data-slot="tab"] > :where(div:not([data-slot="separator"])) {
       padding-inline-start: 6px;
     }
     [data-slot="tab"] button[aria-label^="Close "] {
@@ -385,10 +459,12 @@ html[data-platform="ipad"] {
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-      transition: none !important;
-      animation: none !important;
-      scroll-behavior: auto !important;
+    *,
+    *::before,
+    *::after {
+      transition: none;
+      animation: none;
+      scroll-behavior: auto;
     }
   }
 }

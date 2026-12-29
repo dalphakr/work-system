@@ -38,11 +38,14 @@ bundle="$PAD_DERIVED/Build/Products/Debug-iphonesimulator/Work System.app"
 test -s "$bundle/dist/index.html"
 test -s "$bundle/dist/Legal/notices.txt"
 ditto -c -k --keepParent "$bundle" "$evidence/Work-System-iPad-Simulator.zip"
-xcodebuild "${common[@]}" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
-release="$PAD_DERIVED/Build/Products/Release-iphoneos/Work System.app"
-test -s "$release/dist/index.html"
-test -s "$release/dist/Legal/notices.txt"
-ditto -c -k --keepParent "$release" "$evidence/Work-System-iPad-Device-Unsigned.zip"
 xcrun simctl bootstatus "$device"
+xcrun simctl install "$device" "$bundle"
+xcrun simctl launch --stdout="$base/launch.log" --stderr="$base/launch.err" "$device" app.work-system.ipad
+for attempt in {1..30}; do
+  if grep -qE '^Tablet (DOM|setup failed|navigation error|navigation status)' "$base/launch.log"; then break; fi
+  sleep 1
+done
+grep -E '^Tablet ' "$base"/launch.* || true
+xcrun simctl terminate "$device" app.work-system.ipad || true
 xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3
 pnpm exec playwright test --config apps/ipad/playwright.config.ts simulator.spec.ts --project=chromium

@@ -17,6 +17,7 @@ export interface TabletIdentity {
 export interface RepositoryAccess {
   identity: TabletIdentity;
   lease: string;
+  folderPath?:string|null;
   writable: boolean;
   author: { name: string; email: string };
 }

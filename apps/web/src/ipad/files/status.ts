@@ -178,7 +178,7 @@ export function checkoutInfo(c: Checkout) {
     connected: true,
     branch: c.branch,
     headSha: c.headSha,
-    folderPath: c.repo.dir,
+    folderPath: c.repo.folderPath ?? c.repo.dir,
   };
 }
 

@@ -1,3 +1,4 @@
+import { isIPad } from "../../ipad/platform";
 import {
   queryOptions,
   useInfiniteQuery,
@@ -1287,7 +1288,7 @@ export function RecordedDiff({
     group && (
       <>
         <p className="text-sm font-medium">Data version {version}</p>
-        <DataDiff
+        <DataDiff filterLoaded={isIPad()}
           key={targetId}
           {...group}
           target={

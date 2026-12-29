@@ -36,6 +36,7 @@ import type {
   Session,
   SidebarProps,
 } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
 import { signOutOfWorkspace } from "../local/agent-exit-confirm";
 import { accountKey, commands } from "./api";
 import { Failure } from "./fields";
@@ -351,7 +352,16 @@ export function ModelsScreen(props: ScreenProps) {
         ? { state: "loading" }
         : {
             state: "ready",
-            personal: entries.filter((entry) => entry.scope === "personal"),
+            personal: entries
+              .filter((entry) => entry.scope === "personal")
+              .map((entry) =>
+                isIPad() && entry.permissions
+                  ? {
+                      ...entry,
+                      permissions: { ...entry.permissions, canEdit: false },
+                    }
+                  : entry,
+              ),
             workspace: entries.filter(
               (entry) => entry.scope === "workspace" && !entry.pending,
             ),
@@ -392,7 +402,7 @@ export function ModelsScreen(props: ScreenProps) {
                   className="flex items-center gap-2 px-4 text-sm"
                 >
                   <span>{providerName(r.provider)} · Subscription pending</span>
-                  {manages(r) && (
+                  {manages(r) && (!isIPad() || r.scope === "workspace") && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -427,7 +437,9 @@ export function ModelsScreen(props: ScreenProps) {
         }
         content={content}
         canManageWorkspace={admin}
-        onAddModel={canAdd ? () => startAdding("personal") : undefined}
+        onAddModel={
+          canAdd && !isIPad() ? () => startAdding("personal") : undefined
+        }
         onOpenFallbackOrder={admin ? openFallbackOrder : undefined}
         onCheckServerSignIn={checkServerSignIn}
         onSignOutServer={(aiModelId) => signOut.mutate(aiModelId)}

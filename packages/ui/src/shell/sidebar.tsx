@@ -356,7 +356,8 @@ export function Sidebar({
   const appButtons = SHELL_APPS.map((app, index) => {
     // ⌃1 to ⌃6 choose the default apps in order (02 S-81).
     const appShortcut = `⌃${index + 1}`;
-    const label = app.id === "custom-apps" && customAppsLabel ? customAppsLabel : app.label;
+    const label =
+      app.id === "custom-apps" && customAppsLabel ? customAppsLabel : app.label;
     return (
       <AppButton
         key={app.id}

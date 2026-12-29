@@ -26,6 +26,7 @@ import { useState } from "react";
 import { failureText, notifyFailure } from "../../action-failure";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform.ts";
 import { hasLocalRuntime, localCommand } from "../local/client";
 import { useData } from "../projects/data";
 import { useComposerError } from "./composer-error";
@@ -262,7 +263,9 @@ export function ThreadMenu(p: Props) {
         if (!open) p.onClose();
       }}
     >
-      <DialogContent>
+      <DialogContent
+        data-ipad-edit={isIPad() && action === "edit" ? "" : undefined}
+      >
         <DialogHeader>
           <DialogTitle>{labels[action]}</DialogTitle>
         </DialogHeader>
@@ -282,6 +285,8 @@ export function ThreadMenu(p: Props) {
                 onInsertFilesError={uploadError}
                 onRemoveUpload={uploads.removeById}
                 value={body}
+                teamMentions={thread.teamMentions ?? undefined}
+                selfMentionId={p.session.member.id}
                 fileMentions={mentions.files}
                 onFileMentionsChange={mentions.change}
                 onChange={setBody}
@@ -296,7 +301,10 @@ export function ThreadMenu(p: Props) {
               )}
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" onClick={p.onClose}>
+          <Button
+            variant={isIPad() && action === "edit" ? "outline" : "ghost"}
+            onClick={p.onClose}
+          >
             Cancel
           </Button>
           <Button

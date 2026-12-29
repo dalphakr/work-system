@@ -1,5 +1,6 @@
 import UIKit
 import QuickLook
+import UniformTypeIdentifiers
 
 /// All device presentation belongs to the top-level workspace web view. Neither
 /// a preview nor the web content inside an installed app gets this handler.
@@ -7,6 +8,19 @@ import QuickLook
                                       @preconcurrency QLPreviewControllerDelegate {
     private var completion: CheckedContinuation<Bool, Never>?
     private var output: URL?
+    private var selection: CheckedContinuation<URL?, Never>?
+
+    func folder(from owner:UIViewController, start:URL? = nil) async throws -> URL? {
+        guard owner.presentedViewController == nil, selection == nil, completion == nil else { throw PadFailure.badRequest }
+        let panel = UIDocumentPickerViewController(forOpeningContentTypes:[.folder], asCopy:false)
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = start ?? (try? PadLocation.documents())
+        panel.delegate = self
+        return await withCheckedContinuation { continuation in
+            selection = continuation
+            owner.present(panel, animated:true)
+        }
+    }
 
     func openExternal(_ url: URL) {
         guard ["https","http","mailto"].contains(url.scheme?.lowercased() ?? ""),
@@ -89,8 +103,15 @@ import QuickLook
         completion = nil
         result?.resume(returning:success)
     }
-    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(false) }
-    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finish(!urls.isEmpty) }
+    private func selected(_ url: URL?) {
+        let request = selection
+        selection = nil
+        if let request { request.resume(returning:url) }
+        else { finish(url != nil) }
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { selected(nil) }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { selected(urls.first) }
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int { output == nil ? 0 : 1 }
     func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
         (output ?? FileManager.default.temporaryDirectory) as NSURL

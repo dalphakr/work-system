@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+import {
+  selectedPaneLayout,
+  tabletLayout,
+  tabletViewport,
+} from "../src/ipad/shell.ts";
+import { activeTab, focus, fresh, navigate, serialize } from "../src/layout.ts";
+import { unreadFrames, visibleFrames } from "../src/unread.ts";
+
+test("the iPad rail folds for a two-column split and releases its space on exit", () => {
+  for (const [width, height, split, columns, inset, pane] of [
+    [1194, 790, false, false, 300, 890],
+    [1194, 790, true, true, 60, 563],
+    [1366, 980, true, true, 300, 529],
+    [1268, 900, true, true, 300, 480],
+    [1267, 900, true, true, 60, 599.5],
+    [1028, 744, true, true, 60, 480],
+    [1027, 744, true, false, 300, 723],
+    [1024, 1366, true, false, 300, 720],
+    [834, 1150, true, false, 60, 770],
+    [710, 816, true, false, 60, 646],
+    [544, 800, false, false, 60, 480],
+    [543, 800, false, false, 4, 535],
+    [480, 790, true, false, 4, 472],
+  ]) {
+    const layout = tabletLayout(width, height, split);
+    const left = !layout.narrow ? 300 : layout.railFits ? 60 : 4;
+    assert.equal(split && layout.columns, columns);
+    assert.equal(left, inset);
+    assert.equal(columns ? (width - left - 8) / 2 : width - left - 4, pane);
+    if (columns && !layout.narrow)
+      assert.equal(width - layout.sidebarLimit, 968);
+    assert.equal(layout.singlePane, false);
+  }
+});
+
+test("the keyboard guide and visual viewport only reduce available height once", (t) => {
+  const visualViewport = { height: 490, scale: 1 };
+  globalThis.window = { innerWidth: 710, innerHeight: 816, visualViewport };
+  t.after(() => {
+    delete globalThis.window;
+  });
+  assert.equal(tabletViewport().height, 490);
+  window.innerHeight = 490;
+  assert.equal(tabletViewport().height, 490);
+  visualViewport.height = 816;
+  assert.equal(tabletViewport().height, 490);
+  visualViewport.height = 245;
+  visualViewport.scale = 2;
+  assert.equal(tabletViewport().height, 490);
+  assert.equal(tabletLayout(710, 490, true).singlePane, true);
+  assert.equal(tabletLayout(480, 532, true).singlePane, true);
+  assert.equal(tabletLayout(710, 740, true).singlePane, false);
+  assert.equal(tabletLayout(1194, 530, true).singlePane, false);
+});
+
+test("short stacks hide only the unselected pane and its Drawer from notification delivery", () => {
+  const state = fresh({ kind: "channel", id: "launch" });
+  const channel = state.focus;
+  navigate(state, channel, { kind: "thread", id: "post" }, { target: "split" });
+  const reply = state.focus;
+  navigate(
+    state,
+    reply,
+    { kind: "thread", id: "context" },
+    { target: "drawer" },
+  );
+  const drawer = state.focus;
+  const tab = activeTab(state);
+  const before = serialize(state);
+  const shown = selectedPaneLayout(state, tab);
+  assert.deepEqual([...visibleFrames(shown)], [reply, drawer]);
+  assert.deepEqual(
+    [...unreadFrames(shown, { unreadChannelIds: ["launch"] })],
+    [channel],
+  );
+  assert.equal(serialize(state), before);
+  focus(state, channel);
+  assert.deepEqual(
+    [...visibleFrames(selectedPaneLayout(state, tab))],
+    [channel],
+  );
+  assert.deepEqual([...visibleFrames(state)], [channel, reply, drawer]);
+});
+
+test("tablet navigation keeps Agents, Models and built-ins without installation or local runner controls", async (t) => {
+  const vite = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    configFile: false,
+    logLevel: "error",
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+    appType: "custom",
+  });
+  t.after(() => vite.close());
+  const { TabletAgentNavigation } = await vite.ssrLoadModule(
+    "/src/ipad/shell-navigation.tsx",
+  );
+  const agentMenu = renderToStaticMarkup(
+    h(TabletAgentNavigation, { location: { kind: "workspace-models" } }),
+  );
+  assert.match(agentMenu, />Agents</);
+  assert.match(agentMenu, />Models</);
+  assert.match(agentMenu, /aria-current="page"/);
+  assert.doesNotMatch(agentMenu, /Activity|Local|Add agent/);
+  const { BuiltInAppsOnly, CustomAppsMenu } = await vite.ssrLoadModule(
+    fileURLToPath(
+      new URL(
+        "../../../packages/ui/src/patterns/plugin/custom-apps-menu.tsx",
+        import.meta.url,
+      ),
+    ),
+  );
+  const plugin = {
+    id: "text",
+    name: "text-editor",
+    displayName: "Text Editor",
+    source: "included",
+    status: "enabled",
+    description: "Edit text",
+    hasHome: true,
+    pinned: true,
+  };
+  function render(value, state, plugins) {
+    return renderToStaticMarkup(
+      h(
+        BuiltInAppsOnly,
+        { value },
+        h(CustomAppsMenu, {
+          state,
+          plugins,
+          client: "desktop",
+          onRetry: () => {},
+          onAddPlugin: () => {},
+        }),
+      ),
+    );
+  }
+  const rows = [
+    plugin,
+    { ...plugin, id: "other", source: "remote", displayName: "External" },
+  ];
+  for (const html of [
+    render(true, "loading", []),
+    render(true, "error", []),
+    render(true, "ready", []),
+    render(true, "ready", rows),
+  ]) {
+    assert.doesNotMatch(
+      html,
+      /Add to Apps|Add plugin|No plugins added|External|data-add-plugin/,
+    );
+  }
+  assert.match(render(true, "ready", rows), /Text Editor/);
+  assert.match(render(true, "error", []), /Try again/);
+  assert.match(render(false, "ready", [plugin]), /Add to Apps/);
+  assert.match(render(false, "ready", rows), /External/);
+});

@@ -3,6 +3,7 @@ import Foundation
 /// A native Git smart-HTTP client. A repository URL, header or redirect from
 /// a checkout can never decide where the member's token is delivered.
 enum GitTransport {
+    typealias Exchange = (Input, String, PadObject, URLSession) async throws -> PadResponse
     struct Input: Decodable {
         let lease: String
         let service: String

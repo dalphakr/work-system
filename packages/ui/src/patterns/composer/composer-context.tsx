@@ -452,6 +452,8 @@ export interface ComposerCurrentIssue {
 export interface ComposerContextProps
   extends Omit<React.ComponentProps<"div">, "children"> {
   context: ComposerContextValue;
+  /** The tablet keeps named message types and has no local writing mode. */
+  tablet?: boolean;
   size?: ComposerContextSize;
   /** Ignored when `context` is "pull-request", which always writes a review. */
   compose?: ComposerComposeValue;
@@ -472,6 +474,7 @@ export interface ComposerContextProps
 export function ComposerContext({
   context,
   size = "default",
+  tablet = false,
   compose = "thread",
   onComposeChange,
   issueDisabled = false,
@@ -531,10 +534,11 @@ export function ComposerContext({
             value={activeCompose}
             onValueChange={onComposeChange}
             options={availableComposeOptions}
+            showLabels={tablet}
             label="Message type"
           />
         )}
-        {activeCompose === "thread" && (
+        {activeCompose === "thread" && !tablet && (
           <div
             data-slot="composer-writing-controls"
             className={cn(

@@ -233,72 +233,84 @@ export function CustomAppsMenu({
 
   return (
     <>
-      {(!builtInOnly || state === "error") && <SidebarItems>
-        {!builtInOnly && <SidebarGroupLabel
-          type="base"
-          label="Apps"
-          menu={{
-            label: "Add to Apps",
-            items: (
-              <>
-                <DropdownMenuItem disabled={!onAddPlugin} onClick={onAddPlugin}>
-                  <PlusIcon aria-hidden />
-                  Add plugin…
-                </DropdownMenuItem>
-                {loadFromFolder && disconnected ? (
-                  <RuntimeDisconnected>{loadFromFolder}</RuntimeDisconnected>
-                ) : (
-                  loadFromFolder
+      {(!builtInOnly || state === "error") && (
+        <SidebarItems>
+          {!builtInOnly && (
+            <SidebarGroupLabel
+              type="base"
+              label="Apps"
+              menu={{
+                label: "Add to Apps",
+                items: (
+                  <>
+                    <DropdownMenuItem
+                      disabled={!onAddPlugin}
+                      onClick={onAddPlugin}
+                    >
+                      <PlusIcon aria-hidden />
+                      Add plugin…
+                    </DropdownMenuItem>
+                    {loadFromFolder && disconnected ? (
+                      <RuntimeDisconnected>
+                        {loadFromFolder}
+                      </RuntimeDisconnected>
+                    ) : (
+                      loadFromFolder
+                    )}
+                  </>
+                ),
+              }}
+            />
+          )}
+          {state === "loading" && (
+            <div className="flex min-h-33.75 flex-col gap-0.5">
+              <SidebarItemsSkeleton count={hasBuiltIns ? 4 : 1} />
+            </div>
+          )}
+          {state === "error" && (
+            <div className="min-h-33.75 px-2">
+              <Alert variant="destructive">
+                <CircleAlertIcon aria-hidden />
+                <AlertTitle>Couldn't load plugins.</AlertTitle>
+                {onRetry && (
+                  <AlertDescription className="mt-2">
+                    <RetryButton
+                      className="text-foreground"
+                      size="xs"
+                      onClick={onRetry}
+                    />
+                  </AlertDescription>
                 )}
-              </>
-            ),
-          }}
-        />}
-        {state === "loading" && (
-          <div className="flex min-h-33.75 flex-col gap-0.5">
-            <SidebarItemsSkeleton count={hasBuiltIns ? 4 : 1} />
-          </div>
-        )}
-        {state === "error" && (
-          <div className="min-h-33.75 px-2">
-            <Alert variant="destructive">
-              <CircleAlertIcon aria-hidden />
-              <AlertTitle>Couldn't load plugins.</AlertTitle>
-              {onRetry && (
-                <AlertDescription className="mt-2">
-                  <RetryButton
-                    className="text-foreground"
-                    size="xs"
-                    onClick={onRetry}
-                  />
-                </AlertDescription>
-              )}
-            </Alert>
-          </div>
-        )}
-        {state === "ready" && catalog.added.length === 0 && (
-          <Empty className="min-h-33.75 gap-3 p-4">
-            <EmptyHeader className="gap-1">
-              <EmptyTitle>No plugins added yet</EmptyTitle>
-              <EmptyDescription className="text-xs/relaxed">
-                Add a plugin from a project folder, a package, or an MCP server.
-              </EmptyDescription>
-            </EmptyHeader>
-            <Button
-              data-add-plugin=""
-              variant="outline"
-              size="sm"
-              disabled={!onAddPlugin}
-              onClick={onAddPlugin}
-            >
-              <PlusIcon data-icon="inline-start" />
-              Add plugin
-            </Button>
-          </Empty>
-        )}
-        {state === "ready" && catalog.added.map(renderRow)}
-      </SidebarItems>}
-      {(hasBuiltIns || state === "loading" || (builtInOnly && state === "ready")) && (
+              </Alert>
+            </div>
+          )}
+          {state === "ready" && catalog.added.length === 0 && (
+            <Empty className="min-h-33.75 gap-3 p-4">
+              <EmptyHeader className="gap-1">
+                <EmptyTitle>No plugins added yet</EmptyTitle>
+                <EmptyDescription className="text-xs/relaxed">
+                  Add a plugin from a project folder, a package, or an MCP
+                  server.
+                </EmptyDescription>
+              </EmptyHeader>
+              <Button
+                data-add-plugin=""
+                variant="outline"
+                size="sm"
+                disabled={!onAddPlugin}
+                onClick={onAddPlugin}
+              >
+                <PlusIcon data-icon="inline-start" />
+                Add plugin
+              </Button>
+            </Empty>
+          )}
+          {state === "ready" && catalog.added.map(renderRow)}
+        </SidebarItems>
+      )}
+      {(hasBuiltIns ||
+        state === "loading" ||
+        (builtInOnly && state === "ready")) && (
         <SidebarItems>
           <SidebarGroupLabel type="base" label="Built-in" />
           {hasBuiltIns ? (

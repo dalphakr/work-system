@@ -1,3 +1,4 @@
+import { DeviceFileLabels } from "@work-system/ui/patterns/files/device-labels";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@work-system/ui/components/ui/button";
 import { DesktopAddWorkspace } from "../features/account/add-workspace.tsx";
@@ -7,7 +8,9 @@ import { tabletRequest } from "./git/disk.ts";
 import { padAction } from "./native.ts";
 import "./entry.css";
 import "./shell.css";
+import "./chat.css";
 
+const deviceFileLabels={reveal:"Show in Files",preview:"Quick Look"};
 type Saved = RegistrationIdentity & {id:string;signedIn:boolean;workspaceName:string;memberEmail:string};
 interface Registrations {origin:string;active:string;registrations:Saved[]}
 
@@ -87,7 +90,7 @@ export default function TabletEntry({children}:{children:ReactNode}){
  const starting=!current.origin;
  const connecting=starting||address!==undefined;
  return <>
- {!starting&&<div hidden={connecting} className="ipad-workspace">{children}</div>}
+ {!starting&&<div hidden={connecting} className="ipad-workspace"><DeviceFileLabels value={deviceFileLabels}>{children}</DeviceFileLabels></div>}
  {connecting&& <div className="ipad-access"><DesktopAddWorkspace
   initialAddress={address}
   onBack={starting?undefined:()=>add(undefined)}

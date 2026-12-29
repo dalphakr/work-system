@@ -3,6 +3,7 @@ import { Dialog } from "@work-system/ui/components/ui/dialog";
 import type { DataColumn } from "@work-system/ui/patterns/structured-data/structured-data-types";
 import { InsertRowDialogContent } from "@work-system/ui/screens/structured-data/table-dialogs";
 import { useLayoutEffect, useRef, useState } from "react";
+import { isIPad } from "../../ipad/platform";
 import type { ScreenProps } from "../../feature";
 import { LocalCommandError } from "../local/client";
 import { projectKey } from "../projects/data";
@@ -98,6 +99,7 @@ export function InsertDialog({
       }}
     >
       <InsertRowDialogContent
+        touch={isIPad()}
         table={table}
         columns={columns}
         values={fields}

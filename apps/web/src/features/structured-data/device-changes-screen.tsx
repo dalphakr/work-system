@@ -1,3 +1,4 @@
+import { isIPad } from "../../ipad/platform";
 import { useQuery } from "@tanstack/react-query";
 import {
   deviceTargetSelectionGraph,
@@ -45,6 +46,7 @@ import { listVisibleDatabases } from "./database-list";
 import { DefinitionYamlDiff } from "./definition-diff";
 import {
   DiscardConfirmation,
+  discardScope,
   type DiscardRequest,
   deviceDiffs,
 } from "./device-discard";
@@ -78,7 +80,7 @@ function DeviceChanges(p: ScreenProps) {
   const branchKey = address?.[1] ?? retained;
   // 08 shows the original branch by its display name.
   const branchLabel = branchKey === "original" ? "Original" : branchKey;
-  const [discard, setDiscard] = useState<DiscardRequest>();
+  const [discard, setDiscard] = useState<{request: DiscardRequest; scope: ReturnType<typeof discardScope>}>();
   const [move, setMove] = useState<DiscardRequest>();
   const layout = frameLayouts(useFramePlacement());
   const databases = useDatabases(p);
@@ -250,16 +252,17 @@ function DeviceChanges(p: ScreenProps) {
   const snapshot = result.data;
   function askAction(
     changes: NonNullable<typeof snapshot.changes>,
-    action: "discard" | "move" = "discard",
+    action: "discard" | "move" | "row" = "discard",
   ) {
     if (!snapshot.hash || !changes.length) return;
-    const open = action === "move" ? setMove : setDiscard;
-    open({
+    const request = {
       ...deviceScope(p.session, database.id, branch),
       requestId: dataRequestId(),
       baseHash: snapshot.hash,
       changes: changes.map(({ id, version }) => ({ id, version })),
-    });
+    };
+    if (action === "move") setMove(request);
+    else setDiscard({request,scope: isIPad() ? discardScope(database.display_name,changes,action === "row") : undefined});
   }
   return (
     <>
@@ -267,7 +270,8 @@ function DeviceChanges(p: ScreenProps) {
       {discard && (
         <DiscardConfirmation
           session={p.session}
-          request={discard}
+          request={discard.request}
+          scope={discard.scope}
           close={() => setDiscard(undefined)}
         />
       )}
@@ -368,7 +372,7 @@ function DeviceChanges(p: ScreenProps) {
         }
       >
         {groups.map((group) => (
-          <DataDiff
+          <DataDiff filterLoaded={isIPad()}
             key={group.target.id}
             {...group}
             defaultOpen
@@ -397,7 +401,7 @@ function DeviceChanges(p: ScreenProps) {
               )
             }
             onDiscardRow={(key) =>
-              askAction((snapshot.changes ?? []).filter((c) => c.id === key))
+              askAction((snapshot.changes ?? []).filter((c) => c.id === key), "row")
             }
             definition={
               <>

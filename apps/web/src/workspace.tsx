@@ -118,6 +118,11 @@ import { FrameHosts, FrameSlot, frameHosts, MountedFrames } from "./frame-host";
 import { FrameNotices, FrameToast } from "./frame-toast";
 import { historyAccessOf, historySteps } from "./history-access";
 import {
+  selectedPaneLayout,
+  useTabletLayout,
+  watchTabletEdges,
+} from "./ipad/shell";
+import {
   activeTab,
   blank,
   clearHistory,
@@ -161,7 +166,6 @@ import {
   noticeRefresh,
   useNotificationDelivery,
 } from "./notification-delivery";
-import { selectedPaneLayout, useTabletLayout } from "./ipad/shell";
 import { pluginDraftFrames } from "./plugin-draft-frames";
 import { pluginScreenContexts } from "./plugin-screen-contexts";
 import {
@@ -318,6 +322,7 @@ export function Workspace({
     () => window.matchMedia(roomForRail).matches,
   );
   const [peek, setPeek] = useState<{ app?: string; sticky?: boolean }>();
+  const tabletMode = !!tablet;
   const narrow = tablet?.narrow ?? narrowWindow;
   const railFits = tablet?.railFits ?? windowFitsRail;
   const sidebarPreview = !!peek;
@@ -325,7 +330,7 @@ export function Workspace({
   const overSidebarToggle = useRef(false);
   const suppressSidebarPreview = useRef(false);
   useLayoutEffect(() => {
-    if (tablet) return;
+    if (tabletMode) return;
     const query = window.matchMedia(narrowSidebar);
     const rail = window.matchMedia(roomForRail);
     const change = () => {
@@ -341,16 +346,17 @@ export function Workspace({
       query.removeEventListener("change", change);
       rail.removeEventListener("change", change);
     };
-  }, [!!tablet]);
+  }, [tabletMode]);
   useLayoutEffect(() => {
-    if (!tablet) return;
+    if (!tabletMode) return;
     setSidebarDrawer(false);
     setPeek(undefined);
     suppressSidebarPreview.current = overSidebarToggle.current;
-  }, [tablet?.narrow, tablet?.railFits]);
+  }, [tabletMode, narrow, railFits]);
   const overlayOpen = sidebarPreview || (narrow && sidebarDrawer);
   const sidebarCollapsed = !overlayOpen && (narrow || state.collapsed);
-  const tabletCover = !!tablet && (sidebarDrawer || !!peek?.sticky) && overlayOpen;
+  const tabletCover =
+    tabletMode && (sidebarDrawer || !!peek?.sticky) && overlayOpen;
   const blockMain = tablet ? tabletCover : narrow && sidebarDrawer;
   const revealSidebar = useCallback(() => {
     setPeek(undefined);
@@ -806,6 +812,9 @@ export function Workspace({
   useEffect(() => {
     document.title = documentTitle;
   }, [documentTitle]);
+  useLayoutEffect(() => {
+    if (tabletMode) return watchTabletEdges();
+  }, [tabletMode, sidebarCollapsed, modal, settingsSection, vertical]);
   const topTabs = useRef<HTMLDivElement>(null);
   const floatingTabs = useRef<HTMLDivElement>(null);
   const selectedMain = activeTab(state).selected;
@@ -923,7 +932,9 @@ export function Workspace({
     report,
     dismissSidebarDrawer,
   );
-  const visibleLayout = tablet?.singlePane ? selectedPaneLayout(state, tab) : state;
+  const visibleLayout = tablet?.singlePane
+    ? selectedPaneLayout(state, tab)
+    : state;
   const unread = useNotificationDelivery(session, visibleLayout, report);
   const hiddenUnread = unreadFrames(visibleLayout, unread);
   const registrations = useRegistrations(session);
@@ -954,7 +965,12 @@ export function Workspace({
   }
   // 6-c: the listener is added once. It reads the latest state through the Effect Event.
   const keyboard = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || modal || (tablet && (event.isComposing || event.keyCode === 229))) return;
+    if (
+      event.defaultPrevented ||
+      modal ||
+      (tablet && (event.isComposing || event.keyCode === 229))
+    )
+      return;
     const web = event.ctrlKey && event.altKey;
     const mod = event.metaKey || web;
     const key = event.key.toLowerCase(),
@@ -1402,11 +1418,12 @@ export function Workspace({
           {mode === "horizontal" ? (
             <div ref={topTabs} data-tab-scroll="" className="ws-tab-scroll">
               {items}
+              {tablet && add}
             </div>
           ) : (
             items
           )}
-          {mode === "horizontal" && add}
+          {!tablet && mode === "horizontal" && add}
         </ContextMenuTrigger>
         <ContextMenuContent>
           <TabListMenuItems
@@ -1620,7 +1637,10 @@ export function Workspace({
         <div className="ws-panes">
           {mountedPanes.map((id) => (
             <Pane
-              hidden={!tab.panes.includes(id) || (tablet?.singlePane && tab.selected !== id)}
+              hidden={
+                !tab.panes.includes(id) ||
+                (!!tablet?.singlePane && tab.selected !== id)
+              }
               key={id}
               index={tab.panes.indexOf(id)}
               ratio={tab.ratio}

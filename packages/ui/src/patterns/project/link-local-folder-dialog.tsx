@@ -56,6 +56,7 @@ export type LinkLocalFolderDialogProps = {
    * `Cancel` is until a clone starts.
    */
   afterCreate?: boolean;
+  device?: "iPad";
   projectName: string;
   /** `{owner}/{repo}` */
   repository: string;
@@ -84,6 +85,7 @@ export function LinkLocalFolderDialog({
   open,
   onOpenChange,
   afterCreate = false,
+  device,
   projectName,
   repository,
   method,
@@ -138,8 +140,8 @@ export function LinkLocalFolderDialog({
           </DialogTitle>
           {afterCreate && (
             <DialogDescription>
-              Your project is ready. Link a folder on this Mac to edit its files
-              and open pull requests.
+              Your project is ready. Link a folder on this {device ?? "Mac"} to
+              edit its files and open pull requests.
             </DialogDescription>
           )}
         </DialogHeader>
@@ -185,7 +187,11 @@ export function LinkLocalFolderDialog({
                     {option.path && (
                       <span
                         title={option.path}
-                        className="min-w-0 flex-1 basis-36 font-mono text-xs break-all text-muted-foreground"
+                        className={
+                          device
+                            ? "min-w-0 flex-1 basis-36 text-xs break-all text-muted-foreground"
+                            : "min-w-0 flex-1 basis-36 font-mono text-xs break-all text-muted-foreground"
+                        }
                       >
                         {option.path}
                       </span>

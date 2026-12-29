@@ -33,7 +33,11 @@ import WebKit
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        begin()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if browser == nil && opening == nil { begin() }
     }
 
     private func begin() {
@@ -42,6 +46,9 @@ import WebKit
             do { try await self?.prepare() }
             catch {
                 guard let self, !Task.isCancelled else { return }
+                #if DEBUG && targetEnvironment(simulator)
+                print("Tablet setup failed \((error as NSError).domain) \((error as NSError).code)")
+                #endif
                 self.listener?.stop()
                 self.listener = nil
                 let alert = UIAlertController(title:"Couldn't open Work System",
@@ -74,6 +81,9 @@ import WebKit
         await current.start(bound)
         session = current
         UserDefaults.standard.set(Int(bound), forKey:"workspacePort")
+        #if DEBUG && targetEnvironment(simulator)
+        print("Tablet server available")
+        #endif
         guard let url = URL(string:"http://127.0.0.1:\(bound)/"),
               let cookie = HTTPCookie(properties:[
                 .domain:"127.0.0.1", .name:PadLoopback.cookieName, .value:nonce,
@@ -85,6 +95,13 @@ import WebKit
         config.allowsInlineMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let scripts = config.userContentController
+        #if DEBUG && targetEnvironment(simulator)
+        scripts.addUserScript(WKUserScript(source: """
+            window.__tabletBoot=[];
+            window.addEventListener("error",e=>window.__tabletBoot.push(e.error?.name ?? e.target?.tagName ?? "resource"),true);
+            window.addEventListener("securitypolicyviolation",e=>window.__tabletBoot.push(e.effectiveDirective));
+            """,injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        #endif
         let receiver = PadReceiver()
         receiver.owner = self
         scripts.addScriptMessageHandler(receiver, contentWorld:.page, name:"tablet")
@@ -122,7 +139,15 @@ import WebKit
             web.trailingAnchor.constraint(equalTo:safe.trailingAnchor),
             web.bottomAnchor.constraint(equalTo:view.keyboardLayoutGuide.topAnchor)
         ])
-        web.load(URLRequest(url:url))
+        view.layoutIfNeeded()
+        // WKWebView can omit Strict cookies on the initial navigation, before
+        // the web process has a top-level site. Authenticate that GET explicitly.
+        var launch = URLRequest(url:url)
+        launch.setValue(PadLoopback.cookieName + "=" + nonce, forHTTPHeaderField:"Cookie")
+        #if DEBUG && targetEnvironment(simulator)
+        print("Tablet loading \(web.frame)")
+        #endif
+        web.load(launch)
     }
 
     func allows(_ url: URL?) -> Bool {
@@ -147,12 +172,60 @@ import WebKit
         }
     }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        #if DEBUG && targetEnvironment(simulator)
+        print("Tablet navigation finished")
+        DispatchQueue.main.asyncAfter(deadline:.now()+3) { [weak webView] in
+            webView?.evaluateJavaScript("""
+                JSON.stringify([document.readyState,document.querySelector('#root')?.childElementCount,
+                  document.querySelectorAll('input').length,document.documentElement.clientHeight,
+                  window.__tabletBoot])
+                """) { result, _ in
+                print("Tablet DOM \(result as? String ?? "unavailable")")
+            }
+        }
+        #endif
+    }
+
+    private func interrupted(_ web: WKWebView) {
+        guard browser === web, active, presentedViewController == nil else { return }
+        let alert = UIAlertController(title:"Couldn’t open Work System",
+            message:"Your project files are still on this iPad.",preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Try again",style:.default) { [weak self] _ in
+            self?.disconnect()
+            self?.begin()
+        })
+        present(alert,animated:true)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        #if DEBUG && targetEnvironment(simulator)
+        print("Tablet navigation error \((error as NSError).code)")
+        #endif
+        if (error as? URLError)?.code != .cancelled { interrupted(webView) }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if response.isForMainFrame, let reply = response.response as? HTTPURLResponse, reply.statusCode != 200 {
+            #if DEBUG && targetEnvironment(simulator)
+            print("Tablet navigation status \(reply.statusCode)")
+            #endif
+            decisionHandler(.cancel)
+            interrupted(webView)
+        } else { decisionHandler(.allow) }
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard active, webView === browser else { return }
         Task {
             await session?.pauseEvents(notify:false)
             webView.reload()
         }
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        view.backgroundColor == UIColor.white ? .darkContent : .lightContent
     }
 
     func pause() {
@@ -193,10 +266,19 @@ import WebKit
         case "unsubscribe":
             if let id = values["id"] as? String { await current.unsubscribe(id) }
             return true
+        case "folder":
+            let version = await current.epoch
+            guard let target = try await actions.folder(from:self) else { return NSNull() }
+            return try await current.rememberSelection(target, epoch:version)
+        case "reveal":
+            guard let id = values["projectId"] as? String else { throw PadFailure.badRequest }
+            let url = try await current.revealLocation(project:id,path:values["path"] as? String)
+            _ = try await actions.folder(from:self,start:url)
+            return true
         case "appearance":
             if let dark = values["dark"] as? Bool {
-                overrideUserInterfaceStyle = dark ? .dark : .light
-                view.backgroundColor = dark ? .black : .systemBackground
+                view.backgroundColor = dark ? UIColor(white:0.09, alpha:1) : .white
+                setNeedsStatusBarAppearanceUpdate()
             }
             return true
         default: return try await actions.perform(name, values:values, from:self)

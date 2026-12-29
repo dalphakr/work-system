@@ -1,3 +1,4 @@
+import {history} from "./ops/history.ts";
 import git from "isomorphic-git";
 import { z } from "zod";
 import { LocalCommandError } from "../../features/local/client.ts";
@@ -38,6 +39,7 @@ const task = z.object({ taskId: z.uuid() });
 const readCommands = new Set([
   "branches",
   "listBranches",
+  "history",
   "getStatus",
   "getFileDiff",
   "getDiff",
@@ -177,6 +179,7 @@ async function run(
       signal,
     );
   if (name === "branches" || name === "listBranches") return listBranches(repo);
+  if (name === "history") return history(c);
   if (name === "getPullDiff") return pullDiff(repo, input);
   if (name === "fetch") return fetchBranches(repo);
   if (name === "unlink" || name === "disconnectFolder") return disconnect(repo);
@@ -274,6 +277,7 @@ export async function tabletGit(
           name === "local.repo.startBaseMerge",
         ),
       signal,
+      command==="connectFolder"?z.object({method:z.enum(["clone","existing"]),grantId:z.string().min(1)}).optional().parse(data&&typeof data==="object"&&"grantId" in data?data:undefined):undefined,
     );
   } catch (error) {
     if (signal?.aborted) {

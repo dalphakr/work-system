@@ -1,3 +1,4 @@
+import {useDeviceFileLabels} from "@work-system/ui/patterns/files/device-labels";
 import {
   Alert,
   AlertDescription,
@@ -812,6 +813,7 @@ function LocalFolderSection({
   onUnlinkFolder?: () => void;
   onLinkFolder?: () => void;
 }) {
+  const labels=useDeviceFileLabels();
   return (
     <SettingsSection title="Local folder">
       {folder.state === "loading" && (
@@ -873,10 +875,10 @@ function LocalFolderSection({
               <Button
                 variant="ghost"
                 size="sm"
-                aria-label={`Reveal in Finder ${folder.path}`}
+                aria-label={`${labels.reveal} ${folder.path}`}
                 onClick={onRevealFolder}
               >
-                Reveal in Finder
+                {labels.reveal}
               </Button>
             )}
             <Button

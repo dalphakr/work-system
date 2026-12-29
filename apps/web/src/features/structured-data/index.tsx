@@ -1,3 +1,4 @@
+import "../../ipad/tables.css";
 import {
   useMutation,
   useMutationState,

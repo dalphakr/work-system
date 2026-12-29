@@ -47,6 +47,7 @@ extension PadSession {
             switch request.target {
             case "/__ipad/registrations": return registrations()
             case "/__ipad/choose": return try await choose(padObject(request.body))
+            case "/__ipad/folder": return try linkFolder(padObject(request.body))
             case "/__ipad/checkout": return try await repository(padObject(request.body))
             case "/__ipad/disk": return try await disk(request.body)
             case "/__ipad/git": return try await git(request.body)
@@ -178,7 +179,7 @@ extension PadSession {
             count = blob.count
             media = PadMedia(view:view, source:.committed(lease, path, uri, ref, blob))
         } else {
-            let (id, _) = try await repositories.disk.media(scope:lease.scope, path:path)
+            let (id, _) = try await repositories.disk.media(scope:lease.scope, path:path, mount:lease.mount)
             count = id.size
             media = PadMedia(view:view, source:.repository(lease, path, uri, id))
         }
@@ -206,7 +207,7 @@ extension PadSession {
             try await verifyMedia(lease, view: file.view, uri: uri, path:name, ref:nil)
             path = name
             content = nil
-            handle = try await repositories.disk.media(scope:lease.scope, path:name, match:id).1
+            handle = try await repositories.disk.media(scope:lease.scope, path:name, match:id, mount:lease.mount).1
             size = id.size
         }
         guard tickets[key] != nil, let ext = path.split(separator:".").last,

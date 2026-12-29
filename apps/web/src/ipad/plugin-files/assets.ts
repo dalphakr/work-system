@@ -75,6 +75,13 @@ function filename(input: z.output<typeof image>) {
     throw invalid();
   return name;
 }
+export async function imageAsset(value: unknown) {
+ const input=image.parse(value);
+ const bytes=fromBase64(input.data);
+ if(bytes.length>20*1024*1024)throw invalid();
+ await inspectImage(bytes,input.mimeType);
+ return {name:filename(input),bytes};
+}
 async function inspectImage(bytes: Uint8Array, mimeType: string) {
   const starts = (...sig: number[]) => sig.every((b, i) => bytes[i] === b);
   const head = String.fromCharCode(...bytes.subarray(0, 16));

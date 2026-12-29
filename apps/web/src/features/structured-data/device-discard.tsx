@@ -5,6 +5,7 @@ import { AlertDialog } from "@work-system/ui/components/ui/alert-dialog";
 import { DiscardChangesAlertContent } from "@work-system/ui/screens/structured-data/database-dialogs";
 import { useRef, useState } from "react";
 import { z } from "zod";
+import {isIPad} from "../../ipad/platform";
 import type { Session } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
 import { LocalCommandError, localCommand } from "../local/client";
@@ -76,13 +77,45 @@ export function deviceDiffs(
     : [...groups.values()];
 }
 
+/** Derive the confirmation from the exact versions about to be removed.
+ * Never add display data to the journal's strict discard command. */
+export function discardScope(database: string, selection: readonly Change[], singleRow: boolean) {
+  const first = selection[0];
+  if (!first) return;
+  const table = isRowChange(first) && selection.every(c => isRowChange(c) && c.targetId === first.targetId)
+    ? first : undefined;
+  const target = table ? database + " · " + table.schemaName + "." + table.tableName : database;
+  if (table && singleRow && selection.length === 1) {
+    const key = table.rowKey;
+    const values = key && ("newValues" in key ? key.newValues : key.oldValues);
+    const keys = key ? key.columns.map(({name},i) => [name,values?.[i]?.text ?? "NULL"]) :
+        Object.entries(table.primaryKey ?? {}).map(([name, cell]) => [name,cell.text ?? "NULL"]);
+    const id = keys.map(([,value]) => value).join(", ");
+    const fields = keys.map(pair => pair.join(" = ")).join(", ");
+    return {
+      title: id ? "Discard changes to row " + id + "?" : "Discard this row change?",
+      description: target + (fields ? " · " + fields : "") + ". This restores only this row on your iPad.",
+      action: "Discard",
+    };
+  }
+  const count = selection.length;
+  const subject = table ? (count === 1 ? "changed row" : "changed rows") : (count === 1 ? "local change" : "local changes");
+  return {
+    title: table ? "Discard all changes to " + table.tableName + "?" : "Discard selected changes?",
+    description: count + " " + subject + " in " + target + " will be discarded on this iPad. The submitted version stays unchanged.",
+    action: table ? "Discard all" : "Discard",
+  };
+}
+
 export function DiscardConfirmation({
   session,
   request,
+  scope,
   close,
 }: {
   session: Session;
   request: DiscardRequest;
+  scope?: ReturnType<typeof discardScope>;
   close: () => void;
 }) {
   const client = useQueryClient();
@@ -132,6 +165,7 @@ export function DiscardConfirmation({
     >
       <DiscardChangesAlertContent
         count={request.changes.length}
+        scope={isIPad() ? scope : undefined}
         pending={busy}
         onConfirm={() => void submit()}
       />
