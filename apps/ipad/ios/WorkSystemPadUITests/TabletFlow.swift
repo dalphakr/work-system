@@ -59,22 +59,42 @@ import XCTest
 
     private enum Failure: Error { case unavailable }
 
+    private func waitForInputArea(_ field: XCUIElement) throws {
+        let deadline = Date(timeIntervalSinceNow: 15)
+        repeat {
+            if field.exists {
+                let bounds = field.frame
+                if !bounds.isEmpty, !bounds.isInfinite, bounds.intersects(web.frame), field.isHittable {
+                    return
+                }
+            }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+        } while Date() < deadline
+        capture("Unavailable address input area")
+        XCTFail("The address field has no visible input area")
+        throw Failure.unavailable
+    }
+
     // Cold WebKit can deliver the tail of a typing event after typeText
     // returns. Keep focus until the visible address is complete. Never
     // append to a partial field or resubmit credentials on a timeout.
     private func enterAddress(_ value: String, in field: XCUIElement) throws {
         let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(field.wait(for: \.isHittable, toEqual:true, timeout:10))
-        let point = field.coordinate(withNormalizedOffset:CGVector(dx:0.35, dy:0.5))
-        point.tap()
-        // The last animation of the previous form can consume the first tap.
-        // Refocus only an untouched input and never retype a partial value.
-        if !keyboard.waitForExistence(timeout:6), field.isHittable,
-           (field.value as? String ?? "").isEmpty {
-            point.tap()
+        try waitForInputArea(field)
+        // WebKit can expose the placeholder as the empty field's AX value.
+        // Compare the same form before and after focus, not the value to "".
+        let initial = field.value as? String
+        field.coordinate(withNormalizedOffset:CGVector(dx:0.35, dy:0.5)).tap()
+        let keys = keyboard.keys.firstMatch
+        let usable = keyboard.waitForExistence(timeout:8) && keys.waitForExistence(timeout:5)
+        if !usable, field.exists, (field.value as? String) == initial {
+            // A cold launch can consume the first touch. No text or
+            // credentials have been sent. Reacquire the field's hit point.
+            try waitForInputArea(field)
+            field.tap()
         }
         try wait(keyboard, "Address keyboard")
-        try wait(keyboard.keys.firstMatch, "Address keys")
+        try wait(keys, "Address keys")
         field.typeText(value)
         let filled = web.textFields.matching(NSPredicate(format:"value == %@", value)).firstMatch
         try wait(filled, "Complete address", 15)
@@ -117,8 +137,10 @@ import XCTest
             throw Failure.unavailable
         }
         let showLogin = suite != "project"
-        XCTAssertTrue(server.wait(for: \.isHittable, toEqual:true, timeout:10))
-        if showLogin { capture("01 Connect") }
+        if showLogin {
+            try waitForInputArea(server)
+            capture("01 Connect")
+        }
         try enterAddress(address, in:server)
         try wait(web.buttons["Continue"].firstMatch, "Continue").tap()
         try wait(app.alerts.firstMatch.buttons["Continue"].firstMatch,"Confirm local address").tap()
