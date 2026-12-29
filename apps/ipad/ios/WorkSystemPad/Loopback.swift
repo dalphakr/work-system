@@ -67,7 +67,8 @@ final class PadLoopback: Sendable {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: endpoint)
         parameters.requiredInterfaceType = .loopback
-        parameters.acceptLocalOnly = true
+        // Binding the IPv4 address and interface and checking every peer
+        // also works across the simulator's separate WebKit network process.
         listener = try NWListener(using: parameters)
         self.port = port
         self.nonce = nonce
@@ -92,12 +93,25 @@ final class PadLoopback: Sendable {
         }
         listener.newConnectionHandler = { [weak self] client in
             guard let self, let port = self.listener.port?.rawValue,
-                  case .hostPort(.ipv4(let address), _) = client.endpoint,
-                  address.rawValue == IPv4Address.loopback.rawValue else {
+                  Self.loopbackPeer(client.endpoint) else {
+                #if DEBUG && targetEnvironment(simulator)
+                tabletBoot("Tablet transport refused peer")
+                #endif
                 client.cancel()
                 return
             }
             self.accept(client, host: "127.0.0.1:\(port)")
+        }
+    }
+
+    private static func loopbackPeer(_ endpoint: NWEndpoint) -> Bool {
+        guard case .hostPort(let host, _) = endpoint else { return false }
+        switch host {
+        case .ipv4(let address): return address.rawValue == IPv4Address.loopback.rawValue
+        case .ipv6(let address):
+            return address.rawValue == IPv6Address.loopback.rawValue ||
+                address.rawValue == Data(repeating:0,count:10) + Data([255,255,127,0,0,1])
+        default: return false
         }
     }
 
@@ -141,6 +155,12 @@ final class PadLoopback: Sendable {
             deadline.setEventHandler { [state] in state.withLock { $0.clients[id] }?.cancel() }
             deadline.schedule(deadline: .now() + 8)
             deadline.activate()
+            #if DEBUG && targetEnvironment(simulator)
+            client.stateUpdateHandler = { state in
+                if case .failed(let error) = state { tabletBoot("Tablet transport failed \(error)") }
+            }
+            tabletBoot("Tablet transport accepted")
+            #endif
             client.start(queue: queue)
             pool.clients[id] = Task { [state, nonce, handler] in
                 var reserved = 0
@@ -174,11 +194,20 @@ final class PadLoopback: Sendable {
                         let request = PadRequest(method: head.method, target: head.target,
                                                  headers: head.headers, body: data)
                         let response = await handler(request)
+                        #if DEBUG && targetEnvironment(simulator)
+                        if head.target == "/" { tabletBoot("Tablet document \(response.status) length \(response.length ?? -1)") }
+                        #endif
                         try await client.respond(response, headOnly: head.method == "HEAD",
-                                                 launchNonce: head.method == "GET" && head.target == "/" ? nonce : nil)
+                                                 launchNonce: head.launch ? nonce : nil)
                     } catch let error as Refused {
+                        #if DEBUG && targetEnvironment(simulator)
+                        tabletBoot("Tablet transport rejected \(error.status)")
+                        #endif
                         try? await client.respond(PadResponse(status: error.status), headOnly: true)
                     } catch {
+                        #if DEBUG && targetEnvironment(simulator)
+                        tabletBoot("Tablet transport error \((error as NSError).domain) \((error as NSError).code)")
+                        #endif
                         // A closed peer or failed stream cannot receive a second response.
                     }
                 } onCancel: { client.forceCancel() }
@@ -202,6 +231,7 @@ private struct RequestHead {
     let target: String
     let headers: [String: String]
     let length: Int
+    let launch: Bool
 
     init(bytes: Data, host: String, nonce: String) throws {
         guard bytes.allSatisfy({ (32...126).contains($0) || $0 == 13 || $0 == 10 }) else { throw Refused() }
@@ -229,7 +259,7 @@ private struct RequestHead {
             target.range(of: #"^/api/local-media/[a-f0-9]{64}$"#, options: .regularExpression) != nil
         let handoff = method == "GET" &&
             target.range(of: #"^/__ipad/setup/[a-f0-9]{64}$"#, options:.regularExpression) != nil
-        let launch = method == "GET" && target == "/" &&
+        launch = method == "GET" && target == "/" &&
             Self.authenticated(fields["x-work-system-launch"].map { PadLoopback.cookieName + "=" + $0 },nonce)
         if launch {
             guard fields["origin"] == nil || fields["origin"] == origin,
@@ -412,6 +442,13 @@ private extension NWConnection {
         for (name, value) in fields { head += "\(name): \(value)\r\n" }
         head += "\r\n"
         guard head.utf8.count <= RequestHead.maxHead else { throw Refused(502) }
+        // Send short ordinary responses with a single graceful final write.
+        if !headOnly, !noBody, response.stream == nil, response.body.count <= 128 * 1024 {
+            var bytes = Data(head.utf8)
+            bytes.append(response.body)
+            try await write(bytes, final:true)
+            return
+        }
         try await write(Data(head.utf8), final: headOnly || noBody)
         if headOnly || noBody { return }
 

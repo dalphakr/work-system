@@ -67,7 +67,7 @@ final class PadRepositories {
               let project = data["id"] as? String, project == proof["id"] as? String,
               let repo = data["repository"] as? String, repo == proof["repository"] as? String,
               let branch = data["defaultBranch"] as? String else { throw PadFailure.denied }
-        let scope = digest(try padJSON([row.origin, account.workspaceId, account.memberId, project, repo.lowercased()]))
+        let scope = digest(try padJSON([row.localScope, account.workspaceId, account.memberId, project, repo.lowercased()]))
         let now = Date()
         leases = leases.filter { now.timeIntervalSince($0.value.created) < 1800 }
         let writable = Self.writable(data)
@@ -160,7 +160,10 @@ extension PadSession {
                                  "deviceId": current.deviceId, "deviceKey": current.deviceKey]
         let result = try await send(current, name: "github.getGitCredential", body: padJSON(fields), runtime: true)
         guard result.ok else {
-            if [401,403,404].contains(result.status) { repositories.revoke(lease.project) }
+            if [401,403,404].contains(result.status) {
+                repositories.revoke(lease.project)
+                cache.revokeProject(current, id: lease.project)
+            }
             return PadResponse(status: result.status, headers: ["content-type":"application/json"], body: result.data)
         }
         guard version == epoch, repositories.leases[lease.key] != nil else { throw PadFailure.expired }

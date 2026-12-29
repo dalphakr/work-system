@@ -17,6 +17,7 @@ import {
   conflict,
   type FileBinding,
   forbidden,
+  serverViewId,
   type View,
 } from "./scope.ts";
 
@@ -49,7 +50,7 @@ export async function listFiles(
     active(view, signal);
     const result = await callCommand(
       pluginCommands.localFileScope,
-      { ...query, viewId, projectIds },
+      { ...query, viewId: serverViewId(view), projectIds },
       signal,
     );
     if (

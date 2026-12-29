@@ -70,3 +70,21 @@
     justify-content: center;
   }
 }
+
+body:has([data-reader="ipad"]) {
+  .pdf-controls :is(button, input),
+  [data-slot="pdf-find-row"] :is(button, input) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .pdf-controls input,
+  [data-slot="pdf-find-row"] input {
+    font-size: 16px;
+  }
+  [role="menu"] button {
+    min-height: 44px;
+  }
+  .pdf-pages {
+    overscroll-behavior: contain;
+  }
+}

@@ -23,6 +23,7 @@ import {
   forbidden,
   inCheckout,
   retireReferences,
+  serverViewId,
   type View,
   verify,
 } from "./scope.ts";
@@ -67,10 +68,10 @@ export async function draft(
     true,
     signal,
     async (c) => {
-      await verify(view, file, "write", signal);
+      await verify(view, file, "write", signal, undefined, c);
       const prior = await getDraft(c, file);
       const fs = c.repo.fs.promises;
-      await verify(view, file, "write", signal);
+      await verify(view, file, "write", signal, undefined, c);
       if (next) {
         if (
           view.etag !== next.ifMatch ||
@@ -242,8 +243,8 @@ export function note(
   signal?: AbortSignal,
 ) {
   const args = edit.parse(input);
-  return inCheckout(view, file, true, signal, async () => {
-    const grant = await verify(view, file, "read", signal);
+  return inCheckout(view, file, true, signal, async (c) => {
+    const grant = await verify(view, file, "read", signal, undefined, c);
     if (!grant.writable) throw forbidden();
     if (
       view.etag !== args.etag ||
@@ -286,7 +287,7 @@ export function writeDocument(
     const assets =
       args.assetOperationIds && assetCommit(view, file, args, contentHash);
     if (assets?.receipt) {
-      await verify(view, file, "write", signal, { asset: assets.proof });
+      await verify(view, file, "write", signal, { asset: assets.proof }, c);
       return assets.receipt;
     }
     if (
@@ -305,6 +306,7 @@ export function writeDocument(
         "write",
         signal,
         assets ? { asset: assets.proof } : { save: received },
+        c,
       );
     try {
       await check();
@@ -336,9 +338,12 @@ export function writeDocument(
       return ack;
     } finally {
       // A lost retirement response must never cause a second disk mutation.
-      if (!assets)
+      if (
+        !assets &&
+        (!view.editor || (view.editor.online && !view.editor.blocked))
+      )
         await callCommand(pluginCommands.finishWrite, {
-          viewId: view.id,
+          viewId: serverViewId(view),
           writeId: received.writeId,
         }).catch(() => {});
     }

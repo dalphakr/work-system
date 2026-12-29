@@ -18,6 +18,13 @@ import { type Checkout, checkout, sourceOf } from "../files/checkout.ts";
 import { tabletRequest } from "../git/disk.ts";
 import { requireRepository, withTabletRepo } from "../git/index.ts";
 import type { Prepared } from "./assets.ts";
+import {
+  type EditorGrant,
+  editorGrant,
+  localEditorId,
+  rejectAccess,
+  verifyEditor,
+} from "./offline.ts";
 
 export const forbidden = () =>
   new LocalCommandError("forbidden", "This view cannot access the resource.");
@@ -40,6 +47,7 @@ export type FileBinding = {
 };
 export type View = {
   id: string;
+  editor?: EditorGrant;
   workspaceId: string;
   memberId: string;
   builtin: NonNullable<ReturnType<typeof iPadBuiltin>>;
@@ -63,9 +71,23 @@ export type View = {
   };
 };
 const views = new Map<string, View>();
+export function findView(id: string) {
+  return views.get(id);
+}
+export function serverViewId(view: View) {
+  if (!view.editor) return view.id;
+  if (!view.editor.online || !view.editor.serverId || view.editor.blocked)
+    throw forbidden();
+  return view.editor.serverId;
+}
 export function active(view: View, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  if (views.get(view.id) !== view) throw forbidden();
+  if (
+    views.get(view.id) !== view ||
+    view.editor?.session.signal.aborted ||
+    view.editor?.blocked
+  )
+    throw forbidden();
 }
 export function lookup(id: string) {
   const view = views.get(id);
@@ -86,6 +108,7 @@ export async function bindTabletPluginView(
   const { workspace, member, file } = view.hostContext;
   const state: View = {
     id: view.viewId,
+    editor: editorGrant(view, input),
     entrypoint: input.entrypoint,
     parent:
       input.referenceId && input.parentViewId
@@ -132,6 +155,13 @@ export async function bindTabletPluginView(
       );
       await requireRepository(repo);
       const c = await checkout(repo);
+      if (state.editor && state.editor.session.origin !== repo.identity.origin)
+        throw forbidden();
+      if (
+        localEditorId(view.viewId) &&
+        (!state.editor || !repo.writable || !file.writable)
+      )
+        throw forbidden();
       const head = input.refOrigin?.kind === "local-head";
       if (head && (!file.ref || file.ref !== c.headSha)) throw conflict();
       return {
@@ -152,6 +182,13 @@ export async function bindTabletPluginView(
   }
   if (views.has(state.id)) throw forbidden();
   views.set(state.id, state);
+  state.editor?.session.signal.addEventListener(
+    "abort",
+    () => {
+      if (views.get(state.id) === state) views.delete(state.id);
+    },
+    { once: true },
+  );
 }
 
 async function releaseChildren(id: string) {
@@ -177,18 +214,19 @@ export async function retireReferences(view: View, etag?: string) {
   view.declarations = { ...previous, generation, entries: new Map() };
   await Promise.allSettled([
     releaseChildren(view.id),
-    tabletRequest("runtime", {
-      name: pluginCommands.confirmLocalReferences.name,
-      input: {
-        viewId: view.id,
-        documentUri: file.uri,
-        sourceKey: file.source,
-        etag: previous.etag,
-        revision: previous.revision,
-        generation,
-        targets: [],
-      },
-    }),
+    (!view.editor || view.editor.online) &&
+      tabletRequest("runtime", {
+        name: pluginCommands.confirmLocalReferences.name,
+        input: {
+          viewId: serverViewId(view),
+          documentUri: file.uri,
+          sourceKey: file.source,
+          etag: previous.etag,
+          revision: previous.revision,
+          generation,
+          targets: [],
+        },
+      }),
   ]);
 }
 
@@ -198,7 +236,15 @@ export async function closeTabletPluginView(viewId: string) {
   if (state)
     await Promise.all([
       releaseChildren(viewId),
-      state.media && tabletRequest("media/close", { viewId }),
+      state.media &&
+        tabletRequest("media/close", {
+          viewId: state.editor?.serverId ?? viewId,
+        }),
+      localEditorId(viewId) &&
+        state.editor?.serverId &&
+        callCommand(pluginCommands.closeView, {
+          viewId: state.editor.serverId,
+        }),
     ]);
   return { ok: true };
 }
@@ -227,28 +273,35 @@ export async function verify(
   const writing = operation === "write";
   if (writing && (!file.writable || file !== view.file || file.ref))
     throw forbidden();
+  const request: Check = {
+    viewId: view.id,
+    uri: file.uri,
+    operation,
+    ...proof,
+    ...(proof?.asset && { purpose: "saveImage" as const }),
+  };
   const grant = documentDevice
     ? pluginCommands.verifyView.output.parse(
         await tabletRequest(
           "runtime",
           {
             name: pluginCommands.verifyView.name,
-            input: { viewId: view.id, uri: file.uri, operation: "read" },
+            input: {
+              viewId: serverViewId(view),
+              uri: file.uri,
+              operation: "read",
+            },
           },
           signal,
         ),
       )
-    : await callCommand(
-        pluginCommands.verifyView,
-        {
-          viewId: view.id,
-          uri: file.uri,
-          operation,
-          ...proof,
-          ...(proof?.asset && { purpose: "saveImage" as const }),
-        },
-        signal,
-      );
+    : view.editor && file === view.file && c
+      ? await verifyEditor(view, file, c, request, signal)
+      : await callCommand(
+          pluginCommands.verifyView,
+          { ...request, viewId: serverViewId(view) },
+          signal,
+        );
   active(view, signal);
   if (
     grant.workspaceId !== view.workspaceId ||
@@ -331,7 +384,21 @@ export async function inCheckout<T>(
       return result;
     },
     signal,
-  );
+  ).catch((error) => {
+    if (
+      view.editor &&
+      file === view.file &&
+      error instanceof LocalCommandError &&
+      [
+        "wrong_account",
+        "wrong_repository",
+        "repository_mismatch",
+        "unauthenticated",
+      ].includes(error.code)
+    )
+      rejectAccess(view, error);
+    throw error;
+  });
 }
 
 // Kept outside the repository. The native lease also isolates each account.

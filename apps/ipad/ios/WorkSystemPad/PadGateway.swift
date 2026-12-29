@@ -58,6 +58,10 @@ extension PadSession {
             }
             switch request.target {
             case "/__ipad/registrations": return registrations()
+            case "/__ipad/unread": return await unreadRegistrations()
+            case "/__ipad/registration/work": return try localWork(padObject(request.body), removing:false)
+            case "/__ipad/registration/remove": return try localWork(padObject(request.body), removing:true)
+            case "/__ipad/registration/address": return try await changeAddress(padObject(request.body))
             case "/__ipad/choose": return try await choose(padObject(request.body))
             case "/__ipad/folder": return try linkFolder(padObject(request.body))
             case "/__ipad/checkout": return try await repository(padObject(request.body))
@@ -79,8 +83,11 @@ extension PadSession {
             case .locked: return .failure("locked", e.description, 423)
             default: return .failure("invalid_input", e.description)
             }
-        } catch is URLError {
-            return .failure("server_unreachable", PadFailure.connection.description, 503)
+        } catch let error as URLError {
+            if PadCache.disconnected(error) {
+                return .failure("server_unreachable", PadFailure.connection.description, 503)
+            }
+            return .failure("transport_error", "The connection could not be verified.", 502)
         } catch is CancellationError {
             return .failure("cancelled", "The request was cancelled.", 499)
         } catch {

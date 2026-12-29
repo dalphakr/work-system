@@ -71,7 +71,8 @@ export function ownView<T extends ViewGrant>(
                   ).closeTabletPluginView(input.viewId)
               : undefined);
           await Promise.all([
-            callCommand(pluginCommands.closeView, input),
+            !(isIPad() && input.viewId.startsWith("ipad-editor:")) &&
+              callCommand(pluginCommands.closeView, input),
             release?.(input),
           ]);
         },

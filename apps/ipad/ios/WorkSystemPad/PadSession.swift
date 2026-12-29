@@ -51,7 +51,7 @@ struct PadHTTP {
 }
 
 actor PadSession {
-    private var vault: PadVault
+    private(set) var vault: PadVault
     private let persist: (PadVault) throws -> Void
     private(set) var epoch = 0
     private(set) var wire = padTransport()
@@ -65,7 +65,9 @@ actor PadSession {
     var tickets = [String: PadMedia]()
     var localOrigin = ""
     var active: PadRegistration? { vault.active }
-    private var authTransition = false
+    private(set) var authTransition = false
+    private var inactiveNotices = [UUID: Int]()
+    private var checkingIdentities = Set<UUID>()
 
     init(root: URL, state: PadVault, exchangeGit: @escaping GitTransport.Exchange = GitTransport.exchange,
          persist: @escaping (PadVault) throws -> Void) {
@@ -90,7 +92,7 @@ actor PadSession {
         pauseEvents(notify: true)
     }
 
-    private func update(_ value: PadVault, reset: Bool) throws {
+    func update(_ value: PadVault, reset: Bool) throws {
         if reset { stop() }
         do {
             try persist(value)
@@ -104,6 +106,7 @@ actor PadSession {
 
     private func clearSession() throws {
         guard var current = active, !current.cookie.isEmpty else { return }
+        cache.purge(current)
         current.cookie = ""
         current.expires = nil
         var changed = vault
@@ -122,9 +125,75 @@ actor PadSession {
             guard let a = r.account else { return nil }
             return ["id": r.id.uuidString, "origin": r.origin, "memberId": a.memberId,
                     "workspaceId": a.workspaceId, "memberName": a.memberName, "memberEmail": a.email,
-                    "workspaceName": a.workspaceName, "signedIn": !r.cookie.isEmpty]
+                    "workspaceName": a.workspaceName, "signedIn": r.signedIn,
+                    "notifications": r.signedIn ? inactiveNotices[r.id] ?? 0 : 0,
+                    "hasServerIdentity": r.serverIdentity != nil,
+                    "verifiedOrigins": r.previousOrigins ?? []]
         }
         return .value(["origin": active?.origin ?? "", "active": active?.id.uuidString ?? "", "registrations": list])
+    }
+
+    func registration(_ input: PadObject) throws -> PadRegistration {
+        guard let id = input["id"] as? String, let uuid = UUID(uuidString: id),
+              let row = vault.saved.first(where: { $0.id == uuid }),
+              let owner = row.account, row.origin == input["origin"] as? String,
+              owner.memberId == input["memberId"] as? String,
+              owner.workspaceId == input["workspaceId"] as? String else { throw PadFailure.denied }
+        return row
+    }
+
+    func localWork(_ input: PadObject, removing: Bool) throws -> PadResponse {
+        guard !authTransition else { return .failure("busy", "Finish signing in first.", 409) }
+        let row = try registration(input)
+        let saved = try journal.readWork(for: row)
+        let counts: PadObject = ["dataChanges": saved.count, "agentThreads": 0,
+                                 "version": saved.version as Any? ?? NSNull()]
+        if !removing { return .value(counts) }
+        guard let expected = input["expected"] as? PadObject,
+              expected["dataChanges"] as? Int == saved.count, expected["agentThreads"] as? Int == 0,
+              (saved.version == nil && expected["version"] is NSNull) ||
+                (saved.version != nil && expected["version"] as? String == saved.version)
+        else { return .value(["removed":false, "counts": counts] as PadObject) }
+        var changed = vault
+        changed.saved.removeAll { $0.id == row.id }
+        let selected = changed.selected == row.id
+        if selected { changed.selected = nil }
+        try journal.removeRegistration(row, version:saved.version) {
+            try update(changed, reset: selected)
+        }
+        inactiveNotices.removeValue(forKey: row.id)
+        cache.purge(row)
+        return .value(["removed": true])
+    }
+
+    func unreadRegistrations() async -> PadResponse {
+        let version = epoch
+        let saved = vault.saved.filter { $0.signedIn && $0.id != vault.selected }
+        await withTaskGroup(of: (UUID, Int?, Bool).self) { group in
+            for row in saved {
+                group.addTask {
+                    do {
+                        let response = try await self.send(row, name:"unread.getSummary", body:Data("{}".utf8), timeout: 8)
+                        let count = response.ok ? (try? padObject(response.data))?["notifications"] as? Int : nil
+                        return (row.id, count, response.status == 401)
+                    } catch { return (row.id, nil, false) }
+                }
+            }
+            for await (id, total, expired) in group {
+                guard epoch == version, !authTransition,
+                      let index = vault.saved.firstIndex(where: { $0.id == id }),
+                      vault.saved[index].cookie == saved.first(where: { $0.id == id })?.cookie else { continue }
+                if expired {
+                    var next = vault
+                    cache.purge(next.saved[index])
+                    next.saved[index].cookie = ""
+                    next.saved[index].expires = nil
+                    inactiveNotices.removeValue(forKey: id)
+                    try? update(next, reset:false)
+                } else if let count = total, count >= 0 { inactiveNotices[id] = count }
+            }
+        }
+        return registrations()
     }
 
     func choose(_ input: PadObject) async throws -> PadResponse {
@@ -134,10 +203,9 @@ actor PadSession {
         var changed = vault
         if let id = input["id"] as? String, let key = UUID(uuidString: id),
            changed.saved.contains(where: { $0.id == key }) {
-            if input["remove"] as? Bool == true {
-                changed.saved.removeAll { $0.id == key }
-                if changed.selected == key { changed.selected = nil }
-            } else { changed.selected = key }
+            // Destructive actions go through the count-checked transaction.
+            guard input["remove"] == nil else { throw PadFailure.denied }
+            changed.selected = key
         } else if let address = input["address"] as? String {
             let origin = try PadRegistration.checkedOrigin(address, trustedLAN: input["trustedLAN"] as? Bool == true)
             let id = epoch
@@ -147,7 +215,9 @@ actor PadSession {
                 throw PadFailure.notWorkspace
             }
             // Only an explicit selection can resume an existing signed-in account.
+            for row in changed.saved where row.account == nil && row.cookie.isEmpty { cache.purge(row) }
             changed.saved.removeAll { $0.account == nil && $0.cookie.isEmpty }
+            cache.record(next, command:"server.getInfo", input:Data("{}".utf8), result:ping)
             changed.save(next)
         } else if input["add"] as? Bool == true {
             changed.selected = nil
@@ -161,10 +231,10 @@ actor PadSession {
     private static let readCommands = Set(["agentRun.list", "agentRun.get", "agentRun.listQueued", "aiThread.getPromptSettings"])
 
     func send(_ current: PadRegistration, name: String, body: Data, runtime: Bool = false,
-              anonymous: Bool = false, headers: [String: String] = [:]) async throws -> PadHTTP {
+              anonymous: Bool = false, headers: [String: String] = [:], timeout: TimeInterval = 75) async throws -> PadHTTP {
         guard name.range(of: #"^[a-zA-Z][a-zA-Z0-9_.]{0,159}$"#, options: .regularExpression) != nil,
               let url = URL(string: current.origin + "/api/commands/" + name) else { throw PadFailure.badRequest }
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -228,6 +298,14 @@ actor PadSession {
             var changed = vault
             changed.save(current)
             try update(changed, reset: signingIn)
+            if name == "me.get", current.signedIn, current.serverIdentity == nil,
+               checkingIdentities.insert(current.id).inserted {
+                let row = current
+                Task {
+                    await pinIdentity(id:row.id, origin:row.origin)
+                    checkingIdentities.remove(row.id)
+                }
+            }
         }
     }
 

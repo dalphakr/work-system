@@ -81,6 +81,8 @@ import { markdownHostPicker } from "./picker";
 import { readsProjectDocuments, useProjectMarkdown } from "./project-markdown";
 import { DocumentReference, documentReferences } from "./references";
 
+import { TabletControls } from "./tablet";
+
 const linkedFile = pluginOpenInput
   .pick({
     lines: true,
@@ -99,6 +101,7 @@ const linkedFile = pluginOpenInput
   .strip();
 const size = pluginOpenInput.shape.size;
 const fileContext = z.object({
+  readerLayout: z.literal("ipad").optional(),
   file: linkedFile.optional(),
   documentMetric: z.boolean().optional(),
   writable: z.boolean().optional(),
@@ -982,6 +985,7 @@ function Viewer({ preview }: { preview: boolean }) {
           void current.current?.sync.flush();
       }}
     >
+      {frame?.readerLayout === "ipad" && <TabletControls />}
       <MarkdownEditor
         ref={editor}
         blockTransfer={
@@ -1147,6 +1151,7 @@ function Viewer({ preview }: { preview: boolean }) {
       )}
       <main
         ref={content}
+        data-reader={frame?.readerLayout}
         data-markdown-file={preview ? undefined : ""}
         className={
           preview

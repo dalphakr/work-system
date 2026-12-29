@@ -498,6 +498,7 @@ function InstalledFileHeader({
   const size = layout === "narrow" ? "size-3" : "size-4";
   const header: FileTabHeaderProps = {
     ...contributed,
+    tablet: isIPad(),
     layout,
     source,
     projectName: project.name,
@@ -1431,6 +1432,14 @@ function PluginSurfaceBody({
   const actions = useRef<HostEvents>(null);
   const [fileMenu, setFileMenu] = useState<DocumentMenu>();
   const saveNotice = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    // A preview tab can be reused for another file before a toast expires.
+    if (!isIPad() || !grantId) return;
+    return () => {
+      if (saveNotice.current) manager?.close(saveNotice.current);
+      saveNotice.current = undefined;
+    };
+  }, [grantId, manager]);
   function reportSaved(title: string) {
     if (saveNotice.current) manager?.close(saveNotice.current);
     saveNotice.current = manager?.add({ title });
@@ -1445,7 +1454,8 @@ function PluginSurfaceBody({
     }
   }, [conflict, sourceConflict, deleted, failedSave, denied, dirty, manager]);
   function saveEdits(retry = false) {
-    // 02 S-81, 06 FE-03: ⌘S saves only a writable fileSync file with pending edits.
+    // The tablet menu can take focus and start a blur save before the tap.
+    // Verify completion through the same fileSync path before announcing it.
     const bridge = channel.current;
     const status = existing?.access.get();
     if (

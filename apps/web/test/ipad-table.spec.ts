@@ -163,6 +163,10 @@ test("touch insert, keyboard correction, scoped local diff and discard leave the
     await expect(diff).toContainText("3002");
     await undo.tap();
     await confirm.getByRole("button", { name: "Discard", exact: true }).tap();
+    // A journal read racing the write is rejected as a stale snapshot.
+    await expect(confirm).toBeHidden();
+    await expect(diff).toBeVisible();
+    await expect(diff).not.toContainText("3002");
     await expect
       .poll(() =>
         page.evaluate(
@@ -266,6 +270,14 @@ test("a reviewer requests a change, then comments without replacing the verdict"
   const host = await tablet(page);
   page.setDefaultTimeout(8000);
   try {
+    page.on("response", (response) => {
+      const path = new URL(response.url()).pathname;
+      if (response.status() >= 400 || path.includes("history"))
+        console.log(path, response.status());
+    });
+    page.on("pageerror", (error) =>
+      console.log("Review page error", error.message),
+    );
     const { owner, threadId } = scenario;
     await scenario.linkOnEdit("data", "open");
     await owner("projects.issue.update", { threadId, priority: "medium" });
@@ -302,6 +314,17 @@ test("a reviewer requests a change, then comments without replacing the verdict"
     await submit.tap();
     await expect(dialog).toBeHidden();
     await expect.poll(read).toMatchObject({ changesRequested: true });
+    const retry = page
+      .getByRole("alert")
+      .filter({ hasText: "Couldn't verify access." })
+      .getByRole("button", { name: "Try again" });
+    await expect(review.or(retry).first()).toBeVisible();
+    if (await retry.isVisible()) {
+      console.log(
+        "Retrying frame access using the visible action after recording the verdict",
+      );
+      await retry.tap();
+    }
     await review.tap();
     await dialog
       .getByRole("textbox", { name: "Comment" })

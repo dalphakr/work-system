@@ -54,6 +54,8 @@ const changeBadges: Record<
 export type FileTabHeaderProps = {
   /** wide: main and split tabs. narrow: floating tab. drawer: Drawer tab. */
   layout: TabHeaderLayout;
+  /** Use the tablet file title and move the change badge next to the breadcrumb. */
+  tablet?: boolean;
   projectName: string;
   /** Path from the project root, such as `docs/spec.md`. */
   path: string;
@@ -173,6 +175,7 @@ function FileTabMoreAction({
 
 function FileHeaderContent({
   layout,
+  tablet,
   projectName,
   path,
   source,
@@ -230,6 +233,8 @@ function FileHeaderContent({
 
   const small = layout === "narrow";
   const compactActions = layout !== "wide";
+  const titleOnly = tablet && small && !compare;
+  const inlineChange = tablet && !compactActions && !compare;
   // A pinned revision keeps its hash and badge. Reserve room for the current
   // filename before the project takes the spare space in compact frames.
   const compactRevision = collapsed && pinned;
@@ -324,16 +329,20 @@ function FileHeaderContent({
 
   const breadcrumb = (
     <>
-      {pathItem(projectName, "")}
-      {separator}
-      {collapsed
-        ? folderMenu
-        : folders.map((folder) => (
-            <Fragment key={folder.path}>
-              {pathItem(folder.name, folder.path)}
-              {separator}
-            </Fragment>
-          ))}
+      {!titleOnly && (
+        <>
+          {pathItem(projectName, "")}
+          {separator}
+          {collapsed
+            ? folderMenu
+            : folders.map((folder) => (
+                <Fragment key={folder.path}>
+                  {pathItem(folder.name, folder.path)}
+                  {separator}
+                </Fragment>
+              ))}
+        </>
+      )}
       <Button
         variant="ghost"
         size={small ? "xs" : "lg"}
@@ -382,7 +391,8 @@ function FileHeaderContent({
         ) : (
           breadcrumb
         )}
-        {showBranch && (
+        {inlineChange && localChange && <ChangeBadge change={localChange} />}
+        {showBranch && !titleOnly && (
           <span
             className={cn(
               "flex items-center gap-1 text-muted-foreground",
@@ -449,7 +459,7 @@ function FileHeaderContent({
             </TooltipContent>
           </Tooltip>
         )}
-        {localChange && <ChangeBadge change={localChange} />}
+        {!inlineChange && localChange && <ChangeBadge change={localChange} />}
         {compare && (
           <Button
             variant="outline"
@@ -459,31 +469,33 @@ function FileHeaderContent({
             {compare.open.label}
           </Button>
         )}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size={compactActions ? "xs" : toolbar ? "default" : "lg"}
-                className={
-                  commandLayout
-                    ? "border-0 pl-2 font-normal tabular-nums"
-                    : undefined
-                }
-                aria-label={commentCount === null ? "Comments" : undefined}
-                onClick={() => onAction?.("open-comments", target)}
-              />
-            }
-          >
-            <MessageCircleIcon />
-            <span className="sr-only">Comments</span>
-            {commentCount}
-          </TooltipTrigger>
-          <TooltipContent>
-            Open comments
-            <Kbd>⇧⌘M</Kbd>
-          </TooltipContent>
-        </Tooltip>
+        {!titleOnly && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size={compactActions ? "xs" : toolbar ? "default" : "lg"}
+                  className={
+                    commandLayout
+                      ? "border-0 pl-2 font-normal tabular-nums"
+                      : undefined
+                  }
+                  aria-label={commentCount === null ? "Comments" : undefined}
+                  onClick={() => onAction?.("open-comments", target)}
+                />
+              }
+            >
+              <MessageCircleIcon />
+              <span className="sr-only">Comments</span>
+              {commentCount}
+            </TooltipTrigger>
+            <TooltipContent>
+              Open comments
+              <Kbd>⇧⌘M</Kbd>
+            </TooltipContent>
+          </Tooltip>
+        )}
         {moreAction}
       </div>
     </header>

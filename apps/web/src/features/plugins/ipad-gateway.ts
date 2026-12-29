@@ -194,7 +194,20 @@ export async function openIPadView(
   if (!allowIPadCommand(name, request)) throw denied();
   const view = localHead
     ? commands.open.output.parse(await localCommand(name, request))
-    : await requestCommandOutput(commands.open.output, name, request);
+    : await requestCommandOutput(commands.open.output, name, request).catch(
+        async (error) => {
+          if (
+            input.fileSource !== "local" ||
+            input.entrypoint !== "file" ||
+            !input.cachedEditor
+          )
+            throw error;
+          const { offlineOpen } = await import(
+            "../../ipad/plugin-files/offline.ts"
+          );
+          return offlineOpen(item, input, error);
+        },
+      );
   if (!matches(item, target, view)) {
     await ownView(Promise.resolve(view))
       .close()

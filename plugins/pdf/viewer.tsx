@@ -9,6 +9,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import { app, connect } from "./bridge";
+import { tabletReader } from "./file-menu";
 import { PdfFailure, PdfLoading } from "./read-state";
 import { Preview, Reader } from "./reader";
 import "./style.css";
@@ -132,11 +133,21 @@ async function load() {
     const item = response.contents.find(
       (item) => item.uri === file.resourceUri,
     );
-    if (!item || !("blob" in item) || typeof item.blob !== "string")
-      throw Error("Missing PDF bytes");
+    // The iPad checkout can return a lossless UTF-8 resource for an ASCII
+    // PDF. Encode it unchanged, including the line endings used by xref.
+    const data =
+      item && "blob" in item && typeof item.blob === "string"
+        ? Uint8Array.from(atob(item.blob), (char) => char.charCodeAt(0))
+        : item &&
+            tabletReader() &&
+            "text" in item &&
+            typeof item.text === "string"
+          ? new TextEncoder().encode(item.text)
+          : undefined;
+    if (!data) throw Error("Missing PDF bytes");
     stage = "render";
     documentTask = getDocument({
-      data: Uint8Array.from(atob(item.blob), (char) => char.charCodeAt(0)),
+      data,
       useWorkerFetch: false,
       useWasm: false,
       wasmUrl: "ws-pdf:decoder/",

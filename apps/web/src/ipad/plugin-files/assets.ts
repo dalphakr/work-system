@@ -76,11 +76,11 @@ function filename(input: z.output<typeof image>) {
   return name;
 }
 export async function imageAsset(value: unknown) {
- const input=image.parse(value);
- const bytes=fromBase64(input.data);
- if(bytes.length>20*1024*1024)throw invalid();
- await inspectImage(bytes,input.mimeType);
- return {name:filename(input),bytes};
+  const input = image.parse(value);
+  const bytes = fromBase64(input.data);
+  if (bytes.length > 20 * 1024 * 1024) throw invalid();
+  await inspectImage(bytes, input.mimeType);
+  return { name: filename(input), bytes };
 }
 async function inspectImage(bytes: Uint8Array, mimeType: string) {
   const starts = (...sig: number[]) => sig.every((b, i) => bytes[i] === b);
@@ -160,16 +160,23 @@ export async function prepareImages(
   ]);
   return inCheckout(view, file, true, signal, async (c) => {
     const check = () =>
-      verify(view, file, "write", signal, {
-        asset: {
-          phase: "prepare",
-          sourceKey: file.source,
-          contentHash: hash,
-          operationId,
-          ifMatch,
-          revision,
+      verify(
+        view,
+        file,
+        "write",
+        signal,
+        {
+          asset: {
+            phase: "prepare",
+            sourceKey: file.source,
+            contentHash: hash,
+            operationId,
+            ifMatch,
+            revision,
+          },
         },
-      });
+        c,
+      );
     await check();
     if (
       view.etag !== ifMatch ||
@@ -223,12 +230,19 @@ export async function cancelImages(
   signal?: AbortSignal,
 ) {
   const { operationId } = operation.parse(input);
-  return inCheckout(view, file, true, signal, async () => {
+  return inCheckout(view, file, true, signal, async (c) => {
     if (!view.prepared.get(operationId)?.committed)
       view.prepared.delete(operationId);
-    await verify(view, file, "write", signal, {
-      asset: { phase: "cancel", operationId },
-    });
+    await verify(
+      view,
+      file,
+      "write",
+      signal,
+      {
+        asset: { phase: "cancel", operationId },
+      },
+      c,
+    );
     return { ok: true };
   });
 }

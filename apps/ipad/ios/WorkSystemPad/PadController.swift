@@ -3,7 +3,10 @@ import SafariServices
 import WebKit
 
 #if DEBUG && targetEnvironment(simulator)
-private func tabletBoot(_ status: String) {
+private let tabletLogLock = NSLock()
+func tabletBoot(_ status: String) {
+    tabletLogLock.lock()
+    defer { tabletLogLock.unlock() }
     // Only stage, layout and error codes. Never log an address, cookie or input.
     let folder = FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0]
     let path = folder.appendingPathComponent("WorkSystemBoot.txt")
@@ -104,6 +107,16 @@ private func tabletBoot(_ status: String) {
                 HTTPCookiePropertyKey("HttpOnly"):"TRUE", .sameSitePolicy:"Strict"
               ]), cookie.isHTTPOnly else { throw PadFailure.invalidReply }
 
+        #if DEBUG && targetEnvironment(simulator)
+        var probe = URLRequest(url:url, timeoutInterval:6)
+        probe.setValue(nonce, forHTTPHeaderField:"X-Work-System-Launch")
+        let localProbe = padTransport()
+        do {
+            let (bytes, response) = try await localProbe.data(for:probe)
+            tabletBoot("Tablet native document \((response as? HTTPURLResponse)?.statusCode ?? -1) length \(bytes.count)")
+        } catch { tabletBoot("Tablet native probe error \((error as NSError).code)") }
+        localProbe.finishTasksAndInvalidate()
+        #endif
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true

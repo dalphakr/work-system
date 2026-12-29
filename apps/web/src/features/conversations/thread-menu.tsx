@@ -18,18 +18,17 @@ import {
 import { FieldError } from "@work-system/ui/components/ui/field";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { DeleteThreadDialog } from "@work-system/ui/patterns/thread/delete-thread-dialog";
-import {
-  MakePublicDialog,
-  type MakePublicScope,
-} from "@work-system/ui/patterns/thread/make-public-dialog";
+import { MakePublicDialog } from "@work-system/ui/patterns/thread/make-public-dialog";
 import { useState } from "react";
 import { failureText, notifyFailure } from "../../action-failure";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
 import { isIPad } from "../../ipad/platform.ts";
+import { account } from "../../ipad/repository/identity";
 import { hasLocalRuntime, localCommand } from "../local/client";
 import { useData } from "../projects/data";
 import { useComposerError } from "./composer-error";
+import { useConfirmedPublication } from "./confirmed-publication";
 import { key } from "./data";
 import { EmojiPicker, takePressedButton } from "./emoji-picker";
 import { useFileMentionSelection } from "./file-mention-selection";
@@ -86,8 +85,11 @@ export function ThreadMenu(p: Props) {
     queryFn: () => p.command(c.getSendKey, {}),
     enabled: tabletEdit,
   });
-  const [scope, setScope] = useState<MakePublicScope>("thread_only");
-  const [includeWorkLogs, setIncludeWorkLogs] = useState(true);
+  const publication = useConfirmedPublication(
+    p,
+    action === "publish" && thread.type !== "pr" ? thread.id : undefined,
+  );
+  const { scope, setScope, includeWorkLogs, setIncludeWorkLogs } = publication;
   const publishPreview = useQuery({
     queryKey: [...key(p), "thread", thread.id],
     queryFn: ({ signal }) =>
@@ -126,16 +128,6 @@ export function ThreadMenu(p: Props) {
         await p.command(c.deleteThread, input);
         await dropLocal(p.session, thread.id);
       }
-      if (action === "publish")
-        await p.command(c.publishThread, {
-          ...input,
-          scope: p.agentRunning ? "thread_only" : scope,
-          includeWorkLogs:
-            thread.agentPostKind === "thread" &&
-            scope === "with_replies" &&
-            !p.agentRunning &&
-            includeWorkLogs,
-        });
       if (action === "follow")
         await p.command(thread.isFollowing ? c.unfollow : c.follow, input);
       if (action === "later")
@@ -193,7 +185,10 @@ export function ThreadMenu(p: Props) {
       <MakePublicDialog
         open
         onOpenChange={(open) => {
-          if (!open) p.onClose();
+          if (!open && (!isIPad() || !publication.busy())) {
+            publication.forget();
+            p.onClose();
+          }
         }}
         location={`# ${p.channel.name}`}
         privateReplyCount={publishPreview.data?.privateReplyCount ?? 0}
@@ -208,20 +203,53 @@ export function ThreadMenu(p: Props) {
               }
             : undefined
         }
-        waitingToSync={p.agentWaitingToSync}
-        publishing={mutation.isPending || publishPreview.isPending}
+        waitingToSync={p.agentWaitingToSync || publication.offline}
+        publishing={
+          publication.pending ||
+          (publishPreview.isPending && !publication.offline) ||
+          (isIPad() && publishPreview.isFetching)
+        }
         error={
-          mutation.error || publishPreview.error
+          publication.error || publishPreview.error
             ? {
                 step: "Couldn't make this thread public.",
                 reason:
-                  mutation.error?.message ??
-                  publishPreview.error?.message ??
-                  "",
+                  publication.error ?? publishPreview.error?.message ?? "",
               }
             : undefined
         }
-        onConfirm={publishPreview.data ? () => mutation.mutate() : undefined}
+        onConfirm={
+          publishPreview.data &&
+          !(isIPad() && (publishPreview.isFetching || publishPreview.isError))
+            ? () => {
+                const selectedScope =
+                  p.agentRunning ||
+                  (isIPad() && !publishPreview.data?.privateReplyCount)
+                    ? "thread_only"
+                    : scope;
+                publication.confirm(
+                  (signal) =>
+                    p.command(
+                      c.publishThread,
+                      {
+                        threadId: thread.id,
+                        ...(signal && account(p.session)),
+                        scope: selectedScope,
+                        includeWorkLogs:
+                          thread.agentPostKind === "thread" &&
+                          selectedScope === "with_replies" &&
+                          includeWorkLogs,
+                      },
+                      signal,
+                    ),
+                  async () => {
+                    await client.invalidateQueries({ queryKey: key(p) });
+                    p.onClose();
+                  },
+                );
+              }
+            : undefined
+        }
       />
     );
   if (action === "share" || action === "create-issue-in-project")

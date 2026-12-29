@@ -28,6 +28,7 @@ import {
   forbidden,
   inCheckout,
   lookup,
+  serverViewId,
   type View,
   verify,
 } from "./scope.ts";
@@ -135,7 +136,7 @@ export function resolveReference(
         {
           name: pluginCommands.confirmLocalReferences.name,
           input: {
-            viewId: view.id,
+            viewId: serverViewId(view),
             documentUri: file.uri,
             sourceKey: file.source,
             etag,

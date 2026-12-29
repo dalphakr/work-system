@@ -186,23 +186,98 @@ function FileProbe({
 // Moving the footer into a different portal would lose the IME and selection.
 function TabletCommentFooter({ children }: { children: ReactNode }) {
   const placement = useFramePlacement();
-  const previous = useRef(placement);
   const root = useRef<HTMLDivElement>(null);
+  const pending = useRef<{ anchor: number; head: number } | undefined>(
+    undefined,
+  );
   useLayoutEffect(() => {
-    const expanded =
-      placement === "split" &&
-      (previous.current === "drawer" || previous.current === "floating");
-    previous.current = placement;
-    if (!expanded) return;
-    // The split button takes focus before WebKit dispatches blur, when
-    // getSelection() can already be empty. Tiptap keeps the original selection.
-    const field = root.current?.querySelector<
-      HTMLElement & {
-        editor?: { commands: { focus: () => boolean } };
-      }
-    >('[contenteditable="true"]');
-    if (!field?.textContent) return;
-    field.editor?.commands.focus();
+    const field = () =>
+      root.current?.querySelector<
+        HTMLElement & {
+          editor?: {
+            view: {
+              posAtDOM: (node: Node, offset: number) => number;
+              domAtPos: (position: number) => { node: Node; offset: number };
+            };
+            state: {
+              selection: { anchor: number; head: number };
+              doc: { content: { size: number } };
+            };
+            commands: {
+              focus: () => boolean;
+              setTextSelection: (range: {
+                from: number;
+                to: number;
+              }) => boolean;
+            };
+          };
+        }
+      >('[contenteditable="true"]');
+    if (placement === "split") {
+      const range = pending.current;
+      pending.current = undefined;
+      const input = field();
+      if (!input?.editor || !range) return;
+      input.editor.commands.focus();
+      // WebKit resets the native caret when the editor moves into the split.
+      // Apply the saved model offsets after Tiptap's deferred focus.
+      const frame = requestAnimationFrame(() => {
+        const active = input.editor;
+        if (!active || !input.isConnected || !input.matches(":focus")) return;
+        if (Math.max(range.anchor, range.head) > active.state.doc.content.size)
+          return;
+        active.commands.setTextSelection({
+          from: range.anchor,
+          to: range.head,
+        });
+        const start = active.view.domAtPos(range.anchor),
+          end = active.view.domAtPos(range.head);
+        document
+          .getSelection()
+          ?.setBaseAndExtent(start.node, start.offset, end.node, end.offset);
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    // Capture the selection before the header takes focus. DOM Ranges collapse
+    // when a frame is moved, so retain only offsets within this file's editor.
+    const panel = root.current?.closest(
+      '[data-slot="drawer-tab"], [data-slot="floating-tab-dialog"]',
+    );
+    if (!panel) return;
+    const remember = (event: Event) => {
+      if (
+        !(event.target instanceof Element) ||
+        !event.target.closest('button[aria-label="Open in split view"]')
+      )
+        return;
+      const input = field(),
+        active = input?.editor;
+      if (!input || !active) return;
+      const selected = document.getSelection();
+      const { anchor, head } = active.state.selection;
+      pending.current =
+        selected?.anchorNode &&
+        selected.focusNode &&
+        input.contains(selected.anchorNode) &&
+        input.contains(selected.focusNode)
+          ? {
+              anchor: active.view.posAtDOM(
+                selected.anchorNode,
+                selected.anchorOffset,
+              ),
+              head: active.view.posAtDOM(
+                selected.focusNode,
+                selected.focusOffset,
+              ),
+            }
+          : { anchor, head };
+    };
+    panel.addEventListener("pointerdown", remember, true);
+    panel.addEventListener("keydown", remember, true);
+    return () => {
+      panel.removeEventListener("pointerdown", remember, true);
+      panel.removeEventListener("keydown", remember, true);
+    };
   }, [placement]);
   return (
     <div ref={root} data-ipad-file-comment="">

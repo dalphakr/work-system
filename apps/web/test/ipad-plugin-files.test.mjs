@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { deflateSync } from "node:zlib";
+import { QueryClient } from "@tanstack/react-query";
 import { pluginCommands } from "@work-system/protocol/plugins";
 
 // Exercise the actual tablet file, Git, view and command code. Only the
@@ -31,6 +32,13 @@ const { tabletPluginFile: send, setTabletPluginSnapshot } = await import(
   "../src/ipad/plugin-files/index.ts"
 );
 const { tabletFiles } = await import("../src/ipad/files/index.ts");
+const { openView: openEditor } = await import(
+  "../src/features/plugins/editor-open.ts"
+);
+const { bindEditorSession } = await import(
+  "../src/features/plugins/editor-session.ts"
+);
+const { requestCommand } = await import("../src/api.ts");
 hook.deregister();
 const csp = { connectDomains: [], frameDomains: [], resourceDomains: [] };
 function packaged(key) {
@@ -158,7 +166,10 @@ async function fixture(t) {
   const calls = [];
   const declarations = new Map();
   const prior = globalThis.window;
-  globalThis.window = { location: { origin } };
+  globalThis.window = Object.assign(new EventTarget(), {
+    location: { origin },
+    workSystemWorkspaces: { origin: "https://example.test" },
+  });
   t.after(async () => {
     if (prior) globalThis.window = prior;
     else delete globalThis.window;
@@ -168,7 +179,30 @@ async function fixture(t) {
   });
   function server(name, input) {
     if (name === "projects.issue.forBranch") return null;
-    if (name === "plugin.list") return { plugins: items };
+    if (name === "plugin.list")
+      return { plugins: state.withdrawn ? [] : items };
+    if (name === "projects.get") return { ...project, ...state.project };
+    if (name === "projects.files.customTypes")
+      return {
+        types: items.flatMap((item) =>
+          item.fileTypes.map((t) => ({
+            ...t,
+            pluginId: item.id,
+            pluginName: item.name,
+            releaseId: item.activeReleaseId,
+            required: [],
+            isDefault: true,
+          })),
+        ),
+      };
+    if (name === "plugin.viewStatus")
+      return {
+        state: "active",
+        writable: state.server,
+        canComment: state.server,
+        attachment: false,
+      };
+    if (name === "plugin.setEditing") return { ok: true };
     if (name === "rdb.list")
       return {
         rdbs: [
@@ -199,6 +233,8 @@ async function fixture(t) {
       const p = items.find((row) => row.id === input.pluginId);
       const entry = p.entrypoints.find((e) => e.type === input.entrypoint);
       const viewId = randomUUID();
+      const body = state.editorBody ?? "<main/>";
+      const reused = input.cachedEditor?.sha256 === hash(body);
       const file = input.attachmentId
         ? {
             attachmentId: input.attachmentId,
@@ -235,8 +271,9 @@ async function fixture(t) {
         resource: {
           uri: entry.resourceUri,
           mimeType: "text/html",
-          text: "<main/>",
+          text: reused ? "" : body,
         },
+        editor: { sha256: hash(body), reused },
         hostContext: {
           workspace: { id: state.workspaceId, name: "Workspace" },
           member: { id: state.memberId, name: "Member" },
@@ -337,6 +374,33 @@ async function fixture(t) {
         },
       });
     calls.push([name, raw]);
+    if (
+      [
+        "plugin.open",
+        "plugin.verifyView",
+        "plugin.viewStatus",
+        "plugin.setEditing",
+      ].includes(name)
+    ) {
+      if (state.denied)
+        return Response.json(
+          { error: { code: "forbidden", message: "Access revoked." } },
+          { status: 403 },
+        );
+      if (state.disconnected)
+        return Response.json(
+          {
+            error: {
+              code:
+                name === "plugin.open" && state.offlineProof && raw.cachedEditor
+                  ? "offline_editor"
+                  : "server_unreachable",
+              message: "Offline.",
+            },
+          },
+          { status: 503 },
+        );
+    }
     if (name === "runtime") {
       assert.ok(!JSON.stringify(raw).includes("deviceKey"));
       return Response.json({ value: server(raw.name, raw.input) });
@@ -883,5 +947,167 @@ test("the device attests only the checkout's actual HEAD and stops serving it wh
     calls.filter(([name, p]) => name === "runtime" && p.name === "plugin.open")
       .length,
     1,
+  );
+});
+
+async function offlineFixture(t) {
+  const fixtureData = await fixture(t);
+  const { state } = fixtureData;
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const session = () => {
+    client.setQueryData(
+      ["plugins", state.workspaceId, state.memberId, "installed"],
+      items,
+    );
+    client.setQueryData(["account", state.workspaceId, state.memberId, "me"], {
+      member: { id: state.memberId, name: "Mina" },
+      workspace: { id: state.workspaceId, name: "Example" },
+    });
+    return bindEditorSession(client, state.workspaceId, state.memberId);
+  };
+  let expire = session();
+  t.after(() => {
+    expire();
+    client.clear();
+  });
+  const open = async (filePath = "docs/one.md") => {
+    const target = {
+      source: "installed",
+      entrypoint: "file",
+      fileSource: "local",
+      projectId: project.id,
+      filePath,
+      pluginId: items[0].id,
+    };
+    const view = await openEditor(target);
+    const { viewId } = view;
+    const uri = view.hostContext.file.resourceUri;
+    const host = viewGateway(target, view, new AbortController().signal);
+    return {
+      view,
+      uri,
+      viewId,
+      host,
+      lifecycle: (name, body = {}) =>
+        requestCommand(`plugin.${name}`, { viewId, ...body }),
+      read: async () => (await host.resource(uri)).contents[0],
+      save: (text, ifMatch, revision) =>
+        host.writeFile({ uri, text, ifMatch, revision }),
+      close: () => ownView(Promise.resolve(view)).close(),
+    };
+  };
+  return {
+    ...fixtureData,
+    session: () => {
+      expire = session();
+    },
+    open,
+  };
+}
+
+test("an open editor keeps its local file while offline, cold opens require authenticated bytes and reconnect issues a new grant", async (t) => {
+  const { state, open, read, write, calls } = await offlineFixture(t);
+  const original = await open();
+  const { etag } = (await original.read())._meta;
+  state.disconnected = true;
+  assert.deepEqual(await original.lifecycle("viewStatus"), {
+    state: "active",
+    writable: true,
+    attachment: false,
+    canComment: false,
+  });
+  assert.deepEqual(await original.lifecycle("setEditing", { dirty: true }), {
+    ok: true,
+  });
+  const saved = await original.save("Offline one", etag, 1);
+  assert.equal(await read("docs/one.md"), "Offline one");
+  await original.close();
+  await assert.rejects(open(), { code: "server_unreachable" });
+  state.offlineProof = true;
+  const local = await open();
+  assert.match(local.viewId, /^ipad-editor:/);
+  assert.equal(local.view.resource.text, "<main/>");
+  const current = await local.read();
+  assert.equal(current._meta.etag, saved.etag);
+  await write("docs/one.md", "A newer edit");
+  await assert.rejects(local.save("Stale", saved.etag, 2), {
+    code: "conflict",
+  });
+  assert.equal(await read("docs/one.md"), "A newer edit");
+  const next = await local.read();
+  await local.save("Offline two", next._meta.etag, 2);
+  state.disconnected = false;
+  assert.equal((await local.lifecycle("viewStatus")).state, "active");
+  const remote = (await local.read())._meta;
+  await local.save("Reconnected", remote.etag, 3);
+  assert.equal(await read("docs/one.md"), "Reconnected");
+  await local.close();
+  assert.equal(
+    calls.some(([, body]) => String(body.viewId).startsWith("ipad-editor:")),
+    false,
+  );
+  assert.equal(
+    calls.filter(([name]) => name === "plugin.finishWrite").length,
+    1,
+  );
+});
+
+test("a changed workspace member, release or explicit refusal cannot use an editor's previous offline access", async (t) => {
+  const { state, open, session, read } = await offlineFixture(t);
+  const file = await open();
+  const snapshot = await file.read();
+  state.disconnected = true;
+  state.project = { role: null };
+  await assert.rejects(file.save("No role", snapshot._meta.etag, 1), {
+    code: "forbidden",
+  });
+  state.project = undefined;
+  await assert.rejects(file.read(), { code: "forbidden" });
+  state.disconnected = false;
+  const second = await open();
+  await second.read();
+  state.denied = true;
+  await assert.rejects(second.lifecycle("viewStatus"), { code: "forbidden" });
+  state.denied = false;
+  state.disconnected = true;
+  await assert.rejects(second.read(), { code: "forbidden" });
+  await assert.rejects(open(), { code: "server_unreachable" });
+  state.disconnected = false;
+  const third = await open();
+  state.disconnected = true;
+  state.withdrawn = true;
+  await assert.rejects(third.read(), { code: "forbidden" });
+  state.withdrawn = false;
+  state.disconnected = false;
+  const fourth = await open();
+  session();
+  state.disconnected = true;
+  await assert.rejects(fourth.read(), { code: "forbidden" });
+  await assert.rejects(open(), { code: "server_unreachable" });
+  assert.equal(await read("docs/one.md"), snapshot.text);
+});
+
+test("an offline editor refuses a changed server body before submitting any bytes", async (t) => {
+  const { state, open, read, calls } = await offlineFixture(t);
+  const live = await open();
+  await live.close();
+  state.disconnected = true;
+  state.offlineProof = true;
+  const file = await open("docs/two.md");
+  const content = await file.read();
+  state.disconnected = false;
+  state.editorBody = "<main>New package</main>";
+  await assert.rejects(file.save("Attempted write", content._meta.etag, 1), {
+    code: "forbidden",
+  });
+  assert.equal(await read("docs/two.md"), content.text);
+  assert.equal(
+    calls.filter(
+      ([name, body]) =>
+        name === "plugin.verifyView" && body.operation === "write",
+    ).length,
+    0,
   );
 });

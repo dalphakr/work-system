@@ -183,6 +183,13 @@ export function viewGateway(
   }
   const viewId = view.viewId;
   const hostViewId = view.hostViewId ?? viewId;
+  async function remoteId() {
+    if (!isIPad() || !hostViewId.startsWith("ipad-editor:")) return hostViewId;
+    const { serverViewId, lookup } = await import(
+      "../../ipad/plugin-files/scope.ts"
+    );
+    return serverViewId(lookup(hostViewId));
+  }
   const linked = view.hostContext.file;
   const files = fileSession(
     hostViewId,
@@ -347,7 +354,7 @@ export function viewGateway(
       } else if (hostFile || uri.startsWith("attachment://") || !local) {
         result = await callCommand(
           commands.readResource,
-          { viewId: hostViewId, uri },
+          { viewId: await remoteId(), uri },
           readSignal,
         );
       } else {
@@ -402,7 +409,11 @@ export function viewGateway(
           "This command is unavailable.",
           403,
         );
-      const result = await callCommand(commands.hostCommand, input, signal);
+      const result = await callCommand(
+        commands.hostCommand,
+        { ...input, viewId: await remoteId() },
+        signal,
+      );
       check();
       return isIPad() ? filterIPadCommandResult(input.name, result) : result;
     },
@@ -527,7 +538,7 @@ export function viewGateway(
       }
       const { comments } = await callCommand(
         commands.commentsList,
-        { viewId: hostViewId, workingCopyCommentPath },
+        { viewId: await remoteId(), workingCopyCommentPath },
         signal,
       );
       if (workingCopyCommentPath) await checkCheckout();
@@ -547,7 +558,7 @@ export function viewGateway(
         params,
       );
       const input = {
-        viewId: hostViewId,
+        viewId: await remoteId(),
         ...body,
         anchor: anchor && "text" in anchor ? anchor.text : anchor,
         requestId: createUuid(),

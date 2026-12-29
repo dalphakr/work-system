@@ -17,6 +17,7 @@ import { z } from "zod";
 import { failureReason } from "../../action-failure";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform";
 import {
   connectProjectFolder,
   hasProjectRuntime,
@@ -35,6 +36,11 @@ import {
   githubConnectionCancelled,
   useGitHubConnected,
 } from "../projects/github-gate";
+import {
+  checkIssueAccount,
+  type IssueCheckout,
+  issueCheckout,
+} from "../projects/issue-checkout";
 import { issuePullStage } from "../projects/issue-pull-stage";
 import {
   notifySwitched,
@@ -44,6 +50,7 @@ import {
 
 const checkout = z.object({
   branch: z.string(),
+  headSha: z.string().nullable().optional(),
   changes: z.array(z.object({ path: z.string(), status: z.string() })),
 });
 type Plan = {
@@ -51,6 +58,7 @@ type Plan = {
   issue: Issue;
   projectName: string;
   leaving: string;
+  checkout: IssueCheckout;
   target: string;
   files: { path: string; additions: number; deletions: number }[];
 };
@@ -74,9 +82,10 @@ export function useComposerIssue(
   const status = useQuery({
     queryKey: ["composer-checkout", ...account, projectId],
     queryFn: () =>
-      localCommand("local.getStatus", { projectId }).then((s) =>
-        checkout.parse(s),
-      ),
+      localCommand("local.getStatus", {
+        projectId,
+        ...issueCheckout(p.session, project.data),
+      }).then((s) => checkout.parse(s)),
     enabled: desktop && !!projectId,
     retry: false,
     refetchInterval: desktop && projectId ? 5000 : false,
@@ -146,6 +155,7 @@ export function useComposerIssue(
     for (const file of changes) {
       const { diff } = z.object({ diff: z.string() }).parse(
         await localCommand("local.getFileDiff", {
+          ...next.checkout,
           projectId,
           path: file.path,
         }),
@@ -169,6 +179,7 @@ export function useComposerIssue(
     setPlan({ ...next, files });
   }
   async function execute(next: Plan, handling?: SwitchChangesChoice) {
+    checkIssueAccount(p.session, next.checkout);
     if (next.issue.projectId !== projectId)
       throw new LocalCommandError(
         "conflict",
@@ -176,7 +187,7 @@ export function useComposerIssue(
       );
     async function checkBranch() {
       const snap = checkout.parse(
-        await localCommand("local.getStatus", { projectId }),
+        await localCommand("local.getStatus", { projectId, ...next.checkout }),
       );
       if (snap.branch !== next.leaving)
         throw new LocalCommandError(
@@ -212,6 +223,7 @@ export function useComposerIssue(
             next.clear ? "local.clearCurrentIssue" : "local.setCurrentIssue",
             {
               projectId,
+              ...next.checkout,
               issueKey: next.issue.identifier,
               branch: assigned?.branch ?? undefined,
               changes: handling,
@@ -244,6 +256,7 @@ export function useComposerIssue(
     await refresh();
   }
   const select = useMutation({
+    ...(isIPad() && { networkMode: "always" as const }),
     mutationFn: async ({
       item,
       clear,
@@ -278,9 +291,21 @@ export function useComposerIssue(
       setFailure(undefined);
       await saveEditors(projectId);
       const snap = checkout.parse(
-        await localCommand("local.getStatus", { projectId }),
+        await localCommand("local.getStatus", {
+          projectId,
+          ...issueCheckout(p.session, project.data),
+        }),
       );
+      if (
+        isIPad() &&
+        (item.projectId !== projectId || (clear && item.branch !== snap.branch))
+      )
+        throw new LocalCommandError(
+          "conflict",
+          "Your current issue changed. Open the menu again.",
+        );
       const next: Plan = {
+        checkout: issueCheckout(p.session, project.data, snap),
         issue: item,
         projectName: project.data.name,
         clear,

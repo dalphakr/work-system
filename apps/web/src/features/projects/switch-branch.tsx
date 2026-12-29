@@ -39,9 +39,15 @@ import {
 import { saveBeforeBranchSwitch } from "./branch-save";
 import { type Connection, useAction } from "./data";
 import { githubConnectionCancelled, useGitHubConnected } from "./github-gate";
+import {
+  checkIssueAccount,
+  type IssueCheckout,
+  issueCheckout,
+} from "./issue-checkout";
 
 const checkout = z.object({
   branch: z.string(),
+  headSha: z.string().nullable().optional(),
   changes: z.array(z.object({ path: z.string(), status: z.string() })),
 });
 export const switched = z.object({
@@ -91,6 +97,7 @@ type SwitchPlan = {
   issue: Issue;
   projectName: string;
   leaving: string;
+  checkout: IssueCheckout;
   target: string;
   clear: boolean;
   files: { path: string; additions: number; deletions: number }[];
@@ -160,6 +167,7 @@ export function useBranchSwitch(
     const snapshot = checkout.parse(
       await localCommand("local.getStatus", {
         projectId: next.issue.projectId,
+        ...next.checkout,
       }),
     );
     if (snapshot.branch !== next.leaving)
@@ -170,6 +178,7 @@ export function useBranchSwitch(
     return snapshot;
   }
   async function perform(next: SwitchPlan, handling?: SwitchChangesChoice) {
+    checkIssueAccount(p.session, next.checkout);
     const { issue } = next;
     const projectId = issue.projectId;
     if (handling) {
@@ -197,6 +206,7 @@ export function useBranchSwitch(
             next.clear ? "local.clearCurrentIssue" : "local.setCurrentIssue",
             {
               projectId,
+              ...next.checkout,
               issueKey: issue.identifier,
               branch: assigned ?? undefined,
               changes: handling,
@@ -236,11 +246,19 @@ export function useBranchSwitch(
   }
   async function prepare(project: Project, issue: Issue, clearOnly: boolean) {
     const projectId = project.id;
+    if (issue.projectId !== projectId && issueCheckout(p.session))
+      throw new LocalCommandError(
+        "conflict",
+        "Your project changed. Open the issue again.",
+      );
     await saveOpenFiles(projectId);
     let status: z.output<typeof checkout>;
     try {
       status = checkout.parse(
-        await localCommand("local.getStatus", { projectId }),
+        await localCommand("local.getStatus", {
+          projectId,
+          ...issueCheckout(p.session, project),
+        }),
       );
     } catch (error) {
       if (
@@ -250,7 +268,10 @@ export function useBranchSwitch(
       if (!(await connectProjectFolder(project, "existing", false, connected)))
         return;
       status = checkout.parse(
-        await localCommand("local.getStatus", { projectId }),
+        await localCommand("local.getStatus", {
+          projectId,
+          ...issueCheckout(p.session, project),
+        }),
       );
     }
     const clear = !!issue.branch && issue.branch === status.branch;
@@ -263,6 +284,7 @@ export function useBranchSwitch(
       issue,
       projectName: project.name,
       leaving: status.branch,
+      checkout: issueCheckout(p.session, project, status),
       target: clear
         ? project.defaultBranch
         : (issue.branch ?? issueBranch(issue.identifier, issue.title)),
@@ -301,6 +323,7 @@ export function useBranchSwitch(
     for (const item of status.changes) {
       const { diff } = z.object({ diff: z.string() }).parse(
         await localCommand("local.getFileDiff", {
+          ...next.checkout,
           projectId,
           path: item.path,
         }),

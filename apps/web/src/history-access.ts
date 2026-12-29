@@ -53,6 +53,7 @@ const protectedKinds = new Set([
   "project",
   "project-issues",
   "project-files",
+  "ipad-repository",
   "project-change-diff",
   "file",
   "fileComments",

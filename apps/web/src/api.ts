@@ -67,6 +67,11 @@ export async function requestCommand(
   signal?: AbortSignal,
 ): Promise<unknown> {
   if (isIPad() && !allowIPadCommand(name,input)) throw new CommandError("forbidden","Only built-in apps are available on this iPad.",403);
+  if (isIPad() && (name === "plugin.viewStatus" || name === "plugin.setEditing")) {
+    const { tabletEditorLifecycle } = await import("./ipad/plugin-files/offline.ts");
+    const result = await tabletEditorLifecycle(name, input, signal);
+    if (result !== undefined) return result;
+  }
   const bodyText = JSON.stringify(await deviceInput(name, input));
   const hostHeaders =
     typeof window === "undefined"

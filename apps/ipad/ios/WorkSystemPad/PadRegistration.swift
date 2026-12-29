@@ -39,11 +39,19 @@ struct PadAccount: Codable, Sendable {
 
 struct PadRegistration: Codable, Sendable {
     let id: UUID
-    let origin: String
+    var origin: String
     let deviceKey: String
     var cookie: String
     var account: PadAccount?
     var expires: Date?
+    var serverIdentity: Data?
+    var previousOrigins: [String]?
+    var storageOrigin: String?
+    var localScope: String { storageOrigin ?? origin }
+
+    var signedIn: Bool {
+        account != nil && !cookie.isEmpty && (expires.map { $0 > Date() } ?? true)
+    }
 
     var deviceId: String { digest(Data(deviceKey.utf8)) }
 
@@ -119,12 +127,25 @@ struct PadVault: Codable {
     }
 
     mutating func save(_ entry: PadRegistration) {
-        saved.removeAll { current in
-            if current.id == entry.id { return true }
-            guard let a = current.account, let b = entry.account else { return false }
-            return current.origin == entry.origin && a.workspaceId == b.workspaceId && a.memberId == b.memberId
+        // The account switcher's keyboard shortcuts use insertion order.
+        // Refreshing me.get or renewing a cookie must not reorder workspaces.
+        var updated = entry
+        if let a = entry.account, let index = saved.firstIndex(where: {
+            $0.id != entry.id && $0.origin == entry.origin &&
+            $0.account?.memberId == a.memberId && $0.account?.workspaceId == a.workspaceId
+        }) {
+            let existing = saved[index]
+            if existing.serverIdentity == nil || existing.serverIdentity == updated.serverIdentity {
+                updated.storageOrigin = existing.storageOrigin
+                updated.previousOrigins = existing.previousOrigins
+            }
+            saved.removeAll { $0.id == entry.id }
+            if let slot = saved.firstIndex(where: { $0.id == existing.id }) { saved[slot] = updated }
+        } else if let slot = saved.firstIndex(where: { $0.id == entry.id }) {
+            saved[slot] = updated
+        } else {
+            saved.append(updated)
         }
-        saved.insert(entry, at: 0)
         selected = entry.id
     }
 }

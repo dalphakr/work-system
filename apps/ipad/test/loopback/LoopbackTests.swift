@@ -161,6 +161,13 @@ private enum Tests {
         try check(page.hasSuffix("\r\n\r\nready") && !page.lowercased().contains("set-cookie") &&
                   !page.contains("example.invalid") && !page.lowercased().contains("access-control"),
                   "Unexpected response fields")
+        let launch = f.request().replacingOccurrences(of: "Cookie: \(f.cookie)", with: "X-Work-System-Launch: \(Fixture.nonce)")
+        let firstDocument = try f.expect(200, launch)
+        try check(firstDocument.contains("Set-Cookie: \(f.cookie); HttpOnly; SameSite=Strict; Path=/\r\n") &&
+                  !firstDocument.contains("session=server"), "Only a local launch may establish the host session")
+        try f.expect(403, launch.replacingOccurrences(of: Fixture.nonce, with: "wrong"))
+        try f.expect(403, launch.replacingOccurrences(of: "GET / ", with: "GET /media "))
+        try f.expect(403, launch.replacingOccurrences(of: "Host:", with: "Sec-Fetch-Dest: image\r\nHost:"))
         let media = try f.expect(206, f.request("/media", extra: ["Range: bytes=10-15"]))
         try check(media.contains("content-range: bytes 10-15/16") && media.hasSuffix("abcdef"), "Media range")
         let head = try f.expect(206, f.request("/media", method: "HEAD", extra: ["Range: bytes=10-15"]))
@@ -170,10 +177,10 @@ private enum Tests {
         let payload = "{\"message\":\"서울\"}"
         let body = try f.expect(200, f.post("/api/commands/local.echo", count: payload.utf8.count), payload)
         try check(body.hasSuffix(payload), "Split POST")
-        try check(calls.withLock { $0 } == 5, "Callback count")
+        try check(calls.withLock { $0 } == 6, "Callback count")
         print("Loopback address, GET, HEAD, range, POST and streaming passed.")
         try rejectInvalidRequests(f)
-        try check(calls.withLock { $0 } == 5, "An invalid request reached the handler")
+        try check(calls.withLock { $0 } == 6, "An invalid request reached the handler")
         try f.expect(200, f.request("/projects/ABC/files/%EC%84%9C%EC%9A%B8.md?ref=primary%2Ffeature",
                                    extra: ["X-Unknown: unused", "Sec-Fetch-Site: same-origin"]))
         try f.expect(502, f.request("/unsafe"))

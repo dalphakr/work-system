@@ -18,6 +18,19 @@
       justify-items: center;
       overflow: auto;
     }
+    main.file.tablet:has(> button.image[aria-pressed]) {
+      height: 100dvh;
+      background: var(--muted);
+      align-items: start;
+      overscroll-behavior: contain;
+    }
+    main.file.tablet button.image[aria-pressed="false"] {
+      margin-top: min(2rem, 4vh);
+      background: var(--background);
+    }
+    main.file.tablet button.image[aria-pressed="false"] img {
+      max-height: calc(100dvh - min(4rem, 8vh));
+    }
     main.file:has(> :is(audio, video, .native-audio, .native-video)) {
       min-height: 100vh;
       align-items: center;
@@ -712,6 +725,7 @@
         });
         if (disposed) return;
         applyTheme(result?.hostContext);
+        if (result?.hostContext?.["work-system/context"]?.readerLayout === "ipad") view.classList.add("tablet");
         if (result?.hostContext?.displayMode === "fullscreen") view.classList.add("file");
         send({ method: "ui/notifications/initialized" });
       } catch (error) {

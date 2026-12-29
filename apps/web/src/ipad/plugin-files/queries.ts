@@ -26,6 +26,7 @@ import {
   type FileBinding,
   forbidden,
   inCheckout,
+  serverViewId,
   type View,
   verify,
 } from "./scope.ts";
@@ -220,7 +221,7 @@ export async function documentQuery(
       {
         name: definition.name,
         input: {
-          viewId: view.id,
+          viewId: serverViewId(view),
           uri: file.uri,
           revision: { etag, revision },
           documentText: source,
