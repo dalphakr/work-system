@@ -116,25 +116,62 @@ export async function connect(
 }
 
 // A foreground refresh can finish an old me.get while a menu is open.
-// Check both the committed registration and the first session request made
-// after that selection. Never filter replies by the member we hope to see.
-export async function selectedSession(page: Page) {
-  const chosen = await page.waitForResponse(
-    (r) => r.url().endsWith("/__ipad/choose"),
-    { timeout: 20000 },
+// Arm both listeners before the action and take the first request started
+// after the choice response, regardless of which member it returns.
+export function selectedSession(page: Page) {
+  const { origin } = new URL(page.url());
+  const timeout = 20000;
+  let chosen = false;
+  const registration = page
+    .waitForResponse(
+      (response) => {
+        if (response.url() !== `${origin}/__ipad/choose`) return false;
+        chosen = true;
+        return true;
+      },
+      { timeout },
+    )
+    .then(async (response) => {
+      expect(response.ok()).toBe(true);
+      const { id } = response.request().postDataJSON();
+      // The app navigates as soon as choose succeeds. WebKit can discard
+      // that response body, so read the committed state with the same cookies.
+      const result = await page.request.post(`${origin}/__ipad/registrations`, {
+        headers: { origin },
+        data: {},
+        maxRedirects: 0,
+        timeout,
+      });
+      expect(result.ok()).toBe(true);
+      const { active, registrations } = (await result.json()).value;
+      expect(active).toBe(id);
+      const installed = registrations.find(
+        (row: { id: string }) => row.id === active,
+      );
+      expect(installed).toBeDefined();
+      return installed.memberId as string;
+    });
+  const session = page
+    .waitForRequest(
+      (request) => chosen && request.url() === `${origin}/api/commands/me.get`,
+      { timeout },
+    )
+    .then(async (request) => {
+      const response = await request.response();
+      if (!response?.ok()) throw Error("No session for the selected workspace");
+      const identity = await response.json();
+      return identity.member.id as string;
+    });
+  const verified = Promise.all([registration, session]).then(
+    ([installed, member]) => {
+      expect(member).toBe(installed);
+      return member;
+    },
   );
-  expect(chosen.ok()).toBe(true);
-  const next = page.waitForRequest((r) => r.url().endsWith("/me.get"), {
-    timeout: 20000,
-  });
-  const { active, registrations } = (await chosen.json()).value;
-  expect(active).toBe(chosen.request().postDataJSON().id);
-  const installed = registrations.find(
-    (row: { id: string }) => row.id === active,
+  // Some callers await the tap first. Observe early rejection even if the
+  // tap itself fails and teardown closes the page. Return the original promise.
+  void verified.catch((error) =>
+    console.error("Workspace selection failed", error),
   );
-  const session = await (await next).response();
-  if (!session?.ok()) throw Error("No session for the selected workspace");
-  const identity = await session.json();
-  expect(identity.member.id).toBe(installed.memberId);
-  return identity.member.id as string;
+  return verified;
 }

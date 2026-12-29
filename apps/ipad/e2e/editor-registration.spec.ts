@@ -184,9 +184,8 @@ test("a Markdown conflict holds the workspace for the guest shortcut, Add, addre
       .toContain(draft);
     await expect(conflict).toHaveCount(0);
     await menu.tap();
-    const changed = selectedSession(page);
-    await peer.tap();
-    expect(await changed).toBe(scenario.peerId);
+    const [changed] = await Promise.all([selectedSession(page), peer.tap()]);
+    expect(changed).toBe(scenario.peerId);
     expect(attempts).toEqual(["/__ipad/choose"]);
     expect(await readFile(file, "utf8")).toContain(draft);
     expect(errors).toEqual([]);
@@ -198,6 +197,23 @@ test("a Markdown conflict holds the workspace for the guest shortcut, Add, addre
     await host.close();
   }
 });
+
+// Observe the disk at the first choose request. Releasing the pending write
+// only lets the app resume saving and does not mean a switch has started.
+async function releaseAndObserve(
+  page: Page,
+  file: string,
+  release: () => void,
+) {
+  const choice = new URL("/__ipad/choose", page.url()).href;
+  const beforeSwitch = page
+    .waitForRequest(choice, { timeout: 20000 })
+    .then(() => readFile(file, "utf8"));
+  const session = selectedSession(page);
+  release();
+  const [text, member] = await Promise.all([beforeSwitch, session]);
+  return { text, member };
+}
 
 test("a failed save must be retried before a keyboard workspace switch can complete", async ({
   page,
@@ -215,13 +231,9 @@ test("a failed save must be retried before a keyboard workspace switch can compl
     let writes = 0;
     let choose = 0;
     let hold = false;
-    let beforeSwitch: Promise<string> | undefined;
     let writing = false;
     page.on("request", (r) => {
-      if (r.url().endsWith("/__ipad/choose")) {
-        choose++;
-        beforeSwitch = readFile(file, "utf8");
-      }
+      if (r.url().endsWith("/__ipad/choose")) choose++;
     });
     await page.route("**/__ipad/disk", async (route) => {
       const { op, path } = route.request().postDataJSON();
@@ -264,14 +276,13 @@ test("a failed save must be retried before a keyboard workspace switch can compl
     await expect(retry).toHaveCount(0);
     hold = true;
     await write(later);
-    const peer = selectedSession(page);
     await page.keyboard.press("Control+Shift+Digit1");
     await expect.poll(() => writing, { timeout: 9000 }).toBe(true);
-    expect(choose).toBe(0);
     expect(await readFile(file, "utf8")).not.toContain(later);
-    release.resolve();
-    expect(await beforeSwitch).toContain(later);
-    expect(await peer).toBe(scenario.peerId);
+    expect(choose).toBe(0);
+    const switched = await releaseAndObserve(page, file, release.resolve);
+    expect(switched.text).toContain(later);
+    expect(switched.member).toBe(scenario.peerId);
     expect(choose).toBe(1);
     console.log(
       "A failed write stayed pending until Try again. The next guest shortcut waited for the delayed working-file replacement.",
@@ -296,13 +307,9 @@ test("the workspace row waits for the active file and preserves it on return to 
     const value = "File before switching";
     let replaced = false;
     let writing = false;
-    let selected = false;
-    const snapshots: Promise<string>[] = [];
+    let choose = 0;
     page.on("request", (r) => {
-      if (r.url().endsWith("/__ipad/choose")) {
-        selected = true;
-        snapshots.push(readFile(file, "utf8"));
-      }
+      if (r.url().endsWith("/__ipad/choose")) choose++;
     });
     await page.route("**/__ipad/disk", async (route) => {
       const { op, to } = route.request().postDataJSON();
@@ -317,18 +324,20 @@ test("the workspace row waits for the active file and preserves it on return to 
     await menu.tap();
     await peer.tap();
     await expect.poll(() => writing, { timeout: 10000 }).toBe(true);
-    expect(selected).toBe(false);
     expect(await readFile(file, "utf8")).not.toContain(value);
-    const peerSession = selectedSession(page);
-    release.resolve();
-    expect(await peerSession).toBe(scenario.peerId);
-    expect(snapshots).toHaveLength(1);
-    expect(await snapshots[0]).toContain(value);
+    expect(choose).toBe(0);
+    const switched = await releaseAndObserve(page, file, release.resolve);
+    expect(switched.member).toBe(scenario.peerId);
+    expect(choose).toBe(1);
+    expect(switched.text).toContain(value);
     await expect(menu).toBeVisible();
     await menu.tap();
-    const ownerSession = selectedSession(page);
-    await page.getByRole("menuitem").filter({ hasText: scenario.email }).tap();
-    expect(await ownerSession).toBe(scenario.memberId);
+    const [ownerSession] = await Promise.all([
+      selectedSession(page),
+      page.getByRole("menuitem").filter({ hasText: scenario.email }).tap(),
+    ]);
+    expect(ownerSession).toBe(scenario.memberId);
+    expect(choose).toBe(2);
     expect(await readFile(file, "utf8")).toContain(value);
     console.log(
       "The row waited for the atomic replacement. The first switch read the new text and the return preserved it.",

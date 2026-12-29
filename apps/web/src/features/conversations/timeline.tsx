@@ -129,6 +129,7 @@ import {
 import { useFrameToastManager } from "../../frame-toast";
 import { useTabletReadingAnchor } from "../../ipad/chat.ts";
 import { isIPad } from "../../ipad/platform.ts";
+import { visibleReadSignal } from "../../ipad/reading.ts";
 import { LoadErrorEmpty, LoadErrorLine } from "../../load-error";
 import { LocationLink, locationUrl } from "../../location-link";
 import { createUuid } from "../../uuid";
@@ -1674,7 +1675,11 @@ function Pane(p: TimelineProps) {
         return;
       readRequest.current = latestId;
       void p
-        .command(c.markRead, { channelId, threadId: latestId })
+        .command(
+          c.markRead,
+          { channelId, threadId: latestId },
+          visibleReadSignal(),
+        )
         .then(() => client.invalidateQueries({ queryKey: key(p) }))
         .catch(() => {
           readRequest.current = "";
@@ -1727,11 +1732,15 @@ function Pane(p: TimelineProps) {
       const observation = { id: lastVisibleReplyId, keys };
       lastReadReply.current = observation;
       void p
-        .command(c.readThread, {
-          threadId: readingThreadId,
-          lastVisibleReplyId,
-          detailNoticeKeys: keys,
-        })
+        .command(
+          c.readThread,
+          {
+            threadId: readingThreadId,
+            lastVisibleReplyId,
+            detailNoticeKeys: keys,
+          },
+          visibleReadSignal(),
+        )
         .then(
           () => client.invalidateQueries({ queryKey: key(p) }),
           () => {

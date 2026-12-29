@@ -107,6 +107,8 @@ test("a cold link waits for Add, a warm handoff preserves drafts, and a signed-o
   const draft = "Recheck the release notes after the handoff.";
   const problems: string[] = [];
   page.on("pageerror", (e) => problems.push(e.name));
+  const delayedRead = Promise.withResolvers<void>();
+  let sent = false;
   try {
     await expect(input).toHaveValue(scenario.origin);
     expect(link.reads()).toBe(1);
@@ -124,6 +126,19 @@ test("a cold link waits for Add, a warm handoff preserves drafts, and a signed-o
     await link.open(true);
     await link.open(null);
     await expect(editor).toHaveText(draft);
+    // Open a link while the previous document still has an automatic
+    // receipt in flight. Deliver it to the real server, but delay its reply.
+    await page.route(
+      "**/api/commands/channel.markRead",
+      async (route) => {
+        const response = await route.fetch();
+        expect(response.ok()).toBe(true);
+        sent = true;
+        await delayedRead.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
     const before = link.reads();
     await link.open(`${scenario.origin}/#/channel/${scenario.channelId}`);
     await expect(
@@ -133,8 +148,10 @@ test("a cold link waits for Add, a warm handoff preserves drafts, and a signed-o
     ).toBeVisible({ timeout: 16000 });
     await expect.poll(link.reads).toBe(before + 2);
     await expect(page.locator('[data-slot="tab"]:visible')).toHaveCount(2);
+    await expect.poll(() => sent, { timeout: 12000 }).toBe(true);
     await link.open(`${scenario.origin}/threads/${scenario.threadId}`);
     await expect(editor).toHaveText(draft, { timeout: 16000 });
+    delayedRead.resolve();
     const table = "/data/workspace/schemas/sales/tables/orders?row=1001";
     await link.open(scenario.origin + table);
     await expect(
@@ -158,6 +175,7 @@ test("a cold link waits for Add, a warm handoff preserves drafts, and a signed-o
       "Cold Add, declined consent, exact thread, current channel, retained draft, table row and sign-in continuation passed.",
     );
   } finally {
+    delayedRead.resolve();
     await host.close();
   }
 });

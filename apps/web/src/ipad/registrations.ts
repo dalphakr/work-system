@@ -7,6 +7,7 @@ import { layoutKey, removeStorage } from "../storage.ts";
 import { sameRegistration } from "../unread.ts";
 import { tabletRequest } from "./git/disk.ts";
 import { padAction } from "./native.ts";
+import { stopVisibleReads } from "./reading.ts";
 import { WorkspaceSaveBlocked } from "./workspace-save-blocked.ts";
 
 export type Saved = RegistrationIdentity & {
@@ -94,9 +95,11 @@ export function installWorkspaceBridge(actions: {
   async function transition<T>(
     run: () => Promise<T>,
     target?: ReturnType<typeof key>,
+    replacesDocument?: (result: T) => boolean,
   ): Promise<T> {
     if (transitioning) throw new WorkspaceSaveBlocked();
     transitioning = true;
+    let restoreReads: (() => void) | undefined;
     try {
       const active = activeRow();
       const selected = current?.active;
@@ -118,8 +121,13 @@ export function installWorkspaceBridge(actions: {
       lifetime.signal.throwIfAborted();
       if (target && key(target).id !== target.id)
         throw new WorkspaceSaveBlocked();
-      return await run();
+      if (replacesDocument && (!target || target.id === selected))
+        restoreReads = stopVisibleReads();
+      const result = await run();
+      if (replacesDocument?.(result)) restoreReads = undefined;
+      return result;
     } finally {
+      restoreReads?.();
       transitioning = false;
     }
   }
@@ -152,20 +160,24 @@ export function installWorkspaceBridge(actions: {
       "id" in input
         ? current?.registrations.find((row) => row.id === input.id)
         : undefined;
-    return transition(async () => {
-      if (
-        "id" in input &&
-        (!target ||
-          (expected && !sameRegistration(expected, target)) ||
-          !current?.registrations.some(
-            (row) => row.id === input.id && sameRegistration(row, target),
-          ))
-      )
-        throw new WorkspaceSaveBlocked();
-      saveLayout();
-      ++generation;
-      return tabletRequest<Registrations>("choose", input, lifetime.signal);
-    });
+    return transition(
+      async () => {
+        if (
+          "id" in input &&
+          (!target ||
+            (expected && !sameRegistration(expected, target)) ||
+            !current?.registrations.some(
+              (row) => row.id === input.id && sameRegistration(row, target),
+            ))
+        )
+          throw new WorkspaceSaveBlocked();
+        saveLayout();
+        ++generation;
+        return tabletRequest<Registrations>("choose", input, lifetime.signal);
+      },
+      undefined,
+      () => true,
+    );
   }
   // The shell is already showing the active account's live count. Only ask
   // the native session for inactive registrations while the app is visible.
@@ -261,30 +273,34 @@ export function installWorkspaceBridge(actions: {
       const request = key(row);
       if (!versions.has(request.id)) throw Error("Check the saved work again.");
       const version = versions.get(request.id);
-      return transition(async () => {
-        saveLayout();
-        const response = await tabletRequest<Removal>(
-          "registration/remove",
-          {
-            ...request,
-            expected: { ...expected, version },
-          },
-          lifetime.signal,
-        );
-        if (!response.removed) {
-          versions.set(request.id, response.counts.version);
+      return transition(
+        async () => {
+          saveLayout();
+          const response = await tabletRequest<Removal>(
+            "registration/remove",
+            {
+              ...request,
+              expected: { ...expected, version },
+            },
+            lifetime.signal,
+          );
+          if (!response.removed) {
+            versions.set(request.id, response.counts.version);
+            return response;
+          }
+          versions.delete(request.id);
+          removeStorage(layoutKey(row.workspaceId, row.memberId));
+          if (request.id === current?.active) {
+            ++generation;
+            window.location.replace("/");
+          } else {
+            await refresh();
+          }
           return response;
-        }
-        versions.delete(request.id);
-        removeStorage(layoutKey(row.workspaceId, row.memberId));
-        if (request.id === current?.active) {
-          ++generation;
-          window.location.replace("/");
-        } else {
-          await refresh();
-        }
-        return response;
-      }, request);
+        },
+        request,
+        (result) => result.removed,
+      );
     },
     async updateAddress(row, newAddress) {
       const request = key(row);
@@ -304,21 +320,25 @@ export function installWorkspaceBridge(actions: {
           code: "cancelled",
           reason: "The saved address hasn't changed.",
         };
-      return transition(async () => {
-        saveLayout();
-        const result = await tabletRequest<UpdateServerAddressResult>(
-          "registration/address",
-          { ...request, address: url.origin, trustedLAN },
-          lifetime.signal,
-        );
-        if (result.ok) {
-          if (request.id === current?.active) {
-            ++generation;
-            window.location.replace("/");
-          } else await refresh();
-        }
-        return result;
-      }, request);
+      return transition(
+        async () => {
+          saveLayout();
+          const result = await tabletRequest<UpdateServerAddressResult>(
+            "registration/address",
+            { ...request, address: url.origin, trustedLAN },
+            lifetime.signal,
+          );
+          if (result.ok) {
+            if (request.id === current?.active) {
+              ++generation;
+              window.location.replace("/");
+            } else await refresh();
+          }
+          return result;
+        },
+        request,
+        (result) => result.ok,
+      );
     },
     async verifyOrigin(candidate) {
       const row = activeRow();
