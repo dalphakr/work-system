@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
 import { test } from "../../mobile/e2e/samples";
 
+// Include workspace setup and simulator boot in the same total budget.
+test.describe.configure({ timeout: 1_200_000 });
 test.skip(
   !process.env.PAD_SIMULATOR_ID,
   "Run the iPad simulator script on an Xcode host.",
@@ -11,7 +13,6 @@ test.skip(
 test("the iPad uses the workspace with no desktop runtime", async ({
   scenario,
 }) => {
-  test.setTimeout(1_200_000);
   const child = spawn(
     "python3",
     [fileURLToPath(new URL("../scripts/run-tests.py", import.meta.url))],
@@ -26,6 +27,12 @@ test("the iPad uses the workspace with no desktop runtime", async ({
     },
   );
   const [code] = await once(child, "exit");
+  if (process.env.PAD_TEST_SUITE !== "conversations") {
+    console.log(
+      "Table read status codes from the isolated server",
+      scenario.rowResponses,
+    );
+  }
   expect(code).toBe(0);
   // The project suite has no conversation. Its Git and file assertions
   // run directly against the simulator's working copy in simulator.sh.

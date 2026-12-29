@@ -28,6 +28,11 @@ for target in targets:
     target["SystemAttachmentLifetime"] = "keepNever"
 local = plan.with_name("PadIntegration.xctestrun")
 try:
+    subprocess.run(
+        ["bash", str(Path(__file__).with_name("boot-simulator.sh"))],
+        check=True,
+        timeout=600,
+    )
     local.write_bytes(plistlib.dumps(configuration))
     device = os.environ["PAD_SIMULATOR_ID"]
     # XCUIDevice can acknowledge a change while the simulator scene stays
