@@ -68,20 +68,27 @@ export default function TabletEntry({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     root.dataset.platform = "ipad";
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => root.classList.toggle("dark", scheme.matches);
-    function changed() {
-      void padAction("appearance", {
-        dark: root.classList.contains("dark"),
-      }).catch(() => {});
+    let revision = 0;
+    function apply(dark: boolean) {
+      root.classList.toggle("dark", dark);
+      root.style.colorScheme = dark ? "dark" : "light";
     }
-    apply();
-    scheme.addEventListener("change", apply);
-    const observer = new MutationObserver(changed);
-    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
-    changed();
+    async function refresh() {
+      const request = ++revision;
+      const style = await padAction<unknown>("appearance").catch(() => null);
+      if (request !== revision) return;
+      apply(style === "dark" || (style !== "light" && scheme.matches));
+    }
+    apply(scheme.matches);
+    void refresh();
+    scheme.addEventListener("change", refresh);
+    window.addEventListener("work-system:ipad-appearance", refresh);
+    window.addEventListener("work-system:ipad-resumed", refresh);
     return () => {
-      scheme.removeEventListener("change", apply);
-      observer.disconnect();
+      revision++;
+      scheme.removeEventListener("change", refresh);
+      window.removeEventListener("work-system:ipad-appearance", refresh);
+      window.removeEventListener("work-system:ipad-resumed", refresh);
     };
   }, []);
 

@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Test credentials stay in the UI test process. The installed app uses its
@@ -6,11 +7,41 @@ import XCTest
     private let app = XCUIApplication()
     private var web: XCUIElement { app.webViews.firstMatch }
 
-    private func capture(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    private func capture(_ name: String, screenshot: XCUIScreenshot? = nil) {
+        let attachment = XCTAttachment(screenshot: screenshot ?? XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    // In portrait the channel and thread occupy opposite halves of the screen.
+    // Confirm the backgrounds of both in the same frame we keep as evidence.
+    private func captureAppearance(_ name: String, dark: Bool) throws {
+        let end = Date(timeIntervalSinceNow:12)
+        var brightness = [Int]()
+        repeat {
+            let shot = XCUIScreen.main.screenshot()
+            let image = try XCTUnwrap(shot.image.cgImage)
+            let sample = try XCTUnwrap(CGContext(data:nil, width:24, height:32, bitsPerComponent:8,
+                                                  bytesPerRow:24, space:CGColorSpaceCreateDeviceGray(),
+                                                  bitmapInfo:CGImageAlphaInfo.none.rawValue))
+            sample.interpolationQuality = .high
+            sample.draw(image, in:CGRect(x:0, y:0, width:24, height:32))
+            let pixels = try withExtendedLifetime(sample) {
+                Data(bytes:try XCTUnwrap(sample.data), count:24 * 32)
+            }
+            brightness = [pixels.prefix(384), pixels.suffix(384)].map { half in
+                half.reduce(0) { $0 + Int($1) } / half.count
+            }
+            if brightness.allSatisfy({ dark ? $0 < 100 : $0 > 175 }) {
+                capture(name, screenshot:shot)
+                return
+            }
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:0.25))
+        } while Date() < end
+        capture("Unavailable " + name)
+        XCTFail("Unexpected pane brightness in " + name + ": " + String(describing:brightness))
+        throw Failure.unavailable
     }
 
     @discardableResult
@@ -42,13 +73,15 @@ import XCTest
             NSPredicate(format:"label CONTAINS[c] %@", text)).firstMatch
     }
 
-    private func reading(_ state: String, source: XCUIElement, reply: XCUIElement) throws {
+    private func reading(_ state: String, source: XCUIElement, reply: XCUIElement,
+                         dark: Bool? = nil) throws {
         try wait(source, state + " channel message", 45)
         try wait(reply, state + " thread reply", 45)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:4),
                       "Only a direct request to write should raise the keyboard")
         XCTAssertTrue(reply.frame.intersects(web.frame), "The first reply must be on screen")
-        capture(state)
+        if let dark { try captureAppearance(state, dark:dark) }
+        else { capture(state) }
     }
 
     func testWorkspace() throws {
@@ -132,11 +165,13 @@ import XCTest
         try wait(label("1 private thread"), "Private disclosure").tap()
         XCTAssertTrue(own.waitForNonExistence(timeout:6))
         capture("11 Folded reply")
-        app.terminate()
         XCUIDevice.shared.appearance = .dark
+        try reading("11 Dark while open", source:source, reply:reply, dark:true)
+        app.terminate()
         app.launch()
-        try reading("12 Restored in dark mode", source:source, reply:reply)
+        try reading("12 Restored in dark mode", source:source, reply:reply, dark:true)
         XCUIDevice.shared.appearance = .light
+        try reading("12 Back to light", source:source, reply:reply, dark:false)
 
         // Exercise the same scheme as the Open Work System button on a
         // workspace landing page. Only a synthetic loopback URL is used.

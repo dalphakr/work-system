@@ -32,14 +32,17 @@ import WebKit
     private var launchRequest: URLRequest?
     private var recoveryNeeded = false
     private var addresses = WorkspaceAddress()
-    private var canvasIsDark: Bool?
     let actions = TabletActions()
     private weak var approvalBrowser: SFSafariViewController?
     private var approvalID: String?
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        updateAppearance()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
+            (self: PadController, _: UITraitCollection) in
+            self.updateAppearance()
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -229,9 +232,19 @@ import WebKit
         }
     }
 
+    private var darkAppearance: Bool { traitCollection.userInterfaceStyle == .dark }
+
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        let dark = canvasIsDark ?? (traitCollection.userInterfaceStyle == .dark)
-        return dark ? .lightContent : .darkContent
+        darkAppearance ? .lightContent : .darkContent
+    }
+
+    // UIKit owns the scene's appearance, including after a cold launch. Keep
+    // the safe area and web content in sync even if WebKit misses a change.
+    private func updateAppearance() {
+        view.backgroundColor = darkAppearance ? UIColor(white:0.09, alpha:1) : .white
+        setNeedsStatusBarAppearanceUpdate()
+        guard let browser, allows(browser.url) else { return }
+        browser.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-appearance')); void 0")
     }
 
     func pause() {
@@ -324,12 +337,7 @@ import WebKit
             _ = try await actions.folder(from:self,start:url)
             return true
         case "appearance":
-            if let dark = values["dark"] as? Bool {
-                canvasIsDark = dark
-                view.backgroundColor = dark ? UIColor(white:0.09, alpha:1) : .white
-                setNeedsStatusBarAppearanceUpdate()
-            }
-            return true
+            return darkAppearance ? "dark" : "light"
         default: return try await actions.perform(name, values:values, from:self)
         }
     }

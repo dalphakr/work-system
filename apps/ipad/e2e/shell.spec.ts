@@ -379,6 +379,42 @@ test("vertical tabs use the saved appearance choice and bundled colors", async (
       await expect.poll(appearance).toEqual(light);
       console.log("Restored original light appearance", await appearance());
     }
+
+    // WKWebView can report the old media preference while UIKit has already
+    // changed the scene. A reply started before suspension must not win.
+    await page.evaluate(() => {
+      const host = Reflect.get(window, "webkit").messageHandlers.tablet;
+      const send = host.postMessage;
+      const late = Promise.withResolvers<string>();
+      const responses = [
+        Promise.resolve("dark"),
+        late.promise,
+        Promise.resolve("light"),
+      ];
+      host.postMessage = (input: { action: string }) =>
+        input.action === "appearance" ? responses.shift() : send(input);
+      window.addEventListener(
+        "finish-pending-appearance",
+        () => late.resolve("dark"),
+        { once: true },
+      );
+      window.dispatchEvent(new Event("work-system:ipad-appearance"));
+    });
+    await expect
+      .poll(appearance)
+      .toMatchObject({ preference: false, applied: true });
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("work-system:ipad-appearance"));
+      window.dispatchEvent(new Event("work-system:ipad-resumed"));
+    });
+    await expect.poll(appearance).toEqual(light);
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("finish-pending-appearance")),
+    );
+    await settle(page);
+    expect(await appearance()).toEqual(light);
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
   } finally {
     await host.close();
   }
