@@ -24,44 +24,57 @@ export function useTabletReplyScroll(container: RefObject<HTMLElement | null>) {
     };
     if (!body) return stop;
     let follow = false;
-    let width = body.clientWidth;
-    let height = body.clientHeight;
-    const remember = () => {
-      // WebKit can clamp scrollTop between the viewport resize and the split
-      // reflow. That intermediate scroll is not a reader leaving the bottom.
-      if (height && height === body.clientHeight && width === body.clientWidth)
-        follow = body.scrollHeight - height - body.scrollTop < 6;
-    };
+    let frame = 0;
     const toEnd = () => {
       if (follow && body.clientHeight) body.scrollTop = body.scrollHeight;
     };
+    const align = () => {
+      if (!follow) return;
+      toEnd();
+      // The keyboard guide and visual viewport can settle on different
+      // frames. Recheck after WebKit clamps the intermediate scroll offset.
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(toEnd);
+    };
     const focus = (event: FocusEvent) => {
+      // Private and the editor share a composer. Moving from its checkbox
+      // into the editor is still the first deliberate request to write.
       if (
-        !(event.target instanceof HTMLElement && event.target.isContentEditable)
-      )
-        return;
-      if (
-        !composer.contains(
-          event.relatedTarget instanceof Node ? event.relatedTarget : null,
-        )
+        event.target instanceof HTMLElement &&
+        event.target.isContentEditable
       ) {
         follow = true;
-        toEnd();
+        align();
       }
     };
-    const observer = new ResizeObserver(() => {
-      width = body.clientWidth;
-      height = body.clientHeight;
-      toEnd();
-    });
+    const release = () => {
+      follow = false;
+      cancelAnimationFrame(frame);
+    };
+    // The private group expands after the queued row arrives. Its height
+    // can change without changing the size of the surrounding scrollport.
+    const observer = new ResizeObserver(align);
     observer.observe(body);
+    const replies = body.querySelector('[data-slot="reply-list"]');
+    if (replies) observer.observe(replies);
     composer.addEventListener("focusin", focus);
-    body.addEventListener("scroll", remember);
+    window.visualViewport?.addEventListener("resize", align);
+    // A scroll event alone does not distinguish a keyboard resize from a
+    // reader moving the list. Yield to the gesture before it scrolls.
+    body.addEventListener("touchmove", release, { passive: true });
+    body.addEventListener("wheel", release, { passive: true });
+    body.addEventListener("pointerdown", release);
+    body.addEventListener("keydown", release);
     return () => {
       stop();
+      release();
       observer.disconnect();
       composer.removeEventListener("focusin", focus);
-      body.removeEventListener("scroll", remember);
+      window.visualViewport?.removeEventListener("resize", align);
+      body.removeEventListener("touchmove", release);
+      body.removeEventListener("wheel", release);
+      body.removeEventListener("pointerdown", release);
+      body.removeEventListener("keydown", release);
     };
   }, [container]);
 }

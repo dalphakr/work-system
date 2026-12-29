@@ -574,3 +574,260 @@ test("ordinary post text opens for reading while explicit reply, edit and search
     await host.close();
   }
 });
+
+test("Private first keeps the latest reply and the sender's private message visible", async ({
+  page,
+  scenario,
+}) => {
+  await page.setViewportSize({ width: 1210, height: 782 });
+  const host = await tablet(page, undefined, dist);
+  const channel = page.locator(
+    `[data-conversation-channel="${scenario.channelId}"]:visible`,
+  );
+  const thread = page.locator(
+    `[data-conversation-thread="${scenario.threadId}"]:visible`,
+  );
+  const composer = thread.locator("[data-ipad-composer]");
+  const editor = composer.locator(".ProseMirror[contenteditable=true]");
+  const privacy = composer.getByRole("checkbox", {
+    name: "Private",
+    exact: true,
+  });
+  const send = composer.getByRole("button", { name: "Send", exact: true });
+  const disclosure = thread.getByRole("button", {
+    name: "1 private thread",
+    exact: true,
+  });
+  const latest = "I’ll check the numbers.";
+  const draft = "Keep the figures private";
+  const first = thread.getByText(
+    "The table can stay above the fold if the labels wrap.",
+    { exact: true },
+  );
+  const text = (message: string) =>
+    thread
+      .locator('[data-slot="reply-list"]')
+      .getByText(message, { exact: true });
+  const checkReading = async () => {
+    await expect(
+      channel.getByText("Can you review the timeline before Friday?", {
+        exact: true,
+      }),
+    ).toBeInViewport();
+    await expect(first).toBeInViewport();
+    await expect(editor).not.toBeFocused();
+  };
+  const checkReply = async (message: string, step: string) => {
+    await settle(page);
+    const bounds = await text(message).evaluate((p) => {
+      const port = p.closest('[data-slot="thread-screen-body"]');
+      const tabs = port?.querySelector(
+        '[data-slot="root-post-section-tabs"] [role=tablist]',
+      );
+      if (!port || !tabs) throw Error("Thread layout unavailable.");
+      const box = port.getBoundingClientRect();
+      const line = p.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        line.left + 5,
+        line.top + line.height / 2,
+      );
+      return {
+        screen: window.innerHeight,
+        visual: window.visualViewport?.height,
+        start: Math.max(box.top, tabs.getBoundingClientRect().bottom),
+        end: box.bottom,
+        top: line.top,
+        bottom: line.bottom,
+        offset: port.scrollHeight - port.scrollTop - port.clientHeight,
+        readable: p.contains(hit),
+      };
+    });
+    console.log(step, JSON.stringify(bounds));
+    expect.soft(bounds.top, step).toBeGreaterThanOrEqual(bounds.start);
+    expect.soft(bounds.bottom, step).toBeLessThanOrEqual(bounds.end);
+    expect.soft(bounds.readable, step).toBe(true);
+  };
+  try {
+    await connect(page, scenario);
+    await discussion(page);
+    await channel
+      .getByText("Redesign the client dashboard", { exact: true })
+      .first()
+      .tap();
+    await checkReading();
+    await page.setViewportSize({ width: 834, height: 1158 });
+    await checkReading();
+    // A fast reload can race the frame's debounced scroll save and reopen
+    // at the bottom, hiding the checkbox-to-editor focus regression.
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          Object.keys(localStorage)
+            .filter((key) => key.startsWith("work-system:shell:v1:"))
+            .some((key) =>
+              localStorage
+                .getItem(key)
+                ?.includes('"scrollSlot":"thread-screen-body"'),
+            ),
+        ),
+      )
+      .toBe(true);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await checkReading();
+    await settle(page);
+    const port = thread.locator('[data-slot="thread-screen-body"]');
+    const distance = () =>
+      port.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    console.log("Restored reading distance from end", await distance());
+    await privacy.tap();
+    await expect(privacy).toBeChecked();
+    await expect(
+      composer.getByRole("checkbox", { name: "Send to channel" }),
+    ).toBeDisabled();
+    await expect(privacy).toBeFocused();
+    page.on("console", (message) => {
+      if (message.text().startsWith("Editor focus from"))
+        console.log(message.text());
+    });
+    await editor.evaluate((el) => {
+      el.addEventListener(
+        "focusin",
+        (event) => {
+          const from = event instanceof FocusEvent && event.relatedTarget;
+          console.log(
+            "Editor focus from",
+            from instanceof Element
+              ? (from.getAttribute("aria-label") ?? from.getAttribute("role"))
+              : "outside",
+          );
+        },
+        { once: true },
+      );
+    });
+    await editor.tap();
+    await expect(editor).toBeFocused();
+    await checkReply(latest, "Editor entry before typing");
+    await page.keyboard.type(draft);
+    await expect(send).toBeEnabled();
+    for (const height of [1088, 985, 923, 864, 838]) {
+      await page.setViewportSize({ width: 834, height });
+      await checkReply(latest, `Keyboard ${height}`);
+    }
+    // A keyboard guide update can follow the visual viewport resize.
+    try {
+      await page.evaluate(() => {
+        const visual = window.visualViewport;
+        if (!visual) throw Error("Missing visual viewport.");
+        Object.defineProperty(visual, "height", {
+          value: 822,
+          configurable: true,
+        });
+        visual.dispatchEvent(new Event("resize"));
+      });
+      await checkReply(latest, "Visual viewport leads");
+      await page.setViewportSize({ width: 834, height: 822 });
+    } finally {
+      await page.evaluate(() => {
+        if (window.visualViewport) {
+          Reflect.deleteProperty(window.visualViewport, "height");
+          window.visualViewport.dispatchEvent(new Event("resize"));
+        }
+      });
+    }
+    await checkReply(latest, "Settled");
+    await expect(editor).toHaveText(draft);
+    await expect(editor).toBeFocused();
+    await capture(page, "private-first-writing");
+    // Observe the local queued row before allowing the real server write.
+    const gate = Promise.withResolvers<void>();
+    await page.route(
+      "**/thread.create",
+      async (route) => {
+        await gate.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const saved = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/thread.create") &&
+        r.request().postDataJSON()?.parentThreadId === scenario.threadId,
+    );
+    try {
+      await send.tap();
+      await page.setViewportSize({ width: 834, height: 876 });
+      await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+      await page.setViewportSize({ width: 834, height: 1020 });
+      const pending = thread
+        .locator('[data-slot="thread-row"][data-sending]')
+        .filter({ hasText: draft });
+      await expect(pending).toHaveCount(1);
+      await checkReply(draft, "Queued before server acceptance");
+      await expect
+        .soft(pending.locator('[data-slot="thread-status"] svg'))
+        .toBeInViewport({ ratio: 1 });
+    } finally {
+      gate.resolve();
+    }
+    await page.setViewportSize({ width: 834, height: 1158 });
+    const response = await saved;
+    expect(response.status()).toBe(200);
+    const post = await response.json();
+    expect(post).toMatchObject({
+      body: draft,
+      isPrivate: true,
+      parentThreadId: scenario.threadId,
+    });
+    await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    const row = thread.locator(`[data-thread-row-focus="${post.id}"]`);
+    const badge = row.locator('[data-slot="thread-status"]');
+    await expect(row).toContainText(draft);
+    await expect(badge).toHaveText("Private");
+    await checkReply(draft, "Saved with no disclosure tap");
+    await expect.soft(badge.locator("svg")).toBeInViewport({ ratio: 1 });
+    await expect(privacy).not.toBeChecked();
+    await capture(page, "private-first-sent");
+    const visible = async (reader: typeof scenario.owner) =>
+      (
+        await reader("thread.listReplies", { threadId: scenario.threadId })
+      ).threads.filter(
+        (r: { id: string; body: string }) =>
+          r.body === draft || r.id === post.id,
+      );
+    expect(await visible(scenario.owner)).toMatchObject([
+      { id: post.id, isPrivate: true },
+    ]);
+    expect(await visible(scenario.guest)).toEqual([]);
+    await expect(
+      scenario.guest("thread.get", { threadId: post.id }),
+    ).rejects.toThrow(/returned (403|404)/);
+    console.log(
+      "One private reply for the sender, absent and denied to the peer.",
+    );
+    // A reader moving to an earlier row must not be dragged back on resize.
+    await row.press("ArrowUp");
+    await page.setViewportSize({ width: 834, height: 838 });
+    await settle(page);
+    await expect.poll(distance).toBeGreaterThan(6);
+    console.log(
+      "Distance after intentional earlier-row navigation",
+      await distance(),
+    );
+    await page.setViewportSize({ width: 834, height: 1158 });
+    await disclosure.tap();
+    await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await expect(text(draft)).toHaveCount(0);
+    await disclosure.tap();
+    await expect(text(draft)).toBeVisible();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await expect(text(draft)).toHaveCount(0);
+    await disclosure.tap();
+    await expect(row).toContainText(draft);
+    console.log(
+      "Manual fold and reopen passed. Returning after sync starts folded.",
+    );
+  } finally {
+    await host.close();
+  }
+});

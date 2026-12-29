@@ -898,3 +898,78 @@ test("a submitted two-database pull recovers a lost commit reply without reapply
     await warehouse.close();
   }
 });
+
+test("panning a split table clears fixed controls and exposes the entire note", async ({
+  page,
+  scenario,
+}) => {
+  const host = await tablet(page, undefined, client);
+  page.setDefaultTimeout(12000);
+  try {
+    await connect(page, scenario);
+    await page
+      .locator('[data-slot="menu-list"]')
+      .getByText("discussion", { exact: true })
+      .first()
+      .tap();
+    await page
+      .getByText("Redesign the client dashboard", { exact: true })
+      .first()
+      .tap();
+    await expect(
+      page.getByText("The table can stay above", { exact: false }).first(),
+    ).toBeVisible();
+    // Use the selected pane's location route. Safari handoffs open a new tab.
+    await expect(page.locator(".ws-pane:visible")).toHaveCount(2);
+    await page.goto(
+      host.origin +
+        "/#/database-table/" +
+        encodeURIComponent(JSON.stringify(["workspace", "sales", "orders"])),
+    );
+    const table = page.locator('[data-slot="table-screen"]:visible').last();
+    const grid = table.locator('[data-slot="data-grid"]');
+    const note =
+      "Confirm delivery details and the full address before dispatch.";
+    const cell = grid
+      .locator('[data-column="notes"]')
+      .filter({ hasText: note });
+    await expect(cell).toBeVisible();
+    await expect(page.locator(".ws-pane:visible")).toHaveCount(2);
+    const width = await grid.evaluate((el) => el.clientWidth);
+    expect(width).toBeLessThan(600);
+    await grid.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+    });
+    await cell.tap();
+    const unoccluded = (element: Element) => {
+      const b = element.getBoundingClientRect();
+      return [b.left + 2, b.right - 2].every((x) =>
+        element.contains(document.elementFromPoint(x, b.top + b.height / 2)),
+      );
+    };
+    await expect.poll(() => cell.evaluate(unoccluded)).toBe(true);
+    await table.getByRole("button", { name: "Cell actions" }).tap();
+    const menu = page.getByRole("menu").filter({ hasText: note });
+    await expect(menu.getByText(note, { exact: true })).toBeInViewport({
+      ratio: 0.99,
+    });
+    await expect(menu).toContainText("Row 1002");
+    await capture(page, "split-note");
+    await page.keyboard.press("Escape");
+    await table.getByRole("tab", { name: "Structure" }).tap();
+    const columns = table
+      .locator('[data-slot="table-structure"] [data-slot="table-container"]')
+      .first();
+    await columns.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+    });
+    for (const name of ["References", "Description"]) {
+      const header = columns.getByRole("columnheader", { name, exact: true });
+      await expect(header).toBeInViewport({ ratio: 0.99 });
+      await expect.poll(() => header.evaluate(unoccluded)).toBe(true);
+    }
+    await capture(page, "split-structure");
+  } finally {
+    await host.close();
+  }
+});
