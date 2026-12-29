@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
 import { join } from "node:path";
-import { expect, type Page, type Request } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { managementCommands } from "@work-system/protocol/projects";
 import { test } from "../../mobile/e2e/samples";
 import { connect, tablet } from "./host";
@@ -106,7 +106,11 @@ test("downloaded Markdown edits local files disconnected, reconnects without pub
     await expect(doc).toBeFocused();
     await page.keyboard.insertText(value);
     await expect(doc).toContainText(value);
+    const saved = page.getByText("Saved on this iPad", { exact: true }).first();
+    await expect(saved).toBeHidden();
     await page.keyboard.press("Meta+s");
+    // The disk rename alone precedes the host's save acknowledgement.
+    await expect(saved).toBeVisible({ timeout: 12000 });
     await expect.poll(() => file(name), { timeout: 12000 }).toContain(value);
   };
   const appErrors: string[] = [];
@@ -114,43 +118,13 @@ test("downloaded Markdown edits local files disconnected, reconnects without pub
   const leaked: string[] = [];
   const failures = new Set<string>();
   let publications = 0;
-  let renewed = false;
-  const deviceIO = new Set<Request>();
-  let lastDeviceIO = 0;
-  const settled = () =>
-    expect
-      .poll(() => deviceIO.size === 0 && Date.now() - lastDeviceIO >= 400, {
-        timeout: 9000,
-        intervals: [100, 150, 200],
-      })
-      .toBe(true);
   let phase = "opening";
   page.on("pageerror", (e) => {
     appErrors.push(`${phase}: ${e.message.slice(0, 160)}`);
     console.log("Page error during", phase, e.message.slice(0, 160));
   });
-  page.on("requestfinished", (r) => {
-    if (deviceIO.delete(r)) lastDeviceIO = Date.now();
-  });
-  page.on("requestfailed", (r) => {
-    if (deviceIO.delete(r))
-      console.log(
-        "Interrupted",
-        phase,
-        new URL(r.url()).pathname,
-        r.failure()?.errorText,
-      );
-  });
   page.on("request", (request) => {
     const route = new URL(request.url()).pathname;
-    if (
-      route === "/__ipad/disk" ||
-      route === "/__ipad/checkout" ||
-      route.startsWith("/api/commands/plugin.")
-    ) {
-      deviceIO.add(request);
-      lastDeviceIO = Date.now();
-    }
     if (
       route === "/__ipad/git" &&
       request.postDataJSON().service === "git-receive-pack"
@@ -169,12 +143,6 @@ test("downloaded Markdown edits local files disconnected, reconnects without pub
           .catch(() => {});
       const key = `${name} ${r.status()}`;
       pluginCalls.set(key, (pluginCalls.get(key) ?? 0) + 1);
-      if (
-        name === "plugin.open" &&
-        r.ok() &&
-        pluginCalls.has("plugin.open 503")
-      )
-        renewed = true;
     }
   });
   try {
@@ -194,9 +162,6 @@ test("downloaded Markdown edits local files disconnected, reconnects without pub
     phase = "existing file";
     await edit("Northwind", "Offline edit A", path);
     console.log("Existing editor saved while disconnected.");
-    // The conditional rename precedes the editor ACK, status refresh and
-    // repository event. Wait for those requests before tearing down WebKit.
-    await settled();
     phase = "offline reload";
     await page.evaluate(() => {
       sessionStorage.clear();
@@ -217,17 +182,38 @@ test("downloaded Markdown edits local files disconnected, reconnects without pub
       "IndexedDB editor opened and saved a different file after an offline WebKit page reload.",
     );
     expect(failures.has("offline_editor")).toBe(true);
-    await settled();
     phase = "reconnect";
-    await link.online();
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await expect.poll(() => renewed, { timeout: 18000 }).toBe(true);
-    // A successful open precedes viewStatus. The clean iframe can be
-    // replaced while permission checks are pending.
-    await settled();
+    // Only this editor's renewed grant and status signal readiness. Checkout
+    // and catalog reads can continue while the user is already editing.
+    const [opened, checked] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/commands/plugin.open") &&
+          response.ok() &&
+          response.request().postDataJSON().filePath === notes,
+        { timeout: 18000 },
+      ),
+      page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/commands/plugin.viewStatus") &&
+          response.ok(),
+        { timeout: 18000 },
+      ),
+      link
+        .online()
+        .then(() =>
+          page.evaluate(() => window.dispatchEvent(new Event("online"))),
+        ),
+    ]);
+    const grant = await opened.json();
+    expect(grant.hostContext.file.path).toBe(notes);
+    expect(checked.request().postDataJSON().viewId).toBe(grant.viewId);
+    expect(await checked.json()).toMatchObject({
+      state: "active",
+      writable: true,
+    });
     await expect(doc).toContainText("Offline edit B", { timeout: 12000 });
     await edit("Added regional", "Reconnected edit", notes);
-    await settled();
     const retained = await file(notes);
     expect(retained).toContain("Offline edit B");
     expect(publications).toEqual(0);

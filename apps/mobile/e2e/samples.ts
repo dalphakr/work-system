@@ -22,9 +22,22 @@ export function sender(request: APIRequestContext, origin: string) {
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin))
     throw Error("Use an isolated loopback workspace.");
   return async (name: string, body: unknown) => {
-    const response = await request.post(`${origin}/api/commands/${name}`, {
-      data: body,
-    });
+    // The fixture can idle through an entire simulator interaction. Do not
+    // reuse a closing socket or retry a command that might already be stored.
+    const response = await request
+      .post(`${origin}/api/commands/${name}`, {
+        data: body,
+        headers: { Connection: "close" },
+        maxRetries: 0,
+      })
+      .catch((error: unknown) => {
+        // Playwright's call log includes the fixture member's session cookie.
+        const reason =
+          error instanceof Error
+            ? error.message.split("\n")[0]
+            : "Request failed";
+        throw new Error(`${name}: ${reason}`);
+      });
     const value = await response.json();
     if (!response.ok())
       throw Error(
