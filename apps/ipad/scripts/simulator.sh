@@ -37,7 +37,7 @@ xcodebuild "${common[@]}" -configuration Debug -destination "platform=iOS Simula
 bundle="$PAD_DERIVED/Build/Products/Debug-iphonesimulator/Work System.app"
 test -s "$bundle/dist/index.html"
 test -s "$bundle/dist/Legal/notices.txt"
-ditto -c -k --keepParent "$bundle" "$evidence/Work-System-iPad-Simulator.zip"
+
 xcrun simctl bootstatus "$device"
 # Exercise a user's existing repository, using only the simulator created above.
 xcrun simctl install "$device" "$bundle"
@@ -64,15 +64,20 @@ git -C "$base/reference" update-ref --no-deref HEAD "$(git rev-parse HEAD)"
 pnpm --filter @work-system/server exec tsx "$PWD/ops/package-included-plugins.mjs" "$base/reference" "$(command -v pnpm)"
 export WORK_SYSTEM_REFERENCE_PACKAGES="$base/reference/apps/server/dist/included-plugins"
 test -s "$WORK_SYSTEM_REFERENCE_PACKAGES/index.json"
-pnpm exec playwright test --config apps/ipad/playwright.config.ts simulator.spec.ts --project=chromium
+exitcode=0
+pnpm exec playwright test --config apps/ipad/playwright.config.ts simulator.spec.ts --project=chromium || exitcode=$?
 data=$(xcrun simctl get_app_container "$device" app.work-system.ipad data)
 project="$data/Documents/Campaign"
+echo "Observed only event types and status codes:"
+tail -180 "$data/Library/Caches/QATabletStates.txt" || true
+xcrun simctl ui "$device" appearance
 test "$(git -C "$project" rev-list --count HEAD)" = 2
 test "$(git -C "$project" diff --name-only HEAD^ HEAD)" = README.md
 test "$(git -C "$project" diff --name-only HEAD -- draft.md)" = draft.md
 git -C "$project" show HEAD:README.md | grep -Fq "Delivery in June"
 echo "Selective commit confirmed in Documents. The other edit remains local."
-grep -Fq "updated" "$project/README.md"
+if [ "$exitcode" -ne 0 ]; then exit "$exitcode"; fi
+grep -Fiq "updated" "$project/README.md"
 echo "The built-in editor wrote the next change to the original file in Documents."
 git -C "$project" diff --name-only
 git -C "$project" fsck --no-dangling

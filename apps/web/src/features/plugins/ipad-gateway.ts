@@ -218,6 +218,7 @@ export async function openIPadView(
           return offlineOpen(item, input, error);
         },
       );
+  Reflect.get(window,"recordPadStep")?.("pluginOrigin",view.hostContext?.file&& "writable" in view.hostContext.file&&view.hostContext.file.writable? "write":"read");
   if (!matches(item, target, view)) {
     await ownView(Promise.resolve(view))
       .close()
@@ -240,6 +241,7 @@ export async function openIPadView(
       );
       await bindTabletPluginView(view, input);
     } catch (error) {
+      Reflect.get(window,"recordPadStep")?.("bindFailed", error instanceof Error ? error.name:"unknown");
       grants.delete(view.resource);
       await ownView(Promise.resolve(view))
         .close()

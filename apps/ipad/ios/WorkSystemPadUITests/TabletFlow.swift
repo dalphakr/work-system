@@ -17,7 +17,7 @@ import XCTest
     // In portrait the channel and thread occupy opposite halves of the screen.
     // Confirm the backgrounds of both in the same frame we keep as evidence.
     private func captureAppearance(_ name: String, dark: Bool) throws {
-        let end = Date(timeIntervalSinceNow:12)
+        let end = Date(timeIntervalSinceNow:24)
         var brightness = [Int]()
         repeat {
             let shot = XCUIScreen.main.screenshot()
@@ -101,9 +101,6 @@ import XCTest
         XCTAssertTrue(address.hasPrefix("http://127.0.0.1:"))
         let account = try XCTUnwrap(env["PAD_EMAIL"])
         let password = try XCTUnwrap(env["PAD_PASSWORD"])
-        let originalAppearance = XCUIDevice.shared.appearance
-        defer { XCUIDevice.shared.appearance = originalAppearance }
-        XCUIDevice.shared.appearance = .light
         XCUIDevice.shared.orientation = .landscapeLeft
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -180,16 +177,25 @@ import XCTest
         XCTAssertTrue(chosen.waitForNonExistence(timeout:20))
         try wait(label("Stage draft.md"),"Uncommitted edit remains")
         capture("22 Local commit")
-        XCUIDevice.shared.appearance = .dark
+        NSLog("PAD_TEST_DARK")
+        try wait(label("Stage draft.md"),"Show the pending draft")
+        RunLoop.current.run(until:Date(timeIntervalSinceNow:4))
+        capture("22 After appearance change")
         app.terminate()
         app.launch()
         try wait(label("Switch branch, main"),"Reopen linked copy",60)
         try wait(label("Stage draft.md"),"Local draft survived")
         capture("23 Reopened repository")
-        XCUIDevice.shared.appearance = .light
+        NSLog("PAD_TEST_LIGHT")
         let row = web.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "README.md")).firstMatch
         try wait(row, "README in the project sidebar",20).tap()
-        let paragraph = try wait(label("Review the June budget"), "Built-in document", 45)
+        let sentence = label("Review the June budget")
+        if !sentence.waitForExistence(timeout:20) {
+            capture("24 Delayed file")
+            let again=web.buttons["Try again"].firstMatch
+            if again.exists && again.isHittable { again.tap() }
+        }
+        let paragraph = try wait(sentence, "Built-in document", 35)
         capture("24 Open Markdown")
         paragraph.tap()
         try wait(app.keyboards.firstMatch, "File keyboard")

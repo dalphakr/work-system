@@ -768,6 +768,7 @@ function PluginSurfaceBody({
             typeof (cause as { code?: unknown }).code === "string"
           ? ((cause as { code?: string }).code ?? undefined)
           : undefined;
+    Reflect.get(window,"recordPadStep")?.("pluginView", code ?? (cause instanceof Error ? cause.name : "unknown"));
     setErrorCode(code);
     setError(cause instanceof Error ? cause.message : fallback);
   };

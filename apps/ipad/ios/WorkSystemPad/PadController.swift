@@ -99,6 +99,50 @@ import WebKit
         config.allowsInlineMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let scripts = config.userContentController
+        let observeWorkspace = #"""
+        (()=>{
+          const events=[];
+          const tag=t=>typeof t==="string"&&/^[A-Za-z_0-9.-]{1,48}$/.test(t)?t:"unknown";
+          const say=window.recordPadStep=(op,signal)=>{
+            events.push(Math.round(performance.now())+" "+tag(op)+" "+tag(signal));
+            if(events.length>75) events.shift();
+          };
+          const send=window.fetch;
+          window.fetch=async function(input,init){
+            let op;
+            try{
+              const p=new URL(typeof input==="string"?input:input.url,location.href).pathname;
+              if (p.startsWith("/api/commands/plugin.")) op=p.slice(14);
+              if (p==="/__ipad/checkout"||p==="/__ipad/disk") {
+                const body=JSON.parse(init.body);
+                if (["readFile","readRange","writeFile","rename"].includes(body.op)) op=body.op;
+              }
+            }catch{}
+            try{
+              const r=await send.apply(this,arguments);
+              if(op) say(op,String(r.status));
+              if(!r.ok && !op) say("http",String(r.status));
+              return r;
+            }catch(e){say(op||"fetch",e?.name);throw e}
+          };
+          window.addEventListener("error", e=>say("error",e.error?.name||e.target?.tagName),true);
+          window.addEventListener("securitypolicyviolation",e=>say("policy",e.effectiveDirective));
+          window.addEventListener("unhandledrejection",e=>say("unhandled",e.reason?.name));
+          const traits=()=>say("mediaScheme",matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
+          traits();
+          matchMedia("(prefers-color-scheme: dark)").addEventListener("change",traits);
+          let previous;
+          setInterval(()=>{
+            const surface=[document.documentElement.classList.contains("dark")?"dark":"light","frames"+document.querySelectorAll("iframe").length,document.querySelector("[data-slot=plugin-view]")?.dataset.state||"no-plugin","error"+Number(document.body?.innerText.includes("load this file.")), "content"+Number(!!document.querySelector("[data-slot=file-skeleton]"))].join(".");
+            if(surface!==previous){say("surface",surface);previous=surface}
+            if(events.length){
+              const steps=events.splice(0,events.length);
+              window.webkit.messageHandlers.tablet.postMessage({action:"testSteps",steps}).catch(()=>{});
+            }
+          },700);
+        })()
+        """#
+        scripts.addUserScript(WKUserScript(source:observeWorkspace,injectionTime:.atDocumentStart,forMainFrameOnly:true))
         let receiver = PadReceiver()
         receiver.owner = self
         scripts.addScriptMessageHandler(receiver, contentWorld:.page, name:"tablet")
@@ -335,6 +379,15 @@ import WebKit
             guard let id = values["projectId"] as? String else { throw PadFailure.badRequest }
             let url = try await current.revealLocation(project:id,path:values["path"] as? String)
             _ = try await actions.folder(from:self,start:url)
+            return true
+        case "testSteps":
+            let keys = (values["steps"] as? [String] ?? []).filter { line in
+                line.utf8.count < 128 && line.range(of:#"^\d+ [a-zA-Z0-9_.-]+ [a-zA-Z0-9_.-]+$"#,options:.regularExpression) != nil
+            }
+            let output = URL.cachesDirectory.appendingPathComponent("QATabletStates.txt")
+            let mode = darkAppearance ? "dark" : "light"
+            let earlier = (try? String(contentsOf:output, encoding:.utf8)) ?? ""
+            try (String(earlier.suffix(24000)) + keys.map { mode + " " + $0 + "\n" }.joined()).write(to:output,atomically:true,encoding:.utf8)
             return true
         case "appearance":
             return darkAppearance ? "dark" : "light"

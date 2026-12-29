@@ -151,13 +151,10 @@ export async function localCommand(
         "Only built-in apps are available on this iPad.",
       );
     return invokeDevice(
-      async () =>
-        (await import("../../ipad/dispatch.ts")).tabletCommand(
-          name,
-          input,
-          signal,
-        ),
-      signal,
+      async () => {
+         try { const result=await (await import("../../ipad/dispatch.ts")).tabletCommand(name,input,signal);Reflect.get(window,"recordPadStep")?.(name,"ok");return result }
+         catch (e) { Reflect.get(window,"recordPadStep")?.(name,e instanceof LocalCommandError? e.code : e instanceof Error ? e.name : "unknown"); throw e }
+      },signal,
     );
   }
   const bridge = window.workSystemLocal;
