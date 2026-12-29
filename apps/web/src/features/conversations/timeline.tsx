@@ -102,7 +102,11 @@ import {
   UserRound,
   XIcon,
 } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import type {
+  MouseEvent as ReactMouseEvent,
+  ReactNode,
+  RefObject,
+} from "react";
 import {
   Fragment,
   useEffect,
@@ -1068,13 +1072,45 @@ function Pane(p: TimelineProps) {
       ? activity.error
       : null;
   const earlierError = earlierPageError ?? earlierActivityError;
-  const error =
+  const readError =
     (!localRootVisible && root.error) ||
     (!(projection && networkUnavailable(channel.error)) && channel.error) ||
     (!newerPageError &&
       !earlierPageError &&
       !(projection && networkUnavailable(page.error)) &&
       page.error);
+  // A failed background read must not unmount the editor during typing.
+  // Keep only a pane authorized on this visit. A previous visit's query
+  // cache, an access error, or a different account never qualifies.
+  const [verifiedPane, setVerifiedPane] = useState<string>();
+  const scope =
+    isIPad() &&
+    room?.id === channelId &&
+    room?.joined &&
+    (!detail || (post?.id === id && !post.deletedAt)) &&
+    !accessDenied &&
+    !missingLocation &&
+    !readOnlyArchive &&
+    !locationUnavailable(project.error)
+      ? JSON.stringify([...key(p), p.location.kind, id, channelId])
+      : undefined;
+  const currentRead =
+    channel.isSuccess &&
+    channel.isFetchedAfterMount &&
+    (!detail || (root.isSuccess && root.isFetchedAfterMount));
+  const lostConnection =
+    serverUnreachable(readError) &&
+    [root.error, channel.error, page.error].every(
+      (problem) => !problem || serverUnreachable(problem),
+    );
+  useLayoutEffect(() => {
+    if (!isIPad()) return;
+    if (!scope || (readError && !lostConnection)) setVerifiedPane(undefined);
+    else if (currentRead && !readError) setVerifiedPane(scope);
+  }, [scope, readError, lostConnection, currentRead]);
+  const refreshError =
+    scope && scope === verifiedPane && lostConnection ? readError : null;
+  const error = refreshError ? null : readError;
   const serverChecked =
     checkedVisit?.id === id && checkedVisit.report === reportTabIcon;
   const canReportAuthor = localScreen
@@ -2661,7 +2697,9 @@ function Pane(p: TimelineProps) {
       )}
       {!privateCollapsed &&
         pendingAgentAnswers.map((view) => renderAgentAnswer(view))}
-      {(page.isSuccess || localRootVisible) &&
+      {(page.isSuccess ||
+        localRootVisible ||
+        (!!refreshError && !!page.data)) &&
         feedItems.length === 0 &&
         !privateCount &&
         !pendingPosts.length &&
@@ -3411,8 +3449,45 @@ function Pane(p: TimelineProps) {
   const onShowNewThreads = newThreadsBelow
     ? () => bottom.current?.scrollIntoView({ block: "end" })
     : undefined;
+  const keepDraftFocus = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const current = document.activeElement;
+    if (
+      event.button === 0 &&
+      event.target instanceof Element &&
+      event.target.closest("button") &&
+      current?.closest("[data-ipad-composer]") &&
+      active.current?.contains(current)
+    )
+      event.preventDefault();
+  };
   const composer = (
     <>
+      {refreshError && (
+        <div
+          data-ipad-conversation-refresh=""
+          onMouseDownCapture={keepDraftFocus}
+          onPointerDownCapture={keepDraftFocus}
+        >
+          <LoadErrorLine
+            className="px-4 text-destructive"
+            message={
+              detail
+                ? "Couldn't refresh this thread."
+                : "Couldn't refresh messages."
+            }
+            error={refreshError}
+            onRetry={() => {
+              // Reread the failed queries only. Never replay a mutation.
+              if (detail && serverUnreachable(root.error))
+                void root.refetch({ cancelRefetch: false });
+              if (serverUnreachable(channel.error))
+                void channel.refetch({ cancelRefetch: false });
+              if (serverUnreachable(page.error))
+                void page.refetch({ cancelRefetch: false });
+            }}
+          />
+        </div>
+      )}
       {composerAlert && (
         <p role="alert" className="px-4 text-sm text-destructive">
           {composerAlert}

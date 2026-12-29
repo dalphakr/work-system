@@ -1,4 +1,22 @@
 html[data-platform="ipad"] {
+  [data-ipad-conversation-refresh] {
+    flex: none;
+    [data-slot="load-error"] {
+      min-height: 44px;
+    }
+    button {
+      position: relative;
+      color: var(--foreground);
+    }
+    button::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      top: 50%;
+      height: 44px;
+      transform: translateY(-50%);
+    }
+  }
   [data-ipad-composer] {
     position: relative;
     flex: none;
