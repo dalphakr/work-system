@@ -100,6 +100,7 @@ import {
   InsertConflictTarget,
   type InsertTarget,
 } from "./insert-conflict-target";
+import { refreshProjectChanges } from "./live";
 import { PrivateReviewRow } from "./private-review";
 import { PullDatabaseSummary } from "./pull-database-summary";
 import { ReviewComposer } from "./review-composer";
@@ -230,7 +231,7 @@ export function DataPullThread({
       ? previous
       : current
     : conflicts;
-  const refresh = () => client.invalidateQueries({ queryKey: projectKey(p) });
+  const refresh = () => refreshProjectChanges(client, projectKey(p));
   const check = useMutation({
     mutationFn: async () => {
       if (legacyConflicts) {
@@ -292,7 +293,7 @@ export function DataPullThread({
       hasDraft.current = false;
     }
   }, [draftKey, reviewId, reviewBody, isPrivate, decision, dataNotes, editing]);
-  const submit = useAction(p, retryBusyDataCommand);
+  const submit = useAction(p, retryBusyDataCommand, refresh);
   const replies = useData(p, conversationCommands.listReplies, {
     threadId: pullId,
   });

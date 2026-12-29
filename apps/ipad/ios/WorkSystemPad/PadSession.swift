@@ -68,6 +68,29 @@ actor PadSession {
     private(set) var authTransition = false
     private var inactiveNotices = [UUID: Int]()
     private var checkingIdentities = Set<UUID>()
+    private var activeRequests = 0
+    private var waitingRequests: [CheckedContinuation<Bool, Never>] = []
+
+    /// Only authenticated requests reach the session. Give brief bursts a
+    /// bounded FIFO behind the 16 active handlers without replaying a command
+    /// or carrying waiting work across a change of account.
+    func beginRequest() async throws {
+        try Task.checkCancellation()
+        guard activeRequests >= 16 else { activeRequests += 1; return }
+        guard waitingRequests.count < 48 else { throw PadFailure.connection }
+        let version = epoch
+        let admitted = await withCheckedContinuation { waitingRequests.append($0) }
+        guard admitted else { throw CancellationError() }
+        guard !Task.isCancelled, version == epoch else {
+            endRequest()
+            throw CancellationError()
+        }
+    }
+
+    func endRequest() {
+        if waitingRequests.isEmpty { activeRequests -= 1 }
+        else { waitingRequests.removeFirst().resume(returning: true) }
+    }
 
     init(root: URL, state: PadVault, exchangeGit: @escaping GitTransport.Exchange = GitTransport.exchange,
          persist: @escaping (PadVault) throws -> Void) {
@@ -83,6 +106,9 @@ actor PadSession {
 
     func stop() {
         epoch += 1
+        let waiting = waitingRequests
+        waitingRequests.removeAll()
+        for request in waiting { request.resume(returning:false) }
         wire.invalidateAndCancel()
         wire = padTransport()
         repositories.clear()

@@ -8,6 +8,7 @@ import { CommandError } from "../../api";
 import { readStorage, removeStorage, writeStorage } from "../../storage";
 import { type Connection, projectKey } from "./data";
 import { dataRequestId } from "./data-apply";
+import { refreshProjectChanges } from "./live";
 
 type DataVersionAction = { mode: "approve" | "merge"; version: number };
 
@@ -80,7 +81,7 @@ export function useDataVersionAction(
     },
     onSettled: async () => {
       try {
-        await client.invalidateQueries({ queryKey: projectKey(p) });
+        await refreshProjectChanges(client, projectKey(p));
       } finally {
         inFlight.current = false;
       }

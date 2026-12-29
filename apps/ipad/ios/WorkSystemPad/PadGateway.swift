@@ -39,6 +39,8 @@ extension PadSession {
 
     func respond(_ request: PadRequest, assets: URL) async -> PadResponse {
         do {
+            try await beginRequest()
+            defer { endRequest() }
             if request.method != "POST" {
                 let path = String(request.target.prefix(while: { $0 != "?" }))
                 if request.method == "GET", path.hasPrefix("/__ipad/setup/") {
