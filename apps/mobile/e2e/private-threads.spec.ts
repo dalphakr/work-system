@@ -1422,11 +1422,18 @@ test("Android confirms the selected scope once and keeps the keyboard draft priv
     const draft = "Private second estimate";
     await input.fill(draft);
     const height = () => page.evaluate(() => innerHeight);
-    console.log(
-      "Composer focused, IME inset observed:",
-      phone.keyboard(await height()),
-    );
-    await writeFile(info.outputPath("private-draft.png"), phone.grab());
+    const capture = async (name: string) => {
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      await writeFile(info.outputPath(`${name}.png`), phone.grab());
+    };
+    await expect(input).toHaveText(draft);
+    await expect.poll(async () => phone.keyboard(await height())).toBe(true);
+    await capture("private-draft");
     await press(phone, button(page, "Make public"));
     const dialog = page.getByRole("dialog");
     await expect(
@@ -1435,7 +1442,70 @@ test("Android confirms the selected scope once and keeps the keyboard draft priv
     await expect(dialog).toContainText(
       "Drafts and unsent replies stay private.",
     );
-    await writeFile(info.outputPath("private-scope.png"), phone.grab());
+    await expect.poll(height).toBe(phone.initialHeight);
+    const footer = dialog.getByRole("button", {
+      name: "Make public",
+      exact: true,
+    });
+    await expect
+      .poll(() =>
+        footer.evaluate(
+          (el) => innerHeight - el.getBoundingClientRect().bottom,
+        ),
+      )
+      .toBeLessThan(68);
+    // The Android keyboard animates outside the WebView. Wait until the
+    // whole footer stays anchored with the keyboard dismissed, without
+    // tapping an option to force a second layout.
+    const settledBottom = await footer.evaluate(async (element) => {
+      const started = performance.now();
+      let stableSince = started;
+      let previous = -1;
+      while (performance.now() - started < 3000) {
+        await new Promise(requestAnimationFrame);
+        const bottom = element.getBoundingClientRect().bottom;
+        if (bottom !== previous) {
+          previous = bottom;
+          stableSince = performance.now();
+        }
+        if (performance.now() - stableSince >= 360) return innerHeight - bottom;
+      }
+      return -1;
+    });
+    expect(settledBottom).toBeGreaterThanOrEqual(0);
+    expect(settledBottom).toBeLessThan(68);
+    await capture("private-scope");
+    await press(
+      phone,
+      dialog.getByRole("radio", { name: /Thread and all replies/ }),
+    );
+    await expect(
+      dialog.getByRole("radio", { name: /Thread and all replies/ }),
+    ).toBeChecked();
+    // An unrelated message arriving in the channel must not submit or
+    // dismiss the decision above the local draft.
+    await s.guest(c.createThread.name, {
+      id: randomUUID(),
+      channelId: s.channelId,
+      body: "The supplier replied in the public channel.",
+    });
+    await expect(
+      dialog.getByRole("radio", { name: /Thread and all replies/ }),
+    ).toBeChecked();
+    await capture("private-all");
+    await press(
+      phone,
+      dialog.getByRole("button", { name: "Cancel", exact: true }),
+    );
+    await expect(dialog).toHaveCount(0);
+    await expect(input).toHaveText(draft);
+    await expect(
+      s.guest(c.getThread.name, { threadId: root.id }),
+    ).rejects.toThrow(/404/);
+    await press(phone, button(page, "Make public"));
+    await expect(
+      dialog.getByRole("radio", { name: "Thread only" }),
+    ).toBeChecked();
     await press(
       phone,
       dialog.getByRole("button", { name: "Make public", exact: true }),
@@ -1450,7 +1520,8 @@ test("Android confirms the selected scope once and keeps the keyboard draft priv
     );
     await press(phone, input);
     await expect(input).toBeFocused();
-    await writeFile(info.outputPath("private-folded.png"), phone.grab());
+    await expect.poll(async () => phone.keyboard(await height())).toBe(true);
+    await capture("private-folded");
     await press(phone, folded);
     await expect(input).toBeFocused();
     await expect(input).toHaveText(draft);
@@ -1458,7 +1529,17 @@ test("Android confirms the selected scope once and keeps the keyboard draft priv
     await press(phone, button(page, "Send privately"));
     await expect(article(page, draft)).toContainText("Private");
     await expect(button(page, "2 private threads")).toBeVisible();
-    await writeFile(info.outputPath("private-replies.png"), phone.grab());
+    await expect(
+      page.getByRole("tab", { name: "Replies 2", exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(
+        async () =>
+          (await s.owner(c.getThread.name, { threadId: root.id })).thread
+            .replyCount,
+      )
+      .toBe(2);
+    await capture("private-replies");
     expect(
       (await s.guest(c.getThread.name, { threadId: root.id })).thread
         .replyCount,

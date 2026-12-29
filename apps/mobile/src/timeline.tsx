@@ -1569,7 +1569,13 @@ function Replies({
     files.isSuccess ? files.data.files : [],
   );
 
-  const directCount = post.replyCount;
+  // Reply pages and their parent refresh independently. The count on the
+  // active tab must include the same visible replies as the disclosure,
+  // even when the new reply arrived before the refreshed parent.
+  const directCount = Math.max(
+    post.replyCount,
+    direct.length - loaded + privateCount,
+  );
   const noShares = !shared.length && !post.shareCount;
   const noIssues = !linked.length && !issues.hasNextPage;
   const showIssueState = wideOriginal;
