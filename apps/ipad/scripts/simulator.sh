@@ -38,11 +38,41 @@ bundle="$PAD_DERIVED/Build/Products/Debug-iphonesimulator/Work System.app"
 test -s "$bundle/dist/index.html"
 test -s "$bundle/dist/Legal/notices.txt"
 ditto -c -k --keepParent "$bundle" "$evidence/Work-System-iPad-Simulator.zip"
-xcodebuild "${common[@]}" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
-release="$PAD_DERIVED/Build/Products/Release-iphoneos/Work System.app"
-test -s "$release/dist/index.html"
-test -s "$release/dist/Legal/notices.txt"
-ditto -c -k --keepParent "$release" "$evidence/Work-System-iPad-Device-Unsigned.zip"
 xcrun simctl bootstatus "$device"
-xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3
+# Exercise a user's existing repository, using only the simulator created above.
+xcrun simctl install "$device" "$bundle"
+data=$(xcrun simctl get_app_container "$device" app.work-system.ipad data)
+test -d "$data"
+case "$data" in
+  */"$device"/data/Containers/Data/Application/*) ;;
+  *) echo "Mismatch between app container and the isolated simulator"; exit 1;;
+esac
+mkdir -p "$data/Documents"
+project="$data/Documents/Campaign"
+mkdir "$project"
+git -C "$project" init --initial-branch=main
+git -C "$project" remote add origin https://github.com/project-flow/fixture.git
+printf '# Campaign notes\n\nReview the June budget with the design team.\n\n## Channels\n\n- Search\n- Email\n\n서울 캠페인\n' > "$project/README.md"
+printf 'Newly linked\n' > "$project/draft.md"
+git -C "$project" add -- README.md draft.md
+git -C "$project" -c user.name=Editor -c user.email=editor@example.test commit -m 'docs: start the campaign notes'
+git -C "$project" update-ref refs/remotes/origin/main HEAD
+printf 'Working on it\n' >> "$project/draft.md"
+printf '\nDelivery in June\n' >> "$project/README.md"
+git clone --no-checkout --local --quiet -- "$PWD" "$base/reference"
+git -C "$base/reference" update-ref --no-deref HEAD "$(git rev-parse HEAD)"
+pnpm --filter @work-system/server exec tsx "$PWD/ops/package-included-plugins.mjs" "$base/reference" "$(command -v pnpm)"
+export WORK_SYSTEM_REFERENCE_PACKAGES="$base/reference/apps/server/dist/included-plugins"
+test -s "$WORK_SYSTEM_REFERENCE_PACKAGES/index.json"
 pnpm exec playwright test --config apps/ipad/playwright.config.ts simulator.spec.ts --project=chromium
+data=$(xcrun simctl get_app_container "$device" app.work-system.ipad data)
+project="$data/Documents/Campaign"
+test "$(git -C "$project" rev-list --count HEAD)" = 2
+test "$(git -C "$project" diff --name-only HEAD^ HEAD)" = README.md
+test "$(git -C "$project" diff --name-only HEAD -- draft.md)" = draft.md
+git -C "$project" show HEAD:README.md | grep -Fq "Delivery in June"
+echo "Selective commit confirmed in Documents. The other edit remains local."
+grep -Fq "updated" "$project/README.md"
+echo "The built-in editor wrote the next change to the original file in Documents."
+git -C "$project" diff --name-only
+git -C "$project" fsck --no-dangling

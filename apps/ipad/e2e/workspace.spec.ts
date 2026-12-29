@@ -63,7 +63,7 @@ test("a standalone workspace receives live changes, restores a session and isola
     expect(problems).toEqual([]);
   } catch (error) {
     console.log(problems.join("\n"));
-    console.log((await page.locator("body").innerText()).slice(0, 450));
+    console.log((await page.locator("body").textContent())?.slice(0, 450));
     throw error;
   } finally {
     await host.close();

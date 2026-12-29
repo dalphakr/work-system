@@ -30,6 +30,11 @@ test("Open Work System keeps a shared location on the server's canonical address
     "worksystem://open?url=" + encodeURIComponent(origin + path);
   const thread = "/#/thread/abc";
   await page.goto(via + thread);
+  const scripts = page.locator("script");
+  await expect(scripts).toHaveCount(1);
+  const helper = await scripts.textContent();
+  expect(helper).toBeTruthy();
+  await expect(scripts).not.toHaveAttribute("src");
   await expect(open).toHaveAttribute("href", target(thread));
   await page.evaluate(() => {
     location.hash = "#/channel/sales";
@@ -42,10 +47,15 @@ test("Open Work System keeps a shared location on the server's canonical address
   const document = "/projects/SUM/files/June%20brief.md?ref=main";
   for (const position of ["#L8-L19", "#page=3"]) {
     await page.goto(via + document + position);
+    await expect(scripts).toHaveCount(1);
+    expect(await scripts.textContent()).toBe(helper);
     await expect(open).toHaveAttribute("href", target(document + position));
   }
-  await page.goto(via + "/invite/sample#/channel/sales");
-  await expect(open).toHaveAttribute("href", target("/invite/sample"));
+  for (const path of ["/invite/sample", "/reset/sample", "/threads/abc"]) {
+    await page.goto(via + path + "#/channel/sales");
+    await expect(scripts).toHaveCount(0);
+    await expect(open).toHaveAttribute("href", target(path));
+  }
   await expect(
     page.getByRole("link", { name: "Download for macOS" }),
   ).toHaveAttribute(

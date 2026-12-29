@@ -207,20 +207,13 @@ export function visitWorkspace(path: string) {
     local.origin !== window.location.origin ||
     !path.startsWith("/") ||
     path.startsWith("//") ||
+    local.pathname.startsWith("//") ||
     unsafe(path)
   )
     throw invalid();
-  // A fragment-only assignment keeps the old account's JavaScript alive.
-  // Clear an account-link referrer and force a new document on the local host.
-  if (accountPath.test(window.location.pathname))
-    window.history.replaceState(null, "", "/");
-  if (
-    local.pathname === window.location.pathname &&
-    local.search === window.location.search
-  ) {
-    window.history.replaceState(null, "", path);
-    window.location.reload();
-  } else {
-    window.location.replace(path);
-  }
+  // Replace the current history entry (including any invite or reset token)
+  // with a same-origin URL. Reload always creates a fresh account document,
+  // even for changes affecting only the fragment.
+  window.history.replaceState(null, "", local);
+  window.location.reload();
 }
