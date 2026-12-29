@@ -153,7 +153,7 @@ export function PrivateReviewRow({
   );
 }
 
-function ReviewDialog({
+export function ReviewDialog({
   p,
   original,
   dataVersion,

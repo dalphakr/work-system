@@ -48,12 +48,14 @@ export function useData<I extends z.ZodType, O extends z.ZodType>(
 export function useAction(
   connection: Connection,
   retry: false | typeof retryBusyDataCommand = false,
+  refresh?: () => Promise<void>,
 ) {
   const client = useQueryClient();
   return useMutation({
     retry,
     mutationFn: (act: () => Promise<unknown>) => act(),
-    onSuccess: () =>
-      client.invalidateQueries({ queryKey: projectKey(connection) }),
+    onSuccess:
+      refresh ??
+      (() => client.invalidateQueries({ queryKey: projectKey(connection) })),
   });
 }

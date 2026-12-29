@@ -5,7 +5,11 @@ import {
   type ConversationThread,
   conversationCommands as c,
 } from "@work-system/protocol/conversations";
-import { issueCommands } from "@work-system/protocol/projects";
+import {
+  issueCommands,
+  type PrivateReview,
+  privateReviewCommands,
+} from "@work-system/protocol/projects";
 import { Button } from "@work-system/ui/components/ui/button";
 import {
   Dialog,
@@ -27,6 +31,7 @@ import { isIPad } from "../../ipad/platform.ts";
 import { account } from "../../ipad/repository/identity";
 import { hasLocalRuntime, localCommand } from "../local/client";
 import { useData } from "../projects/data";
+import { ReviewDialog } from "../projects/private-review";
 import { useComposerError } from "./composer-error";
 import { useConfirmedPublication } from "./confirmed-publication";
 import { key } from "./data";
@@ -66,6 +71,48 @@ interface Props extends ScreenProps {
   agentRunning?: boolean;
   agentWaitingToSync?: boolean;
 }
+// A live thread query may refresh while the author is reading the scope.
+// Keep this confirmation tied to what was open, even if the reply count
+// stays the same and another device changes the text.
+async function previewPublication(
+  p: Props,
+  thread: ConversationThread,
+  signal: AbortSignal,
+) {
+  const detail = await p.command(
+    c.getThread,
+    {
+      threadId: thread.id,
+      ...(isIPad() && { includePublicationRevision: true as const }),
+    },
+    signal,
+  );
+  let review: PrivateReview | undefined;
+  if (isIPad()) {
+    if (
+      !detail.thread.isPrivate ||
+      detail.thread.deletedAt ||
+      detail.thread.body !== thread.body
+    )
+      throw Error(
+        "This thread changed. Review it again before making it public.",
+      );
+    const pull = detail.ancestors.find(
+      (row) =>
+        row.id === thread.parentThreadId && row.type === "pr" && !row.isPrivate,
+    );
+    if (pull) {
+      const drafts = await p.command(
+        privateReviewCommands.list,
+        { pullId: pull.id },
+        signal,
+      );
+      review = drafts.reviews.find((row) => row.id === thread.id);
+    }
+  }
+  return { ...detail, ...(review && { review }) };
+}
+
 export function ThreadMenu(p: Props) {
   const { thread } = p.selected;
   const action = p.selected.operation;
@@ -92,10 +139,14 @@ export function ThreadMenu(p: Props) {
   );
   const { scope, setScope, includeWorkLogs, setIncludeWorkLogs } = publication;
   const publishPreview = useQuery({
-    queryKey: [...key(p), "thread", thread.id],
-    queryFn: ({ signal }) =>
-      p.command(c.getThread, { threadId: thread.id }, signal),
+    queryKey: [
+      ...key(p),
+      isIPad() ? "publication-preview" : "thread",
+      thread.id,
+    ],
+    queryFn: ({ signal }) => previewPublication(p, thread, signal),
     enabled: action === "publish" && thread.type !== "pr",
+    ...(isIPad() && { staleTime: "static" as const, gcTime: 0, retry: false }),
   });
   const [anchor] = useState(() => p.selected.anchor ?? takePressedButton());
   // Deleting an Issue thread also removes the Issue (03 IS-18).
@@ -117,6 +168,9 @@ export function ThreadMenu(p: Props) {
           ...input,
           body,
           file_mentions: mentions.files,
+          ...(tabletEdit && {
+            expectedPost: { isPrivate: thread.isPrivate, body: thread.body },
+          }),
         });
       if (action === "delete") {
         // 04 4-12: deleting an AI thread stops active runs and removes the device session link.
@@ -181,6 +235,16 @@ export function ThreadMenu(p: Props) {
         close={p.onClose}
       />
     );
+  if (isIPad() && action === "publish" && publishPreview.data?.review)
+    return (
+      <ReviewDialog
+        p={p}
+        original={publishPreview.data.review}
+        channel={`# ${p.channel.name}`}
+        action="publish"
+        close={p.onClose}
+      />
+    );
   if (action === "publish" && publication.stale)
     return (
       <PublicationReopen
@@ -222,6 +286,7 @@ export function ThreadMenu(p: Props) {
             : undefined
         }
         waitingToSync={p.agentWaitingToSync || publication.offline}
+        confirmDisabled={isIPad() && publishPreview.isError}
         publishing={
           publication.pending ||
           (publishPreview.isPending && !publication.offline) ||
@@ -245,6 +310,8 @@ export function ThreadMenu(p: Props) {
                   (isIPad() && !publishPreview.data?.privateReplyCount)
                     ? "thread_only"
                     : scope;
+                const revision =
+                  publishPreview.data?.publicationRevision?.[selectedScope];
                 publication.confirm(
                   (signal) =>
                     p.command(
@@ -252,6 +319,10 @@ export function ThreadMenu(p: Props) {
                       {
                         threadId: thread.id,
                         ...(signal && account(p.session)),
+                        ...(signal &&
+                          revision && {
+                            expectedPublicationRevision: revision,
+                          }),
                         scope: selectedScope,
                         includeWorkLogs:
                           thread.agentPostKind === "thread" &&

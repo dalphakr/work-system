@@ -224,7 +224,7 @@ function StatusSheet(props: StatusControl) {
     { threadId: props.issue.threadId },
     false,
   );
-  if (unavailable(issue.error) || issue.data?.isPrivate) return null;
+  if (unavailable(issue.error)) return null;
   const current = issue.data ?? props.issue;
   const choices = statusChoices(
     {
@@ -308,7 +308,6 @@ export function EditIssue({ threadId }: { threadId: string }) {
   // Keep an authorized draft mounted through transient errors.
   if (!current.data || unavailable(current.error))
     return <State query={current} />;
-  if (current.data.isPrivate) return null;
   return (
     <IssueForm key={threadId} issue={current.data} reload={current.refetch} />
   );
@@ -324,7 +323,11 @@ function IssueForm({
   const ui = useApp();
   const cache = useQueryClient();
   const task = useTask();
-  const recoveryKey = `issue-edit:${issue.threadId}`;
+  const wasPrivate = useRef(!!issue.isPrivate);
+  const recoveryKey = `issue-edit:${issue.threadId}:${issue.isPrivate ? "private" : "public"}`;
+  useLayoutEffect(() => {
+    if (wasPrivate.current && !issue.isPrivate) ui.close();
+  }, [issue.isPrivate, ui.close]);
   const [saved, clearSaved] = useScreenState<IssueEdit | null>(
     recoveryKey,
     null,
@@ -480,8 +483,7 @@ function IssueForm({
       !form.current?.isConnected ||
       form.current.closest("[hidden]") ||
       ui.api.lifetime.signal.aborted ||
-      unavailable(detail.error) ||
-      detail.data?.isPrivate
+      unavailable(detail.error)
     )
       return;
     const latest = detail.isSuccess ? detail.data : undefined;
@@ -517,6 +519,18 @@ function IssueForm({
     }
     task.run(async () => {
       try {
+        if (wasPrivate.current) {
+          const latest = await ui.api.call(issueCommands.get, {
+            threadId: original.threadId,
+          });
+          if (!form.current?.isConnected || ui.api.lifetime.signal.aborted)
+            return;
+          if (!latest.isPrivate || latest.threadId !== original.threadId) {
+            void refreshChat(cache);
+            ui.close();
+            return;
+          }
+        }
         await saveIssueChanges(ui.api, original, draft);
       } catch (error) {
         if (

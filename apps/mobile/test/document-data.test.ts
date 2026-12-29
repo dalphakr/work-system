@@ -94,7 +94,7 @@ test("the native bridge reads only declared results from an identified revision"
 
 test("only a visible posted revision or a remote Markdown blob is eligible", () => {
   assert.deepEqual(postedSource(post), source);
-  assert.equal(postedSource({ ...post, isPrivate: true }), undefined);
+  assert.deepEqual(postedSource({ ...post, isPrivate: true }), source);
   assert.equal(postedSource({ ...post, deletedAt: now }), undefined);
   const editedAt = "2026-12-27T01:00:00.000Z";
   assert.equal(postedSource({ ...post, editedAt })?.revision, editedAt);

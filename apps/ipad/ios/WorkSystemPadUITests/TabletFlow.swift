@@ -52,6 +52,9 @@ import XCTest
         XCTAssertTrue(address.hasPrefix("http://127.0.0.1:"))
         let account = try XCTUnwrap(env["PAD_EMAIL"])
         let password = try XCTUnwrap(env["PAD_PASSWORD"])
+        let originalAppearance = XCUIDevice.shared.appearance
+        defer { XCUIDevice.shared.appearance = originalAppearance }
+        XCUIDevice.shared.appearance = .light
         XCUIDevice.shared.orientation = .landscapeLeft
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -103,9 +106,38 @@ import XCTest
         app.typeText("Keep the figures private")
         let send = web.buttons.matching(NSPredicate(format:"label == %@ AND enabled == true", "Send")).firstMatch
         try wait(send, "Enabled Send for the reply")
+        let recent = label("check the numbers.")
+        let contextVisible = recent.wait(for: \.isHittable, toEqual:true, timeout:8)
         capture("09 Write privately")
+        XCTAssertTrue(contextVisible, "The last reply should stay above the keyboard")
         send.tap()
-        try wait(label("Keep the figures private"), "Saved private reply")
-        capture("10 Reply")
+        let own = label("Keep the figures private")
+        let savedVisible = own.wait(for: \.isHittable, toEqual:true, timeout:12)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:5))
+        capture("10 My private reply")
+        XCTAssertTrue(savedVisible, "The author should see the private reply after sending")
+        try wait(label("1 private thread"), "Private disclosure").tap()
+        XCTAssertTrue(own.waitForNonExistence(timeout:6))
+        capture("11 Folded reply")
+        app.terminate()
+        XCUIDevice.shared.appearance = .dark
+        app.launch()
+        try reading("12 Restored in dark mode", source:source, reply:reply)
+        XCUIDevice.shared.appearance = .light
+
+        // Exercise the same scheme as the Open Work System button on a
+        // workspace landing page. Only a synthetic loopback URL is used.
+        var link = try XCTUnwrap(URLComponents(string:"worksystem://open"))
+        link.queryItems = [URLQueryItem(name:"url", value:address + "/data/workspace/schemas/sales/tables/orders")]
+        app.open(try XCTUnwrap(link.url))
+        // The disposable server uses local HTTP, so Work System asks for LAN confirmation.
+        try wait(app.alerts.firstMatch.buttons["Continue"].firstMatch, "Confirm shared local address", 45).tap()
+        let add = try wait(web.buttons["Insert row"].firstMatch, "Linked table actions", 55)
+        try wait(label("1001"), "First order")
+        capture("13 Table from a shared link")
+        add.tap()
+        try wait(label("Insert row into orders"), "Edit the linked table")
+        capture("14 Insert row")
+        try wait(web.buttons["Cancel"].firstMatch, "Leave the sample data unchanged").tap()
     }
 }

@@ -130,7 +130,19 @@ private final class Phone {
                 if !alternate { capture("01-connect") }
                 let keyboard = app.keyboards.firstMatch
                 focusAddress(address)
-                if !keyboard.waitForExistence(timeout: 12) {
+                // On a busy cold simulator the keyboard can be advertised for
+                // a single snapshot without any usable keys. Re-focus only on
+                // the unchanged form. No text or action has been submitted.
+                func canType() -> Bool {
+                    keyboard.waitForExistence(timeout: 8)
+                        && keyboard.keys.firstMatch.waitForExistence(timeout: 5)
+                        && keyboard.exists
+                }
+                if !canType(), address.exists, address.isHittable,
+                   !web.buttons["Continue"].firstMatch.isEnabled {
+                    address.tap()
+                }
+                if !canType() {
                     // A cold simulator can lose the WebKit accessibility process
                     // during keyboard startup. Activate would reuse its stale field.
                     // Relaunch only before entering anything, never after submitting.
@@ -141,6 +153,8 @@ private final class Phone {
                     XCTAssertFalse(next.isEnabled)
                     address = wait(web.textFields.firstMatch, "Return to the untouched address field")
                     focusAddress(address)
+                    if !canType(), address.exists, address.isHittable,
+                       !next.isEnabled { address.tap() }
                 }
                 wait(keyboard, "Address keyboard")
                 finishKeyboardIntro()
@@ -327,12 +341,17 @@ private final class Phone {
         control("Replies")
     }
 
-    func checkpoint(_ path: String = "", timeout: TimeInterval = 20) throws {
+    private func checkpointRequest(_ path: String, timeout: TimeInterval) throws -> URLRequest {
         let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
         let url = try XCTUnwrap(URL(string: endpoint + (path.isEmpty ? "" : "/" + path)))
         guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
+        return request
+    }
+
+    func checkpoint(_ path: String = "", timeout: TimeInterval = 20) throws {
+        let request = try checkpointRequest(path, timeout: timeout)
         let done = test.expectation(description: "Workspace checkpoint: " + path)
         URLSession.shared.dataTask(with: request) { _, response, error in
             XCTAssertNil(error)
@@ -342,14 +361,60 @@ private final class Phone {
         test.wait(for: [done], timeout: timeout)
     }
 
-    func openOrders() throws -> XCUIElement {
+    // ConversationTitle exposes "title, context". Restrict the query to
+    // UIKit so neither a row with the same text nor a transiently empty
+    // WebKit tree can be mistaken for navigation.
+    private func readerTitle(_ title: String) -> XCUIElement {
+        app.navigationBars.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ OR label BEGINSWITH %@", title, title + ", ")
+        ).firstMatch
+    }
+
+    // Only for opening a reader. Never repeat a command. Give UIKit time
+    // to commit the destination before inspecting the old web row again.
+    func openReaderRow(_ source: XCUIElement, destination: XCUIElement,
+                       from origin: XCUIElement? = nil) {
+        let start = source.frame
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.5)).tap()
+        if let origin {
+            if destination.waitForExistence(timeout: 6) { return }
+            guard origin.exists, source.waitForExistence(timeout: 4),
+                  source.isHittable, source.frame == start,
+                  origin.exists, !destination.exists else { return }
+            print("Reader still at the original row. Repeating the navigation tap once.")
+            source.tap()
+        } else {
+            // The attachment channel has no catalog title.
+            if source.waitForNonExistence(timeout: 6) { return }
+            if !destination.exists, source.exists, source.isHittable, source.frame == start {
+                source.tap()
+            }
+        }
+    }
+
+    func openOrders() async throws -> XCUIElement {
+        let schema = wait(readerTitle("sales"), "Sales schema navigation title")
         let orders = wait(button("orders, Table"), "Orders table in the sales schema")
         XCTAssertTrue(orders.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        let table = readerTitle("orders")
         try checkpoint("next-rows")
-        orders.tap()
-        // Even a native button lookup can snapshot WebKit during a route
-        // change. Wait for this visit's server response before either query.
-        try checkpoint("rows", timeout: 85)
+        openReaderRow(orders, destination: table, from: schema)
+        wait(table, "Orders table navigation title")
+        // The title appears before table.describe settles. Do not query the
+        // large WebKit grid until this visit's server response has completed.
+        // Capture the actual reader on transport, validation or server failure.
+        do {
+            let request = try checkpointRequest("rows", timeout: 85)
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            guard http.statusCode == 204 else {
+                print("Orders row checkpoint returned HTTP", http.statusCode)
+                throw URLError(.badServerResponse)
+            }
+        } catch {
+            capture("Orders opened without a fresh row response")
+            throw error
+        }
         wait(app.navigationBars.buttons["mobile.action.0"].firstMatch, "Table discussion control")
         return firstOrder()
     }
@@ -370,10 +435,19 @@ private final class Phone {
         project.tap()
     }
 
+    func openAssetsFolder() {
+        let project = wait(readerTitle("Dashboard"), "Project root navigation title")
+        let row = wait(web.buttons["assets"].firstMatch, "Assets folder in the project root")
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        let folder = readerTitle("assets")
+        openReaderRow(row, destination: folder, from: project)
+        wait(folder, "Assets folder navigation title")
+    }
+
     func assets() {
         projectFiles()
-        tap("assets")
-        wait(button("Campaign.pdf"), "PDF in the repository")
+        openAssetsFolder()
+        wait(web.buttons["Campaign.pdf"].firstMatch, "PDF in the repository")
     }
 }
 
@@ -540,9 +614,10 @@ final class PhoneFlow: XCTestCase {
         let attach = p.web.buttons["Attach"].firstMatch
         let composerEdge = p.wait(attach, "Reply actions").frame.maxY
         p.more()
-        p.wait(p.app.buttons["Share"].firstMatch, "Share")
+        let share = p.menuAction("Share")
+        XCTAssertGreaterThan(share.frame.width, 145, "Share needs a full row for the destination")
         p.capture("31-thread-menu")
-        p.native("Share")
+        share.tap()
         p.wait(p.button("Mina Kim"), "Recipients loaded")
         p.capture("32-share")
         p.tap("Mina Kim")
@@ -615,7 +690,7 @@ final class ReaderFlow: XCTestCase {
         p.capture("56-file-menu")
         p.menuAction("Copy file path").tap()
         p.back()
-        p.tap("assets")
+        p.openAssetsFolder()
         p.tap("Cover.svg")
         p.control("Zoom in")
         p.capture("57-image")
@@ -651,7 +726,7 @@ final class ReaderFlow: XCTestCase {
         let p = Phone(self)
         try p.launch()
         p.assets()
-        p.tap("Campaign.pdf")
+        p.exact("Campaign.pdf")
         p.wait(p.button("Go to page"), "Open PDF")
         p.waitUntilLoaded()
         p.capture("58-project-pdf")
@@ -672,7 +747,7 @@ final class ReaderFlow: XCTestCase {
     }
 
     @MainActor
-    func test11Data() throws {
+    func test11Data() async throws {
         let p = Phone(self)
         try p.launch()
         p.tab("Data")
@@ -682,10 +757,10 @@ final class ReaderFlow: XCTestCase {
         p.wait(p.button("Monthly revenue"), "Available metrics")
         p.capture("65-database")
         p.tap("sales")
-        p.wait(p.button("orders"), "Available tables")
+        p.wait(p.button("orders, Table"), "Available tables")
         p.capture("66-schema")
         // Each row has one action, named by its position and pinned key.
-        let firstOrder = try p.openOrders()
+        let firstOrder = try await p.openOrders()
         p.capture("67-table")
         firstOrder.tap()
         p.wait(p.button("Customers"), "Open entity from the current row")
@@ -733,14 +808,14 @@ final class ReaderFlow: XCTestCase {
     func test12Attachments() throws {
         let p = Phone(self)
         try p.launch()
-        // Wait for the restored Home row to be reachable before the one tap.
         // Verify navigation separately from resolving the attachment cards.
         let channel = p.wait(p.web.buttons.matching(
             NSPredicate(format: "label BEGINSWITH %@", "# campaign-files")
         ).firstMatch, "Campaign files channel")
         XCTAssertTrue(channel.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        channel.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.5)).tap()
-        p.wait(p.app.navigationBars.buttons["mobile.back"].firstMatch, "Opened the campaign files channel")
+        let back = p.app.navigationBars.buttons["mobile.back"].firstMatch
+        p.openReaderRow(channel, destination: back)
+        p.wait(back, "Opened the campaign files channel")
         p.wait(p.button("Campaign.pdf"), "Chat attachments")
         p.capture("58-attachments")
         p.tap("Outline.wav")
@@ -796,6 +871,37 @@ final class RecoveryFlow: XCTestCase {
         p.app.terminate()
         try p.launch()
         p.capture("77-home-read")
+    }
+
+    @MainActor
+    func test12PrivateReply() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.timelineDiscussion()
+        let field = p.composer()
+        field.tap()
+        let note = "Check this forecast privately."
+        field.typeText(note)
+        p.mirror(enabled: true)
+        p.toggle("Private", enabled: true)
+        p.text("Only you can see this reply.")
+        XCTAssertFalse(p.button("Send to thread and").exists)
+        p.waitForDraft(note)
+        p.capture("private-reply-draft")
+        p.app.terminate()
+        try p.launch()
+        p.timelineDiscussion()
+        p.waitForDraft(note)
+        p.exact("Send privately")
+        p.text(note)
+        p.wait(p.web.images["Private, only you"].firstMatch, "Private reply byline")
+        let disclosure = p.wait(p.button("1 private thread"), "Author's private reply count")
+        p.capture("private-reply-posted")
+        disclosure.tap()
+        XCTAssertTrue(p.web.images["Private, only you"].firstMatch.waitForNonExistence(timeout: 8))
+        p.capture("private-reply-folded")
+        p.tap("1 private thread")
+        p.text(note)
     }
 
     @MainActor
@@ -909,7 +1015,7 @@ final class RecoveryFlow: XCTestCase {
     }
 
     @MainActor
-    func test14DarkAppearance() throws {
+    func test14DarkAppearance() async throws {
         let p = Phone(self)
         try p.launch()
         p.native("mobile.workspace")
@@ -929,13 +1035,13 @@ final class RecoveryFlow: XCTestCase {
         p.capture("64-data-dark")
         p.tap("Warehouse")
         p.tap("sales")
-        _ = try p.openOrders()
+        _ = try await p.openOrders()
         p.capture("67-table-dark")
         p.back()
         p.back()
         p.back()
         p.assets()
-        p.tap("Campaign.pdf")
+        p.exact("Campaign.pdf")
         p.wait(p.button("Go to page"), "Open PDF")
         p.waitUntilLoaded()
         p.capture("58-project-pdf-dark")

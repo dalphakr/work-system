@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { z } from "zod";
 import type { Session } from "../../feature";
 import { workspaceSocket } from "../../ipad/native.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import { hasProjectRuntime, localCommand } from "../local/client";
 
 const envelope = z.object({
@@ -15,6 +16,52 @@ const clients = new WeakMap<
   QueryClient,
   Map<string, { users: number; close: () => void }>
 >();
+// One data PR write can emit several of these events on either side of
+// its HTTP response. Access, membership and deletion events stay immediate.
+const contentEvents = new Set([
+  "data.changed",
+  "projects.issue.updated",
+  "projects.pull.updated",
+  "pullRequest.updated",
+  "pullRequest.summaryUpdated",
+  "thread.created",
+  "thread.updated",
+]);
+type Refresh = { queued: boolean; done: Promise<void> };
+const refreshes = new WeakMap<QueryClient, Map<string, Refresh>>();
+
+/** Do not cancel a whole batch of tablet reads on every notification. A
+ * cancelled WebKit fetch can still occupy a native connection. Events seen
+ * during an active batch need one fresh read after it, not its older result.
+ * The caller of a completed write waits for that fresh read as well. */
+export function refreshProjectChanges(
+  client: QueryClient,
+  queryKey: readonly string[],
+) {
+  const read = () => client.invalidateQueries({ queryKey });
+  if (!isIPad()) return read();
+  const id = JSON.stringify(queryKey);
+  let accounts = refreshes.get(client);
+  if (!accounts) {
+    accounts = new Map();
+    refreshes.set(client, accounts);
+  }
+  const previous = accounts.get(id);
+  if (previous?.queued) return previous.done;
+  const batch: Refresh = { queued: true, done: Promise.resolve() };
+  const run = () => {
+    batch.queued = false;
+    return read();
+  };
+  batch.done = Promise.resolve(previous?.done)
+    .then(run, run)
+    .finally(() => {
+      if (accounts.get(id) === batch) accounts.delete(id);
+    });
+  accounts.set(id, batch);
+  return batch.done;
+}
+
 export function useProjectEvents(session: Session) {
   const client = useQueryClient(),
     workspace = session.workspace.id,
@@ -109,7 +156,9 @@ export function useProjectEvents(session: Session) {
                 queryKey: [...scope, command.name],
               });
           }
-          if (
+          if (contentEvents.has(event.data.type)) {
+            void refreshProjectChanges(client, ["projects", workspace, member]);
+          } else if (
             /^(projects\.|thread\.|member\.|pullRequest\.(updated|summaryUpdated)$|rdb\.(memberChanged|accessRevoked|updated|removed)$|data\.changed$)/.test(
               event.data.type,
             )

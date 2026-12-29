@@ -76,7 +76,10 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     // accessibility tree. The simulator must still find the actual first row.
     if (request.method === "POST" && request.url === `${path}/next-rows`) {
       startRows = scenario.rowResponses.length;
-      response.writeHead(204).end();
+      console.log("iPhone reader awaiting fresh rows at index", startRows);
+      // The AX transition can outlast the loopback server's idle socket.
+      // Start the next checkpoint on its own connection, without replay.
+      response.writeHead(204, { Connection: "close" }).end();
       return;
     }
     if (
@@ -85,14 +88,20 @@ test("the native iPhone app talks to the same workspace as Android", async ({
       startRows !== undefined
     ) {
       const index = startRows;
+      console.log("iPhone reader reached the native orders title");
       startRows = undefined;
       try {
         await expect
           .poll(() => scenario.rowResponses[index], { timeout: 75000 })
           .toBeDefined();
         checkedRows = scenario.rowResponses[index] === 200;
+        console.log(
+          "iPhone reader fresh rows status",
+          scenario.rowResponses[index],
+        );
         response.writeHead(checkedRows ? 204 : 500).end();
       } catch {
+        console.log("iPhone reader missing fresh rows at index", index);
         response.writeHead(504).end();
       }
       return;
@@ -241,6 +250,20 @@ test("the native iPhone app talks to the same workspace as Android", async ({
         t.body?.includes("More to come tomorrow."),
     ),
   ).toBe(false);
+  const privateReply = "Check this forecast privately.";
+  const personal = c.listReplies.output.parse(
+    await scenario.owner(c.listReplies.name, { threadId: scenario.timelineId }),
+  );
+  expect(
+    personal.threads.filter((row) => row.body === privateReply),
+  ).toMatchObject([
+    { isPrivate: true, sendToChannel: false, authorId: scenario.memberId },
+  ]);
+  expect(received.threads.some((row) => row.body === privateReply)).toBe(false);
+  const feed = c.listThreads.output.parse(
+    await scenario.owner(c.listThreads.name, { channelId: scenario.channelId }),
+  );
+  expect(feed.threads.some((row) => row.body === privateReply)).toBe(false);
   const other = c.listReplies.output.parse(
     await alternate(c.listReplies.name, { threadId: root.id }),
   );

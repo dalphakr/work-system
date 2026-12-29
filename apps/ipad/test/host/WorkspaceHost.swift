@@ -41,6 +41,17 @@ import Foundation
         send(["port":Int(port), "token":nonce])
         for try await line in FileHandle.standardInput.bytes.lines {
             guard let object = try? padObject(Data(line.utf8)), let id = object["id"] as? String else { continue }
+            // Only the test process can stand in for an administrator starting
+            // GitHub App registration. Do not call GitHub or create a real app.
+            if object["action"] as? String == "testGitHubForm" {
+                let address = "https://github.com/settings/apps/new?state=" + String(repeating:"a",count:43)
+                let manifest = #"{"name":"Project 서울","url":"https://workspace.example"}"#
+                try await controller.rememberApproval(command:"projects.github.beginApp",
+                    result:["url":address,"manifest":manifest])
+                let link = try await controller.takeApproval(["step":"create-app","address":address])
+                send(["testGitHubForm":link.absoluteString])
+                continue
+            }
             if object["action"] as? String == "unsubscribe" {
                 await controller.unsubscribe(id)
                 continue

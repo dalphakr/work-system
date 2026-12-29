@@ -31,9 +31,8 @@ export function canEdit(
   return (
     post.authorId === memberId &&
     !post.githubAuthor &&
-    !post.authorAgent &&
+    (!post.authorAgent || post.isPrivate) &&
     !post.authorCloudAgent &&
-    !post.isPrivate &&
     !post.deletedAt &&
     post.type === "thread"
   );

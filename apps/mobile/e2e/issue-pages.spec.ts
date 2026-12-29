@@ -19,7 +19,7 @@ test("a phone can reach the last issue after earlier issues move across a list b
     visibility = "public",
   ) =>
     c.create.output.parse(
-      await owner(c.create.name, {
+      await (visibility === "private" ? scenario.guest : owner)(c.create.name, {
         channelId,
         title,
         body: title,
@@ -53,7 +53,6 @@ test("a phone can reach the last issue after earlier issues move across a list b
       await read({
         projectId,
         status: "todo",
-        excludePrivateThreads: true,
         offset: 2,
         limit: 2,
       })
@@ -86,7 +85,7 @@ test("a phone can reach the last issue after earlier issues move across a list b
   expect(result.map((r) => r.title)).toEqual(["Updated title", older.title]);
 });
 
-test("the nested list can continue even when the entire previous page is hidden", async ({
+test("nested issues keep the author’s private page without disclosing it to the assigned member", async ({
   scenario,
 }) => {
   const { owner, threadId, channelId } = scenario;
@@ -95,6 +94,7 @@ test("the nested list can continue even when the entire previous page is hidden"
     await owner(c.create.name, {
       channelId,
       parentThreadId: threadId,
+      assigneeId: scenario.peerId,
       title,
       priority,
       body: title,
@@ -102,19 +102,25 @@ test("the nested list can continue even when the entire previous page is hidden"
       status: "todo",
     });
   }
-  // Simulate an earlier server which does not implement the opt-in filter.
   const read: ReadIssues = async ({ excludePrivateThreads, ...input }) => {
-    expect(excludePrivateThreads).toBe(true);
+    expect(excludePrivateThreads).toBeUndefined();
     return c.list.output.parse(await owner(c.list.name, input));
   };
   const pages = issuePages(read, { ancestorId: threadId }, [], 1);
   const next = (pageParam: typeof pages.initialPageParam) =>
     pages.queryFn({ pageParam, signal: new AbortController().signal });
   const hidden = await next(pages.initialPageParam);
-  expect(hidden.issues).toEqual([]);
+  expect(hidden.issues.map((row) => row.title)).toEqual(["Private reminder"]);
+  const peer = c.list.output.parse(
+    await scenario.guest(c.list.name, { ancestorId: threadId }),
+  );
+  expect(peer.issues.map((row) => row.title)).toEqual(["Plan mobile QA"]);
   expect(hidden.next[0]?.offset).toBe(1);
   const last = await next(hidden.next);
   expect(last.issues.map((row) => row.title)).toEqual(["Plan mobile QA"]);
-  expect(distinctIssues([hidden, last])).toEqual(last.issues);
+  expect(distinctIssues([hidden, last])).toEqual([
+    ...hidden.issues,
+    ...last.issues,
+  ]);
   expect(last.next).toEqual([]);
 });

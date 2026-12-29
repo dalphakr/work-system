@@ -29,6 +29,38 @@ func deviceSecret() throws -> String {
     return bytes.map { String(format: "%02x", $0) }.joined()
 }
 
+/// Safari's "Open Work System" hands off an absolute workspace address. This
+/// unwraps exactly one address and never navigates the web view or grants trust.
+/// The client still checks registration, connection consent and the destination.
+struct WorkspaceAddress {
+    private var pending: String?
+
+    mutating func receive(_ link: URL) {
+        guard let envelope = URLComponents(url: link, resolvingAgainstBaseURL: false),
+              envelope.scheme?.lowercased() == "worksystem", envelope.host?.lowercased() == "open",
+              envelope.user == nil, envelope.password == nil, envelope.port == nil,
+              envelope.path.isEmpty || envelope.path == "/", envelope.fragment == nil,
+              let items = envelope.queryItems, items.count == 1, items[0].name == "url",
+              let address = items[0].value, !address.contains("\\"),
+              address.rangeOfCharacter(from: .controlCharacters) == nil,
+              let destination = URLComponents(string: address),
+              let scheme = destination.scheme?.lowercased(), ["https", "http"].contains(scheme),
+              let host = destination.host, !host.isEmpty, destination.user == nil, destination.password == nil,
+              destination.port.map({ (1...65535).contains($0) }) ?? true,
+              !destination.path.hasPrefix("//"), destination.url != nil else { return }
+        // Retain only the last explicit tap during startup. A link can contain
+        // an invitation, so it must never enter logs or persistent preferences.
+        pending = address
+    }
+
+    var hasAddress: Bool { pending != nil }
+
+    mutating func take() -> String? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
 struct PadAccount: Codable, Sendable {
     var workspaceId: String
     var memberId: String

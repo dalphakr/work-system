@@ -1,4 +1,3 @@
-import {history} from "./ops/history.ts";
 import git from "isomorphic-git";
 import { z } from "zod";
 import { LocalCommandError } from "../../features/local/client.ts";
@@ -17,6 +16,7 @@ import { patch } from "../files/diff.ts";
 import { type Repo, requireRepository, withTabletRepo } from "./index.ts";
 import { assigned, cleanupMerged, switchBranch } from "./ops/branches.ts";
 import { commit, publish, type ReservePublication } from "./ops/commits.ts";
+import { history } from "./ops/history.ts";
 import { merge, requireIdle } from "./ops/merge.ts";
 import {
   connect,
@@ -271,7 +271,19 @@ export async function tabletGit(
           name === "local.repo.startBaseMerge",
         ),
       signal,
-      command==="connectFolder"?z.object({method:z.enum(["clone","existing"]),grantId:z.string().min(1)}).optional().parse(data&&typeof data==="object"&&"grantId" in data?data:undefined):undefined,
+      command === "connectFolder"
+        ? z
+            .object({
+              method: z.enum(["clone", "existing"]),
+              grantId: z.string().min(1),
+            })
+            .optional()
+            .parse(
+              data && typeof data === "object" && "grantId" in data
+                ? data
+                : undefined,
+            )
+        : undefined,
     );
   } catch (error) {
     if (signal?.aborted) {

@@ -39,10 +39,12 @@ extension PadSession {
 
     func respond(_ request: PadRequest, assets: URL) async -> PadResponse {
         do {
+            try await beginRequest()
+            defer { endRequest() }
             if request.method != "POST" {
                 let path = String(request.target.prefix(while: { $0 != "?" }))
                 if request.method == "GET", path.hasPrefix("/__ipad/setup/") {
-                    return try creationForm(token:String(path.dropFirst("/__ipad/setup/".count)))
+                    return try creationForm(locator:String(path.dropFirst("/__ipad/setup/".count)))
                 }
                 if path.hasPrefix("/api/avatars/"),
                    path.range(of: #"^/api/avatars/[a-zA-Z0-9_-]{1,168}$"#, options: .regularExpression) != nil {

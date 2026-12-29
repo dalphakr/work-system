@@ -160,11 +160,8 @@ export function LinkLocalFolderDialog({
               <Field
                 key={option.value}
                 orientation="horizontal"
-                className={
-                  device === "iPad"
-                    ? "grid min-w-0 grid-cols-[auto_minmax(0,1fr)]"
-                    : "min-w-0"
-                }
+                className="min-w-0"
+                data-ipad-folder-option={device === "iPad" ? "" : undefined}
               >
                 <RadioGroupItem
                   className={

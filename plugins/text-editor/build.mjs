@@ -79,9 +79,13 @@ for (const entry of ["viewer", "global"]) {
     script.dynamicImports.length
   )
     throw Error("Text Editor requires a self-contained script and stylesheet.");
-  const scriptUrl =
-    "data:text/javascript;base64," +
-    Buffer.from(script.code).toString("base64");
+  // WebKit pays a large cold-start cost when the entire Monaco bundle is
+  // the script URL. Install the exact bundled source as an inline classic
+  // script. Quoting it keeps HTML grammar literals out of the HTML parser.
+  const loader =
+    entry === "viewer"
+      ? `<script>{const script=document.createElement("script");script.textContent=${JSON.stringify(script.code).replaceAll("<", "\\u003c")};document.currentScript.replaceWith(script)}</script>`
+      : `<script src="data:text/javascript;base64,${Buffer.from(script.code).toString("base64")}"></script>`;
   // Keep the inline fonts out of a second layer of base64 encoding.
   const sheet = Buffer.from(css.source)
     .toString("utf8")
@@ -89,7 +93,7 @@ for (const entry of ["viewer", "global"]) {
   for (const mode of entry === "viewer" ? ["file", "preview"] : ["global"]) {
     await writeFile(
       join(dist, `${mode}.html`),
-      `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Text Editor</title><style>${sheet}</style><body><main id="root" data-entry="${mode}"></main><script src="${scriptUrl}"></script></body></html>`,
+      `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Text Editor</title><style>${sheet}</style><body><main id="root" data-entry="${mode}"></main>${loader}</body></html>`,
     );
   }
 }

@@ -1,6 +1,10 @@
 /* WKWebView has already applied the native safe area and keyboard guide. */
 html[data-platform="ipad"] {
   --ipad-hit: 44px;
+  [data-ipad-folder-option] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
   --ipad-rule: color-mix(in srgb, var(--foreground) 9%, transparent);
   --ipad-selection: color-mix(in srgb, var(--foreground) 6%, var(--sidebar));
   --ipad-height: var(--ipad-viewport, 100dvh);

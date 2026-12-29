@@ -4,6 +4,8 @@ import {
   appendFileSync,
   existsSync,
   readFileSync,
+  renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -52,7 +54,11 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     ) {
       send({
         type: "control_response",
-        response: { subtype: "success", request_id: m.request_id, response: {} },
+        response: {
+          subtype: "success",
+          request_id: m.request_id,
+          response: {},
+        },
       });
       return;
     }
@@ -158,7 +164,17 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     }
     if (m.method === "project/update")
       Object.assign(project, { name: p.name, roots: p.roots });
-    writeFileSync(projectsFile, JSON.stringify(projects));
+    // The workspace test polls this file from a separate process while
+    // a folder change is in flight. Publish a complete snapshot at once.
+    if (m.method !== "project/list" || !existsSync(projectsFile)) {
+      const pending = `${projectsFile}.${randomUUID()}.tmp`;
+      try {
+        writeFileSync(pending, JSON.stringify(projects), { flag: "wx" });
+        renameSync(pending, projectsFile);
+      } finally {
+        rmSync(pending, { force: true });
+      }
+    }
     reply(
       m.method === "project/list"
         ? { data: projects, nextCursor: null }

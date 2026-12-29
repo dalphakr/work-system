@@ -104,6 +104,7 @@ private enum Tests {
     static func run() async throws {
         let calls = OSAllocatedUnfairLock(initialState: 0)
         let pending = OSAllocatedUnfairLock(initialState: false)
+        let burst = OSAllocatedUnfairLock(initialState: (waiting: 0, release: false))
         let listener = try PadLoopback(port: 0, nonce: Fixture.nonce) { req in
             calls.withLock { $0 += 1 }
             guard req.headers["cookie"] == nil, req.headers["x-unknown"] == nil else {
@@ -125,6 +126,12 @@ private enum Tests {
                 return PadResponse(status: 200, length: 3) { write in
                     try await write(Data("abcd".utf8))
                 }
+            case "/pending-read":
+                burst.withLock { $0.waiting += 1 }
+                while !burst.withLock({ $0.release }), !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 5_000_000)
+                }
+                return PadResponse(status: 204)
             case "/long-poll":
                 pending.withLock { $0 = true }
                 defer { pending.withLock { $0 = false } }
@@ -189,6 +196,26 @@ private enum Tests {
         try check(overflow.hasSuffix("\r\n\r\n"), "Oversized stream emitted bytes")
         try await testFoundation(f)
         print("Invalid requests stayed outside the handler. Header isolation and large body passed.")
+        // The next group of reads used to lose its connection while a
+        // preceding group of already authenticated requests was finishing.
+        var batch = [Socket]()
+        for i in 1...24 {
+            let client = try Socket(f.port)
+            try client.send(f.request("/pending-read"))
+            batch.append(client)
+            for _ in 0..<100 where burst.withLock({ $0.waiting }) < i {
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+            try check(burst.withLock({ $0.waiting }) == i, "Lost authenticated request at \(i)")
+        }
+        try f.expect(403, f.request().replacingOccurrences(of: f.cookie, with:"invalid=1"))
+        try f.expect(200, f.request())
+        burst.withLock { $0.release = true }
+        for client in batch {
+            let response = String(decoding: try client.read(), as: UTF8.self)
+            try check(response.hasPrefix("HTTP/1.1 204"), "Queued response did not finish")
+        }
+        print("Authenticated bursts leave room to validate new headers.")
         try await testLifecycle(f, listener: listener, pending: pending)
     }
 

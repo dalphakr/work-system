@@ -37,6 +37,19 @@ const server = await listenToCommands(
 // Record completion at the server, since the viewer can keep showing a cached
 // page or playback position while a conditional refresh is still in flight.
 server.server.on("request", (req, response) => {
+  // The table requests rows only after the description is accepted. Record
+  // the two stages separately without logging any request or result data.
+  if (
+    process.env.MOBILE_SIMULATOR_ID &&
+    (req.url === "/api/commands/table.describe" ||
+      req.url === "/api/commands/table.rows")
+  ) {
+    const command = req.url.slice("/api/commands/".length);
+    console.log("iPhone reader received", command);
+    response.once("finish", () => {
+      console.log("iPhone reader completed", command, response.statusCode);
+    });
+  }
   const kind =
     req.url === "/api/project-media"
       ? "mediaStatus"

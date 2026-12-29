@@ -8,8 +8,8 @@ import {
   privateReviewCommands,
   pullCommands,
 } from "@work-system/protocol/projects";
-import { connect, tablet } from "../../ipad/e2e/host";
 import { test } from "../../mobile/e2e/samples";
+import { connect, tablet } from "./host";
 
 test.skip(!process.env.PAD_TEST_HOST, "The Swift iPad host is required.");
 const client = process.env.PAD_TEST_CLIENT;
@@ -495,7 +495,9 @@ test("private PR pauses after prepare and reconnect never pushes it", async ({
       "alertdialog",
       exact("Merge with changes requested?"),
     );
-    await expect(override).toContainText(options.requesters[0].name);
+    const [requester] = options.requesters;
+    if (!requester) throw Error("Missing review requester.");
+    await expect(override).toContainText(requester.name);
     await button(override, method).tap();
     const readPull = async () =>
       pullCommands.get.output.parse(
@@ -534,6 +536,132 @@ test("private PR pauses after prepare and reconnect never pushes it", async ({
         )?.slice(0, 470),
       );
     throw error;
+  } finally {
+    await host.close();
+  }
+});
+
+test("an edit during confirmation cannot replace the private content the author reviewed", async ({
+  page,
+  scenario,
+}) => {
+  const host = await tablet(page, undefined, client);
+  try {
+    const { owner, guest, channelId } = scenario;
+    const root = c.createThread.output.parse(
+      await owner(c.createThread.name, {
+        channelId,
+        body: "Q2 forecast",
+        visibility: "private",
+      }),
+    );
+    const reply = c.createThread.output.parse(
+      await owner(c.createThread.name, {
+        parentThreadId: root.id,
+        body: "Review the fees",
+        visibility: "private",
+      }),
+    );
+    const checkPrivate = async () => {
+      for (const threadId of [root.id, reply.id]) {
+        await expect(guest(c.getThread.name, { threadId })).rejects.toThrow(
+          /404/,
+        );
+      }
+    };
+    await connect(page, scenario);
+    await page.goto(host.origin + "/#/thread/" + root.id);
+    await button(page, "Make public").tap();
+    const dialog = publishDialog(page);
+    await dialog.getByText(/Thread and all replies/).tap();
+    const confirm = button(dialog, "Make public");
+    // Same number of replies. Change the contents after the tap but before
+    // the server receives it, as another signed-in device can do.
+    await page.route(
+      "**/api/commands/thread.publish",
+      async (route) => {
+        await owner(c.editThread.name, {
+          threadId: reply.id,
+          body: "Check the new private rate",
+        });
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const response = page.waitForResponse((r) =>
+      r.url().endsWith("/thread.publish"),
+    );
+    await confirm.tap();
+    expect((await response).status()).toBe(409);
+    await expect(dialog).toContainText("This thread changed.");
+    await checkPrivate();
+    await button(dialog, "Cancel").tap();
+    await expect(dialog).toBeHidden();
+    await button(page, "Make public").tap();
+    await expect(dialog.getByRole("radio", exact("Thread only"))).toBeChecked();
+    await confirm.tap();
+    await expect(dialog).toBeHidden();
+    expect(
+      (await guest(c.getThread.name, { threadId: root.id })).thread.body,
+    ).toBe(root.body);
+    await expect(
+      guest(c.getThread.name, { threadId: reply.id }),
+    ).rejects.toThrow(/404/);
+  } finally {
+    await host.close();
+  }
+});
+
+test("a draft private edit cannot be saved over a post published by another device", async ({
+  page,
+  scenario,
+}) => {
+  const host = await tablet(page, undefined, client);
+  try {
+    const { owner, guest, channelId } = scenario;
+    const root = c.createThread.output.parse(
+      await owner(c.createThread.name, {
+        channelId,
+        body: "Schedule for April",
+        visibility: "private",
+      }),
+    );
+    await connect(page, scenario);
+    await page
+      .locator('[data-slot="menu-list"]')
+      .getByText("discussion", { exact: true })
+      .first()
+      .tap();
+    const row = page
+      .locator(
+        `[data-conversation-channel]:visible [data-thread-row-focus="${root.id}"]`,
+      )
+      .first();
+    await row.getByLabel(/More actions for/).tap();
+    await page
+      .locator("[data-ipad-thread-menu]")
+      .getByRole("menuitem", { name: /^Edit/ })
+      .tap();
+    const edit = page.locator("[data-ipad-edit]");
+    const draft = edit.locator(".ProseMirror");
+    const proposed = "Private notes for later";
+    await draft.fill(proposed);
+    await owner(c.publishThread.name, {
+      threadId: root.id,
+      scope: "thread_only",
+      includeWorkLogs: false,
+    });
+    const response = page.waitForResponse((r) =>
+      r.url().endsWith("/thread.update"),
+    );
+    await button(edit, "Save").tap();
+    expect((await response).status()).toBe(409);
+    await expect(edit).toContainText("This message changed.");
+    await expect(draft).toHaveText(proposed);
+    expect(
+      (await guest(c.getThread.name, { threadId: root.id })).thread.body,
+    ).toBe(root.body);
+    await button(edit, "Cancel").tap();
   } finally {
     await host.close();
   }

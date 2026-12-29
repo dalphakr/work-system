@@ -1,3 +1,7 @@
+import {
+  markdownBlockDestinations,
+  maskPrivateBlockLinks,
+} from "@work-system/markdown/block-links";
 import { listEntities } from "@work-system/protocol/entities";
 import {
   fileCommands,
@@ -36,6 +40,18 @@ export function internalLink(
   } catch {
     return;
   }
+}
+// Keep conversation titles out of transferred Markdown. Resolve a visible
+// name from the recipient's own session when the link is displayed.
+export function conversationSafeText(markdown: string, origin: string) {
+  if (!markdown.includes("[") || !markdown.includes("/")) return markdown;
+  const protectedLinks = new Set(
+    markdownBlockDestinations(markdown).filter((url) => {
+      const kind = internalLink(url, origin)?.kind;
+      return kind === "thread" || kind === "channel";
+    }),
+  );
+  return maskPrivateBlockLinks(markdown, protectedLinks);
 }
 export const threadUrl = (origin: string, id: string) =>
   `${origin}/#/thread/${encodeURIComponent(id)}`;
@@ -205,10 +221,7 @@ export async function resolveReader(
         : { identifier: address.branch },
       signal,
     );
-    if (
-      issue.isPrivate ||
-      ![issue.threadId, issue.identifier].includes(address.branch)
-    )
+    if (![issue.threadId, issue.identifier].includes(address.branch))
       throw invalid();
     branch = issue.threadId;
   }

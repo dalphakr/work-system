@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { type Context, type Env, Hono } from "hono";
 
 const officialDownload =
@@ -17,6 +18,27 @@ function escapeHtml(value: string) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 }
+
+// Browsers never send URL fragments to the server. Preserve the server's
+// chosen share origin and path, and append only a client location or a file
+// position. This code is constant, covered by the CSP hash and never auto-opens.
+const retainPosition = String.raw`(() => {
+  const link = document.querySelector("a.primary");
+  const base = link.href;
+  const target = new URL(new URL(base).searchParams.get("url"));
+  const sync = () => {
+    const fragment = location.hash;
+    const route = target.pathname === "/" && /^#\/[a-z][\w-]*(?:\/[^/]*)?$/i.test(fragment);
+    const file = /^\/projects\/[^/]+\/files\//.test(target.pathname)
+      && /^#(?:L[1-9]\d*(?:-L[1-9]\d*)?|page=[1-9]\d*)$/.test(fragment);
+    link.href = base + (route || file ? encodeURIComponent(fragment) : "");
+  };
+  sync();
+  window.addEventListener("hashchange", sync);
+})();`;
+const positionHash = createHash("sha256")
+  .update(retainPosition)
+  .digest("base64");
 
 // Colors, radius and font stack mirror packages/ui/src/styles/tokens.css.
 const style = `
@@ -40,6 +62,11 @@ function noticePage(input: {
   download: string;
 }) {
   const title = escapeHtml(input.workspaceName ?? "Work System");
+  const position =
+    input.address &&
+    !input.address.hash &&
+    (input.address.pathname === "/" ||
+      input.address.pathname.startsWith("/projects/"));
   const open = input.address
     ? `worksystem://open?url=${encodeURIComponent(input.address.href)}`
     : null;
@@ -56,12 +83,13 @@ function noticePage(input: {
 <main>
 <h1>${title}</h1>
 <p class="address">${input.address ? escapeHtml(input.address.origin) : "Ask your workspace admin for a shareable address."}</p>
-<p>Work System is a desktop app. Open this link in the app, or download it first.</p>
+<p>Open this link in Work System on your Mac or iPad.</p>
 <div class="actions">
 ${open ? `<a class="primary" href="${escapeHtml(open)}">Open Work System</a>` : ""}
 <a class="outline" href="${escapeHtml(input.download)}">Download for macOS</a>
 </div>
 </main>
+${position ? `<script>${retainPosition}</script>` : ""}
 </body>
 </html>
 `;
@@ -87,8 +115,7 @@ export function appNotice<E extends Env>(source: NoticeSource<E>) {
       // Invite and reset addresses carry tokens.
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
-      "content-security-policy":
-        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "content-security-policy": `default-src 'none'; script-src 'sha256-${positionHash}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     });
   });
   return app;

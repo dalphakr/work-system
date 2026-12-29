@@ -83,6 +83,15 @@ test("conversation exclusions apply before cursors and counters without changing
     (await call("thread.listFollowed", filter)).find(
       (row) => row.id === visible.id,
     );
+  const privateFeed = async () =>
+    (await call("thread.listFollowed", { excludeRunEvents: true })).find(
+      (row) => row.id === visible.id,
+    );
+  assert.equal((await privateFeed()).unreadReplyCount, 0);
+  assert.equal(
+    Date.parse((await privateFeed()).lastReplyAt),
+    Date.parse(hiddenReply.publishedAt ?? hiddenReply.createdAt),
+  );
   const initialFeed = await feedRoot();
   assert.equal(initialFeed.unreadReplyCount, 0);
   assert.equal(
@@ -181,6 +190,7 @@ test("conversation exclusions apply before cursors and counters without changing
     [visible.id],
   );
   assert.ok(after.unreadThreadIds.includes(ordinary.id));
+  assert.equal((await privateFeed()).unreadReplyCount, 1);
   const updatedFeed = await feedRoot();
   assert.equal(updatedFeed.unreadReplyCount, 1);
   assert.equal(
@@ -215,6 +225,7 @@ test("conversation exclusions apply before cursors and counters without changing
   });
   assert.equal((await call("unread.getSummary", filter)).notifications, 0);
   assert.equal((await feedRoot()).unreadReplyCount, 0);
+  assert.equal((await privateFeed()).unreadReplyCount, 0);
   // Even a delayed receipt with a stale, broader selection must stay scoped.
   const fullReceipt = {
     ...rootInput,
@@ -417,6 +428,105 @@ test("conversation exclusions apply before cursors and counters without changing
   assert.equal(edited.summaries.preceding.summary, authored);
   assert.equal(edited.summaries.preceding.bylines, undefined);
   assert.equal(edited.summaries.preceding.editedBy, me.id);
+  // A second signed-in device edits a reply after the publication sheet
+  // is open. The count alone cannot protect content that was not reviewed.
+  const reviewNote = await post("For the review", { visibility: "private" });
+  const child = await post("Before review", {
+    parentThreadId: reviewNote.id,
+    visibility: "private",
+  });
+  const review = () =>
+    call("thread.get", {
+      threadId: reviewNote.id,
+      includePublicationRevision: true,
+    });
+  const publish = (receipt, scope) =>
+    call("thread.publish", {
+      threadId: reviewNote.id,
+      scope,
+      expectedMemberId: me.id,
+      expectedWorkspaceId: workspaceId,
+      includeWorkLogs: false,
+      expectedPublicationRevision: receipt.publicationRevision[scope],
+    });
+  const original = await review();
+  assert.equal(
+    "publicationRevision" in
+      (await call("thread.get", { threadId: reviewNote.id })),
+    false,
+  );
+  assert.match(original.publicationRevision.with_replies, /^[a-f0-9]{64}$/);
+  await call("thread.update", {
+    threadId: child.id,
+    body: "Not for publication",
+  });
+  const refreshed = await review();
+  assert.equal(original.privateReplyCount, refreshed.privateReplyCount);
+  assert.notEqual(
+    original.publicationRevision.with_replies,
+    refreshed.publicationRevision.with_replies,
+  );
+  assert.equal(
+    original.publicationRevision.thread_only,
+    refreshed.publicationRevision.thread_only,
+  );
+  await assert.rejects(publish(original, "with_replies"), { code: "conflict" });
+  const denied = (id) =>
+    assert.rejects(
+      invoke(peer, "thread.get", {
+        threadId: id,
+        includePublicationRevision: true,
+      }),
+      { code: "not_found" },
+    );
+  await denied(reviewNote.id);
+  await denied(child.id);
+  await call("thread.update", {
+    threadId: reviewNote.id,
+    body: "Approved for launch",
+    expectedPost: { isPrivate: true, body: reviewNote.body },
+  });
+  await assert.rejects(publish(refreshed, "thread_only"), { code: "conflict" });
+  await assert.rejects(publish(refreshed, "with_replies"), {
+    code: "conflict",
+  });
+  await denied(reviewNote.id);
+  assert.equal((await publish(await review(), "thread_only")).isPrivate, false);
+  await assert.rejects(
+    call("thread.update", {
+      threadId: reviewNote.id,
+      body: "Personal reminder",
+      expectedPost: { isPrivate: true, body: "Approved for launch" },
+    }),
+    { code: "conflict" },
+  );
+  const readByPeer = await invoke(peer, "thread.get", {
+    threadId: reviewNote.id,
+    includePublicationRevision: true,
+  });
+  assert.equal(readByPeer.thread.body, "Approved for launch");
+  assert.equal(readByPeer.thread.replyCount, 0);
+  assert.equal("publicationRevision" in readByPeer, false);
+  await denied(child.id);
+  const pair = await post("Selected pair", { visibility: "private" });
+  const answerToPair = await post("Publish together", {
+    visibility: "private",
+    parentThreadId: pair.id,
+  });
+  const pairReview = await call("thread.get", {
+    threadId: pair.id,
+    includePublicationRevision: true,
+  });
+  await call("thread.publish", {
+    threadId: pair.id,
+    scope: "with_replies",
+    expectedPublicationRevision: pairReview.publicationRevision.with_replies,
+  });
+  assert.equal(
+    (await invoke(peer, "thread.get", { threadId: answerToPair.id })).thread
+      .body,
+    "Publish together",
+  );
   // This deleted post is only an entry point to a private reply. The
   // author's desktop can still open it, but it has no mobile content.
   await call("thread.delete", { threadId: reference.id });

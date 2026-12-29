@@ -2,11 +2,17 @@
 
 Open your workspace, edit a project, and send a pull request from an iPad. The iPad app uses the desktop workspace, including its app rail, tabs, side-by-side views, and review tools. Git and the working files live on the iPad. An existing Work System server handles shared work. You can use the app without pairing a computer.
 
+![A project channel and its thread open side by side in Work System for iPad](screenshots/channel-and-thread.png)
+
 ## Join a workspace
 
 1. Open **Work System** and enter the workspace HTTPS address, or paste an invitation link. For a local server, confirm the HTTP warning only on a network you trust.
 2. Sign in with your workspace account. The workspace menu lets you add and switch accounts. **Manage workspaces** also works when the selected server is unreachable.
 3. Open a channel and tap a post to read its replies. Use **Open in** to place a thread beside a file. In a narrow window you can open the sidebar from the app rail.
+
+In Safari, choose **Open Work System** on a shared link. The app opens the location with your current account for that server, or the account you last used there. When you need to sign in first, it keeps the destination until sign-in completes. You can also paste a link into **Add a workspace**.
+
+When you enable notifications, the app can also check for new mentions during [iPadOS background refresh](https://developer.apple.com/documentation/backgroundtasks/choosing-background-strategies-for-your-app). Delivery can be delayed or skipped while the iPad is locked or the app is suspended. On return, the app reconnects and catches up with the workspace.
 
 A private thread is visible only to its author. Replies to a private parent stay private. Review the scope before choosing **Make public**. Publishing just the parent leaves its private replies with their author.
 
@@ -53,6 +59,8 @@ The macOS Swift harness uses the same session, file access, Git transport and st
 ```sh
 bash apps/ipad/test/loopback/run.sh
 bash apps/ipad/test/disk/run.sh
+bash apps/ipad/test/notice/run.sh
+bash apps/ipad/test/links/run.sh
 pnpm exec playwright install webkit
 bash apps/ipad/scripts/test-workspace.sh
 ```

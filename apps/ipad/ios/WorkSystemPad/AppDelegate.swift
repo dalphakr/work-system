@@ -6,6 +6,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UNUserNotificationCenter.current().delegate = TabletNotices.shared
+        BackgroundNotices.shared.register()
         return true
     }
 
@@ -28,10 +29,27 @@ final class WorkspaceScene: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = controller
         self.window = window
         self.controller = controller
+        if let url = options.urlContexts.first?.url { controller.receive(url) }
         window.makeKeyAndVisible()
     }
 
-    func sceneDidEnterBackground(_ scene: UIScene) { controller?.pause() }
-    func sceneWillEnterForeground(_ scene: UIScene) { controller?.resume() }
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        if let url = contexts.first?.url { controller?.receive(url) }
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) { TabletNotices.shared.prepareForBackground() }
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        controller?.pause()
+        BackgroundNotices.shared.enterBackground()
+    }
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        BackgroundNotices.shared.cancel()
+        controller?.resume()
+        TabletNotices.shared.reconcile()
+    }
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        BackgroundNotices.shared.cancel()
+        controller?.signalAddress()
+    }
     func sceneDidDisconnect(_ scene: UIScene) { controller?.disconnect() }
 }

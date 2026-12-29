@@ -396,6 +396,24 @@ importers:
         specifier: 'catalog:'
         version: 8.23.0
 
+  apps/ipad:
+    devDependencies:
+      '@playwright/test':
+        specifier: 'catalog:'
+        version: 1.65.1
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      '@work-system/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+
   apps/local:
     dependencies:
       '@earendil-works/pi-agent-core':

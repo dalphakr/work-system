@@ -49,6 +49,7 @@ final class PadLoopback: Sendable {
         var stopped = false
         var ready: CheckedContinuation<UInt16, Error>?
         var clients: [ObjectIdentifier: Task<Void, Never>] = [:]
+        var pendingAuthentication = Set<ObjectIdentifier>()
         var reserved = 0
     }
 
@@ -147,7 +148,12 @@ final class PadLoopback: Sendable {
     private func accept(_ client: NWConnection, host: String) {
         let id = ObjectIdentifier(client)
         state.withLock { pool in
-            guard !pool.stopped, pool.clients.count < 16 else { client.cancel(); return }
+            // Keep the partial-header limit separate from authenticated requests.
+            // WebKit can replace a whole batch of reads while their cancelled
+            // predecessors still occupy URLSession connections.
+            guard !pool.stopped, pool.pendingAuthentication.count < 16, pool.clients.count < 64
+            else { client.cancel(); return }
+            pool.pendingAuthentication.insert(id)
             let deadline = DispatchSource.makeTimerSource(queue: queue)
             deadline.setEventHandler { [state] in state.withLock { $0.clients[id] }?.cancel() }
             deadline.schedule(deadline: .now() + 8)
@@ -159,6 +165,7 @@ final class PadLoopback: Sendable {
                     deadline.cancel()
                     client.cancel()
                     state.withLock { [reserved] in
+                        $0.pendingAuthentication.remove(id)
                         $0.reserved -= reserved
                         $0.clients[id] = nil
                     }
@@ -167,6 +174,7 @@ final class PadLoopback: Sendable {
                     do {
                         let (head, initial) = try await client.readHead(host: host, nonce: nonce)
                         try state.withLock { pool in
+                            pool.pendingAuthentication.remove(id)
                             guard head.length <= RequestHead.maxJSON - pool.reserved else { throw Refused(503) }
                             pool.reserved += head.length
                         }
@@ -247,8 +255,8 @@ private struct RequestHead {
             guard fields["origin"] == nil || fields["origin"] == origin,
                   (fields["sec-fetch-dest"] ?? "document") == "document" else { throw Refused(403) }
         } else if handoff {
-            // One-time GitHub App form in the system browser. The capability
-            // authorizes only a top-level navigation and expires on first use.
+            // Safari can fetch the sealed GitHub form once, only as a document.
+            // The request path contains the ciphertext digest, never the key.
             guard fields["origin"] == nil, fields["referer"] == nil,
                   (fields["sec-fetch-dest"] ?? "document") == "document"
             else { throw Refused(403) }

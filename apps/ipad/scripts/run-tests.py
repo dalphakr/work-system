@@ -27,24 +27,5 @@ try:
         "-destination", "platform=iOS Simulator,id=" + os.environ["PAD_SIMULATOR_ID"],
         "-parallel-testing-enabled", "NO", "-resultBundlePath", os.environ["PAD_RESULTS"],
     ], check=True)
-    # Use the same account and server after a system appearance change.
-    # This is a disposable simulator created by simulator.sh.
-    if "PAD_ARTIFACTS" in os.environ:
-        import time
-
-        device = os.environ["PAD_SIMULATOR_ID"]
-
-        def simctl(*args):
-            subprocess.run(["xcrun", "simctl", *args], check=True)
-
-        simctl("ui", device, "appearance", "dark")
-        try:
-            simctl("launch", device, "app.work-system.ipad")
-            time.sleep(6)
-            simctl("io", device, "screenshot",
-                   str(Path(os.environ["PAD_ARTIFACTS"]) / "11-Restored-Dark.png"))
-        finally:
-            simctl("terminate", device, "app.work-system.ipad")
-            simctl("ui", device, "appearance", "light")
 finally:
     local.unlink(missing_ok=True)

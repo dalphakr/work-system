@@ -114,7 +114,7 @@ test("read position matches desktop when publishing, sorting ties or marking unr
         }
       }
 });
-test("only public posts are rendered, regardless of channel visibility", () => {
+test("a share destination can never use an unpublished private post", () => {
   const publicDm = { id: "dm", isPrivate: false };
   assert.deepEqual(
     publicThreads([publicDm, { id: "private", isPrivate: true }]),
@@ -122,13 +122,14 @@ test("only public posts are rendered, regardless of channel visibility", () => {
   );
 });
 
-test("mobile has no path to private threads, device agents, community installs or file and database writes", () => {
+test("mobile supports private posts without device agents, community installs or file and database writes", () => {
   const allow: string[] = JSON.parse(
     readFileSync(new URL("../public/commands.json", import.meta.url), "utf8"),
   );
   assert.equal(new Set(allow).size, allow.length);
   for (const name of [
     c.createThread,
+    c.publishThread,
     c.listReplies,
     c.mentionableAgents,
     rdbCommands.listMembers,
@@ -142,7 +143,13 @@ test("mobile has no path to private threads, device agents, community installs o
     if (name.startsWith("reader.")) assert.equal(name, "reader.documentData");
     // Data-only pulls have no GitHub URL. A phone can read the current
     // member's change summary, but cannot check, apply or review a pull.
-    if (name === "pullRequest.getDataChanges") continue;
+    if (
+      name === "projects.review.listPrivate" ||
+      name === "agentRun.list" ||
+      name === "pullRequest.getDataChanges" ||
+      name === c.publishThread.name
+    )
+      continue;
     if (name.startsWith("projects.pull."))
       assert.ok(["projects.pull.get", "projects.pull.list"].includes(name));
     assert.doesNotMatch(

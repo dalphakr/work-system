@@ -211,6 +211,9 @@
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
+:where(.m-post:not([data-root])) .m-body > div:first-child {
+  cursor: pointer;
+}
 .m-body[data-folded] > div:first-child {
   max-height: 45dvh;
   overflow: hidden;
