@@ -1,5 +1,9 @@
-import type { BannerPermission } from "@work-system/ui/screens/notifications/device-settings";
+import type {
+  BannerPermission,
+  DeviceSettingsProps,
+} from "@work-system/ui/screens/notifications/device-settings";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isIPad } from "../../ipad/platform";
 import { browserSupportsNotificationSound } from "../../notification-preferences";
 
 function browserStatus(): BannerPermission {
@@ -16,9 +20,16 @@ function browserStatus(): BannerPermission {
 }
 
 export function useBannerPermission() {
+  const tablet = isIPad();
   const native = window.workSystemNotifications;
+  const client: DeviceSettingsProps["client"] = tablet
+    ? "ipad"
+    : native
+      ? "mac"
+      : "browser";
   const [permission, setPermission] = useState<BannerPermission>();
-  const [permissionError, setError] = useState<string>();
+  const [permissionError, setError] =
+    useState<DeviceSettingsProps["permissionError"]>();
   const revision = useRef(0);
   const requesting = useRef(false);
   const read = useCallback(
@@ -29,10 +40,10 @@ export function useBannerPermission() {
       const current = ++revision.current;
       try {
         let next: BannerPermission;
-        if (native) {
+        if (native || tablet) {
           const status = request
-            ? await native.requestPermission?.()
-            : await native.permissionStatus?.();
+            ? await native?.requestPermission?.()
+            : await native?.permissionStatus?.();
           if (status === "not-determined") next = "undecided";
           else if (status === "denied" || status === "granted") next = status;
           else throw new Error("Unknown notification permission");
@@ -44,19 +55,29 @@ export function useBannerPermission() {
         }
         if (current !== revision.current) return;
         setPermission(next);
-        setError(undefined);
+        // Returning focus with access still denied cannot confirm a launch.
+        setError((previous) =>
+          !request &&
+          next === "denied" &&
+          typeof previous === "object" &&
+          previous.operation === "settings"
+            ? previous
+            : undefined,
+        );
       } catch {
         if (current !== revision.current) return;
         setError(
-          request
-            ? "Could not request device permission."
-            : "Check notification permission in System Settings › Notifications.",
+          tablet
+            ? { operation: request ? "request" : "read" }
+            : request
+              ? "Could not request device permission."
+              : "Check notification permission in System Settings › Notifications.",
         );
       } finally {
         if (current === revision.current) requesting.current = false;
       }
     },
-    [native],
+    [native, tablet],
   );
 
   useEffect(() => {
@@ -78,15 +99,17 @@ export function useBannerPermission() {
       await native.openSettings();
       setError(undefined);
     } catch {
-      setError("Could not open System Settings.");
+      setError(
+        tablet ? { operation: "settings" } : "Could not open System Settings.",
+      );
     }
   }
 
   return {
-    client: native ? ("mac" as const) : ("browser" as const),
+    client,
     permission,
     permissionError,
-    soundAvailable: !!native || browserSupportsNotificationSound(),
+    soundAvailable: tablet || !!native || browserSupportsNotificationSound(),
     onAllow: () => void read(true),
     onOpenSystemSettings: () => void openSystemSettings(),
   };

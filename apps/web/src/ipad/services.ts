@@ -52,7 +52,11 @@ export function installTabletServices() {
     start: (accountId) => padAction("notices.start", { accountId }),
     permissionStatus: () => padAction("notices.status"),
     requestPermission: () => padAction("notices.permission"),
-    openSettings: () => padAction("notices.settings"),
+    async openSettings() {
+      if ((await padAction<boolean>("notices.settings")) === false) {
+        throw new Error("Couldn't open Settings.");
+      }
+    },
     async deliver(note) {
       await padAction("notices.deliver", { note });
     },

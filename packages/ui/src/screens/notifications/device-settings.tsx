@@ -45,12 +45,45 @@ interface DevicePreferences {
   dockBadge: boolean;
 }
 
+const deviceText = {
+  ipad: {
+    here: "on this iPad",
+    undecided: "Allow Work System to send notifications on this iPad.",
+    denied: "Notifications for Work System are off on this iPad.",
+    allow: "Allow notifications",
+    settings: "Open Settings",
+    badge: "Show unread count on the app icon",
+  },
+  mac: {
+    here: "on this Mac",
+    undecided: "Allow Work System to show banners on this Mac.",
+    denied: "Banners are turned off for Work System in System Settings.",
+    allow: "Allow banners",
+    settings: "Open System Settings",
+    badge: "Show unread count on Dock icon",
+  },
+  browser: {
+    here: "in this browser",
+    undecided: "Allow this browser to show banners.",
+    denied: "Notifications are blocked for this site.",
+    allow: "Allow banners",
+    settings: null,
+    badge: null,
+  },
+};
+
+const tabletErrors = {
+  read: "Couldn't check notification access on this iPad.",
+  request: "Couldn't request notification access on this iPad.",
+  settings: "Couldn't open Settings.",
+};
+
 export interface DeviceSettingsProps {
   workspace: string;
   account: string;
-  client: "mac" | "browser";
+  client: keyof typeof deviceText;
   permission?: BannerPermission;
-  permissionError?: string;
+  permissionError?: string | { operation: keyof typeof tabletErrors };
   onAllow?: () => void;
   onOpenSystemSettings?: () => void;
   soundAvailable: boolean;
@@ -65,7 +98,7 @@ function PermissionNotice({
   onOpenSystemSettings,
 }: DeviceSettingsProps) {
   if (!permission || permission === "granted") return null;
-  const mac = client === "mac";
+  const text = deviceText[client];
   const allow = permission === "undecided";
   if (permission === "unavailable") {
     return (
@@ -75,27 +108,20 @@ function PermissionNotice({
       </Alert>
     );
   }
+  const action = allow ? text.allow : text.settings;
   return (
     <Alert role="status">
       {allow ? <BellIcon aria-hidden /> : <BellOffIcon aria-hidden />}
-      <AlertTitle>
-        {allow
-          ? mac
-            ? "Allow Work System to show banners on this Mac."
-            : "Allow this browser to show banners."
-          : mac
-            ? "Banners are turned off for Work System in System Settings."
-            : "Notifications are blocked for this site."}
-      </AlertTitle>
+      <AlertTitle>{text[permission]}</AlertTitle>
       <AlertDescription>
-        {allow || mac ? (
+        {action ? (
           <Button
             variant="outline"
             size="xs"
             className="mt-1 text-foreground"
             onClick={allow ? onAllow : onOpenSystemSettings}
           >
-            {allow ? "Allow banners" : "Open System Settings"}
+            {action}
           </Button>
         ) : (
           <p className={description}>
@@ -336,11 +362,34 @@ type Toggle = "quietHours" | "previews" | "sound" | "dockBadge";
 type Setting = Toggle | "pauseUntil";
 type Attempt = () => Partial<DevicePreferences>;
 
+function revealTabletError(error: HTMLElement | null) {
+  const body = error?.closest<HTMLElement>('[data-slot="settings-body"]');
+  if (!error || !body) return;
+  // Clear the scroll fade without moving focus away from the action.
+  const bottom = body.getBoundingClientRect().bottom - 16;
+  const overflow = error.getBoundingClientRect().bottom - bottom;
+  if (overflow > 0) body.scrollTop += overflow;
+}
+
 export function DeviceSettings(props: DeviceSettingsProps) {
   const id = useId();
-  const { preferences, update, client, soundAvailable } = props;
-  const here = client === "mac" ? "on this Mac" : "in this browser";
+  const { preferences, update, client, soundAvailable, permissionError } =
+    props;
+  const { here, badge } = deviceText[client];
   const [failed, setFailed] = useState<Partial<Record<Setting, Attempt>>>({});
+  const permissionAlert = useRef<HTMLParagraphElement>(null);
+  const badgeAlert = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (typeof permissionError === "object") {
+      revealTabletError(permissionAlert.current);
+    }
+  }, [permissionError]);
+  useLayoutEffect(() => {
+    if (client === "ipad" && failed.dockBadge) {
+      revealTabletError(badgeAlert.current);
+    }
+  }, [client, failed.dockBadge]);
+
   const lastAction = useRef<{
     button: HTMLButtonElement;
     group: HTMLElement;
@@ -371,7 +420,10 @@ export function DeviceSettings(props: DeviceSettingsProps) {
       <div data-setting={key} className={`${row} flex-wrap gap-y-0`}>
         {children}
         {retry && (
-          <div className="mt-1.5 basis-full">
+          <div
+            ref={key === "dockBadge" ? badgeAlert : undefined}
+            className="mt-1.5 basis-full"
+          >
             <RowError onRetry={() => save(key, retry)}>
               Couldn't save this setting {here}.
             </RowError>
@@ -400,6 +452,11 @@ export function DeviceSettings(props: DeviceSettingsProps) {
           )}
         </div>
         <Switch
+          className={
+            client === "ipad"
+              ? "after:inset-y-auto after:top-1/2 after:h-11 after:-translate-y-1/2"
+              : undefined
+          }
           aria-labelledby={`${id}-${key}`}
           aria-describedby={hint ? `${id}-${key}-hint` : undefined}
           checked={!disabled && preferences[key]}
@@ -438,10 +495,23 @@ export function DeviceSettings(props: DeviceSettingsProps) {
         </p>
       </div>
       <PermissionNotice {...props} />
-      {props.permissionError && (
-        <p role="status" className={description}>
-          {props.permissionError}
+      {typeof permissionError === "object" ? (
+        <p ref={permissionAlert} role="alert" className={description}>
+          <span className="block text-sm/5 text-destructive">
+            {tabletErrors[permissionError.operation]}
+          </span>
+          {permissionError.operation !== "request" && (
+            <span className="block">
+              Go to Settings › Notifications › Work System.
+            </span>
+          )}
         </p>
+      ) : (
+        permissionError && (
+          <p role="status" className={description}>
+            {permissionError}
+          </p>
+        )
       )}
       {props.permission !== "unavailable" && (
         <div className="divide-y overflow-hidden rounded-lg border bg-card">
@@ -476,8 +546,7 @@ export function DeviceSettings(props: DeviceSettingsProps) {
               ? "Plays when a banner shows."
               : "This browser can't play notification sounds.",
           )}
-          {client === "mac" &&
-            toggle("dockBadge", "Show unread count on Dock icon")}
+          {badge && toggle("dockBadge", badge)}
         </div>
       )}
     </section>
