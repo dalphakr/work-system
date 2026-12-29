@@ -5,6 +5,8 @@ import { formatFileSize } from "@work-system/ui/patterns/files/file-format";
 import { FileIcon } from "@work-system/ui/patterns/files/file-icon";
 import { Download } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
+import { exportBlob } from "../../ipad/native.ts";
+import { isIPad } from "../../ipad/platform.ts";
 
 export function AttachmentRow({
   name,
@@ -89,6 +91,12 @@ export function AttachmentRow({
 }
 
 export function saveAttachment(blob: Blob, name: string) {
+  if (isIPad()) {
+    void exportBlob(blob, name).catch(() => {
+      window.alert("Couldn’t save the file. Try again.");
+    });
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

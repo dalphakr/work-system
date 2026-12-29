@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo } from "react";
 import type { Session } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
 import { workspaceOrigin } from "../../registered-workspaces";
 import { hasLocalRuntime } from "../local/client";
 import { sweepBlockWidgetStates } from "./block-widget-sweep";
@@ -19,7 +20,7 @@ export function DevAnswerWidgets(props: {
   threadId: string;
   answerId: string;
 }) {
-  return hasLocalRuntime() ? <AnswerWidgets {...props} /> : null;
+  return !isIPad() && hasLocalRuntime() ? <AnswerWidgets {...props} /> : null;
 }
 
 function AnswerWidgets({

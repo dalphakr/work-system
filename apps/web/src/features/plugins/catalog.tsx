@@ -12,7 +12,6 @@ import {
   AlertTitle,
 } from "@work-system/ui/components/ui/alert";
 import { AlertDialog } from "@work-system/ui/components/ui/alert-dialog";
-
 import { Button } from "@work-system/ui/components/ui/button";
 import {
   Dialog,
@@ -82,6 +81,7 @@ import {
   useFramePlacement,
 } from "../../frame-header";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform.ts";
 import { LoadErrorLine } from "../../load-error";
 import { locationUrl } from "../../location-link";
 import { hasLocalRuntime, localCommand } from "../local/client";
@@ -98,6 +98,7 @@ import {
 } from "./home-status";
 import { InstallPlugin } from "./install-dialog";
 import { AppIcon, FileTypeIcon } from "./installed-app-icon";
+import { iPadDetails, iPadRequest } from "./ipad-gateway.ts";
 import { decodePlugin, decodePluginDetails, pluginLocation } from "./location";
 import {
   type PackageUpload,
@@ -283,17 +284,21 @@ export function CustomAppsMenu(p: SidebarProps) {
             ? pluginKey("dev", active.pluginId)
             : active?.pluginId
         }
-        onAddPlugin={startInstall}
-        onLoadFromFolder={() => {
-          if (p.showDialog)
-            p.showDialog((close, sidebar) => (
-              <LoadDevPlugin {...sidebar} close={close} />
-            ));
-          else setAdd("dev");
-        }}
+        onAddPlugin={isIPad() ? undefined : startInstall}
+        onLoadFromFolder={
+          isIPad()
+            ? undefined
+            : () => {
+                if (p.showDialog)
+                  p.showDialog((close, sidebar) => (
+                    <LoadDevPlugin {...sidebar} close={close} />
+                  ));
+                else setAdd("dev");
+              }
+        }
         onRetry={() => {
           void data.installed.refetch();
-          if (hasLocalRuntime()) void data.development.refetch();
+          if (!isIPad() && hasLocalRuntime()) void data.development.refetch();
         }}
         onSelect={(_, _destination, id) =>
           withRow(id, ({ item, source }) =>
@@ -588,7 +593,10 @@ export function PluginDetails(p: ScreenProps) {
   const data = useQuery({
     queryKey: [...catalogKey(p.session), "details", id],
     enabled: source === "installed" && !!id,
-    queryFn: ({ signal }) => p.command(c.get, { pluginId: id }, signal),
+    queryFn: ({ signal }) =>
+      isIPad()
+        ? iPadDetails(id, signal)
+        : p.command(c.get, { pluginId: id }, signal),
   });
   const client = useQueryClient();
   const [section, setSection] = useState<PluginDetailsSection>("overview");
@@ -722,7 +730,10 @@ export function PluginDetails(p: ScreenProps) {
     }: {
       extension: string;
       kind: "file" | "folder";
-    }) => p.command(c.defaultExtension, { pluginId: id, extension, kind }),
+    }) =>
+      isIPad()
+        ? iPadRequest(c.defaultExtension, { pluginId: id, extension, kind })
+        : p.command(c.defaultExtension, { pluginId: id, extension, kind }),
     onSuccess: () =>
       client.invalidateQueries({ queryKey: catalogKey(p.session) }),
   });

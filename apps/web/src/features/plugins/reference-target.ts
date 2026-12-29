@@ -12,10 +12,12 @@ import { relativeFilePath } from "@work-system/protocol/projects";
 import type { z } from "zod";
 import { CommandError, callCommand } from "../../api.ts";
 import type { ScreenLocation } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
 import { fileLoc } from "../local/file-navigation.ts";
 import { resolveDefaultFileViews } from "./default-views.ts";
 import type { DocumentLink, DocumentReference } from "./document-reference.ts";
 import type { FileResource } from "./entries.ts";
+import { iPadCatalog } from "./ipad-gateway.ts";
 import {
   classify,
   fileMetadataTarget,
@@ -126,6 +128,13 @@ export async function referenceDestination(
   const target = declared
     ? { kind: "file" as const, id: declared.uri }
     : (classify(raw, origin) ?? fileMetadataTarget(raw, project, false));
+  if (
+    isIPad() &&
+    !("found" in target) &&
+    target.kind === "app" &&
+    !(await iPadCatalog(signal)).some((item) => item.id === target.id)
+  )
+    return missing();
   if ("found" in target) {
     if (!target.found || target.kind !== "link") return missing();
     // Even external navigation needs a live, readable parent grant.

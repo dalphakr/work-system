@@ -123,6 +123,8 @@ import {
   frameLayouts,
 } from "../../frame-header";
 import { useFrameToastManager } from "../../frame-toast";
+import { useTabletReadingAnchor } from "../../ipad/chat.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import { LoadErrorEmpty, LoadErrorLine } from "../../load-error";
 import { LocationLink, locationUrl } from "../../location-link";
 import { createUuid } from "../../uuid";
@@ -584,7 +586,7 @@ function locationUnavailable(error: unknown): error is CommandError {
 
 function Pane(p: TimelineProps) {
   useConversationEvents(p);
-  const localScreen = p.location.kind === "local-agent-thread";
+  const localScreen = !isIPad() && p.location.kind === "local-agent-thread";
   const detail = localScreen || p.location.kind === "thread";
   const threadSize =
     p.placement === "split"
@@ -622,7 +624,7 @@ function Pane(p: TimelineProps) {
   // The thread whose row body is an editor (01 I-16).
   const [editing, setEditing] = useState<string | null>(null);
   const select = (choice: Selected) => {
-    if (choice.operation === "edit") setEditing(choice.thread.id);
+    if (choice.operation === "edit" && !isIPad()) setEditing(choice.thread.id);
     else setSelected(choice);
   };
   const [renaming, setRenaming] = useState<{
@@ -690,7 +692,7 @@ function Pane(p: TimelineProps) {
       : undefined;
   const relatedAgent = useLocalAgentDetail(
     p,
-    localScreen ? undefined : serverAgentRoot?.id,
+    localScreen || isIPad() ? undefined : serverAgentRoot?.id,
   );
   const local = localScreen ? localRoot : relatedAgent;
   const localData =
@@ -1713,6 +1715,19 @@ function Pane(p: TimelineProps) {
   const opened = useRef(false);
   // Loading newer items on scroll waits until the opening position is set.
   const [positioned, setPositioned] = useState(false);
+  const selectedLocation =
+    !detail && !accessDenied && !missingLocation
+      ? p.oppositeSplitLocation
+      : undefined;
+  // The linked issue and its channel message open the same thread.
+  const readingRow = detail
+    ? !p.restoredScroll && !p.location.replyId && section === "replies"
+      ? (firstUnreadReplyId ?? undefined)
+      : undefined
+    : selectedLocation?.kind === "thread" || selectedLocation?.kind === "issue"
+      ? selectedLocation.id
+      : undefined;
+  useTabletReadingAnchor(active, positioned ? readingRow : undefined);
   const [newThreadsBelow, setNewThreadsBelow] = useState(false);
   // Counts the times a hidden feed got its layout, so the opening runs again.
   const [shownAfterHidden, setShownAfterHidden] = useState(0);
@@ -1746,10 +1761,26 @@ function Pane(p: TimelineProps) {
     opened.current = true;
     setPositioned(true);
     if (p.restoredScroll) return;
+    // Keep the author in view when the unread answer already fits. A long
+    // thread still opens at the unread marker, below the pinned section tabs.
+    if (isIPad() && detail && firstUnread.current) {
+      const port = feedScroller(firstUnread.current);
+      const reply = firstUnread.current.nextElementSibling;
+      if (
+        port &&
+        reply &&
+        reply.getBoundingClientRect().bottom <=
+          port.getBoundingClientRect().bottom
+      )
+        return;
+    }
     (firstUnread.current ?? bottom.current)?.scrollIntoView({
       block: firstUnread.current ? "start" : "end",
     });
+    // An unread marker sets the reading position. On iPad only a reply
+    // request should bring up the keyboard and move past unread answers.
     if (
+      !isIPad() &&
       detail &&
       firstUnread.current &&
       p.focused &&
@@ -2103,7 +2134,16 @@ function Pane(p: TimelineProps) {
         open={runPane.open[run.runId]}
         onOpenChange={(open) => runPane.onOpenChange(run.runId, open)}
         actions={
-          row && row.id !== post?.id ? actions(row, !!room?.canPost) : undefined
+          row && row.id !== post?.id ? (
+            isIPad() && serverRow(row) ? (
+              <div className="flex items-center gap-2">
+                {actions(row, !!room?.canPost)}
+                <ThreadMore author={author(row).name} />
+              </div>
+            ) : (
+              actions(row, !!room?.canPost)
+            )
+          ) : undefined
         }
         attachments={
           view.own && view.local && !row?.deletedAt ? (
@@ -2224,6 +2264,7 @@ function Pane(p: TimelineProps) {
       ? resend
       : undefined;
   function resendAction(row: ConversationThread) {
+    if (isIPad()) return;
     if (
       !detail ||
       !projection ||
@@ -2240,10 +2281,6 @@ function Pane(p: TimelineProps) {
     if (!source) return;
     return () => setResend({ source, locationId: id, requestId: createUuid() });
   }
-  const selectedLocation =
-    !detail && !accessDenied && !missingLocation
-      ? p.oppositeSplitLocation
-      : undefined;
   const renderRow = (
     row: ConversationThread,
     writable: boolean,
@@ -2299,6 +2336,9 @@ function Pane(p: TimelineProps) {
               selectedLocation?.id === row.id &&
               !row.deletedAt &&
               (selectedLocation.kind === threadLocation(row).kind ||
+                (isIPad() &&
+                  selectedLocation.kind === "issue" &&
+                  row.isIssue) ||
                 (selectedLocation.kind === "local-agent-thread" &&
                   row.agentPostKind === "thread" &&
                   row.authorId === p.session.member.id))
@@ -2320,7 +2360,14 @@ function Pane(p: TimelineProps) {
             runStatus={runBadge?.runStatus}
             pendingRequests={runBadge?.pendingRequests}
             headerAction={
-              !row.deletedAt && p.outdatedFileComments?.has(row.id) ? (
+              isIPad() && serverRow(row) && !row.deletedAt ? (
+                <div className="flex items-center gap-1">
+                  {p.outdatedFileComments?.has(row.id) && (
+                    <ThreadStatusBadge status="outdated" />
+                  )}
+                  <ThreadMore author={author(row).name} />
+                </div>
+              ) : !row.deletedAt && p.outdatedFileComments?.has(row.id) ? (
                 <ThreadStatusBadge status="outdated" />
               ) : undefined
             }
@@ -3225,7 +3272,7 @@ function Pane(p: TimelineProps) {
         key={activeResend?.requestId ?? (detail ? post?.id : room.id)}
         {...p}
         observeContextArea={
-          newThreadsBelow && (!detail || section === "replies")
+          !isIPad() && newThreadsBelow && (!detail || section === "replies")
             ? positionArrivalButton
             : undefined
         }
@@ -3261,8 +3308,8 @@ function Pane(p: TimelineProps) {
         dataTargetName={p.dataTargetName ?? channel.data?.tableTarget?.table}
         rowAnchor={p.composerRowAnchor}
         onRowAnchorPosted={p.onRowAnchorPosted}
-        agentRootId={agentRoot?.id}
-        resend={activeResend}
+        agentRootId={isIPad() ? undefined : agentRoot?.id}
+        resend={isIPad() ? undefined : activeResend}
         onFinishResend={() => setResend(undefined)}
         localAgent={localRead}
         agentRun={
@@ -3656,7 +3703,11 @@ function Pane(p: TimelineProps) {
           composer={composer}
           onShowNewThreads={onShowNewThreads}
         >
-          {waitingForChannel ? (
+          {waitingForChannel ||
+          (isIPad() &&
+            !listingItems.length &&
+            !pendingAgentAnswers.length &&
+            (page.isPending || (showActivity && activity.isPending))) ? (
             <ThreadRowSkeletons size={threadSize} count={3} />
           ) : (
             listing

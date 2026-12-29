@@ -1,0 +1,455 @@
+html[data-platform="ipad"] {
+  [data-ipad-composer] {
+    position: relative;
+    flex: none;
+    min-height: 0;
+    z-index: 30;
+    container: chat-input / inline-size;
+  }
+  [data-slot="composer-panel"] {
+    box-shadow: none;
+    border-color: var(--ipad-rule);
+  }
+  [data-slot="composer-context-area"] {
+    position: relative;
+    inset: auto;
+    order: -1;
+    box-shadow: none;
+    border: none;
+  }
+  [data-slot="composer-context-area"] > [data-slot="separator"],
+  [data-slot="composer-writing-controls"] {
+    display: none;
+  }
+  [data-slot="composer-context"] {
+    align-items: center;
+    padding-block: 6px 2px;
+  }
+  [data-slot="composer-context-controls"] {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  [data-slot="composer-context-controls"] > * {
+    flex-shrink: 0;
+  }
+  [data-slot="composer-context"] [role="tablist"] {
+    min-width: max-content;
+    height: 40px;
+  }
+  [data-slot="composer-context"] [role="tab"] {
+    min-height: 36px;
+    min-width: 44px;
+    font-size: 13px;
+  }
+  [data-slot="composer-issue-fields"] button,
+  [data-slot="composer-current-issue-area"] button {
+    min-height: 40px;
+  }
+  [data-slot="composer-editor"] {
+    margin: 0;
+    padding: 8px 24px 0;
+  }
+  [data-slot="composer"]:not([data-size="standard"])
+    [data-slot="composer-editor"] {
+    padding-inline: 16px;
+  }
+  [data-slot="composer-field"] {
+    padding: 0;
+    min-height: 44px;
+    max-height: min(148px, 20dvh);
+    overscroll-behavior: contain;
+  }
+  :is([data-slot="composer-field"], [data-ipad-edit])
+    .work-markdown-editor-content {
+    min-height: 40px;
+    font-size: 16px;
+    line-height: 24px;
+    padding-block: 7px 0;
+    outline: none;
+    box-shadow: none;
+  }
+  [data-slot="composer"][data-state="focus"] [data-slot="composer-panel"] {
+    border-top-color: var(--muted-foreground);
+  }
+  [data-slot="composer-panel"]:has([contenteditable="true"]:focus-visible) {
+    box-shadow: inset 0 2px 0 var(--badge-blue-foreground);
+  }
+  [data-slot="composer-toolbar"] {
+    align-items: center;
+    padding-bottom: 4px;
+  }
+  [data-slot="composer-tools"] {
+    gap: 0;
+  }
+  [data-slot="composer-tools"] > button {
+    width: 44px;
+    height: 44px;
+  }
+  [data-slot="composer-tools"] svg {
+    width: 18px;
+    height: 18px;
+  }
+  [data-slot="composer-send-options"] {
+    gap: 12px;
+  }
+  [data-slot="composer-send-options"] label {
+    min-height: 44px;
+    gap: 6px;
+    cursor: pointer;
+  }
+  [data-slot="composer-send-options"] label:has([aria-checked="true"]) {
+    color: var(--primary);
+  }
+  [data-slot="composer-send-options"] [data-slot="button-group"] button {
+    position: relative;
+    min-width: 44px;
+    height: 36px;
+  }
+  [data-slot="composer-send-options"] [data-slot="button-group"] button::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
+
+  /* Anchor the actual picker to the owning pane, including a Drawer. */
+  [data-ipad-mentions] {
+    position: absolute;
+    z-index: 40;
+    bottom: calc(100% + 4px);
+    left: 12px;
+    padding: 4px;
+    width: min(260px, calc(100% - 24px));
+    max-height: min(240px, 35dvh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--radius);
+    border: 1px solid var(--ipad-rule);
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: var(--shadow-md);
+  }
+  [data-ipad-mentions] [role="option"] {
+    font-weight: 400;
+  }
+  [data-ipad-mentions] legend.sr-only {
+    position: static;
+    clip-path: none;
+    margin: 0;
+    width: auto;
+    height: auto;
+    padding: 6px 12px;
+    color: var(--muted-foreground);
+    font-size: 12px;
+  }
+  [data-ipad-mentions] :where([role="option"]) > span[title]:first-of-type {
+    max-width: 100%;
+  }
+
+  /* Width is local to the composer. A resized split can be narrower than
+     the device, even with no visible software keyboard. */
+  @container chat-input (width < 512px) {
+    [data-slot="composer-editor"],
+    [data-slot="composer-toolbar"],
+    [data-slot="composer-context"] {
+      padding-inline: 16px;
+    }
+    [data-slot="composer-context"]:has([data-slot="composer-issue-fields"])
+      [data-slot="composer-current-issue-area"] {
+      display: none;
+    }
+    [data-slot="composer-issue-fields"] button {
+      padding-inline: 6px;
+    }
+  }
+  @container chat-input (width < 400px) {
+    [data-slot="composer-toolbar"],
+    [data-slot="composer-send-options"] {
+      gap: 4px;
+    }
+  }
+  [data-ipad-composer][data-short] {
+    [data-slot="composer-editor"] {
+      padding-top: 4px;
+    }
+    [data-slot="composer-context"] {
+      padding-top: 4px;
+    }
+    [data-slot="composer-field"] {
+      max-height: clamp(44px, calc(var(--ipad-height) - 366px), 96px);
+    }
+    [data-ipad-mentions] {
+      position: relative;
+      inset: auto;
+      margin: 2px 16px 5px;
+      max-width: calc(100% - 32px);
+      max-height: 46px;
+      padding: 0;
+      scrollbar-width: none;
+      overflow-y: hidden;
+      scroll-snap-type: x proximity;
+    }
+    [data-ipad-mentions] [role="listbox"] {
+      display: flex;
+      align-items: center;
+      width: 100%;
+      gap: 4px;
+    }
+    [data-ipad-mentions] fieldset {
+      display: contents;
+    }
+    [data-ipad-mentions] :is(legend, fieldset > p),
+    [data-ipad-mentions] [data-slot="mention-agent"] > span:last-child,
+    [data-ipad-mentions] [role="option"] > span[title] + span {
+      display: none;
+    }
+    [data-ipad-mentions] [role="option"] {
+      height: 44px;
+      flex: 0 0 calc((100% - 4px) / 2);
+      scroll-snap-align: start;
+      gap: 6px;
+      padding-inline: 8px;
+      font-size: 13px;
+    }
+    [data-ipad-mentions] [role="option"] > span[title] {
+      min-width: 0;
+      flex-shrink: 1;
+      max-width: 100%;
+    }
+    [data-ipad-mentions] [role="option"][aria-selected="true"] {
+      box-shadow: inset 0 0 0 1px var(--muted-foreground);
+    }
+    [data-ipad-mentions]:not(
+        :has([role="option"] ~ [role="option"], fieldset + fieldset)
+      )
+      [role="option"] {
+      flex-basis: 100%;
+    }
+  }
+  /* Issue properties and the checkout selector always get their own space. */
+  [data-ipad-composer="thread"][data-short]:not(
+      :has(
+        [data-slot="composer-current-issue-area"],
+        [role="tablist"] [role="tab"]:nth-child(3)
+      )
+    )
+    [data-ipad-mentions] {
+    position: absolute;
+    inset: 3px 16px auto auto;
+    margin: 0;
+    max-width: calc(100% - 196px);
+  }
+
+  [data-slot="thread-row"] {
+    padding-block: 14px 8px;
+  }
+  [data-slot="thread-row"]:has([data-slot="thread-row-parent-link"]) {
+    padding-top: 0;
+  }
+  [data-slot="thread-row-parent-link"] > * {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding-block: 4px;
+    text-align: left;
+  }
+  [data-slot="thread-row-header"] {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+  [data-slot="thread-row-header"] [data-slot="thread-header"] {
+    min-width: 0;
+    flex: 1;
+  }
+  [data-slot="thread-row"] :where([aria-label^="More actions for "]) {
+    margin: -8px -6px;
+    width: 44px;
+    height: 44px;
+    color: var(--muted-foreground);
+  }
+  [data-slot="thread-row"] :where([aria-label^="More actions for "]) svg {
+    width: 17px;
+    height: 17px;
+  }
+  [data-slot="thread-header"] [data-slot="thread-author-name"] {
+    font-weight: 500;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+  }
+  [data-slot="thread-header"] > :where(span:not([data-slot])) {
+    font-size: 13px;
+    font-weight: 400;
+  }
+  :is([data-slot="thread-row"], [data-slot="root-post"])
+    [data-slot="avatar-fallback"] {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--sidebar-foreground);
+  }
+  [data-slot="thread-actions"] {
+    gap: 0;
+    color: var(--sidebar-foreground);
+    align-items: center;
+  }
+  [data-slot="thread-actions"] :where(button) {
+    position: relative;
+    height: 32px;
+    padding-inline: 8px;
+  }
+  [data-slot="thread-actions"] :where(button)::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+  [data-slot="thread-actions"] [data-variant="outline"] {
+    border-color: var(--ipad-rule);
+  }
+  [data-slot="thread-row-actions"] {
+    padding-block: 10px 6px;
+  }
+  [data-slot="replier-stack"] > [data-slot="avatar"] {
+    width: 22px;
+    height: 22px;
+  }
+  [data-slot="replier-stack"] > [data-slot="avatar"]:not(:last-child) {
+    margin-right: -5px;
+  }
+  [data-slot="thread-actions"] [data-slot="avatar-fallback"] {
+    font-size: 10px;
+    font-weight: 500;
+  }
+  [data-slot="thread-list"],
+  [data-slot="thread-screen-body"] {
+    overscroll-behavior: contain;
+    scroll-padding-block: 12px;
+  }
+  /* In short windows the pinned section underline can cross the latest
+     author. Scroll the section tabs with the post while composing. */
+  [data-conversation-thread]:has(
+      [data-ipad-composer][data-short] [data-slot="composer-context-area"]
+    )
+    [data-slot="thread-screen-body"]
+    > .sticky {
+    position: static;
+  }
+  [data-slot="thread-screen-body"] > [data-slot="root-post"] {
+    flex-shrink: 0;
+  }
+  [data-slot="thread-screen-body"] :is([role="tablist"], [role="tab"]) {
+    height: 44px;
+  }
+  /* The active Replies underline extends below the tab box. Keep the
+     disclosure clear of it, including when brought into view by focus. */
+  [data-slot="reply-list"] > button[aria-expanded] {
+    display: flex;
+    width: fit-content;
+    margin: 12px 16px 0;
+    scroll-margin-block-start: calc(var(--reply-tabs-height, 0px) + 12px);
+  }
+  [data-slot="reply-list"] > button[aria-expanded],
+  [data-slot="root-post-reactions"]:has(> [data-variant="outline"]) > button,
+  [data-request-id][data-status="pending"]
+    [data-slot="item-footer"]
+    fieldset
+    > button {
+    min-width: var(--ipad-hit);
+    min-height: var(--ipad-hit);
+  }
+  [data-ipad-thread-menu] {
+    width: min(264px, 88vw);
+    scroll-padding-block: 6px;
+  }
+  [data-slot="make-public-scope"] {
+    gap: 4px;
+  }
+  [data-slot="make-public-scope"] [data-slot="field"] {
+    position: relative;
+    display: flex;
+    align-items: center;
+    padding-left: 8px;
+    gap: 12px;
+    border-radius: var(--radius-md);
+  }
+  [data-slot="make-public-scope"] [role="radio"] {
+    margin-top: 0;
+    flex: none;
+  }
+  [data-slot="make-public-scope"] [data-slot="field-label"] {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    cursor: pointer;
+  }
+  [data-slot="make-public-scope"] [data-slot="field-label"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  [data-slot="make-public-scope"]
+    [data-slot="field"]:has([aria-checked="true"]) {
+    background: var(--muted);
+  }
+  [data-slot="make-public-dialog"] {
+    max-height: calc(var(--ipad-height) - 24px);
+  }
+  :is([data-slot="make-public-dialog"], [data-ipad-edit])
+    [data-slot="dialog-body"] {
+    overflow-y: auto;
+  }
+  [data-slot="make-public-dialog"]
+    :is([data-slot="dialog-footer"] button, [data-slot="dialog-close"]) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  [data-ipad-edit] .work-markdown-editor {
+    border: 1px solid var(--input);
+    border-radius: var(--radius);
+    padding: 12px;
+  }
+  [data-ipad-edit] .work-markdown-editor-content {
+    min-height: 96px;
+  }
+  [data-ipad-edit] .work-markdown-editor:focus-within {
+    border-color: var(--muted-foreground);
+  }
+  [data-ipad-edit] .work-markdown-editor:has(:focus-visible) {
+    box-shadow: 0 0 0 2px var(--badge-blue-foreground);
+  }
+  /* The cloud dialog already explains the required public HTTPS address.
+     Do not show instructions for managing the host computer on the tablet. */
+  [data-slot="no-public-address"] [data-slot="alert-description"] > p + p {
+    display: none;
+  }
+  [data-slot="no-public-address"]
+    [data-slot="alert-description"]
+    > p:first-child {
+    margin-bottom: 0;
+  }
+  [data-slot="dialog-content"]:has([data-slot="no-public-address"])
+    [data-slot="dialog-body"] {
+    overflow-y: auto;
+  }
+  [data-slot="screen-section"] > div:first-child,
+  [data-slot="screen-section"] :where(button),
+  [data-slot="ai-model-card"] :where(button) {
+    min-height: 44px;
+  }
+  /* Keep the requester clear of the pinned Replies line when a pending
+     decision grows to touch height. Retain the gap above the actions. */
+  [data-request-id][data-status="pending"]:has(
+      [data-slot="item-footer"] > fieldset
+    ) {
+    padding-block: 8px;
+    row-gap: 4px;
+    > div:has(> [data-slot="item-footer"]) {
+      row-gap: 4px;
+    }
+    [data-slot="item-footer"] {
+      margin-top: 4px;
+    }
+    [data-slot="item-footer"] > fieldset {
+      gap: 8px;
+    }
+  }
+}

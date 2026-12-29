@@ -1,4 +1,6 @@
 import { CommandError, refusedInput } from "../../api.ts";
+import { iPadBuiltin } from "../../ipad/builtins.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import { LocalCommandError, localCommand } from "../local/client.ts";
 import { type EditorSession, editorSession } from "./editor-session.ts";
 import { EditorStorage, fingerprint } from "./editor-storage.ts";
@@ -46,7 +48,12 @@ function packageScreen(session: EditorSession, target: PluginTarget) {
     "installed",
   ]);
   const item = items?.find((item) => item.id === target.pluginId);
-  if (item?.status !== "enabled" || item.source === "remote") return;
+  if (
+    item?.status !== "enabled" ||
+    item.source === "remote" ||
+    (isIPad() && !iPadBuiltin(item))
+  )
+    return;
   const ext = target.filePath?.split(".").at(-1)?.toLowerCase();
   const screens = item.entrypoints.filter(
     (entry) =>
@@ -127,6 +134,15 @@ export async function openView(
       data,
       !editor.reused,
     );
+    // Retain the iPad grant attached to this response after the cached
+    // body has passed the same digest and identity checks as desktop.
+    if (isIPad()) {
+      if (editor.reused) {
+        resource.text = data.text;
+        Object.freeze(resource);
+      }
+      return grant;
+    }
     return { ...grant, resource: { ...resource, text: data.text } };
   } catch (error) {
     await ownView(

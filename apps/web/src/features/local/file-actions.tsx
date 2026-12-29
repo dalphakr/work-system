@@ -29,11 +29,14 @@ import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import type { Navigate, Session } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform.ts";
+import { account } from "../../ipad/repository/identity.ts";
+import { saveBeforeBranchSwitch } from "../projects/branch-save";
 import { useGitHubConnected } from "../projects/github-gate";
 import {
   canWriteProjectFiles,
   connectProjectFolder,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
   msg,
@@ -51,7 +54,26 @@ import {
   templateViewer,
 } from "./file-templates";
 
+const reviewResult = z.object({
+  expectedBranch: z.string().min(1),
+  expectedHeadSha: z.string().nullable(),
+  revision: z.string().min(1),
+  count: z.int().nonnegative(),
+  status: z.enum(["added", "modified", "renamed"]).optional(),
+  originalPath: z.string().optional(),
+});
+type Review = z.infer<typeof reviewResult>;
+type Move = { from: string; to: string; review?: Review };
+function needsReview(error: unknown) {
+  return (
+    isIPad() &&
+    error instanceof LocalCommandError &&
+    ["file_changed", "changes_changed", "wrong_branch"].includes(error.code)
+  );
+}
+const reviewWarning = "The working copy changed. Refresh and try again.";
 type Request = {
+  review?: Review;
   action: FileTreeAction | "move";
   target: FileTreeTarget;
   destination?: string;
@@ -99,9 +121,11 @@ export function useFileActions(
   const renameKey = ["project-file-rename", scope];
   const renameFilter = { mutationKey: renameKey, exact: true };
   const renamePending = useIsMutating(renameFilter) > 0;
+  const [renameReview, setRenameReview] = useState<Review>();
   const rename = useMutation({
+    ...(isIPad() && { networkMode: "always", retry: false }),
     mutationKey: renameKey,
-    mutationFn: ({ from, to }: { from: string; to: string }) => move(from, to),
+    mutationFn: ({ from, to, review }: Move) => move(from, to, review),
   });
   const opening = useRef<{ scope: string; controller: AbortController } | null>(
     null,
@@ -113,6 +137,7 @@ export function useFileActions(
     setError("");
     setRenaming("");
     setRenameError("");
+    setRenameReview(undefined);
     return () => {
       controller.abort();
       checking.current?.abort();
@@ -120,7 +145,7 @@ export function useFileActions(
     };
   }, [scope]);
   const projectWritable = canWriteProjectFiles(project);
-  const canWrite = projectWritable && local && hasLocalRuntime();
+  const canWrite = projectWritable && local && hasProjectRuntime();
   const createRequested =
     request?.action === "new-file" || request?.action === "new-folder";
   async function refresh() {
@@ -129,7 +154,58 @@ export function useFileActions(
   }
   // A failed drag move or Restore file is reported in a toast (06 FL-16).
   function notify(e: unknown) {
-    (frameToast ?? localToast).add({ type: "error", title: msg(e) });
+    (frameToast ?? localToast).add({
+      type: "error",
+      title: needsReview(e) ? reviewWarning : msg(e),
+    });
+  }
+  function actionTip() {
+    if (!isIPad()) return {};
+    if (
+      !project ||
+      !branch ||
+      !data?.local ||
+      data.branch !== branch ||
+      data.headSha === undefined
+    )
+      throw new LocalCommandError("changes_changed", reviewWarning);
+    return {
+      expectedBranch: branch,
+      expectedHeadSha: data.headSha,
+      repository: project.repository,
+      defaultBranch: project.defaultBranch,
+    };
+  }
+  async function flushEditors() {
+    if (!isIPad() || !project) return;
+    await saveBeforeBranchSwitch({
+      workspaceId: session.workspace.id,
+      memberId: session.member.id,
+      projectId: project.id,
+    });
+  }
+  async function reviewAction(
+    action: "delete" | "discard-changes" | "move" | "rename",
+    path: string,
+    signal: AbortSignal,
+  ) {
+    if (!project) throw new LocalCommandError("changes_changed", reviewWarning);
+    const tip = actionTip();
+    await flushEditors();
+    signal.throwIfAborted();
+    return reviewResult.parse(
+      await localCommand(
+        "local.files.review",
+        {
+          projectId: project.id,
+          ...account(session),
+          ...tip,
+          path,
+          action,
+        },
+        signal,
+      ),
+    );
   }
   async function prepare(
     action: "delete" | "discard-changes",
@@ -148,7 +224,20 @@ export function useFileActions(
     setRequest({ ...next, preflight: "loading" });
     setError("");
     try {
-      if (action === "delete") {
+      if (isIPad()) {
+        const review = await reviewAction(
+          action,
+          target.path,
+          controller.signal,
+        );
+        if (!controller.signal.aborted)
+          setRequest({
+            ...next,
+            review,
+            itemCount: review.count,
+            status: review.status,
+          });
+      } else if (action === "delete") {
         const { count } = z.object({ count: z.number() }).parse(
           await localCommand(
             "local.files.itemCount",
@@ -189,7 +278,7 @@ export function useFileActions(
     } catch (error) {
       if (!controller.signal.aborted) {
         setRequest({ ...next, preflight: "error" });
-        setError(msg(error));
+        setError(needsReview(error) ? reviewWarning : msg(error));
       }
     } finally {
       if (checking.current === controller) checking.current = null;
@@ -255,18 +344,34 @@ export function useFileActions(
       }
       if (action === "restore-file") {
         // Success or failure, the tree reads the real paths and Git state again.
-        await localCommand("local.files.restore", ref).catch(notify);
+        await localCommand("local.files.restore", {
+          ...ref,
+          ...actionTip(),
+        }).catch(notify);
         await refresh();
         return;
       }
       if (action === "rename") {
         if (cache.isMutating(renameFilter)) return;
+        if (isIPad()) {
+          const visit = opening.current;
+          if (!visit || visit.scope !== scope || checking.current) return;
+          const check = new AbortController();
+          checking.current = check;
+          try {
+            const review = await reviewAction(action, path, check.signal);
+            if (visit.controller.signal.aborted || check.signal.aborted) return;
+            setRenameReview(review);
+          } finally {
+            if (checking.current === check) checking.current = null;
+          }
+        }
         setRenameError("");
         setRenaming(path);
         setValue(path.split("/").at(-1) ?? "");
         return;
       }
-      if (action === "delete" && target.kind === "folder") {
+      if (action === "delete" && (target.kind === "folder" || isIPad())) {
         void prepare(action, target);
         return;
       }
@@ -276,17 +381,24 @@ export function useFileActions(
       }
       setRequest({ action, target });
     } catch (e) {
-      setError(msg(e));
+      setError(needsReview(e) ? reviewWarning : msg(e));
     }
   }
-  async function move(from: string, to: string) {
-    if (!project || !canWrite) return;
+  async function move(from: string, to: string, review?: Review) {
+    if (!project || !canWrite) {
+      if (isIPad()) throw Error("Write access to this project is unavailable.");
+      return;
+    }
+    if (isIPad() && !review)
+      throw new LocalCommandError("changes_changed", reviewWarning);
+    if (isIPad()) await flushEditors();
     await localCommand("local.files.move", {
       projectId: project.id,
       expectedMemberId: session.member.id,
       expectedWorkspaceId: session.workspace.id,
       path: from,
       to,
+      ...review,
     });
     window.dispatchEvent(
       new CustomEvent("work-system:file-moved", {
@@ -381,7 +493,8 @@ export function useFileActions(
       } else if (
         request.action === "delete" ||
         request.action === "discard-changes"
-      )
+      ) {
+        if (isIPad()) await flushEditors();
         await localCommand(
           request.action === "delete"
             ? "local.files.trash"
@@ -391,10 +504,11 @@ export function useFileActions(
             path,
             expectedMemberId: session.member.id,
             expectedWorkspaceId: session.workspace.id,
+            ...request.review,
           },
         );
-      else if (request.action === "move" && request.destination)
-        await move(path, request.destination);
+      } else if (request.action === "move" && request.destination)
+        await move(path, request.destination, request.review);
       await refresh();
       setRequest(null);
       dismiss?.();
@@ -404,12 +518,12 @@ export function useFileActions(
         setRequest(null);
         notify(e);
       } else {
-        setError(msg(e));
+        setError(needsReview(e) ? reviewWarning : msg(e));
         if (
           (request.action === "delete" ||
             request.action === "discard-changes") &&
           e instanceof LocalCommandError &&
-          e.code === "not_found"
+          (e.code === "not_found" || needsReview(e))
         ) {
           // Reopen from the refreshed tree to confirm a current target.
           setRequest({ ...request, targetMissing: true });
@@ -432,7 +546,8 @@ export function useFileActions(
       return;
     setRenameError("");
     try {
-      if (from !== to) await rename.mutateAsync({ from, to });
+      if (from !== to)
+        await rename.mutateAsync({ from, to, review: renameReview });
       if (!visit.controller.signal.aborted) setRenaming("");
     } catch (e) {
       if (!visit.controller.signal.aborted) {
@@ -440,7 +555,7 @@ export function useFileActions(
         if (e instanceof LocalCommandError && e.code === "not_found") {
           setRenaming("");
           notify(e);
-        } else setRenameError(msg(e));
+        } else setRenameError(needsReview(e) ? reviewWarning : msg(e));
       }
       void refresh();
     }
@@ -457,6 +572,33 @@ export function useFileActions(
       setRequest(null);
       setError("");
       dismiss?.();
+    }
+  }
+  async function prepareMove(path: string, folder: string) {
+    if (!canWrite || inFlight.current || checking.current) return;
+    const visit = opening.current;
+    if (!visit || visit.scope !== scope) return;
+    const check = new AbortController();
+    checking.current = check;
+    try {
+      const review = isIPad()
+        ? await reviewAction("move", path, check.signal)
+        : undefined;
+      if (!visit.controller.signal.aborted && !check.signal.aborted) {
+        setError("");
+        setRequest({
+          action: "move",
+          target: { kind: "file", path },
+          destination: [folder, path.split("/").at(-1)]
+            .filter(Boolean)
+            .join("/"),
+          review,
+        });
+      }
+    } catch (error) {
+      if (!check.signal.aborted) notify(error);
+    } finally {
+      if (checking.current === check) checking.current = null;
     }
   }
   const target = request?.target,
@@ -506,9 +648,9 @@ export function useFileActions(
         kind={target.kind}
         itemCount={request.itemCount}
         error={error || undefined}
-        preparing={request.preflight === "loading"}
+        preparing={target.kind === "folder" && request.preflight === "loading"}
         onRetry={
-          request.preflight === "error"
+          target.kind === "folder" && request.preflight === "error"
             ? () => void prepare("delete", target)
             : undefined
         }
@@ -637,16 +779,7 @@ export function useFileActions(
     onRenameCancel: cancelRename,
     act: (a: FileTreeAction, t: FileTreeTarget, position?: FilePosition) =>
       void act(a, t, position),
-    onMove: (path: string, folder: string) => {
-      if (canWrite)
-        setRequest({
-          action: "move",
-          target: { kind: "file", path },
-          destination: [folder, path.split("/").at(-1)]
-            .filter(Boolean)
-            .join("/"),
-        });
-    },
+    onMove: (path: string, folder: string) => void prepareMove(path, folder),
     link: async () => {
       try {
         if (

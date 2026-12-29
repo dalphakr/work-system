@@ -56,6 +56,7 @@ export type LinkLocalFolderDialogProps = {
    * `Cancel` is until a clone starts.
    */
   afterCreate?: boolean;
+  device?: "iPad";
   projectName: string;
   /** `{owner}/{repo}` */
   repository: string;
@@ -84,6 +85,7 @@ export function LinkLocalFolderDialog({
   open,
   onOpenChange,
   afterCreate = false,
+  device,
   projectName,
   repository,
   method,
@@ -138,8 +140,8 @@ export function LinkLocalFolderDialog({
           </DialogTitle>
           {afterCreate && (
             <DialogDescription>
-              Your project is ready. Link a folder on this Mac to edit its files
-              and open pull requests.
+              Your project is ready. Link a folder on this {device ?? "Mac"} to
+              edit its files and open pull requests.
             </DialogDescription>
           )}
         </DialogHeader>
@@ -159,17 +161,32 @@ export function LinkLocalFolderDialog({
                 key={option.value}
                 orientation="horizontal"
                 className="min-w-0"
+                data-ipad-folder-option={device === "iPad" ? "" : undefined}
               >
                 <RadioGroupItem
+                  className={
+                    device === "iPad" ? "mt-0! self-center" : undefined
+                  }
                   value={option.value}
                   id={`${id}-${option.value}`}
                   disabled={existingOnly && option.value === "clone"}
                 />
-                <FieldContent className="min-w-0 gap-2">
-                  <FieldLabel htmlFor={`${id}-${option.value}`}>
+                <FieldContent
+                  className={device === "iPad" ? "contents" : "min-w-0 gap-2"}
+                >
+                  <FieldLabel
+                    className={device === "iPad" ? "min-h-11" : undefined}
+                    htmlFor={`${id}-${option.value}`}
+                  >
                     {option.label}
                   </FieldLabel>
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <div
+                    className={
+                      device === "iPad"
+                        ? "col-start-2 flex min-w-0 flex-wrap items-center gap-2"
+                        : "flex min-w-0 flex-wrap items-center gap-2"
+                    }
+                  >
                     <Button
                       variant="outline"
                       size="sm"
@@ -185,7 +202,11 @@ export function LinkLocalFolderDialog({
                     {option.path && (
                       <span
                         title={option.path}
-                        className="min-w-0 flex-1 basis-36 font-mono text-xs break-all text-muted-foreground"
+                        className={
+                          device
+                            ? "min-w-0 flex-1 basis-36 text-xs break-all text-muted-foreground"
+                            : "min-w-0 flex-1 basis-36 font-mono text-xs break-all text-muted-foreground"
+                        }
                       >
                         {option.path}
                       </span>

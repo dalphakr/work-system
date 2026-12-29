@@ -68,3 +68,100 @@
 [data-markdown-file] .work-markdown-body h4 {
   @apply text-heading-4;
 }
+
+/* The tablet host already accounts for the safe area and keyboard. */
+body:has(main[data-reader="ipad"]) {
+  overflow: hidden;
+  #root {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+  main[data-reader="ipad"] {
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    padding: 24px 32px 96px 12px;
+    scroll-padding-block: 24px;
+    overscroll-behavior: contain;
+  }
+  main[data-reader="ipad"] > :where(section),
+  section:has(> .tablet-block) {
+    position: relative;
+  }
+  .work-markdown-body {
+    font-size: 16px;
+    line-height: 24px;
+  }
+  .work-markdown-editor-content {
+    min-height: 320px;
+  }
+  .work-markdown-body :is(h1, h2) {
+    letter-spacing: normal;
+  }
+  .work-markdown-body h1 {
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 32px;
+  }
+  .work-markdown-body h2 {
+    font-size: 18px;
+    font-weight: 500;
+    line-height: 24px;
+    margin-top: 24px;
+  }
+  .work-markdown-body :is(th, td) {
+    padding: 8px 12px;
+    font-size: 14px;
+    line-height: 20px;
+    height: 44px;
+  }
+  .work-markdown-body th {
+    text-align: left;
+  }
+  li[data-type="taskItem"] {
+    min-height: 40px;
+  }
+  .work-markdown-message-controls:not([data-keyboard]) {
+    display: none;
+  }
+  .tablet-block {
+    position: absolute;
+    left: -4px;
+    z-index: 1;
+  }
+  [role="menuitem"],
+  [role="option"],
+  [data-slot="file-banner"] button {
+    min-height: 44px;
+  }
+  .tablet-block button {
+    width: 44px;
+    height: 44px;
+    color: var(--muted-foreground);
+  }
+  section:has([contenteditable]:focus-visible) .tablet-block button {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+  [role="menu"] {
+    overflow: auto;
+    max-height: min(var(--available-height, 100dvh), calc(100dvh - 16px));
+  }
+  .work-markdown-picker:has([aria-label="Column alignment"]) {
+    translate: 0 var(--row-offset, 0px);
+    max-width: calc(100vw - 24px);
+    :is(button, select) {
+      min-height: 44px;
+      font-size: 14px;
+    }
+  }
+  @media (width <= 640px) {
+    main[data-reader="ipad"] {
+      padding: 20px 16px 80px 4px;
+    }
+    .tablet-block {
+      left: 0;
+    }
+  }
+}

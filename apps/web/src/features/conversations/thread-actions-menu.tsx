@@ -40,6 +40,7 @@ import {
 import { copyText } from "../../clipboard";
 import type { ScreenProps } from "../../feature";
 import { useFramePlacement } from "../../frame-header";
+import { isIPad } from "../../ipad/platform.ts";
 import { LocationLink, locationUrl } from "../../location-link";
 import { useIssueUpdate } from "../projects/complete-issue";
 import { type Connection, projectKey, useData } from "../projects/data";
@@ -70,10 +71,12 @@ import { useThreadRowOpen } from "./thread-row-open";
 
 const Items = createContext<ReactNode>(null);
 export function ThreadMore({
+  author,
   header,
   disabled,
 }: {
   header?: boolean;
+  author?: string;
   disabled?: boolean;
 }) {
   const items = useContext(Items);
@@ -91,14 +94,22 @@ export function ThreadMore({
                 : "icon-sm"
             }
             variant="ghost"
-            aria-label="Thread actions"
+            aria-label={
+              author ? `More actions for ${author}` : "Thread actions"
+            }
             disabled={disabled}
           />
         }
       >
-        {header ? <EllipsisVertical /> : <Ellipsis />}
+        {header || author ? <EllipsisVertical /> : <Ellipsis />}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64">
+      <DropdownMenuContent
+        data-ipad-thread-menu={isIPad() ? "" : undefined}
+        side={isIPad() ? "left" : "bottom"}
+        align={isIPad() ? "center" : "end"}
+        sideOffset={isIPad() ? 8 : 4}
+        className="w-64"
+      >
         {items}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -563,7 +574,18 @@ function ActionSurface(
   return (
     <Items.Provider value={items}>
       <ContextMenu
-        onOpenChange={(open) => {
+        onOpenChange={(open, details) => {
+          // Let the row hold open the configured destination. The ellipsis
+          // remains available to touch, keyboard and pointer users.
+          if (
+            open &&
+            isIPad() &&
+            p.rowFocusable &&
+            details.event.type === "touchstart"
+          ) {
+            details.cancel();
+            return;
+          }
           if (open) setOpened(true);
         }}
       >
@@ -590,7 +612,13 @@ function ActionSurface(
             if (p.writable === undefined) setOpened(true);
           }}
           onKeyDown={(event) => {
-            if (!p.rowFocusable || p.enabled === false) return;
+            if (
+              !p.rowFocusable ||
+              p.enabled === false ||
+              (isIPad() &&
+                (event.nativeEvent.isComposing || event.keyCode === 229))
+            )
+              return;
             if (
               (event.key === "F10" && event.shiftKey) ||
               event.key === "ContextMenu"

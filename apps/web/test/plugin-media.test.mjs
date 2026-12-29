@@ -216,6 +216,24 @@ test("native playback accepts only media grants from the active registration or 
   const gateway = origins[1];
   assert.equal(serverMediaPath(gateway + local, origins, gateway), local);
   assert.equal(serverMediaPath(gateway + local, origins), undefined);
+  const tablet = `/api/local-media/${"a9".repeat(32)}`;
+  assert.equal(
+    serverMediaPath(gateway + tablet, origins, gateway, true),
+    tablet,
+  );
+  assert.equal(serverMediaPath(gateway + tablet, origins, gateway), undefined);
+  assert.equal(
+    serverMediaPath(gateway + local, origins, gateway, true),
+    undefined,
+  );
+  for (const address of [
+    origins[0] + tablet,
+    gateway + tablet + "?extra",
+    gateway + tablet + "x",
+    gateway + tablet.slice(0, -1),
+  ]) {
+    assert.equal(serverMediaPath(address, origins, gateway, true), undefined);
+  }
   for (const address of [
     origins[0] + local,
     gateway + local + "x",

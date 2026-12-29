@@ -3,7 +3,7 @@ import { localRepoEvents } from "@work-system/protocol/local-repo-events";
 import { useEffect } from "react";
 import { z } from "zod";
 import type { Session } from "../../feature";
-import { hasLocalRuntime, LocalCommandError, localCommand } from "./client";
+import { hasProjectRuntime, LocalCommandError, localCommand } from "./client";
 
 export const localFileSourceChanged = "work-system:local-file-source-changed";
 export const localFileSourceChange = z.object({
@@ -28,7 +28,7 @@ export function useLocalProjectEvents(session: Session) {
   const workspaceId = session.workspace.id;
   const memberId = session.member.id;
   useEffect(() => {
-    if (!hasLocalRuntime()) return;
+    if (!hasProjectRuntime()) return;
     const lifetime = new AbortController();
     let retry: number | undefined;
     let after: number | null = null;

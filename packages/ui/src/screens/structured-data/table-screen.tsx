@@ -42,6 +42,7 @@ import {
   type TableLinkedEntity,
   TableToolbar,
 } from "@work-system/ui/patterns/structured-data/table-toolbar";
+import { useTouchCells } from "@work-system/ui/patterns/structured-data/touch-cells";
 import { PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { LoadErrorEmpty, NoAccessState } from "./structured-data-states";
@@ -151,8 +152,10 @@ function TableTabs({
   view,
   onViewChange,
   structureOnly,
+  tools,
 }: Pick<TableScreenProps, "view" | "onViewChange"> & {
   structureOnly?: boolean;
+  tools?: ReactNode;
 }) {
   return (
     <>
@@ -171,6 +174,7 @@ function TableTabs({
             <TabsTrigger value="structure">Structure</TabsTrigger>
           </TabsList>
         </Tabs>
+        {tools}
       </div>
       <Separator />
     </>
@@ -230,6 +234,13 @@ function TableWithData({
 }: TableScreenProps) {
   const [flashCount, setFlashCount] = useState(0);
 
+  const touch = grid?.touch && view === "data" && content.state === "ready";
+  const cells = useTouchCells(
+    touch ? grid : undefined,
+    columns,
+    touch && content.state === "ready" ? content.rows : undefined,
+    kind === "table" && editBlock === undefined && !browseOnly,
+  );
   if (content.state === "no-access") {
     return (
       <div className={cn("flex size-full min-h-0 flex-col", className)}>
@@ -289,10 +300,12 @@ function TableWithData({
   return (
     <div
       data-slot="table-screen"
+      ref={cells.root}
+      data-editing={touch && grid?.editingCell ? "" : undefined}
       className={cn("flex size-full min-h-0 flex-col", className)}
     >
       {header}
-      <TableTabs view={view} onViewChange={onViewChange} />
+      <TableTabs view={view} onViewChange={onViewChange} tools={cells.tools} />
       {localChanges && <LocalChangesBar {...localChanges} />}
       {editBlock !== undefined && editBlock !== "review-required" && (
         <EditBlockedBar
@@ -344,7 +357,11 @@ function TableWithData({
             deletingRows={grid?.rowAction?.kind === "deleting"}
             controls={
               toolbarControls === "enabled" &&
-              !insert &&
+              (!insert ||
+                (touch &&
+                  content.state === "ready" &&
+                  !content.rows.length &&
+                  !filters.length)) &&
               selectedRowKeys.length === 0
                 ? "hidden"
                 : toolbarControls
@@ -368,29 +385,31 @@ function TableWithData({
         </>
       )}
       {view === "data" && content.state === "ready" && (
-        <>
-          <DataGrid
-            {...grid}
-            columns={visibleColumns}
-            rows={content.rows}
-            selection={selection}
-            selectedRowKeys={selectedRowKeys}
-            onSelectedRowKeysChange={onSelectedRowKeysChange}
-            editState={editState}
-            onBlockedEdit={onBlockedEdit}
-            onInsertRow={insert}
-            onDeleteRows={dataControls === "enabled" ? onDeleteRows : undefined}
-            empty={
-              <RowsEmpty
-                filtered={filters.length > 0}
-                canInsert={!!insert}
-                onInsertRow={insert}
-                onClearFilters={() => onFiltersChange?.([])}
-              />
-            }
-          />
-        </>
+        <DataGrid
+          {...grid}
+          touchInput={cells.editor}
+          onEditCommit={cells.commit ?? grid?.onEditCommit}
+          activeCell={(touch && grid?.editingCell) || grid?.activeCell}
+          columns={visibleColumns}
+          rows={content.rows}
+          selection={selection}
+          selectedRowKeys={selectedRowKeys}
+          onSelectedRowKeysChange={onSelectedRowKeysChange}
+          editState={editState}
+          onBlockedEdit={onBlockedEdit}
+          onInsertRow={insert}
+          onDeleteRows={dataControls === "enabled" ? onDeleteRows : undefined}
+          empty={
+            <RowsEmpty
+              filtered={filters.length > 0}
+              canInsert={!!insert}
+              onInsertRow={insert}
+              onClearFilters={() => onFiltersChange?.([])}
+            />
+          }
+        />
       )}
+      {cells.message}
       {view === "structure" &&
         (content.state === "ready" ||
           content.state === "loading" ||

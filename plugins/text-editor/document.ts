@@ -39,6 +39,7 @@ export const toolInput = z.object({
   arguments: z.object({ file: linkedFile }),
 });
 export const workspace = z.object({
+  readerLayout: z.literal("ipad").optional(),
   file: linkedFile.optional(),
   writable: z.boolean().optional(),
   canComment: z.boolean().optional(),

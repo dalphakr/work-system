@@ -40,6 +40,7 @@ import {
 } from "react";
 import {
   CellEditor,
+  type CellEditorProps,
   prettyJson,
   type ReferenceOption,
   type ReferenceSearch,
@@ -77,6 +78,8 @@ export type DataGridRowAction =
   | { kind: "deleting"; rowKeys: readonly string[] };
 
 export type DataGridProps = {
+  touch?: boolean;
+  touchInput?: CellEditorProps["touchInput"];
   /** Visible columns in their order. */
   columns: DataColumn[];
   rows: DataRow[];
@@ -231,6 +234,13 @@ export function DataGrid(props: DataGridProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTableElement>) => {
+    if (
+      props.touch &&
+      (event.nativeEvent.isComposing ||
+        event.nativeEvent.keyCode === 229 ||
+        (event.target !== event.currentTarget && !editingCell))
+    )
+      return;
     if (event.key === "Escape" && rowAction?.kind === "preparing") {
       event.preventDefault();
       event.stopPropagation();
@@ -631,6 +641,8 @@ type GridRowProps = DataGridProps & {
 };
 
 function GridRow({
+  touch,
+  touchInput,
   row,
   selected,
   expandedCell,
@@ -798,12 +810,21 @@ function GridRow({
                 !editing &&
                 "inset-ring-2 inset-ring-ring",
             )}
-            onClick={() => onActiveCellChange?.(cell)}
+            onClick={(event) => {
+              if (touch) {
+                if (editingCell || rowAction) return;
+                event.currentTarget
+                  .closest("table")
+                  ?.focus({ preventScroll: true });
+              }
+              onActiveCellChange?.(cell);
+            }}
             onDoubleClick={() => onStartEdit(cell)}
           >
             {editing ? (
               <div inert={progress === "saving"}>
                 <CellEditor
+                  touchInput={touchInput}
                   column={column}
                   value={value}
                   referenceOptions={referenceOptions?.(column)}

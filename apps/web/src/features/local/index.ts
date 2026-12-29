@@ -1,5 +1,7 @@
 import { Activity, Bot, Folder, LockKeyhole } from "lucide-react";
 import type { Feature } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
+import { repositoryScreen } from "../../ipad/repository/index.tsx";
 import { AgentActivity } from "./agent-activity";
 import {
   AgentSettings,
@@ -13,6 +15,7 @@ import { FilesScreen, FilesSidebar } from "./files";
 export const feature: Feature = {
   id: "local",
   screens: [
+    ...(isIPad() ? [repositoryScreen] : []),
     {
       kind: "local-agent-cached",
       title: "Private thread",

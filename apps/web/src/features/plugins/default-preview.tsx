@@ -20,7 +20,7 @@ import { useFramePlacement } from "../../frame-header";
 import { FrameNavigation, LocationLink } from "../../location-link";
 import { withAttachmentPost } from "../../location-url";
 import { fromPinnedParent } from "../../pinned-file";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { fileTreeQuery } from "../local/file-data";
 import { useInstalledCatalog } from "./catalog-data";
 import {
@@ -100,7 +100,7 @@ function PreviewInstance({
     );
     return () => request.abort();
   }, [opening, attempt, parentViewId]);
-  const localRuntime = hasLocalRuntime();
+  const localRuntime = hasProjectRuntime();
   const resolvedViews =
     resolution && "views" in resolution ? resolution.views : undefined;
   const previewPluginId =

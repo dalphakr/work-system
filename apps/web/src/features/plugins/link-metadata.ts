@@ -6,7 +6,9 @@ import {
 } from "@work-system/protocol/plugins";
 import { z } from "zod";
 import { CommandError, callCommand, parseCommandInput } from "../../api.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import { LocalCommandError, localCommand } from "../local/client.ts";
+import { iPadCatalog } from "./ipad-gateway.ts";
 
 type Target = z.output<
   typeof pluginCommands.resolveLinks.input
@@ -119,10 +121,16 @@ export async function resolveLinkMetadata(
   }
   signal.throwIfAborted();
   if (remote.length) {
+    const approved =
+      isIPad() && remote.some((t) => t.kind === "app")
+        ? new Set((await iPadCatalog(signal)).map((p) => p.id))
+        : undefined;
     const result = await lookup(remote);
     if (result.items.length !== remote.length)
       throw new Error("The host returned an incomplete link result.");
     positions.forEach((position, index) => {
+      const link = remote[index];
+      if (approved && link?.kind === "app" && !approved.has(link.id)) return;
       const resolved = result.items[index] ?? missing;
       items[position] =
         !resolved.found && remote[index]?.kind === "thread"

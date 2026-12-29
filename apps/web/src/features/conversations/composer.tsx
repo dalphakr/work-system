@@ -56,6 +56,8 @@ import { z } from "zod";
 import { CommandError } from "../../api";
 import type { ScreenProps } from "../../feature";
 import { historyAccessChanged } from "../../history-access";
+import { useTabletMention, useTabletReplyScroll } from "../../ipad/chat";
+import { isIPad } from "../../ipad/platform.ts";
 import { FrameNavigation } from "../../location-link";
 import { modelListKey } from "../../model-recovery";
 import { useComposerPluginContexts } from "../../plugin-screen-contexts";
@@ -221,6 +223,7 @@ export function reviewReplyId(
 }
 
 export function PostComposer(p: Props) {
+  const tablet = isIPad();
   const client = useQueryClient();
   const openAppPicker = useMemo(
     () => createAppPicker(p.channel.id),
@@ -268,6 +271,7 @@ export function PostComposer(p: Props) {
   );
   const focus = useComposerFocus();
   const { container } = focus;
+  useTabletReplyScroll(container);
   useEffect(() => {
     if (!p.resend) return;
     const frame = requestAnimationFrame(() => {
@@ -300,12 +304,17 @@ export function PostComposer(p: Props) {
   const [restoredDelivery] = useState(() =>
     hasDraft ? readStorage(deliveryKey, draftStorage) : null,
   );
-  const [ai, setAi] = useState(!!p.startWithAi || restoredDelivery === "ai");
+  const [ai, setAi] = useState(
+    !tablet && (!!p.startWithAi || restoredDelivery === "ai"),
+  );
   const [planDraft, setPlanDraft] = useState<string | null>(null);
   const planMode = planDraft === draftKey;
   const setPlanMode = (enabled: boolean) =>
     setPlanDraft(enabled ? draftKey : null);
-  const [privateChecked, setPrivate] = useState(restoredDelivery === "private");
+  const [privateChecked, setPrivate] = useState(
+    restoredDelivery === "private" ||
+      (tablet && (restoredDelivery === "ai" || !!p.startWithAi)),
+  );
   const [broadcast, setBroadcast] = useState(
     !!p.parent && !p.parent.isPrivate && !ai && restoredDelivery === "channel",
   );
@@ -337,6 +346,7 @@ export function PostComposer(p: Props) {
   }, [deliveryKey, delivery, draftKey, draftStorage, hasDraft, resending]);
   // A prompt remains private when moved to Write until the author opts out.
   function changeMode(next: boolean) {
+    if (tablet && next) return;
     if (ai && !next && bodyRef.current.trim()) setPrivate(true);
     setAi(next);
     if (!next) setPlanMode(false);
@@ -345,7 +355,12 @@ export function PostComposer(p: Props) {
   const [kind, setKind] = useState<"thread" | "issue" | "pr">("thread");
   const isPrivate = resending || ai || inheritedPrivate || privateChecked;
   const resumeWrite =
-    !p.resend && !ai && kind === "thread" && isPrivate && !!p.agentRootId;
+    !tablet &&
+    !p.resend &&
+    !ai &&
+    kind === "thread" &&
+    isPrivate &&
+    !!p.agentRootId;
   const sendsAgentPrompt = !!p.resend || ai || resumeWrite;
   const uploads = useUploads(p, body, sendsAgentPrompt, {
     key: p.resend ? undefined : `${draftKey}:uploads`,
@@ -389,7 +404,11 @@ export function PostComposer(p: Props) {
   if (sideChat && agentOptions)
     selection = sideChoice ?? defaultAgentChoice(agentOptions);
   if (resumeWrite && resumeChoice) selection = resumeChoice;
-  const queue = useRunningPrompts(p, p.agentRootId, p.localAgent);
+  const queue = useRunningPrompts(
+    p,
+    tablet ? undefined : p.agentRootId,
+    p.localAgent,
+  );
   const [steerRun, setSteerRun] = useState<string>();
   const [writePermission, setWritePermission] =
     useState<PromptSettings["permissionMode"]>();
@@ -668,7 +687,7 @@ export function PostComposer(p: Props) {
   );
   // 04 화면(입력창 단축키): ⌘⇧A toggles Write and Write with AI in the focused composer.
   useEffect(() => {
-    if (!focus.focused || p.resend) return;
+    if (isIPad() || !focus.focused || p.resend) return;
     function toggleAiShortcut(event: KeyboardEvent) {
       if (
         event.defaultPrevented ||
@@ -730,6 +749,9 @@ export function PostComposer(p: Props) {
   // Cloud Agents can't be called in DMs, private projects or Private posts.
   // There the server lists the connected Agents with the reason, and the menu
   // shows them unselectable with that reason (P-249).
+  const allowAgentMentions =
+    !tablet ||
+    (!isPrivate && p.channel.type !== "dm" && p.channel.type !== "group_dm");
   const agents = useQuery({
     queryKey: [...key(p), "mention-agents", p.channel.id, mentionThreadId],
     queryFn: () =>
@@ -738,7 +760,7 @@ export function PostComposer(p: Props) {
         threadId: mentionThreadId,
         withBlocked: true,
       }),
-    enabled: mention,
+    enabled: mention && allowAgentMentions,
   });
   const mentionMenuId = useId();
   // The mention list opens over the caret like the editor's slash menu
@@ -780,7 +802,10 @@ export function PostComposer(p: Props) {
   // The server leaves disconnected Agents out (P-249). The flatMap keeps an
   // older server's disconnected rows out of the menu as well.
   const listedAgents = (agents.data ?? []).filter(
-    (agent) => agent.status !== "disconnected",
+    (agent) =>
+      allowAgentMentions &&
+      agent.status !== "disconnected" &&
+      (!tablet || !agent.blocked),
   );
   // A Private post blocks every Agent; only connected ones are shown then.
   const agentsBlockedBy =
@@ -820,6 +845,7 @@ export function PostComposer(p: Props) {
   const activeIndex = selectable.includes(optionIds[mentionIndex] ?? "")
     ? mentionIndex
     : optionIds.indexOf(selectable[0] ?? "");
+  useTabletMention(container, mention, optionIds[activeIndex], setMention);
   function selectMention(index: number) {
     const person = candidates[index];
     const agent = agentCandidates[index - candidates.length];
@@ -1192,6 +1218,10 @@ export function PostComposer(p: Props) {
       let queuedForSync = false;
       busy.current = true;
       try {
+        if (tablet && sendsAgentPrompt)
+          throw new Error(
+            "This prompt can only be sent from its execution device.",
+          );
         if (p.resend) {
           const child = await resendPrompt(
             p.session,
@@ -1532,6 +1562,7 @@ export function PostComposer(p: Props) {
         return { status: "unavailable" };
       let reason = "";
       if (
+        !tablet &&
         draft.send &&
         linked &&
         (!fromLinkedFrame || draft.pluginMessage) &&
@@ -1575,10 +1606,15 @@ export function PostComposer(p: Props) {
       }
       if (signal.aborted) return { status: "unavailable" };
       const previous = bodyRef.current;
-      const nextAi = !(draft.send && linked);
+      const nextAi = !tablet && !(draft.send && linked);
+      if (tablet) setPrivate(true);
       update(
         previous.trim() ? `${previous}\n\n${text}` : text,
-        nextAi ? "ai" : privateChecked || inheritedPrivate ? "private" : null,
+        nextAi
+          ? "ai"
+          : tablet || privateChecked || inheritedPrivate
+            ? "private"
+            : null,
       );
       setKind("thread");
       setAi(nextAi);
@@ -1634,6 +1670,30 @@ export function PostComposer(p: Props) {
       ? "Couldn't save this draft on this device. Keep this tab open."
       : undefined,
   );
+  const mentionList = (
+    <ComposerMentionMenu
+      id={mentionMenuId}
+      place={mentionPlace}
+      people={candidates}
+      agents={agentCandidates}
+      agentsBlockedBy={agentsBlockedBy}
+      teams={teamCandidates}
+      loading={
+        people.isPending ||
+        teams.isPending ||
+        (allowAgentMentions && agents.isPending)
+      }
+      activeId={optionIds[activeIndex] ?? null}
+      onActiveChange={(id) => setMentionIndex(optionIds.indexOf(id))}
+      onSelectPerson={(person) => selectMention(optionIds.indexOf(person.id))}
+      onSelectAgent={(agent) =>
+        selectMention(optionIds.indexOf(composerMentionAgentId(agent)))
+      }
+      onSelectTeam={(team) =>
+        selectMention(optionIds.indexOf(composerMentionTeamId(team)))
+      }
+    />
+  );
   if (kind === "pr" && !ai && p.parent && issueContext.issue)
     return (
       <>
@@ -1656,68 +1716,50 @@ export function PostComposer(p: Props) {
   return (
     <div
       ref={focus.container}
+      data-ipad-composer={tablet ? kind : undefined}
       className="[&_.work-markdown-editor-content:focus]:outline-none"
       onFocusCapture={(event) => focus.onFocus(event.target)}
       onBlurCapture={(e) => focus.onBlur(e.relatedTarget)}
     >
       {dropOverlay}
-      <Popover.Root
-        open={mention}
-        onOpenChange={(open, { reason, event }) => {
-          if (open) return;
-          // Typing, the @ button, and clicks in the composer keep it open.
-          if (
-            reason === "outside-press" &&
-            event.target instanceof Node &&
-            focus.container.current?.contains(event.target)
-          )
-            return;
-          setMention(false);
-        }}
-      >
-        <Popover.Portal>
-          <Popover.Positioner
-            anchor={mentionAnchor}
-            side="top"
-            align="start"
-            sideOffset={4}
-            collisionAvoidance={{ side: "flip", align: "shift" }}
-            positionMethod="fixed"
-            className="z-50 data-[anchor-hidden]:invisible"
-          >
-            <Popover.Popup
-              initialFocus={false}
-              finalFocus={false}
-              className="max-h-(--available-height) overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-border outline-hidden"
+      {tablet ? (
+        mention && contextOpen && <div data-ipad-mentions="">{mentionList}</div>
+      ) : (
+        <Popover.Root
+          open={mention}
+          onOpenChange={(open, { reason, event }) => {
+            if (open) return;
+            // Typing, the @ button, and clicks in the composer keep it open.
+            if (
+              reason === "outside-press" &&
+              event.target instanceof Node &&
+              focus.container.current?.contains(event.target)
+            )
+              return;
+            setMention(false);
+          }}
+        >
+          <Popover.Portal>
+            <Popover.Positioner
+              anchor={mentionAnchor}
+              side="top"
+              align="start"
+              sideOffset={4}
+              collisionAvoidance={{ side: "flip", align: "shift" }}
+              positionMethod="fixed"
+              className="z-50 data-[anchor-hidden]:invisible"
             >
-              <ComposerMentionMenu
-                id={mentionMenuId}
-                place={mentionPlace}
-                people={candidates}
-                agents={agentCandidates}
-                agentsBlockedBy={agentsBlockedBy}
-                teams={teamCandidates}
-                loading={
-                  people.isPending || teams.isPending || agents.isPending
-                }
-                activeId={optionIds[activeIndex] ?? null}
-                onActiveChange={(id) => setMentionIndex(optionIds.indexOf(id))}
-                onSelectPerson={(person) =>
-                  selectMention(optionIds.indexOf(person.id))
-                }
-                onSelectAgent={(agent) =>
-                  selectMention(
-                    optionIds.indexOf(composerMentionAgentId(agent)),
-                  )
-                }
-                onSelectTeam={(team) =>
-                  selectMention(optionIds.indexOf(composerMentionTeamId(team)))
-                }
-              />
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
+              <Popover.Popup
+                initialFocus={false}
+                finalFocus={false}
+                className="max-h-(--available-height) overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-border outline-hidden"
+              >
+                {mentionList}
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
       {p.resend && (
         <Button
           type="button"
@@ -1873,6 +1915,7 @@ export function PostComposer(p: Props) {
         rowAnchor={!sendsAgentPrompt ? p.rowAnchor?.display : undefined}
         state={contextOpen ? "focus" : "default"}
         contextBar={{
+          tablet,
           currentIssue: issueContext.currentIssue,
           context: isDataChannel(p.channel.type)
             ? "data-channel"
@@ -1911,34 +1954,35 @@ export function PostComposer(p: Props) {
             dueDate: due,
             onDueDateChange: setDue,
           },
-          writingMode: p.resend
-            ? undefined
-            : {
-                aiModel: steps,
-                promptModel: resumeWrite ? steps : undefined,
-                onSetUpAgent: hasLocalRuntime()
-                  ? () => setRegistration(true)
-                  : undefined,
-                value: ai ? "write-with-ai" : "write",
-                onValueChange: (value) => {
-                  if (
-                    uploads.inProgress &&
-                    (editing || (value === "write" && p.onWrite))
-                  )
-                    return;
-                  if (value === "write" && p.onWrite) {
-                    p.onWrite();
-                    return;
-                  }
-                  if (editing) finishEdit(true);
-                  setQueueAfterRefusal(false);
-                  setRace(false);
-                  setSteerRun(undefined);
-                  changeMode(value === "write-with-ai");
-                  setKind("thread");
-                  setMessage("");
+          writingMode:
+            tablet || p.resend
+              ? undefined
+              : {
+                  aiModel: steps,
+                  promptModel: resumeWrite ? steps : undefined,
+                  onSetUpAgent: hasLocalRuntime()
+                    ? () => setRegistration(true)
+                    : undefined,
+                  value: ai ? "write-with-ai" : "write",
+                  onValueChange: (value) => {
+                    if (
+                      uploads.inProgress &&
+                      (editing || (value === "write" && p.onWrite))
+                    )
+                      return;
+                    if (value === "write" && p.onWrite) {
+                      p.onWrite();
+                      return;
+                    }
+                    if (editing) finishEdit(true);
+                    setQueueAfterRefusal(false);
+                    setRace(false);
+                    setSteerRun(undefined);
+                    changeMode(value === "write-with-ai");
+                    setKind("thread");
+                    setMessage("");
+                  },
                 },
-              },
         }}
         isPrivate={isPrivate}
         privateDisabled={!!p.resend || ai || !!p.parent?.isPrivate}
@@ -1946,7 +1990,12 @@ export function PostComposer(p: Props) {
           setPrivate(value);
           if (value) setBroadcast(false);
         }}
-        showSendToChannel={!!p.parent && !p.resend && !p.dataReviewDiscussion}
+        showSendToChannel={
+          !!p.parent &&
+          !p.resend &&
+          !p.dataReviewDiscussion &&
+          !(tablet && inheritedPrivate)
+        }
         sendToChannel={broadcast}
         onSendToChannelChange={setBroadcast}
         onSend={submit}
@@ -2157,7 +2206,7 @@ export function PostComposer(p: Props) {
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => fileInput.current?.click()}>
                 <UploadIcon />
-                Upload from computer
+                {tablet ? "Upload file" : "Upload from computer"}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => {
@@ -2166,7 +2215,7 @@ export function PostComposer(p: Props) {
                 }}
               >
                 <LayoutGridIcon />
-                Add app…
+                {tablet ? "Insert built-in app…" : "Add app…"}
               </DropdownMenuItem>
             </Menu.Popup>
           </Menu.Positioner>

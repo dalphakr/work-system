@@ -3,7 +3,8 @@ import { conversationCommands } from "@work-system/protocol/conversations";
 import { useEffect } from "react";
 import { z } from "zod";
 import type { Session } from "../../feature";
-import { hasLocalRuntime, localCommand } from "../local/client";
+import { workspaceSocket } from "../../ipad/native.ts";
+import { hasProjectRuntime, localCommand } from "../local/client";
 
 const envelope = z.object({
   sequence: z.number(),
@@ -27,7 +28,7 @@ export function useProjectEvents(session: Session) {
     const id = JSON.stringify([workspace, member]);
     let subscription = subscriptions.get(id);
     if (!subscription) {
-      let socket: WebSocket | undefined,
+      let socket: ReturnType<typeof workspaceSocket> | undefined,
         stopped = false,
         timer: number | undefined,
         cursor = 0,
@@ -46,7 +47,7 @@ export function useProjectEvents(session: Session) {
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
         url.searchParams.set("after", String(cursor));
         if (cursor === 0) url.searchParams.set("from", "latest");
-        socket = new WebSocket(url);
+        socket = workspaceSocket(url);
         socket.onopen = () => {
           retry = 500;
           refresh();
@@ -87,7 +88,7 @@ export function useProjectEvents(session: Session) {
                 ],
               });
           }
-          if (event.data.type === "projects.deleted" && hasLocalRuntime()) {
+          if (event.data.type === "projects.deleted" && hasProjectRuntime()) {
             const deleted = z
               .object({ projectId: z.string().min(1) })
               .safeParse(event.data.payload);

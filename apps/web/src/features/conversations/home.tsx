@@ -27,6 +27,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ScreenProps } from "../../feature";
 import { FrameHeader, frameLayouts } from "../../frame-header";
+import { isIPad } from "../../ipad/platform.ts";
 import { LoadErrorLine } from "../../load-error";
 import { createUuid } from "../../uuid";
 import { ProjectThreadIssue } from "../projects/thread-issue";
@@ -122,7 +123,7 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
   // The thread whose row body is an editor (01 I-16).
   const [editing, setEditing] = useState<string | null>(null);
   const select = (choice: Selected) => {
-    if (choice.operation === "edit") setEditing(choice.thread.id);
+    if (choice.operation === "edit" && !isIPad()) setEditing(choice.thread.id);
     else setSelected(choice);
   };
   const summary = useQuery({
@@ -364,7 +365,17 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
             saved={!!savedState}
             status={post.isPrivate ? "private" : undefined}
             headerAction={
-              kind === "later" ? (
+              isIPad() && !post.deletedAt ? (
+                <div className="flex items-center gap-1">
+                  {kind === "later" && (
+                    <LaterCompletionButton
+                      completed={savedState === "completed"}
+                      onCompletedChange={finish}
+                    />
+                  )}
+                  <ThreadMore author={author(post).name} />
+                </div>
+              ) : kind === "later" ? (
                 <LaterCompletionButton
                   completed={savedState === "completed"}
                   onCompletedChange={finish}
@@ -394,7 +405,7 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
                       );
                   }}
                 />
-                <ThreadMore />
+                {(!isIPad() || post.deletedAt) && <ThreadMore />}
               </div>
             }
             openLink={

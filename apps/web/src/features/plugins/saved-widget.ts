@@ -1,6 +1,7 @@
 import { pluginCommands, widgetLookup } from "@work-system/protocol/plugins";
 import { z } from "zod";
 import { callCommand } from "../../api.ts";
+import { isIPad } from "../../ipad/platform.ts";
 
 export const savedWidgetReleaseChanged =
   "work-system:saved-widget-release-changed";
@@ -34,6 +35,7 @@ export async function openSavedWidget(
   rpc = callCommand,
 ) {
   signal.throwIfAborted();
+  if (isIPad()) throw Error("This widget is unavailable on iPad.");
   const view = await rpc(pluginCommands.widget, ref, signal);
   signal.throwIfAborted();
   if (view.id !== ref.result || view.resource.uri !== ref.resource)

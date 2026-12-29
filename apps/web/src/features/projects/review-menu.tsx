@@ -32,7 +32,9 @@ export function ReviewMenu({
   project,
   channel,
   actions,
+  review,
 }: {
+  review?: ReactNode;
   p: ScreenProps;
   body?: string;
   state: PullRequest["state"];
@@ -110,6 +112,7 @@ export function ReviewMenu({
             </Button>
           )}
         </nav>
+        {review}
         <DropdownMenu>
           <DropdownMenuTrigger
             render={

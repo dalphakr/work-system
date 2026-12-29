@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CommandError, parseCommandInput } from "../../api.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import { workspaceOrigin } from "../../registered-workspaces.ts";
 import type { WidgetStateStore } from "./widget-state";
 
@@ -38,6 +39,7 @@ export function serverMediaPath(
   ticket: string,
   origins: readonly string[],
   gateway?: string,
+  tablet = false,
 ) {
   const url = new URL(ticket);
   return origins.includes(url.origin) &&
@@ -49,7 +51,10 @@ export function serverMediaPath(
       url.pathname,
     ) ||
       (url.origin === gateway &&
-        /^\/api\/local-media\/[\w-]{43}$/.test(url.pathname)))
+        (tablet
+          ? /^\/api\/local-media\/[a-f0-9]{64}$/
+          : /^\/api\/local-media\/[\w-]{43}$/
+        ).test(url.pathname)))
     ? url.pathname
     : undefined;
 }
@@ -164,9 +169,10 @@ export function mediaSurface(
       const path = serverMediaPath(
         ticket.url,
         [window.location.origin, workspaceOrigin()],
-        file.resourceUri.startsWith("ws-file://")
+        isIPad() || file.resourceUri.startsWith("ws-file://")
           ? window.location.origin
           : undefined,
+        isIPad(),
       );
       if (!path || signal.aborted) return false;
       const expires = Date.parse(ticket.expiresAt);

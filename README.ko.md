@@ -157,7 +157,7 @@ Work System에서 [내 Mac의 파일](https://work-system.dalpha.so/ko/docs/file
 
 ## 업무 기록이 저장되는 곳
 
-대화와 이슈, 리뷰는 [팀이 운영하는 서버](https://work-system.dalpha.so/ko/docs/concepts/ownership/)에 저장됩니다. 파일은 Git과 각자의 Mac에, 표는 PostgreSQL에 남습니다. 로컬 Agent와 나눈 대화는 본인 계정으로 비공개 동기화됩니다. 외부 모델을 사용하면 해당 요청에 필요한 맥락이 모델에 전달됩니다.
+대화와 이슈, 리뷰는 [팀이 운영하는 서버](https://work-system.dalpha.so/ko/docs/concepts/ownership/)에 저장됩니다. 프로젝트 파일은 Git과 각자의 Mac 또는 iPad 작업 폴더에, 표는 PostgreSQL에 남습니다. 로컬 Agent와 나눈 대화는 본인 계정으로 비공개 동기화됩니다. 외부 모델을 사용하면 해당 요청에 필요한 맥락이 모델에 전달됩니다.
 
 ## 시작하기
 
@@ -169,7 +169,9 @@ Work System에서 [내 Mac의 파일](https://work-system.dalpha.so/ko/docs/file
 | 기존 팀에 참여 | [Work System](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg) | [초대 링크를 여세요.](https://work-system.dalpha.so/ko/docs/start/join/) |
 | Linux에서 팀 서버 운영 | [Docker 빌드 아카이브](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-Server-Docker.tar.gz) | [서버를 실행](https://work-system.dalpha.so/ko/docs/hosting/docker/)한 뒤 Mac 앱에서 연결하세요. |
 
-[iPhone 또는 Android 앱을 빌드](apps/mobile/README.md)하고 기존 워크스페이스 주소와 계정으로 로그인하세요. 스레드에 답하고 이슈를 수정하거나 프로젝트 파일과 데이터베이스를 읽을 수 있습니다.
+[iPad 앱](apps/ipad/README.md)에서는 스레드 옆에 파일이나 Structured Data를 열어 편집할 수 있습니다. 컴퓨터에 연결하지 않고 iPad에서 직접 Git 커밋을 만들고 PR을 올릴 수 있습니다.
+
+[iPhone과 Android 앱](apps/mobile/README.md)에서는 비공개 메모를 남기고 스레드에 답하거나 이슈를 수정할 수 있습니다. 프로젝트 파일과 데이터베이스는 읽기 전용입니다. 세 앱 모두 기존 워크스페이스 주소와 계정으로 로그인합니다.
 
 ### 설치 후 첫 작업
 

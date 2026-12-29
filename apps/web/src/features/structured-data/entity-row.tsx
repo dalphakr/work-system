@@ -29,7 +29,7 @@ import { LoadErrorEmpty } from "../../load-error";
 import { locationUrl } from "../../location-url";
 import { usePeople } from "../conversations/data";
 import { postAuthor, threadActivities } from "../conversations/post-author";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { columnKind } from "./column-kind";
 import { useDeviceBranches } from "./data-branch";
 import { EntityHeader } from "./entities";
@@ -104,7 +104,7 @@ export function EntityRowDetails(p: ScreenProps) {
     !!database && branch === "original",
   );
   const waitsForDevice =
-    !!database?.my_role && hasLocalRuntime() && branches.isPending;
+    !!database?.my_role && hasProjectRuntime() && branches.isPending;
   const detail = useQuery({
     queryKey: [
       ...scope,

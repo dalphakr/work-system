@@ -33,6 +33,7 @@ export interface SetupWorkspaceScreenProps {
   error?: SetupWorkspaceError;
   /** Go to sign in, after another request created the owner first (A-05). */
   onGoToSignIn: () => void;
+  onBack?: () => void;
 }
 
 /** Set up your workspace: the first owner of a new server (A-02 to A-05). */
@@ -45,10 +46,11 @@ export function SetupWorkspaceScreen({
   pending,
   error,
   onGoToSignIn,
+  onBack,
 }: SetupWorkspaceScreenProps) {
   if (error === "setup_already_completed") {
     return (
-      <AuthScreen>
+      <AuthScreen onBack={onBack}>
         <AuthCard title="This workspace is already set up.">
           <Button className="w-full" onClick={onGoToSignIn}>
             Go to sign in
@@ -60,7 +62,7 @@ export function SetupWorkspaceScreen({
   const change = (field: keyof SetupWorkspaceValues, value: string) =>
     onValuesChange({ ...values, [field]: value });
   return (
-    <AuthScreen>
+    <AuthScreen onBack={pending ? undefined : onBack}>
       <AuthCard
         title="Set up your workspace"
         description={

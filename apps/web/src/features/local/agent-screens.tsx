@@ -7,8 +7,6 @@ import {
 import { MarkdownEditor } from "@work-system/editor";
 import { MarkdownView } from "@work-system/markdown";
 import { firstLine } from "@work-system/markdown/first-line";
-import { agentRunCommands } from "@work-system/protocol/agent-runs";
-import { aiModelCommands } from "@work-system/protocol/ai-model";
 import {
   localCacheStatus,
   localSetChosenChannelsOutput,
@@ -29,11 +27,7 @@ import { Composer } from "@work-system/ui/patterns/composer/composer";
 import { formatFileSize } from "@work-system/ui/patterns/files/file-format";
 import { ThreadRow } from "@work-system/ui/patterns/thread/thread-row";
 import { AddAgentDialogContent } from "@work-system/ui/screens/ai-models/add-agent-dialog";
-import {
-  AgentsAppMenu,
-  type AgentsAppScreen,
-  AgentsAppTabHeader,
-} from "@work-system/ui/screens/ai-models/agents-app-menu";
+import { AgentsAppTabHeader } from "@work-system/ui/screens/ai-models/agents-app-menu";
 import {
   type AgentsHarness,
   type AgentsScreenContent,
@@ -44,6 +38,7 @@ import {
   type ChooseChannelsContent,
   ChooseChannelsDialogContent,
 } from "@work-system/ui/screens/ai-models/choose-channels-dialog";
+import { ScreenBody } from "@work-system/ui/screens/ai-models/screen-parts";
 import {
   type WorkSystemActionSettings,
   WorkSystemActionsDialogContent,
@@ -57,6 +52,7 @@ import { failureText, notifyFailure } from "../../action-failure";
 import { callCommand } from "../../api";
 import type { ScreenProps, Session, SidebarProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform.ts";
 import { modelListKey } from "../../model-recovery";
 import { noticeRefresh } from "../../notification-delivery";
 import { providerName } from "../account/model-form";
@@ -65,7 +61,7 @@ import { AgentRootBodySkeleton } from "../conversations/agent-root-body";
 import { workspaceConversationLinks } from "../conversations/conversation-link";
 import { Timeline } from "../conversations/timeline";
 import { useData } from "../projects/data";
-import { agentActivityKey } from "./agent-activity-query";
+import { AgentNavigation } from "./agent-navigation";
 import {
   chooseHarnessExecutable,
   hasLocalRuntime,
@@ -199,22 +195,6 @@ export function AgentSidebar({
     ...privateThreadList(session),
     refetchInterval: 3000,
   });
-  const models = useQuery({
-    queryKey: modelListKey(session.workspace.id, session.member.id),
-    queryFn: ({ signal }) => command(aiModelCommands.list, {}, signal),
-    staleTime: 30000,
-    retry: false,
-  });
-  const activeRuns = useQuery({
-    queryKey: [
-      ...agentActivityKey(session.workspace.id, session.member.id),
-      "active",
-    ],
-    queryFn: ({ signal }) =>
-      command(agentRunCommands.list, { state: "active" }, signal),
-    refetchInterval: 10000,
-    retry: false,
-  });
   const rootBodies = useQuery({
     queryKey: ["agent-root-bodies", session.workspace.id, session.member.id],
     queryFn: ({ signal }) => command(conversations.listAgentRoots, {}, signal),
@@ -234,38 +214,13 @@ export function AgentSidebar({
     rootBodies.data?.threads.map(({ id, body }) => [id, body]),
   );
   usePrivateSync(session);
-  const needsAttentionCount = (models.data?.models ?? []).filter(
-    (m) => m.status === "needs_attention",
-  ).length;
-  // 04 화면(AI Models & Agents 앱 사이드바): count each run waiting for approval or answer once.
-  const waitingRunCount = (activeRuns.data?.runs ?? []).filter(
-    (r) =>
-      r.state === "waiting_approval" ||
-      r.state === "waiting_input" ||
-      r.pendingApprovals > 0 ||
-      r.pendingInputs > 0,
-  ).length;
-  const selected: AgentsAppScreen | undefined =
-    location.kind === "agents"
-      ? "agents"
-      : location.kind === "workspace-models"
-        ? "models"
-        : location.kind === "agent-activity"
-          ? "activity"
-          : undefined;
-  function openScreen(screen: AgentsAppScreen) {
-    if (screen === "agents") navigate({ kind: "agents", title: "Agents" });
-    else if (screen === "models")
-      navigate({ kind: "workspace-models", title: "Models" });
-    else navigate({ kind: "agent-activity", title: "Activity" });
-  }
   return (
     <>
-      <AgentsAppMenu
-        selected={selected}
-        waitingRunCount={waitingRunCount}
-        needsAttentionCount={needsAttentionCount}
-        onSelect={openScreen}
+      <AgentNavigation
+        session={session}
+        command={command}
+        location={location}
+        navigate={navigate}
       />
       {!!threads.data?.length && (
         <>
@@ -778,7 +733,33 @@ const addedDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 /** The Agents screen of the AI Models & Agents app (v0.1 04, 화면). */
-export function AgentSettings({ session, placement, command }: ScreenProps) {
+export function AgentSettings(props: ScreenProps) {
+  if (!isIPad()) return <DeviceAgentSettings {...props} />;
+  const layout =
+    props.placement === "drawer"
+      ? "drawer"
+      : props.placement === "floating"
+        ? "narrow"
+        : "wide";
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-ipad-cloud="">
+      <AgentsAppTabHeader layout={layout} screen="agents" />
+      <ScreenBody
+        size={
+          layout === "narrow"
+            ? "floating"
+            : props.placement === "split" || layout === "drawer"
+              ? "compact"
+              : "standard"
+        }
+      >
+        <CloudAgents session={props.session} command={props.command} />
+      </ScreenBody>
+    </div>
+  );
+}
+
+function DeviceAgentSettings({ session, placement, command }: ScreenProps) {
   const client = useQueryClient();
   const notify = useFailureNotice();
   const { query: registrations, update } = useAgentRegistrations(session);
@@ -1184,12 +1165,28 @@ export function AgentSettings({ session, placement, command }: ScreenProps) {
     </>
   );
 }
+// Restored desktop addresses must go through the current member's server
+// thread read on iPad. Never attempt to read or resume a device session.
+function SharedAgentThread(p: ScreenProps) {
+  return <Timeline {...p} location={{ ...p.location, kind: "thread" }} />;
+}
+
 export function AgentThread(p: ScreenProps) {
+  return isIPad() ? <SharedAgentThread {...p} /> : <DeviceAgentThread {...p} />;
+}
+function DeviceAgentThread(p: ScreenProps) {
   usePrivateSync(p.session);
   return <Timeline {...p} />;
 }
 
-export function CachedThread({ session, location, navigate }: ScreenProps) {
+export function CachedThread(p: ScreenProps) {
+  return isIPad() ? (
+    <SharedAgentThread {...p} />
+  ) : (
+    <DeviceCachedThread {...p} />
+  );
+}
+function DeviceCachedThread({ session, location, navigate }: ScreenProps) {
   const read = useQuery({
     queryKey: [
       "cached-agent",

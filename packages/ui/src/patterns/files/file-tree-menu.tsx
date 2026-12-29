@@ -19,6 +19,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@work-system/ui/components/ui/tooltip";
+import { useDeviceFileLabels } from "@work-system/ui/patterns/files/device-labels";
 import {
   OpenPlacementMenu,
   placementMenuActions,
@@ -162,6 +163,7 @@ function FileMenuItems({
   Item: (props: MenuItemProps) => ReactNode;
   Separator: (props: { className?: string }) => ReactNode;
 }) {
+  const labels = useDeviceFileLabels();
   const runtimeDisconnected = client === "runtime-disconnected";
   const local = source === "local";
 
@@ -280,7 +282,7 @@ function FileMenuItems({
         <Separator />
         {item("copy-path", "Copy path")}
         {fileOperation("rename", "Rename")}
-        {local && item("reveal-in-finder", "Reveal in Finder")}
+        {local && item("reveal-in-finder", labels.reveal)}
         {item("open-on-github", "Open on GitHub")}
         <Separator />
         {fileOperation("delete", "Delete…", "destructive")}
@@ -310,8 +312,8 @@ function FileMenuItems({
       {documentItems}
       <Separator />
       {fileOperation("rename", "Rename")}
-      {local && item("reveal-in-finder", "Reveal in Finder")}
-      {local && item("open-in-default-app", "Open in default app")}
+      {local && item("reveal-in-finder", labels.reveal)}
+      {local && item("open-in-default-app", labels.preview)}
       {item("open-on-github", "Open on GitHub")}
       <Separator />
       {fileOperation("delete", "Delete…", "destructive")}

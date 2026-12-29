@@ -11,7 +11,7 @@ import {
 } from "react";
 import { host } from "./bridge";
 import { controls } from "./commands";
-import { useFileMenu } from "./file-menu";
+import { tabletReader, useFileMenu } from "./file-menu";
 import { Find, type Match } from "./find";
 import {
   firstPage,
@@ -109,7 +109,8 @@ export function Reader({ doc, requested, name, onError }: DocumentProps) {
     thumbnails: initial?.thumbnails,
   });
   const { ref, size } = useViewport();
-  const narrow = size.frame < 800;
+  const [tablet] = useState(tabletReader);
+  const narrow = tablet || size.frame < 800;
   const thumbnails = settings.thumbnails ?? !narrow;
   const [finding, setFinding] = useState(false);
   const [current, setCurrent] = useState(
@@ -258,7 +259,7 @@ export function Reader({ doc, requested, name, onError }: DocumentProps) {
     zoomBy: (direction) => change({ zoom: stepZoom(percent, direction) }),
     find: () => setFinding((old) => !old),
   });
-  const menu = useFileMenu(doc, name, tools, size.frame);
+  const menu = useFileMenu(doc, name, tools, size.frame, tablet);
   const turns = useRef(0);
   const wheel = useEffectEvent((event: WheelEvent) => {
     const target = ref.current;
@@ -336,6 +337,7 @@ export function Reader({ doc, requested, name, onError }: DocumentProps) {
       />
       <div
         data-slot="file-pdf"
+        data-reader={tablet ? "ipad" : undefined}
         className="relative flex min-h-0 min-w-0 flex-1"
       >
         <p className="sr-only" aria-live="polite">

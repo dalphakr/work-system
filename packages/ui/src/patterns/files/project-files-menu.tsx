@@ -6,6 +6,12 @@ import {
 
 import { Button } from "@work-system/ui/components/ui/button";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@work-system/ui/components/ui/dropdown-menu";
+import {
   Empty,
   EmptyContent,
   EmptyDescription,
@@ -26,8 +32,11 @@ import {
 import { cn } from "@work-system/ui/lib/utils";
 import { RetryButton } from "@work-system/ui/patterns/feedback/retry-button";
 import {
+  EllipsisVerticalIcon,
   FilePlusIcon,
+  FolderOpenIcon,
   FolderPlusIcon,
+  GitBranchIcon,
   LockIcon,
   type LucideIcon,
   PlusIcon,
@@ -67,6 +76,7 @@ export type ProjectFilesMenuProps = Omit<
     projectId: string;
     client: FilesClient;
     onOpenSettings?: () => void;
+    onOpenRepository?: () => void;
     state: ProjectFilesState;
     /** Paths of the tree. See FileTree. */
     paths: readonly string[];
@@ -116,6 +126,7 @@ export function ProjectFilesMenu({
   onSelectIssue,
   onSelectDefaultBranch,
   onOpenSettings,
+  onOpenRepository,
   state,
   paths,
   changes,
@@ -143,7 +154,13 @@ export function ProjectFilesMenu({
       >
         {skeletonWidths.map((width, index) => (
           // Fixed placeholder rows that never reorder.
-          <div key={index} className="flex h-8 items-center gap-2 px-2">
+          <div
+            key={index}
+            className={cn(
+              "flex items-center gap-2 px-2",
+              treeProps.tablet ? "h-11" : "h-8",
+            )}
+          >
             <Skeleton className="size-4" />
             <Skeleton className={`h-4 ${width}`} />
           </div>
@@ -277,18 +294,62 @@ export function ProjectFilesMenu({
             runtimeDisconnected={client === "runtime-disconnected"}
             onClick={() => runRootAction("new-file")}
           />
-          <SourceButton
-            label="New folder"
-            icon={FolderPlusIcon}
-            runtimeDisconnected={client === "runtime-disconnected"}
-            onClick={() => runRootAction("new-folder")}
-          />
-          <SourceButton
-            label="Refresh"
-            icon={RefreshCwIcon}
-            runtimeDisconnected={false}
-            onClick={() => runRootAction("refresh")}
-          />
+          {treeProps.tablet ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label="Folder actions"
+                render={
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-11 text-muted-foreground"
+                  />
+                }
+              >
+                <EllipsisVerticalIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="right" align="start" className="w-64">
+                {onOpenRepository && (
+                  <DropdownMenuItem onClick={onOpenRepository}>
+                    <GitBranchIcon />
+                    Git · Changes and commits
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                  disabled={client === "runtime-disconnected"}
+                  onClick={() => runRootAction("new-folder")}
+                >
+                  <FolderPlusIcon />
+                  New folder…
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => runRootAction("refresh")}>
+                  <RefreshCwIcon />
+                  Refresh
+                </DropdownMenuItem>
+                {onLinkFolder && (
+                  <DropdownMenuItem onClick={onLinkFolder}>
+                    <FolderOpenIcon />
+                    {remote ? "Link local folder…" : "Change folder…"}
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <>
+              <SourceButton
+                label="New folder"
+                icon={FolderPlusIcon}
+                runtimeDisconnected={client === "runtime-disconnected"}
+                onClick={() => runRootAction("new-folder")}
+              />
+              <SourceButton
+                label="Refresh"
+                icon={RefreshCwIcon}
+                runtimeDisconnected={false}
+                onClick={() => runRootAction("refresh")}
+              />
+            </>
+          )}
         </span>
       </div>
       <div className="shrink-0 px-2 pt-1 pb-2">

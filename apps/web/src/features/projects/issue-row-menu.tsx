@@ -19,7 +19,7 @@ import { useFramePlacement } from "../../frame-header";
 import { useFrameToastManager } from "../../frame-toast";
 import { locationUrl } from "../../location-url";
 import { acceptsRowShortcut } from "../conversations/row-shortcuts";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { useData } from "./data";
 import { IssueDueDatePopoverContent } from "./issue-due-picker";
 import { useThreadIssueRemoval } from "./issue-removal";
@@ -231,7 +231,7 @@ export function useIssueRowMenu(
         setTarget({ id: issue.identifier, rect: row.getBoundingClientRect() });
       handleIssueShortcut(event, row, {
         current:
-          hasLocalRuntime() &&
+          hasProjectRuntime() &&
           issue.status !== "completed" &&
           issue.status !== "closed" &&
           !isCurrent(issue)
@@ -282,7 +282,7 @@ export function useIssueRowMenu(
           assigneeMenu={rowCanEdit ? dynamicAssigneeMenu(issue) : undefined}
           branchToSwitch={
             rowCanEdit &&
-            hasLocalRuntime() &&
+            hasProjectRuntime() &&
             open &&
             !isCurrent(issue) &&
             (item.id !== target?.id || targetWritable)

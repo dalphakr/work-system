@@ -118,6 +118,11 @@ import { FrameHosts, FrameSlot, frameHosts, MountedFrames } from "./frame-host";
 import { FrameNotices, FrameToast } from "./frame-toast";
 import { historyAccessOf, historySteps } from "./history-access";
 import {
+  selectedPaneLayout,
+  useTabletLayout,
+  watchTabletEdges,
+} from "./ipad/shell";
+import {
   activeTab,
   blank,
   clearHistory,
@@ -307,19 +312,25 @@ export function Workspace({
       ),
     [],
   );
-  const [narrow, setNarrow] = useState(
+  const tab = activeTab(state);
+  const tablet = useTabletLayout(tab.panes.length === 2);
+  const [narrowWindow, setNarrow] = useState(
     () => window.matchMedia(narrowSidebar).matches,
   );
   const [sidebarDrawer, setSidebarDrawer] = useState(false);
-  const [railFits, setRailFits] = useState(
+  const [windowFitsRail, setRailFits] = useState(
     () => window.matchMedia(roomForRail).matches,
   );
   const [peek, setPeek] = useState<{ app?: string; sticky?: boolean }>();
+  const tabletMode = !!tablet;
+  const narrow = tablet?.narrow ?? narrowWindow;
+  const railFits = tablet?.railFits ?? windowFitsRail;
   const sidebarPreview = !!peek;
   const hasRail = railFits && (narrow || state.collapsed);
   const overSidebarToggle = useRef(false);
   const suppressSidebarPreview = useRef(false);
   useLayoutEffect(() => {
+    if (tabletMode) return;
     const query = window.matchMedia(narrowSidebar);
     const rail = window.matchMedia(roomForRail);
     const change = () => {
@@ -335,9 +346,18 @@ export function Workspace({
       query.removeEventListener("change", change);
       rail.removeEventListener("change", change);
     };
-  }, []);
+  }, [tabletMode]);
+  useLayoutEffect(() => {
+    if (!tabletMode) return;
+    setSidebarDrawer(false);
+    setPeek(undefined);
+    suppressSidebarPreview.current = overSidebarToggle.current;
+  }, [tabletMode, narrow, railFits]);
   const overlayOpen = sidebarPreview || (narrow && sidebarDrawer);
   const sidebarCollapsed = !overlayOpen && (narrow || state.collapsed);
+  const tabletCover =
+    tabletMode && (sidebarDrawer || !!peek?.sticky) && overlayOpen;
+  const blockMain = tablet ? tabletCover : narrow && sidebarDrawer;
   const revealSidebar = useCallback(() => {
     setPeek(undefined);
     if (narrow) setSidebarDrawer(true);
@@ -347,6 +367,10 @@ export function Workspace({
       });
   }, [edit, narrow]);
   function toggleSidebar() {
+    if (tabletCover) {
+      dismissSidebarDrawer();
+      return;
+    }
     if (sidebarCollapsed || sidebarPreview) {
       revealSidebar();
       return;
@@ -369,7 +393,7 @@ export function Workspace({
     app: string,
     event: ReactPointerEvent<HTMLButtonElement>,
   ) {
-    if (!canPreview(event) || event.buttons) return;
+    if (tabletCover || !canPreview(event) || event.buttons) return;
     setPeek({ app, sticky: peek?.sticky });
   }
   function leaveSidebarToggle() {
@@ -492,7 +516,6 @@ export function Workspace({
   const DialogScreen = screens.find(
     (screen) => screen.kind === screenDialog?.location.kind,
   )?.component;
-  const tab = activeTab(state);
   const [hosts] = useState(frameHosts);
   const retained = useRef(new Set<string>());
   const floatingRects = useRef(new Map<string, FloatingRect>());
@@ -789,6 +812,9 @@ export function Workspace({
   useEffect(() => {
     document.title = documentTitle;
   }, [documentTitle]);
+  useLayoutEffect(() => {
+    if (tabletMode) return watchTabletEdges();
+  }, [tabletMode, sidebarCollapsed, modal, settingsSection, vertical]);
   const topTabs = useRef<HTMLDivElement>(null);
   const floatingTabs = useRef<HTMLDivElement>(null);
   const selectedMain = activeTab(state).selected;
@@ -826,6 +852,20 @@ export function Workspace({
     return () =>
       window.removeEventListener("work-system:horizontal-tabs", horizontal);
   }, []);
+  const keyboardNewTab = useRef(false);
+  useLayoutEffect(() => {
+    if (!keyboardNewTab.current) return;
+    keyboardNewTab.current = false;
+    // The frame portal mounts after the workspace places its host.
+    const frame = requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLInputElement>(
+          `[data-frame="${CSS.escape(state.focus)}"] [data-slot="new-tab-screen"] input`,
+        )
+        ?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [state.focus]);
   const [verticalFocus, requestVerticalFocus] = useState(0);
   useLayoutEffect(() => {
     if (!verticalFocus) return;
@@ -906,8 +946,11 @@ export function Workspace({
     report,
     dismissSidebarDrawer,
   );
-  const unread = useNotificationDelivery(session, state, report);
-  const hiddenUnread = unreadFrames(state, unread);
+  const visibleLayout = tablet?.singlePane
+    ? selectedPaneLayout(state, tab)
+    : state;
+  const unread = useNotificationDelivery(session, visibleLayout, report);
+  const hiddenUnread = unreadFrames(visibleLayout, unread);
   const registrations = useRegistrations(session);
   function report(cause: unknown) {
     setError(cause instanceof Error ? cause.message : "The action failed.");
@@ -936,7 +979,12 @@ export function Workspace({
   }
   // 6-c: the listener is added once. It reads the latest state through the Effect Event.
   const keyboard = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || modal) return;
+    if (
+      event.defaultPrevented ||
+      modal ||
+      (tablet && (event.isComposing || event.keyCode === 229))
+    )
+      return;
     const web = event.ctrlKey && event.altKey;
     const mod = event.metaKey || web;
     const key = event.key.toLowerCase(),
@@ -1001,8 +1049,10 @@ export function Workspace({
       code === "KeyT"
     )
       focusVerticalTabs();
-    else if (mod && code === "KeyT") edit(event.shiftKey ? reopen : newTab);
-    else if (mod && code === "KeyW") closeFrame(state.focus);
+    else if (mod && code === "KeyT") {
+      keyboardNewTab.current = tabletMode && !event.shiftKey;
+      edit(event.shiftKey ? reopen : newTab);
+    } else if (mod && code === "KeyW") closeFrame(state.focus);
     else if (mod && code === "Backslash") {
       toggleSidebar();
       if (narrow) focusSidebarToggle();
@@ -1384,11 +1434,12 @@ export function Workspace({
           {mode === "horizontal" ? (
             <div ref={topTabs} data-tab-scroll="" className="ws-tab-scroll">
               {items}
+              {tablet && add}
             </div>
           ) : (
             items
           )}
-          {mode === "horizontal" && add}
+          {!tablet && mode === "horizontal" && add}
         </ContextMenuTrigger>
         <ContextMenuContent>
           <TabListMenuItems
@@ -1492,6 +1543,9 @@ export function Workspace({
       data-sidebar-overlay={narrow || undefined}
       data-sidebar-rail={hasRail || undefined}
       data-sidebar-cover={narrow || sidebarPreview || undefined}
+      data-tablet-cover={tabletCover || undefined}
+      data-tablet-layout={tablet && (tablet.columns ? "columns" : "stack")}
+      data-tablet-single={tablet?.singlePane || undefined}
       {...drag.handlers}
       data-dragging={!!drag.preview || undefined}
     >
@@ -1528,12 +1582,16 @@ export function Workspace({
         sidebarMode={sidebarMode}
         state={state}
         collapsed={sidebarCollapsed}
-        rail={hasRail && !sidebarDrawer}
+        tablet={tablet}
+        rail={hasRail && (!!tablet || !sidebarDrawer)}
         previewApp={peek?.app}
         onPreviewApp={previewApp}
-        onKeepApp={(app) => setPeek({ app, sticky: true })}
+        onKeepApp={(app) => {
+          if (tabletCover && peek?.app === app) dismissSidebarDrawer();
+          else setPeek({ app, sticky: true });
+        }}
         narrow={narrow}
-        preview={sidebarPreview}
+        preview={sidebarPreview && !tabletCover}
         reveal={revealSidebar}
         onToggle={toggleSidebar}
         onTogglePointerEnter={previewSidebar}
@@ -1569,7 +1627,7 @@ export function Workspace({
           void signOutOfWorkspace(session, onSignOut).catch(report)
         }
       />
-      {overlayOpen && (
+      {overlayOpen && (!tablet || tabletCover) && (
         <button
           type="button"
           aria-label="Dismiss sidebar"
@@ -1579,14 +1637,14 @@ export function Workspace({
         />
       )}
       {nativeRelease.screen && (
-        <main className="ws-main" inert={narrow && sidebarDrawer}>
+        <main className="ws-main" inert={blockMain}>
           <WorkspaceUpdateScreen {...nativeRelease.screen} />
         </main>
       )}
       <main
         className="ws-main"
         hidden={!!nativeRelease.screen}
-        inert={narrow && sidebarDrawer}
+        inert={blockMain}
         style={nativeRelease.screen ? { display: "none" } : undefined}
       >
         <div className={`ws-top ${vertical ? "is-vertical" : ""}`}>
@@ -1595,11 +1653,14 @@ export function Workspace({
         <div className="ws-panes">
           {mountedPanes.map((id) => (
             <Pane
-              hidden={!tab.panes.includes(id)}
+              hidden={
+                !tab.panes.includes(id) ||
+                (!!tablet?.singlePane && tab.selected !== id)
+              }
               key={id}
               index={tab.panes.indexOf(id)}
               ratio={tab.ratio}
-              split={tab.panes.length === 2}
+              split={tab.panes.length === 2 && !tablet?.singlePane}
               frameId={id}
               displacesDrawer={tab.panes.some(
                 (p) =>
@@ -1859,7 +1920,7 @@ function Pane({
 }) {
   return (
     <>
-      {!hidden && index === 1 && (
+      {!hidden && split && index === 1 && (
         <button
           type="button"
           className="ws-divider"

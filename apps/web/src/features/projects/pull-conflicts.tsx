@@ -28,7 +28,7 @@ import type { ScreenProps } from "../../feature";
 import { FrameHeader } from "../../frame-header";
 import { useFrameToastManager } from "../../frame-toast";
 import {
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
 } from "../local/client";
@@ -90,7 +90,7 @@ function useBaseMerge(p: ScreenProps, pr: MergePull | undefined) {
   const member = p.session.member.id;
   const state = useQuery({
     queryKey: key,
-    enabled: hasLocalRuntime() && Boolean(pr),
+    enabled: hasProjectRuntime() && Boolean(pr),
     retry: false,
     queryFn: async () =>
       mergeSchema.parse(
@@ -141,7 +141,7 @@ function useConflictLocalStatus(
 ) {
   return useQuery({
     queryKey: [...projectKey(p), "conflict-local-status", projectId],
-    enabled: enabled && hasLocalRuntime(),
+    enabled: enabled && hasProjectRuntime(),
     queryFn: async () =>
       status.parse(
         await localCommand("local.getStatus", {
@@ -166,12 +166,12 @@ export function ResolveConflictsButton({
   const { state, start } = useBaseMerge(p, pr);
   const notices = useFrameToastManager();
   const local = useConflictLocalStatus(p, pr.projectId, writable);
-  const needsFolder = hasLocalRuntime() && missingLocalFolder(local.error);
+  const needsFolder = hasProjectRuntime() && missingLocalFolder(local.error);
   const issueId = pr.title?.match(/^[A-Z][A-Z0-9]*-\d+/)?.[0];
   const currentBranch = local.data?.branch || pr.baseBranch;
   const reason = !writable
     ? "Write access to this project is unavailable."
-    : !hasLocalRuntime()
+    : !hasProjectRuntime()
       ? "Link a local folder to open a pull request"
       : needsFolder
         ? undefined
@@ -236,7 +236,7 @@ export function PullConflicts(p: ScreenProps) {
     p,
     projectCommands.get,
     { projectId },
-    !!projectId && hasLocalRuntime(),
+    !!projectId && hasProjectRuntime(),
   );
   const writable =
     project.isSuccess &&
@@ -269,7 +269,7 @@ export function PullConflicts(p: ScreenProps) {
     );
   const returnToPull =
     pr.isSuccess &&
-    (!hasLocalRuntime() ||
+    (!hasProjectRuntime() ||
       (unavailable &&
         !needsFolder &&
         (!missingLocalFolder(state.error) || project.isFetched)) ||

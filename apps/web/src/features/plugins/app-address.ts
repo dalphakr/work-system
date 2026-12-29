@@ -1,6 +1,7 @@
 import { pluginName } from "@work-system/protocol/plugins";
 import { z } from "zod";
 import type { ScreenLocation } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
 import {
   decodePlugin,
   decodePluginDetails,
@@ -12,12 +13,23 @@ import {
 // before the catalog loads, so an unknown name opens this pending kind until
 // the history check finds the installation.
 export const pluginAppKind = "plugin-app";
-const appAddress = z.object({
-  name: pluginName,
-  entrypoint: z.enum(["global", "thread", "details"]),
-  path: z.string().startsWith("/").max(2048).optional(),
-  threadId: z.string().min(1).max(256).optional(),
-});
+const appAddress = z
+  .object({
+    name: pluginName,
+    entrypoint: z.enum(["global", "thread", "details"]),
+    path: z.string().startsWith("/").max(2048).optional(),
+    threadId: z.string().min(1).max(256).optional(),
+  })
+  .refine(
+    (app) =>
+      !isIPad() ||
+      (!app.threadId &&
+        app.entrypoint !== "thread" &&
+        (!app.path || app.path === "/") &&
+        /^(?:markdown|text-editor|pdf|media|work-system-(?:markdown|text-editor|pdf|media)(?:-[0-9]+)?)$/.test(
+          app.name,
+        )),
+  );
 export type AppAddress = z.output<typeof appAddress>;
 
 const namesById = new Map<string, string>();

@@ -15,6 +15,7 @@ import type { ScreenLocation, ScreenProps } from "../../feature";
 import { useFramePlacement } from "../../frame-header";
 import { useFrameToastManager } from "../../frame-toast";
 import { historyAccessChanged } from "../../history-access";
+import { WorkspaceSaveBlocked } from "../../ipad/workspace-save-blocked";
 import { LocationLink } from "../../location-link";
 import { locationUrl } from "../../location-url";
 import { workspaceOrigins } from "../../registered-workspaces";
@@ -135,6 +136,7 @@ function UnverifiedWorkspaceLink({
   navigate: Access["navigate"];
   link: ReactNode;
 }) {
+  const toast = useFrameToastManager();
   return (
     <a
       href={href}
@@ -159,7 +161,11 @@ function UnverifiedWorkspaceLink({
               window.open(href, "_blank", "noopener,noreferrer");
             }
           })
-          .catch(() => {
+          .catch((error) => {
+            if (error instanceof WorkspaceSaveBlocked) {
+              toast?.add({ type: "error", title: error.message });
+              return;
+            }
             window.open(href, "_blank", "noopener,noreferrer");
           });
       }}

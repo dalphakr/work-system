@@ -40,6 +40,7 @@ export function mountEditor(
   events: Events,
 ) {
   const language = languageOf(file.name);
+  const tablet = node.dataset.reader === "ipad";
   let source = initial.text;
   let updating = false;
   let writable = false;
@@ -68,7 +69,7 @@ export function mountEditor(
     ...prefs,
     lineNumbersMinChars: 3,
     glyphMargin: false,
-    showFoldingControls: "mouseover",
+    showFoldingControls: tablet ? "always" : "mouseover",
     minimap: {
       ...prefs.minimap,
       side: "right",
@@ -119,6 +120,14 @@ export function mountEditor(
     find: { addExtraSpaceOnTop: false, seedSearchStringFromSelection: "never" },
     scrollBeyondLastColumn: 2,
   });
+  if (tablet) {
+    // The native keyboard resizes the guest after the tap, without a cursor event.
+    view.onDidLayoutChange(() => {
+      const cursor = view.getPosition();
+      if (cursor && view.hasTextFocus())
+        view.revealPosition(cursor, editor.ScrollType.Immediate);
+    });
+  }
   const model = view.getModel();
   if (!model) throw new Error("Missing text model.");
   const highlight = view.createDecorationsCollection();

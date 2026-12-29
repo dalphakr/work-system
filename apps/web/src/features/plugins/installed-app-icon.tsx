@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { callCommand } from "../../api";
 import type { ScreenLocation, Session } from "../../feature";
 import { fileAddressOf } from "../../file-route";
+import { isIPad } from "../../ipad/platform.ts";
 import type { FileTypeChoice } from "../local/dev-file-types";
 import { fileViewer } from "../local/file-opening";
 import { catalogKey, useInstalledCatalog } from "./catalog-data";
@@ -17,6 +18,7 @@ import {
   readFileTabIcon,
 } from "./file-tab-icon";
 import type { PluginItem, Source } from "./gateway";
+import { iPadRequest } from "./ipad-gateway.ts";
 import { decodePlugin } from "./location";
 import { PluginImage } from "./plugin-image";
 
@@ -31,12 +33,16 @@ function InstallationImage({ session, plugin, fallback, tab }: IconProps) {
   const { id: pluginId, activeReleaseId: releaseId } = plugin;
   const image = useQuery({
     queryKey: [...catalogKey(session), "app-icon", pluginId, releaseId],
-    queryFn: ({ signal }) =>
-      callCommand(
-        pluginCommands.installationIcon,
-        { pluginId, releaseId, expectedMemberId: session.member.id },
-        signal,
-      ),
+    queryFn: ({ signal }) => {
+      const input = {
+        pluginId,
+        releaseId,
+        expectedMemberId: session.member.id,
+      };
+      return isIPad()
+        ? iPadRequest(pluginCommands.installationIcon, input, signal)
+        : callCommand(pluginCommands.installationIcon, input, signal);
+    },
     staleTime: Infinity,
   });
   return image.isSuccess && image.data ? (

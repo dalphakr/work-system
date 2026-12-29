@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { MarkdownEditor } from "@work-system/editor";
 import { MarkdownView } from "@work-system/markdown";
 import { conversationCommands } from "@work-system/protocol/conversations";
@@ -26,18 +27,18 @@ import {
 } from "@work-system/ui/components/ui/dialog";
 import { Textarea } from "@work-system/ui/components/ui/textarea";
 import { ComposerReviewAction } from "@work-system/ui/patterns/composer/composer-context";
-import {
-  MakePublicDialog,
-  type MakePublicScope,
-} from "@work-system/ui/patterns/thread/make-public-dialog";
+import { MakePublicDialog } from "@work-system/ui/patterns/thread/make-public-dialog";
 import type { ThreadSize } from "@work-system/ui/patterns/thread/thread-parts";
 import { ThreadRow } from "@work-system/ui/patterns/thread/thread-row";
 import { useState } from "react";
 import type { ScreenProps } from "../../feature";
+import { isIPad } from "../../ipad/platform";
 import { LoadErrorEmpty } from "../../load-error";
+import { useConfirmedPublication } from "../conversations/confirmed-publication";
 import { workspaceConversationLinks } from "../conversations/conversation-link";
+import { PublicationReopen } from "../conversations/publication-reopen";
 import { postTimestamp } from "../timestamps";
-import { useAction, useData } from "./data";
+import { projectKey, useAction, useData } from "./data";
 
 type Action = "edit" | "delete" | "publish";
 const resultLabel = {
@@ -173,9 +174,13 @@ function ReviewDialog({
   const [comments, setComments] = useState(original.comments);
   const [dataComments, setDataComments] = useState(original.dataComments);
   const [verdict, setVerdict] = useState(original.verdict);
-  const [scope, setScope] = useState<MakePublicScope>("thread_only");
-  const [includeWorkLogs, setIncludeWorkLogs] = useState(true);
   const mutation = useAction(p);
+  const client = useQueryClient();
+  const publication = useConfirmedPublication(
+    p,
+    action === "publish" ? `${original.id}:${original.version}` : undefined,
+  );
+  const { scope, setScope, includeWorkLogs, setIncludeWorkLogs } = publication;
   const thread = useData(
     p,
     conversationCommands.getThread,
@@ -193,9 +198,31 @@ function ReviewDialog({
     if (!mutation.isPending) mutation.mutate(fn, { onSuccess: close });
   }
   const onOpenChange = (open: boolean) => {
-    if (!open && !mutation.isPending) close();
+    if (!open && !mutation.isPending && !publication.busy()) {
+      publication.forget();
+      close();
+    }
   };
   if (action === "publish") {
+    if (publication.stale)
+      return (
+        <PublicationReopen
+          publication={publication}
+          title="Submit this review?"
+          action="Submit review"
+          close={close}
+          refresh={async (signal) => {
+            const fresh = await p.command(
+              c.get,
+              { id: original.id, pullId: original.pullId },
+              signal,
+            );
+            if (fresh.version !== original.version)
+              throw Error("The review changed.");
+            await thread.refetch({ throwOnError: true });
+          }}
+        />
+      );
     if (!thread.data || thread.error)
       return (
         <Dialog open onOpenChange={onOpenChange}>
@@ -223,6 +250,13 @@ function ReviewDialog({
           </DialogContent>
         </Dialog>
       );
+    const count = Math.max(
+      0,
+      thread.data.privateReplyCount -
+        original.comments.length -
+        (original.dataComments?.length ?? 0),
+    );
+    const effectiveScope = isIPad() && !count ? "thread_only" : scope;
     const isAiThread =
       !!thread.data.thread.agentPostKind || !!thread.data.thread.authorAgent;
     return (
@@ -249,26 +283,33 @@ function ReviewDialog({
               }
             : undefined
         }
-        privateReplyCount={Math.max(
-          0,
-          thread.data.privateReplyCount -
-            original.comments.length -
-            (original.dataComments?.length ?? 0),
-        )}
+        privateReplyCount={count}
+        waitingToSync={publication.offline}
         error={
-          error ? { step: "Couldn't submit review", reason: error } : undefined
+          publication.error
+            ? { step: "Couldn't submit review", reason: publication.error }
+            : undefined
         }
-        publishing={mutation.isPending}
+        publishing={publication.pending || (isIPad() && thread.isFetching)}
         onConfirm={() =>
-          run(() =>
-            p.command(c.publish, {
-              ...ref,
-              scope,
-              includeWorkLogs:
-                isAiThread && scope === "with_replies"
-                  ? includeWorkLogs
-                  : false,
-            }),
+          publication.confirm(
+            (signal) =>
+              p.command(
+                c.publish,
+                {
+                  ...ref,
+                  scope: effectiveScope,
+                  includeWorkLogs:
+                    isAiThread &&
+                    effectiveScope === "with_replies" &&
+                    includeWorkLogs,
+                },
+                signal,
+              ),
+            async () => {
+              await client.invalidateQueries({ queryKey: projectKey(p) });
+              close();
+            },
           )
         }
       />

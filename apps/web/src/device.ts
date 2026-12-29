@@ -1,3 +1,4 @@
+import { isIPad } from "./ipad/platform.ts";
 export async function deviceInput(
   name: string,
   input: unknown,
@@ -9,6 +10,8 @@ export async function deviceInput(
     typeof input !== "object"
   )
     return input;
+  if (isIPad())
+    return { ...input, client: "desktop", deviceName: "Work System on iPad" };
   const local = window.workSystemLocal;
   let deviceName = "Work System on macOS";
   if (

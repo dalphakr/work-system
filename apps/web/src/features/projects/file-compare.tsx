@@ -28,7 +28,7 @@ import {
 } from "../../frame-header";
 import { useFrameToastManager } from "../../frame-toast";
 import { FrameNavigation } from "../../location-link";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { useFileActions } from "../local/file-actions";
 import { useFileComments } from "../local/file-comment-state";
 import { fileProjectQuery, fileTreeQuery } from "../local/file-data";
@@ -149,7 +149,7 @@ function FileCompare({
         sourceOf(row) === address.view.source,
     ) ?? defaultType;
 
-  if (working && !hasLocalRuntime())
+  if (working && !hasProjectRuntime())
     return (
       <p role="alert">Open this change on the device with its local folder.</p>
     );

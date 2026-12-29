@@ -1,5 +1,6 @@
 import { pluginCommands } from "@work-system/protocol/plugins";
 import { z } from "zod";
+import { isIPad } from "../../ipad/platform.ts";
 import { localCommand } from "../local/client.ts";
 
 const id = z.string().min(1);
@@ -27,6 +28,7 @@ export async function listDevWidgets(
   signal: AbortSignal,
   rpc = localCommand,
 ) {
+  if (isIPad()) return [];
   const reply = await rpc("local.plugin.listDevWidgets", scope);
   signal.throwIfAborted();
   return list.parse(reply).widgets;
@@ -38,6 +40,7 @@ export async function openDevWidget(
   rpc = localCommand,
 ) {
   signal.throwIfAborted();
+  if (isIPad()) throw Error("This widget is unavailable on iPad.");
   const reply = await rpc("local.plugin.openDevWidget", {
     ...scope,
     id: widget.id,

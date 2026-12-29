@@ -12,7 +12,11 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@work-system/ui/components/ui/context-menu";
-import { DropdownMenuItem } from "@work-system/ui/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@work-system/ui/components/ui/dropdown-menu";
 import {
   Empty,
   EmptyDescription,
@@ -40,6 +44,7 @@ import {
 import {
   CircleAlertIcon,
   CircleOffIcon,
+  EllipsisVerticalIcon,
   FolderOpenIcon,
   InfoIcon,
   PinIcon,
@@ -48,7 +53,7 @@ import {
   PowerIcon,
   Trash2Icon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { createContext, type ReactNode, useContext } from "react";
 import { PluginIcon } from "./plugin-icon";
 import type { PluginIdentity } from "./plugin-types";
 
@@ -78,6 +83,9 @@ export type CustomAppsPlugin = PluginIdentity &
     /** The viewer added the plugin or is an Owner or Admin (PA-09). */
     canManage?: boolean;
   };
+
+/** The tablet shell exposes the included catalog without installation controls. */
+export const BuiltInAppsOnly = createContext(false);
 
 export type CustomAppsMenuProps = {
   state: "ready" | "loading" | "error";
@@ -139,6 +147,7 @@ export function CustomAppsMenu({
   onEnabledChange,
   onRemove,
 }: CustomAppsMenuProps) {
+  const builtInOnly = useContext(BuiltInAppsOnly);
   const catalog = getCustomAppsCatalog(plugins);
   const hasBuiltIns = catalog.builtIn.length > 0;
   const disconnected = client === "runtime-disconnected";
@@ -229,76 +238,92 @@ export function CustomAppsMenu({
 
   return (
     <>
-      <SidebarItems>
-        <SidebarGroupLabel
-          type="base"
-          label="Apps"
-          menu={{
-            label: "Add to Apps",
-            items: (
-              <>
-                <DropdownMenuItem disabled={!onAddPlugin} onClick={onAddPlugin}>
-                  <PlusIcon aria-hidden />
-                  Add plugin…
-                </DropdownMenuItem>
-                {loadFromFolder && disconnected ? (
-                  <RuntimeDisconnected>{loadFromFolder}</RuntimeDisconnected>
-                ) : (
-                  loadFromFolder
+      {(!builtInOnly || state === "error") && (
+        <SidebarItems>
+          {!builtInOnly && (
+            <SidebarGroupLabel
+              type="base"
+              label="Apps"
+              menu={{
+                label: "Add to Apps",
+                items: (
+                  <>
+                    <DropdownMenuItem
+                      disabled={!onAddPlugin}
+                      onClick={onAddPlugin}
+                    >
+                      <PlusIcon aria-hidden />
+                      Add plugin…
+                    </DropdownMenuItem>
+                    {loadFromFolder && disconnected ? (
+                      <RuntimeDisconnected>
+                        {loadFromFolder}
+                      </RuntimeDisconnected>
+                    ) : (
+                      loadFromFolder
+                    )}
+                  </>
+                ),
+              }}
+            />
+          )}
+          {state === "loading" && (
+            <div className="flex min-h-33.75 flex-col gap-0.5">
+              <SidebarItemsSkeleton count={hasBuiltIns ? 4 : 1} />
+            </div>
+          )}
+          {state === "error" && (
+            <div className="min-h-33.75 px-2">
+              <Alert variant="destructive">
+                <CircleAlertIcon aria-hidden />
+                <AlertTitle>Couldn't load plugins.</AlertTitle>
+                {onRetry && (
+                  <AlertDescription className="mt-2">
+                    <RetryButton
+                      className="text-foreground"
+                      size="xs"
+                      onClick={onRetry}
+                    />
+                  </AlertDescription>
                 )}
-              </>
-            ),
-          }}
-        />
-        {state === "loading" && (
-          <div className="flex min-h-33.75 flex-col gap-0.5">
-            <SidebarItemsSkeleton count={hasBuiltIns ? 4 : 1} />
-          </div>
-        )}
-        {state === "error" && (
-          <div className="min-h-33.75 px-2">
-            <Alert variant="destructive">
-              <CircleAlertIcon aria-hidden />
-              <AlertTitle>Couldn't load plugins.</AlertTitle>
-              {onRetry && (
-                <AlertDescription className="mt-2">
-                  <RetryButton
-                    className="text-foreground"
-                    size="xs"
-                    onClick={onRetry}
-                  />
-                </AlertDescription>
-              )}
-            </Alert>
-          </div>
-        )}
-        {state === "ready" && catalog.added.length === 0 && (
-          <Empty className="min-h-33.75 gap-3 p-4">
-            <EmptyHeader className="gap-1">
-              <EmptyTitle>No plugins added yet</EmptyTitle>
-              <EmptyDescription className="text-xs/relaxed">
-                Add a plugin from a project folder, a package, or an MCP server.
-              </EmptyDescription>
-            </EmptyHeader>
-            <Button
-              data-add-plugin=""
-              variant="outline"
-              size="sm"
-              disabled={!onAddPlugin}
-              onClick={onAddPlugin}
-            >
-              <PlusIcon data-icon="inline-start" />
-              Add plugin
-            </Button>
-          </Empty>
-        )}
-        {state === "ready" && catalog.added.map(renderRow)}
-      </SidebarItems>
-      {(hasBuiltIns || state === "loading") && (
+              </Alert>
+            </div>
+          )}
+          {state === "ready" && catalog.added.length === 0 && (
+            <Empty className="min-h-33.75 gap-3 p-4">
+              <EmptyHeader className="gap-1">
+                <EmptyTitle>No plugins added yet</EmptyTitle>
+                <EmptyDescription className="text-xs/relaxed">
+                  Add a plugin from a project folder, a package, or an MCP
+                  server.
+                </EmptyDescription>
+              </EmptyHeader>
+              <Button
+                data-add-plugin=""
+                variant="outline"
+                size="sm"
+                disabled={!onAddPlugin}
+                onClick={onAddPlugin}
+              >
+                <PlusIcon data-icon="inline-start" />
+                Add plugin
+              </Button>
+            </Empty>
+          )}
+          {state === "ready" && catalog.added.map(renderRow)}
+        </SidebarItems>
+      )}
+      {(hasBuiltIns ||
+        state === "loading" ||
+        (builtInOnly && state === "ready")) && (
         <SidebarItems>
           <SidebarGroupLabel type="base" label="Built-in" />
           {hasBuiltIns ? (
             catalog.builtIn.map(renderRow)
+          ) : state === "ready" ? (
+            <Empty>
+              <EmptyTitle>No built-in apps available</EmptyTitle>
+            </Empty>
           ) : (
             <SidebarItemsSkeleton count={3} />
           )}
@@ -342,9 +367,13 @@ function PluginRow({
   /** ContextMenuItem rows. */
   menu: ReactNode;
 }) {
-  return (
+  const tablet = useContext(BuiltInAppsOnly);
+  const row = (
     <ContextMenu>
-      <ContextMenuTrigger data-slot="custom-apps-item" className="w-full">
+      <ContextMenuTrigger
+        data-slot="custom-apps-item"
+        className={tablet ? "min-w-0 flex-1" : "w-full"}
+      >
         <Tooltip>
           <TooltipTrigger render={<div />}>
             <SidebarMenuItem
@@ -367,5 +396,29 @@ function PluginRow({
       </ContextMenuTrigger>
       <ContextMenuContent className="w-56">{menu}</ContextMenuContent>
     </ContextMenu>
+  );
+  if (!tablet) return row;
+  return (
+    <div
+      data-slot="built-in-app-row"
+      className="mx-1 flex min-w-0 items-center rounded-lg"
+    >
+      {row}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          aria-label={`Actions for ${plugin.displayName}`}
+          render={
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-11 text-muted-foreground"
+            />
+          }
+        >
+          <EllipsisVerticalIcon />
+        </DropdownMenuTrigger>
+        <ContextMenuContent className="w-56">{menu}</ContextMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }

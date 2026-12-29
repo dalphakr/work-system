@@ -7,13 +7,20 @@ import type { Registration } from "./unread";
 export function RemoveRegistrationDialog({
   registration,
   close,
+  showEditor,
 }: {
   registration: Registration;
   close: () => void;
+  showEditor?: () => void;
 }) {
   const [state, update] = useState<RemovalState>({ state: "counting" });
   const [removal] = useState(() =>
-    registrationRemoval(window.workSystemWorkspaces, registration, update),
+    registrationRemoval(
+      window.workSystemWorkspaces,
+      registration,
+      update,
+      showEditor,
+    ),
   );
   useEffect(() => {
     void removal.count();

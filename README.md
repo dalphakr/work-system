@@ -157,7 +157,7 @@ Use the sample brief and PostgreSQL table to check a proposal with an agent, rev
 
 ## Where your work lives
 
-[Your workspace server](https://work-system.dalpha.so/docs/concepts/ownership/) stores conversations, issues, and reviews. Files live in Git and on your Mac. Tables live in PostgreSQL. Local agent conversations sync privately to your account. When you use an external model, it receives the context for that request.
+[Your workspace server](https://work-system.dalpha.so/docs/concepts/ownership/) stores conversations, issues, and reviews. Project files live in Git and in working folders on your Mac or iPad. Tables live in PostgreSQL. Local agent conversations sync privately to your account. When you use an external model, it receives the context for that request.
 
 ## Get started
 
@@ -169,7 +169,9 @@ Use the sample brief and PostgreSQL table to check a proposal with an agent, rev
 | Join an existing team | [Work System](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg) | [Open your invite link](https://work-system.dalpha.so/docs/start/join/). |
 | Host your team on Linux | [Docker build archive](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-Server-Docker.tar.gz) | [Start the server](https://work-system.dalpha.so/docs/hosting/docker/), then connect from the Mac app. |
 
-[Build the iPhone or Android app](apps/mobile/README.md) to reply to threads, update issues and read project files and database records. Sign in with your existing workspace address and account.
+[Build the iPad app](apps/ipad/README.md) to edit files and Structured Data side by side with a thread, commit locally and open a pull request. You can work directly on the iPad without pairing a computer.
+
+[Build the iPhone or Android app](apps/mobile/README.md) to write private notes, reply to threads, update issues and read project files and database records. All three apps use your existing workspace address and account.
 
 ### What to try first
 

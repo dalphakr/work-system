@@ -39,7 +39,7 @@ import {
 } from "../../frame-header";
 import { useFrameToastManager } from "../../frame-toast";
 import { locationUrl } from "../../location-url";
-import { hasLocalRuntime, localCommand } from "../local/client";
+import { hasProjectRuntime, localCommand } from "../local/client";
 import { useIssueUpdate } from "./complete-issue";
 import { projectKey, useAction, useData } from "./data";
 import { IssueDueDatePopoverContent } from "./issue-due-picker";
@@ -124,7 +124,7 @@ export function useCurrentBranches(
   { session }: Pick<ScreenProps, "session">,
   issues: Issue[],
 ) {
-  const projectIds = hasLocalRuntime()
+  const projectIds = hasProjectRuntime()
     ? [
         ...new Set(
           issues

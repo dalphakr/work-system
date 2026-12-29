@@ -1,0 +1,576 @@
+import { readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, type Page } from "@playwright/test";
+import { test } from "../../mobile/e2e/samples";
+import { connect, tablet } from "./host";
+
+const dist =
+  process.env.PAD_SHELL_DIST ??
+  fileURLToPath(new URL("../dist/", import.meta.url));
+test.skip(!process.env.PAD_TEST_HOST, "Requires the Swift tablet host.");
+test.beforeEach(({ page }) => {
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) =>
+    console.log("Page error", e.message.slice(0, 138)),
+  );
+});
+async function settle(page: Page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.allSettled(
+      document
+        .getAnimations()
+        .filter(
+          (a) =>
+            a.playState === "running" &&
+            Number.isFinite(a.effect?.getComputedTiming().endTime),
+        )
+        .map((a) => a.finished),
+    );
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+  });
+}
+async function capture(page: Page, name: string) {
+  await settle(page);
+  const dir = process.env.PAD_TEST_OUTPUT;
+  if (dir)
+    await page.screenshot({
+      path: join(dir, `${name}.png`),
+      animations: "disabled",
+    });
+}
+const button = (page: Page, name: string) =>
+  page
+    .getByRole("button", { name, exact: true })
+    .filter({ visible: true })
+    .first();
+const app = (page: Page, id: string) =>
+  page.locator(`[data-app-id="${id}"]:visible`).first().tap();
+const discussion = (page: Page) =>
+  page
+    .locator('[data-slot="menu-list"]')
+    .getByText("discussion", { exact: true })
+    .first()
+    .tap();
+
+test("Files keeps row actions beside status and Git reachable in a short window", async ({
+  page,
+  scenario,
+  projectFlow,
+}) => {
+  const host = await tablet(page, projectFlow.repository.bare, dist);
+  try {
+    await connect(page, scenario);
+    const asset = (await readdir(join(dist, "assets"))).find((name) =>
+      /^dispatch-.*\.js$/.test(name),
+    );
+    if (!asset) throw Error("Missing tablet dispatch asset.");
+    await page.evaluate(
+      async ({ asset, projectId, expectedMemberId, expectedWorkspaceId }) => {
+        const api = await import(`/assets/${asset}`);
+        await api.tabletCommand("local.connectFolder", {
+          projectId,
+          expectedMemberId,
+          expectedWorkspaceId,
+          method: "clone",
+          grantId: "picker",
+        });
+      },
+      {
+        asset,
+        projectId: scenario.projectId,
+        expectedMemberId: scenario.memberId,
+        expectedWorkspaceId: scenario.database,
+      },
+    );
+    await writeFile(
+      join(host.work, "Documents", "fixture", "README.md"),
+      "# June campaign\n\nReview the last changes before Friday’s launch.\n\n## Channel budgets\n\n| Channel | Budget | Owner |\n| --- | --- | --- |\n| Email | $6,000 | Anna Park |\n| Search | $8,000 | Mina Kim |\n\n## Next steps\n\n- Confirm the updated landing page.\n- Review the launch timeline with the design team.\n",
+    );
+    await app(page, "project-files");
+    const tree = page.locator('[data-slot="file-tree"]');
+    const row = (path: string) => tree.locator(`[data-tree-path="${path}"]`);
+    await row("src").tap();
+    await expect(row("src/stats.ts")).toBeVisible();
+    await row("README.md").tap();
+    const editor = page
+      .frameLocator("iframe:visible")
+      .last()
+      .frameLocator('iframe[title="Plugin content"]')
+      .locator(".ProseMirror[contenteditable=true]");
+    await expect(editor).toContainText("Channel budgets", { timeout: 15000 });
+    await expect(row("README.md")).toHaveAttribute("aria-selected", "true");
+    await expect(row("README.md")).toHaveAttribute(
+      "aria-description",
+      "modified",
+    );
+    await capture(page, "files");
+    const sizes = await tree.getByRole("treeitem").evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const r = node.getBoundingClientRect(),
+          m = node
+            .querySelector("button[aria-haspopup]")
+            ?.getBoundingClientRect();
+        return [
+          node.getAttribute("data-tree-path"),
+          r.top,
+          r.height,
+          m?.width,
+          m?.height,
+        ];
+      }),
+    );
+    console.log("Tree positions and actions", JSON.stringify(sizes));
+    for (const [i, r] of sizes.entries()) {
+      expect(r.slice(2)).toEqual([44, 44, 44]);
+      if (i) expect(Number(r[1]) - Number(sizes[i - 1]?.[1])).toBe(44);
+    }
+    const item = (name: string) =>
+      page.getByRole("menuitem", { name, exact: true });
+    await button(page, "Actions for README.md").tap();
+    await expect(item("View changes")).toBeVisible();
+    await expect(item("Open comments")).toBeVisible();
+    await capture(page, "file-actions");
+    await page.keyboard.press("Escape");
+    await expect(item("View changes")).toBeHidden();
+    await button(page, "Actions for src").tap();
+    await expect(item("New folder…")).toBeVisible();
+    await expect(row("src")).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(item("New folder…")).toBeHidden();
+    const filter = page.getByLabel("Filter files");
+    await filter.fill("stats");
+    await button(page, "Actions for src/stats.ts").tap();
+    await item("Rename").tap();
+    const rename = page.getByLabel("Rename stats.ts");
+    await expect(rename).toBeFocused();
+    await rename.press("Escape");
+    await filter.fill("");
+    await expect(row("README.md")).toBeVisible();
+    await editor.getByText("Channel budgets").tap();
+    await page.setViewportSize({ width: 1194, height: 451 });
+    await row("README.md").scrollIntoViewIfNeeded();
+    const git = page
+      .getByRole("navigation", { name: "Project actions" })
+      .getByRole("button", { name: "Git", exact: true });
+    await capture(page, "files-short");
+    console.log("Short window Git", await git.boundingBox());
+    await expect(git).toBeInViewport({ ratio: 1 });
+    await button(page, "Folder actions").tap();
+    await expect(item("Git · Changes and commits")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await git.tap();
+    await expect(page.locator("[data-ipad-repository]:visible")).toBeVisible();
+    console.log("Git opened by touch at 1194 × 451.");
+  } finally {
+    await host.close();
+  }
+});
+
+test("new divider and a private channel post keep their audience", async ({
+  page,
+  scenario,
+}) => {
+  const host = await tablet(page, undefined, dist);
+  try {
+    await connect(page, scenario);
+    await discussion(page);
+    const feed = page.locator('[data-slot="thread-list"]:visible').first();
+    await expect(feed).toContainText(
+      "Can you review the timeline before Friday?",
+    );
+    const mark = feed.getByText("New", { exact: true }).first();
+    await expect(mark).toBeVisible();
+    await capture(page, "unread-separator");
+    const rect = await mark.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const body = el
+        .closest('[data-slot="thread-list"]')
+        ?.getBoundingClientRect();
+      if (!body) throw Error("Missing thread list.");
+      return {
+        top: r.top,
+        bottom: r.bottom,
+        start: body.top,
+        end: body.bottom,
+      };
+    });
+    console.log("New marker bounds", rect);
+    expect.soft(rect.top).toBeGreaterThanOrEqual(rect.start);
+    expect.soft(rect.bottom).toBeLessThanOrEqual(rect.end);
+    const composer = page
+      .locator("[data-conversation-channel]:visible [data-ipad-composer]")
+      .last();
+    const text = "Check the revised budget before sharing it with the team.";
+    const edit = composer.locator(".ProseMirror[contenteditable=true]");
+    await edit.tap();
+    await edit.fill(text);
+    await composer
+      .getByRole("checkbox", { name: "Private", exact: true })
+      .tap();
+    await composer.getByRole("button", { name: "Send", exact: true }).tap();
+    const own = feed
+      .locator('[data-slot="thread-row"]')
+      .filter({ hasText: text });
+    await expect(own).toContainText("Private");
+    const read = async (client: typeof scenario.owner) =>
+      (
+        await client("thread.listInChannel", { channelId: scenario.channelId })
+      ).threads.filter((r: { body: string }) => r.body.includes(text));
+    await expect
+      .poll(() => read(scenario.owner))
+      .toMatchObject([{ isPrivate: true }]);
+    expect(await read(scenario.guest)).toEqual([]);
+    await expect(own).toBeInViewport();
+    await capture(page, "private-post");
+    console.log("One private post for the owner, none for the peer.");
+  } finally {
+    await host.close();
+  }
+});
+
+test("loaded notification filter and bulk action, built-ins, Activity and navigation settings", async ({
+  page,
+  scenario,
+}) => {
+  const host = await tablet(page, undefined, dist);
+  try {
+    await connect(page, scenario);
+    await app(page, "agents");
+    await page
+      .locator('[data-slot="menu-list"]')
+      .getByRole("button", { name: /^Activity/ })
+      .tap();
+    await expect(
+      page.getByText("No agent runs yet", { exact: true }),
+    ).toBeVisible();
+    await page
+      .locator('[data-slot="menu-header"] button[aria-label^="Notifications"]')
+      .tap();
+    const list = page.locator('[data-slot="notifications-menu"]');
+    const rows = list.locator('[data-slot="notifications-menu-item"]');
+    await expect(rows.first()).toBeVisible();
+    const unread = list.getByRole("button", { name: /^Unread/ });
+    await expect(
+      list.locator('[data-slot="notifications-unread-count"]'),
+    ).toHaveText(/^[1-9]/);
+    await unread.tap();
+    await expect(unread).toHaveAttribute("aria-pressed", "true");
+    await expect(rows.first()).toBeVisible();
+    await expect(list.locator("[data-read]")).toHaveCount(0);
+    await capture(page, "notifications-unread");
+    await list
+      .getByRole("button", { name: "Mark all as read", exact: true })
+      .tap();
+    await expect(list.getByText("You're all caught up")).toBeVisible();
+    await expect
+      .poll(
+        async () =>
+          (await scenario.owner("unread.getSummary", {})).notifications,
+      )
+      .toBe(0);
+    console.log("Filtered notification list and mark-all readback verified.");
+    await app(page, "agents");
+    await expect(
+      page
+        .locator('[data-slot="menu-list"]')
+        .getByText("Activity", { exact: true }),
+    ).toBeVisible();
+    await capture(page, "activity-navigation");
+    await app(page, "custom-apps");
+    await expect(page.locator('[data-slot="custom-apps-item"]')).toHaveCount(4);
+    await expect(
+      page.locator('[data-add-plugin],[aria-label="Add to Apps"]'),
+    ).toHaveCount(0);
+    await capture(page, "built-in-picker");
+    await button(page, "Actions for Markdown").tap();
+    await expect(
+      page.getByRole("menuitem", { name: "Plugin details" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await app(page, "home");
+    await discussion(page);
+    await expect(
+      page.getByText("Can you review the timeline before Friday?").first(),
+    ).toBeVisible();
+    await button(page, "Account menu").tap();
+    await page
+      .getByRole("menuitem", { name: /Settings/ })
+      .first()
+      .tap();
+    const settings = page.locator('[data-slot="settings-body"]');
+    await expect(
+      settings.getByRole("button", { name: "Reset to defaults" }),
+    ).toBeEnabled();
+    await expect(
+      settings.getByText("Open sidebar items", { exact: true }),
+    ).toBeVisible();
+    await capture(page, "settings-navigation");
+  } finally {
+    await host.close();
+  }
+});
+
+test("vertical tabs use the saved appearance choice and bundled colors", async ({
+  page,
+  scenario,
+}) => {
+  const host = await tablet(page, undefined, dist);
+  try {
+    await connect(page, scenario);
+    await discussion(page);
+    await expect(
+      page.getByText("Can you review the timeline before Friday?").first(),
+    ).toBeVisible();
+    await page
+      .locator('button[data-tab-end][aria-label="New tab"]')
+      .first()
+      .tap();
+    await page.goto(`${host.origin}/#/thread/${scenario.timelineId}`);
+    await expect(
+      page
+        .locator("[data-conversation-thread]:visible [data-slot=root-post]")
+        .last(),
+    ).toBeVisible();
+    await button(page, "Account menu").tap();
+    await page
+      .getByRole("menuitem", { name: /Settings/ })
+      .first()
+      .tap();
+    const settings = page.locator('[data-slot="settings-body"]');
+    await button(page, "Appearance").tap();
+    await settings.getByRole("combobox").tap();
+    await page.getByRole("option", { name: "Vertical", exact: true }).tap();
+    await expect(settings.getByRole("combobox")).toContainText("Vertical");
+    expect(
+      await page.evaluate(() => localStorage.getItem("work-system:tab-list")),
+    ).toBe("vertical");
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+    if (!(await page.locator('[data-tab-list="vertical"]').isVisible()))
+      await app(page, "tabs");
+    await expect(
+      page.locator('[data-tab-list="vertical"] [data-tab-item]').first(),
+    ).toBeVisible();
+    const appearance = () =>
+      page.evaluate(() => ({
+        preference: matchMedia("(prefers-color-scheme: dark)").matches,
+        applied: document.documentElement.classList.contains("dark"),
+        background: getComputedStyle(document.documentElement).backgroundColor,
+      }));
+    const light = await appearance();
+    expect(light).toMatchObject({ preference: false, applied: false });
+    try {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect.poll(appearance).toMatchObject({
+        preference: true,
+        applied: true,
+      });
+      await settle(page);
+      const dark = await appearance();
+      expect(dark.background).not.toBe(light.background);
+      console.log("System appearance", { light, dark });
+      await capture(page, "vertical-dark");
+    } finally {
+      await page.emulateMedia({ colorScheme: "light" });
+      await expect.poll(appearance).toEqual(light);
+      console.log("Restored original light appearance", await appearance());
+    }
+  } finally {
+    await host.close();
+  }
+});
+
+test("reading an unread post keeps both panes populated on rotation and restore", async ({
+  page,
+  scenario,
+}) => {
+  await page.setViewportSize({ width: 1210, height: 782 });
+  const host = await tablet(page, undefined, dist);
+  const channel = page.locator(
+    `[data-conversation-channel="${scenario.channelId}"]:visible`,
+  );
+  const thread = page.locator(
+    `[data-conversation-thread="${scenario.threadId}"]:visible`,
+  );
+  const issue = channel.getByText("Redesign the client dashboard", {
+    exact: true,
+  });
+  const channelOnly = channel.getByText(
+    "Can you review the timeline before Friday?",
+    { exact: true },
+  );
+  const first = thread.getByText(
+    "The table can stay above the fold if the labels wrap.",
+    { exact: true },
+  );
+  const last = thread.getByText("I’ll check the numbers.", { exact: true });
+  const editor = thread.locator(
+    "[data-ipad-composer] .ProseMirror[contenteditable=true]",
+  );
+  const reading = async (step: string) => {
+    await expect(page.locator(".ws-pane:visible")).toHaveCount(2);
+    await expect(channelOnly).toBeInViewport();
+    await expect(first).toBeInViewport({ ratio: 1 });
+    await expect(editor).toBeVisible();
+    await settle(page);
+    console.log(step, {
+      source: await issue.first().boundingBox(),
+      channel: await channelOnly.boundingBox(),
+      answer: await first.boundingBox(),
+      focus: await page.evaluate(() => document.activeElement?.tagName),
+    });
+    await expect(editor).not.toBeFocused();
+    await expect(
+      thread.locator('[data-slot="composer-context-area"]'),
+    ).toHaveCount(0);
+    await expect(issue.first()).toBeInViewport();
+    await expect(
+      channel.locator('[data-slot="thread-row"][data-selected]'),
+    ).toContainText("Kicking off the mobile pass");
+    await expect(
+      channel
+        .getByText("Kicking off the mobile pass", { exact: false })
+        .first(),
+    ).toBeInViewport();
+  };
+  try {
+    await connect(page, scenario);
+    const jump = page.getByPlaceholder("Search or jump to…");
+    await expect(jump).toBeVisible();
+    await settle(page);
+    await expect(jump).not.toBeFocused();
+    await discussion(page);
+    await expect(
+      channel.getByRole("button", { name: "2 replies, unread" }),
+    ).toBeVisible();
+    await issue.first().tap();
+    await expect(thread.getByRole("separator", { name: "New" })).toBeVisible();
+    await reading("Landscape");
+    await expect(
+      thread
+        .locator('[data-slot="root-post"] [data-slot="thread-author-name"]')
+        .first(),
+    ).toBeInViewport();
+    await expect(last).toBeInViewport();
+    await page.setViewportSize({ width: 834, height: 1158 });
+    await reading("Portrait");
+
+    // Hold only the source list so the restored thread can finish first.
+    const gate = Promise.withResolvers<void>();
+    await page.route("**/thread.listInChannel", async (route) => {
+      if (route.request().postDataJSON()?.channelId === scenario.channelId)
+        await gate.promise;
+      await route.continue();
+    });
+    try {
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(first).toBeVisible({ timeout: 15000 });
+      await expect(
+        channel.locator('[data-slot="thread-row-skeleton"]'),
+      ).toHaveCount(3);
+      await expect(channel.getByText("No threads yet")).toHaveCount(0);
+    } finally {
+      gate.resolve();
+    }
+    await expect(channelOnly).toBeVisible({ timeout: 15000 });
+    await expect(
+      channel.locator('[data-slot="thread-row-skeleton"]'),
+    ).toHaveCount(0);
+    await reading("Restored portrait");
+    await page.setViewportSize({ width: 1210, height: 782 });
+    await reading("Rotated back");
+    await editor.tap();
+    await expect(editor).toBeFocused();
+    await page.keyboard.insertText("확인 후 답변하겠습니다.");
+    await page.setViewportSize({ width: 1210, height: 374 });
+    await expect(last).toBeInViewport();
+    await expect(editor).toBeFocused();
+    await page.setViewportSize({ width: 834, height: 838 });
+    await expect(last).toBeInViewport();
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveText("확인 후 답변하겠습니다.");
+    await expect(issue.first()).toBeInViewport({ ratio: 1 });
+    await capture(page, "intentional-reply-portrait");
+    // A deliberate scroll releases the channel anchor through further resizes.
+    await channel
+      .locator(`[data-thread-row-focus="${scenario.threadId}"]`)
+      .press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    const newer = channel
+      .getByText("Spacing tokens are updated.", { exact: false })
+      .first();
+    await expect(newer).toBeInViewport();
+    await page.setViewportSize({ width: 834, height: 868 });
+    await settle(page);
+    await expect(newer).toBeInViewport();
+    await expect(last).toBeInViewport({ ratio: 1 });
+  } finally {
+    await host.close();
+  }
+});
+
+test("ordinary post text opens for reading while explicit reply, edit and search take focus", async ({
+  page,
+  scenario,
+}) => {
+  const host = await tablet(page, undefined, dist);
+  try {
+    await connect(page, scenario);
+    const jump = page
+      .getByPlaceholder("Search or jump to…")
+      .filter({ visible: true });
+    await jump.tap();
+    await expect(jump).toBeFocused();
+    await discussion(page);
+    const channel = page.locator(
+      `[data-conversation-channel="${scenario.channelId}"]:visible`,
+    );
+    const own = channel.locator(
+      `[data-thread-row-focus="${scenario.timelineId}"]`,
+    );
+    const text = "Can you review the timeline before Friday?";
+    const reply = page.locator(
+      `[data-conversation-thread="${scenario.timelineId}"]:visible [data-ipad-composer] .ProseMirror[contenteditable=true]`,
+    );
+    await own.getByText(text, { exact: true }).tap();
+    await expect(reply).toBeVisible();
+    await settle(page);
+    await expect(reply).not.toBeFocused();
+    await own.getByRole("button", { name: "Reply", exact: true }).tap();
+    await expect(reply).toBeFocused();
+    await page
+      .locator("[data-split-group] .ws-tab")
+      .last()
+      .locator('button[aria-label^="Close "]')
+      .tap();
+    await expect(reply).toHaveCount(0);
+    await own.focus();
+    await page.keyboard.press("r");
+    await expect(reply).toBeFocused();
+    await own.getByLabel(/More actions for/).tap();
+    await page
+      .locator("[data-ipad-thread-menu]")
+      .getByRole("menuitem", { name: /^Edit/ })
+      .tap();
+    const edit = page.locator("[data-ipad-edit]");
+    await expect(edit.locator(".ProseMirror")).toBeFocused();
+    await edit.getByText("Cancel", { exact: true }).tap();
+    await expect(edit).toBeHidden();
+    await own.focus();
+    await page.keyboard.press("/");
+    await expect(
+      channel.locator("[data-ipad-composer] .ProseMirror"),
+    ).toBeFocused();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Meta+t");
+    await expect(jump).toBeFocused();
+    await page.keyboard.press("Meta+k");
+    await expect(page.getByLabel("Search query")).toBeFocused();
+  } finally {
+    await host.close();
+  }
+});

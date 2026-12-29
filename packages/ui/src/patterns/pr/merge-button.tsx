@@ -172,7 +172,7 @@ export function MergeConfirmDialogContent({
   onConfirm,
 }: MergeConfirmDialogContentProps) {
   return (
-    <AlertDialogContent>
+    <AlertDialogContent data-merge-confirm="">
       <AlertDialogHeader>
         <AlertDialogTitle>Merge with changes requested?</AlertDialogTitle>
         <AlertDialogDescription>

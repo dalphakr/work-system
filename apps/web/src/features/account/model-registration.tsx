@@ -27,6 +27,7 @@ import { WorkspaceModelScreen } from "@work-system/ui/screens/account/workspace-
 import { useEffect, useRef, useState } from "react";
 import { copyText } from "../../clipboard";
 import type { ScreenProps } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
 import { readStorage, removeStorage, writeStorage } from "../../storage.ts";
 import { hasLocalRuntime, localRuntimeUnavailable } from "../local/client";
 import { personalModels } from "../local/personal-models";
@@ -135,7 +136,7 @@ export function ModelRegistration({
   const [values, setValues] = useState<AddModelValues>(() => ({
     method: model?.method ?? "subscription",
     provider: model?.provider ?? "chatgpt",
-    workspace: (model?.scope ?? initialScope) === "workspace",
+    workspace: isIPad() || (model?.scope ?? initialScope) === "workspace",
     apiKey: "",
     baseUrl: model?.baseUrl ?? "",
     acceptedRisk:
@@ -654,7 +655,7 @@ export function ModelRegistration({
     values,
     environment,
     connection,
-    workspaceLocked: first || !!model,
+    workspaceLocked: isIPad() || first || !!model,
     onValuesChange(next) {
       if (adding.current || cancelling.current) return;
       begin();
@@ -671,7 +672,9 @@ export function ModelRegistration({
       setValues({
         ...next,
         workspace:
-          first || (model ? model.scope === "workspace" : next.workspace),
+          isIPad() ||
+          first ||
+          (model ? model.scope === "workspace" : next.workspace),
         apiKey: changedSource ? "" : next.apiKey,
         acceptedRisk: changedSource ? false : next.acceptedRisk,
       });

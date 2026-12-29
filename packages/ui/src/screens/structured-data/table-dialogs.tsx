@@ -64,6 +64,7 @@ import {
   TIME_ZONE_HINT,
 } from "@work-system/ui/patterns/structured-data/cell-editor";
 import type { DataColumn } from "@work-system/ui/patterns/structured-data/structured-data-types";
+import { invalidInteger } from "@work-system/ui/patterns/structured-data/touch-cells";
 import { format, parseISO } from "date-fns";
 import {
   CalendarIcon,
@@ -73,7 +74,7 @@ import {
   PlusIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 
 export type OnDeleteAction =
   | "NO ACTION"
@@ -1079,6 +1080,7 @@ export function ColumnDialogContent({
 }
 
 export type InsertRowDialogContentProps = {
+  touch?: boolean;
   table: string;
   columns: DataColumn[];
   /** Typed values by column name. An empty value inserts the default (08 DE-04). */
@@ -1097,6 +1099,12 @@ export type InsertRowDialogContentProps = {
   onInsert?: () => void;
 };
 
+type InsertFieldState = {
+  "aria-required"?: boolean;
+  "aria-invalid"?: boolean;
+  "aria-describedby"?: string;
+};
+
 function placeholderOf(column: DataColumn) {
   if (column.defaultValue !== undefined) {
     return `Default: ${column.defaultValue}`;
@@ -1110,6 +1118,7 @@ function placeholderOf(column: DataColumn) {
  */
 function ReferenceInput({
   id,
+  fieldState,
   column,
   value,
   placeholder,
@@ -1118,6 +1127,7 @@ function ReferenceInput({
   onChange,
 }: {
   id: string;
+  fieldState?: InsertFieldState;
   column: DataColumn;
   value: string;
   placeholder?: string;
@@ -1138,6 +1148,7 @@ function ReferenceInput({
           <button
             type="button"
             id={id}
+            {...fieldState}
             data-placeholder={value === "" ? "" : undefined}
             className="flex h-8 w-full items-center justify-between gap-1.5 rounded-lg border border-border bg-transparent py-2 pr-2 pl-2.5 text-left text-sm whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring data-placeholder:text-muted-foreground dark:bg-input-surface dark:hover:bg-input/50"
           />
@@ -1179,12 +1190,14 @@ function ReferenceInput({
  */
 function DateInput({
   id,
+  fieldState,
   column,
   value,
   placeholder,
   onChange,
 }: {
   id: string;
+  fieldState?: InsertFieldState;
   column: DataColumn;
   value: string;
   placeholder?: string;
@@ -1199,6 +1212,7 @@ function DateInput({
     <InputGroup>
       <InputGroupInput
         id={id}
+        {...fieldState}
         value={value}
         placeholder={placeholder}
         className="font-mono text-xs md:text-xs"
@@ -1238,6 +1252,7 @@ function DateInput({
 
 /** The Insert row Dialog: a Vertical Field per column (08 화면의 Dialog). */
 export function InsertRowDialogContent({
+  touch,
   table,
   columns,
   values,
@@ -1256,8 +1271,48 @@ export function InsertRowDialogContent({
     (values[column.name] ?? "") !== "" &&
     !isJson(values[column.name] ?? "");
   const hasInvalidJson = columns.some(invalidJson);
+  const dialog = useRef<HTMLDivElement>(null);
+  const errorId = useId();
+  const [attempt, setAttempt] = useState(0);
+  const required = (column: DataColumn) =>
+    touch && !column.nullable && column.defaultValue === undefined;
+  const missing = touch
+    ? columns.filter(
+        (column) => required(column) && !(values[column.name] ?? "").trim(),
+      )
+    : [];
+  const invalid = touch
+    ? columns.filter((column) => {
+        const text = values[column.name] ?? "";
+        return text !== "" && invalidInteger(column, text);
+      })
+    : [];
+  const first = missing[0] ?? invalid[0];
+  const message =
+    attempt && first
+      ? missing.length
+        ? "Complete " + missing.map((c) => c.name).join(", ") + "."
+        : "Enter a whole number for " + first.name + "."
+      : error;
+  function submit() {
+    if (!first) return onInsert?.();
+    setAttempt((n) => n + 1);
+    const field = dialog.current?.querySelector<HTMLElement>(
+      "#" + CSS.escape("insert-row-" + first.name),
+    );
+    field?.focus({ preventScroll: true });
+    requestAnimationFrame(() =>
+      field
+        ?.closest('[data-slot="field"]')
+        ?.scrollIntoView({ block: "nearest" }),
+    );
+  }
   return (
-    <DialogContent data-slot="insert-row-dialog" className="sm:max-w-md">
+    <DialogContent
+      ref={dialog}
+      data-slot="insert-row-dialog"
+      className="sm:max-w-md"
+    >
       <DialogHeader>
         <DialogTitle>Insert row into {table}</DialogTitle>
       </DialogHeader>
@@ -1267,6 +1322,16 @@ export function InsertRowDialogContent({
             const id = `insert-row-${column.name}`;
             const value = values[column.name] ?? "";
             const placeholder = placeholderOf(column);
+            const bad =
+              !!attempt &&
+              (missing.includes(column) || invalid.includes(column));
+            const fieldState = touch
+              ? {
+                  "aria-required": required(column) || undefined,
+                  "aria-invalid": bad || undefined,
+                  "aria-describedby": bad ? errorId : undefined,
+                }
+              : undefined;
             const choices =
               column.kind === "enum"
                 ? (column.enumValues ?? []).map((label) => ({
@@ -1281,7 +1346,11 @@ export function InsertRowDialogContent({
                   : undefined;
             return (
               <Field key={column.name}>
-                <FieldLabel htmlFor={id}>
+                <FieldLabel
+                  htmlFor={id}
+                  data-required={required(column) || undefined}
+                  data-invalid={bad || undefined}
+                >
                   {column.name}{" "}
                   <span className="font-normal text-muted-foreground">
                     {column.type}
@@ -1295,7 +1364,7 @@ export function InsertRowDialogContent({
                       if (typeof next === "string") set(column.name, next);
                     }}
                   >
-                    <SelectTrigger id={id} className="w-full">
+                    <SelectTrigger id={id} {...fieldState} className="w-full">
                       <SelectValue placeholder={placeholder} />
                     </SelectTrigger>
                     <SelectContent>
@@ -1311,6 +1380,7 @@ export function InsertRowDialogContent({
                 ) : column.kind === "reference" ? (
                   <ReferenceInput
                     id={id}
+                    fieldState={fieldState}
                     column={column}
                     value={value}
                     placeholder={placeholder}
@@ -1322,9 +1392,10 @@ export function InsertRowDialogContent({
                   <>
                     <Textarea
                       id={id}
+                      {...fieldState}
                       value={value}
                       placeholder={placeholder}
-                      aria-invalid={invalidJson(column) || undefined}
+                      aria-invalid={bad || invalidJson(column) || undefined}
                       className="font-mono text-xs md:text-xs"
                       onChange={(event) => set(column.name, event.target.value)}
                     />
@@ -1336,6 +1407,7 @@ export function InsertRowDialogContent({
                   <>
                     <DateInput
                       id={id}
+                      fieldState={fieldState}
                       column={column}
                       value={value}
                       placeholder={placeholder}
@@ -1348,6 +1420,7 @@ export function InsertRowDialogContent({
                 ) : (
                   <Input
                     id={id}
+                    {...fieldState}
                     value={value}
                     placeholder={placeholder}
                     inputMode={column.kind === "number" ? "decimal" : undefined}
@@ -1361,14 +1434,16 @@ export function InsertRowDialogContent({
         </FieldGroup>
       </DialogBody>
       {/* Outside the scrolling body so the failure stays in view after Insert. */}
-      {error && (
+      {message && (
         <DialogBody>
-          <FieldError className="whitespace-pre-wrap">{error}</FieldError>
+          <FieldError id={errorId} className="whitespace-pre-wrap">
+            {message}
+          </FieldError>
         </DialogBody>
       )}
       <DialogFooter>
         <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-        <Button disabled={inserting || hasInvalidJson} onClick={onInsert}>
+        <Button disabled={inserting || hasInvalidJson} onClick={submit}>
           {inserting && <Spinner />}
           Insert
         </Button>

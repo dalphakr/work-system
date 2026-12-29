@@ -2,6 +2,7 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
 } from "@work-system/ui/components/ui/context-menu";
+import { useDeviceFileLabels } from "@work-system/ui/patterns/files/device-labels";
 import {
   FolderOpenIcon,
   FolderPlusIcon,
@@ -44,6 +45,7 @@ export function ProjectMenuItems({
   onCopyLink,
   onLeave,
 }: ProjectMenuItemsProps) {
+  const labels = useDeviceFileLabels();
   return (
     <>
       <ContextMenuItem onClick={onOpenIssues}>
@@ -53,7 +55,7 @@ export function ProjectMenuItems({
       {localFolder === "linked" ? (
         <ContextMenuItem onClick={onRevealLocalFolder}>
           <FolderOpenIcon aria-hidden />
-          Reveal in Finder
+          {labels.reveal}
         </ContextMenuItem>
       ) : (
         <ContextMenuItem

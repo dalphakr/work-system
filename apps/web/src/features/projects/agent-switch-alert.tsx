@@ -9,6 +9,7 @@ import {
   AlertDialogTitle,
 } from "@work-system/ui/components/ui/alert-dialog";
 import { z } from "zod";
+import { isIPad } from "../../ipad/platform";
 import { LocalCommandError, localCommand } from "../local/client";
 
 type AccountSession = {
@@ -28,6 +29,8 @@ export function agentRunInProgress(error: unknown): { count: number } | null {
 
 /** Unfinished local Agent runs in a project. 03 BR-04 checks them before the local-changes Dialog. */
 export async function projectAgentRuns(projectId: string) {
+  // No Local Agents execute on iPad. Cloud runs do not lock its checkout.
+  if (isIPad()) return 0;
   const { count } = z
     .object({ count: z.number() })
     .parse(await localCommand("local.agent.unfinishedRuns", { projectId }));

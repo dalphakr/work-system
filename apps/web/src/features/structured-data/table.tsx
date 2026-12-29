@@ -62,7 +62,7 @@ import {
   useFramePlacement,
 } from "../../frame-header";
 import { LoadErrorEmpty } from "../../load-error";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { projectKey } from "../projects/data";
 import { fetchDataPullDiffPage } from "../projects/data-pull-diff";
 import {
@@ -265,7 +265,7 @@ export function TableDetails(p: ScreenProps) {
       : address;
   const waitingForDevice =
     !!database?.my_role &&
-    hasLocalRuntime() &&
+    hasProjectRuntime() &&
     (device.isPending || source.loading);
   const waitingForLocal =
     !!database &&
@@ -289,7 +289,7 @@ export function TableDetails(p: ScreenProps) {
     address?.database === "workspace" &&
     !requestedBranch &&
     originalBranch &&
-    !hasLocalRuntime()
+    !hasProjectRuntime()
       ? p.session.workspace.id
       : undefined;
   const detail = useTableDescription(
@@ -514,7 +514,7 @@ export function TableDetails(p: ScreenProps) {
   // overlap the two server reads only after its own Original snapshot arrives.
   const queryClient = useQueryClient();
   const deviceCatalog =
-    hasLocalRuntime() &&
+    hasProjectRuntime() &&
     database?.my_role &&
     address &&
     originalBranch &&
@@ -539,7 +539,7 @@ export function TableDetails(p: ScreenProps) {
     !requestedBranch &&
     !tableAddress.row &&
     !tableAddress.entityLink &&
-    (!hasLocalRuntime() || !!devicePageHash) &&
+    (!hasProjectRuntime() || !!devicePageHash) &&
     !p.resourceDeleted &&
     !denied &&
     !unavailable;

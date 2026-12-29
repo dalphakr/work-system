@@ -2,6 +2,7 @@ import { pluginOpenInput } from "@work-system/protocol/plugins";
 import { relativeFilePath } from "@work-system/protocol/projects";
 import { z } from "zod";
 import type { ScreenLocation } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
 
 const id = z.string().min(1).max(256);
 export const pluginTarget = z
@@ -60,7 +61,9 @@ const detailId = z.tuple([z.enum(["dev", "installed"]), z.string()]);
 export function decodePluginDetails(location: ScreenLocation) {
   if (location.kind !== "plugin-details" || !location.id) return;
   try {
-    return detailId.safeParse(JSON.parse(location.id)).data;
+    const details = detailId.safeParse(JSON.parse(location.id)).data;
+    if (isIPad() && details?.[0] !== "installed") return;
+    return details;
   } catch {
     return;
   }
@@ -92,7 +95,17 @@ export function decodePlugin(
 ): PluginTarget | undefined {
   if (location.kind !== "plugin" || !location.id) return;
   try {
-    return pluginTarget.safeParse(JSON.parse(location.id)).data;
+    const target = pluginTarget.safeParse(JSON.parse(location.id)).data;
+    if (
+      isIPad() &&
+      (target?.source !== "installed" ||
+        target.modal ||
+        target.threadId ||
+        target.entrypoint === "thread" ||
+        (target.path && target.path !== "/"))
+    )
+      return;
+    return target;
   } catch {
     return;
   }

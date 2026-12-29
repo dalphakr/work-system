@@ -1,3 +1,4 @@
+import { isIPad } from "../../ipad/platform.ts";
 import { loadSandboxProxy, resourceDocument } from "./sandbox";
 import proxy from "./sandbox-proxy.html?raw";
 
@@ -17,6 +18,7 @@ export async function runJobFrame(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
+  if (isIPad()) throw Error("Plugin jobs are unavailable on iPad.");
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-scripts");
   frame.setAttribute("referrerpolicy", "no-referrer");
