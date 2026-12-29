@@ -27,6 +27,9 @@ test("the iPad uses the workspace with no desktop runtime", async ({
   );
   const [code] = await once(child, "exit");
   expect(code).toBe(0);
+  // The project suite has no conversation. Its Git and file assertions
+  // run directly against the simulator's working copy in simulator.sh.
+  if (process.env.PAD_TEST_SUITE === "project") return;
   const replies = async (read: typeof scenario.owner) => {
     const list = await read("thread.listReplies", {
       threadId: scenario.threadId,

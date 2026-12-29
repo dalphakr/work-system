@@ -2,6 +2,11 @@
 # This job needs the iOS SDK, a fresh simulator and a disposable workspace.
 set -eo pipefail
 cd "$(dirname "$0")/../../.."
+export PAD_TEST_SUITE="${PAD_TEST_SUITE:-all}"
+case "$PAD_TEST_SUITE" in
+  all|project|conversations) ;;
+  *) echo "Unknown iPad test suite" >&2; exit 2 ;;
+esac
 base=$(mktemp -d "$TMPDIR/WorkSystemPad.XXXXXXXX")
 export PAD_DERIVED="$base/Derived" PAD_RESULTS="$base/Tablet.xcresult"
 evidence=${PAD_ARTIFACTS:-"$base/evidence"}
@@ -39,13 +44,20 @@ bundle="$PAD_DERIVED/Build/Products/Debug-iphonesimulator/Work System.app"
 test -s "$bundle/dist/index.html"
 test -s "$bundle/dist/Legal/notices.txt"
 ditto -c -k --keepParent "$bundle" "$evidence/Work-System-iPad-Simulator.zip"
+xcrun simctl bootstatus "$device"
+xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3
+test_installed_app() {
+  pnpm exec playwright test --config apps/ipad/playwright.config.ts simulator.spec.ts --project=chromium
+}
+if [[ "$PAD_TEST_SUITE" == conversations ]]; then
+  test_installed_app
+  exit 0
+fi
 xcodebuild "${common[@]}" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 release="$PAD_DERIVED/Build/Products/Release-iphoneos/Work System.app"
 test -s "$release/dist/index.html"
 test -s "$release/dist/Legal/notices.txt"
 ditto -c -k --keepParent "$release" "$evidence/Work-System-iPad-Device-Unsigned.zip"
-xcrun simctl bootstatus "$device"
-xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3
 
 # Use a new, local-only working copy in this simulator. Its remote name
 # identifies the repository in the test workspace. Nothing is pushed.
@@ -68,7 +80,7 @@ git -C "$project" update-ref refs/remotes/origin/main HEAD
 printf 'Working on it\n' >> "$project/draft.md"
 printf '\nDelivery in June\n' >> "$project/README.md"
 
-pnpm exec playwright test --config apps/ipad/playwright.config.ts simulator.spec.ts --project=chromium
+test_installed_app
 
 # An app update can change the simulator's data container path.
 data=$(xcrun simctl get_app_container "$device" app.work-system.ipad data)

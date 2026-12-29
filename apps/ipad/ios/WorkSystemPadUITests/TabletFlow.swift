@@ -8,10 +8,12 @@ import XCTest
     private var web: XCUIElement { app.webViews.firstMatch }
 
     private func capture(_ name: String, screenshot: XCUIScreenshot? = nil) {
-        let attachment = XCTAttachment(screenshot: screenshot ?? XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        autoreleasepool {
+            let attachment = XCTAttachment(screenshot: screenshot ?? XCUIScreen.main.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 
     // In portrait the channel and thread occupy opposite halves of the screen.
@@ -97,6 +99,8 @@ import XCTest
     func testWorkspace() throws {
         continueAfterFailure = false
         let env = ProcessInfo.processInfo.environment
+        let suite = try XCTUnwrap(env["PAD_TEST_SUITE"])
+        XCTAssertTrue(["all", "conversations", "project"].contains(suite))
         let address = try XCTUnwrap(env["PAD_ORIGIN"])
         XCTAssertTrue(address.hasPrefix("http://127.0.0.1:"))
         let account = try XCTUnwrap(env["PAD_EMAIL"])
@@ -105,7 +109,9 @@ import XCTest
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let server = try wait(web.textFields.firstMatch, "server address",45)
-        capture("01 Connect")
+        let showLogin = suite != "project"
+        XCTAssertTrue(server.wait(for: \.isHittable, toEqual:true, timeout:10))
+        if showLogin { capture("01 Connect") }
         try enterAddress(address, in:server)
         try wait(web.buttons["Continue"].firstMatch, "Continue").tap()
         try wait(app.alerts.firstMatch.buttons["Continue"].firstMatch,"Confirm local address").tap()
@@ -113,7 +119,7 @@ import XCTest
         let email = try wait(web.textFields["Email"].firstMatch, "Email")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:8),
                       "Dismiss the server keyboard before entering the account")
-        capture("02 Account")
+        if showLogin { capture("02 Account") }
         try enterAddress(account, in:email)
         secure.tap()
         try wait(app.keyboards.firstMatch, "Password keyboard")
@@ -127,7 +133,17 @@ import XCTest
         let channel = label("discussion")
         try wait(channel,"Project channel",60)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:4))
-        capture("03 Home")
+        if suite != "project" {
+            capture("03 Home")
+            try verifyConversation(channel)
+        }
+        if suite != "conversations" {
+            try verifySharedTable(address)
+            try verifyWorkingCopy()
+        }
+    }
+
+    private func verifyConversation(_ channel: XCUIElement) throws {
         channel.tap()
         let issue = label("Redesign the client dashboard")
         let source = label("Can you review the timeline before Friday?")
@@ -182,7 +198,10 @@ import XCTest
         try reading("12 Restored in dark mode", source:source, reply:reply, dark:true)
         NSLog("PAD_TEST_LIGHT")
         try reading("12 Back to light", source:source, reply:reply, dark:false)
+    }
 
+    private func verifySharedTable(_ address: String) throws {
+        XCUIDevice.shared.orientation = .portrait
         // Exercise the same scheme as the Open Work System button on a
         // workspace landing page. Only a synthetic loopback URL is used.
         var link = try XCTUnwrap(URLComponents(string:"worksystem://open"))
@@ -197,7 +216,6 @@ import XCTest
         try wait(label("Insert row into orders"), "Edit the linked table")
         capture("14 Insert row")
         try wait(web.buttons["Cancel"].firstMatch, "Leave the sample data unchanged").tap()
-        try verifyWorkingCopy()
     }
 
     // Exercise the Files app's real folder picker and persisted bookmark.

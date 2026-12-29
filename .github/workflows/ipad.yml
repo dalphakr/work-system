@@ -22,8 +22,22 @@ concurrency:
 
 jobs:
   tablet:
+    # Keep simulator services independent of one another. A slow system
+    # sheet must not hold up the application tests or the other device.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: conversations
+            artifact: Work-System-iPad-Conversations
+            browser: chromium
+          - suite: project
+            artifact: Work-System-iPad
+            browser: chromium
+          - suite: workspace
+            browser: webkit
     runs-on: macos-26
-    timeout-minutes: 70
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -33,26 +47,29 @@ jobs:
         with:
           node-version: 22.24.0
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install chromium webkit
+      - run: pnpm exec playwright install ${{ matrix.browser }}
       - name: Verify the app transport, working copies and background mentions
+        if: matrix.suite == 'workspace'
         run: |
           bash apps/ipad/test/loopback/run.sh
           bash apps/ipad/test/disk/run.sh
           bash apps/ipad/test/notice/run.sh
           bash apps/ipad/test/links/run.sh
-      - name: Prepare the same built-in editors for both test environments
+      - name: Prepare the built-in editors from the tested commit
         run: |
           source apps/ipad/scripts/test-editors.sh "$RUNNER_TEMP"
           echo "WORK_SYSTEM_REFERENCE_PACKAGES=$WORK_SYSTEM_REFERENCE_PACKAGES" >> "$GITHUB_ENV"
-      - name: Build iPad targets and verify the installed app
+      - name: Verify the installed iPad app
+        if: matrix.suite != 'workspace'
         run: bash apps/ipad/scripts/simulator.sh
         env:
+          PAD_TEST_SUITE: ${{ matrix.suite }}
           PAD_ARTIFACTS: ${{ runner.temp }}/ipad-artifacts
-      - name: Collect the iPad simulator, unsigned device app and screen comparisons
-        if: always()
+      - name: Collect simulator builds and installed screens
+        if: always() && matrix.suite != 'workspace'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Work-System-iPad
+          name: ${{ matrix.artifact }}
           retention-days: 7
           path: |
             ${{ runner.temp }}/ipad-artifacts/*.zip
@@ -62,6 +79,5 @@ jobs:
             ${{ runner.temp }}/ipad-artifacts/attachments/*.jpeg
             ${{ runner.temp }}/ipad-artifacts/attachments/manifest.json
       - name: Exercise the tablet workspace against an isolated server and Git remote
+        if: matrix.suite == 'workspace'
         run: bash apps/ipad/scripts/test-workspace.sh
-        env:
-          WORK_SYSTEM_IPAD_PREBUILT: "1"
