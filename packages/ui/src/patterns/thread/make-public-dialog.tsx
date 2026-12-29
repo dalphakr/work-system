@@ -92,6 +92,8 @@ export interface MakePublicDialogProps {
   waitingToSync?: boolean;
   /** The confirm button shows a Spinner and turns off. */
   publishing?: boolean;
+  /** The preview is unavailable. Keep Cancel usable without showing a spinner. */
+  confirmDisabled?: boolean;
   /** The step that failed and why, such as `Couldn't push PRA-001-dashboard`. */
   error?: { step: string; reason: string };
   onConfirm?: () => void;
@@ -131,6 +133,7 @@ export function MakePublicDialog({
   agent,
   waitingToSync = false,
   publishing = false,
+  confirmDisabled = false,
   error,
   onConfirm,
 }: MakePublicDialogProps) {
@@ -264,7 +267,10 @@ export function MakePublicDialog({
           <DialogClose render={<Button variant="outline" />}>
             Cancel
           </DialogClose>
-          <Button disabled={publishing || waitingToSync} onClick={onConfirm}>
+          <Button
+            disabled={publishing || waitingToSync || confirmDisabled}
+            onClick={onConfirm}
+          >
             {publishing ? <Spinner /> : null}
             {confirmLabels[target.kind]}
           </Button>

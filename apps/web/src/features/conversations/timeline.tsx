@@ -1946,7 +1946,13 @@ function Pane(p: TimelineProps) {
     void togglePostTaskCheckbox({
       post: row,
       toggle,
-      editThread: (input) => p.command(c.editThread, input),
+      editThread: (input) =>
+        p.command(c.editThread, {
+          ...input,
+          ...(isIPad() && {
+            expectedPost: { isPrivate: row.isPrivate, body: row.body },
+          }),
+        }),
     })
       .then((changed) => {
         if (changed) return client.invalidateQueries({ queryKey: key(p) });

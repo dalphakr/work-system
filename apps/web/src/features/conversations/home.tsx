@@ -222,7 +222,13 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
     void togglePostTaskCheckbox({
       post,
       toggle,
-      editThread: (input) => p.command(c.editThread, input),
+      editThread: (input) =>
+        p.command(c.editThread, {
+          ...input,
+          ...(isIPad() && {
+            expectedPost: { isPrivate: post.isPrivate, body: post.body },
+          }),
+        }),
     })
       .then((changed) => {
         if (changed) return client.invalidateQueries({ queryKey: key(p) });
