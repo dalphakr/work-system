@@ -1,0 +1,542 @@
+/* WKWebView has already applied the native safe area and keyboard guide. */
+html[data-platform="ipad"] {
+  --ipad-hit: 44px;
+  [data-ipad-folder-option] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  --ipad-rule: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --ipad-selection: color-mix(in srgb, var(--foreground) 6%, var(--sidebar));
+  --ipad-height: var(--ipad-viewport, 100dvh);
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--sidebar);
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+
+  body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  #root,
+  .ipad-workspace > .h-dvh {
+    height: var(--ipad-height);
+    font-size: 14px;
+    line-height: 20px;
+  }
+  :where(button, [role^="menuitem"], label) {
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  :where(button, a, [role^="menuitem"], select):focus-visible {
+    outline: 2px solid var(--badge-blue-foreground);
+    outline-offset: -2px;
+    box-shadow: none;
+  }
+  :where(input, textarea) {
+    font-size: 16px;
+  }
+  [data-slot="window-controls"] {
+    display: none;
+  }
+  .ws-shell {
+    --collapsed-app-menu-width: 184px;
+    --collapsed-tab-gap: 8px;
+    height: 100%;
+  }
+  .ws-shell[data-sidebar-overlay]:not([data-sidebar-rail]) {
+    --rail-inset: 4px;
+  }
+  .ws-shell[data-sidebar-overlay]:not([data-sidebar-rail]) .ws-main {
+    margin-inline-start: var(--rail-inset);
+  }
+  .ws-shell[data-tablet-cover] .ws-side {
+    width: min(300px, 100%);
+    box-shadow: var(--shadow-md);
+    border-color: var(--ipad-rule);
+  }
+  .ws-shell[data-tablet-cover] .ws-top {
+    visibility: hidden;
+    opacity: 0;
+  }
+  .ws-sidebar-backdrop {
+    background: var(--overlay);
+  }
+  .ws-side[data-rail-preview] [data-slot="menu-list-area"] {
+    box-shadow:
+      0 0 0 1px var(--ipad-rule),
+      var(--shadow-md);
+  }
+  .ws-side [data-slot="app-menu"] {
+    padding: 0 8px;
+    gap: 0;
+    pointer-events: auto;
+  }
+  .ws-side[data-rail-preview] [data-slot="app-menu"],
+  .ws-side.is-collapsed [data-slot="app-menu"] {
+    padding-inline-end: 0;
+  }
+  [data-slot="app-menu"] > div,
+  [data-slot="menu-header"] > div {
+    padding: 0;
+    gap: 0;
+  }
+  :is(
+      [data-slot="app-list"],
+      [data-slot="app-menu"],
+      [data-slot="menu-header"],
+      [data-slot="tab-header"],
+      [data-slot="header-actions"],
+      [data-slot="sidebar-group-label"]
+    )
+    button,
+  [data-tab-end],
+  [data-slot="dialog-close"],
+  [data-slot="notifications-menu-header"] button {
+    min-width: var(--ipad-hit);
+    min-height: var(--ipad-hit);
+  }
+  :is(
+      [data-slot="app-list"],
+      [data-slot="app-menu"],
+      [data-slot="menu-header"] button[aria-label]
+    )
+    svg,
+  [data-slot="notifications-menu-header"] button[aria-label] svg {
+    width: 18px;
+    height: 18px;
+  }
+  [data-slot="app-list"] {
+    padding-bottom: 4px;
+  }
+  [data-slot="app-list"] > div:where(:first-child) {
+    padding: 4px;
+    gap: 4px;
+  }
+  [data-slot="app-list"] > :where(div:first-child) > div {
+    gap: 4px;
+  }
+  [data-slot="app-list"] > button:where(:not([data-app-id])) {
+    display: grid;
+    place-items: center;
+  }
+  [data-slot="app-button"] > .absolute {
+    top: 4px;
+    inset-inline-end: 4px;
+    width: 7px;
+    height: 7px;
+  }
+  [data-slot="app-button"] > .absolute:has([data-slot="unread-badge"]) {
+    top: 0;
+    inset-inline-end: 0;
+    width: auto;
+    height: auto;
+  }
+  [data-slot="app-button"] [data-slot="unread-badge"] {
+    background: var(--sidebar-primary);
+    min-width: 15px;
+    height: 15px;
+    font-size: 11px;
+    padding: 0 4px;
+  }
+  [data-slot="app-button"]:has([data-slot="unread-badge"]) :where(svg) {
+    margin-top: 4px;
+  }
+  [data-slot="menu-header"] {
+    padding-block: 4px;
+    min-height: 52px;
+  }
+  [data-slot="menu-list"] {
+    scroll-padding-block: 12px;
+    overscroll-behavior: contain;
+  }
+  /* The tree owns its scrolling. Keep the project links below it in reach
+     when the keyboard shortens the window, even with a long file list. */
+  [data-slot="menu-list"] > div:has([data-slot="project-files-menu"]) {
+    height: 100%;
+  }
+  section:has(> [data-slot="project-files-menu"]) {
+    min-height: 0;
+  }
+  [data-slot="project-files-menu"]:has([data-slot="project-files-source"]) {
+    height: auto;
+    flex: 0 1 auto;
+    min-height: calc(5 * var(--ipad-hit) + 12px);
+
+    > div:first-child {
+      padding-inline: 4px;
+      align-items: center;
+    }
+    > div:first-child button,
+    [data-slot="project-files-source"] button,
+    [data-slot="alert"] button,
+    [data-slot="empty-content"] button {
+      min-height: var(--ipad-hit);
+      min-width: var(--ipad-hit);
+    }
+    > div:first-child button[aria-haspopup] {
+      font-size: 14px;
+    }
+    [data-slot="project-files-source"] {
+      height: var(--ipad-hit);
+      padding-inline: 0;
+      gap: 0;
+    }
+    [data-slot="project-files-source"] > span:last-child {
+      margin: 0;
+    }
+    [data-slot="project-files-source"] + div {
+      padding-inline: 4px;
+    }
+    [data-slot="input-group"] {
+      height: 40px;
+    }
+    [data-slot="input-group"] input {
+      font-size: 16px;
+    }
+    [data-slot="file-tree"],
+    [data-slot="file-tree-skeleton"] {
+      flex: 0 1 auto;
+      min-height: calc(2 * var(--ipad-hit));
+      scroll-padding-block: 4px;
+    }
+    [data-slot="file-tree-skeleton"] {
+      overflow: hidden;
+    }
+    [data-slot="file-tree-skeleton"] > div {
+      flex-shrink: 0;
+    }
+    [role="treeitem"][aria-selected="true"] {
+      background: var(--ipad-selection);
+      color: var(--foreground);
+    }
+  }
+  [data-slot="sidebar-items"] {
+    gap: 0;
+    padding-bottom: 6px;
+  }
+  [data-slot="sidebar-items"]:has(> [data-slot="sidebar-group-label"]) {
+    padding-bottom: 0;
+  }
+  [data-slot="sidebar-items-separator"] {
+    margin-block: 4px;
+  }
+  [data-slot="sidebar-items-separator"] > * {
+    background: var(--ipad-rule);
+  }
+  [data-slot="sidebar-menu-item"],
+  [data-slot="sidebar-sub-menu-item"],
+  [data-slot="sidebar-sub-menu-item"] button,
+  [data-slot="sidebar-group-label"],
+  [data-slot="sidebar-items-skeleton"],
+  [data-slot="sidebar-folder-label"] {
+    min-height: var(--ipad-hit);
+    flex-shrink: 0;
+  }
+  [data-slot="sidebar-menu-item"],
+  [data-slot="sidebar-sub-menu-item"] button {
+    padding-right: 10px;
+    font-weight: 400;
+  }
+  [data-slot="sidebar-group-label"] {
+    padding-block: 0;
+  }
+  [data-slot="sidebar-group-label"] button[aria-haspopup] {
+    position: static;
+    flex: none;
+    order: 2;
+    opacity: 1;
+  }
+  [data-slot="sidebar-group-label"]:has(button[aria-label^="More actions"]) {
+    padding-right: 4px;
+    gap: 2px;
+  }
+  [data-slot="sidebar-group-label"]:has(button[aria-label^="More actions"])
+    > span:first-child {
+    font-size: 14px;
+    color: var(--foreground);
+    font-weight: 500;
+  }
+  [data-slot="sidebar-group-label"]:has(button[aria-label^="Add"]) {
+    color: var(--muted-foreground);
+    font-weight: 500;
+  }
+  [data-slot="sidebar-items"]:has(button[aria-label^="More actions"])
+    [data-slot="sidebar-menu-item"] {
+    padding-left: 20px;
+  }
+  :is([data-slot="sidebar-items"], [data-slot="app-list"])
+    button[aria-current="page"],
+  [data-slot="sidebar-preview-item"][aria-current="page"] {
+    background: var(--ipad-selection);
+    color: var(--foreground);
+  }
+  [data-slot="sidebar-items"]
+    [data-slot="sidebar-preview-item"]
+    button[aria-current="page"] {
+    background: transparent;
+  }
+  [data-slot="sidebar-items"] [data-slot="unread-badge"] {
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  [data-slot="sidebar-items"]
+    [data-slot="unread-badge"][data-variant="secondary"] {
+    background: none;
+    color: var(--sidebar-foreground);
+  }
+  [data-slot="built-in-app-row"]:has([aria-current="page"]) {
+    background: var(--ipad-selection);
+  }
+  [data-slot="built-in-app-row"] button[aria-current="page"] {
+    background: transparent;
+    font-weight: 500;
+  }
+  [data-slot="notifications-menu-header"] {
+    height: 52px;
+    padding-inline: 8px;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  /* The bell menu and Account > Settings still open notification preferences. */
+  [data-slot="notifications-menu-header"] [aria-label="Notification settings"] {
+    display: none;
+  }
+  [data-slot="notifications-menu-header"] button[aria-pressed] {
+    font-size: 14px;
+    gap: 8px;
+    padding-inline: 12px;
+  }
+
+  /* The workspace rail and pane direction change independently. */
+  [data-tablet-layout="columns"] :is(.ws-panes, .ws-drop-zones) {
+    flex-direction: row;
+  }
+  [data-tablet-layout="stack"] :is(.ws-panes, .ws-drop-zones) {
+    flex-direction: column;
+  }
+  [data-tablet-layout="columns"] .ws-pane[data-split-side] {
+    min-width: min(480px, calc((100% - 4px) / 2));
+  }
+  [data-tablet-layout="stack"] .ws-pane[data-split-side] {
+    min-width: 0;
+    min-height: min(320px, calc((100% - 4px) / 2));
+  }
+  [data-tablet-layout="columns"] .ws-divider {
+    width: 4px;
+    height: auto;
+    cursor: col-resize;
+  }
+  [data-tablet-layout="columns"] .ws-divider::after {
+    inset: 0 auto 0 50%;
+    width: 2px;
+    height: auto;
+    translate: -50% 0;
+  }
+  [data-tablet-layout="stack"] .ws-divider {
+    width: 100%;
+    height: 4px;
+    cursor: row-resize;
+  }
+  [data-tablet-layout="stack"] .ws-divider::after {
+    inset: 50% 0 auto;
+    width: auto;
+    height: 2px;
+    translate: 0 -50%;
+  }
+  .ws-divider::before {
+    content: "";
+    position: absolute;
+    inset: 0 -6px;
+  }
+  [data-tablet-layout="stack"] .ws-divider::before {
+    inset: -6px 0;
+  }
+  [data-slot="menu-list"],
+  [data-slot="settings-body"],
+  .ws-tab-scroll,
+  .ws-floats,
+  [role="tablist"][aria-label="Frame"] {
+    mask-image: linear-gradient(
+      var(--ipad-fade-axis, 180deg),
+      transparent,
+      black var(--ipad-fade-start, 0px),
+      black calc(100% - var(--ipad-fade-end, 0px)),
+      transparent
+    );
+  }
+  .ws-tab-scroll,
+  .ws-floats,
+  [role="tablist"][aria-label="Frame"] {
+    --ipad-fade-axis: 90deg;
+  }
+  .ws-floats,
+  .ws-tab-scroll {
+    height: 44px;
+    gap: 4px;
+    scrollbar-width: none;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+  }
+  [data-tab-item] {
+    touch-action: pan-x;
+    flex-shrink: 0;
+  }
+  [data-tab-list="vertical"] [data-tab-item] {
+    touch-action: pan-y;
+  }
+  [data-tab-scroll] > [data-tab-item]:not([data-split-group]) {
+    max-width: min(240px, 100%);
+    min-width: 120px;
+  }
+  [data-tab-scroll] > [data-split-group],
+  [data-tab-scroll][data-tab-overflow]
+    > [data-split-group]:has([data-scroll-active]) {
+    width: clamp(268px, 40vw, 420px);
+    max-width: calc(100% - 20px);
+  }
+  [data-slot="tab"] > :where(div:not([data-slot="separator"])) {
+    max-width: 100%;
+    gap: 0;
+    padding-right: 0;
+    height: 38px;
+  }
+  [data-slot="tab"] button:first-child {
+    flex: 1;
+    font-size: 13px;
+  }
+  [data-tablet-single] [data-focused] [data-slot="tab"] button:first-child {
+    font-weight: 500;
+  }
+  [data-slot="tab"] button[aria-label^="Close "] {
+    width: 40px;
+    height: 38px;
+    opacity: 1;
+  }
+  [data-slot="tab"] button[aria-label^="Close "] svg {
+    width: 14px;
+    height: 14px;
+  }
+  [data-slot="tab"]
+    button[aria-label^="Close "]:has(.rounded-full):not(:focus-visible) {
+    pointer-events: none;
+  }
+  .ws-floating-bounds {
+    top: 44px;
+    bottom: 44px;
+    width: calc(100vw - 8px);
+  }
+  [data-slot="drawer-tab"][data-retracted] {
+    translate: calc(100% - 80px) 0;
+  }
+  [data-slot="tab-frame"] {
+    border-color: var(--ipad-rule);
+  }
+  [data-slot="tab-header"],
+  [data-frame-header-fallback] {
+    padding-block: 4px;
+    height: 52px;
+    flex: none;
+  }
+  [data-slot="tab-header"] :where(button:not([aria-current])) {
+    font-weight: 400;
+  }
+  [data-slot="tab-header"] nav :where(button) {
+    padding-inline: 10px;
+  }
+  [data-slot="header-actions"],
+  [data-slot="tab-header"] > :where(div) {
+    gap: 0;
+  }
+
+  /* Portalled controls use the same touch sizes as the shell. */
+  [role="menu"] [role^="menuitem"],
+  [role="listbox"] [role="option"] {
+    min-height: var(--ipad-hit);
+    padding-inline: 12px;
+    gap: 10px;
+    font-size: 14px;
+  }
+  [role="menu"],
+  [data-slot="history-popover"] {
+    max-height: min(
+      var(--available-height, 100dvh),
+      calc(var(--ipad-height) - 16px)
+    );
+    max-width: calc(100vw - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  [role="menu"] {
+    border: 1px solid var(--ipad-rule);
+    box-shadow: var(--shadow-md);
+  }
+  :is(
+      [data-slot="history-popover"],
+      [data-slot="new-tab-browse"],
+      [data-slot="recent-searches"]
+    )
+    :where(button),
+  [data-slot="search-screen"]
+    :is([role="tablist"], [role="tab"], [data-slot="input-group"]),
+  [data-slot="dialog-content"]
+    :is(
+      select,
+      [data-slot="input"],
+      [data-slot="tabs-list"],
+      button:not([role="radio"], [role="checkbox"])
+    ) {
+    min-height: var(--ipad-hit);
+  }
+  [data-slot="search-screen"] [data-slot="section-tabs"] {
+    overflow-x: auto;
+  }
+  [data-slot="dialog-content"] {
+    max-height: calc(var(--ipad-height) - 24px);
+  }
+  [data-slot="dialog-content"]:has([data-slot="settings-body"]) {
+    height: min(700px, calc(var(--ipad-height) - 32px));
+  }
+  [data-slot="dialog-content"]
+    [data-slot="tabs-list"]
+    :where(button[role="tab"]) {
+    min-height: 40px;
+  }
+  [data-slot="dialog-close"] :where(svg) {
+    width: 16px;
+    height: 16px;
+  }
+  [aria-label="Back to Settings"] + :where(span) {
+    height: 44px;
+  }
+  [data-slot="dialog-title"],
+  [data-view="detail"] header h2 {
+    font-weight: 500;
+  }
+  [data-slot="settings-body"] select {
+    font-size: 14px;
+  }
+  [data-slot="settings-body"] [data-slot="native-select-wrapper"] {
+    height: auto;
+  }
+
+  @media (max-width: 600px) {
+    [data-slot="tab"] > :where(div:not([data-slot="separator"])) {
+      padding-inline-start: 6px;
+    }
+    [data-slot="tab"] button[aria-label^="Close "] {
+      width: 36px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition: none;
+      animation: none;
+      scroll-behavior: auto;
+    }
+  }
+}

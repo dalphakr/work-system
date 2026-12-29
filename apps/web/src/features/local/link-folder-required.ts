@@ -4,7 +4,7 @@ import type { Session } from "../../feature";
 import { useGitHubConnected } from "../projects/github-gate";
 import {
   connectProjectFolder,
-  hasLocalRuntime,
+  hasProjectRuntime,
   localRuntimeUnavailable,
   msg,
 } from "./client";
@@ -26,7 +26,7 @@ export function useLinkFolder(
   const [error, setError] = useState("");
   async function link() {
     if (linking.current) return;
-    if (!hasLocalRuntime()) {
+    if (!hasProjectRuntime()) {
       setError(localRuntimeUnavailable);
       return;
     }

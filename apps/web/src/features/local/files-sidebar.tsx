@@ -29,6 +29,13 @@ import type {
   SidebarProps,
 } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform";
+import { account } from "../../ipad/repository/identity";
+import {
+  RepositoryLinks,
+  repositoryLocation,
+  useLinkRepository,
+} from "../../ipad/repository/links";
 import { readStorage, readStorageJson, writeStorage } from "../../storage.ts";
 import { defaultFileIcons } from "../plugins/file-tab-icon";
 import { FileTypeIcon } from "../plugins/installed-app-icon";
@@ -39,7 +46,7 @@ import { projectSettingsTitle } from "../projects/project-destination";
 import { useBranchSwitch } from "../projects/switch-branch";
 import {
   canWriteProjectFiles,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
   msg,
@@ -209,14 +216,15 @@ function Menu(
         p.session.member.id,
         project.id,
       ],
-      enabled: projectPickerOpen && project.id !== id && hasLocalRuntime(),
+      enabled: projectPickerOpen && project.id !== id && hasProjectRuntime(),
       retry: false,
       queryFn: async () =>
-        z
-          .object({ branch: z.string() })
-          .parse(
-            await localCommand("local.getStatus", { projectId: project.id }),
-          ),
+        z.object({ branch: z.string() }).parse(
+          await localCommand("local.getStatus", {
+            projectId: project.id,
+            ...(isIPad() && { ...account(p.session), checkoutOnly: true }),
+          }),
+        ),
     })),
   });
   const access = useQuery(fileProjectQuery(p.session, id));
@@ -229,6 +237,7 @@ function Menu(
   const data = current && !tree.isError ? tree.data : undefined;
   const local = data?.local ?? false,
     branch = tree.data?.branch ?? p.current?.defaultBranch ?? "";
+  const linkRepository = useLinkRepository(p.session, current, local);
   const issue = useCurrentFileIssue(
     p.session,
     id,
@@ -243,7 +252,7 @@ function Menu(
     !!data && p.projects.isSuccess && canWriteProjectFiles(current);
   const options = useQuery({
     queryKey: [...projectKey(p), "file-issue-options", id],
-    enabled: issuePickerOpen && writable && hasLocalRuntime(),
+    enabled: issuePickerOpen && writable && hasProjectRuntime(),
     retry: false,
     queryFn: ({ signal }) => fileIssueOptions(p.command, id, signal),
   });
@@ -345,6 +354,12 @@ function Menu(
   return (
     <>
       <FilterableMenu
+        tablet={isIPad()}
+        onOpenRepository={
+          isIPad() && current && p.projects.isSuccess
+            ? () => p.navigate(repositoryLocation(current))
+            : undefined
+        }
         onSwitcherOpenChange={setProjectPickerOpen}
         projects={projects.map((v, i) => ({
           id: v.id,
@@ -353,14 +368,14 @@ function Menu(
           source: (
             v.id === id
               ? local
-              : hasLocalRuntime() && checkout[i]?.isSuccess
+              : hasProjectRuntime() && checkout[i]?.isSuccess
           )
             ? "local"
             : "remote",
           branch:
             v.id === id
               ? branch
-              : hasLocalRuntime() && checkout[i]?.isSuccess
+              : hasProjectRuntime() && checkout[i]?.isSuccess
                 ? checkout[i].data.branch
                 : v.defaultBranch,
         }))}
@@ -403,7 +418,7 @@ function Menu(
           if (
             p.current &&
             writable &&
-            hasLocalRuntime() &&
+            hasProjectRuntime() &&
             !switching.pending &&
             options.isSuccess &&
             next &&
@@ -415,14 +430,14 @@ function Menu(
           if (
             p.current &&
             writable &&
-            hasLocalRuntime() &&
+            hasProjectRuntime() &&
             !switching.pending &&
             currentIssue
           )
             switching.start(p.current, currentIssue.issue, true);
         }}
         projectId={id}
-        client={hasLocalRuntime() ? "desktop" : "runtime-disconnected"}
+        client={hasProjectRuntime() ? "desktop" : "runtime-disconnected"}
         state={
           menuQuery.isPending
             ? "loading"
@@ -441,7 +456,7 @@ function Menu(
           return type && typeIcon(type, path);
         }}
         customFileTypes={templates
-          .filter(() => !hasLocalRuntime() || canWriteProjectFiles(current))
+          .filter(() => !hasProjectRuntime() || canWriteProjectFiles(current))
           .map((t) => ({
             extension: t.extension,
             name: t.name,
@@ -491,7 +506,13 @@ function Menu(
         }
         retrying={menuQuery.isFetching}
         onRetry={() => void menuQuery.refetch({ cancelRefetch: false })}
-        onLinkFolder={hasLocalRuntime() ? () => void actions.link() : undefined}
+        onLinkFolder={
+          isIPad()
+            ? () => void linkRepository()
+            : hasProjectRuntime()
+              ? () => void actions.link()
+              : undefined
+        }
         onOpenFile={(path, target) =>
           open(
             path,
@@ -543,6 +564,16 @@ function Menu(
           } else actions.act(action, file);
         }}
       />
+      {isIPad() && current && p.projects.isSuccess && (
+        <RepositoryLinks
+          p={p}
+          project={current}
+          issue={currentIssue?.issue}
+          linked={local}
+          link={linkRepository}
+          branch={branch}
+        />
+      )}
       {actions.dialogs}
       {switching.dialog}
     </>

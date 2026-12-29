@@ -47,6 +47,7 @@ import { z } from "zod";
 import { failureText } from "../../action-failure";
 import { CommandError, refusedInput } from "../../api";
 import type { ScreenProps } from "../../feature";
+import { isIPad } from "../../ipad/platform";
 import { LoadErrorEmpty, LoadErrorLine } from "../../load-error";
 import { readStorageJson, removeStorage, writeStorage } from "../../storage";
 import { createUuid } from "../../uuid";
@@ -99,12 +100,14 @@ import {
   InsertConflictTarget,
   type InsertTarget,
 } from "./insert-conflict-target";
+import { refreshProjectChanges } from "./live";
 import { PrivateReviewRow } from "./private-review";
 import { PullDatabaseSummary } from "./pull-database-summary";
 import { ReviewComposer } from "./review-composer";
 import { ReviewParentPosts } from "./review-file-body";
 import { ReviewMenu } from "./review-menu";
 import { PullShares } from "./shares";
+import { TabletReview, useTabletOnline } from "./tablet-review";
 
 // Old servers enforce strict input objects for both queries.
 function lacksConflictInput(error: unknown) {
@@ -228,7 +231,7 @@ export function DataPullThread({
       ? previous
       : current
     : conflicts;
-  const refresh = () => client.invalidateQueries({ queryKey: projectKey(p) });
+  const refresh = () => refreshProjectChanges(client, projectKey(p));
   const check = useMutation({
     mutationFn: async () => {
       if (legacyConflicts) {
@@ -262,6 +265,7 @@ export function DataPullThread({
     () => dataOnlyReviewDraft.safeParse(readStorageJson(draftKey)).data ?? {},
   );
   const [reviewBody, setReviewBody] = useState(draft.body ?? "");
+  const online = useTabletOnline(isIPad());
   const [reviewId, setReviewId] = useState(() => draft.id ?? createUuid());
   const [isPrivate, setIsPrivate] = useState(draft.isPrivate ?? false);
   const [decision, setDecision] = useState(draft.decision);
@@ -289,7 +293,7 @@ export function DataPullThread({
       hasDraft.current = false;
     }
   }, [draftKey, reviewId, reviewBody, isPrivate, decision, dataNotes, editing]);
-  const submit = useAction(p, retryBusyDataCommand);
+  const submit = useAction(p, retryBusyDataCommand, refresh);
   const replies = useData(p, conversationCommands.listReplies, {
     threadId: pullId,
   });
@@ -458,6 +462,7 @@ export function DataPullThread({
     (note) => note.version === dataVersion,
   );
   const canSubmit =
+    online &&
     decisionIsCurrent &&
     notesAreCurrent &&
     reviewState?.canReview.includes(verdict) &&
@@ -660,6 +665,33 @@ export function DataPullThread({
             p={p}
             body={body}
             state={reviewState?.state ?? "open"}
+            review={
+              isIPad() &&
+              !!reviewState?.canReview.length && (
+                <TabletReview
+                  key={reviewId}
+                  subtitle={firstLine(body)}
+                  body={reviewBody}
+                  onChange={setReviewBody}
+                  verdict={verdict}
+                  onVerdict={(v) =>
+                    setDecision({ verdict: v, version: dataVersion })
+                  }
+                  commentOnlyReason={commentOnlyReason}
+                  isPrivate={isPrivate}
+                  count={visibleNotes.length}
+                  pending={submit.isPending}
+                  canSubmit={!!canSubmit}
+                  onSubmit={review}
+                  error={
+                    submit.error?.message ??
+                    (!decisionIsCurrent || !notesAreCurrent
+                      ? "The data changed. Choose your review action again."
+                      : undefined)
+                  }
+                />
+              )
+            }
             isPrivate={false}
             channel={channel.data}
             project={project.data}
@@ -1288,6 +1320,7 @@ export function RecordedDiff({
       <>
         <p className="text-sm font-medium">Data version {version}</p>
         <DataDiff
+          filterLoaded={isIPad()}
           key={targetId}
           {...group}
           target={

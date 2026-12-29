@@ -2,6 +2,7 @@ import { pluginCommands as c } from "@work-system/protocol/plugins";
 import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import type { SidebarProps } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
 
 type Target = z.input<typeof c.connect.input>;
 /** Browsers sign in through a popup. The desktop app opens the system browser and has no popup. */
@@ -45,7 +46,7 @@ export function useRemoteLogin(
     }
   }, [connected]);
   async function connect() {
-    if (!target) return;
+    if (isIPad() || !target) return;
     if (pending.current) {
       const popup = pending.current.popup;
       if (popup && !popup.closed) {

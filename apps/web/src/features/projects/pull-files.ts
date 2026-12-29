@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Issue } from "@work-system/protocol/projects";
 import { z } from "zod";
 import type { ScreenProps } from "../../feature";
-import { hasLocalRuntime, localCommand } from "../local/client";
+import { hasProjectRuntime, localCommand } from "../local/client";
 import { useFileTypes } from "../local/file-view-choice";
 import { groupWorkingChanges } from "./change-selection";
 import { projectKey } from "./data";
@@ -22,7 +22,7 @@ const status = z.object({
 });
 export function usePullFiles(p: ScreenProps, issue: Issue) {
   const projectId = issue.projectId,
-    desktop = hasLocalRuntime();
+    desktop = hasProjectRuntime();
   const local = useQuery({
     queryKey: [...projectKey(p), "local-status", projectId],
     enabled: desktop,

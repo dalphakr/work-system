@@ -40,7 +40,7 @@ import { AttachmentFile } from "./attachment-file";
 import { useBuiltinMedia } from "./builtin-media";
 import {
   canWriteProjectFiles,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   msg,
   type Project,
@@ -260,7 +260,7 @@ function ProjectBody(
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            {missingFolder && hasLocalRuntime() ? (
+            {missingFolder && hasProjectRuntime() ? (
               <Button variant="outline" onClick={() => void actions.link()}>
                 Reconnect folder
               </Button>
@@ -709,7 +709,7 @@ function FileViewContent(p: FileViewProps & { read: UseQueryResult<Preview> }) {
           projectName={project.name}
           path={path}
           source={source}
-          client={hasLocalRuntime() ? "desktop" : "runtime-disconnected"}
+          client={hasProjectRuntime() ? "desktop" : "runtime-disconnected"}
           branch={branch}
           commitSha={p.position.ref}
           hasCurrentIssue={!!issues.data}

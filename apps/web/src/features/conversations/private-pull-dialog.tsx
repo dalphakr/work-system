@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type ConversationThread,
   conversationCommands as c,
@@ -13,23 +13,27 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@work-system/ui/components/ui/dialog";
-import {
-  MakePublicDialog,
-  type MakePublicScope,
-} from "@work-system/ui/patterns/thread/make-public-dialog";
-import { useRef, useState } from "react";
+import { MakePublicDialog } from "@work-system/ui/patterns/thread/make-public-dialog";
+import { useState } from "react";
 import { z } from "zod";
 import type { ScreenProps } from "../../feature";
+import { isIPad } from "../../ipad/platform";
+import { account } from "../../ipad/repository/identity";
 import { LoadErrorEmpty } from "../../load-error";
 import {
-  hasLocalRuntime,
+  hasProjectRuntime,
   localCommand,
   localRuntimeUnavailable,
 } from "../local/client";
 import { projectKey } from "../projects/data";
 import { useGitHubConnected } from "../projects/github-gate";
 import { usePrivatePullData } from "../projects/private-pull-data";
+import {
+  checkPublication,
+  useConfirmedPublication,
+} from "./confirmed-publication";
 import { key } from "./data";
+import { PublicationReopen } from "./publication-reopen";
 
 const parentPrivate = "Make the parent thread public first.";
 const pushed = z.object({
@@ -43,11 +47,9 @@ export function PrivatePullDialog(
     close: () => void;
   },
 ) {
-  const [scope, setScope] = useState<MakePublicScope>("thread_only");
-  const [includeWorkLogs, setIncludeWorkLogs] = useState(true);
   const [step, setStep] = useState("");
   const isAiThread = !!p.thread.agentPostKind || !!p.thread.authorAgent;
-  const flight = useRef(false);
+  const publish = useConfirmedPublication(p, p.thread.id);
   const connected = useGitHubConnected();
   const cache = useQueryClient();
   const threadId = p.thread.id;
@@ -77,6 +79,11 @@ export function PrivatePullDialog(
       };
     },
   });
+  const { setScope, includeWorkLogs, setIncludeWorkLogs } = publish;
+  const scope =
+    isIPad() && !preview.data?.privateReplyCount
+      ? "thread_only"
+      : publish.scope;
   const targets = preview.data?.draft.data_targets ?? [];
   const data = usePrivatePullData(
     p,
@@ -84,47 +91,57 @@ export function PrivatePullDialog(
     preview.data?.draft.issueId ?? "",
     targets,
   );
-  const publish = useMutation({
-    mutationFn: async () => {
-      if (!preview.data)
-        throw Error("Reload the pull request before publishing.");
-      const { draft } = preview.data;
-      const identity = {
-        threadId,
-        projectId: draft.projectId,
-        expectedMemberId: p.session.member.id,
-        expectedWorkspaceId: p.session.workspace.id,
-        dataTargets: targets,
-        draft: draft.draft,
-      };
-      if (!hasLocalRuntime()) throw Error(localRuntimeUnavailable);
-      if (targets.length && !data.complete)
-        throw Error(
-          data.origin.data
-            ? "The selected changes are no longer available. Review the selection before publishing."
-            : "Open this on the device with your local changes to see the data changes.",
-        );
-      let commit: z.output<typeof pushed> | undefined;
-      if (draft.branch) {
-        setStep("Prepare commit");
-        await connected(() =>
-          localCommand("local.preparePrivatePullCommit", {
-            ...identity,
-            branch: draft.branch,
-            paths: draft.paths,
-            message: draft.title,
-          }),
-        );
-        setStep("Push branch");
-        commit = pushed.parse(
-          await connected(() =>
-            localCommand("local.pushPrivatePullCommit", identity),
-          ),
-        );
-      }
-      setStep("Create pull request");
-      if (targets.length) {
-        return localCommand("local.data.upload", {
+  async function submit(signal?: AbortSignal) {
+    // GitHub authorization may call the operation again after a sign-in.
+    // On iPad the member must confirm a new attempt in this dialog.
+    function stepCommand(name: string, input: object) {
+      let called = false;
+      return connected(() => {
+        checkPublication(signal);
+        if (signal && called)
+          throw Error("GitHub reconnected. Confirm again to publish.");
+        called = true;
+        return localCommand(name, input, signal);
+      });
+    }
+    if (!preview.data)
+      throw Error("Reload the pull request before publishing.");
+    const { draft } = preview.data;
+    const identity = {
+      threadId,
+      projectId: draft.projectId,
+      expectedMemberId: p.session.member.id,
+      expectedWorkspaceId: p.session.workspace.id,
+      dataTargets: targets,
+      draft: draft.draft,
+    };
+    if (!hasProjectRuntime()) throw Error(localRuntimeUnavailable);
+    if (targets.length && !data.complete)
+      throw Error(
+        data.origin.data
+          ? "The selected changes are no longer available. Review the selection before publishing."
+          : "Open this on the device with your local changes to see the data changes.",
+      );
+    let commit: z.output<typeof pushed> | undefined;
+    if (draft.branch) {
+      setStep("Prepare commit");
+      await stepCommand("local.preparePrivatePullCommit", {
+        ...identity,
+        branch: draft.branch,
+        paths: draft.paths,
+        message: draft.title,
+      });
+      setStep("Push branch");
+      commit = pushed.parse(
+        await stepCommand("local.pushPrivatePullCommit", identity),
+      );
+    }
+    checkPublication(signal);
+    setStep("Create pull request");
+    if (targets.length) {
+      return localCommand(
+        "local.data.upload",
+        {
           destination: "publish_private_pull_request",
           projectId: draft.projectId,
           pullRequestId: threadId,
@@ -139,9 +156,14 @@ export function PrivatePullDialog(
           expectedWorkspaceId: p.session.workspace.id,
           includeWorkLogs:
             isAiThread && scope === "with_replies" ? includeWorkLogs : false,
-        });
-      }
-      return p.command(c.publishThread, {
+        },
+        signal,
+      );
+    }
+    return p.command(
+      c.publishThread,
+      {
+        ...(signal && account(p.session)),
         threadId,
         expectedHeadSha: commit?.sha,
         publicationId: commit?.publicationId,
@@ -150,28 +172,39 @@ export function PrivatePullDialog(
         scope,
         includeWorkLogs:
           isAiThread && scope === "with_replies" ? includeWorkLogs : false,
-      });
-    },
-    onSuccess: async () => {
-      await Promise.all([
-        cache.invalidateQueries({
-          queryKey: key(p),
-          predicate: (q) => q.queryKey[2] !== "pull-publication",
-        }),
-        cache.invalidateQueries({ queryKey: projectKey(p) }),
-      ]);
-      p.close();
-    },
-    onSettled: () => {
-      flight.current = false;
-    },
-  });
+      },
+      signal,
+    );
+  }
+  async function complete() {
+    await Promise.all([
+      cache.invalidateQueries({
+        queryKey: key(p),
+        predicate: (q) => q.queryKey[2] !== "pull-publication",
+      }),
+      cache.invalidateQueries({ queryKey: projectKey(p) }),
+    ]);
+    p.close();
+  }
+  if (publish.stale)
+    return (
+      <PublicationReopen
+        publication={publish}
+        title="Create this pull request?"
+        action="Create pull request"
+        close={p.close}
+        refresh={() => preview.refetch({ throwOnError: true })}
+      />
+    );
   if (!preview.isSuccess)
     return (
       <Dialog
         open
         onOpenChange={(open) => {
-          if (!open) p.close();
+          if (!open) {
+            publish.forget();
+            p.close();
+          }
         }}
       >
         <DialogContent>
@@ -195,7 +228,13 @@ export function PrivatePullDialog(
             )}
           </DialogBody>
           <DialogFooter>
-            <Button variant="outline" onClick={() => p.close()}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                publish.forget();
+                p.close();
+              }}
+            >
               Cancel
             </Button>
             <Button disabled>Create pull request</Button>
@@ -207,7 +246,10 @@ export function PrivatePullDialog(
     <MakePublicDialog
       open
       onOpenChange={(open) => {
-        if (!open && !flight.current) p.close();
+        if (!open && !publish.busy()) {
+          publish.forget();
+          p.close();
+        }
       }}
       location={p.channelName}
       privateReplyCount={preview.data.privateReplyCount}
@@ -228,15 +270,25 @@ export function PrivatePullDialog(
         fileCount: preview.data.draft.paths.length,
         privateIssueId: preview.data.privateIssueId,
       }}
-      publishing={publish.isPending}
+      waitingToSync={publish.offline}
+      publishing={
+        publish.pending ||
+        (isIPad() &&
+          (preview.isFetching ||
+            data.origin.isFetching ||
+            data.query.isFetching))
+      }
       error={
-        publish.error ? { step, reason: publish.error.message } : undefined
+        publish.error
+          ? {
+              step: step || "Couldn't create the pull request.",
+              reason: publish.error,
+            }
+          : undefined
       }
       onConfirm={() => {
-        if (!flight.current) {
-          flight.current = true;
-          publish.mutate();
-        }
+        if (isIPad() && preview.isFetching) return;
+        publish.confirm(submit, complete);
       }}
     />
   );

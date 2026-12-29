@@ -14,6 +14,7 @@ import type { PluginDirectoryProps } from "@work-system/ui/patterns/plugin/plugi
 import { useEffect, useRef, useState } from "react";
 import { CommandError } from "../../api";
 import type { SidebarProps } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
 import {
   catalogKey,
   useInstalledCatalog,
@@ -101,13 +102,15 @@ function reviewOf(
   };
 }
 
-export function InstallPlugin(
-  p: SidebarProps & {
-    close: () => void;
-    onAdded: (plugin: PluginItem) => void;
-    onViewPlugin?: (plugin: PluginItem) => void;
-  },
-) {
+type InstallProps = SidebarProps & {
+  close: () => void;
+  onAdded: (plugin: PluginItem) => void;
+  onViewPlugin?: (plugin: PluginItem) => void;
+};
+export function InstallPlugin(p: InstallProps) {
+  return isIPad() ? null : <DesktopInstallPlugin {...p} />;
+}
+function DesktopInstallPlugin(p: InstallProps) {
   const client = useQueryClient();
   const key = catalogKey(p.session);
   const [values, setValues] = useState(initialAddPluginValues);

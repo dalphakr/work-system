@@ -48,6 +48,7 @@ import { Skeleton } from "@work-system/ui/components/ui/skeleton";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { cn } from "@work-system/ui/lib/utils";
 import { RetryButton } from "@work-system/ui/patterns/feedback/retry-button";
+import { useDeviceFileLabels } from "@work-system/ui/patterns/files/device-labels";
 import { PersonAvatar } from "@work-system/ui/patterns/pr/person-avatar";
 import type { ProjectRole } from "@work-system/ui/patterns/project/browse-projects-dialog";
 import {
@@ -812,6 +813,7 @@ function LocalFolderSection({
   onUnlinkFolder?: () => void;
   onLinkFolder?: () => void;
 }) {
+  const labels = useDeviceFileLabels();
   return (
     <SettingsSection title="Local folder">
       {folder.state === "loading" && (
@@ -873,10 +875,10 @@ function LocalFolderSection({
               <Button
                 variant="ghost"
                 size="sm"
-                aria-label={`Reveal in Finder ${folder.path}`}
+                aria-label={`${labels.reveal} ${folder.path}`}
                 onClick={onRevealFolder}
               >
-                Reveal in Finder
+                {labels.reveal}
               </Button>
             )}
             <Button

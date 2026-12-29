@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { z } from "zod";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { workspaceSocket } from "../../ipad/native.ts";
 import { commands } from "./api";
 
 const eventEnvelope = z.object({
@@ -28,7 +29,7 @@ export function useAccountEvents({
   const { id: workspaceId } = session.workspace;
   useEffect(() => {
     let disposed = false;
-    let socket: WebSocket;
+    let socket: ReturnType<typeof workspaceSocket>;
     let timer: number;
     let delay = 500;
     let cursor = 0;
@@ -43,7 +44,7 @@ export function useAccountEvents({
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       url.searchParams.set("after", String(cursor));
       if (cursor === 0) url.searchParams.set("from", "latest");
-      socket = new WebSocket(url);
+      socket = workspaceSocket(url);
       socket.onopen = () => {
         delay = 500;
         invalidate();

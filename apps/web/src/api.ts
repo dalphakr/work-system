@@ -7,6 +7,9 @@ import {
 } from "@work-system/protocol/command";
 import type { z } from "zod";
 import { deviceInput } from "./device.ts";
+import { allowIPadCommand, filterIPadCommandResult } from "./ipad/builtins.ts";
+import { isIPad } from "./ipad/platform.ts";
+import { tabletRequestSignal } from "./ipad/session-requests.ts";
 
 export class CommandError extends Error {
   readonly code: string;
@@ -64,6 +67,23 @@ export async function requestCommand(
   input: unknown = {},
   signal?: AbortSignal,
 ): Promise<unknown> {
+  signal = tabletRequestSignal(signal);
+  if (isIPad() && !allowIPadCommand(name, input))
+    throw new CommandError(
+      "forbidden",
+      "Only built-in apps are available on this iPad.",
+      403,
+    );
+  if (
+    isIPad() &&
+    (name === "plugin.viewStatus" || name === "plugin.setEditing")
+  ) {
+    const { tabletEditorLifecycle } = await import(
+      "./ipad/plugin-files/offline.ts"
+    );
+    const result = await tabletEditorLifecycle(name, input, signal);
+    if (result !== undefined) return result;
+  }
   const bodyText = JSON.stringify(await deviceInput(name, input));
   const hostHeaders =
     typeof window === "undefined"
@@ -111,7 +131,7 @@ export async function requestCommand(
       result.data?.error.details,
     );
   }
-  return body;
+  return isIPad() ? filterIPadCommandResult(name, body) : body;
 }
 
 export function parseCommandInput<S extends z.ZodType>(

@@ -144,6 +144,7 @@ export type SidebarHeaderButton = "notifications" | "search";
 export type SidebarButtonSlot = (button: ReactElement) => ReactNode;
 
 export type SidebarProps = {
+  customAppsLabel?: string;
   layout?: SidebarLayout;
   /** Hide the detail menu. Narrow windows keep only the App Menu. */
   collapsed?: boolean;
@@ -248,6 +249,7 @@ export function Sidebar({
   layout = "landscape",
   collapsed = false,
   railOnly = false,
+  customAppsLabel,
   selectedAppId,
   previewAppId,
   onLeavePreview,
@@ -354,11 +356,13 @@ export function Sidebar({
   const appButtons = SHELL_APPS.map((app, index) => {
     // ⌃1 to ⌃6 choose the default apps in order (02 S-81).
     const appShortcut = `⌃${index + 1}`;
+    const label =
+      app.id === "custom-apps" && customAppsLabel ? customAppsLabel : app.label;
     return (
       <AppButton
         key={app.id}
         {...appButtonProps(app.id)}
-        label={app.label}
+        label={label}
         shortcut={appShortcut}
         disabled={disabledAppIds.includes(app.id)}
         unread={appUnread?.[app.id]}
@@ -368,7 +372,7 @@ export function Sidebar({
             onClick={() => onSelectApp?.(app.id)}
           >
             <app.icon aria-hidden />
-            Open {app.label}
+            Open {label}
             <ContextMenuShortcut>{appShortcut}</ContextMenuShortcut>
           </ContextMenuItem>
         }

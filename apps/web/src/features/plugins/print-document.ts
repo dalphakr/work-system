@@ -1,4 +1,6 @@
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { padAction } from "../../ipad/native.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import { confirmFileAction } from "./file-action";
 
 let busy = false;
@@ -133,7 +135,10 @@ export async function printDocument(
       !(await confirmFileAction("Print document?", name, "Print…", signal))
     )
       return false;
-    const native = window.workSystemLocal?.printPdf;
+    const native = isIPad()
+      ? (base64: string, name: string) =>
+          padAction<boolean>("print", { base64, name })
+      : window.workSystemLocal?.printPdf;
     if (!native)
       return await printInBrowser(file, format, name, signal, verify);
     const base64 = await encode(file);

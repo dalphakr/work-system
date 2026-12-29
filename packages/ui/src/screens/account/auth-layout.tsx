@@ -17,6 +17,7 @@ import { Input } from "@work-system/ui/components/ui/input";
 import { Skeleton } from "@work-system/ui/components/ui/skeleton";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { RetryButton } from "@work-system/ui/patterns/feedback/retry-button";
+import { ChevronLeftIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useId, useState } from "react";
 
 /** An error without a code the screen knows. The screen shows the message above the button. */
@@ -27,6 +28,8 @@ export interface AuthMessageError {
 export interface AuthScreenProps {
   /** Button at the top left of the window, such as Back. */
   start?: ReactNode;
+  /** Local navigation back to the workspace chooser or address form. */
+  onBack?: () => void;
   /** Button at the top right of the window, such as Sign out. */
   end?: ReactNode;
   /** Message above the card. */
@@ -39,6 +42,7 @@ export interface AuthScreenProps {
 /** Window before sign-in: one card in the middle of the sidebar background, without the shell. */
 export function AuthScreen({
   start,
+  onBack,
   end,
   notice,
   footer,
@@ -50,7 +54,15 @@ export function AuthScreen({
         data-tauri-drag-region="deep"
         className="sticky top-0 z-10 flex h-12 shrink-0 items-center justify-between bg-sidebar px-4"
       >
-        <div>{start}</div>
+        <div>
+          {start ??
+            (onBack && (
+              <Button variant="ghost" onClick={onBack}>
+                <ChevronLeftIcon data-icon="inline-start" />
+                Back
+              </Button>
+            ))}
+        </div>
         <div>{end}</div>
       </div>
       <div className="flex flex-1 flex-col items-center justify-center gap-4 px-4 pb-12">

@@ -8,7 +8,7 @@ import { rdbCommands } from "@work-system/protocol/rdb";
 import type { z } from "zod";
 import { CommandError } from "../../api";
 import type { ScreenProps } from "../../feature";
-import { hasLocalRuntime, localCommand } from "../local/client";
+import { hasProjectRuntime, localCommand } from "../local/client";
 import { schemaDependencies } from "../structured-data/created-schema";
 import { listVisibleDatabases } from "../structured-data/database-list";
 import {
@@ -90,7 +90,7 @@ export function useDevicePullTargets(
 ) {
   return useQuery({
     queryKey: [...projectKey(p), "device-pull-targets", issueId],
-    enabled: enabled && hasLocalRuntime(),
+    enabled: enabled && hasProjectRuntime(),
     retry: false,
     gcTime: 0,
     refetchOnMount: "always",

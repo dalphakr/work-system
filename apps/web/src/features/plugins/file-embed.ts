@@ -5,13 +5,15 @@ import {
 import { pluginCommands } from "@work-system/protocol/plugins";
 import { localFolderRequired } from "@work-system/protocol/server-preview";
 import { CommandError, callCommand } from "../../api.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import {
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
   localRuntimeUnavailable,
 } from "../local/client.ts";
 import {
+  availableViewer,
   type DefaultFileViews,
   resolveDefaultFileViews,
 } from "./default-views.ts";
@@ -25,6 +27,7 @@ import { embedReference } from "./embed-reference.ts";
 import { type FileResource, fileTargets } from "./entries.ts";
 import { readFileTabIcon } from "./file-tab-icon.ts";
 import type { EmbedDeclaration, PluginView } from "./gateway.ts";
+import { iPadInstallation } from "./ipad-gateway.ts";
 import { classify } from "./link-metadata.ts";
 import type { PluginTarget } from "./location.ts";
 import { ownView } from "./media.ts";
@@ -106,14 +109,21 @@ async function resolveEmbedFile(
       ...filePosition(raw),
       page,
     };
+    const allowed = await availableViewer(viewer, resource, signal);
+    if (!allowed) return;
+    // A remote declaration authorizes exactly its server-selected release.
+    // When an external default was selected, only offer an ordinary File
+    // link to the included handler. Never alter or replay the declaration.
+    const childPreview =
+      allowed.pluginId === viewer.pluginId && !!allowed.preview;
     return {
       resource,
       name: filePath.split("/").at(-1) ?? filePath,
       uri: resourceUri,
       views: {
-        releaseId: viewer.releaseId,
-        ...fileTargets(viewer.pluginId, resource, !!viewer.preview),
-        previewHeader: viewer.preview?.header,
+        releaseId: allowed.releaseId,
+        ...fileTargets(allowed.pluginId, resource, childPreview),
+        previewHeader: allowed.preview?.header,
       },
       declaration: { remoteFileEmbed },
     };
@@ -260,23 +270,34 @@ export async function prepareFileEmbed(
     const installation =
       views.displayName !== undefined && views.device !== undefined
         ? { displayName: views.displayName, device: views.device }
-        : await callCommand(
-            {
-              ...pluginCommands.get,
-              output: pluginCommands.get.output.pick({
-                runOn: true,
-                displayName: true,
-              }),
-            },
-            { pluginId: preview.pluginId },
-            signal,
-          ).then((item) => ({
-            displayName: item.displayName,
-            device: item.runOn === "device",
-          }));
+        : isIPad()
+          ? {
+              displayName: (
+                await iPadInstallation(
+                  preview.pluginId,
+                  signal,
+                  views.releaseId,
+                )
+              ).displayName,
+              device: false,
+            }
+          : await callCommand(
+              {
+                ...pluginCommands.get,
+                output: pluginCommands.get.output.pick({
+                  runOn: true,
+                  displayName: true,
+                }),
+              },
+              { pluginId: preview.pluginId },
+              signal,
+            ).then((item) => ({
+              displayName: item.displayName,
+              device: item.runOn === "device",
+            }));
     const device = installation.device;
     if (device) {
-      if (!hasLocalRuntime()) return label(localRuntimeUnavailable);
+      if (!hasProjectRuntime()) return label(localRuntimeUnavailable);
       // 06 FM-10, 07 CF-26: a project file embed on a device without the project's
       // local folder shows its chip before checking device permission.
       if ("filePath" in resolved.resource && options?.hasLocalFolder) {

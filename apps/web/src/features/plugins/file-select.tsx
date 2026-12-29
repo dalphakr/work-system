@@ -13,7 +13,7 @@ import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import { CommandError, callCommand } from "../../api.ts";
 import {
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
 } from "../local/client.ts";
@@ -278,7 +278,7 @@ export async function readSelectedBundle(
       "Link a local folder to download this bundle.",
       409,
     );
-  if (!hasLocalRuntime()) throw unavailable();
+  if (!hasProjectRuntime()) throw unavailable();
   signal.throwIfAborted();
   const raw = await localCommand("local.files.readBundle", {
     projectId: file.projectId,

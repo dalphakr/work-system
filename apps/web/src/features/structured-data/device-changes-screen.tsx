@@ -29,7 +29,8 @@ import {
   frameLayouts,
   useFramePlacement,
 } from "../../frame-header";
-import { hasLocalRuntime } from "../local/client";
+import { isIPad } from "../../ipad/platform";
+import { hasProjectRuntime } from "../local/client";
 import { projectKey } from "../projects/data";
 import { dataRequestId } from "../projects/data-apply";
 import {
@@ -45,8 +46,10 @@ import { listVisibleDatabases } from "./database-list";
 import { DefinitionYamlDiff } from "./definition-diff";
 import {
   DiscardConfirmation,
+  type DiscardKind,
   type DiscardRequest,
   deviceDiffs,
+  discardScope,
 } from "./device-discard";
 import { deviceScope, deviceSnapshot } from "./device-edits";
 import { MoveChangesDialog } from "./device-move";
@@ -78,7 +81,10 @@ function DeviceChanges(p: ScreenProps) {
   const branchKey = address?.[1] ?? retained;
   // 08 shows the original branch by its display name.
   const branchLabel = branchKey === "original" ? "Original" : branchKey;
-  const [discard, setDiscard] = useState<DiscardRequest>();
+  const [discard, setDiscard] = useState<{
+    request: DiscardRequest;
+    scope: ReturnType<typeof discardScope>;
+  }>();
   const [move, setMove] = useState<DiscardRequest>();
   const layout = frameLayouts(useFramePlacement());
   const databases = useDatabases(p);
@@ -109,14 +115,14 @@ function DeviceChanges(p: ScreenProps) {
             ));
       if (!branch) return null;
       if (retained) {
-        if (!hasLocalRuntime()) return null;
+        if (!hasProjectRuntime()) return null;
         if (!(await retainedThread(p.command, branch, signal))) return null;
       }
       const issue =
         !retained && branch !== "original"
           ? await p.command(issueCommands.get, { threadId: branch }, signal)
           : undefined;
-      if (!hasLocalRuntime())
+      if (!hasProjectRuntime())
         return { branch, database, groups: [], elsewhere: true };
       const { changes, pendingApplies, hash, recordedRowNames } =
         await deviceSnapshot(deviceScope(p.session, database.id, branch));
@@ -250,16 +256,23 @@ function DeviceChanges(p: ScreenProps) {
   const snapshot = result.data;
   function askAction(
     changes: NonNullable<typeof snapshot.changes>,
-    action: "discard" | "move" = "discard",
+    action: DiscardKind | "move",
   ) {
     if (!snapshot.hash || !changes.length) return;
-    const open = action === "move" ? setMove : setDiscard;
-    open({
+    const request = {
       ...deviceScope(p.session, database.id, branch),
       requestId: dataRequestId(),
       baseHash: snapshot.hash,
       changes: changes.map(({ id, version }) => ({ id, version })),
-    });
+    };
+    if (action === "move") setMove(request);
+    else
+      setDiscard({
+        request,
+        scope: isIPad()
+          ? discardScope(database.display_name, changes, action)
+          : undefined,
+      });
   }
   return (
     <>
@@ -267,7 +280,8 @@ function DeviceChanges(p: ScreenProps) {
       {discard && (
         <DiscardConfirmation
           session={p.session}
-          request={discard}
+          request={discard.request}
+          scope={discard.scope}
           close={() => setDiscard(undefined)}
         />
       )}
@@ -354,7 +368,7 @@ function DeviceChanges(p: ScreenProps) {
                       <DropdownMenuItem
                         variant="destructive"
                         disabled={!snapshot.changes?.length}
-                        onClick={() => askAction(snapshot.changes ?? [])}
+                        onClick={() => askAction(snapshot.changes ?? [], "all")}
                       >
                         <Undo2Icon aria-hidden />
                         Discard all…
@@ -369,6 +383,7 @@ function DeviceChanges(p: ScreenProps) {
       >
         {groups.map((group) => (
           <DataDiff
+            filterLoaded={isIPad()}
             key={group.target.id}
             {...group}
             defaultOpen
@@ -391,13 +406,17 @@ function DeviceChanges(p: ScreenProps) {
                       (snapshot.changes ?? []).filter(
                         (c) => c.targetId === group.target.id,
                       ),
+                      "table",
                     )
                   }
                 />
               )
             }
             onDiscardRow={(key) =>
-              askAction((snapshot.changes ?? []).filter((c) => c.id === key))
+              askAction(
+                (snapshot.changes ?? []).filter((c) => c.id === key),
+                "row",
+              )
             }
             definition={
               <>
@@ -439,7 +458,7 @@ function DeviceChanges(p: ScreenProps) {
                           <Button
                             size="xs"
                             variant="outline"
-                            onClick={() => askAction([c])}
+                            onClick={() => askAction([c], "structure")}
                           >
                             Discard structure change
                           </Button>

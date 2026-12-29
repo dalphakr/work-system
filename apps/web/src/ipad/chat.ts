@@ -1,0 +1,179 @@
+import { type RefObject, useLayoutEffect } from "react";
+import { isIPad } from "./platform.ts";
+import { tabletViewport } from "./shell.ts";
+
+// Hold the end through focus, keyboard and composer growth. Once the reader
+// moves away from the latest reply, leave their reading position alone.
+export function useTabletReplyScroll(container: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    if (!isIPad()) return;
+    const composer = container.current;
+    const view = composer?.closest("[data-conversation-thread]");
+    const body = view?.querySelector<HTMLElement>(
+      '[data-slot="thread-screen-body"]',
+    );
+    if (!composer) return;
+    const update = () =>
+      composer.toggleAttribute("data-short", tabletViewport().height < 610);
+    update();
+    window.addEventListener("resize", update);
+    window.visualViewport?.addEventListener("resize", update);
+    const stop = () => {
+      window.removeEventListener("resize", update);
+      window.visualViewport?.removeEventListener("resize", update);
+    };
+    if (!body) return stop;
+    let follow = false;
+    let frame = 0;
+    const toEnd = () => {
+      // With no replies the parent is the reading target. Following the
+      // empty placeholder on resize can hide it beneath the channel header.
+      if (
+        !follow ||
+        !body.clientHeight ||
+        body.querySelector('[data-slot="reply-list-empty"]')
+      )
+        return;
+      body.scrollTop = body.scrollHeight;
+    };
+    const align = () => {
+      if (!follow) return;
+      toEnd();
+      // The keyboard guide and visual viewport can settle on different
+      // frames. Recheck after WebKit clamps the intermediate scroll offset.
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(toEnd);
+    };
+    const focus = (event: FocusEvent) => {
+      // Private and the editor share a composer. Moving from its checkbox
+      // into the editor is still the first deliberate request to write.
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.isContentEditable
+      ) {
+        follow = true;
+        align();
+      }
+    };
+    const release = () => {
+      follow = false;
+      cancelAnimationFrame(frame);
+    };
+    // The private group expands after the queued row arrives. Its height
+    // can change without changing the size of the surrounding scrollport.
+    const observer = new ResizeObserver(align);
+    observer.observe(body);
+    const replies = body.querySelector('[data-slot="reply-list"]');
+    if (replies) observer.observe(replies);
+    composer.addEventListener("focusin", focus);
+    window.visualViewport?.addEventListener("resize", align);
+    // A scroll event alone does not distinguish a keyboard resize from a
+    // reader moving the list. Yield to the gesture before it scrolls.
+    body.addEventListener("touchmove", release, { passive: true });
+    body.addEventListener("wheel", release, { passive: true });
+    body.addEventListener("pointerdown", release);
+    body.addEventListener("keydown", release);
+    return () => {
+      stop();
+      release();
+      observer.disconnect();
+      composer.removeEventListener("focusin", focus);
+      window.visualViewport?.removeEventListener("resize", align);
+      body.removeEventListener("touchmove", release);
+      body.removeEventListener("wheel", release);
+      body.removeEventListener("pointerdown", release);
+      body.removeEventListener("keydown", release);
+    };
+  }, [container]);
+}
+
+// The bottom-aligned channel and the first unread answer can both scroll
+// out of sight when the split stacks. Yield to manual scrolling and typing.
+export function useTabletReadingAnchor(
+  container: RefObject<HTMLElement | null>,
+  rowId: string | undefined,
+) {
+  useLayoutEffect(() => {
+    const pane = container.current;
+    if (!isIPad() || !pane || !rowId) return;
+    const list = pane.querySelector<HTMLElement>(
+      '[data-slot="thread-list"], [data-slot="thread-screen-body"]',
+    );
+    const row = list?.querySelector<HTMLElement>(
+      `[data-thread-row-focus="${CSS.escape(rowId)}"]`,
+    );
+    if (
+      !list ||
+      !row ||
+      pane.querySelector("[data-ipad-composer]:focus-within")
+    )
+      return;
+    const observer = new ResizeObserver(() => {
+      if (!list.clientHeight || !row.offsetHeight) return;
+      // In a short source pane the post can be taller than its viewport.
+      // Keep the nearest part of that post, without displacing a long
+      // reply's unread marker in the thread pane.
+      if (
+        list.dataset.slot === "thread-list" ||
+        row.offsetHeight <= list.clientHeight
+      )
+        row.scrollIntoView({ block: "nearest" });
+    });
+    observer.observe(list);
+    observer.observe(row);
+    const stop = () => observer.disconnect();
+    const focus = (event: FocusEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[data-ipad-composer]")
+      )
+        stop();
+    };
+    pane.addEventListener("focusin", focus);
+    list.addEventListener("touchmove", stop, { passive: true });
+    list.addEventListener("wheel", stop, { passive: true });
+    list.addEventListener("keydown", stop);
+    return () => {
+      stop();
+      pane.removeEventListener("focusin", focus);
+      list.removeEventListener("touchmove", stop);
+      list.removeEventListener("wheel", stop);
+      list.removeEventListener("keydown", stop);
+    };
+  }, [container, rowId]);
+}
+
+export function useTabletMention(
+  container: RefObject<HTMLElement | null>,
+  open: boolean,
+  selected: string | undefined,
+  close: (visible: boolean) => void,
+) {
+  useLayoutEffect(() => {
+    if (!isIPad() || !open) return;
+    const composer = container.current;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !composer?.contains(event.target))
+        close(false);
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => document.removeEventListener("pointerdown", dismiss, true);
+  }, [container, open, close]);
+  useLayoutEffect(() => {
+    if (!isIPad() || !open || !selected) return;
+    const list = container.current?.querySelector<HTMLElement>(
+      "[data-ipad-mentions]",
+    );
+    const option = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!list || !option) return;
+    const bounds = list.getBoundingClientRect();
+    const target = option.getBoundingClientRect();
+    // Do not scroll any ancestors, particularly a sheet or the page itself.
+    if (target.left < bounds.left) list.scrollLeft += target.left - bounds.left;
+    else if (target.right > bounds.right)
+      list.scrollLeft += target.right - bounds.right;
+    if (target.top < bounds.top) list.scrollTop += target.top - bounds.top;
+    else if (target.bottom > bounds.bottom)
+      list.scrollTop += target.bottom - bounds.bottom;
+  }, [container, open, selected]);
+}

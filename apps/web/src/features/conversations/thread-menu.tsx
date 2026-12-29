@@ -5,7 +5,11 @@ import {
   type ConversationThread,
   conversationCommands as c,
 } from "@work-system/protocol/conversations";
-import { issueCommands } from "@work-system/protocol/projects";
+import {
+  issueCommands,
+  type PrivateReview,
+  privateReviewCommands,
+} from "@work-system/protocol/projects";
 import { Button } from "@work-system/ui/components/ui/button";
 import {
   Dialog,
@@ -18,23 +22,25 @@ import {
 import { FieldError } from "@work-system/ui/components/ui/field";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { DeleteThreadDialog } from "@work-system/ui/patterns/thread/delete-thread-dialog";
-import {
-  MakePublicDialog,
-  type MakePublicScope,
-} from "@work-system/ui/patterns/thread/make-public-dialog";
+import { MakePublicDialog } from "@work-system/ui/patterns/thread/make-public-dialog";
 import { useState } from "react";
 import { failureText, notifyFailure } from "../../action-failure";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform.ts";
+import { account } from "../../ipad/repository/identity";
 import { hasLocalRuntime, localCommand } from "../local/client";
 import { useData } from "../projects/data";
+import { ReviewDialog } from "../projects/private-review";
 import { useComposerError } from "./composer-error";
+import { useConfirmedPublication } from "./confirmed-publication";
 import { key } from "./data";
 import { EmojiPicker, takePressedButton } from "./emoji-picker";
 import { useFileMentionSelection } from "./file-mention-selection";
 import { ConversationFileMentions } from "./file-mentions";
 import { dropLocal } from "./local-posts";
 import { PrivatePullDialog } from "./private-pull-dialog";
+import { PublicationReopen } from "./publication-reopen";
 import { ShareThread } from "./share";
 import {
   useDisplayedThreadReactions,
@@ -65,6 +71,48 @@ interface Props extends ScreenProps {
   agentRunning?: boolean;
   agentWaitingToSync?: boolean;
 }
+// A live thread query may refresh while the author is reading the scope.
+// Keep this confirmation tied to what was open, even if the reply count
+// stays the same and another device changes the text.
+async function previewPublication(
+  p: Props,
+  thread: ConversationThread,
+  signal: AbortSignal,
+) {
+  const detail = await p.command(
+    c.getThread,
+    {
+      threadId: thread.id,
+      ...(isIPad() && { includePublicationRevision: true as const }),
+    },
+    signal,
+  );
+  let review: PrivateReview | undefined;
+  if (isIPad()) {
+    if (
+      !detail.thread.isPrivate ||
+      detail.thread.deletedAt ||
+      detail.thread.body !== thread.body
+    )
+      throw Error(
+        "This thread changed. Review it again before making it public.",
+      );
+    const pull = detail.ancestors.find(
+      (row) =>
+        row.id === thread.parentThreadId && row.type === "pr" && !row.isPrivate,
+    );
+    if (pull) {
+      const drafts = await p.command(
+        privateReviewCommands.list,
+        { pullId: pull.id },
+        signal,
+      );
+      review = drafts.reviews.find((row) => row.id === thread.id);
+    }
+  }
+  return { ...detail, ...(review && { review }) };
+}
+
 export function ThreadMenu(p: Props) {
   const { thread } = p.selected;
   const action = p.selected.operation;
@@ -79,13 +127,26 @@ export function ThreadMenu(p: Props) {
       );
   };
 
-  const [scope, setScope] = useState<MakePublicScope>("thread_only");
-  const [includeWorkLogs, setIncludeWorkLogs] = useState(true);
+  const tabletEdit = isIPad() && action === "edit";
+  const editKey = useQuery({
+    queryKey: [...key(p), "send-key"],
+    queryFn: () => p.command(c.getSendKey, {}),
+    enabled: tabletEdit,
+  });
+  const publication = useConfirmedPublication(
+    p,
+    action === "publish" && thread.type !== "pr" ? thread.id : undefined,
+  );
+  const { scope, setScope, includeWorkLogs, setIncludeWorkLogs } = publication;
   const publishPreview = useQuery({
-    queryKey: [...key(p), "thread", thread.id],
-    queryFn: ({ signal }) =>
-      p.command(c.getThread, { threadId: thread.id }, signal),
+    queryKey: [
+      ...key(p),
+      isIPad() ? "publication-preview" : "thread",
+      thread.id,
+    ],
+    queryFn: ({ signal }) => previewPublication(p, thread, signal),
     enabled: action === "publish" && thread.type !== "pr",
+    ...(isIPad() && { staleTime: "static" as const, gcTime: 0, retry: false }),
   });
   const [anchor] = useState(() => p.selected.anchor ?? takePressedButton());
   // Deleting an Issue thread also removes the Issue (03 IS-18).
@@ -107,6 +168,9 @@ export function ThreadMenu(p: Props) {
           ...input,
           body,
           file_mentions: mentions.files,
+          ...(tabletEdit && {
+            expectedPost: { isPrivate: thread.isPrivate, body: thread.body },
+          }),
         });
       if (action === "delete") {
         // 04 4-12: deleting an AI thread stops active runs and removes the device session link.
@@ -119,16 +183,6 @@ export function ThreadMenu(p: Props) {
         await p.command(c.deleteThread, input);
         await dropLocal(p.session, thread.id);
       }
-      if (action === "publish")
-        await p.command(c.publishThread, {
-          ...input,
-          scope: p.agentRunning ? "thread_only" : scope,
-          includeWorkLogs:
-            thread.agentPostKind === "thread" &&
-            scope === "with_replies" &&
-            !p.agentRunning &&
-            includeWorkLogs,
-        });
       if (action === "follow")
         await p.command(thread.isFollowing ? c.unfollow : c.follow, input);
       if (action === "later")
@@ -159,6 +213,10 @@ export function ThreadMenu(p: Props) {
       ? failureText("Couldn't save changes.", mutation.error)
       : undefined,
   );
+  const canSave =
+    !mutation.isPending &&
+    !uploads.busy &&
+    (!!body.trim() || (tabletEdit && !!thread.shared));
   const labels = {
     follow: thread.isFollowing ? "Unfollow thread" : "Follow thread",
     later: thread.savedState ? "Remove from Later" : "Save for later",
@@ -177,12 +235,42 @@ export function ThreadMenu(p: Props) {
         close={p.onClose}
       />
     );
+  if (isIPad() && action === "publish" && publishPreview.data?.review)
+    return (
+      <ReviewDialog
+        p={p}
+        original={publishPreview.data.review}
+        channel={`# ${p.channel.name}`}
+        action="publish"
+        close={p.onClose}
+      />
+    );
+  if (action === "publish" && publication.stale)
+    return (
+      <PublicationReopen
+        publication={publication}
+        title={labels.publish}
+        action="Make public"
+        close={p.onClose}
+        refresh={async () => {
+          const fresh = await publishPreview.refetch({ throwOnError: true });
+          if (
+            !fresh.data?.thread.isPrivate ||
+            fresh.data.thread.id !== thread.id
+          )
+            throw Error("This thread is no longer private.");
+        }}
+      />
+    );
   if (action === "publish")
     return (
       <MakePublicDialog
         open
         onOpenChange={(open) => {
-          if (!open) p.onClose();
+          if (!open && (!isIPad() || !publication.busy())) {
+            publication.forget();
+            p.onClose();
+          }
         }}
         location={`# ${p.channel.name}`}
         privateReplyCount={publishPreview.data?.privateReplyCount ?? 0}
@@ -197,20 +285,60 @@ export function ThreadMenu(p: Props) {
               }
             : undefined
         }
-        waitingToSync={p.agentWaitingToSync}
-        publishing={mutation.isPending || publishPreview.isPending}
+        waitingToSync={p.agentWaitingToSync || publication.offline}
+        confirmDisabled={isIPad() && publishPreview.isError}
+        publishing={
+          publication.pending ||
+          (publishPreview.isPending && !publication.offline) ||
+          (isIPad() && publishPreview.isFetching)
+        }
         error={
-          mutation.error || publishPreview.error
+          publication.error || publishPreview.error
             ? {
                 step: "Couldn't make this thread public.",
                 reason:
-                  mutation.error?.message ??
-                  publishPreview.error?.message ??
-                  "",
+                  publication.error ?? publishPreview.error?.message ?? "",
               }
             : undefined
         }
-        onConfirm={publishPreview.data ? () => mutation.mutate() : undefined}
+        onConfirm={
+          publishPreview.data &&
+          !(isIPad() && (publishPreview.isFetching || publishPreview.isError))
+            ? () => {
+                const selectedScope =
+                  p.agentRunning ||
+                  (isIPad() && !publishPreview.data?.privateReplyCount)
+                    ? "thread_only"
+                    : scope;
+                const revision =
+                  publishPreview.data?.publicationRevision?.[selectedScope];
+                publication.confirm(
+                  (signal) =>
+                    p.command(
+                      c.publishThread,
+                      {
+                        threadId: thread.id,
+                        ...(signal && account(p.session)),
+                        ...(signal &&
+                          revision && {
+                            expectedPublicationRevision: revision,
+                          }),
+                        scope: selectedScope,
+                        includeWorkLogs:
+                          thread.agentPostKind === "thread" &&
+                          selectedScope === "with_replies" &&
+                          includeWorkLogs,
+                      },
+                      signal,
+                    ),
+                  async () => {
+                    await client.invalidateQueries({ queryKey: key(p) });
+                    p.onClose();
+                  },
+                );
+              }
+            : undefined
+        }
       />
     );
   if (action === "share" || action === "create-issue-in-project")
@@ -262,7 +390,7 @@ export function ThreadMenu(p: Props) {
         if (!open) p.onClose();
       }}
     >
-      <DialogContent>
+      <DialogContent data-ipad-edit={tabletEdit ? "" : undefined}>
         <DialogHeader>
           <DialogTitle>{labels[action]}</DialogTitle>
         </DialogHeader>
@@ -282,6 +410,18 @@ export function ThreadMenu(p: Props) {
                 onInsertFilesError={uploadError}
                 onRemoveUpload={uploads.removeById}
                 value={body}
+                teamMentions={
+                  tabletEdit ? (thread.teamMentions ?? undefined) : undefined
+                }
+                selfMentionId={tabletEdit ? p.session.member.id : undefined}
+                sendKey={tabletEdit ? editKey.data?.sendKey : undefined}
+                onSend={
+                  tabletEdit
+                    ? () => {
+                        if (canSave) mutation.mutate();
+                      }
+                    : undefined
+                }
                 fileMentions={mentions.files}
                 onFileMentionsChange={mentions.change}
                 onChange={setBody}
@@ -296,15 +436,15 @@ export function ThreadMenu(p: Props) {
               )}
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" onClick={p.onClose}>
+          <Button
+            variant={tabletEdit ? "outline" : "ghost"}
+            onClick={p.onClose}
+          >
             Cancel
           </Button>
           <Button
             aria-busy={mutation.isPending}
-            disabled={
-              mutation.isPending ||
-              (action === "edit" && (!body.trim() || uploads.busy))
-            }
+            disabled={mutation.isPending || (action === "edit" && !canSave)}
             onClick={() => mutation.mutate()}
           >
             {mutation.isPending && <Spinner aria-hidden />}

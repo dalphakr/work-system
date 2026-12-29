@@ -436,6 +436,7 @@ async function initialize() {
     const init = result.hostContext;
     appearance(init.theme ?? "light");
     scope = init["work-system/context"] ?? {};
+    if (scope.readerLayout === "ipad" && !preview) node.dataset.reader = "ipad";
     saveBanner = init["work-system/saveBanner"] === true;
     shareContext = !preview && !!result.hostCapabilities?.updateModelContext;
     initialized = true;

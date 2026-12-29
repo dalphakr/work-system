@@ -1,6 +1,7 @@
 import { pluginCommands } from "@work-system/protocol/plugins";
 import { z } from "zod";
 import { callCommand, parseCommandInput } from "../../api.ts";
+import { isIPad } from "../../ipad/platform.ts";
 
 const mediaRequest = z
   .object({
@@ -59,9 +60,20 @@ export function ownView<T extends ViewGrant>(
             await closeLocal(input);
             return;
           }
+          // Cache validation can fail before a mounted frame has registered
+          // its local close callback. Drop the iPad binding in that case too.
+          const release =
+            closeLocal ??
+            (isIPad() && "hostContext" in view
+              ? async () =>
+                  (
+                    await import("../../ipad/plugin-files/index.ts")
+                  ).closeTabletPluginView(input.viewId)
+              : undefined);
           await Promise.all([
-            callCommand(pluginCommands.closeView, input),
-            closeLocal?.(input),
+            !(isIPad() && input.viewId.startsWith("ipad-editor:")) &&
+              callCommand(pluginCommands.closeView, input),
+            release?.(input),
           ]);
         },
         () => {},

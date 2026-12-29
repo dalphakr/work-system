@@ -6,7 +6,7 @@ import { type ReactNode, useEffect } from "react";
 import { z } from "zod";
 import type { ScreenProps } from "../../feature";
 import { FrameHeader } from "../../frame-header";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { useFileTypes } from "../local/file-view-choice";
 import { RunChangesScreen, runChangesLocation } from "../local/run-changes";
 import { useCatalog } from "../plugins/catalog-data";
@@ -74,13 +74,13 @@ function FileChangeDiff({
       );
       return { project, diff };
     },
-    enabled: !!ref && hasLocalRuntime(),
+    enabled: !!ref && hasProjectRuntime(),
     refetchOnMount: "always",
     refetchInterval: 15000,
     retry: false,
   });
   const result = q.isFetchedAfterMount && q.isSuccess ? q.data : undefined;
-  const fileName = hasLocalRuntime()
+  const fileName = hasProjectRuntime()
     ? result?.diff?.change.path.split("/").at(-1)
     : undefined;
   const { setTitle } = p;
@@ -89,7 +89,7 @@ function FileChangeDiff({
   }, [fileName, setTitle]);
   const project = result?.project;
 
-  if (!ref || !hasLocalRuntime())
+  if (!ref || !hasProjectRuntime())
     return (
       <p role="alert">Open this change on the device with its local folder.</p>
     );

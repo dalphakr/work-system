@@ -26,7 +26,7 @@ import {
 import { useFrameToastManager } from "../../frame-toast";
 import { historyAccessChanged } from "../../history-access";
 import { LoadErrorEmpty } from "../../load-error";
-import { hasLocalRuntime, LocalCommandError } from "../local/client";
+import { hasProjectRuntime, LocalCommandError } from "../local/client";
 import { projectKey } from "../projects/data";
 import { dataRequestId } from "../projects/data-apply";
 import { columnKind } from "./column-kind";
@@ -282,7 +282,7 @@ function SqlEditorDraft({
       lifetime: new AbortController(),
       recording: false,
     };
-    const connected = hasLocalRuntime();
+    const connected = hasProjectRuntime();
     active.current = running;
     setResult({ state: "running" });
     try {

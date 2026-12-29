@@ -17,6 +17,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { useEffect, useMemo, useReducer, useRef } from "react";
 import { CommandError } from "../../api";
 import type { ScreenProps } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
 import {
   readStorageJson,
   removeStorage,
@@ -224,7 +225,9 @@ export function useUploads(
           ? `Attachment ${index + 1} (${check.data.file.name})`
           : check.data.file.name;
       notice ??= {
-        message: `${label} is only on this device. Switch to Write with AI or remove it to post.`,
+        message: isIPad()
+          ? `${label} is only on the original device. Remove it to post.`
+          : `${label} is only on this device. Switch to Write with AI or remove it to post.`,
         action: remove,
       };
     }

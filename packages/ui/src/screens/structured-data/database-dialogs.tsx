@@ -997,6 +997,7 @@ export function MoveDataChangesDialogContent({
 /** A confirmation of 08 화면의 Alert Dialog. */
 function ConfirmContent({
   title,
+  discard,
   description,
   action,
   destructive = true,
@@ -1004,6 +1005,7 @@ function ConfirmContent({
   onConfirm,
 }: {
   title: string;
+  discard?: boolean;
   description: string;
   action: string;
   destructive?: boolean;
@@ -1011,7 +1013,7 @@ function ConfirmContent({
   onConfirm?: () => void;
 }) {
   return (
-    <AlertDialogContent>
+    <AlertDialogContent data-discard={discard || undefined}>
       <AlertDialogHeader>
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription>{description}</AlertDialogDescription>
@@ -1036,14 +1038,20 @@ type ConfirmProps = { pending?: boolean; onConfirm?: () => void };
 /** Discard changes? (08 DV-07). */
 export function DiscardChangesAlertContent({
   count,
+  scope,
   ...props
-}: ConfirmProps & { count: number }) {
+}: ConfirmProps & {
+  count: number;
+  scope?: { title: string; description: string; action: string };
+}) {
   return (
     <ConfirmContent
       {...props}
       title="Discard changes?"
       description={`${formatCount(count)} local ${count === 1 ? "change" : "changes"} will be removed from this device.`}
       action="Discard"
+      discard={!!scope}
+      {...scope}
     />
   );
 }

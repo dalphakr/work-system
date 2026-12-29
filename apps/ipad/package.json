@@ -1,0 +1,19 @@
+{
+  "name": "@work-system/ipad",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit && biome check package.json tsconfig.json playwright.config.ts e2e",
+    "build:client": "bash scripts/prepare-client.sh",
+    "test:workspace": "bash scripts/test-workspace.sh",
+    "test:simulator": "bash scripts/simulator.sh"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@types/node": "catalog:",
+    "@work-system/protocol": "workspace:*",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

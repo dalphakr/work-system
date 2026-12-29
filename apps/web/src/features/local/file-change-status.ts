@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Session } from "../../feature";
-import { hasLocalRuntime } from "./client";
+import { hasProjectRuntime } from "./client";
 import { fileTreeChanges, fileTreeQuery } from "./file-data";
 import { useFileTypes } from "./file-view-choice";
 
@@ -13,7 +13,7 @@ type Resource = {
 
 export function useLocalFileChange(session: Session, file?: Resource) {
   const projectId =
-    hasLocalRuntime() &&
+    hasProjectRuntime() &&
     file?.fileSource === "local" &&
     !file.ref &&
     file.filePath

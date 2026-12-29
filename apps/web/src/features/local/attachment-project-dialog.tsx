@@ -39,7 +39,7 @@ import type { ScreenProps, Session } from "../../feature";
 import { treeFolders } from "../conversations/channels";
 import {
   canWriteProjectFiles,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   listProjects,
   localCommand,
@@ -281,7 +281,7 @@ export function AttachmentProjectDialog({
               )}
               {projectId &&
                 (missingFolder || (files.isSuccess && !files.data.local)) &&
-                (hasLocalRuntime() ? (
+                (hasProjectRuntime() ? (
                   <Button
                     type="button"
                     variant="outline"

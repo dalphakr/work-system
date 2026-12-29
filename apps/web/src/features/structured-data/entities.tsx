@@ -29,7 +29,7 @@ import {
 } from "../../frame-header";
 import { useFrameToastManager } from "../../frame-toast";
 import { LoadErrorEmpty } from "../../load-error";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { projectKey } from "../projects/data";
 import { useBranch, useBranchId, useDeviceBranches } from "./data-branch";
 import type { Change } from "./device-edits";
@@ -115,7 +115,7 @@ function useEntities(p: ScreenProps, databaseName: string | undefined) {
   const context = useSchemaBranch(p, database);
   const awaitingDevice =
     !!database?.my_role &&
-    hasLocalRuntime() &&
+    hasProjectRuntime() &&
     (context.device.isPending ||
       (context.device.isSuccess && context.snapshot.isPending));
   const entities = useEntityDefinitions(

@@ -8,7 +8,7 @@ import {
 import { z } from "zod";
 import { callCommand } from "../../api.ts";
 import type { useFrameToastManager } from "../../frame-toast";
-import { hasLocalRuntime, localCommand } from "../local/client.ts";
+import { hasProjectRuntime, localCommand } from "../local/client.ts";
 
 type Notices = ReturnType<typeof useFrameToastManager>;
 type Target = { pullId: string; branch: string; headSha: string };
@@ -26,7 +26,7 @@ export function cleanupMergedBranch(
   signal?: AbortSignal,
 ) {
   if (
-    !hasLocalRuntime() ||
+    !hasProjectRuntime() ||
     signal?.aborted ||
     issue.branch !== pull.branch ||
     !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(pull.headSha)
@@ -104,7 +104,7 @@ export async function observeMerge(
   event: { type: string; payload: unknown },
   signal: AbortSignal,
 ) {
-  if (!hasLocalRuntime() || signal.aborted) return;
+  if (!hasProjectRuntime() || signal.aborted) return;
   const ref =
     event.type === "projects.pull.updated"
       ? update.safeParse(event.payload).data

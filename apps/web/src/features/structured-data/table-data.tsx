@@ -30,8 +30,9 @@ import { CommandError, refusedInput } from "../../api";
 import { copyText } from "../../clipboard";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform";
 import { locationUrl } from "../../location-url";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { columnKind } from "./column-kind";
 import { type CreatedTableRef, sameCreatedTable } from "./created-table";
 import {
@@ -53,7 +54,7 @@ import {
   tableCommentsLocation,
   tableLocation,
 } from "./location";
-import { openingTableRows, retryBusyRows } from "./opening-table-rows";
+import { openingTableRows, retryTableRead } from "./opening-table-rows";
 import { canApplyOriginal, OriginalApplyDialog } from "./original-apply";
 import { useReferenceRows } from "./reference-rows";
 import {
@@ -254,7 +255,7 @@ export function OriginalTableData({
   const canRead =
     (!readsBranch && branchReady) ||
     (!!branch &&
-      !(hasLocalRuntime() && branches.isPending) &&
+      !(hasProjectRuntime() && branches.isPending) &&
       !source.loading &&
       !source.error &&
       targetReady);
@@ -550,7 +551,7 @@ export function OriginalTableData({
     gcTime: 0,
     retry: (failures, error) => {
       const cause = error instanceof ScopedRowsError ? error.cause : error;
-      return retryBusyRows(failures, cause);
+      return retryTableRead(failures, cause, external);
     },
     ...(defaultRows && {
       queryKey: defaultRows.queryKey,
@@ -981,6 +982,7 @@ export function OriginalTableData({
         onDeleteRows={enableRowActions ? rowEdits.onDeleteRows : undefined}
         content={content}
         grid={{
+          touch: isIPad(),
           ...(rowEdits.hasEditableRows && rowEdits.grid),
           referenceOptions: referenceRows.options,
           referenceSearch: referenceRows.search,

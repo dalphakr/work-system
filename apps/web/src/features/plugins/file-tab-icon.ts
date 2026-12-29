@@ -1,8 +1,10 @@
 import { pluginCommands } from "@work-system/protocol/plugins";
 import { callCommand } from "../../api.ts";
+import { isIPad } from "../../ipad/platform.ts";
 import { localCommand } from "../local/client.ts";
 import type { FileTypeChoice } from "../local/dev-file-types.ts";
 import type { PluginItem, PluginView, Source } from "./gateway.ts";
+import { iPadRequest } from "./ipad-gateway.ts";
 
 type FileType = Pick<PluginItem["fileTypes"][number], "kind" | "extension">;
 
@@ -80,8 +82,11 @@ export async function readFileTabIcon(
   signal: AbortSignal,
 ) {
   const command = pluginCommands.fileTypeIcon;
-  const image =
-    source === "dev"
+  if (isIPad() && source !== "installed")
+    throw Error("The file icon is unavailable.");
+  const image = isIPad()
+    ? await iPadRequest(command, input, signal)
+    : source === "dev"
       ? command.output.parse(
           await localCommand("local.plugin.fileTypeIcon", input),
         )

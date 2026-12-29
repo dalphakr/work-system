@@ -176,6 +176,23 @@ def generate(args):
         if not npm and not package and re.fullmatch("[0-9a-f]{40}",revision):
             for p in sorted((SUPPORT/"cargo").glob(revision+"-*")):
                 package[p.name]=p.read_text()
+        # These locked archives declare a license without a standalone file.
+        if npm and (name, version) == ("pako", "1.0.11"):
+            with tarfile.open(file, "r:gz") as archive:
+                source = text(archive.extractfile("package/lib/zlib/deflate.js").read())
+                notice = source[source.index("// (C)"):source.index("var utils")].strip()
+                require("This notice may not be removed" in notice, "Review pako's Zlib notice")
+                package["lib/zlib/deflate.js"] = notice
+        if npm and (name, version) == ("diff3", "0.0.3"):
+            with tarfile.open(file, "r:gz") as archive:
+                for part, stop in (("diff3.js", "var onp ="), ("onp.js", "/**")):
+                    source = text(archive.extractfile("package/" + part).read())
+                    header, boundary, _ = source.partition(stop)
+                    require(boundary and "Copyright" in header and "Permission is hereby granted" in header,
+                            f"Review the embedded MIT notice in {part}")
+                    package[part] = header
+        if npm and (name, version) in {("clean-git-ref", "2.0.1"), ("minimisted", "2.0.1")}:
+            package["package.json"] = f"{info['author']} (package author). The package declares the {expression} license."
         if npm and not package:
             fallback[(name,version)]=readme
         if not npm:

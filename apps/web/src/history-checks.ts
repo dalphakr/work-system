@@ -34,6 +34,7 @@ import type { Session } from "./feature.ts";
 import { localPosts } from "./features/conversations/local-posts.ts";
 import {
   hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
 } from "./features/local/client.ts";
@@ -84,6 +85,7 @@ import {
 import { readSqlEditorAddress } from "./features/structured-data/sql-editor-location.ts";
 import { fileCompareAddressOf } from "./file-route.ts";
 import type { HistoryTarget, HistoryUpdate } from "./history-access.ts";
+import { isIPad } from "./ipad/platform.ts";
 import { searchReplyThread } from "./thread-tab-author.ts";
 
 const source = z.enum(["dev", "installed"]);
@@ -149,6 +151,7 @@ const tree = z.object({
   paths: z.array(z.string()),
   headSha: pluginOpenInput.shape.ref.nullable(),
 });
+const repositoryAddress = z.strictObject({ projectId: z.uuid() });
 const repositoryAccess = project.pick({ id: true, role: true, access: true });
 const mentionAddress = selectedFileMention.omit({ ordinal: true });
 const mentionPost = z.object({
@@ -170,6 +173,7 @@ const defaults = {
   remote: requestCommand,
   local: localCommand,
   desktop: hasLocalRuntime,
+  project: hasProjectRuntime,
   posts: localPosts,
 };
 
@@ -187,6 +191,7 @@ export async function checkHistoryLocations(
     remote: Rpc;
     local: Rpc;
     desktop: () => boolean;
+    project?: () => boolean;
     posts: typeof localPosts;
   } = defaults,
   onOriginalTable?: (
@@ -196,6 +201,10 @@ export async function checkHistoryLocations(
     description: OriginalTableDescription,
   ) => void,
 ) {
+  // iPad owns a checkout and data journal without a desktop Agent or dev plugins.
+  const tablet = isIPad();
+  const desktop = !tablet && io.desktop();
+  const projectRuntime = io.project?.() ?? desktop;
   const scope = {
     expectedMemberId: session.member.id,
     expectedWorkspaceId: session.workspace.id,
@@ -309,7 +318,7 @@ export async function checkHistoryLocations(
     if (!rows) {
       const result =
         src === "dev"
-          ? io.desktop()
+          ? desktop
             ? local("local.plugin.listDev", { recheck: true })
             : Promise.resolve({ plugins: [] })
           : io.remote("plugin.list", {}, signal);
@@ -350,7 +359,7 @@ export async function checkHistoryLocations(
     // A single Deleted side opens a File of its own (07 CF-21). Its title can
     // be restored only on the linked device while that commit is still HEAD.
     if (ref && refOrigin?.kind === "local-head") {
-      if (!io.desktop() || binding === "remote" || kind !== "file" || !path)
+      if (!projectRuntime || binding === "remote" || kind !== "file" || !path)
         return false;
       if ((await localTree(projectId))?.headSha !== ref) return false;
       await local("local.files.info", { projectId, path, ref });
@@ -362,7 +371,7 @@ export async function checkHistoryLocations(
       );
     }
     if (!ref && kind !== "fileComments" && binding !== "remote") {
-      const paths = io.desktop()
+      const paths = projectRuntime
         ? (await localTree(projectId))?.paths
         : undefined;
       if (paths) {
@@ -498,7 +507,7 @@ export async function checkHistoryLocations(
         );
         if (!db.my_role) return false;
         if (retained) {
-          if (!io.desktop()) return false;
+          if (!projectRuntime) return false;
           const branch = retained[1].threadId;
           const { thread } = retainedPost.parse(
             await io.remote(
@@ -541,7 +550,7 @@ export async function checkHistoryLocations(
         const branch =
           kind === "database-entity" ? readSelectedBranch(session) : "original";
         const snapshot =
-          branch !== "original" && db.my_role && io.desktop()
+          branch !== "original" && db.my_role && projectRuntime
             ? await deviceSnapshot(
                 deviceScope(session, db.id, branch),
                 (command, input) => io.local(command, input, signal),
@@ -578,7 +587,7 @@ export async function checkHistoryLocations(
         if (address.branch && !issue) return false;
         // An Issue's Entity may exist only in this device's changes (08 DV-01, DV-05).
         const snapshot =
-          issue && db.my_role && io.desktop()
+          issue && db.my_role && projectRuntime
             ? await deviceSnapshot(
                 deviceScope(session, db.id, issue),
                 (command, input) => io.local(command, input, signal),
@@ -620,7 +629,7 @@ export async function checkHistoryLocations(
           : undefined;
         if (branch && !issue) return false;
         const snapshot =
-          issue && db.my_role && io.desktop()
+          issue && db.my_role && projectRuntime
             ? await deviceSnapshot(
                 deviceScope(session, db.id, issue),
                 (command, input) => io.local(command, input, signal),
@@ -736,7 +745,7 @@ export async function checkHistoryLocations(
         };
         const builtin = rdb === session.workspace.id;
         const externalTable = db.kind === "postgres" && !row && !branch;
-        const useDevice = builtin && !!db.my_role && io.desktop();
+        const useDevice = builtin && !!db.my_role && projectRuntime;
         const changes =
           builtin && (branchThreadId || useDevice)
             ? await branchStructure(
@@ -812,7 +821,7 @@ export async function checkHistoryLocations(
         const lookupColumns = rowLinkLookupColumns(detail);
         if (!lookupColumns || lookupColumns.length !== row.length) return false;
         let localChanges: unknown[] = [];
-        if (branchThreadId && db.my_role && io.desktop()) {
+        if (branchThreadId && db.my_role && projectRuntime) {
           const snapshot = z.object({ changes: z.array(z.unknown()) }).parse(
             await local("local.data.getChanges", {
               rdb,
@@ -887,7 +896,7 @@ export async function checkHistoryLocations(
         }
         const original = await names;
         const builtin = rdb === session.workspace.id;
-        const useDevice = builtin && !!db.my_role && io.desktop();
+        const useDevice = builtin && !!db.my_role && projectRuntime;
         const changes =
           builtin && (issue || useDevice)
             ? await branchStructure(
@@ -941,12 +950,23 @@ export async function checkHistoryLocations(
         return { kind, id: key, ...anchor };
       case "pull-conflicts":
         return id.safeParse(key).success && { kind: "pull-request", id: key };
+      case "ipad-repository": {
+        const address = repositoryAddress.safeParse(parseId(key)).data;
+        return (
+          tablet && !!address && { kind: "project", id: address.projectId }
+        );
+      }
       case "project-issues":
         return id.safeParse(key).success && { kind: "project", id: key };
       case "local-agent-cached":
-        return io.desktop() && { kind: "thread", id: key, ...anchor };
       case "local-agent-thread": {
-        if (!io.desktop()) return false;
+        // The tablet can only restore a server-visible post and its exact reply.
+        // Never use an unsynced private draft as proof of an Agent thread.
+        if (tablet || (desktop && kind === "local-agent-cached"))
+          return (
+            id.safeParse(key).success && { kind: "thread", id: key, ...anchor }
+          );
+        if (!desktop) return false;
         const row = localThread.parse(
           await local("local.agent.read", { threadId: key }),
         );
@@ -1002,7 +1022,7 @@ export async function checkHistoryLocations(
           .object({ threadId: z.uuid(), answerId: z.uuid(), runId: z.uuid() })
           .safeParse(raw).data;
         if (run) {
-          if (!io.desktop()) return false;
+          if (!desktop) return false;
           const { projectId } = z
             .object({ projectId: id })
             .parse(await local("local.agent.getRunChanges", run));
@@ -1016,7 +1036,7 @@ export async function checkHistoryLocations(
         if (!thread && raw && typeof raw === "object" && "threadId" in raw)
           return false;
         if (thread) {
-          if (!io.desktop()) return false;
+          if (!projectRuntime) return false;
           const bound = z.object({ projectId: z.uuid().optional() }).parse(raw);
           const issue = issueCommands.get.output
             .pick({ projectId: true, threadId: true, branch: true })
@@ -1049,7 +1069,7 @@ export async function checkHistoryLocations(
         // Diffs may describe a deleted working-tree file. Only its project is remote.
         return (
           !!row &&
-          io.desktop() &&
+          projectRuntime &&
           (await localTree(row.projectId)) !== undefined && {
             kind: "project",
             id: row.projectId,
@@ -1075,7 +1095,7 @@ export async function checkHistoryLocations(
           : (address.fileSource ??
             (address.workingCopy === false ? "remote" : undefined));
         if (
-          io.desktop() &&
+          projectRuntime &&
           !ref &&
           !refOrigin &&
           !address.movedChannel &&
@@ -1091,7 +1111,7 @@ export async function checkHistoryLocations(
         if (item) {
           if (item.attachmentSource !== "local")
             return { kind: "attachment", id: item.attachmentId };
-          if (!io.desktop()) return false;
+          if (!desktop) return false;
           const row = z.object({ id: z.string(), ready: z.boolean() }).parse(
             await local("local.agent.attachment.get", {
               id: item.attachmentId,
@@ -1108,7 +1128,7 @@ export async function checkHistoryLocations(
         if (!compare) return false;
         if (compare.head === "working")
           return (
-            io.desktop() &&
+            projectRuntime &&
             fileLocation(
               "file",
               { projectId: compare.projectId, path: compare.path },

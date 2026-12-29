@@ -3,6 +3,7 @@ import { Button } from "@work-system/ui/components/ui/button";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { createRoot, type Root } from "react-dom/client";
 import { callCommand } from "../../api";
+import { isIPad } from "../../ipad/platform.ts";
 import { saveAttachment } from "../conversations/attachment-row";
 import { localCommand } from "../local/client";
 import { openView } from "./editor-open.ts";
@@ -191,6 +192,7 @@ export async function schedule(
   binding: JobBinding,
   verifySource: () => Promise<void>,
 ) {
+  if (isIPad()) throw Error("Plugin jobs are unavailable on iPad.");
   const { scope } = binding;
   const file = view.hostContext.file;
   if (

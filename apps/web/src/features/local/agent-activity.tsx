@@ -14,6 +14,7 @@ import { AgentsAppTabHeader } from "@work-system/ui/screens/ai-models/agents-app
 import { notifyFailure } from "../../action-failure";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform.ts";
 import { agentActivityKey } from "./agent-activity-query";
 import { hasLocalRuntime, localCommand } from "./client";
 import { privateThreadList } from "./private-thread-list";
@@ -55,6 +56,7 @@ export function AgentActivity(p: ScreenProps) {
   });
   const localThreads = useQuery({
     ...privateThreadList(p.session),
+    enabled: !isIPad() && hasLocalRuntime(),
     retry: false,
   });
   const localThreadSet = new Set(
@@ -87,7 +89,8 @@ export function AgentActivity(p: ScreenProps) {
   });
 
   function toRow(run: RunEntry): AgentRunRow {
-    const onThisDevice = hasLocalRuntime() && localThreadSet.has(run.threadId);
+    const onThisDevice =
+      !isIPad() && hasLocalRuntime() && localThreadSet.has(run.threadId);
     const pendingRequests =
       run.pendingApprovals > 0 || run.pendingInputs > 0
         ? {
@@ -106,7 +109,11 @@ export function AgentActivity(p: ScreenProps) {
       duration: formatRunDuration(run.durationMs / 1000),
       pendingRequests,
       stopping: stopping.includes(run.runId),
-      otherDeviceName: onThisDevice ? undefined : run.deviceName,
+      otherDeviceName: onThisDevice
+        ? undefined
+        : isIPad()
+          ? run.deviceName || "another device"
+          : run.deviceName,
     };
   }
 
@@ -158,14 +165,18 @@ export function AgentActivity(p: ScreenProps) {
           title: target.title || "Thread",
         });
       }}
-      onStop={(runId) => {
-        const alreadyStopping = client.isMutating({
-          mutationKey: stopKey,
-          exact: true,
-          predicate: ({ state }) => state.variables === runId,
-        });
-        if (!alreadyStopping) stop.mutate(runId);
-      }}
+      onStop={
+        isIPad()
+          ? undefined
+          : (runId) => {
+              const alreadyStopping = client.isMutating({
+                mutationKey: stopKey,
+                exact: true,
+                predicate: ({ state }) => state.variables === runId,
+              });
+              if (!alreadyStopping) stop.mutate(runId);
+            }
+      }
     />
   );
 }

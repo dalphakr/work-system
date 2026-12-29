@@ -1,0 +1,9 @@
+/dist/
+/ios/build/
+**/xcuserdata/
+*.xcuserstate
+*.mobileprovision
+*.ipa
+*.xcarchive
+*.p12
+/test-results/

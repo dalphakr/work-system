@@ -5,6 +5,7 @@ import { app, host } from "./bridge";
 import { type Controls, headerActions } from "./commands";
 
 const capabilities = z.object({
+  readerLayout: z.literal("ipad").optional(),
   fileMenu: z.boolean().optional(),
   printPdf: z.boolean().optional(),
 });
@@ -15,11 +16,19 @@ const action = z.object({
 });
 let revision = 0;
 
+export function tabletReader() {
+  return (
+    capabilities.safeParse(app.getHostContext()?.["work-system/context"]).data
+      ?.readerLayout === "ipad"
+  );
+}
+
 export function useFileMenu(
   doc: PDFDocumentProxy,
   name: string | undefined,
   tools: Controls,
   width: number,
+  tablet: boolean,
 ) {
   const [scope] = useState(
     () =>
@@ -30,7 +39,7 @@ export function useFileMenu(
   const [printing, setPrinting] = useState(false);
   const active = useRef<AbortController | undefined>(undefined);
   const enabled = !!scope?.fileMenu && !failed;
-  const items = headerActions(tools, width < 800, width < 900);
+  const items = headerActions(tools, tablet || width < 800, width < 900);
   // Only the serializable presentation changes the host menu revision.
   const payload = JSON.stringify({
     copy: false,

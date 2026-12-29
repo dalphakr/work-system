@@ -40,6 +40,7 @@ import {
   historyAccessChanged,
   historyIssueChanged,
 } from "../../history-access";
+import { isIPad } from "../../ipad/platform.ts";
 import { noticeRefresh } from "../../notification-delivery";
 import {
   type DraftFrameKind,
@@ -104,6 +105,7 @@ import {
   type WorkingCopyComments,
 } from "./gateway";
 import captureInput from "./guest-input.js?raw";
+import { assertIPadView } from "./ipad-gateway.ts";
 import { isIssueReference, readFileIssue } from "./issue-reference";
 import { type JobBinding, jobBinding, jobFile } from "./job-access.ts";
 import { jobSession } from "./job-session";
@@ -299,6 +301,7 @@ export function mountBridge(
   access: ReturnType<typeof viewAccess>,
   embedded?: EmbeddedPeer,
 ) {
+  if (isIPad()) assertIPadView(target, view);
   const peer = embedded?.window ?? frame.contentWindow;
   if (!peer) throw new Error("Plugin frame is unavailable.");
   const depth = embedded?.depth ?? 2;
@@ -2182,6 +2185,8 @@ export function mountBridge(
       await ensureDocument(lifetime);
       requireDeclaration();
       const reference = savedWidgetReference(markdown);
+      if (isIPad() && reference)
+        throw new CommandError("not_found", "Preview unavailable.", 404);
       if (
         reference &&
         (target.entrypoint === "file" || target.entrypoint === "preview")
@@ -2482,10 +2487,32 @@ export function mountBridge(
           target.entrypoint === "file" ? events.widgetState : undefined,
         )
       : undefined;
+  let mediaRequest = 0;
+  const tabletMedia =
+    isIPad() &&
+    !embedded &&
+    target.entrypoint === "file" &&
+    target.fileSource === "local" &&
+    !target.ref &&
+    view.resource.uri === "ui://media/viewer.html" &&
+    attached;
+  if (tabletMedia)
+    window.addEventListener("offline", () => void access.refresh(), {
+      signal: controller.signal,
+    });
   const stopMedia = access.subscribe(() => {
     if (access.get().state !== "active") surface?.invalidate();
+    else if (tabletMedia && mediaRequest && !controller.signal.aborted) {
+      // A stream issued while disconnected stops working as soon as the
+      // workspace responds. Renew it only after a successful access check.
+      void extensions
+        .notification({
+          method: "notifications/resources/updated",
+          params: { uri: tabletMedia.resourceUri, reason: "changed" },
+        })
+        .catch(report);
+    }
   });
-  let mediaRequest = 0;
   async function confirmImagePost(
     image: NonNullable<typeof postedImage>,
     signal: AbortSignal,

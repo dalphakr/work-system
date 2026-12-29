@@ -3,6 +3,7 @@ import { PluginToolResultWidget } from "@work-system/ui/patterns/plugin/plugin-w
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type { Session } from "../../feature";
 import { useFramePlacement } from "../../frame-header";
+import { isIPad } from "../../ipad/platform.ts";
 import { answerWidgetFiles } from "./answer-widget-files";
 import { openaiCompatScript } from "./openai-compat-script";
 import { connectResultGuest, type OpenedWidget } from "./result-guest";
@@ -34,7 +35,7 @@ export function ResultFrame({
   const placement = useFramePlacement();
   const [phase, setPhase] = useState<"loading" | "ready" | "hidden">("loading");
   const [height, resize] = useState<number>();
-  const hidden = phase === "hidden";
+  const hidden = isIPad() || phase === "hidden";
   useLayoutEffect(() => {
     const frame = ref.current,
       peer = frame?.contentWindow;

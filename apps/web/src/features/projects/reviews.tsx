@@ -85,6 +85,7 @@ import { CommandError, refusedInput } from "../../api";
 import { copyText } from "../../clipboard";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform";
 import { LoadErrorEmpty, LoadErrorLine } from "../../load-error";
 import { readStorageJson, removeStorage, writeStorage } from "../../storage.ts";
 import { createUuid } from "../../uuid";
@@ -100,7 +101,7 @@ import {
   type Selected as ThreadMenuSelected,
 } from "../conversations/thread-menu";
 import {
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
 } from "../local/client";
@@ -156,6 +157,7 @@ import { latestReviewResults, pullState, submittedPeople } from "./review-list";
 import { ReviewMenu, ReviewPostMenu } from "./review-menu";
 import { DirectMerge, useMerging } from "./review-merge";
 import { PullShares } from "./shares";
+import { TabletReview, useTabletOnline } from "./tablet-review";
 
 export { Reviews } from "./review-list";
 
@@ -210,6 +212,7 @@ function syncRefetchInterval(pull: PullRequest | undefined) {
 }
 
 function PullReview(p: ScreenProps & { storageKey: string }) {
+  const online = useTabletOnline(isIPad());
   // PullReview is keyed by workspace, member and PR; checks may unmount its Markdown child.
   const client = useQueryClient();
   const [dropdownSelection] = useState<PostedDropdownSelection>(() => ({
@@ -313,7 +316,7 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
   });
   const localFolderStatus = useQuery({
     queryKey: [...projectKey(p), "review-folder", q.data?.projectId ?? ""],
-    enabled: hasLocalRuntime() && !!q.data?.projectId && !!project.data?.role,
+    enabled: hasProjectRuntime() && !!q.data?.projectId && !!project.data?.role,
     retry: false,
     queryFn: async (): Promise<"linked" | "unlinked" | "missing"> => {
       try {
@@ -331,7 +334,7 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
     },
   });
   const onLinkLocalFolder =
-    hasLocalRuntime() &&
+    hasProjectRuntime() &&
     project.data?.role &&
     (localFolderStatus.data === "unlinked" ||
       localFolderStatus.data === "missing")
@@ -1508,7 +1511,14 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
       reviewed?.head === head &&
       reviewed?.version === pr.dataVersion &&
       dataSummary.data.dataVersion === pr.dataVersion);
+  function chooseVerdict(next: typeof verdict) {
+    setVerdict(next);
+    setReviewed(
+      pr.dataVersion && head ? { head, version: pr.dataVersion } : undefined,
+    );
+  }
   const canSubmit =
+    online &&
     currentReview &&
     currentNotes &&
     canWriteReview &&
@@ -1841,14 +1851,7 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
               isPrivate={isPrivate}
               onPrivateChange={setIsPrivate}
               verdict={submittedVerdict}
-              onVerdict={(next) => {
-                setVerdict(next);
-                setReviewed(
-                  pr.dataVersion && head
-                    ? { head, version: pr.dataVersion }
-                    : undefined,
-                );
-              }}
+              onVerdict={chooseVerdict}
               commentOnlyReason={commentOnlyReason}
               canSubmit={canSubmit}
               pending={action.isPending}
@@ -1868,6 +1871,33 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
           p={p}
           body={t.data?.thread.body}
           state={pr.state}
+          review={
+            isIPad() &&
+            canWriteReview && (
+              <TabletReview
+                key={reviewId}
+                subtitle={
+                  "#" + pr.number + " · " + firstLine(t.data?.thread.body ?? "")
+                }
+                body={body}
+                onChange={setBody}
+                verdict={submittedVerdict}
+                onVerdict={chooseVerdict}
+                commentOnlyReason={commentOnlyReason}
+                isPrivate={isPrivate}
+                count={lines.length + dataNotes.length}
+                pending={action.isPending}
+                canSubmit={canSubmit}
+                onSubmit={submit}
+                error={
+                  action.error?.message ??
+                  (!currentNotes || !currentReview
+                    ? "Changes updated. Review the latest version before submitting."
+                    : undefined)
+                }
+              />
+            )
+          }
           isPrivate={t.data?.thread.isPrivate ?? false}
           project={project.data}
           channel={channel.data}

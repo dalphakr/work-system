@@ -30,13 +30,14 @@ import { RotateCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CommandError } from "../../api";
 import type { ScreenLocation, ScreenProps } from "../../feature";
+import { isIPad } from "../../ipad/platform";
 import { LoadErrorLine } from "../../load-error";
 import { readStorageJson, removeStorage, writeStorage } from "../../storage.ts";
 import { useComposerFocus } from "../conversations/composer-focus";
 import { ConversationFileMentions } from "../conversations/file-mentions";
 import {
   connectProjectFolder,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localRuntimeUnavailable,
 } from "../local/client";
@@ -67,6 +68,8 @@ import {
 } from "./pull-draft";
 import { pullSnapshot, usePullFiles } from "./pull-files";
 import { useBranchSwitch } from "./switch-branch";
+import { TabletPublication } from "./tablet-publication";
+import { useTabletOnline } from "./tablet-review";
 
 type Props = {
   p: ScreenProps;
@@ -221,6 +224,8 @@ function Editor({
 }) {
   const open = dataPull ?? filePull;
   const focus = useComposerFocus();
+  const tablet = isIPad();
+  const online = useTabletOnline(tablet);
   const [menuFocused, setMenuFocused] = useState(false);
 
   // Selecting the PR type replaces the previously focused tab and mounts a new editor.
@@ -406,7 +411,7 @@ function Editor({
     !!open && !paths.length && draft.draft !== (open.state === "draft");
   const needsComparison =
     !stateOnly && !draft.attempt?.pushed && !(priv && paths.length);
-  const desktop = hasLocalRuntime(),
+  const desktop = hasProjectRuntime(),
     missing =
       local.error instanceof LocalCommandError &&
       ["not_connected", "folder_missing"].includes(local.error.code);
@@ -522,7 +527,21 @@ function Editor({
     !open &&
     !recovering &&
     (draft.attempt?.dataTargets?.length || (!resumingFile && targetIds.length));
-  const canSend = privateSelection
+  const tabletStatusOnly =
+    tablet &&
+    dataPull &&
+    stateOnly &&
+    !recovering &&
+    !draft.attempt &&
+    !dataMode &&
+    !attaching &&
+    !device.isFetching &&
+    !device.isError &&
+    team.data?.role &&
+    !team.isError &&
+    !team.data.archived &&
+    !["completed", "closed"].includes(issue.status);
+  const desktopCanSend = privateSelection
     ? !!team.data?.role &&
       !team.data.archived &&
       !["completed", "closed"].includes(issue.status) &&
@@ -541,14 +560,24 @@ function Editor({
           !team.data.archived &&
           !["completed", "closed"].includes(issue.status) &&
           ((hasChanges && !!draft.body.trim()) || stateOnly);
+  const canSend = online && (tabletStatusOnly || desktopCanSend);
   const send = useMutation({
+    // Never queue a tablet publication to fire automatically on reconnect.
+    networkMode: tablet ? "always" : "online",
     mutationFn: async () => {
-      if (!canSend || busy.current) return;
+      if (!canSend || busy.current || (tablet && navigator.onLine === false))
+        return;
       busy.current = true;
       generation.cancel();
       try {
         let place: ScreenLocation;
-        if (privateSelection) {
+        if (tabletStatusOnly && dataPull) {
+          await p.command(pullCommands.change, {
+            pullId: dataPull.threadId,
+            action: draft.draft ? "draft" : "ready",
+          });
+          place = { kind: "pull-request", id: dataPull.threadId };
+        } else if (privateSelection) {
           place = await submitPull(
             p,
             issue,
@@ -775,25 +804,28 @@ function Editor({
         : "opening-pull-request";
   }
   const noCommits = isNoCommits(send.error);
-  const blockMessage =
-    noCommits && !hasChanges
-      ? "No changes to include"
-      : attaching
-        ? attachment
-          ? undefined
-          : attachmentBlocked
-        : dataMode
-          ? undefined
-          : (blocked ??
-            (snapshot.isError
-              ? snapshot.error.message
-              : current && snapshot.isPending && groups.length
-                ? "Loading changes…"
-                : current && !compared && !groups.length
-                  ? (comparisonError ?? "Checking earlier commits…")
-                  : !hasChanges && !stateOnly && !groups.length
-                    ? "No changes to include"
-                    : undefined));
+  const blockMessage = !online
+    ? "Offline. Reconnect to submit your changes."
+    : tabletStatusOnly
+      ? undefined
+      : noCommits && !hasChanges
+        ? "No changes to include"
+        : attaching
+          ? attachment
+            ? undefined
+            : attachmentBlocked
+          : dataMode
+            ? undefined
+            : (blocked ??
+              (snapshot.isError
+                ? snapshot.error.message
+                : current && snapshot.isPending && groups.length
+                  ? "Loading changes…"
+                  : current && !compared && !groups.length
+                    ? (comparisonError ?? "Checking earlier commits…")
+                    : !hasChanges && !stateOnly && !groups.length
+                      ? "No changes to include"
+                      : undefined));
   const blockAction =
     desktop && !linked && !checkingGitHub && account.data
       ? {
@@ -823,9 +855,65 @@ function Editor({
                 team.data && switching.start(team.data, issue, false),
             }
           : undefined;
+  function selectData(id: string, checked: boolean) {
+    if (busy.current) return;
+    generation.cancel();
+    edit({
+      excludedData: toggleExcludedTargetSelection(
+        draft.excludedData,
+        selectionGraph,
+        id,
+        checked,
+      ),
+    });
+  }
   const placeholder = open ? "Commit message" : "Reply...";
   return (
     <>
+      {tablet &&
+        !recovering &&
+        !resumingFile &&
+        !draft.file_mentions?.length && (
+          <TabletPublication
+            subtitle={[
+              issue.identifier,
+              team.data?.name,
+              filePull ? "#" + filePull.number : undefined,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            update={!!open}
+            privatePull={priv}
+            sendToChannel={!open && draft.sendToChannel}
+            draft={draft.draft}
+            onDraft={attaching ? undefined : (value) => edit({ draft: value })}
+            body={draft.body}
+            onBody={(body) => {
+              generation.cancel();
+              edit({ body });
+            }}
+            files={changeRows.map((row) => row.path)}
+            selected={selected.map((group) => group.path)}
+            onFiles={selectRows}
+            data={{
+              targets,
+              selected: targetIds,
+              onSelectedChange: selectData,
+            }}
+            unpushed={current ? (local.data?.unpushed ?? 0) : 0}
+            pending={send.isPending || generation.running}
+            canSubmit={!!canSend}
+            onSubmit={() => send.mutate()}
+            error={
+              send.error?.message ??
+              (dataMode && !privateSelection && !attaching
+                ? dataBlocked
+                : !hasChanges && !stateOnly && !dataMode
+                  ? "Select changes or change the pull request status."
+                  : blockMessage)
+            }
+          />
+        )}
       <Composer
         size={composerSize(p.placement)}
         ref={focus.container}
@@ -995,19 +1083,7 @@ function Editor({
                   )}
                   targets={targets}
                   selected={targetIds}
-                  onSelectedChange={(id, checked) => {
-                    if (!busy.current) {
-                      generation.cancel();
-                      edit({
-                        excludedData: toggleExcludedTargetSelection(
-                          draft.excludedData,
-                          selectionGraph,
-                          id,
-                          checked,
-                        ),
-                      });
-                    }
-                  }}
+                  onSelectedChange={selectData}
                 />
               </>
             )}

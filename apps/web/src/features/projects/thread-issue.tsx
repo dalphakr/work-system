@@ -11,8 +11,9 @@ import { IssuePriorityMenuContent } from "@work-system/ui/patterns/issue/issue-m
 import { useEffect, useState } from "react";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { isIPad } from "../../ipad/platform";
 import { locationUrl } from "../../location-link";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { useProjectBranch } from "./branch-badge";
 import { useIssueUpdate } from "./complete-issue";
 import { type Connection, useAction, useData } from "./data";
@@ -23,6 +24,7 @@ import { handleIssueShortcut, IssueShortcutPopover } from "./issue-shortcuts";
 import { ProjectIssueStatusMenu } from "./issue-status-menu";
 import { issueRow } from "./issues";
 import { useBranchSwitch } from "./switch-branch";
+import { TabletIssue } from "./tablet-issue";
 
 type Props = { p: ScreenProps; threadId: string };
 export function useThreadIssueAssignee(
@@ -163,7 +165,7 @@ export function ProjectThreadIssue({ p, threadId }: Props) {
   const isCurrent = !!branch && current.data?.threadId === threadId;
   const maySwitch =
     project &&
-    hasLocalRuntime() &&
+    hasProjectRuntime() &&
     !isCurrent &&
     issue.status !== "completed" &&
     issue.status !== "closed";
@@ -172,6 +174,7 @@ export function ProjectThreadIssue({ p, threadId }: Props) {
       {/* biome-ignore lint/a11y/useSemanticElements: Groups existing controls for shortcuts without applying fieldset form layout. */}
       <div
         role="group"
+        data-tablet-issue={isIPad() || undefined}
         aria-label="Issue actions"
         onKeyDown={(event) => {
           if (
@@ -244,6 +247,19 @@ export function ProjectThreadIssue({ p, threadId }: Props) {
             ) : undefined
           }
         />
+        {isIPad() && writable && assigneeMenu && !issue.titlePending && (
+          <TabletIssue
+            key={threadId}
+            p={p}
+            issue={issue}
+            members={assigneeMenu.members}
+            pending={action.isPending || !!rowPending(threadId)}
+            error={action.error?.message}
+            stage={menuStage}
+            partial={partial}
+            update={update}
+          />
+        )}
       </div>
       {writable && dueAnchor && (
         <IssueShortcutPopover

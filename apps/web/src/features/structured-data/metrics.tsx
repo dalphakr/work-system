@@ -28,7 +28,7 @@ import {
 import { useFrameToastManager } from "../../frame-toast";
 import { LoadErrorEmpty } from "../../load-error";
 import { locationUrl } from "../../location-url";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { LoadErrorTab } from "./load-error-tab";
 import {
   changesLocation,
@@ -214,7 +214,7 @@ export function MetricDetails(p: ScreenProps) {
     : "original";
   const awaitingLocal = !!(
     db?.my_role &&
-    hasLocalRuntime() &&
+    hasProjectRuntime() &&
     (context.device.isPending ||
       (context.device.isSuccess && context.snapshot.isPending))
   );

@@ -1,0 +1,29 @@
+html[data-platform="ipad"] {
+  [data-slot="file-banner"] {
+    max-height: min(45dvh, 240px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  [data-slot="file-banner"] button {
+    min-height: var(--ipad-hit);
+    padding-inline: 12px;
+    font-size: 14px;
+  }
+  [data-slot="file-banner"] button[aria-label],
+  [data-slot="file-header-actions"] button,
+  [data-slot="tab-header"] [aria-label="Folders"],
+  [data-ipad-file-comment] button {
+    min-width: var(--ipad-hit);
+    min-height: var(--ipad-hit);
+  }
+  [data-ipad-file-comment] {
+    min-width: 0;
+    max-height: min(44dvh, 320px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  [data-ipad-file-comment] [contenteditable] {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}

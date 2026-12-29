@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { pullCommands } from "@work-system/protocol/projects";
-import { hasLocalRuntime } from "../local/client";
+import { hasProjectRuntime } from "../local/client";
 import { type Connection, projectKey, useData } from "../projects/data";
 import { deviceScope, deviceSnapshot } from "./device-edits";
 
@@ -20,7 +20,7 @@ export function useIssueTableSource(
   );
   const deviceBranch = issueId ?? (readOriginal ? "original" : undefined);
   const readDevice =
-    !!deviceBranch && member && hasLocalRuntime() && deviceReady;
+    !!deviceBranch && member && hasProjectRuntime() && deviceReady;
   const device = useQuery({
     queryKey: [...projectKey(p), "issue-table-changes", rdb, deviceBranch],
     enabled: readDevice,

@@ -32,7 +32,7 @@ import { Textarea } from "@work-system/ui/components/ui/textarea";
 import { cn } from "@work-system/ui/lib/utils";
 import { SidebarItemsError } from "@work-system/ui/shell/sidebar-menu";
 import { format, parseISO } from "date-fns";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { WorkSystemReferenceChip } from "./reference-chip";
 import type {
   DataColumn,
@@ -84,6 +84,11 @@ export function ReferenceOptionText({ option }: { option: ReferenceOption }) {
 }
 
 export type CellEditorProps = {
+  touchInput?: {
+    input: Ref<HTMLInputElement>;
+    errorId?: string;
+    onChange: () => void;
+  };
   column: DataColumn;
   value: DataValue;
   /** Rows of the referenced table the editor can pick. Only rows the viewer can see. */
@@ -216,6 +221,7 @@ function textOf(value: DataValue) {
 
 /** The editor of one cell by the column's type (08 DE-02). It fills the cell. */
 export function CellEditor({
+  touchInput,
   column,
   value,
   referenceOptions = [],
@@ -335,12 +341,18 @@ export function CellEditor({
     <Input
       autoFocus
       aria-label={column.name}
+      ref={touchInput?.input}
+      aria-invalid={touchInput?.errorId ? true : undefined}
+      aria-describedby={touchInput?.errorId}
+      onChange={touchInput?.onChange}
       inputMode={column.kind === "number" ? "decimal" : undefined}
       maxLength={columnMaxLength(column.type)}
       defaultValue={textOf(value)}
       className={cellInput}
       onKeyDown={(event) => {
         event.stopPropagation();
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+          return;
         if (event.key === "Enter") onCommit(event.currentTarget.value);
         if (event.key === "Escape") onCancel();
       }}

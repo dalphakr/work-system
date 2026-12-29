@@ -44,7 +44,7 @@ import {
 import { useFrameToastManager } from "../../frame-toast";
 import {
   connectProjectFolder,
-  hasLocalRuntime,
+  hasProjectRuntime,
   LocalCommandError,
   localCommand,
 } from "../local/client";
@@ -161,7 +161,7 @@ export function Browse(p: ScreenProps) {
                   projectId: deletedId,
                   confirmName: confirmation,
                 });
-                if (hasLocalRuntime())
+                if (hasProjectRuntime())
                   await localCommand("local.disconnectFolder", {
                     projectId: deletedId,
                   }).catch(() => {});
@@ -229,7 +229,7 @@ export function ProjectDetail(p: ScreenProps) {
     (!repo.isError || githubUnavailable) &&
     repositoryAccessible !== false &&
     repo.data?.accessible !== false;
-  const desktop = hasLocalRuntime();
+  const desktop = hasProjectRuntime();
   const folder = useQuery({
     queryKey: [...projectKey(p), "settings-folder", projectId],
     enabled: desktop && canUseFolder,
@@ -657,7 +657,7 @@ export function ProjectDetail(p: ScreenProps) {
               onConfirm={() =>
                 action.mutate(async () => {
                   await p.command(manage.delete, { projectId, confirmName });
-                  if (hasLocalRuntime())
+                  if (hasProjectRuntime())
                     await localCommand("local.disconnectFolder", {
                       projectId,
                     }).catch(() => {});

@@ -8,6 +8,7 @@ import {
 } from "@work-system/protocol/row-edits";
 import type { DataDiffProps } from "@work-system/ui/patterns/structured-data/data-diff";
 import type { z } from "zod";
+import { isIPad } from "../../ipad/platform.ts";
 import type { Change } from "./device-edits";
 
 export function rowDiffs(changes: Change[], databaseName: string) {
@@ -45,6 +46,22 @@ export function calculatedRowDiffs(
     })),
     databaseName,
   );
+}
+
+// Older recorded PRs can carry plain JSON under a legacy key. Display those
+// values without inferring a database type or changing the submitted snapshot.
+// Current row keys and calculated edits still require typed SQL cells.
+function displayCell(value: unknown, legacy: boolean) {
+  if (!legacy) return sqlCell.parse(value);
+  const typed = sqlCell.safeParse(value);
+  if (typed.success) return typed.data;
+  return {
+    type: "",
+    text:
+      value === null || typeof value === "string"
+        ? value
+        : JSON.stringify(value),
+  };
 }
 
 function groupDiffs(
@@ -89,6 +106,7 @@ function groupDiffs(
           : "deleted";
     group.target.counts[op]++;
     const rowKey = change.rowKey;
+    const legacy = isIPad() && !rowKey && "id" in change;
     const identityColumns =
       rowKey?.columns.map(({ name }) => name) ?? Object.keys(legacyKey ?? {});
     const primaryKey =
@@ -104,7 +122,7 @@ function groupDiffs(
     const rowCells = change.op === "delete" ? change.before : change.after;
     const values = Object.fromEntries(
       Object.entries({ ...keyCells, ...rowCells }).map(([name, v]) => {
-        const cell = sqlCell.parse(v);
+        const cell = displayCell(v, legacy);
         const column = group.columns?.find((c) => c.name === name);
         if (column) column.primaryKey ||= primaryKey.includes(name);
         else
@@ -131,7 +149,7 @@ function groupDiffs(
       previousValues = Object.fromEntries(
         Object.keys(values).flatMap((name) => {
           if (!Object.hasOwn(previousCells, name)) return [];
-          const prior = sqlCell.parse(previousCells[name]).text;
+          const prior = displayCell(previousCells[name], legacy).text;
           return prior === values[name] ? [] : [[name, prior]];
         }),
       );

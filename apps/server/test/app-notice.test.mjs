@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { appNotice } from "../src/app-notice.ts";
 
@@ -26,10 +27,7 @@ test("browsers get the app notice and the official GitHub installer link by defa
     const html = await response.text();
     assert.match(html, /Acme &lt;Team&gt;/);
     assert.match(html, /<p class="address">http:\/\/work\.example<\/p>/);
-    assert.match(
-      html,
-      /Work System is a desktop app\. Open this link in the app, or download it first\./,
-    );
+    assert.match(html, /Open this link in Work System on your Mac or iPad\./);
     const open = `worksystem://open?url=${encodeURIComponent(`http://work.example${path}`)}`;
     assert.ok(html.includes(`href="${open.replaceAll("&", "&amp;")}"`), path);
     assert.ok(html.includes(`href="${official}">Download for macOS`), path);
@@ -66,4 +64,33 @@ test("only external HTTPS links without credentials override the manual download
       downloadUrl,
     );
   }
+});
+
+test("only the static location helper runs on shared routes and file paths", async () => {
+  const notice = appNotice(source);
+  for (const path of ["/", "/projects/ABC/files/README.md?ref=main"]) {
+    const result = await notice.request("https://s.example" + path);
+    const page = await result.text();
+    // Check the exact static block emitted by the template. Browser tests
+    // inspect the parsed DOM on both shared and account routes.
+    const parts = page.split("<script>");
+    assert.equal(parts.length, 2);
+    const [script, ...end] = parts[1].split("</script>");
+    assert.equal(end.length, 1);
+    assert.ok(script);
+    const hash = createHash("sha256").update(script).digest("base64");
+    const policy = result.headers.get("content-security-policy");
+    assert.ok(policy.includes("script-src 'sha256-" + hash + "';"));
+    assert.ok(policy.includes("default-src 'none'"));
+    assert.doesNotMatch(script, /s\.example|ref=main/i);
+  }
+  for (const path of ["/invite/code", "/reset/code", "/threads/example"]) {
+    const response = await notice.request("https://s.example" + path);
+    assert.doesNotMatch(await response.text(), /<script/i);
+  }
+  const unavailable = appNotice({ ...source, address: () => null });
+  assert.doesNotMatch(
+    await (await unavailable.request("https://s.example/")).text(),
+    /<script|worksystem:\/\//i,
+  );
 });
