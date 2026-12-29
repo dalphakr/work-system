@@ -243,7 +243,7 @@ test("touch insert, keyboard correction, scoped local diff and discard leave the
     await expect(diff).toContainText("3002");
     await undo.tap();
     await confirm.getByRole("button", { name: "Discard", exact: true }).tap();
-    // A journal read racing the write is rejected as a stale snapshot.
+    // Check the rendered result and the saved journal after the discard.
     await expect(confirm).toBeHidden();
     await expect(diff).toBeVisible();
     await expect(diff).not.toContainText("3002");

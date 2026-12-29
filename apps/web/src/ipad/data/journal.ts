@@ -17,9 +17,15 @@ export const identity = deviceChangeScope
   .strip();
 export type Identity = z.output<typeof identity>;
 export type Change = z.output<typeof dataChange>;
-export const conflict = (
-  message = "Local changes have changed. Review the selection again.",
-) => new LocalCommandError("conflict", message);
+const revisionMessage =
+  "Local changes have changed. Review the selection again.";
+export const conflict = (message = revisionMessage) =>
+  new LocalCommandError("conflict", message);
+export class JournalRevisionChanged extends LocalCommandError {
+  constructor() {
+    super("conflict", revisionMessage);
+  }
+}
 export const wrongAccount = () =>
   new LocalCommandError("wrong_account", "The workspace account changed.");
 const invalidStore = () =>
@@ -217,7 +223,8 @@ export async function openJournal(id: Identity, signal?: AbortSignal) {
     signal,
     reopen: () => openJournal(id, signal),
     async unchanged() {
-      if ((await read()).revision !== revision) throw conflict();
+      if ((await read()).revision !== revision)
+        throw new JournalRevisionChanged();
     },
     async save() {
       signal?.throwIfAborted();
