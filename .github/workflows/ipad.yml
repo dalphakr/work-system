@@ -39,6 +39,7 @@ jobs:
           bash apps/ipad/test/loopback/run.sh
           bash apps/ipad/test/disk/run.sh
           bash apps/ipad/test/notice/run.sh
+          bash apps/ipad/test/links/run.sh
       - name: Build iPad targets and verify the installed app
         run: bash apps/ipad/scripts/simulator.sh
         env:

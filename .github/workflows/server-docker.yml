@@ -228,7 +228,7 @@ jobs:
           echo "[compose] Direct IP GET / without CloudFront origin guard -> 308 redirect verified"
 
           notice_html="$(curl -fsS -H 'X-Work-System-Origin-Guard: ci-stack-guard' "${base}/")"
-          printf '%s' "$notice_html" | grep -Fq "Work System is a desktop app."
+          printf '%s' "$notice_html" | grep -Fq "Open this link in Work System on your Mac or iPad."
           printf '%s' "$notice_html" | grep -Fq "worksystem://open?url=https%3A%2F%2Fd123456.cloudfront.net%2F"
           echo "[compose] GET / via CloudFront+Caddy -> HTTPS app notice verified"
 
@@ -978,7 +978,7 @@ jobs:
               rm -f "$body_file"
               return 1
             fi
-            if ! grep -Fq "Work System is a desktop app." "$body_file" || ! grep -Fq "worksystem://open?url=" "$body_file"; then
+            if ! grep -Fq "Open this link in Work System on your Mac or iPad." "$body_file" || ! grep -Fq "worksystem://open?url=" "$body_file"; then
               echo "[$label] GET / did not return the expected app notice page." >&2
               cat "$body_file" >&2
               rm -f "$body_file"

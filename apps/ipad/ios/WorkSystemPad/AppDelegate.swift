@@ -29,7 +29,12 @@ final class WorkspaceScene: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = controller
         self.window = window
         self.controller = controller
+        if let url = options.urlContexts.first?.url { controller.receive(url) }
         window.makeKeyAndVisible()
+    }
+
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        if let url = contexts.first?.url { controller?.receive(url) }
     }
 
     func sceneWillResignActive(_ scene: UIScene) { TabletNotices.shared.prepareForBackground() }
@@ -42,6 +47,9 @@ final class WorkspaceScene: UIResponder, UIWindowSceneDelegate {
         controller?.resume()
         TabletNotices.shared.reconcile()
     }
-    func sceneDidBecomeActive(_ scene: UIScene) { BackgroundNotices.shared.cancel() }
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        BackgroundNotices.shared.cancel()
+        controller?.signalAddress()
+    }
     func sceneDidDisconnect(_ scene: UIScene) { controller?.disconnect() }
 }

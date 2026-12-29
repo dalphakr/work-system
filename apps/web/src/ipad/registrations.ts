@@ -17,6 +17,7 @@ export type Saved = RegistrationIdentity & {
   signedIn: boolean;
   notifications: number;
   hasServerIdentity: boolean;
+  lastUsedAt?: number;
   verifiedOrigins: string[];
 };
 export type Registrations = {
@@ -43,7 +44,7 @@ export function parseWorkspace(value: string) {
     Array.from(value).some((char) => char.charCodeAt(0) < 32)
   )
     throw Error("Enter a workspace address.");
-  const url = new URL(value.includes("://") ? value : "https://" + value);
+  const url = new URL(value.includes("://") ? value : `https://${value}`);
   if (
     !["http:", "https:"].includes(url.protocol) ||
     url.username ||
@@ -59,7 +60,7 @@ export function parseWorkspace(value: string) {
 
 export function installWorkspaceBridge(actions: {
   manage(): void;
-  add(address: string): void;
+  add(address: string, path?: string): void;
   changed(current: Registrations): void;
 }) {
   const lifetime = new AbortController();
@@ -146,8 +147,21 @@ export function installWorkspaceBridge(actions: {
     );
     return request === generation ? accept(snapshot) : snapshot;
   }
-  async function choose(input: Choice) {
+  async function choose(input: Choice, expected?: Saved) {
+    const target =
+      "id" in input
+        ? current?.registrations.find((row) => row.id === input.id)
+        : undefined;
     return transition(async () => {
+      if (
+        "id" in input &&
+        (!target ||
+          (expected && !sameRegistration(expected, target)) ||
+          !current?.registrations.some(
+            (row) => row.id === input.id && sameRegistration(row, target),
+          ))
+      )
+        throw new WorkspaceSaveBlocked();
       saveLayout();
       ++generation;
       return tabletRequest<Registrations>("choose", input, lifetime.signal);
@@ -189,6 +203,35 @@ export function installWorkspaceBridge(actions: {
     reading = false;
     window.clearTimeout(timer);
   }
+  function presentAdd(address: string, path?: string) {
+    return transition(async () => actions.add(address, path));
+  }
+
+  async function verifyRegistration(row: Saved, candidate: string) {
+    const url = parseWorkspace(candidate);
+    if (
+      !row.hasServerIdentity ||
+      url.protocol !== "https:" ||
+      url.pathname !== "/"
+    )
+      return { verified: false };
+    const request = key(row);
+    return transition(async () => {
+      const reply = await tabletRequest<{
+        verified?: boolean;
+        origins?: string[];
+      }>(
+        "registration/address",
+        { ...request, address: url.origin, verifyOnly: true },
+        lifetime.signal,
+      );
+      if (!reply.verified) return { verified: false };
+      if (request.id === current?.active)
+        bridge.verifiedOrigins = reply.origins;
+      return { verified: true, origins: reply.origins };
+    }, request);
+  }
+
   const bridge: Bridge = {
     origin: "",
     initialRegistrations(active) {
@@ -198,7 +241,7 @@ export function installWorkspaceBridge(actions: {
       actions.manage();
     },
     async openAddWorkspace(address) {
-      await transition(async () => actions.add(address));
+      await presentAdd(address);
     },
     async select(row) {
       await choose({ id: key(row).id });
@@ -280,23 +323,7 @@ export function installWorkspaceBridge(actions: {
     async verifyOrigin(candidate) {
       const row = activeRow();
       if (!row?.signedIn || !row.hasServerIdentity) return { verified: false };
-      const url = parseWorkspace(candidate);
-      if (url.protocol !== "https:" || url.pathname !== "/")
-        return { verified: false };
-      const request = key(row);
-      return transition(async () => {
-        const reply = await tabletRequest<{
-          verified?: boolean;
-          origins?: string[];
-        }>(
-          "registration/address",
-          { ...request, address: url.origin, verifyOnly: true },
-          lifetime.signal,
-        );
-        if (!reply.verified) return { verified: false };
-        bridge.verifiedOrigins = reply.origins;
-        return { verified: true, origins: reply.origins };
-      }, request);
+      return verifyRegistration(row, candidate);
     },
   };
   window.workSystemWorkspaces = bridge;
@@ -307,6 +334,16 @@ export function installWorkspaceBridge(actions: {
   return {
     refresh,
     choose,
+    presentAdd,
+    async prove(row: Saved, origin: string) {
+      try {
+        return (await verifyRegistration(row, origin)).verified;
+      } catch (error) {
+        if (error instanceof WorkspaceSaveBlocked || lifetime.signal.aborted)
+          throw error;
+        return false;
+      }
+    },
     stop() {
       lifetime.abort();
       pause();

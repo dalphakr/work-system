@@ -31,6 +31,7 @@ import WebKit
     private var active = true
     private var launchRequest: URLRequest?
     private var recoveryNeeded = false
+    private var addresses = WorkspaceAddress()
     private var canvasIsDark: Bool?
     let actions = TabletActions()
     private weak var approvalBrowser: SFSafariViewController?
@@ -164,6 +165,20 @@ import WebKit
         }
     }
 
+    func receive(_ url: URL) {
+        addresses.receive(url)
+        signalAddress()
+    }
+
+    func signalAddress() {
+        guard active, addresses.hasAddress, let browser, allows(browser.url), !browser.isLoading else { return }
+        browser.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-open-address')); void 0")
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if browser === webView { signalAddress() }
+    }
+
     private func interrupted(_ web: WKWebView, code: Int) {
         guard browser === web else { return }
         guard active else { recoveryNeeded = true; return }
@@ -269,6 +284,9 @@ import WebKit
             return try await TabletNotices.shared.perform(name,values:values,session:current,owner:self)
         }
         switch name {
+        case "takeAddress":
+            if let address = addresses.take() { return address }
+            return NSNull()
         case "subscribe":
             guard active, let id = values["id"] as? String, let path = values["path"] as? String,
                   let from = values["after"] as? Int else { throw PadFailure.badRequest }

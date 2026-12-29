@@ -189,7 +189,7 @@ test("server Docker image, dockerignore, workspace allowBuilds and manual Action
   assert.match(workflow, /runs-on:\s*ubuntu-latest/);
   assert.match(workflow, /docker build/);
   assert.match(workflow, /\/healthz/);
-  assert.match(workflow, /Work System is a desktop app/);
+  assert.match(workflow, /Open this link in Work System on your Mac or iPad/);
   assert.match(workflow, /WORK_SYSTEM_TRUSTED_PROXIES/);
   assert.match(workflow, /plugin_unavailable/);
 

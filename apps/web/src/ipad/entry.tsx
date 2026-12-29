@@ -6,6 +6,7 @@ import { WorkspaceChooserScreen } from "@work-system/ui/screens/account/workspac
 import {
   type ReactNode,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -15,12 +16,18 @@ import { UpdateServerAddressDialog } from "../features/account/update-server-add
 import { RemoveRegistrationDialog } from "../remove-registration-dialog";
 import { readStorage, removeStorage, writeStorage } from "../storage";
 import { sameRegistration } from "../unread";
+import {
+  type AddressSource,
+  rememberRegistration,
+  resolveTabletAddress,
+  visitWorkspace,
+} from "./address";
+import { listenForWorkspaceAddresses } from "./address-events";
 import { padAction } from "./native";
 import { type EntryPhase, TabletRecovery } from "./recovery-context";
 import { useRecoveryLayout } from "./recovery-layout";
 import {
   installWorkspaceBridge,
-  parseWorkspace,
   type Registrations,
   type Saved,
 } from "./registrations";
@@ -32,11 +39,21 @@ import "./chat.css";
 
 const deviceFileLabels = { reveal: "Show in Files", preview: "Quick Look" };
 type DialogTarget = { action: "remove" | "update-address"; row: Saved };
-type Overlay = "manage" | { address: string; fromChooser: boolean };
+type Overlay =
+  | "manage"
+  | {
+      address: string;
+      fromChooser: boolean;
+      path?: string;
+      failed?: boolean;
+      version?: number;
+    };
 const endedKey = (id: string) => `work-system:ipad:ended:${id}`;
 
 export default function TabletEntry({ children }: { children: ReactNode }) {
   const bridge = useRef<ReturnType<typeof installWorkspaceBridge> | null>(null);
+  const addressVersion = useRef(0);
+  const processingAddress = useRef(false);
   const [current, setCurrent] = useState<Registrations>();
   const [listFailed, setListFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -72,8 +89,17 @@ export default function TabletEntry({ children }: { children: ReactNode }) {
     installTabletServices();
     const connection = installWorkspaceBridge({
       manage: () => show("manage"),
-      add: (address) => show({ address, fromChooser: false }),
+      add: (address, path) => {
+        setDialog(undefined);
+        show({
+          address,
+          path,
+          fromChooser: false,
+          version: ++addressVersion.current,
+        });
+      },
       changed(snapshot) {
+        rememberRegistration(snapshot);
         setListFailed(false);
         setCurrent(snapshot);
       },
@@ -169,23 +195,94 @@ export default function TabletEntry({ children }: { children: ReactNode }) {
     }
   }
 
-  async function connect(value: string) {
+  async function openAddress(value: string, source: AddressSource) {
     const connection = bridge.current;
-    if (!connection) throw Error("Couldn't reach this server.");
-    const url = parseWorkspace(value);
-    const trustedLAN = url.protocol === "http:";
-    const unknown = !rows.some((row) => row.origin === url.origin);
-    if (
-      (trustedLAN || (url.pathname !== "/" && unknown)) &&
-      !(await padAction<boolean>("confirmAddress", {
-        origin: url.origin,
-        unencrypted: trustedLAN,
-      }))
-    )
-      return;
-    await connection.choose({ address: url.origin, trustedLAN });
-    history.replaceState(null, "", url.pathname);
-    location.reload();
+    if (!connection || processingAddress.current || opening) return false;
+    processingAddress.current = true;
+    try {
+      // The host can pin a server identity after the initial sign-in snapshot.
+      const snapshot =
+        source === "link" || !current ? await connection.refresh() : current;
+      const plan = await resolveTabletAddress(
+        value,
+        source,
+        snapshot,
+        connection.prove,
+      );
+      if (plan.kind === "add") {
+        await connection.presentAdd(plan.server, plan.path);
+        return false;
+      }
+      const selecting = plan.kind === "select";
+      const origin = selecting ? plan.registration.origin : plan.server;
+      const trustedLAN = origin.startsWith("http:");
+      if (trustedLAN || (!selecting && plan.confirm)) {
+        const confirmed = await padAction<boolean>("confirmAddress", {
+          origin,
+          unencrypted: trustedLAN,
+        });
+        if (confirmed !== true) return false;
+      }
+      if (connection !== bridge.current) return false;
+      if (selecting) setOpening(plan.registration.id);
+      try {
+        const next = await connection.choose(
+          selecting
+            ? { id: plan.registration.id }
+            : { address: origin, trustedLAN },
+          selecting ? plan.registration : undefined,
+        );
+        if (
+          next.origin !== origin ||
+          (selecting && next.active !== plan.registration.id)
+        ) {
+          // An unexpected native selection cannot inherit this destination.
+          visitWorkspace("/");
+          return true;
+        }
+        visitWorkspace(plan.path);
+        return true;
+      } catch (error) {
+        setOpening(undefined);
+        if (error instanceof WorkspaceSaveBlocked || source === "typed")
+          throw error;
+        if (selecting) {
+          setFailed(plan.registration.id);
+          show("manage");
+        } else {
+          // Keep account-link tokens out of the address field and diagnostics.
+          show({
+            address: origin,
+            fromChooser: false,
+            failed: true,
+            version: ++addressVersion.current,
+          });
+        }
+        return false;
+      }
+    } catch (error) {
+      if (!(error instanceof WorkspaceSaveBlocked)) throw error;
+      if (active && hidden) back();
+      return false;
+    } finally {
+      processingAddress.current = false;
+    }
+  }
+
+  const received = useEffectEvent((value: string) =>
+    openAddress(value, "link"),
+  );
+  const registered = current !== undefined;
+  useEffect(() => {
+    if (!registered) return;
+    return listenForWorkspaceAddresses((value) => received(value));
+  }, [registered]);
+
+  async function connect(value: string) {
+    // A suggested destination belongs only to the untouched address. Pasting a
+    // different location or editing the server always starts a fresh plan.
+    const input = add?.path && value === add.address ? value + add.path : value;
+    await openAddress(input, "typed");
   }
 
   function action(key: string, kind: "switch" | DialogTarget["action"]) {
@@ -237,11 +334,17 @@ export default function TabletEntry({ children }: { children: ReactNode }) {
           )}
           {screen === "add" && (
             <DesktopAddWorkspace
+              key={add?.version}
+              onAddressEdit={() => {
+                if (add?.path) show({ ...add, path: undefined });
+              }}
               initialAddress={
                 add?.address ?? (phase === "failed" ? current?.origin : "")
               }
               initialError={
-                !add && phase === "failed" ? "unreachable" : undefined
+                add?.failed || (!add && phase === "failed")
+                  ? "unreachable"
+                  : undefined
               }
               onBack={
                 canChoose
