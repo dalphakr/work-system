@@ -8,7 +8,7 @@ import {
   privateReviewCommands,
   pullCommands,
 } from "@work-system/protocol/projects";
-import { test } from "../../mobile/e2e/samples";
+import { type Scenario, test } from "../../mobile/e2e/samples";
 import { connect, tablet } from "./host";
 
 test.skip(!process.env.PAD_TEST_HOST, "The Swift iPad host is required.");
@@ -159,6 +159,31 @@ test("private thread keeps reply selection, rejects stale identity, then require
   }
 });
 
+async function createPrivateReview(scenario: Scenario) {
+  const { threadId, owner } = scenario;
+  await scenario.linkOnEdit("data", "open");
+  await owner("projects.issue.update", { threadId, priority: "medium" });
+  const { dataPull } = pullCommands.list.output.parse(
+    await owner(pullCommands.list.name, {
+      issueId: threadId,
+      includeDataPull: true,
+    }),
+  );
+  if (!dataPull) throw Error("Expected the fixture's data request");
+  const id = randomUUID(),
+    pullId = dataPull.threadId;
+  await owner(privateReviewCommands.save.name, {
+    id,
+    pullId,
+    body: "Recheck the order",
+    comments: [],
+    expectedVersion: 0,
+    expectedDataVersion: 1,
+    verdict: "request_changes",
+  });
+  return { id, pullId };
+}
+
 test("private review is not submitted when connectivity returns", async ({
   page,
   scenario,
@@ -166,27 +191,8 @@ test("private review is not submitted when connectivity returns", async ({
   const host = await tablet(page, undefined, client);
   const calls = publicationCalls(page);
   try {
-    const { threadId, owner } = scenario;
-    await scenario.linkOnEdit("data", "open");
-    await owner("projects.issue.update", { threadId, priority: "medium" });
-    const { dataPull } = pullCommands.list.output.parse(
-      await owner(pullCommands.list.name, {
-        issueId: threadId,
-        includeDataPull: true,
-      }),
-    );
-    if (!dataPull) throw Error("Expected the fixture's data request");
-    const id = randomUUID(),
-      pullId = dataPull.threadId;
-    await owner(privateReviewCommands.save.name, {
-      id,
-      pullId,
-      body: "Recheck the order",
-      comments: [],
-      expectedVersion: 0,
-      expectedDataVersion: 1,
-      verdict: "request_changes",
-    });
+    const { owner } = scenario;
+    const { id, pullId } = await createPrivateReview(scenario);
     await connect(page, scenario);
     await page.goto(host.origin + "/#/pull-request/" + pullId);
     await button(page, "Submit review").tap();
@@ -215,6 +221,82 @@ test("private review is not submitted when connectivity returns", async ({
       .toBe(false);
     console.log(
       "The review remained private until the second tap. The other member then read the submitted review.",
+    );
+  } finally {
+    await host.close();
+  }
+});
+
+test("a private note and a versioned review keep different actions beneath the same pull request", async ({
+  page,
+  scenario,
+}) => {
+  const host = await tablet(page, undefined, client);
+  const calls = publicationCalls(page);
+  try {
+    const { owner } = scenario;
+    const { id, pullId } = await createPrivateReview(scenario);
+    await connect(page, scenario);
+
+    const note = c.createThread.output.parse(
+      await owner(c.createThread.name, {
+        channelId: (await owner(c.getThread.name, { threadId: pullId })).thread
+          .channelId,
+        parentThreadId: pullId,
+        visibility: "private",
+        body: "Keep the shipment window open.",
+      }),
+    );
+    const dialog = publishDialog(page);
+    await page.goto(host.origin + "/#/thread/" + note.id);
+    await button(page, "Make public").tap();
+    await expect(dialog).toContainText("Make this thread public?");
+    const noteButton = button(dialog, "Make public");
+    await expect(noteButton).toBeEnabled();
+    await noteButton.tap();
+    await expect(dialog).toBeHidden();
+    await expect
+      .poll(
+        async () =>
+          (await scenario.guest("thread.get", { threadId: note.id })).thread
+            .isPrivate,
+      )
+      .toBe(false);
+    await expect(
+      scenario.guest("thread.get", { threadId: id }),
+    ).rejects.toThrow(/404/);
+    expect(calls).toEqual(["thread.publish"]);
+    console.log(
+      "Confirmed only the ordinary note; the private review was still absent from the peer.",
+    );
+    await page.goto(host.origin + "/#/thread/" + id);
+    await button(page, "Make public").tap();
+    await expect(dialog).toContainText("Submit this review?");
+    await expect(dialog).toContainText("Request changes");
+    const confirmation = button(dialog, "Submit review");
+    await owner(privateReviewCommands.save.name, {
+      id,
+      pullId,
+      body: "Updated after checkout",
+      comments: [],
+      expectedVersion: 1,
+      expectedDataVersion: 1,
+      verdict: "comment",
+    });
+    const response = page.waitForResponse((r) =>
+      r.url().endsWith("/projects.review.publishPrivate"),
+    );
+    await confirmation.tap();
+    expect((await response).status()).toBe(409);
+    await expect(
+      scenario.guest("thread.get", { threadId: id }),
+    ).rejects.toThrow(/404/);
+    expect(
+      (await owner(privateReviewCommands.get.name, { id, pullId })).body,
+    ).toBe("Updated after checkout");
+    expect(calls).toEqual(["thread.publish", "projects.review.publishPrivate"]);
+    console.log(
+      "An updated review rejected the earlier confirmation and retained the newer verdict.",
     );
   } finally {
     await host.close();
