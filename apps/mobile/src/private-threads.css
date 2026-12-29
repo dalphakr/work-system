@@ -1,0 +1,289 @@
+.private-post,
+.private-toggle > span,
+.fixed-scope,
+.private-explain {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  white-space: nowrap;
+  color: var(--m-ink-nav);
+}
+.m-byline:has(.private-post),
+.m-delivery-head:has(.private-post) {
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.m-byline:has(.private-post) .m-author {
+  max-width: calc(100% - 138px);
+  min-width: min(100%, 94px);
+}
+.private-post {
+  font: var(--t-caption);
+  line-height: 1.5;
+  font-size: min(0.75rem, 16px);
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--m-fill);
+  font-weight: 500;
+}
+.private-toggle,
+.fixed-scope {
+  display: flex;
+  flex: none;
+  min-width: var(--m-hit);
+  min-height: var(--m-hit);
+  align-items: center;
+  justify-content: center;
+}
+.private-toggle {
+  touch-action: manipulation;
+}
+.private-toggle > span,
+.fixed-scope {
+  padding: 0 9px;
+  font: var(--t-label);
+  font-size: min(0.875rem, 18px);
+  line-height: 1.25;
+}
+.private-toggle > span {
+  min-height: 32px;
+  border-radius: 999px;
+  color: color-mix(in srgb, var(--m-ink-2) 94%, var(--m-ink));
+}
+.private-toggle[aria-pressed="true"] > span {
+  color: var(--m-ink);
+  background: color-mix(in srgb, var(--m-ink) 10%, var(--m-fill));
+  font-weight: 500;
+}
+.private-toggle:active > span {
+  opacity: 0.75;
+}
+.private-toggle:focus-visible {
+  outline-offset: -2px;
+  border-radius: 18px;
+}
+.private-toggle:focus:not(:focus-visible) {
+  outline: none;
+}
+.fixed-scope {
+  padding-inline: 4px;
+}
+.private-explain {
+  min-height: var(--m-hit);
+  padding: 6px 16px;
+  font: var(--t-secondary);
+  font-size: min(0.875rem, 18px);
+  white-space: normal;
+}
+.m-compose-tools {
+  container-type: inline-size;
+}
+.private-blocked {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px 16px;
+  font: var(--t-secondary);
+  color: var(--m-ink-nav);
+}
+.private-unavailable {
+  min-height: 100%;
+}
+.private-issue {
+  padding: 16px 16px 0;
+}
+.private-assignment,
+.private-share-reason {
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+.private-assignment {
+  margin-top: -12px;
+}
+.private-share-reason {
+  padding: 4px 16px 10px;
+}
+.m-message-excerpt .private-post {
+  margin-left: 5px;
+}
+.m-message-menu .m-message-tiles button:disabled {
+  opacity: 1;
+  color: var(--m-ink-2);
+  background: var(--m-fill);
+}
+
+.m-compose[data-expanded]:not([data-edit]) .m-tool-line {
+  flex-wrap: wrap;
+}
+@container (max-width: 355px) {
+  .m-compose[data-expanded]:not([data-edit]) .m-tool-line {
+    display: grid;
+    grid-template-columns: repeat(4, var(--m-hit)) minmax(var(--m-hit), 1fr) var(
+        --m-hit
+      );
+    padding: 0;
+  }
+  .m-tool-line .m-type {
+    margin: 0;
+    width: var(--m-hit);
+    min-height: var(--m-hit);
+    padding: 0;
+    justify-content: center;
+  }
+  .m-tool-line .m-type > span {
+    display: none;
+  }
+  .m-tool-line :is(.private-toggle, .fixed-scope) {
+    grid-column: 5;
+    width: 100%;
+    padding: 0;
+    font-size: 14px;
+  }
+  .m-tool-line .private-toggle > span {
+    padding: 0 4px;
+    font-size: 14px;
+  }
+}
+@container (max-width: 318px) {
+  .m-tool-line .private-toggle > span,
+  .m-tool-line .fixed-scope {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    padding: 2px 1px;
+    font-size: 12px;
+    min-height: 40px;
+    width: 100%;
+    border-radius: 10px;
+  }
+}
+.m-compose[data-short-reply] .m-compose-main {
+  padding-top: 5px;
+  min-height: 32px;
+}
+.m-compose[data-short-reply] .private-explain {
+  min-height: 30px;
+  padding-block: 3px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.m-compose[data-short-reply]:has(.m-mentions) .private-explain {
+  min-height: 24px;
+  padding-block: 2px;
+}
+.m-compose[data-short-reply] .m-mentions {
+  display: flex;
+  gap: 4px;
+  padding: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-x;
+}
+.m-compose[data-short-reply] .m-mentions > div {
+  display: contents;
+}
+.m-compose[data-short-reply] .m-mentions .m-row {
+  flex: none;
+  touch-action: pan-x;
+  width: auto;
+  max-width: 90%;
+  font-size: 14px;
+  gap: 6px;
+  padding: 0 8px;
+  align-items: center;
+  min-height: var(--m-hit);
+}
+.m-compose[data-short-reply] .m-mentions .m-row-label small {
+  display: none;
+}
+.m-compose[data-short-reply] .m-mentions .f-avatar {
+  width: 24px;
+  height: 24px;
+}
+
+.m-compose-outbox > [data-expanded-private] .m-pending-body {
+  line-height: 1.35;
+  font-size: min(1rem, 24px);
+  overflow-wrap: anywhere;
+}
+.m-compose-outbox > [data-expanded-private] .m-delivery-head strong,
+.m-compose-outbox > [data-expanded-private] .m-delivery-error [role="status"],
+.m-compose-outbox > [data-expanded-private] .m-delivery-actions button {
+  font-size: 18px;
+  line-height: 1.3;
+}
+.m-compose-outbox > [data-expanded-private] .m-delivery-actions button {
+  min-height: var(--m-hit);
+  padding-inline: 10px;
+}
+.m-compose-outbox[data-large-private] > [data-compact-private] {
+  display: block;
+  padding: 4px 16px;
+}
+.m-thread-stream:has(.m-stream-tail:not([hidden]) [data-large-private])
+  .m-thread-tabs {
+  position: relative;
+  top: auto;
+}
+.m-compose-outbox[data-large-private] > [data-compact-private] > .f-avatar {
+  display: none;
+}
+.m-compose-outbox[data-large-private] > [data-compact-private] > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0 8px;
+}
+.m-compose-outbox[data-large-private]
+  > [data-compact-private]
+  .m-delivery-head
+  strong {
+  position: absolute;
+  clip-path: inset(50%);
+  height: 1px;
+  width: 1px;
+}
+.m-compose-outbox[data-large-private] > [data-compact-private] .m-pending-body {
+  min-width: 0;
+  font-size: 19px;
+  line-height: 26px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.m-compose-outbox[data-large-private]
+  > [data-compact-private]
+  .m-delivery-issue,
+.m-compose-outbox[data-large-private]
+  > [data-compact-private]
+  .m-delivery-error,
+.m-compose-outbox[data-large-private]
+  > [data-compact-private]
+  .m-delivery-head:has([role="status"]) {
+  grid-column: 1 / -1;
+}
+.m-compose-outbox[data-large-private]
+  > [data-compact-private]
+  .m-delivery-error
+  [role="status"] {
+  font-size: 16px;
+  line-height: 22px;
+}
+.m-compose-outbox[data-large-private]
+  > [data-compact-private]
+  .m-delivery-actions
+  button {
+  padding-inline: 9px;
+  font-size: 18px;
+  line-height: 1.2;
+  min-height: var(--m-hit);
+}
+
+.m-compose-outbox > [data-compact-private] button.m-pending-body {
+  text-align: left;
+  min-height: var(--m-hit);
+  touch-action: manipulation;
+}

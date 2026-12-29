@@ -13,12 +13,8 @@ import {
 import { useLayoutEffect, useRef } from "react";
 import { type MenuEntry, useAppleBar } from "../ios";
 import { appleUI } from "../native";
-import {
-  firstLine,
-  publicThreads,
-  type Route,
-  threadEntry,
-} from "../navigation";
+import { firstLine, type Route, threadEntry } from "../navigation";
+import { visibleTo } from "../private-threads";
 import { useReaderDiscussion } from "../reader-discussion";
 import { fileSize } from "../transfer";
 import { Group, Header, IconButton, Row, State } from "../ui";
@@ -34,7 +30,9 @@ export type FileAction = MenuEntry & {
 function Mentions({ projectId, path }: { projectId: string; path: string }) {
   const ui = useApp();
   const result = useRead(c.fileMentions, { projectId, path });
-  const posts = publicThreads(result.isSuccess ? result.data.threads : []);
+  const posts = result.isSuccess
+    ? result.data.threads.filter((row) => visibleTo(row, ui.me.member.id))
+    : [];
   return (
     <State query={result} empty={!posts.length && "No mentions yet."}>
       <Group>
@@ -138,7 +136,8 @@ export function FileHeader({
   );
   const count =
     file && bytes && ui.api.scopedDiscussions && mentions.isSuccess
-      ? publicThreads(mentions.data.threads).length
+      ? mentions.data.threads.filter((row) => visibleTo(row, ui.me.member.id))
+          .length
       : undefined;
   const groups: FileAction[][] = [];
   if (bytes) {

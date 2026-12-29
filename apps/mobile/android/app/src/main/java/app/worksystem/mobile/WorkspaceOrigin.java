@@ -7,8 +7,9 @@ import java.util.Locale;
 final class WorkspaceOrigin {
     private WorkspaceOrigin() {}
 
-    static boolean mobilePost(String visibility, boolean pull, boolean review) {
-        return "public".equals(visibility) && !pull && !review;
+    static boolean mobilePost(String visibility, boolean mirror, boolean pull, boolean review) {
+        return !pull && !review && ("public".equals(visibility)
+                || ("private".equals(visibility) && !mirror));
     }
 
     static boolean issueEdit(String status, boolean issueOnly, boolean confirmsMerge) {

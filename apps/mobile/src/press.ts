@@ -16,7 +16,11 @@ export function keepDraftFocus(event: ReactMouseEvent<HTMLElement>) {
     active?.matches(".m-writing[contenteditable=true]") &&
     active.closest(".m-page") === host.closest(".m-page") &&
     event.target instanceof Element &&
-    event.target.closest("button, a[href]")
+    (event.target.closest("button, a[href]") ||
+      (event.target.closest(".m-post:not([data-root]) .m-body") &&
+        !event.target.closest(
+          "input,video,audio,summary,pre,code,table,details,select,.fr-context",
+        )))
   )
     event.preventDefault();
 }

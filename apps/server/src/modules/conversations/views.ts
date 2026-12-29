@@ -363,7 +363,7 @@ export async function threadViews(
             }
           : null,
       replyCount: replyActivity?.total ?? 0,
-      ...(filter?.excludePrivateThreads && {
+      ...((filter?.excludePrivateThreads || filter?.excludeRunEvents) && {
         lastReplyAt: replyActivity?.latest ?? null,
       }),
       replyAuthorIds: replyActivity?.authorIds ?? [],

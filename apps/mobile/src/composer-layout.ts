@@ -230,6 +230,14 @@ export function revealSuggestion(list: HTMLElement, row: HTMLElement) {
   const heading = list.matches(".m-mentions:not([data-tight])")
     ? (row.parentElement?.querySelector("h3")?.offsetHeight ?? 0)
     : 0;
+  if (
+    list.closest("[data-short-reply]") &&
+    list.classList.contains("m-mentions")
+  ) {
+    if (item.left < bounds.left) list.scrollLeft += item.left - bounds.left - 4;
+    else if (item.right > bounds.right)
+      list.scrollLeft += item.right - bounds.right + 4;
+  }
   const shift = suggestionShift(
     item.top - bounds.top - list.clientTop,
     item.height,
@@ -365,6 +373,7 @@ export function useComposerLayout(
       card.removeAttribute("data-short-uploads");
       card.removeAttribute("data-pin-upload");
       root.removeAttribute("data-compact-tools");
+      root.removeAttribute("data-short-reply");
       root.removeAttribute("data-compact-upload");
       root.removeAttribute("data-recovery");
       root.style.removeProperty("--compose-list");
@@ -419,7 +428,7 @@ export function useComposerLayout(
       const compact = compactReply(
         space,
         font,
-        !!fields || !!actions?.querySelector(".m-mirror"),
+        !!fields || !!actions?.querySelector(".m-mirror, .private-explain"),
       );
       const pin = root.hasAttribute("data-edit")
         ? null
@@ -430,7 +439,12 @@ export function useComposerLayout(
         root.clientWidth <= 320 &&
         font <= 16 &&
         document.documentElement.dataset.platform === "android";
-      root.toggleAttribute("data-compact-tools", compact);
+      const short = space < 270 && !root.hasAttribute("data-edit");
+      root.toggleAttribute("data-short-reply", short);
+      root.toggleAttribute(
+        "data-compact-tools",
+        compact && !tools?.querySelector(".private-toggle, .fixed-scope"),
+      );
       root.toggleAttribute("data-compact-upload", clampUpload);
       sizeFields?.(font);
       fitFileLines(editor);
@@ -446,7 +460,9 @@ export function useComposerLayout(
       const free = space - extra - (tools?.offsetHeight ?? 0);
       const shortUploads = !!attached && !pin && font < 24 && space < 330;
       card.toggleAttribute("data-short-uploads", shortUploads);
-      const extras = fields ?? actions?.querySelector<HTMLElement>(".m-mirror");
+      const extras =
+        fields ??
+        actions?.querySelector<HTMLElement>(".m-mirror, .private-explain");
       const scrollUploads =
         !!attached?.offsetHeight &&
         !pin &&
@@ -482,26 +498,34 @@ export function useComposerLayout(
         : 0;
       const aboveLine = space - extra - rest - line;
       const { reserve, tight } =
-        rows?.[0] && mentions
-          ? mentionRoom(
-              aboveLine,
-              heading,
-              rows[0].offsetHeight,
-              rows[1]?.offsetHeight ?? 0,
-              rows[2]?.parentElement?.classList.contains("m-mention-people")
-                ? rows[2].offsetHeight
-                : 0,
-              enlarged ? 8 : 10,
-            )
-          : suggestionRoom(
-              aboveLine,
-              heading,
-              rows?.[0]
-                ? 14 + rows[0].offsetHeight * Math.min(1.5, rows.length)
-                : list
-                  ? list.scrollHeight + 2
+        short && mentions && rows?.[0]
+          ? {
+              reserve: Math.max(
+                0,
+                Math.min(aboveLine, rows[0].offsetHeight + 6),
+              ),
+              tight: true,
+            }
+          : rows?.[0] && mentions
+            ? mentionRoom(
+                aboveLine,
+                heading,
+                rows[0].offsetHeight,
+                rows[1]?.offsetHeight ?? 0,
+                rows[2]?.parentElement?.classList.contains("m-mention-people")
+                  ? rows[2].offsetHeight
                   : 0,
-            );
+                enlarged ? 8 : 10,
+              )
+            : suggestionRoom(
+                aboveLine,
+                heading,
+                rows?.[0]
+                  ? 14 + rows[0].offsetHeight * Math.min(1.5, rows.length)
+                  : list
+                    ? list.scrollHeight + 2
+                    : 0,
+              );
       list?.toggleAttribute("data-tight", tight);
       const available = space - extra - reserve;
       const upload = uploadRoom(
@@ -517,7 +541,8 @@ export function useComposerLayout(
         tail,
         room - Math.min(editor.scrollHeight, 2 * line),
       );
-      const lines = compact ? 1 : editorLines(space, room, line, !!list, keep);
+      const lines =
+        compact || short ? 1 : editorLines(space, room, line, !!list, keep);
       if (tail && trim) px(tail, "--delivery-trim", trim);
       else tail?.style.removeProperty("--delivery-trim");
       root.toggleAttribute("data-recovery", keep > 0);
@@ -546,7 +571,10 @@ export function useComposerLayout(
           !!icon &&
             !!label &&
             !issueLabelFits(
-              tools.clientWidth,
+              tools.clientWidth -
+                (tools.querySelector<HTMLElement>(
+                  ".private-toggle,.fixed-scope",
+                )?.offsetWidth ?? 0),
               hit,
               icon.getBoundingClientRect().width,
               label.getBoundingClientRect().width,
@@ -599,7 +627,8 @@ export function useComposerLayout(
         line &&
         (card.scrollHeight > card.clientHeight ||
           ((root.hasAttribute("data-recovery") ||
-            root.hasAttribute("data-compact-tools")) &&
+            root.hasAttribute("data-compact-tools") ||
+            root.hasAttribute("data-short-reply")) &&
             editor.scrollHeight > editor.clientHeight))
       )
         revealCaret(editor, card, line);
@@ -636,7 +665,8 @@ export function useComposerLayout(
     const moveCaret = () => {
       if (
         (root.hasAttribute("data-recovery") ||
-          root.hasAttribute("data-compact-tools")) &&
+          root.hasAttribute("data-compact-tools") ||
+          root.hasAttribute("data-short-reply")) &&
         document.activeElement === editor
       )
         typing();

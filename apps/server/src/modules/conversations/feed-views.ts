@@ -62,7 +62,7 @@ export async function feedViews(
           parentBodyPending: parent.parentBodyPending,
         }),
         unread: unreadThreadIds.has(t.id),
-        ...(filter?.excludePrivateThreads && {
+        ...((filter?.excludePrivateThreads || filter?.excludeRunEvents) && {
           unreadReplyCount: Math.min(t.replyCount, directCounts.get(t.id) ?? 0),
         }),
       },

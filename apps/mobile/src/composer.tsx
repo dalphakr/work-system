@@ -26,6 +26,7 @@ import {
   ListIcon,
   ListOrderedIcon,
   ListTodoIcon,
+  LockKeyholeIcon,
   PencilIcon,
   PlusIcon,
   QuoteIcon,
@@ -88,14 +89,17 @@ import {
 import { withFailureTitle } from "./failure-text";
 import { MenuRow } from "./foundation-list";
 import { useAppleContext } from "./ios";
+import { conversationSafeText } from "./links";
 import { type MessageEdits, useEditSave } from "./message-edit";
 import { canEdit } from "./message-menu";
 import { appleUI, hasCamera, pickFiles, randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
+import { restrictDraft, visibleTo } from "./private-threads";
 import { firstTableComment } from "./reader-text";
 import { Avatar, IconButton, Row, State } from "./ui";
 import { useApp, useProjects, useRead } from "./workspace";
 import "./composer.css";
+import "./private-threads.css";
 
 export { IssueSettings };
 export type Sent = (thread: Thread) => void;
@@ -112,9 +116,9 @@ type Props = {
   firstSource?: string;
   mentionSource?: string | null;
   canPost?: boolean;
-  visibleIds?: readonly string[];
+  visiblePosts?: readonly Thread[];
   previousReplyAt?: string;
-  onPending?: () => void;
+  onPending?: (privatePost: boolean) => void;
   underPullRequest?: boolean;
 };
 
@@ -222,7 +226,7 @@ export function Composer(props: Props) {
     (!channel?.canPost && !(discussion && !channel && props.canPost)) ||
     (parent &&
       (parent.deletedAt ||
-        parent.isPrivate ||
+        !visibleTo(parent, me.member.id) ||
         parent.channelId !== channel?.id)) ||
     (edit && (edit.channelId !== channel?.id || !canEdit(edit, me.member.id)))
   )
@@ -271,11 +275,15 @@ export function Composer(props: Props) {
 
 // Keep the draft, caret and upload controllers alive across mode switches.
 // Only the selected session mounts a card, keyboard listeners or toolbar.
-function useDraftSession(place: string | undefined, edit?: Thread) {
+function useDraftSession(
+  place: string | undefined,
+  edit?: Thread,
+  inherited = false,
+) {
   const { api } = useApp();
   const [current, set] = useState<Draft>(() =>
     place
-      ? loadDraft(place)
+      ? restrictDraft(loadDraft(place), inherited)
       : draft.parse({ body: edit?.body, mentions: edit?.file_mentions }),
   );
   const shadow = useRef(current);
@@ -290,7 +298,10 @@ function useDraftSession(place: string | undefined, edit?: Thread) {
   );
   function update(patch: Partial<Draft>) {
     if (api.lifetime.signal.aborted) return;
-    const next = { ...shadow.current, ...patch, id: undefined };
+    const next = restrictDraft(
+      { ...shadow.current, ...patch, id: undefined },
+      inherited,
+    );
     shadow.current = next;
     set(next);
     if (place) setSaveProblem(!saveDraft(place, next));
@@ -309,13 +320,29 @@ function useDraftSession(place: string | undefined, edit?: Thread) {
 }
 
 function NewMessage(props: Props & { place: string }) {
-  const { place, parent, discussion, onSent, visibleIds, edits } = props;
-  const session = useDraftSession(place);
+  const { place, parent, discussion, onSent, visiblePosts, edits } = props;
+  const session = useDraftSession(place, undefined, !!parent?.isPrivate);
+  const inherited = useRef(!!parent?.isPrivate);
+  useLayoutEffect(() => {
+    const wasPrivate = inherited.current;
+    inherited.current = !!parent?.isPrivate;
+    if (!wasPrivate || inherited.current) return;
+    const value = session.shadow.current;
+    // A real draft keeps the inherited audience even when the parent
+    // changes. A newly empty composer can resume the public default.
+    if (
+      !value.body &&
+      !value.files.length &&
+      !value.issue &&
+      !session.uploads.jobs.length
+    )
+      session.update({ isPrivate: false, mirror: false });
+  }, [parent?.isPrivate, session]);
   const delivery = useDelivery(
     place,
     parent ? undefined : discussion,
     onSent,
-    visibleIds,
+    visiblePosts,
   );
   const writeFailed = useSyncExternalStore(watchStorage, () =>
     hasStorageError(place),
@@ -333,7 +360,7 @@ function NewMessage(props: Props & { place: string }) {
         place={place}
         retry={delivery.retry}
         previousReplyAt={props.previousReplyAt}
-        visibleIds={visibleIds}
+        visiblePosts={visiblePosts}
       />
       {!edits?.editing && (
         <WritingArea
@@ -562,7 +589,10 @@ function WritingArea({
     parent?.type !== "pr" &&
     parent?.parentLocationKind !== "pull-request" &&
     !parent?.dataReviewDiscussion;
+  const locked = !!parent?.isPrivate;
+  const privatePost = !!(edit?.isPrivate || locked || current.isPrivate);
   const canMirror =
+    !locked &&
     !!parent &&
     !edit &&
     !parent.dataReviewDiscussion &&
@@ -579,6 +609,7 @@ function WritingArea({
       !!uploads.jobs.length);
   const expanded =
     writing ||
+    (!locked && !!current.isPrivate) ||
     showMirror ||
     toolbar ||
     !!current.body ||
@@ -796,7 +827,7 @@ function WritingArea({
   function send() {
     if (!active() || busy || marked.current) return;
     if (uploads.warnIfPending()) return;
-    const value = shadow.current;
+    const value = restrictDraft(shadow.current, !!parent?.isPrivate);
     if (!value.body.trim() && (!value.files.length || value.issue)) return;
     if (value.issue && !canIssue) {
       ui.toast("You can’t create an issue here.");
@@ -814,7 +845,7 @@ function WritingArea({
     if (!delivery) return;
     nextStyle.current = undefined;
     savedIssue.current = undefined;
-    const blank = draft.parse({});
+    const blank = restrictDraft(draft.parse({}), !!parent?.isPrivate);
     shadow.current = blank;
     set(blank);
     setSaveProblem(
@@ -825,7 +856,7 @@ function WritingArea({
         parentThreadId: parent?.id,
         expectedMemberId: me.member.id,
         expectedWorkspaceId: me.workspace.id,
-        visibility: "public",
+        visibility: value.isPrivate ? "private" : "public",
         ...messageRouting(value, canMirror),
       }),
     );
@@ -833,7 +864,7 @@ function WritingArea({
     if (input.current) paintEditor(input.current, "", origin);
     remember({ start: 0, end: 0 }, "");
     resume();
-    onPending?.();
+    onPending?.(!!value.isPrivate);
   }
 
   // On revocation also discard the link text or search term in a picker
@@ -980,6 +1011,7 @@ function WritingArea({
       "Issue details",
       <IssueSettings
         initial={current.issue}
+        privatePost={privatePost}
         projectId={channel?.projectId ?? undefined}
         apply={(value) => {
           savedIssue.current = value;
@@ -1028,11 +1060,14 @@ function WritingArea({
           text={visibleText(selected, origin)}
           insert={(label, url) => {
             replace(
-              "[" +
-                escapeText(label) +
-                "](" +
-                url.replaceAll("(", "%28").replaceAll(")", "%29") +
-                ")",
+              conversationSafeText(
+                "[" +
+                  escapeText(label) +
+                  "](" +
+                  url.replaceAll("(", "%28").replaceAll(")", "%29") +
+                  ")",
+                origin,
+              ),
               from,
               end,
             );
@@ -1089,8 +1124,8 @@ function WritingArea({
   }
   const disabled =
     busy || (!current.body.trim() && (!current.files.length || hasIssue));
-  const mirror = canMirror && !hasIssue && current.mirror;
-  const heldMirror = canMirror && hasIssue && current.mirror;
+  const mirror = !privatePost && canMirror && !hasIssue && current.mirror;
+  const heldMirror = !privatePost && canMirror && hasIssue && current.mirror;
   const labelledSave = !!edit && appleUI;
   const SubmitIcon = edit ? CheckIcon : SendHorizontalIcon;
   function confirm() {
@@ -1280,6 +1315,7 @@ function WritingArea({
       )}
       {trigger?.startsWith("@") && channel && (
         <Mentions
+          privatePost={privatePost}
           channel={channel}
           parent={parent?.id ?? edit?.parentThreadId ?? undefined}
           term={trigger.slice(1)}
@@ -1343,6 +1379,9 @@ function WritingArea({
             role="textbox"
             aria-label={label}
             aria-multiline="true"
+            aria-description={
+              privatePost ? "Only you can see this message." : undefined
+            }
             aria-readonly={busy}
             aria-placeholder={label}
             tabIndex={0}
@@ -1461,18 +1500,33 @@ function WritingArea({
                 add(Array.from(e.clipboardData.files));
               else
                 insert(
-                  e.clipboardData
-                    .getData("text/plain")
-                    .replaceAll("\r\n", "\n"),
+                  conversationSafeText(
+                    e.clipboardData
+                      .getData("text/plain")
+                      .replaceAll("\r\n", "\n"),
+                    origin,
+                  ),
                 );
             }}
             onDrop={(e) => {
               e.preventDefault();
               if (e.dataTransfer.files.length)
                 add(Array.from(e.dataTransfer.files));
-              else insert(e.dataTransfer.getData("text/plain"));
+              else
+                insert(
+                  conversationSafeText(
+                    e.dataTransfer.getData("text/plain"),
+                    origin,
+                  ),
+                );
             }}
           />
+          {!expanded && locked && (
+            <span className="fixed-scope">
+              <LockKeyholeIcon size={14} aria-hidden />
+              Only you
+            </span>
+          )}
         </div>
         <div className="m-compose-actions">
           {current.issue && (
@@ -1487,7 +1541,13 @@ function WritingArea({
               showPriority={(body) => show("Priority", body)}
             />
           )}
-          {showMirror && (
+          {showMirror && privatePost && (
+            <div className="private-explain" role="status">
+              <LockKeyholeIcon size={15} aria-hidden />
+              Only you can see this reply.
+            </div>
+          )}
+          {showMirror && !privatePost && (
             /* biome-ignore lint/a11y/useSemanticElements: Preserve the editing host and software keyboard when toggling this row. */
             <button
               className="m-mirror"
@@ -1612,6 +1672,45 @@ function WritingArea({
                       <span>Issue</span>
                     </button>
                   )}
+                  {!edit &&
+                    (locked ? (
+                      <span
+                        className="fixed-scope"
+                        role="note"
+                        aria-label="Only you. Replies to a private thread are always private."
+                      >
+                        <LockKeyholeIcon size={15} aria-hidden />
+                        Only you
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="private-toggle"
+                        aria-pressed={privatePost}
+                        aria-label="Private"
+                        title="Only you can see this message"
+                        aria-description="Only you can see a private message."
+                        onClick={() => {
+                          update({
+                            isPrivate: !shadow.current.isPrivate,
+                            mirror: false,
+                          });
+                        }}
+                      >
+                        <span>
+                          {privatePost ? (
+                            <CheckIcon
+                              size={16}
+                              strokeWidth={2.25}
+                              aria-hidden
+                            />
+                          ) : (
+                            <LockKeyholeIcon size={16} aria-hidden />
+                          )}
+                          Private
+                        </span>
+                      </button>
+                    ))}
                   <button
                     type="button"
                     className={
@@ -1622,11 +1721,15 @@ function WritingArea({
                     aria-label={
                       edit
                         ? "Save"
-                        : hasIssue
-                          ? "Send as issue"
-                          : mirror
-                            ? `Send to thread and ${destination}`
-                            : "Send"
+                        : privatePost
+                          ? hasIssue
+                            ? "Send as private issue"
+                            : "Send privately"
+                          : hasIssue
+                            ? "Send as issue"
+                            : mirror
+                              ? `Send to thread and ${destination}`
+                              : "Send"
                     }
                     disabled={disabled && !uploads.jobs.length}
                     aria-disabled={disabled || !!uploads.jobs.length}

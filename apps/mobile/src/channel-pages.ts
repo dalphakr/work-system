@@ -122,7 +122,7 @@ export function channelItems(
     activity?.isEnabled === false || activity?.isError ? undefined : activity;
   const pages = posts.data?.pages.slice().reverse() ?? [];
   return channelFeedItems(
-    pages.flatMap((page) => page.threads.filter((post) => !post.isPrivate)),
+    pages.flatMap((page) => page.threads),
     files?.data?.pages.flatMap((page) => page.items) ?? [],
     posts.hasNextPage,
     files?.hasNextPage ?? false,

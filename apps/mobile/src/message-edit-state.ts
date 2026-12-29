@@ -6,12 +6,13 @@ type Revision = Pick<Thread, "body" | "editedAt" | "file_mentions">;
 type Target = Pick<Thread, "id" | "channelId" | "parentThreadId">;
 
 export function editableTarget(
-  original: Target,
+  original: Target & Pick<Thread, "isPrivate">,
   latest: Target & Parameters<typeof canEdit>[0],
   member: string,
 ) {
   return (
     latest.id === original.id &&
+    latest.isPrivate === original.isPrivate &&
     latest.channelId === original.channelId &&
     latest.parentThreadId === original.parentThreadId &&
     canEdit(latest, member)

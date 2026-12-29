@@ -459,7 +459,9 @@ function Phone({
   const back = useCallback(() => {
     if (leaving.current) return;
     if (sheets.length) {
-      setSheets((v) => v.slice(0, -1));
+      setSheets((v) =>
+        v.at(-1)?.canDismiss?.() === false ? v : v.slice(0, -1),
+      );
       return;
     }
     if (!window.dispatchEvent(new Event("reader-back", { cancelable: true })))
@@ -543,7 +545,8 @@ function Phone({
     recent: recent.current,
     screens: screens.current,
     close: () => {
-      if (!leaving.current) setSheets([]);
+      if (!leaving.current)
+        setSheets((v) => (v.at(-1)?.canDismiss?.() === false ? v : []));
     },
     back,
     popRoute: () => {
@@ -569,6 +572,7 @@ function Phone({
         {
           title,
           body,
+          canDismiss: options?.canDismiss,
           large: options?.large,
           fullScreen: options?.fullScreen,
           dialog: options?.dialog,
