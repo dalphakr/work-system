@@ -76,7 +76,10 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     // accessibility tree. The simulator must still find the actual first row.
     if (request.method === "POST" && request.url === `${path}/next-rows`) {
       startRows = scenario.rowResponses.length;
-      response.writeHead(204).end();
+      console.log("iPhone reader awaiting fresh rows at index", startRows);
+      // The AX transition can outlast the loopback server's idle socket.
+      // Start the next checkpoint on its own connection, without replay.
+      response.writeHead(204, { Connection: "close" }).end();
       return;
     }
     if (
@@ -85,14 +88,20 @@ test("the native iPhone app talks to the same workspace as Android", async ({
       startRows !== undefined
     ) {
       const index = startRows;
+      console.log("iPhone reader reached the native orders title");
       startRows = undefined;
       try {
         await expect
           .poll(() => scenario.rowResponses[index], { timeout: 75000 })
           .toBeDefined();
         checkedRows = scenario.rowResponses[index] === 200;
+        console.log(
+          "iPhone reader fresh rows status",
+          scenario.rowResponses[index],
+        );
         response.writeHead(checkedRows ? 204 : 500).end();
       } catch {
+        console.log("iPhone reader missing fresh rows at index", index);
         response.writeHead(504).end();
       }
       return;
