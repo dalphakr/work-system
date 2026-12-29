@@ -111,7 +111,11 @@ import XCTest
         let opening = app.staticTexts["Opening workspace…"].firstMatch
         if suite != "project" && opening.exists { capture("00 Opening") }
         let server = try wait(web.textFields.firstMatch, "server address",45)
-        XCTAssertTrue(opening.waitForNonExistence(timeout:10))
+        if !opening.waitForNonExistence(timeout:10) {
+            capture("Unavailable opening handoff")
+            XCTFail("The opening view covered the server form")
+            throw Failure.unavailable
+        }
         let showLogin = suite != "project"
         XCTAssertTrue(server.wait(for: \.isHittable, toEqual:true, timeout:10))
         if showLogin { capture("01 Connect") }
@@ -230,9 +234,13 @@ import XCTest
         XCUIDevice.shared.orientation = .landscapeLeft
         let files = web.buttons["Project Files"].firstMatch
         try wait(files,"Project Files",45).tap()
-        let git = web.buttons["Git"].firstMatch
-        try wait(git, "Git project action").tap()
-        try wait(label("Link local folder"), "Link local folder").tap()
+        // Rotation and loading the file tree both move the project actions.
+        // Wait for the real tap target, then for the initial access check.
+        let git = try wait(web.buttons["Git"].firstMatch, "Git project action")
+        XCTAssertTrue(git.wait(for:\.isHittable, toEqual:true, timeout:10))
+        git.tap()
+        let link = try wait(label("Link local folder"), "Link local folder", 55)
+        link.tap()
         try wait(label("Choose existing folder"), "Existing checkout").tap()
         let picker = try wait(web.buttons["Choose folder"].firstMatch, "Choose folder")
         XCTAssertTrue(picker.wait(for:\.isEnabled,toEqual:true,timeout:6))

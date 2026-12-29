@@ -93,14 +93,21 @@ export default function TabletEntry({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Navigation can finish before this lazy entry mounts. Let its first
-    // frame paint before retiring the native opening row.
+    // Navigation can finish before this entry mounts. Prefer a painted frame,
+    // but WebKit can suspend the frame clock beneath the native opening view.
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        void padAction("entryReady").catch(() => {});
-      });
+      frame = requestAnimationFrame(ready);
     });
-    return () => cancelAnimationFrame(frame);
+    const fallback = window.setTimeout(ready, 500);
+    function cancel() {
+      cancelAnimationFrame(frame);
+      clearTimeout(fallback);
+    }
+    function ready() {
+      cancel();
+      void padAction("entryReady").catch(() => {});
+    }
+    return cancel;
   }, []);
 
   useEffect(() => {
