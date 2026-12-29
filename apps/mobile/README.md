@@ -16,9 +16,9 @@ Project files come from the workspace’s GitHub App. You can leave your compute
 | Issues | Create an issue or update its title, assignee, due date, priority and status with your existing project permissions |
 | Files | Read Markdown, text, code, images, audio, video and PDF documents with the bundled readers |
 | Structured Data | Browse tables and views, check individual records and references, inspect schemas and query available metrics |
-| Access | The server checks the current member’s permissions. Cloud Agent mentions use workspace connections. Local Agents, Private Threads and community plugin installation are excluded. |
+| Access | The server checks the current member’s permissions. Cloud Agent mentions use workspace connections. You can read synced Private Threads and write private notes and replies. Local Agent execution and community plugin installation are excluded. |
 
-File and database views are read-only. If you have permission to post, you can discuss a file, table or metric without changing it. You can send direct messages to people and groups. The Private Thread feature stays on desktop. The app receives workspace events while it is open and catches up after reconnecting. It does not register the phone for background push notifications.
+File and database views are read-only. If you have permission to post, you can discuss a file, table or metric without changing it. You can send direct messages to people and groups. The app receives workspace events while it is open and catches up after reconnecting. It does not register the phone for background push notifications.
 
 ## Work in a thread
 
@@ -68,7 +68,7 @@ Run these from the repository root after building. Local WebKit and Chromium run
 ```sh
 pnpm exec playwright install chromium webkit
 pnpm exec playwright test -c apps/mobile/playwright.config.ts chat.spec.ts journeys.spec.ts arrivals.spec.ts reactions.spec.ts
-pnpm exec playwright test -c apps/mobile/playwright.config.ts issue-guard.spec.ts issue-pages.spec.ts discussions.spec.ts --project=chromium
+pnpm exec playwright test -c apps/mobile/playwright.config.ts issue-guard.spec.ts issue-pages.spec.ts discussions.spec.ts private-threads.spec.ts --project=chromium
 MOBILE_CAPTURE=1 pnpm exec playwright test -c apps/mobile/playwright.config.ts baseline.spec.ts
 MOBILE_MEDIA_LIMITS=1 pnpm exec playwright test -c apps/mobile/playwright.config.ts limits.spec.ts --project=chromium
 ```
@@ -103,7 +103,9 @@ WORK_SYSTEM_REFERENCE_PACKAGES="$PWD/apps/server/dist/included-plugins" \
 
 ## Conversation scope
 
-For a current server, the client requests `excludePrivateThreads` and, for feeds that include notification state, `excludeRunEvents`. The server applies these optional filters before counting and paginating. Ordinary direct messages and replies from workspace Cloud Agents remain in the feed. The defaults for other clients are unchanged.
+Select **Private** before sending a note or reply to keep it visible only to you. A private reply turns off **Also send**. Replies to a private thread stay private. Closing the app preserves this choice with your draft and each unconfirmed delivery. A successful send resets the choice for a new post unless its parent is private.
+
+The server checks the signed-in member before counting and paging posts, files, discussions, notifications and search results. A link grants no access. Public context summaries still request `excludePrivateThreads`, and inbox requests use `excludeRunEvents` to avoid acknowledging local run events. Private replies never advance a public reply cursor. Ordinary direct messages retain their existing participants and behavior.
 
 The phone requests `includeDiscussionScope` in `me.get`. Servers that return `supportsDiscussionScope` filter file anchors, entity discussions, table and row counts with the same rule. On older servers the app can still read the tables without sending unknown fields. Entity discussion previews which lack visibility information are omitted. Use a matching server build for complete coverage.
 

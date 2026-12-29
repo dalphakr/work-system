@@ -58,6 +58,8 @@ import {
   type ThreadPull,
 } from "./post-issue-panel";
 import { useHold } from "./press";
+import { PrivateBadge } from "./private-badge";
+import { visibleTo } from "./private-threads";
 import { Avatar, IconButton, Problem, State } from "./ui";
 import {
   useApp,
@@ -596,7 +598,7 @@ export function ParentPost({ post, target }: { post: Thread; target: string }) {
   const ui = useApp();
   const { people } = usePeople();
   const when = post.publishedAt ?? post.createdAt;
-  if (post.isPrivate) return null;
+  if (!visibleTo(post, ui.me.member.id)) return null;
   const open = () => ui.go({ kind: "thread", id: post.id, target }, true);
   return (
     <div className="m-parent-post" data-skip-read="">
@@ -606,6 +608,7 @@ export function ParentPost({ post, target }: { post: Thread; target: string }) {
           <span className="m-parent-name">
             <strong>{byline(post, people).name}</strong>
             <time dateTime={when}>{timeFormat.format(new Date(when))}</time>
+            {post.isPrivate && <PrivateBadge />}
           </span>
           <span className="m-parent-excerpt">
             {post.deletedAt ? "Message deleted" : firstLine(post.body)}
@@ -633,7 +636,8 @@ type PostProps = {
 };
 
 export function Post(props: PostProps) {
-  if (props.post.isPrivate) return null;
+  const { me } = useApp();
+  if (!visibleTo(props.post, me.member.id)) return null;
   if (!props.channel && !props.post.subChannel) return <FeedPost {...props} />;
   return <VisiblePost {...props} />;
 }
@@ -971,8 +975,11 @@ function Message({
           <span className="m-removing-time" aria-hidden>
             Deleting…
           </span>
-          {!editing && post.editedAt && <small>(edited)</small>}
+          {!editing && !post.isPrivate && post.editedAt && (
+            <small>(edited)</small>
+          )}
         </button>
+        {post.isPrivate && <PrivateBadge />}
         {editing && (
           <span className="m-edit-marker">
             <PencilIcon size={14} aria-hidden />

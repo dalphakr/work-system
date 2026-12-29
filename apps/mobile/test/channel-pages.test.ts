@@ -131,7 +131,7 @@ test("intersect loaded ranges, retaining separate activity on the same thread", 
         ? row.post.id
         : row.event.id,
   );
-  assert.deepEqual(ids, ["f2", "p3", "e4", "f6", "p6", "e7", "f10"]);
+  assert.deepEqual(ids, ["f2", "p3", "e4", "f6", "p6", "e7", "p7", "f10"]);
   assert.equal(
     isChannelReadPost(post(6, { channelId: "child" }), "main"),
     false,
@@ -142,7 +142,7 @@ test("intersect loaded ranges, retaining separate activity on the same thread", 
     local.some((row) => row.kind === "activity"),
     false,
   );
-  assert.equal(local.length, 6);
+  assert.equal(local.length, 7);
   for (const flags of [{ isEnabled: false }, { isError: true }]) {
     assert.deepEqual(
       channelItems(

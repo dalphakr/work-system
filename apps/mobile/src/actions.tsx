@@ -143,7 +143,10 @@ export function PickReaction({
   const live = useRead(c.getThread, { threadId: initial.id });
   const post = live.data?.thread ?? initial;
   const action = useReaction(post, true);
-  const blocked = unavailable(live.error) || !!post.deletedAt || post.isPrivate;
+  const blocked =
+    unavailable(live.error) ||
+    !!post.deletedAt ||
+    (post.isPrivate && post.authorId !== ui.me.member.id);
   useEffect(() => {
     const node = action.picker.current;
     if (blocked && node?.isConnected && !node.closest("[hidden]")) ui.close();
@@ -269,12 +272,6 @@ function Delete({ post }: { post: Thread }) {
   const task = useDeleteThread(),
     ui = useApp();
   const accepted = useRef(false);
-  const detail = useRead(c.getThread, { threadId: post.id }, false);
-  const isRoot = ui.route.kind === "thread" && ui.route.id === post.id;
-  const privateReplies =
-    isRoot && detail.data?.thread.id === post.id
-      ? (detail.data.visiblePrivateDirectReplies ?? 0)
-      : 0;
   useEffect(() => {
     const row = postElement(post.id);
     if (!row) return;
@@ -300,7 +297,7 @@ function Delete({ post }: { post: Thread }) {
         description={deleteDescription(
           {
             body: post.body,
-            replyCount: Math.max(0, post.replyCount - privateReplies),
+            replyCount: post.replyCount,
           },
           ui.api.origin,
         )}

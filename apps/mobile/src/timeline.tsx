@@ -62,6 +62,8 @@ import { useMessageEdits } from "./message-edit";
 import { firstLine, nameOf, publicThreads, type Route } from "./navigation";
 import { ParentIssue, useThreadPull } from "./post-issue-panel";
 import { IssueRow, ParentPost, Post, SharePost, usePostMenu } from "./posts";
+import { PrivateBadge } from "./private-badge";
+import { privateReplies, readableBranch, visibleTo } from "./private-threads";
 import { channelReadCursorOf, isPostAfterReadCursor } from "./read-cursor";
 import { useReadingPosition, useVisibleRead } from "./reading";
 import { postedAt, ReplyDay, replyDay } from "./reply-day";
@@ -480,7 +482,7 @@ function OriginalFile({
     discussion.data.channelId === channelId &&
     discussion.data.pathState !== "deleted"
       ? discussion.data.anchors.find(
-          (row) => !row.isPrivate && row.threadId === threadId,
+          (row) => visibleTo(row, ui.me.member.id) && row.threadId === threadId,
         )?.anchor
       : undefined;
   // Reuse the reader's query only for a text quote. Never treat the stored
@@ -772,10 +774,10 @@ export function Conversation({
       ? rows.find((row) => row.at >= Date.parse(start))
       : undefined;
   const readable: Thread[] = [];
-  const visibleIds: string[] = [];
+  const visiblePosts: Thread[] = [];
   for (const row of rows) {
     if (row.kind !== "post") continue;
-    visibleIds.push(row.post.id);
+    visiblePosts.push(row.post);
     if (!row.post.subChannel && isChannelReadPost(row.post, id))
       readable.push(row.post);
   }
@@ -860,7 +862,7 @@ export function Conversation({
       mentionSource={first?.mentionSource}
       edits={edits}
       canPost={canPost}
-      visibleIds={visibleIds}
+      visiblePosts={visiblePosts}
       onPending={view.bottom}
       onSent={(post) => {
         first?.sent(post);
@@ -1075,7 +1077,7 @@ function ParentQuote({ post, target }: { post: Thread; target: string }) {
     { threadId: post.id },
     !!post.isIssue && !post.deletedAt && !post.isPrivate,
   );
-  if (post.isPrivate) return null;
+  if (!visibleTo(post, ui.me.member.id)) return null;
   const when = post.publishedAt ?? post.createdAt;
   const date = new Date(when);
   const member = post.authorId ? people.get(post.authorId) : undefined;
@@ -1103,6 +1105,7 @@ function ParentQuote({ post, target }: { post: Thread; target: string }) {
                 `${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, `}
               {activityTime.format(date)}
             </time>
+            {post.isPrivate && <PrivateBadge />}
           </span>
           <span className="m-parent-excerpt">
             {post.deletedAt
@@ -1246,14 +1249,15 @@ function Replies({
     [issues.data?.pages],
   );
   const shared = publicThreads(shares.data);
-  const list = useMemo(
+  const { direct: list } = useMemo(
     () =>
-      visibleReplies(replies.data?.pages).filter(
-        (row) => row.parentThreadId === threadId,
+      privateReplies(
+        detail,
+        visibleReplies(replies.data?.pages),
+        ui.me.member.id,
       ),
-    [replies.data?.pages, threadId],
+    [detail, replies.data?.pages, ui.me.member.id],
   );
-  const visibleIds = useMemo(() => list.map((row) => row.id), [list]);
   const unread = useMemo(
     () => new Set(summary.data?.unreadThreadIds),
     [summary.data?.unreadThreadIds],
@@ -1488,7 +1492,7 @@ function Replies({
       parent={post}
       edits={edits}
       focus={route.reply}
-      visibleIds={visibleIds}
+      visiblePosts={list}
       previousReplyAt={postedAt(list.at(-1) ?? post)}
       underPullRequest={underPullRequest}
       onPending={showLatest}
@@ -1508,10 +1512,7 @@ function Replies({
     files.isSuccess ? files.data.files : [],
   );
 
-  const directCount = Math.max(
-    0,
-    post.replyCount - (detail.visiblePrivateDirectReplies ?? 0),
-  );
+  const directCount = post.replyCount;
   const noShares = !shared.length && !post.shareCount;
   const noIssues = !linked.length && !issues.hasNextPage;
   const showIssueState = wideOriginal;
@@ -1659,7 +1660,9 @@ function Replies({
                         undefined
                       }
                       data-skip-read={
-                        row.parentThreadId !== threadId ? "" : undefined
+                        row.isPrivate || row.parentThreadId !== threadId
+                          ? ""
+                          : undefined
                       }
                     >
                       <Post
@@ -1883,8 +1886,7 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
     detail.data.thread.id === route.id &&
     !!detail.data.thread.channelId &&
     !unavailable(detail.error) &&
-    !detail.data.thread.isPrivate &&
-    !detail.data.ancestors.some((t) => t.isPrivate);
+    readableBranch(detail.data, ui.me.member.id);
   const channel = useRead(
     c.getChannel,
     { channelId: detail.data?.thread.channelId ?? "" },

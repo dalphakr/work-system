@@ -296,7 +296,8 @@ export function PullDiscussion({
 }) {
   const open = useOpenLink();
   const { api } = useApp();
-  if (post.isPrivate || post.deletedAt) return null;
+  if (post.deletedAt) return null;
+  if (post.isPrivate) return <>{children}</>;
   const read = summary?.threadId === post.id ? summary : undefined;
   const pull = read?.pull;
   const url = pull?.mixed ? pull.filesUrl : undefined;

@@ -223,8 +223,12 @@ final class WorkspaceClient {
                 if (!allowed.contains(name)) throw new IOException();
                 JSONObject body = message.getJSONObject("body");
                 if (name.equals("thread.create") &&
-                        !WorkspaceOrigin.mobilePost(body.optString("visibility","public"),
+                        !WorkspaceOrigin.mobilePost(body.optString("visibility"), !Boolean.FALSE.equals(body.opt("sendToChannel")),
                                 body.has("pull_request"),body.has("review"))) throw new IOException();
+                if (name.equals("thread.publish") &&
+                        (body.length() != 5 || !body.has("threadId") || !body.has("scope")
+                                || !body.has("expectedMemberId") || !body.has("expectedWorkspaceId")
+                                || !body.has("includeWorkLogs"))) throw new IOException();
                 if (name.equals("projects.issue.update") &&
                         !WorkspaceOrigin.issueEdit(body.optString("status", ""),
                                 Boolean.TRUE.equals(body.opt("issueOnly")),

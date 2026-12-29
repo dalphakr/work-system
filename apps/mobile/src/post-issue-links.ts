@@ -165,14 +165,13 @@ export function issueAccess(
     | undefined,
 ) {
   const current = projects?.find((row) => row.id === issue.projectId);
-  const member = !issue.isPrivate && !!current?.role && !current.archived;
+  const member = !!current?.role && !current.archived;
   const edit = member && current.access === "granted";
   return {
     edit,
     status: edit || (member && !!issue.hasStandaloneDataPull),
     remove: edit && issue.canRemove === true,
-    nonMemberProject:
-      !issue.isPrivate && current && !current.role ? current.name : undefined,
+    nonMemberProject: current && !current.role ? current.name : undefined,
   };
 }
 

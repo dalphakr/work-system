@@ -29,6 +29,7 @@ import {
 import { withFailureTitle } from "./failure-text";
 import { observe } from "./native";
 import { keepDraftFocus } from "./press";
+import { PrivateBadge } from "./private-badge";
 import { ReplyDay } from "./reply-day";
 import { Avatar } from "./ui";
 import { useApp } from "./workspace";
@@ -47,7 +48,7 @@ function confirmed(data: unknown, request: Delivery): Thread | undefined {
       (row: Thread) =>
         row.id === request.id &&
         row.authorId === request.expectedMemberId &&
-        !row.isPrivate &&
+        row.isPrivate === (request.visibility === "private") &&
         (!request.channelId || row.channelId === request.channelId) &&
         (row.parentThreadId ?? undefined) === request.parentThreadId,
     );
@@ -80,7 +81,7 @@ export function useDelivery(
   key: string,
   discussion: Discussion | undefined,
   onSent: (thread: Thread) => void,
-  visibleIds?: readonly string[],
+  visiblePosts?: readonly Thread[],
 ) {
   const { api, me } = useApp();
   const cache = useQueryClient();
@@ -104,11 +105,11 @@ export function useDelivery(
     });
   }, [items, key, cache]);
   useEffect(() => {
-    if (!visibleIds?.length) return;
+    if (!visiblePosts?.length) return;
     for (const item of items) {
-      if (visibleIds.includes(item.request.id)) settle(key, item);
+      if (confirmed({ threads: visiblePosts }, item.request)) settle(key, item);
     }
-  }, [items, key, visibleIds]);
+  }, [items, key, visiblePosts]);
 
   async function send(item: Attempt) {
     const { request } = item;
@@ -123,6 +124,8 @@ export function useDelivery(
         ? await commentDestination(api, discussion, api.lifetime.signal)
         : {};
       result = await api.call(c.createThread, { ...request, ...destination });
+      if (!confirmed({ threads: [result] }, request))
+        throw Error("Delivery wasn’t confirmed.");
     } catch (error) {
       if (!api.lifetime.signal.aborted)
         settle(key, item, {
@@ -154,8 +157,8 @@ export function useDelivery(
   }
   return {
     items:
-      visibleIds && items.length
-        ? items.filter((v) => !visibleIds.includes(v.request.id))
+      visiblePosts && items.length
+        ? items.filter((v) => !confirmed({ threads: visiblePosts }, v.request))
         : items,
     submit,
     retry,
@@ -257,13 +260,13 @@ export function Deliveries({
   retry,
   place,
   previousReplyAt,
-  visibleIds,
+  visiblePosts,
 }: {
   previousReplyAt?: string;
   items: readonly Attempt[];
   retry: (item: Attempt) => void;
   place: string;
-  visibleIds?: readonly string[];
+  visiblePosts?: readonly Thread[];
 }) {
   const { me, api } = useApp();
   const cache = useQueryClient();
@@ -303,11 +306,11 @@ export function Deliveries({
   // The server may confirm a lost acknowledgement after local deletion.
   // A confirmed post must never offer to restore a duplicate.
   useEffect(() => {
-    if (removed.some((row) => visibleIds?.includes(row.item.request.id)))
+    if (visiblePosts?.length && removed.length)
       setRemoved((prev) =>
-        prev.filter((row) => !visibleIds?.includes(row.item.request.id)),
+        unconfirmedDiscards(prev, { threads: visiblePosts }),
       );
-  }, [removed, visibleIds]);
+  }, [removed, visiblePosts]);
   useEffect(() => {
     if (!removed.length) return;
     return watchDeliveryReads(cache, (data) => {
@@ -344,7 +347,7 @@ export function Deliveries({
   function undo(row: Discard) {
     if (
       !api.lifetime.signal.aborted &&
-      !visibleIds?.includes(row.item.request.id) &&
+      !confirmed({ threads: visiblePosts }, row.item.request) &&
       restoreDelivery(place, row)
     )
       announce({
@@ -403,6 +406,7 @@ export function Deliveries({
                 <div>
                   <div className="m-delivery-head">
                     <strong>{me.member.name}</strong>
+                    {item.request.visibility === "private" && <PrivateBadge />}
                     {!item.error && <small role="status">Sending…</small>}
                   </div>
                   <PendingBody body={body} origin={api.origin} />

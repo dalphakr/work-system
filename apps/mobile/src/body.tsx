@@ -44,6 +44,7 @@ import { internalLink, readerAddress } from "./links";
 import { firstLine, nameOf, type Route } from "./navigation";
 import { usePostedMentions } from "./posted-mentions";
 import { keepDraftFocus } from "./press";
+import { readableBranch } from "./private-threads";
 import { useOpenLink } from "./reader-navigation";
 import { useLargeReaderText } from "./reader-text";
 import {
@@ -307,7 +308,7 @@ function ConversationReference({
       : thread.isSuccess &&
         target &&
         !target.deletedAt &&
-        !target.isPrivate &&
+        readableBranch(thread.data, ui.me.member.id) &&
         firstLine(target.body);
   if (!name)
     return (
@@ -341,9 +342,7 @@ function IssueLink({
         task.run(async () => {
           try {
             const issue = await ui.api.call(issueCommands.get, { identifier });
-            if (issue.isPrivate)
-              ui.toast("This issue isn't available on mobile.");
-            else ui.go({ kind: "thread", id: issue.threadId });
+            ui.go({ kind: "thread", id: issue.threadId });
           } catch (error) {
             ui.toast(messageOf(error));
           }

@@ -799,6 +799,31 @@ final class RecoveryFlow: XCTestCase {
     }
 
     @MainActor
+    func test12PrivateReply() throws {
+        let p = Phone(self)
+        try p.launch()
+        p.timelineDiscussion()
+        let field = p.composer()
+        field.tap()
+        let note = "Check this forecast privately."
+        field.typeText(note)
+        p.mirror(enabled: true)
+        p.toggle("Private", enabled: true)
+        p.text("Only you can see this reply.")
+        XCTAssertFalse(p.button("Send to thread and").exists)
+        p.waitForDraft(note)
+        p.capture("private-reply-draft")
+        p.app.terminate()
+        try p.launch()
+        p.timelineDiscussion()
+        p.waitForDraft(note)
+        p.exact("Send privately")
+        p.text(note)
+        p.wait(p.web.images["Private, only you"].firstMatch, "Private reply byline")
+        p.capture("private-reply-posted")
+    }
+
+    @MainActor
     func test13Compose() throws {
         let p = Phone(self)
         try p.launch()

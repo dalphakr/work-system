@@ -19,6 +19,7 @@
   "notification.markUnread",
   "notification.markAllRead",
   "thread.create",
+  "thread.publish",
   "thread.listInChannel",
   "thread.listReplies",
   "thread.get",

@@ -19,7 +19,7 @@ export function postedSource(
     "id" | "createdAt" | "editedAt" | "deletedAt" | "isPrivate"
   >,
 ): ReaderSource | undefined {
-  if (thread.deletedAt || thread.isPrivate) return;
+  if (thread.deletedAt) return;
   return {
     kind: "thread",
     threadId: thread.id,

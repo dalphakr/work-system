@@ -142,10 +142,7 @@ test("channel posting and identity never grant project edits or removal", () => 
     issueAccess(issue, [{ ...member, archived: true }]).status,
     false,
   );
-  assert.equal(
-    issueAccess({ ...issue, isPrivate: true }, [member]).edit,
-    false,
-  );
+  assert.equal(issueAccess({ ...issue, isPrivate: true }, [member]).edit, true);
   assert.equal(
     issueAccess({ ...issue, canRemove: false }, [member]).remove,
     false,

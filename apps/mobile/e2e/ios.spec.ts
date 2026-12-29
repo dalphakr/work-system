@@ -241,6 +241,20 @@ test("the native iPhone app talks to the same workspace as Android", async ({
         t.body?.includes("More to come tomorrow."),
     ),
   ).toBe(false);
+  const privateReply = "Check this forecast privately.";
+  const personal = c.listReplies.output.parse(
+    await scenario.owner(c.listReplies.name, { threadId: scenario.timelineId }),
+  );
+  expect(
+    personal.threads.filter((row) => row.body === privateReply),
+  ).toMatchObject([
+    { isPrivate: true, sendToChannel: false, authorId: scenario.memberId },
+  ]);
+  expect(received.threads.some((row) => row.body === privateReply)).toBe(false);
+  const feed = c.listThreads.output.parse(
+    await scenario.owner(c.listThreads.name, { channelId: scenario.channelId }),
+  );
+  expect(feed.threads.some((row) => row.body === privateReply)).toBe(false);
   const other = c.listReplies.output.parse(
     await alternate(c.listReplies.name, { threadId: root.id }),
   );

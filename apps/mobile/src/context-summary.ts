@@ -154,10 +154,13 @@ export function replySources<
     Thread,
     "channelId" | "parentThreadId" | "deletedAt" | "isPrivate" | "type"
   >,
->(thread: Pick<Thread, "id" | "channelId">, replies: readonly T[]) {
+>(
+  thread: Pick<Thread, "id" | "channelId"> & Partial<Pick<Thread, "isPrivate">>,
+  replies: readonly T[],
+) {
   return replies.filter(
     (reply) =>
-      !reply.isPrivate &&
+      reply.isPrivate === !!thread.isPrivate &&
       !reply.deletedAt &&
       reply.type !== "activity" &&
       reply.parentThreadId === thread.id &&
@@ -194,8 +197,17 @@ export function writtenMessages(data: ThreadSummary | undefined) {
   return items.sort((a, b) => Date.parse(a.postedAt) - Date.parse(b.postedAt));
 }
 
-export function summaryRequest(threadId: string, part: SummaryPart) {
-  return { threadId, parts: [part], summariesOnly: true as const };
+export function summaryRequest(
+  threadId: string,
+  part: SummaryPart,
+  privateThread = false,
+) {
+  return {
+    threadId,
+    parts: [part],
+    summariesOnly: true as const,
+    ...(!privateThread && { excludePrivateThreads: true }),
+  };
 }
 
 // The body the author posted is available through thread.get. The other

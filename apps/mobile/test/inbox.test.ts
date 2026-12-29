@@ -94,14 +94,14 @@ test("the mobile bridge requests matching list and badge filters without changin
   ]) {
     await rejected(api.call(kind, {}));
     assert.deepEqual(messages.at(-1)?.name, kind.name);
-    assert.equal(messages.at(-1)?.body.excludePrivateThreads, true);
+    assert.equal(messages.at(-1)?.body.excludePrivateThreads, undefined);
     assert.equal(messages.at(-1)?.body.excludeRunEvents, true);
   }
   for (const request of [c.getThread, c.readThread]) {
     await rejected(
       api.call(request, request === c.getThread ? { threadId } : receipt),
     );
-    assert.equal(messages.at(-1)?.body.excludePrivateThreads, true);
+    assert.equal(messages.at(-1)?.body.excludePrivateThreads, undefined);
     assert.equal(messages.at(-1)?.body.excludeRunEvents, true);
   }
   assert.deepEqual(
@@ -111,6 +111,38 @@ test("the mobile bridge requests matching list and badge filters without changin
   await rejected(api.call(dataPullCommands.get, { pullRequestId: threadId }));
   assert.equal(messages.at(-1)?.name, "pullRequest.getDataChanges");
   assert.deepEqual(messages.at(-1)?.body, { pullRequestId: threadId });
+  const publish = {
+    threadId,
+    scope: "thread_only" as const,
+    includeWorkLogs: false,
+    expectedMemberId: "member",
+    expectedWorkspaceId: "workspace",
+  };
+  const privatePost = {
+    channelId,
+    body: "Author note",
+    visibility: "private" as const,
+    id: randomUUID(),
+  };
+  const initialCount = messages.length;
+  await assert.rejects(
+    api.call(c.createThread, { ...privatePost, sendToChannel: true }),
+    { code: "unsupported" },
+  );
+  await assert.rejects(api.call(c.publishThread, { threadId }), {
+    code: "unsupported",
+  });
+  await assert.rejects(api.call(c.publishThread, { ...publish, draft: true }), {
+    code: "unsupported",
+  });
+  assert.equal(messages.length, initialCount);
+  await rejected(api.call(c.createThread, privatePost));
+  assert.deepEqual(messages.at(-1)?.body, {
+    ...privatePost,
+    sendToChannel: false,
+  });
+  await rejected(api.call(c.publishThread, publish));
+  assert.deepEqual(messages.at(-1)?.body, publish);
   const summary = { channelId, summary: "Launch timeline and plans" };
   await rejected(api.call(context.editChannel, summary));
   assert.deepEqual(messages.at(-1)?.body, summary);
@@ -139,7 +171,6 @@ test("the mobile bridge requests matching list and badge filters without changin
     after: "file-change",
     limit: 20,
     subChannels: "events",
-    excludePrivateThreads: true,
   });
   for (const subChannelDisplay of ["hidden", "threads"] as const)
     assert.equal(
@@ -194,7 +225,10 @@ test("the mobile bridge requests matching list and badge filters without changin
     });
   }
   for (const request of messages.slice(start)) {
-    assert.equal(request.body.excludePrivateThreads, true);
+    assert.equal(
+      request.body.excludePrivateThreads,
+      request.name === context.editThread.name ? true : undefined,
+    );
     assert.equal(request.body.excludeRunEvents, undefined);
   }
   await rejected(api.call(c.save, { threadId }));
@@ -271,7 +305,7 @@ test("the mobile bridge requests matching list and badge filters without changin
   // no per-thread visibility. Do not guess which of them are shared.
   const anchor = (isPrivate: boolean) => ({
     threadId: isPrivate ? "draft" : "visible",
-    authorId: "reader",
+    authorId: "member",
     isPrivate,
     postedAt: "2026-12-27T00:00:00Z",
     anchor: { quote: "Review", prefix: "", suffix: "", line: 4 },
@@ -312,7 +346,10 @@ test("the mobile bridge requests matching list and badge filters without changin
         : [preview, { id: "draft", firstLine: "An unshared draft" }],
     });
     const info = await client.call(fileCommentCommands.get, file);
-    assert.deepEqual(info.anchors, [anchor(false)]);
+    assert.deepEqual(
+      info.anchors,
+      current ? [anchor(false)] : [anchor(true), anchor(false)],
+    );
     assert.equal(info.canPost, false);
     const detail = await client.call(getEntity, {
       rdb: "workspace",

@@ -97,7 +97,7 @@ test("edit and deletion cannot be inherited from a connector or GitHub author", 
   assert.ok(!canEdit(own, "other"));
   assert.ok(!canEdit({ ...own, type: "pr" }, "me"));
   assert.ok(!canEdit({ ...own, deletedAt: own.publishedAt }, "me"));
-  assert.ok(!canEdit({ ...own, isPrivate: true }, "me"));
+  assert.ok(canEdit({ ...own, isPrivate: true }, "me"));
   assert.ok(
     !canEdit(
       {

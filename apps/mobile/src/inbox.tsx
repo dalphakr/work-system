@@ -84,13 +84,14 @@ import {
   firstLine,
   nameOf,
   postDate,
-  publicThreads,
   type Route,
   relativeTime,
   threadEntry,
 } from "./navigation";
 import { IssueRow } from "./posts";
 import { useHold } from "./press";
+import { PrivateBadge } from "./private-badge";
+import { readableBranch, visibleTo } from "./private-threads";
 import {
   directoryMatcher,
   groupContext,
@@ -327,6 +328,7 @@ function NotificationRow({ note, room }: { note: Notice; room?: Channel }) {
             <b>{name}</b> {description.replaceAll("# ", "#\u00a0")}
           </span>
           <time>{time}</time>
+          {note.thread.isPrivate && <PrivateBadge />}
           {!note.read && <i className="f-dot" aria-hidden />}
         </span>
         {excerpt && <span className="excerpt">{excerpt}</span>}
@@ -428,7 +430,8 @@ export function Activity() {
     },
   });
   const rows = unique(list.data?.pages.flat() ?? []).filter(
-    (n) => !n.thread.isPrivate && n.event?.type !== "agent_run",
+    (n) =>
+      visibleTo(n.thread, ui.me.member.id) && n.event?.type !== "agent_run",
   );
   return (
     <Page
@@ -631,11 +634,7 @@ function FeedRow({
         ui.api.call(c.getThread, { threadId }),
         ui.api.call(c.listReplies, { threadId, limit: 40 }),
       ]);
-      if (
-        detail.thread.isPrivate ||
-        detail.ancestors.some((row) => row.isPrivate)
-      )
-        return;
+      if (!readableBranch(detail, ui.me.member.id)) return;
       const last = lastPublicReply(threadId, page.threads);
       await ui.api.call(c.readThread, {
         threadId,
@@ -759,9 +758,10 @@ function FeedRow({
     <span className="where">
       <span>{location}</span>
       {sent ? <time>{time}</time> : post.unread && <i className="f-dot" />}
+      {sent && post.isPrivate && <PrivateBadge />}
     </span>
   );
-  const label = `${sent ? "You" : name} in ${location}, ${time}${!sent && post.unread ? ", unread" : ""}`;
+  const label = `${post.isPrivate ? "Private, " : ""}${sent ? "You" : name} in ${location}, ${time}${!sent && post.unread ? ", unread" : ""}`;
   const text = (
     <>
       {post.parentThreadId && post.parentFirstLine && (
@@ -916,6 +916,7 @@ function FeedRow({
               <span className="nameline">
                 <b>{name}</b>
                 <time>{time}</time>
+                {post.isPrivate && <PrivateBadge />}
               </span>
               {item}
             </div>
@@ -980,7 +981,11 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
       };
     },
   });
-  const items = unique(publicThreads(list.data?.pages.flat()));
+  const items = unique(
+    list.data?.pages
+      .flat()
+      .filter((post) => visibleTo(post, ui.me.member.id)) ?? [],
+  );
   const { people } = usePeople();
   const summary = useSummary();
   const count = useRead(c.savedCount, {}, feed === "Later");
@@ -2109,9 +2114,9 @@ export function Search({
       unique(
         results.data?.pages
           .flatMap((page) => page.results)
-          .filter((v) => !v.isPrivate) ?? [],
+          .filter((v) => visibleTo(v, ui.me.member.id)) ?? [],
       ),
-    [results.data],
+    [results.data, ui.me.member.id],
   );
   const directory = usePeople();
   const [recent, setRecent] = useState(() => ui.recent);
@@ -2380,6 +2385,7 @@ export function Search({
                     <span className="where">
                       <span>{locationLabel(v.location)}</span>
                       <time>{postDate(v.publishedAt ?? v.createdAt)}</time>
+                      {v.isPrivate && <PrivateBadge />}
                     </span>
                     <span className="who">
                       {v.authorCloudAgent ? (

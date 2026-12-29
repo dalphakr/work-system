@@ -419,7 +419,7 @@ export function useComposerLayout(
       const compact = compactReply(
         space,
         font,
-        !!fields || !!actions?.querySelector(".m-mirror"),
+        !!fields || !!actions?.querySelector(".m-mirror, .private-explain"),
       );
       const pin = root.hasAttribute("data-edit")
         ? null
@@ -446,7 +446,9 @@ export function useComposerLayout(
       const free = space - extra - (tools?.offsetHeight ?? 0);
       const shortUploads = !!attached && !pin && font < 24 && space < 330;
       card.toggleAttribute("data-short-uploads", shortUploads);
-      const extras = fields ?? actions?.querySelector<HTMLElement>(".m-mirror");
+      const extras =
+        fields ??
+        actions?.querySelector<HTMLElement>(".m-mirror, .private-explain");
       const scrollUploads =
         !!attached?.offsetHeight &&
         !pin &&

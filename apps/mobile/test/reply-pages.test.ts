@@ -51,7 +51,7 @@ test("following a mention keeps both sides of the same public thread, even on an
   ]);
   assert.deepEqual(
     rows.map((reply) => reply.body),
-    ["a", "b", "c", "edited", "e"],
+    ["a", "hidden", "b", "c", "edited", "e"],
   );
   assert.equal(query.getPreviousPageParam(empty), undefined);
   assert.notDeepEqual(query.queryKey, replyPages(api, "parent").queryKey);

@@ -17,11 +17,13 @@ import { useRead } from "./workspace";
 
 export function Mentions({
   channel,
+  privatePost,
   parent,
   term,
   insert,
 }: {
   channel: Channel;
+  privatePost: boolean;
   parent?: string;
   term: string;
   insert: (text: string) => void;
@@ -32,7 +34,7 @@ export function Mentions({
   const agents = useRead(
     c.mentionableAgents,
     { ...input, withBlocked: true },
-    !direct,
+    !direct && !privatePost,
   );
   // The command filters the same directory after fetching it from GitHub.
   // Reuse one workspace read across keystrokes and filter committed text.
@@ -49,7 +51,7 @@ export function Mentions({
     ? people.data.filter((p) => matches(`${p.name} ${p.email}`))
     : [];
   const bots =
-    !direct && agents.isSuccess
+    !direct && !privatePost && agents.isSuccess
       ? agents.data.filter(
           (a) => a.status !== "disconnected" && matches(a.alias),
         )
@@ -290,13 +292,15 @@ export function Mentions({
       )}
       {people.isSuccess &&
         !direct &&
-        !agents.isPending &&
+        (privatePost || !agents.isPending) &&
         !teams.isFetching &&
         !members.length &&
         !bots.length &&
         !groups.length && <p>No matches</p>}
       <Problem error={people.error} retry={people.refetch} />
-      {!direct && <Problem error={agents.error} retry={agents.refetch} />}
+      {!privatePost && !direct && (
+        <Problem error={agents.error} retry={agents.refetch} />
+      )}
     </section>
   );
 }

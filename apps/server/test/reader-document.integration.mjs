@@ -292,31 +292,56 @@ test("the document reader accepts only visible posted or remote declarations", a
         visibility: "private",
       });
       await t.test(
-        "the reader rejects stale and private posts even for the author",
+        "the author can read private reports and inherited replies, but another member cannot",
         async () => {
-          for (const who of [a, b])
-            await assert.rejects(
-              read(
-                { ...thread, threadId: hidden.id, revision: hidden.createdAt },
-                query,
-                who,
-              ),
-              { code: "not_found" },
-            );
-          const edited = await invoke(a, "thread.update", {
-            threadId: post.id,
-            body: `${report}\n\nUpdated`,
+          const reply = await invoke(a, "thread.create", {
+            parentThreadId: hidden.id,
+            visibility: "private",
+            body: report,
           });
-          await assert.rejects(read(thread), { code: "conflict" });
-          assert.equal(
-            (await read({ ...thread, revision: edited.editedAt })).data.rows
-              .length,
-            1,
-          );
-          await invoke(a, "thread.delete", { threadId: post.id });
-          await assert.rejects(read(thread), { code: "not_found" });
+          for (const post of [hidden, reply]) {
+            const source = {
+              ...thread,
+              threadId: post.id,
+              revision: post.createdAt,
+            };
+            for (const request of [query, dropdown, metric]) {
+              assert.equal((await read(source, request, a)).kind, request.kind);
+              await assert.rejects(read(source, request, b), {
+                code: "not_found",
+              });
+            }
+          }
+          // A reply with no private flag is still covered by its private root.
+          await db
+            .update(threads)
+            .set({ isPrivate: false })
+            .where(eq(threads.id, reply.id));
+          const inherited = {
+            ...thread,
+            threadId: reply.id,
+            revision: reply.createdAt,
+          };
+          await assert.rejects(read(inherited, query, b), {
+            code: "not_found",
+          });
+          assert.equal((await read(inherited, query, a)).kind, "query");
         },
       );
+      await t.test("the reader rejects a stale post revision", async () => {
+        const edited = await invoke(a, "thread.update", {
+          threadId: post.id,
+          body: `${report}\n\nUpdated`,
+        });
+        await assert.rejects(read(thread), { code: "conflict" });
+        assert.equal(
+          (await read({ ...thread, revision: edited.editedAt })).data.rows
+            .length,
+          1,
+        );
+        await invoke(a, "thread.delete", { threadId: post.id });
+        await assert.rejects(read(thread), { code: "not_found" });
+      });
       const git = await github(
         t,
         fixture,

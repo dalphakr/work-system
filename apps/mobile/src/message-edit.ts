@@ -23,6 +23,7 @@ import {
   editScrollOffset,
   endEdit,
 } from "./message-edit-state";
+import { readableBranch } from "./private-threads";
 import { useApp, useRead } from "./workspace";
 
 export type MessageEdits = ReturnType<typeof useMessageEdits>;
@@ -137,7 +138,7 @@ export function useEditSave(
     unavailable(detail.error) ||
     (detail.data &&
       (!editableTarget(initial, detail.data.thread, member) ||
-        detail.data.ancestors.some((row) => row.isPrivate)));
+        !readableBranch(detail.data, member)));
 
   useLayoutEffect(() => () => request.current?.abort(), []);
   useLayoutEffect(() => {
@@ -153,15 +154,12 @@ export function useEditSave(
     fail(undefined);
     const threadId = initial.id;
     try {
-      const { thread, ancestors } = await api.call(
-        c.getThread,
-        { threadId },
-        signal,
-      );
+      const latest = await api.call(c.getThread, { threadId }, signal);
       if (signal.aborted || api.lifetime.signal.aborted) return;
+      const { thread } = latest;
       if (
         !editableTarget(initial, thread, member) ||
-        ancestors.some((row) => row.isPrivate)
+        !readableBranch(latest, member)
       ) {
         cancel();
         void refreshChat(cache);

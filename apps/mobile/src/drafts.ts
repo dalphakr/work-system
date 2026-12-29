@@ -35,6 +35,7 @@ export const draft = z.object({
   body: z.string().max(100000).default(""),
   id: z.uuid().optional(),
   mirror: z.boolean().default(false),
+  isPrivate: z.boolean().optional(),
   mentions: z.array(selectedFileMention).default([]),
   files: z
     .array(
@@ -69,7 +70,7 @@ const delivery = z.object({
   parentThreadId: z.string().optional(),
   expectedMemberId: z.string(),
   expectedWorkspaceId: z.string(),
-  visibility: z.literal("public"),
+  visibility: z.enum(["public", "private"]),
 });
 export type Delivery = z.output<typeof delivery>;
 export type Attempt = { request: Delivery; error?: string; queuedAt?: number };
@@ -127,6 +128,7 @@ export function saveDraft(key: string, state: Draft) {
     !state.files.length &&
     !state.issue &&
     !state.mirror &&
+    !state.isPrivate &&
     !pending.length;
   if (empty) memory.delete(key);
   else memory.set(key, state);

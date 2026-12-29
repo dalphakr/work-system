@@ -33,7 +33,6 @@ export function canEdit(
     !post.githubAuthor &&
     !post.authorAgent &&
     !post.authorCloudAgent &&
-    !post.isPrivate &&
     !post.deletedAt &&
     post.type === "thread"
   );

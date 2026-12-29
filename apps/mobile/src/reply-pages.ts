@@ -72,7 +72,7 @@ export function visibleReplies(pages: readonly Page[] | undefined) {
   const unique = new Map<string, Page["threads"][number]>();
   for (const page of pages?.slice().reverse() ?? []) {
     for (const row of page.threads) {
-      if (!row.isPrivate) unique.set(row.id, row);
+      unique.set(row.id, row);
     }
   }
   return [...unique.values()];
