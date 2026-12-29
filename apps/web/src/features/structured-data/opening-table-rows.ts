@@ -1,7 +1,8 @@
 import { infiniteQueryOptions, type QueryKey } from "@tanstack/react-query";
 import { tableCommands } from "@work-system/protocol/rdb-structure";
-import { CommandError } from "../../api";
+import { CommandError, serverUnreachable } from "../../api";
 import type { ScreenProps, Session } from "../../feature";
+import { isIPad } from "../../ipad/platform";
 
 export function tablePreferencesKey(
   session: Session,
@@ -19,7 +20,23 @@ export function tablePreferencesKey(
   ]);
 }
 
-export function retryBusyRows(failures: number, error: unknown) {
+export function retryTableRead(
+  failures: number,
+  error: unknown,
+  external = false,
+) {
+  // A shared link can start reading a new workspace view while WebKit
+  // retires the previous connection. Only replay a lost local table read.
+  if (
+    isIPad() &&
+    !external &&
+    failures === 0 &&
+    navigator.onLine &&
+    error instanceof CommandError &&
+    serverUnreachable(error) &&
+    (error.status === 0 || error.status === 503)
+  )
+    return true;
   return (
     failures < 2 &&
     error instanceof CommandError &&
@@ -76,6 +93,6 @@ export function openingTableRows(
         ? { cursor: last.next_cursor, legacy: false }
         : undefined,
     gcTime: 0,
-    retry: retryBusyRows,
+    retry: retryTableRead,
   });
 }

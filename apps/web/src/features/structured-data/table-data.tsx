@@ -54,7 +54,7 @@ import {
   tableCommentsLocation,
   tableLocation,
 } from "./location";
-import { openingTableRows, retryBusyRows } from "./opening-table-rows";
+import { openingTableRows, retryTableRead } from "./opening-table-rows";
 import { canApplyOriginal, OriginalApplyDialog } from "./original-apply";
 import { useReferenceRows } from "./reference-rows";
 import {
@@ -551,7 +551,7 @@ export function OriginalTableData({
     gcTime: 0,
     retry: (failures, error) => {
       const cause = error instanceof ScopedRowsError ? error.cause : error;
-      return retryBusyRows(failures, cause);
+      return retryTableRead(failures, cause, external);
     },
     ...(defaultRows && {
       queryKey: defaultRows.queryKey,
