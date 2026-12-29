@@ -44,6 +44,7 @@ test("each tab requests only its own summary and only Body falls back to the act
   };
   for (const part of ["preceding", "body", "following"] as const) {
     assert.deepEqual(summaryRequest(data.threadId, part), {
+      excludePrivateThreads: true,
       threadId: "one",
       parts: [part],
       summariesOnly: true,

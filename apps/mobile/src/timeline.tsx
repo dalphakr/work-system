@@ -26,6 +26,7 @@ import {
   FileTextIcon,
   HashIcon,
   ListTodoIcon,
+  LockKeyholeIcon,
   type LucideIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
@@ -62,6 +63,10 @@ import { useMessageEdits } from "./message-edit";
 import { firstLine, nameOf, publicThreads, type Route } from "./navigation";
 import { ParentIssue, useThreadPull } from "./post-issue-panel";
 import { IssueRow, ParentPost, Post, SharePost, usePostMenu } from "./posts";
+import { keepDraftFocus } from "./press";
+import { PrivateBadge } from "./private-badge";
+import { PublicationReceipt } from "./private-publication";
+import { privateReplies, readableBranch, visibleTo } from "./private-threads";
 import { channelReadCursorOf, isPostAfterReadCursor } from "./read-cursor";
 import { useReadingPosition, useVisibleRead } from "./reading";
 import { postedAt, ReplyDay, replyDay } from "./reply-day";
@@ -480,7 +485,7 @@ function OriginalFile({
     discussion.data.channelId === channelId &&
     discussion.data.pathState !== "deleted"
       ? discussion.data.anchors.find(
-          (row) => !row.isPrivate && row.threadId === threadId,
+          (row) => visibleTo(row, ui.me.member.id) && row.threadId === threadId,
         )?.anchor
       : undefined;
   // Reuse the reader's query only for a text quote. Never treat the stored
@@ -772,10 +777,10 @@ export function Conversation({
       ? rows.find((row) => row.at >= Date.parse(start))
       : undefined;
   const readable: Thread[] = [];
-  const visibleIds: string[] = [];
+  const visiblePosts: Thread[] = [];
   for (const row of rows) {
     if (row.kind !== "post") continue;
-    visibleIds.push(row.post.id);
+    visiblePosts.push(row.post);
     if (!row.post.subChannel && isChannelReadPost(row.post, id))
       readable.push(row.post);
   }
@@ -860,7 +865,7 @@ export function Conversation({
       mentionSource={first?.mentionSource}
       edits={edits}
       canPost={canPost}
-      visibleIds={visibleIds}
+      visiblePosts={visiblePosts}
       onPending={view.bottom}
       onSent={(post) => {
         first?.sent(post);
@@ -1073,9 +1078,9 @@ function ParentQuote({ post, target }: { post: Thread; target: string }) {
   const linked = useRead(
     issueCommands.get,
     { threadId: post.id },
-    !!post.isIssue && !post.deletedAt && !post.isPrivate,
+    !!post.isIssue && !post.deletedAt,
   );
-  if (post.isPrivate) return null;
+  if (!visibleTo(post, ui.me.member.id)) return null;
   const when = post.publishedAt ?? post.createdAt;
   const date = new Date(when);
   const member = post.authorId ? people.get(post.authorId) : undefined;
@@ -1103,6 +1108,7 @@ function ParentQuote({ post, target }: { post: Thread; target: string }) {
                 `${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, `}
               {activityTime.format(date)}
             </time>
+            {post.isPrivate && <PrivateBadge />}
           </span>
           <span className="m-parent-excerpt">
             {post.deletedAt
@@ -1114,7 +1120,6 @@ function ParentQuote({ post, target }: { post: Thread; target: string }) {
       {post.isIssue &&
         !post.deletedAt &&
         linked.isSuccess &&
-        !linked.data.isPrivate &&
         linked.data.threadId === post.id && (
           <ParentIssue issue={linked.data} open={open} />
         )}
@@ -1230,7 +1235,7 @@ function Replies({
   });
   // shareCount includes destinations the viewer cannot open. Resolve the
   // accessible list alongside the other tabs, even before selecting Shares.
-  const shares = useRead(c.listShares, { threadId });
+  const shares = useRead(c.listShares, { threadId }, !post.isPrivate);
   const issues = useInfiniteQuery({
     ...issuePages(
       (input, signal) => ui.api.call(issueCommands.list, input, signal),
@@ -1246,14 +1251,66 @@ function Replies({
     [issues.data?.pages],
   );
   const shared = publicThreads(shares.data);
+  const {
+    direct,
+    count: privateCount,
+    loaded,
+  } = useMemo(
+    () =>
+      privateReplies(
+        detail,
+        visibleReplies(replies.data?.pages),
+        ui.me.member.id,
+      ),
+    [detail, replies.data?.pages, ui.me.member.id],
+  );
+  const [disclosed, disclose] = useScreenState<boolean | undefined>(
+    "private-open",
+    undefined,
+  );
+  const expanded =
+    !post.isPrivate &&
+    (disclosed ??
+      direct.some((row) => row.isPrivate && row.id === route.target));
   const list = useMemo(
     () =>
-      visibleReplies(replies.data?.pages).filter(
-        (row) => row.parentThreadId === threadId,
-      ),
-    [replies.data?.pages, threadId],
+      post.isPrivate || expanded
+        ? direct
+        : direct.filter((row) => !row.isPrivate),
+    [direct, expanded, post.isPrivate],
   );
-  const visibleIds = useMemo(() => list.map((row) => row.id), [list]);
+  const needsPrivatePage = expanded && loaded < privateCount;
+  const foldError =
+    needsPrivatePage && replies.isError && !unavailable(replies.error);
+  function retryReplies() {
+    if (replies.isFetchNextPageError) void replies.fetchNextPage();
+    else if (replies.isFetchPreviousPageError) void replies.fetchPreviousPage();
+    else void replies.refetch();
+  }
+  useEffect(() => {
+    if (
+      !needsPrivatePage ||
+      section !== "Replies" ||
+      replies.isFetching ||
+      replies.isError ||
+      replies.isPlaceholderData
+    )
+      return;
+    if (replies.hasNextPage)
+      void replies.fetchNextPage({ cancelRefetch: false });
+    else if (replies.hasPreviousPage)
+      void replies.fetchPreviousPage({ cancelRefetch: false });
+  }, [
+    needsPrivatePage,
+    section,
+    replies.isFetching,
+    replies.isError,
+    replies.isPlaceholderData,
+    replies.hasNextPage,
+    replies.hasPreviousPage,
+    replies.fetchNextPage,
+    replies.fetchPreviousPage,
+  ]);
   const unread = useMemo(
     () => new Set(summary.data?.unreadThreadIds),
     [summary.data?.unreadThreadIds],
@@ -1263,7 +1320,7 @@ function Replies({
     !latest &&
     !!target &&
     target !== threadId &&
-    !list.some((row) => row.id === target) &&
+    !direct.some((row) => row.id === target) &&
     replies.data?.pages[0]?.nextAfter === undefined &&
     replies.hasNextPage &&
     !replies.isError &&
@@ -1276,7 +1333,7 @@ function Replies({
     section === "Shares" ? shares : section === "Files" ? files : issues;
   const ready = reading
     ? !seeking && replies.isSuccess && !replies.isPlaceholderData
-    : !panel.isPending;
+    : (post.isPrivate && section === "Shares") || !panel.isPending;
   const view = useReadingPosition(
     ready,
     reading ? last : undefined,
@@ -1413,7 +1470,6 @@ function Replies({
   const identifier =
     post.isIssue &&
     issue.isSuccess &&
-    !issue.data.isPrivate &&
     issue.data.threadId === threadId &&
     issue.data.projectId === channel.projectId
       ? issue.data.identifier
@@ -1455,10 +1511,11 @@ function Replies({
   const head = (
     <Header
       menu={deleted ? undefined : messageMenu.nativeGroups}
+      menuTitle={post.isPrivate ? "Private" : undefined}
       title={title}
       context={
         parent
-          ? parentIssue.isSuccess && !parentIssue.data.isPrivate
+          ? parentIssue.isSuccess
             ? [address, parentIssue.data.identifier].filter(Boolean).join(" › ")
             : `Reply in ${address}`
           : threadContext(
@@ -1488,12 +1545,16 @@ function Replies({
       parent={post}
       edits={edits}
       focus={route.reply}
-      visibleIds={visibleIds}
+      visiblePosts={direct}
       previousReplyAt={postedAt(list.at(-1) ?? post)}
       underPullRequest={underPullRequest}
-      onPending={showLatest}
+      onPending={(privatePost) => {
+        if (privatePost && !post.isPrivate) disclose(true);
+        showLatest();
+      }}
       channel={channel}
-      onSent={() => {
+      onSent={(sent) => {
+        if (sent.isPrivate && !post.isPrivate) disclose(true);
         // A delayed acknowledgement can arrive while reading another
         // section or after scrolling back through older replies.
         if (!reading || edits.editing) return;
@@ -1508,10 +1569,7 @@ function Replies({
     files.isSuccess ? files.data.files : [],
   );
 
-  const directCount = Math.max(
-    0,
-    post.replyCount - (detail.visiblePrivateDirectReplies ?? 0),
-  );
+  const directCount = post.replyCount;
   const noShares = !shared.length && !post.shareCount;
   const noIssues = !linked.length && !issues.hasNextPage;
   const showIssueState = wideOriginal;
@@ -1527,6 +1585,7 @@ function Replies({
           {view.newer && section === "Replies" && (
             <ArrivalJump label="New replies" move={showLatest} />
           )}
+          <PublicationReceipt key={post.id} post={post} />
           <DeliveryHost value={deliveryHost}>{composer}</DeliveryHost>
         </>
       }
@@ -1569,7 +1628,9 @@ function Replies({
               {
                 value: "Shares",
                 label: "Shares",
-                count: sectionCount(shares.status, shared.length),
+                count: post.isPrivate
+                  ? 0
+                  : sectionCount(shares.status, shared.length),
               },
               ...(showIssues
                 ? [
@@ -1606,17 +1667,37 @@ function Replies({
         >
           {section === "Replies" && (
             <>
-              {replies.isError && (
-                <Problem
-                  error={replies.error}
-                  retry={() => {
-                    if (replies.isFetchNextPageError)
-                      void replies.fetchNextPage();
-                    else if (replies.isFetchPreviousPageError)
-                      void replies.fetchPreviousPage();
-                    else void replies.refetch();
-                  }}
-                />
+              {privateCount > 0 && !unavailable(replies.error) && (
+                <div
+                  className="private-fold"
+                  onPointerDownCapture={keepDraftFocus}
+                  onMouseDownCapture={keepDraftFocus}
+                >
+                  <button
+                    type="button"
+                    className="fold-toggle"
+                    aria-expanded={expanded}
+                    onClick={() => disclose(!expanded)}
+                  >
+                    <LockKeyholeIcon size={15} aria-hidden />
+                    {privateCount} private{" "}
+                    {privateCount === 1 ? "thread" : "threads"}
+                    <ChevronRightIcon size={18} aria-hidden />
+                  </button>
+                  {foldError && (
+                    <div className="fold-error" role="alert">
+                      <CircleAlertIcon size={16} aria-hidden />
+                      Couldn’t load private replies.
+                      <button type="button" onClick={retryReplies}>
+                        <RotateCwIcon size={15} aria-hidden />
+                        Try again
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {replies.isError && !foldError && (
+                <Problem error={replies.error} retry={retryReplies} />
               )}
               {(seeking || replies.isPending) && (
                 <Loading label="Loading replies…" />
@@ -1631,6 +1712,7 @@ function Replies({
               {replies.isSuccess &&
                 !replies.hasNextPage &&
                 !replies.hasPreviousPage &&
+                !privateCount &&
                 !list.length && (
                   <ThreadEmpty
                     icon={MessageCircleIcon}
@@ -1659,7 +1741,9 @@ function Replies({
                         undefined
                       }
                       data-skip-read={
-                        row.parentThreadId !== threadId ? "" : undefined
+                        row.isPrivate || row.parentThreadId !== threadId
+                          ? ""
+                          : undefined
                       }
                     >
                       <Post
@@ -1680,7 +1764,13 @@ function Replies({
               )}
             </>
           )}
-          {section === "Shares" && (
+          {section === "Shares" && post.isPrivate && (
+            <div className="private-blocked">
+              <LockKeyholeIcon size={19} aria-hidden />
+              Make this thread public to share it.
+            </div>
+          )}
+          {section === "Shares" && !post.isPrivate && (
             <State
               query={shares}
               empty={!fullSections && noShares && "No shares yet."}
@@ -1732,12 +1822,18 @@ function Replies({
                 />
               )}
               {linked.map((v) => (
-                <IssueRow
-                  key={v.threadId}
-                  issue={v}
-                  list
-                  open={() => ui.go({ kind: "thread", id: v.threadId })}
-                />
+                <Fragment key={v.threadId}>
+                  {v.isPrivate && (
+                    <div className="private-issue">
+                      <PrivateBadge />
+                    </div>
+                  )}
+                  <IssueRow
+                    issue={v}
+                    list
+                    open={() => ui.go({ kind: "thread", id: v.threadId })}
+                  />
+                </Fragment>
               ))}
               {issues.hasNextPage && (
                 <More
@@ -1883,8 +1979,7 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
     detail.data.thread.id === route.id &&
     !!detail.data.thread.channelId &&
     !unavailable(detail.error) &&
-    !detail.data.thread.isPrivate &&
-    !detail.data.ancestors.some((t) => t.isPrivate);
+    readableBranch(detail.data, ui.me.member.id);
   const channel = useRead(
     c.getChannel,
     { channelId: detail.data?.thread.channelId ?? "" },
@@ -1910,6 +2005,20 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
     !detail.isError &&
     !channel.isError &&
     (detail.isPending || (!!allowed && channel.isPending));
+  if (
+    unavailable(detail.error) ||
+    unavailable(channel.error) ||
+    (detail.data && !allowed)
+  ) {
+    return (
+      <Page header={<Header title="Thread" />}>
+        <div role="alert" className="private-blocked private-unavailable">
+          <LockKeyholeIcon size={19} aria-hidden />
+          Private conversation
+        </div>
+      </Page>
+    );
+  }
   const expanded = waiting && size !== "compact";
   const source = expanded
     ? loadingThread(cache, route.id, detail.data?.thread)

@@ -296,7 +296,17 @@ export function PullDiscussion({
 }) {
   const open = useOpenLink();
   const { api } = useApp();
-  if (post.isPrivate || post.deletedAt) return null;
+  if (post.deletedAt) return null;
+  if (post.isPrivate)
+    return (
+      <>
+        {children}
+        <small className="m-flag">
+          <GitPullRequestIcon aria-hidden size={16} />
+          Private pull request
+        </small>
+      </>
+    );
   const read = summary?.threadId === post.id ? summary : undefined;
   const pull = read?.pull;
   const url = pull?.mixed ? pull.filesUrl : undefined;
@@ -381,7 +391,6 @@ export function ThreadIssueRow({
     issue.projectId,
     !issue.isPrivate && !!(issue.pullRequest || issue.hasStandaloneDataPull),
   );
-  if (issue.isPrivate) return null;
   const pull = currentDiscussion(links);
   return (
     <button

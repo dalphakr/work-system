@@ -18,7 +18,7 @@ public class MobileRetryTest {
 
     @Test public void aWriteDoesNotBecomeSafeJustBecauseItHasAnId() {
         for (String name : new String[]{"auth.signIn", "me.updateProfile", "thread.delete",
-                "thread.update", "dm.createGroup", "channel.create", "channel.markRead",
+                "thread.update", "thread.publish", "dm.createGroup", "channel.create", "channel.markRead",
                 "projects.issue.createFromThread", "reaction.add"}) {
             assertFalse(name, MobileRetry.permitted(name, id, id));
         }

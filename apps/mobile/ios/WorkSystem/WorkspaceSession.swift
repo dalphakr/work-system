@@ -356,8 +356,17 @@ final class WorkspaceSession {
             guard let name = args["name"] as? String, commands.contains(name),
                   let body = args["body"] as? [String: Any] else { throw MobileError.unavailable }
             if name == "thread.create" {
-                guard (body["visibility"] as? String ?? "public") == "public",
+                guard let visibility = body["visibility"] as? String,
+                      visibility == "public" || (visibility == "private" && body["sendToChannel"] as? Bool == false),
                       body["pull_request"] == nil, body["review"] == nil else { throw MobileError.unavailable }
+            } else if name == "agentRun.list" {
+                guard body["state"] as? String == "active" else { throw MobileError.unavailable }
+            } else if name == "thread.publish" {
+                guard Set(body.keys).subtracting(["expectedPublicationRevision"]) == ["threadId", "scope", "includeWorkLogs", "expectedMemberId", "expectedWorkspaceId"],
+                      body["expectedPublicationRevision"] == nil ||
+                        (body["expectedPublicationRevision"] as? String)?.range(of: #"^[a-f0-9]{64}$"#, options:.regularExpression) != nil else {
+                    throw MobileError.unavailable
+                }
             } else if name == "projects.issue.update" {
                 guard body["requestId"] == nil, body["confirmMerges"] == nil else {
                     throw MobileError.unavailable

@@ -7,6 +7,8 @@ import { visibleText } from "../composer-text";
 import { readDiscussion } from "../discussion";
 import type { Route } from "../navigation";
 import { firstLine, postDate } from "../navigation";
+import { PrivateBadge } from "../private-badge";
+import { visibleTo } from "../private-threads";
 import { useLargeReaderText } from "../reader-text";
 import { Avatar } from "../ui";
 import { useApp, usePeople, useRead } from "../workspace";
@@ -59,7 +61,7 @@ function Discussions({ detail }: { detail: Detail }) {
   );
   const visible = threads.filter(({ id }) => {
     const post = byId.get(id);
-    if (post) return !post.isPrivate && !post.deletedAt;
+    if (post) return visibleTo(post, ui.me.member.id) && !post.deletedAt;
     return !posts.isSuccess || !!posts.data.nextBefore;
   });
   if (!visible.length) return null;
@@ -85,7 +87,7 @@ function Discussions({ detail }: { detail: Detail }) {
             onClick={() => ui.go({ kind: "thread", id })}
           >
             <span className="dr-origin">
-              # {data.schema}.{data.table}
+              # {data.schema}.{data.table} {post?.isPrivate && <PrivateBadge />}
             </span>
             {post && author && (
               <>

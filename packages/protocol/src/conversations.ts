@@ -966,11 +966,20 @@ export const conversationCommands = {
   getThread: command(
     "thread.get",
     "Read a thread and its ancestors",
-    threadId.extend(inboxFilter),
+    threadId.extend({
+      ...inboxFilter,
+      includePublicationRevision: z.literal(true).optional(),
+    }),
     z.object({
       thread: conversationThread,
       ancestors: z.array(conversationThread),
       privateReplyCount: z.number().int().nonnegative().default(0),
+      publicationRevision: z
+        .object({
+          thread_only: z.hash("sha256"),
+          with_replies: z.hash("sha256"),
+        })
+        .optional(),
       visiblePrivateDirectReplies: z.int().nonnegative().optional(),
       inlineReviewDiscussion: z.boolean().optional(),
       firstUnreadReplyId: id.nullable().optional(),
@@ -982,7 +991,13 @@ export const conversationCommands = {
   editThread: command(
     "thread.update",
     "Edit your message",
-    threadId.extend({ body, file_mentions: fileMentions }),
+    threadId.extend({
+      body,
+      file_mentions: fileMentions,
+      expectedPost: z
+        .strictObject({ isPrivate: z.boolean(), body: z.string().max(100_000) })
+        .optional(),
+    }),
     conversationThread,
   ),
   deleteThread: command("thread.delete", "Delete your message", threadId, ok),
@@ -1035,6 +1050,7 @@ export const conversationCommands = {
     "thread.publish",
     "Publish a private thread",
     threadId.extend({
+      expectedPublicationRevision: z.hash("sha256").optional(),
       expectedHeadSha: z
         .string()
         .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)

@@ -42,15 +42,11 @@ export function issuePages(
     }): Promise<Result> {
       const results = await Promise.all(
         pageParam.map(async (boundary) => {
-          const page = await read(
-            { ...scope, ...boundary, limit, excludePrivateThreads: true },
-            signal,
-          );
+          const page = await read({ ...scope, ...boundary, limit }, signal);
           const next: Boundary[] = [];
           if (page.hasMore && page.issues.length) {
             const { status, offset = 0 } = boundary;
-            // Nested issue lists and older servers use offsets. Hidden rows
-            // count toward the server's page size but not the visible list.
+            // Nested issue lists and older servers use offsets.
             next.push(
               page.nextCursor
                 ? { status, cursor: page.nextCursor }
@@ -58,7 +54,7 @@ export function issuePages(
             );
           }
           return {
-            issues: page.issues.filter((issue) => !issue.isPrivate),
+            issues: page.issues,
             next,
           };
         }),

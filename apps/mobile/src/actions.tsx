@@ -16,6 +16,7 @@ import {
   LinkIcon,
   ListTodoIcon,
   ListXIcon,
+  LockOpenIcon,
   type LucideIcon,
   MailIcon,
   MessageCircleIcon,
@@ -53,6 +54,9 @@ import {
   PriorityMark,
   priorityNames,
 } from "./post-issue-panel";
+import { PrivateBadge } from "./private-badge";
+import { usePublication } from "./private-publication";
+import { readableBranch, visibleTo } from "./private-threads";
 import { pauseChannelReads } from "./reading";
 import { Confirm, Filter, Problem, State } from "./ui";
 import { useApp, useCommand, useCopy, useRead } from "./workspace";
@@ -143,7 +147,10 @@ export function PickReaction({
   const live = useRead(c.getThread, { threadId: initial.id });
   const post = live.data?.thread ?? initial;
   const action = useReaction(post, true);
-  const blocked = unavailable(live.error) || !!post.deletedAt || post.isPrivate;
+  const blocked =
+    unavailable(live.error) ||
+    !!post.deletedAt ||
+    (post.isPrivate && post.authorId !== ui.me.member.id);
   useEffect(() => {
     const node = action.picker.current;
     if (blocked && node?.isConnected && !node.closest("[hidden]")) ui.close();
@@ -269,12 +276,6 @@ function Delete({ post }: { post: Thread }) {
   const task = useDeleteThread(),
     ui = useApp();
   const accepted = useRef(false);
-  const detail = useRead(c.getThread, { threadId: post.id }, false);
-  const isRoot = ui.route.kind === "thread" && ui.route.id === post.id;
-  const privateReplies =
-    isRoot && detail.data?.thread.id === post.id
-      ? (detail.data.visiblePrivateDirectReplies ?? 0)
-      : 0;
   useEffect(() => {
     const row = postElement(post.id);
     if (!row) return;
@@ -300,7 +301,7 @@ function Delete({ post }: { post: Thread }) {
         description={deleteDescription(
           {
             body: post.body,
-            replyCount: Math.max(0, post.replyCount - privateReplies),
+            replyCount: post.replyCount,
           },
           ui.api.origin,
         )}
@@ -342,6 +343,7 @@ function MakeIssue({ post, projectId }: { post: Thread; projectId?: string }) {
   return (
     <>
       <IssueSettings
+        privatePost={post.isPrivate}
         apply={(issue) => {
           if (issue)
             action.send(
@@ -376,10 +378,7 @@ function useIssueActions(
   const ui = useApp();
   const detail = useRead(issueCommands.get, { threadId }, enabled);
   const issue =
-    enabled &&
-    detail.isSuccess &&
-    !detail.data.isPrivate &&
-    detail.data.threadId === threadId
+    enabled && detail.isSuccess && detail.data.threadId === threadId
       ? detail.data
       : undefined;
   const projects = useRead(projectCommands.list, {}, !!issue, "files");
@@ -548,12 +547,16 @@ export function useMessageMenu(
   const threadId = post.id,
     input = { threadId };
   const link = threadUrl(ui.api.origin, post.id);
-  const active = !post.isPrivate && !post.deletedAt && post.type !== "activity";
+  const active =
+    visibleTo(post, ui.me.member.id) &&
+    !post.deletedAt &&
+    post.type !== "activity";
   const writable =
     active &&
     !channel?.archived &&
     (post.subChannel?.canPost ?? channel?.canPost) === true;
   const own = writable && canEdit(post, ui.me.member.id);
+  const publication = usePublication(post, writable);
   // Project access is independent of the channel's posting grant.
   const actions = useIssueActions(
     threadId,
@@ -596,11 +599,17 @@ export function useMessageMenu(
       title: "Share",
       icon: SendIcon,
       image: "paperplane",
-      run: () =>
+      disabled: post.isPrivate,
+      subtitle: post.isPrivate
+        ? "Make this thread public to share it."
+        : "To a channel or DM",
+      run: () => {
+        if (post.isPrivate) return;
         ui.show("Share thread", <MessageShareDialog post={post} />, {
           large: true,
           fullScreen: ui.api.platform === "android",
-        }),
+        });
+      },
     });
   const copyLink: PostCommand = {
     title: "Copy link",
@@ -696,6 +705,13 @@ export function useMessageMenu(
         } else ui.show("Edit message", <EditFallback post={post} />);
       },
     });
+  if (publication)
+    edit.push({
+      title: "Make public",
+      icon: LockOpenIcon,
+      image: "lock.open",
+      ...publication,
+    });
   if (issue && (!issueIdentifier || issueIdentifier === issue.identifier)) {
     const title = `Issue ${issue.identifier}`;
     edit.push({
@@ -731,13 +747,15 @@ export function useMessageMenu(
   // Keep Edit beside the quick actions and destructive actions separate.
   const related =
     appleUI && parent && own ? [[...context, ...edit]] : [context, edit];
-  const sections = [replyEdit, status, links, ...related, remove].filter(
-    (group) => group.length,
-  );
+  const sections = (
+    post.isPrivate
+      ? [links, [...context, ...status], [...replyEdit, ...edit, ...remove]]
+      : [replyEdit, status, links, ...related, remove]
+  ).filter((group) => group.length);
   let nativeGroups: MenuEntry[][] = [main, ...sections].filter(
     (group) => group.length,
   );
-  if (appleUI && active) {
+  if (appleUI && active && !post.isPrivate) {
     const palette: MenuEntry[] = (writable ? recent() : [])
       .slice(0, 3)
       .map((emoji) => ({
@@ -790,6 +808,17 @@ export function PostActions({
 }) {
   const ui = useApp();
   const [expanded, expand] = useState(false);
+  const current = useRead(c.getThread, { threadId: post.id }, post.isPrivate);
+  const revoked =
+    post.isPrivate &&
+    (unavailable(current.error) ||
+      (!!current.data &&
+        (!readableBranch(current.data, ui.me.member.id) ||
+          current.data.thread.deletedAt ||
+          !current.data.thread.isPrivate)));
+  useEffect(() => {
+    if (revoked) ui.close();
+  }, [revoked, ui.close]);
   const menu = useMessageMenu(
     post,
     channel,
@@ -799,6 +828,7 @@ export function PostActions({
     onEdit,
   );
   const when = post.publishedAt ?? post.createdAt;
+  if (revoked) return null;
   return (
     <div className="m-message-menu" data-expanded={expanded || undefined}>
       <div className="m-message-excerpt" aria-hidden>
@@ -812,6 +842,7 @@ export function PostActions({
                 minute: "2-digit",
               })}
             </time>
+            {post.isPrivate && <PrivateBadge />}
           </b>
           <span>{messageExcerpt(post.body, ui.api.origin)}</span>
         </div>
@@ -832,12 +863,17 @@ export function PostActions({
           </fieldset>
         )}
         <div className="m-message-tiles">
-          {menu.main.map(({ title, icon: Icon, run }) => (
+          {menu.main.map(({ title, icon: Icon, disabled, run }) => (
             <button
               type="button"
               key={title}
               onClick={run}
-              disabled={menu.pending}
+              disabled={menu.pending || disabled}
+              aria-description={
+                title === "Share" && disabled
+                  ? "Make this thread public to share it."
+                  : undefined
+              }
               aria-label={
                 title === "Share" ? "Share to a channel or DM" : undefined
               }
@@ -847,19 +883,32 @@ export function PostActions({
             </button>
           ))}
         </div>
+        {post.isPrivate && menu.main.some((item) => item.title === "Share") && (
+          <p className="private-share-reason">
+            Make this thread public to share it.
+          </p>
+        )}
         <Problem error={menu.error} />
         {menu.sections.map((group, index) => (
           <div key={group[0]?.title}>
             {index > 0 && <div className="f-menu-sep" />}
             {group.map(
-              ({ title, subtitle, icon: Icon, children, destructive, run }) => (
+              ({
+                title,
+                subtitle,
+                icon: Icon,
+                children,
+                destructive,
+                disabled,
+                run,
+              }) => (
                 <button
                   type="button"
                   className="f-menu-row"
                   key={title}
                   data-danger={destructive || undefined}
                   aria-haspopup={children ? "dialog" : undefined}
-                  disabled={menu.pending}
+                  disabled={menu.pending || disabled}
                   onClick={run}
                 >
                   <Icon size={20} strokeWidth={1.75} aria-hidden />

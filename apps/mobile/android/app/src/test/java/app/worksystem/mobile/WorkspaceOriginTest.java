@@ -22,11 +22,15 @@ public class WorkspaceOriginTest {
         assertEquals("https://server.test", WorkspaceOrigin.validate("https://server.test", false));
     }
 
-    @Test public void publicPostsOnly() {
-        assertTrue(WorkspaceOrigin.mobilePost("public", false, false));
-        assertFalse(WorkspaceOrigin.mobilePost("private", false, false));
-        assertFalse(WorkspaceOrigin.mobilePost("public", true, false));
-        assertFalse(WorkspaceOrigin.mobilePost("public", false, true));
+    @Test public void privatePostsCannotMirrorOrPublishPullChanges() {
+        assertTrue(WorkspaceOrigin.mobilePost("public", false, false, false));
+        assertTrue(WorkspaceOrigin.mobilePost("private", false, false, false));
+        assertFalse(WorkspaceOrigin.mobilePost("private", true, false, false));
+        assertFalse(WorkspaceOrigin.mobilePost("private", false, true, false));
+        assertFalse(WorkspaceOrigin.mobilePost("private", false, false, true));
+        assertFalse(WorkspaceOrigin.mobilePost("unknown", false, false, false));
+        assertFalse(WorkspaceOrigin.mobilePost("public", false, true, false));
+        assertFalse(WorkspaceOrigin.mobilePost("public", false, false, true));
     }
 
     @Test public void issueEditsNeverConfirmPullChanges() {

@@ -35,6 +35,7 @@ export const draft = z.object({
   body: z.string().max(100000).default(""),
   id: z.uuid().optional(),
   mirror: z.boolean().default(false),
+  isPrivate: z.boolean().optional(),
   mentions: z.array(selectedFileMention).default([]),
   files: z
     .array(
@@ -69,7 +70,7 @@ const delivery = z.object({
   parentThreadId: z.string().optional(),
   expectedMemberId: z.string(),
   expectedWorkspaceId: z.string(),
-  visibility: z.literal("public"),
+  visibility: z.enum(["public", "private"]),
 });
 export type Delivery = z.output<typeof delivery>;
 export type Attempt = { request: Delivery; error?: string; queuedAt?: number };
@@ -111,6 +112,32 @@ export function prepareDrafts() {
 export function loadDraft(key: string) {
   return memory.get(key) ?? draft.parse({});
 }
+// Only IDs leave the draft store for a publication preview. Recheck
+// ancestry with the signed-in session before mentioning pending replies.
+export function pendingParents(origin: string, me: Session, channelId: string) {
+  const parents = new Set<string>();
+  for (const [key, value] of memory) {
+    if (
+      !value.body &&
+      !value.files.length &&
+      !value.issue &&
+      !outbox(key).length
+    )
+      continue;
+    try {
+      const parsed: unknown = JSON.parse(key);
+      const parent = Array.isArray(parsed) ? parsed[5] : undefined;
+      if (
+        typeof parent === "string" &&
+        key === draftKey(origin, me, channelId, parent)
+      )
+        parents.add(parent);
+    } catch {
+      /* A legacy key cannot establish a parent. */
+    }
+  }
+  return parents;
+}
 export function outbox(key: string) {
   return outboxes.get(key) ?? emptyBox;
 }
@@ -127,6 +154,7 @@ export function saveDraft(key: string, state: Draft) {
     !state.files.length &&
     !state.issue &&
     !state.mirror &&
+    !state.isPrivate &&
     !pending.length;
   if (empty) memory.delete(key);
   else memory.set(key, state);
