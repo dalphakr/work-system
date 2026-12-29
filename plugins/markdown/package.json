@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "check": "tsc -p tsconfig.json && biome check package.json plugin.json tsconfig.json build.mjs block-transfer.ts block-transfer.test.mjs asset-operations.ts asset-operations.test.mjs bridge.ts comment-surface.tsx comments.ts comments.test.mjs document-query.tsx file-resource.ts file-position.ts file-position.test.mjs file-sync.ts file-sync.test.mjs file-transition.ts file-transition.test.mjs global-resource.ts global-resource.test.mjs global.tsx picker.ts picker.test.mjs project-markdown.ts references.tsx tablet.tsx viewer.tsx viewer.css && pnpm test",
-    "test": "node --disable-warning=ExperimentalWarning --experimental-transform-types --test --test-concurrency=1 block-transfer.test.mjs asset-operations.test.mjs comments.test.mjs file-position.test.mjs file-sync.test.mjs file-transition.test.mjs global-resource.test.mjs picker.test.mjs"
+    "check": "tsc -p tsconfig.json && biome check package.json plugin.json tsconfig.json build.mjs block-transfer.ts block-transfer.test.mjs asset-operations.ts asset-operations.test.mjs bridge.ts bridge.test.mjs comment-surface.tsx comments.ts comments.test.mjs document-query.tsx file-resource.ts file-position.ts file-position.test.mjs file-sync.ts file-sync.test.mjs file-transition.ts file-transition.test.mjs global-resource.ts global-resource.test.mjs global.tsx picker.ts picker.test.mjs project-markdown.ts references.tsx tablet.tsx viewer.tsx viewer.css && pnpm test",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-transform-types --test --test-concurrency=1 block-transfer.test.mjs asset-operations.test.mjs bridge.test.mjs comments.test.mjs file-position.test.mjs file-sync.test.mjs file-transition.test.mjs global-resource.test.mjs picker.test.mjs"
   },
   "dependencies": {
     "@noble/hashes": "2.4.0",

@@ -15,6 +15,16 @@ const packet = z.object({
     .optional(),
 });
 const commandError = z.object({ code: z.string() });
+const tabletReader = z.object({
+  hostContext: z.object({
+    "work-system/context": z.object({ readerLayout: z.literal("ipad") }),
+  }),
+});
+const reads = new Set([
+  "resources/read",
+  "work-system/resources/readWithDraft",
+  "work-system/resources/readDraft",
+]);
 
 export class HostError extends Error {
   readonly code: string;
@@ -31,6 +41,7 @@ export function connectHost(
 ) {
   const peer = window.parent;
   let origin: string | undefined;
+  let onTablet = false;
   let nextId = 0;
   let disposed = false;
   const pending = new Map<
@@ -64,11 +75,14 @@ export function connectHost(
         reject(reason);
       };
       const abort = () => fail(signal?.reason);
+      // A tablet read can span a fresh access check, a security-scoped
+      // working copy and a recoverable draft. Allow the host's startup
+      // window for that single read. Do not retry or extend mutations.
       const timer = signal
         ? undefined
         : setTimeout(
             () => fail(new Error("The file host did not respond.")),
-            10_000,
+            onTablet && reads.has(method) ? 30_000 : 10_000,
           );
       function cleanup() {
         clearTimeout(timer);
@@ -114,8 +128,10 @@ export function connectHost(
     if (typeof id !== "number") return;
     const call = pending.get(id);
     if (!call) return;
-    if (call.method === "ui/initialize" && result && !error)
+    if (call.method === "ui/initialize" && result && !error) {
       origin = event.origin;
+      onTablet = tabletReader.safeParse(result).success;
+    }
     call.cleanup();
     pending.delete(id);
     if (error) call.reject(new HostError(error));
