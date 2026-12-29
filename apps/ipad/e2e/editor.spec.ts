@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
 import { test } from "../../mobile/e2e/samples";
 import { connect, tablet } from "./host";
+import { coldMonaco } from "./monaco";
 
 test.skip(
   !process.env.PAD_TEST_HOST || !process.env.WORK_SYSTEM_REFERENCE_PACKAGES,
@@ -163,21 +164,7 @@ test("Markdown edits, keyboard and disk conflict recovery", async ({
     // Switch the same preview from Markdown to another real built-in.
     await open(page, "src");
     await open(page, "src/stats.ts");
-    await expect(
-      header(page).getByRole("button", { name: "stats.ts", exact: true }),
-    ).toBeVisible({ timeout: 14000 });
-    await expect(
-      page.locator('[data-slot="plugin-view"]:visible'),
-    ).toHaveAttribute("data-state", "ready", { timeout: 12000 });
-    const active = page
-      .frameLocator('iframe[title="stats.ts"]:visible')
-      .frameLocator('iframe[title="Plugin content"]');
-    const line = active.locator(".monaco-editor .view-line").first();
-    // The preview replaces both opaque frames. Resolve the current guest on
-    // each probe, then verify the new editor by writing to the second file.
-    await expect
-      .poll(() => line.isVisible().catch(() => false), { timeout: 12000 })
-      .toBe(true);
+    const { line } = await coldMonaco(page);
     const recovered = await readFile(file, "utf8");
     await line.tap();
     await page.keyboard.insertText("/* forecast */");
@@ -257,10 +244,9 @@ test("Text Editor accepts taps, persists edits and opens Find", async ({
     await signedIn(page, scenario);
     await open(page, "src");
     await open(page, "src/stats.ts");
-    const code = guest(page).locator('[data-slot="file-text"] .monaco-editor');
-    await expect(code).toBeVisible({ timeout: 13000 });
+    const { code, line } = await coldMonaco(page);
     await capture(page, "text");
-    await code.locator(".view-line").first().tap();
+    await line.tap();
     await page.keyboard.insertText("annual");
     await expect
       .poll(

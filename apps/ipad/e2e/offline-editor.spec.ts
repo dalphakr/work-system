@@ -6,6 +6,7 @@ import { expect, type Page, type Request } from "@playwright/test";
 import { managementCommands } from "@work-system/protocol/projects";
 import { test } from "../../mobile/e2e/samples";
 import { connect, tablet } from "./host";
+import { coldMonaco } from "./monaco";
 
 test.skip(
   !process.env.PAD_TEST_HOST || !process.env.WORK_SYSTEM_REFERENCE_PACKAGES,
@@ -338,7 +339,7 @@ test("a downloaded Text Editor reopens offline, saves a Unicode edit, and a PDF 
       .tap();
     await open("src");
     await open("src/stats.ts");
-    await ready("stats.ts", first);
+    await coldMonaco(page);
     console.log("Opened Text Editor online.");
     await open("assets");
     await open("assets/Campaign.pdf");
@@ -470,14 +471,21 @@ test("a cold Media view uses native ranges offline and renews its ticket on reco
     console.log(
       "An online SVG view renewed under a separate offline ticket identity.",
     );
-    await page.evaluate(() => {
+    // The outgoing shell saves its layout on pagehide. Clear storage on
+    // arrival so restoring Cover.svg cannot auto-expand assets during a tap.
+    await page.addInitScript(() => {
+      if (window !== window.top || location.search !== "?cold-media") return;
       sessionStorage.clear();
       localStorage.clear();
     });
     await page.goto(`${host.origin}/?cold-media`);
     await expect(projectFiles).toBeVisible({ timeout: 16000 });
-    if (!(await row("assets").isVisible())) await projectFiles.tap();
-    if (!(await row(mediaPath).isVisible())) await row("assets").tap();
+    await projectFiles.tap();
+    await expect(row("assets")).toHaveAttribute("aria-expanded", "false", {
+      timeout: 15000,
+    });
+    await row("assets").tap();
+    await expect(row(mediaPath)).toBeVisible({ timeout: 15000 });
     const [ticket] = await Promise.all([issued(true), row(mediaPath).tap()]);
     expect(ticket.status()).toBe(200);
     const fields = ticket.request().postDataJSON();
