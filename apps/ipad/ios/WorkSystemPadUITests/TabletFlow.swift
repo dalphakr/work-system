@@ -26,9 +26,15 @@ import XCTest
 
     private enum Failure: Error { case unavailable }
 
-    private func enter(_ value: String, in field: XCUIElement) {
+    // Cold WebKit can deliver the tail of a typing event after typeText
+    // returns. Keep focus until the visible address is complete. Never
+    // append to a partial field or resubmit credentials on a timeout.
+    private func enterAddress(_ value: String, in field: XCUIElement) throws {
         field.tap()
+        try wait(app.keyboards.firstMatch, "Address keyboard")
         field.typeText(value)
+        let filled = web.textFields.matching(NSPredicate(format:"value == %@", value)).firstMatch
+        try wait(filled, "Complete address", 15)
     }
 
     private func label(_ text: String) -> XCUIElement {
@@ -60,13 +66,20 @@ import XCTest
         app.launch()
         let server = try wait(web.textFields.firstMatch, "server address",45)
         capture("01 Connect")
-        enter(address, in:server)
+        try enterAddress(address, in:server)
         try wait(web.buttons["Continue"].firstMatch, "Continue").tap()
         try wait(app.alerts.firstMatch.buttons["Continue"].firstMatch,"Confirm local address").tap()
         let secure = try wait(web.secureTextFields.firstMatch,"Sign in",45)
         capture("02 Account")
-        enter(account, in:try wait(web.textFields.firstMatch,"Email"))
-        enter(password, in:secure)
+        try enterAddress(account, in:try wait(web.textFields.firstMatch,"Email"))
+        secure.tap()
+        try wait(app.keyboards.firstMatch, "Password keyboard")
+        secure.typeText(password)
+        let ready = Date(timeIntervalSinceNow:10)
+        while (secure.value as? String ?? "").isEmpty && Date() < ready {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow:0.2))
+        }
+        XCTAssertFalse((secure.value as? String ?? "").isEmpty, "Password present before submitting")
         try wait(web.buttons["Sign in"].firstMatch,"Sign in button").tap()
         let channel = label("discussion")
         try wait(channel,"Project channel",60)
