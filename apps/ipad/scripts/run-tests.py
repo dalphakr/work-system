@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import plistlib
 import subprocess
+import sys
 
 products = Path(os.environ["PAD_DERIVED"]) / "Build" / "Products"
 plan = next(products.glob("WorkSystemPad_*.xctestrun"))
@@ -22,10 +23,28 @@ for target in targets:
 local = plan.with_name("PadIntegration.xctestrun")
 try:
     local.write_bytes(plistlib.dumps(configuration))
-    subprocess.run([
+    device = os.environ["PAD_SIMULATOR_ID"]
+    # XCUIDevice can acknowledge a change while the simulator scene stays
+    # light. Drive the disposable simulator itself, then check the actual
+    # rendered panes in XCTest. Only the two literal modes are accepted.
+    def apply_appearance(mode):
+        subprocess.run(["xcrun", "simctl", "ui", device, "appearance", mode], check=True)
+
+    apply_appearance("light")
+    args = [
         "xcodebuild", "test-without-building", "-xctestrun", str(local),
-        "-destination", "platform=iOS Simulator,id=" + os.environ["PAD_SIMULATOR_ID"],
+        "-destination", "platform=iOS Simulator,id=" + device,
         "-parallel-testing-enabled", "NO", "-resultBundlePath", os.environ["PAD_RESULTS"],
-    ], check=True)
+    ]
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        for line in process.stdout:
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+            if line.rstrip().endswith(b"PAD_TEST_DARK"):
+                apply_appearance("dark")
+            elif line.rstrip().endswith(b"PAD_TEST_LIGHT"):
+                apply_appearance("light")
+        if code := process.wait():
+            raise subprocess.CalledProcessError(code, args)
 finally:
     local.unlink(missing_ok=True)

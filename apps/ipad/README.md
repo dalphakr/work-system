@@ -50,7 +50,7 @@ open apps/ipad/ios/WorkSystemPad.xcodeproj
 
 Select the **WorkSystemPad** scheme and an iPad destination. For hardware, choose your signing team and a suitable bundle identifier. The Xcode build phase builds the client resources. Set `WORK_SYSTEM_IPAD_PREBUILT=1` only when reusing a fresh local bundle.
 
-For the installed-app test, run `pnpm exec playwright install chromium` and `bash apps/ipad/scripts/simulator.sh`. The [iPad workflow](../../.github/workflows/ipad.yml) creates an isolated workspace and simulator. Its simulator archive is for Simulator. The unsigned device archive requires provisioning and signing.
+For the installed-app test, run `pnpm exec playwright install chromium` and `bash apps/ipad/scripts/simulator.sh`. The [iPad workflow](../../.github/workflows/ipad.yml) creates an isolated workspace and a fresh iPad simulator. It checks private replies and the restored conversation in both appearances, follows a link to a table, then selects a local repository through Files. After the app commits one of two changes, the test reopens the working copy, edits Markdown and checks the files and Git history on disk. It never pushes the test repository. Use the simulator archive in Simulator. The unsigned device archive requires provisioning and signing.
 
 ## Test the device services
 

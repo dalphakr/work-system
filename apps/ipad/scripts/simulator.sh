@@ -31,6 +31,7 @@ print(options[-1]["identifier"])
 device=$(xcrun simctl create "Work System iPad QA" "$tablet" "$runtime")
 export PAD_SIMULATOR_ID="$device"
 xcrun simctl boot "$device"
+source apps/ipad/scripts/test-editors.sh "$base"
 bash apps/ipad/scripts/prepare-client.sh
 common=(-project apps/ipad/ios/WorkSystemPad.xcodeproj -scheme WorkSystemPad -derivedDataPath "$PAD_DERIVED" WORK_SYSTEM_IPAD_PREBUILT=1)
 xcodebuild "${common[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$device" build-for-testing
@@ -45,4 +46,40 @@ test -s "$release/dist/Legal/notices.txt"
 ditto -c -k --keepParent "$release" "$evidence/Work-System-iPad-Device-Unsigned.zip"
 xcrun simctl bootstatus "$device"
 xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3
+
+# Use a new, local-only working copy in this simulator. Its remote name
+# identifies the repository in the test workspace. Nothing is pushed.
+xcrun simctl install "$device" "$bundle"
+data=$(xcrun simctl get_app_container "$device" app.work-system.ipad data)
+case "$data" in
+  */"$device"/data/Containers/Data/Application/*) ;;
+  *) echo "Could not locate the isolated simulator container"; exit 1;;
+esac
+mkdir -p "$data/Documents"
+project="$data/Documents/Campaign"
+mkdir "$project"
+git -C "$project" init --initial-branch=main
+git -C "$project" remote add origin https://github.com/project-flow/fixture.git
+printf '# Campaign notes\n\nReview the June budget with the design team.\n\n## Channels\n\n- Search\n- Email\n\n서울 캠페인\n' > "$project/README.md"
+printf 'Newly linked\n' > "$project/draft.md"
+git -C "$project" add -- README.md draft.md
+git -C "$project" -c core.hooksPath=/dev/null -c commit.gpgSign=false -c user.name=Editor -c user.email=editor@example.test commit -m 'docs: start the campaign notes'
+git -C "$project" update-ref refs/remotes/origin/main HEAD
+printf 'Working on it\n' >> "$project/draft.md"
+printf '\nDelivery in June\n' >> "$project/README.md"
+
 pnpm exec playwright test --config apps/ipad/playwright.config.ts simulator.spec.ts --project=chromium
+
+# An app update can change the simulator's data container path.
+data=$(xcrun simctl get_app_container "$device" app.work-system.ipad data)
+project="$data/Documents/Campaign"
+test "$(git -C "$project" rev-list --count HEAD)" = 2
+test "$(git -C "$project" diff --name-only HEAD^ HEAD)" = README.md
+test "$(git -C "$project" rev-parse HEAD^)" = "$(git -C "$project" rev-parse origin/main)"
+committed=$(git -C "$project" show HEAD:README.md)
+grep -Fq "Delivery in June" <<< "$committed"
+grep -Fiq "updated" "$project/README.md"
+grep -Fq "Working on it" "$project/draft.md"
+test "$(git -C "$project" diff --name-only HEAD)" = "$(printf 'README.md\ndraft.md')"
+git -C "$project" fsck --no-dangling
+echo "The selected commit, the second local edit and the unstaged draft are present in Files."

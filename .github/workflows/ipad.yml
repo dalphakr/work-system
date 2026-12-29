@@ -40,6 +40,10 @@ jobs:
           bash apps/ipad/test/disk/run.sh
           bash apps/ipad/test/notice/run.sh
           bash apps/ipad/test/links/run.sh
+      - name: Prepare the same built-in editors for both test environments
+        run: |
+          source apps/ipad/scripts/test-editors.sh "$RUNNER_TEMP"
+          echo "WORK_SYSTEM_REFERENCE_PACKAGES=$WORK_SYSTEM_REFERENCE_PACKAGES" >> "$GITHUB_ENV"
       - name: Build iPad targets and verify the installed app
         run: bash apps/ipad/scripts/simulator.sh
         env:
@@ -59,3 +63,5 @@ jobs:
             ${{ runner.temp }}/ipad-artifacts/attachments/manifest.json
       - name: Exercise the tablet workspace against an isolated server and Git remote
         run: bash apps/ipad/scripts/test-workspace.sh
+        env:
+          WORK_SYSTEM_IPAD_PREBUILT: "1"

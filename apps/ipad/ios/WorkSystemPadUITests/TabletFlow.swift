@@ -17,7 +17,7 @@ import XCTest
     // In portrait the channel and thread occupy opposite halves of the screen.
     // Confirm the backgrounds of both in the same frame we keep as evidence.
     private func captureAppearance(_ name: String, dark: Bool) throws {
-        let end = Date(timeIntervalSinceNow:12)
+        let end = Date(timeIntervalSinceNow:24)
         var brightness = [Int]()
         repeat {
             let shot = XCUIScreen.main.screenshot()
@@ -101,9 +101,6 @@ import XCTest
         XCTAssertTrue(address.hasPrefix("http://127.0.0.1:"))
         let account = try XCTUnwrap(env["PAD_EMAIL"])
         let password = try XCTUnwrap(env["PAD_PASSWORD"])
-        let originalAppearance = XCUIDevice.shared.appearance
-        defer { XCUIDevice.shared.appearance = originalAppearance }
-        XCUIDevice.shared.appearance = .light
         XCUIDevice.shared.orientation = .landscapeLeft
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -178,12 +175,12 @@ import XCTest
         try wait(label("1 private thread"), "Private disclosure").tap()
         XCTAssertTrue(own.waitForNonExistence(timeout:6))
         capture("11 Folded reply")
-        XCUIDevice.shared.appearance = .dark
+        NSLog("PAD_TEST_DARK")
         try reading("11 Dark while open", source:source, reply:reply, dark:true)
         app.terminate()
         app.launch()
         try reading("12 Restored in dark mode", source:source, reply:reply, dark:true)
-        XCUIDevice.shared.appearance = .light
+        NSLog("PAD_TEST_LIGHT")
         try reading("12 Back to light", source:source, reply:reply, dark:false)
 
         // Exercise the same scheme as the Open Work System button on a
@@ -200,5 +197,82 @@ import XCTest
         try wait(label("Insert row into orders"), "Edit the linked table")
         capture("14 Insert row")
         try wait(web.buttons["Cancel"].firstMatch, "Leave the sample data unchanged").tap()
+        try verifyWorkingCopy()
+    }
+
+    // Exercise the Files app's real folder picker and persisted bookmark.
+    // The shell script independently verifies the resulting Git history.
+    private func verifyWorkingCopy() throws {
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:8))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let files = web.buttons["Project Files"].firstMatch
+        try wait(files,"Project Files",45).tap()
+        let git = web.buttons["Git"].firstMatch
+        try wait(git, "Git project action").tap()
+        try wait(label("Link local folder"), "Link local folder").tap()
+        try wait(label("Choose existing folder"), "Existing checkout").tap()
+        let picker = try wait(web.buttons["Choose folder"].firstMatch, "Choose folder")
+        XCTAssertTrue(picker.wait(for:\.isEnabled,toEqual:true,timeout:6))
+        capture("15 Use a working copy")
+        picker.tap()
+        let elements = app.descendants(matching:.any)
+        let project = elements.matching(NSPredicate(format:"label BEGINSWITH[c] %@", "Campaign")).firstMatch
+        if !project.waitForExistence(timeout:7) {
+            let welcome = app.buttons["Continue"].firstMatch
+            if welcome.exists && welcome.isHittable { welcome.tap() }
+            for section in ["Browse", "On My iPad", "Work System"] {
+                if project.exists { break }
+                let destination = elements.matching(NSPredicate(format:"label == %@",section)).firstMatch
+                if destination.waitForExistence(timeout:3) && destination.isHittable { destination.tap() }
+            }
+        }
+        try wait(project, "Campaign folder", 16)
+        capture("16 On My iPad")
+        project.tap()
+        let open = app.buttons.matching(NSPredicate(format:"label IN %@ AND enabled == true", ["Open", "Choose", "Done", "Select Folder"])).firstMatch
+        try wait(open,"Accept folder",12)
+        capture("18 Select a local folder")
+        open.tap()
+        let accept = web.buttons["Link folder"].firstMatch
+        try wait(accept, "Link confirmed path")
+        XCTAssertTrue(accept.wait(for:\.isEnabled,toEqual:true,timeout:20))
+        capture("19 Granted folder")
+        accept.tap()
+        try wait(label("Switch branch, main"),"Local Git status",45)
+        let chosen = try wait(label("Stage README.md"), "Stage the README")
+        capture("20 Local changes")
+        chosen.tap()
+        let hint = "Describe the selected changes"
+        let message = web.textViews.matching(NSPredicate(
+            format:"label IN %@ OR value == %@ OR placeholderValue == %@",
+            ["Commit message", hint], hint, hint)).firstMatch
+        let text = try wait(message, "Commit message")
+        text.tap()
+        try wait(app.keyboards.firstMatch, "Commit keyboard")
+        text.typeText("docs: confirm the June schedule")
+        let commit = try wait(web.buttons["Commit"].firstMatch,"Record on iPad")
+        XCTAssertTrue(commit.wait(for:\.isEnabled, toEqual:true, timeout:15))
+        capture("21 Commit one file")
+        commit.tap()
+        XCTAssertTrue(chosen.waitForNonExistence(timeout:20))
+        try wait(label("Stage draft.md"),"Uncommitted edit remains")
+        capture("22 Local commit")
+        app.terminate()
+        app.launch()
+        try wait(label("Switch branch, main"),"Reopen linked copy",60)
+        try wait(label("Stage draft.md"),"Local draft survived")
+        capture("23 Reopened repository")
+        let row = web.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "README.md")).firstMatch
+        try wait(row, "README in the project sidebar",20).tap()
+        let paragraph = try wait(label("Review the June budget"), "Built-in Markdown document", 55)
+        capture("24 Open Markdown")
+        paragraph.tap()
+        try wait(app.keyboards.firstMatch, "File keyboard")
+        app.typeText("updated ")
+        try wait(label("updated"), "Text in the document")
+        capture("25 Write in Markdown")
+        git.tap()
+        try wait(label("Stage README.md"),"Edit visible in Git",35)
+        capture("26 Edited working copy")
     }
 }
