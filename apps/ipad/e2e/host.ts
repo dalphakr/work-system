@@ -40,9 +40,11 @@ export async function tablet(
         sameSite: "Strict",
       },
     ]);
+    let entrySignals = 0;
     await page.exposeFunction(
       "nativeChannel",
       (message: { action: string }) => {
+        if (message.action === "entryReady") entrySignals++;
         if (message.action === "subscribe" || message.action === "unsubscribe")
           child.stdin.write(JSON.stringify(message) + "\n");
         return true;
@@ -81,6 +83,7 @@ export async function tablet(
     return {
       work,
       origin,
+      entrySignals: () => entrySignals,
       testGitHubForm: () =>
         new Promise<string>((resolve) => {
           received = resolve;

@@ -341,6 +341,12 @@ private final class Phone {
         control("Replies")
     }
 
+    func spacingDiscussion() {
+        discussion()
+        text("Spacing tokens are updated.").tap()
+        control("Replies")
+    }
+
     private func checkpointRequest(_ path: String, timeout: TimeInterval) throws -> URLRequest {
         let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
         let url = try XCTUnwrap(URL(string: endpoint + (path.isEmpty ? "" : "/" + path)))
@@ -979,12 +985,11 @@ final class RecoveryFlow: XCTestCase {
 
     @MainActor
     func test13RestartDuringInterruption() throws {
-        // Leave the multiline draft in the other conversation intact. The
-        // two threads must recover independently across a forced relaunch.
+        // A private draft can survive a previous interrupted test. Exercise
+        // public delivery in another thread without touching that draft.
         let p = Phone(self)
         try p.launch()
-        p.timelineDiscussion()
-        try p.checkpoint("interrupt")
+        p.spacingDiscussion()
 
         let first = "Retry from the phone after a restart."
         let second = "More to come tomorrow."
@@ -993,14 +998,16 @@ final class RecoveryFlow: XCTestCase {
         p.wait(p.app.keyboards.firstMatch, "Reply keyboard")
         field.typeText(first)
         p.waitForDraft(first)
-        p.exact("Send")
+        let send = p.wait(p.web.buttons["Send"].firstMatch, "Public reply ready to send")
+        try p.checkpoint("interrupt")
+        send.tap()
         p.wait(p.button("Try again"), "Retry the interrupted message")
         field.tap()
         field.typeText(second)
         p.waitForDraft(second)
         p.app.terminate()
         try p.launch()
-        p.timelineDiscussion()
+        p.spacingDiscussion()
         p.waitForDraft(second)
         let retry = p.wait(p.web.buttons["Try again"].firstMatch, "Retry restored message")
         XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 8))

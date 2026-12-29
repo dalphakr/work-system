@@ -22,9 +22,22 @@ export function sender(request: APIRequestContext, origin: string) {
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin))
     throw Error("Use an isolated loopback workspace.");
   return async (name: string, body: unknown) => {
-    const response = await request.post(`${origin}/api/commands/${name}`, {
-      data: body,
-    });
+    // The fixture can idle through an entire simulator interaction. Do not
+    // reuse a closing socket or retry a command that might already be stored.
+    const response = await request
+      .post(`${origin}/api/commands/${name}`, {
+        data: body,
+        headers: { Connection: "close" },
+        maxRetries: 0,
+      })
+      .catch((error: unknown) => {
+        // Playwright's call log includes the fixture member's session cookie.
+        const reason =
+          error instanceof Error
+            ? error.message.split("\n")[0]
+            : "Request failed";
+        throw new Error(`${name}: ${reason}`);
+      });
     const value = await response.json();
     if (!response.ok())
       throw Error(
@@ -73,6 +86,7 @@ export interface Scenario {
   channelId: string;
   threadId: string;
   timelineId: string;
+  spacingId: string;
   replyId: string;
   directId: string;
   database: string;
@@ -492,10 +506,12 @@ export const test = base.extend<{ scenario: Scenario }>({
       const timelineId = (
         await message(owner, "Can you review the timeline before Friday?")
       ).id;
-      await message(
-        guest,
-        "Spacing tokens are updated. Dark mode screenshots are in #design-review.",
-      );
+      const spacingId = (
+        await message(
+          guest,
+          "Spacing tokens are updated. Dark mode screenshots are in #design-review.",
+        )
+      ).id;
       const directId = (await owner(chat.openDirect.name, { memberId: peerId }))
         .id;
       await message(guest, "Are we ready for the review?", {
@@ -621,6 +637,7 @@ export const test = base.extend<{ scenario: Scenario }>({
         channelId,
         threadId,
         timelineId,
+        spacingId,
         replyId,
         directId,
         database,

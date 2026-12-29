@@ -252,6 +252,55 @@ test("immutable local snapshots, exact edit replay, fold, stale discard and two 
   assert.deepEqual((await read(original)).changes, []);
 });
 
+test("a cell saved during permission checks refreshes the change list and its branches", async (t) => {
+  const state = fixture(t);
+  await save(original, update(original, "Old", "A"));
+  const pending = await edit(original, [update(original, "A", "B")]);
+  state.server["rdb.get"] = async () => {
+    delete state.server["rdb.get"];
+    await cmd("record", pending);
+    return database(rdb);
+  };
+  const refreshed = await read(original);
+  assert.equal(refreshed.changes[0].version, 2);
+  assert.equal(refreshed.changes[0].after.name.text, "B");
+  assert.equal(state.writeCount, 2);
+
+  state.server["rdb.list"] = async () => {
+    delete state.server["rdb.list"];
+    await save(issue, insert(issue, "Added on issue"));
+    return { rdbs: [database(rdb)] };
+  };
+  const { branches } = await cmd("listBranches", identity);
+  assert.deepEqual(
+    branches.map((item) => item.branch).sort(),
+    ["original", branch].sort(),
+  );
+  assert.equal(state.writeCount, 3);
+});
+
+test("refreshing a moving snapshot rechecks access once and never replays an edit", async (t) => {
+  const state = fixture(t);
+  await save(original, update(original, "Old", "A"));
+  const pending = await edit(original, [update(original, "A", "B")]);
+  state.server["rdb.get"] = async () => {
+    delete state.server["rdb.get"];
+    await cmd("record", pending);
+    state.server["rdb.get"] = () => refusal("forbidden");
+    return database(rdb);
+  };
+  await assert.rejects(read(original), { code: "forbidden" });
+  let checks = 0;
+  state.server["rdb.get"] = () => {
+    ++checks;
+    state.revision = String(Number(state.revision) + 1);
+    return database(rdb);
+  };
+  await assert.rejects(read(original), { code: "conflict" });
+  assert.equal(checks, 2);
+  assert.equal(state.writeCount, 2);
+});
+
 test("a schema, table and dependent row bind to this batch and travel together to a data PR", async (t) => {
   const state = fixture(t);
   const ref = () => ({ id: id(), version: 1, targetId: id() });

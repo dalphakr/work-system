@@ -334,7 +334,7 @@ test("a registration moved during confirmation cannot inherit a stale link and p
   assert.equal(calls.length, 2);
 });
 
-test("a failed selection preserves active requests and a committed change retires both transports", async (t) => {
+async function sessionHost(t) {
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
     mode: "ipad",
@@ -355,6 +355,60 @@ test("a failed selection preserves active requests and a committed change retire
   );
   globalThis.window = Object.assign(new EventTarget(), { clearTimeout });
   globalThis.document = new EventTarget();
+  const bridge = install({ manage() {}, changed() {}, add() {} });
+  t.after(() => {
+    bridge.stop();
+    delete globalThis.window;
+    delete globalThis.document;
+  });
+  return { bridge, requestCommand, tabletRequest, visibleReadSignal };
+}
+
+test("reload pauses new requests, but an editor veto and a cached return preserve the document", async (t) => {
+  const { requestCommand, tabletRequest } = await sessionHost(t);
+  class Navigation extends Event {
+    get isTrusted() {
+      return true;
+    }
+  }
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (path, { signal }) => {
+    sent.push({ path, signal });
+    return Response.json({ value: {} });
+  });
+  window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  await tabletRequest("checkout", {});
+  const pending = requestCommand("projects.list", {});
+  const exit = new Navigation("beforeunload", { cancelable: true });
+  window.dispatchEvent(exit);
+  await assert.rejects(pending, { name: "AbortError" });
+  await assert.rejects(tabletRequest("checkout", {}), { name: "AbortError" });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].signal.aborted, false);
+
+  exit.preventDefault();
+  await requestCommand("projects.get", {});
+  window.dispatchEvent(new Navigation("beforeunload"));
+  window.dispatchEvent(
+    Object.assign(new Event("pagehide"), { persisted: true }),
+  );
+  window.dispatchEvent(new Event("pageshow"));
+  await tabletRequest("journal", {});
+  assert.deepEqual(
+    sent.map((entry) => entry.path),
+    ["/__ipad/checkout", "/api/commands/projects.get", "/__ipad/journal"],
+  );
+  window.dispatchEvent(new Event("pagehide"));
+  assert.ok(sent.every((entry) => entry.signal.aborted));
+  await assert.rejects(requestCommand("projects.list", {}), {
+    name: "AbortError",
+  });
+  assert.equal(sent.length, 3);
+});
+
+test("a failed selection preserves active requests and a committed change retires both transports", async (t) => {
+  const { bridge, requestCommand, tabletRequest, visibleReadSignal } =
+    await sessionHost(t);
   const sent = new Map();
   let refuse = true;
   t.mock.method(globalThis, "fetch", async (path, { signal }) => {
@@ -372,12 +426,6 @@ test("a failed selection preserves active requests and a committed change retire
     }
     sent.set(path, signal);
     return Response.json({ value: {} });
-  });
-  const bridge = install({ manage() {}, changed() {}, add() {} });
-  t.after(() => {
-    bridge.stop();
-    delete globalThis.window;
-    delete globalThis.document;
   });
   await bridge.refresh();
   const caller = new AbortController();

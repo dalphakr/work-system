@@ -83,6 +83,49 @@ async function capture(page: Page, info: TestInfo, name: string) {
   });
 }
 
+test("a mounted server form releases the native opening view even if WebKit stops drawing frames", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    let next = 0;
+    const pending = new Map<number, FrameRequestCallback>();
+    const request = window.requestAnimationFrame.bind(window);
+    const cancel = window.cancelAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => {
+      pending.set(++next, callback);
+      return next;
+    };
+    window.cancelAnimationFrame = (id) => {
+      pending.delete(id);
+    };
+    window.addEventListener(
+      "resume-frames",
+      () => {
+        window.requestAnimationFrame = request;
+        window.cancelAnimationFrame = cancel;
+        for (const callback of pending.values()) request(callback);
+        pending.clear();
+      },
+      { once: true },
+    );
+  });
+  const host = await tablet(page);
+  try {
+    await expect(page.getByLabel("Server address")).toBeAttached();
+    await expect.poll(host.entrySignals).toBe(1);
+    await page.evaluate(async () => {
+      window.dispatchEvent(new Event("resume-frames"));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    });
+    expect(host.entrySignals()).toBe(1);
+    await expect(page.getByLabel("Server address")).toBeVisible();
+  } finally {
+    await host.close();
+  }
+});
+
 test("an unreadable list can be retried before adding the first workspace", async ({
   page,
 }, info) => {

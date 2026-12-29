@@ -9,7 +9,10 @@ import type { z } from "zod";
 import { deviceInput } from "./device.ts";
 import { allowIPadCommand, filterIPadCommandResult } from "./ipad/builtins.ts";
 import { isIPad } from "./ipad/platform.ts";
-import { tabletRequestSignal } from "./ipad/session-requests.ts";
+import {
+  checkTabletNavigation,
+  tabletRequestSignal,
+} from "./ipad/session-requests.ts";
 
 export class CommandError extends Error {
   readonly code: string;
@@ -89,6 +92,8 @@ export async function requestCommand(
     typeof window === "undefined"
       ? undefined
       : await window.workSystemWorkspaces?.hostRequestHeaders?.(name);
+  // Preparing the device identity and host headers above can span a reload.
+  if (isIPad()) checkTabletNavigation();
   let response: Response;
   try {
     response = await fetch(`/api/commands/${encodeURIComponent(name)}`, {

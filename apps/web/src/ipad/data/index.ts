@@ -5,7 +5,7 @@ import { listBranches, listIdentity } from "./access.ts";
 import { apply } from "./apply.ts";
 import { discard, readChanges, record } from "./changes.ts";
 import { inspectConflict } from "./conflicts.ts";
-import { identity, openJournal } from "./journal.ts";
+import { identity, JournalRevisionChanged, openJournal } from "./journal.ts";
 import { move } from "./move.ts";
 import { createPrivatePull, privatePullOrigin } from "./private.ts";
 import { upload } from "./upload.ts";
@@ -18,9 +18,20 @@ async function execute(name: string, input: unknown, signal?: AbortSignal) {
   const tx = await openJournal(id, signal);
   switch (name) {
     case "local.data.listBranches":
-      return listBranches(tx);
-    case "local.data.getChanges":
-      return readChanges(tx, input);
+    case "local.data.getChanges": {
+      // A cell save can finish while a pane checks access. Refresh only these
+      // read-only views once, with the original identity and fresh permissions.
+      const read = (snapshot: typeof tx) =>
+        name === "local.data.listBranches"
+          ? listBranches(snapshot)
+          : readChanges(snapshot, input);
+      try {
+        return await read(tx);
+      } catch (error) {
+        if (!(error instanceof JournalRevisionChanged)) throw error;
+        return read(await tx.reopen());
+      }
+    }
     case "local.data.record":
       return record(tx, input);
     case "local.data.discard":
