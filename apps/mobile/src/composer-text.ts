@@ -94,7 +94,7 @@ export function messageRouting(value: Draft, canMirror: boolean) {
     ? { issue: value.issue, sendToChannel: false }
     : {
         file_mentions: value.mentions,
-        sendToChannel: canMirror && value.mirror,
+        sendToChannel: canMirror && !value.isPrivate && value.mirror,
       };
 }
 

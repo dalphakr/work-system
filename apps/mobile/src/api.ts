@@ -5,8 +5,7 @@ import {
   commandErrorResponse,
 } from "@work-system/protocol/command";
 import type { conversationCommands as c } from "@work-system/protocol/conversations";
-import type { fileCommentCommands } from "@work-system/protocol/file-comments";
-import type { z } from "zod";
+import { z } from "zod";
 import allowlist from "../public/commands.json";
 import { native, type Platform } from "./native";
 
@@ -37,7 +36,20 @@ export function messageOf(error: unknown) {
     : "Something went wrong. Try again.";
 }
 
+type PostInput = z.output<typeof c.createThread.input>;
+
 const permitted = new Set(allowlist);
+
+// PR publication uses additional capabilities and is a desktop operation.
+// Require explicit scope and identity even when the protocol has defaults.
+const phonePublication = z.strictObject({
+  threadId: z.string().min(1),
+  expectedWorkspaceId: z.string().min(1),
+  expectedMemberId: z.string().min(1),
+  scope: z.enum(["thread_only", "with_replies"]),
+  includeWorkLogs: z.boolean(),
+  expectedPublicationRevision: z.hash("sha256").optional(),
+});
 
 function mobileInput(name: string, input: unknown, scopedDiscussions: boolean) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
@@ -63,48 +75,42 @@ function mobileInput(name: string, input: unknown, scopedDiscussions: boolean) {
         return { ...input, issueOnly: true };
       }
       return input;
-    // Filtering after pagination can leave the first visible page empty.
-    // Keep the presentation-side checks for older servers too.
+    // Keep opaque notice keys and counts aligned with the same member's
+    // feed. Local run events still have no destination on phones.
     case "unread.getSummary":
     case "notification.list":
     case "thread.listFollowed":
     case "thread.listSent":
     case "later.list":
     case "thread.get":
-      return { ...input, excludePrivateThreads: true, excludeRunEvents: true };
+      return { ...input, excludeRunEvents: true };
     case "thread.markRead":
       // An old server cannot distinguish hidden run notices in its opaque
       // receipt list. Advance the reply cursor but never acknowledge those keys.
       return {
         ...input,
-        excludePrivateThreads: true,
         excludeRunEvents: true,
         ...(!scopedDiscussions && { detailNoticeKeys: [] }),
       };
-    // Older servers reject unknown keys on these strict read commands.
-    // Discover support when signing in, before opening any table. Never
-    // strip a flag after a failed command or downgrade an issue update.
-    case "fileChannel.get":
-    case "dataChannel.get":
-    case "table.list":
-    case "table.rows":
-    case "entity.get":
-      return scopedDiscussions
-        ? { ...input, excludePrivateThreads: true }
-        : input;
-    case "thread.listInChannel":
-    case "projects.issue.list":
-    case "projects.issue.get":
-    case "thread.listReplies":
-    case "thread.listShares":
-    case "thread.listFiles":
-    case "file.listMentions":
-    case "context.getThread":
     case "context.editThread":
-    case "thread.listSentChannels":
-    case "later.savedCount":
-    case "search.threads":
+      // Shared Earlier and Replies summaries cannot include private drafts.
       return { ...input, excludePrivateThreads: true };
+    case "agentRun.list":
+      if (!("state" in input) || input.state !== "active")
+        throw new RequestError(
+          "unsupported",
+          "Only active run status is available.",
+          0,
+        );
+      return input;
+    case "thread.publish":
+      if (!phonePublication.safeParse(input).success)
+        throw new RequestError(
+          "unsupported",
+          "Open this thread on desktop.",
+          0,
+        );
+      return input;
     default:
       return input;
   }
@@ -153,17 +159,19 @@ export class Workspace {
         parsed.error.issues[0]?.message ?? "Check the values you entered.",
         0,
       );
-    if (
-      command.name === "thread.create" &&
-      ((parsed.data as { visibility: string }).visibility !== "public" ||
-        Object.hasOwn(parsed.data as object, "pull_request") ||
-        Object.hasOwn(parsed.data as object, "review"))
-    )
-      throw new RequestError(
-        "unsupported",
-        "This conversation isn't available on mobile.",
-        0,
-      );
+    if (command.name === "thread.create") {
+      const post = parsed.data as PostInput;
+      if (
+        (post.visibility === "private" && post.sendToChannel) ||
+        post.pull_request ||
+        post.review
+      )
+        throw new RequestError(
+          "unsupported",
+          "This conversation isn't available on mobile.",
+          0,
+        );
+    }
     const parent = this.lifetime.signal;
     if (parent.aborted) throw new DOMException("Signed out", "AbortError");
     const controller = new AbortController();
@@ -245,15 +253,6 @@ export class Workspace {
       // visibility metadata a private post cannot be identified in that list.
       if (!this.scoped && command.name === "entity.get") {
         return { ...(output.data as object), threads: [] } as CommandOutput<D>;
-      }
-      if (!this.scoped && command.name === "fileChannel.get") {
-        const file = output.data as CommandOutput<
-          typeof fileCommentCommands.get
-        >;
-        return {
-          ...file,
-          anchors: file.anchors.filter((a) => !a.isPrivate),
-        } as CommandOutput<D>;
       }
       return output.data as CommandOutput<D>;
     } finally {

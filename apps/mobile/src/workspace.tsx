@@ -39,6 +39,7 @@ export interface WorkspaceUI {
     body: ReactNode,
     options?: {
       nested?: boolean;
+      canDismiss?: () => boolean;
       large?: boolean;
       fullScreen?: boolean;
       dialog?: boolean;

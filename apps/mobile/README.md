@@ -1,10 +1,10 @@
 # Work System for iPhone and Android
 
-Open an existing Work System workspace from your phone. Read and reply to threads, follow conversations, share messages, react, save items for later and search across the workspace. You can follow a project link into a file or a database record and return to your conversation.
+Open an existing Work System workspace from your phone. Write private notes, read and reply to threads, follow conversations, share messages, react, save items for later and search across the workspace. You can follow a project link into a file or a database record and return to your conversation.
 
 ## Connect
 
-1. Update the workspace server and finish setup, including the first shared model. Use a server from the same release as the app for GitHub file access, issue editing and thread summary resets.
+1. Update the workspace server and finish setup, including the first shared model. Use a server from the same release as the app for GitHub file access, issue editing, thread summary resets and publication checks across devices.
 2. In the phone app, enter the workspace HTTPS address or paste an invitation link. For a local server on a trusted network, use its LAN address and confirm the HTTP warning.
 3. Use your workspace account. An invitation sets up a new account. To reset a password, paste the link from the recovery email in the workspace address field.
 
@@ -16,9 +16,9 @@ Project files come from the workspace’s GitHub App. You can leave your compute
 | Issues | Create an issue or update its title, assignee, due date, priority and status with your existing project permissions |
 | Files | Read Markdown, text, code, images, audio, video and PDF documents with the bundled readers |
 | Structured Data | Browse tables and views, check individual records and references, inspect schemas and query available metrics |
-| Access | The server checks the current member’s permissions. Cloud Agent mentions use workspace connections. Local Agents, Private Threads and community plugin installation are excluded. |
+| Access | The server checks the current member’s permissions. Cloud Agent mentions use workspace connections. You can read synced Private Threads and write private notes and replies. Local Agent execution and community plugin installation are excluded. |
 
-File and database views are read-only. If you have permission to post, you can discuss a file, table or metric without changing it. You can send direct messages to people and groups. The Private Thread feature stays on desktop. The app receives workspace events while it is open and catches up after reconnecting. It does not register the phone for background push notifications.
+File and database views are read-only. If you have permission to post, you can discuss a file, table or metric without changing it. You can send direct messages to people and groups. The app receives workspace events while it is open and catches up after reconnecting. It does not register the phone for background push notifications.
 
 ## Work in a thread
 
@@ -68,7 +68,7 @@ Run these from the repository root after building. Local WebKit and Chromium run
 ```sh
 pnpm exec playwright install chromium webkit
 pnpm exec playwright test -c apps/mobile/playwright.config.ts chat.spec.ts journeys.spec.ts arrivals.spec.ts reactions.spec.ts
-pnpm exec playwright test -c apps/mobile/playwright.config.ts issue-guard.spec.ts issue-pages.spec.ts discussions.spec.ts --project=chromium
+pnpm exec playwright test -c apps/mobile/playwright.config.ts issue-guard.spec.ts issue-pages.spec.ts discussions.spec.ts private-threads.spec.ts --project=chromium
 MOBILE_CAPTURE=1 pnpm exec playwright test -c apps/mobile/playwright.config.ts baseline.spec.ts
 MOBILE_MEDIA_LIMITS=1 pnpm exec playwright test -c apps/mobile/playwright.config.ts limits.spec.ts --project=chromium
 ```
@@ -103,7 +103,13 @@ WORK_SYSTEM_REFERENCE_PACKAGES="$PWD/apps/server/dist/included-plugins" \
 
 ## Conversation scope
 
-For a current server, the client requests `excludePrivateThreads` and, for feeds that include notification state, `excludeRunEvents`. The server applies these optional filters before counting and paginating. Ordinary direct messages and replies from workspace Cloud Agents remain in the feed. The defaults for other clients are unchanged.
+Select **Private** before sending a note or reply to keep it visible only to you. A private reply turns off **Also send**. Replies to a private thread stay private. Closing the app preserves this choice with your draft and each unconfirmed delivery. A successful send resets the choice for a new post unless its parent is private.
+
+Private replies to a public thread are folded for the author. Expand the private count to read them in order. Other members do not see the count. A private issue may have an assignee, but assignment does not grant access or send an alert before publication.
+
+**Make public** opens a confirmation for the current audience. **Thread only** keeps the replies private. **Thread and all replies** includes nested replies. Publication cannot be reversed. If another device edits a message or a reply in the selected scope, review the changes and confirm again. Unsent messages and drafts keep their private audience. You must publish a private parent before publishing an individual reply. Use desktop to publish pull requests and submit reviews. For a synced Agent thread, only the thread itself can be published during an active run. After the run finishes you can choose whether to include work logs when publishing all replies.
+
+The server checks the signed-in member before counting and paging posts, files, discussions, notifications and search results. A link grants no access. Public context summaries still request `excludePrivateThreads`, and inbox requests use `excludeRunEvents` to avoid acknowledging local run events. Private replies never advance a public reply cursor. Ordinary direct messages retain their existing participants and behavior.
 
 The phone requests `includeDiscussionScope` in `me.get`. Servers that return `supportsDiscussionScope` filter file anchors, entity discussions, table and row counts with the same rule. On older servers the app can still read the tables without sending unknown fields. Entity discussion previews which lack visibility information are omitted. Use a matching server build for complete coverage.
 

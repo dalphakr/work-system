@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
 import { members, session } from "@work-system/db/schema/account";
-import { threads } from "@work-system/db/schema/conversations";
 import {
   compileDocumentQuery,
   parseDocumentQueries,
@@ -15,7 +14,7 @@ import {
   type ReaderSource,
   readDocumentData,
 } from "@work-system/protocol/reader-document";
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { postTimes } from "../../post-times.ts";
 import {
   type CommandContext,
@@ -66,20 +65,15 @@ async function posted(
   expected?: Thread,
 ) {
   const thread = await requireThread(ctx, source.threadId);
-  if (thread.deletedAt || thread.isPrivate) missing();
-  if (thread.path.length) {
-    const [hidden] = await ctx.db
-      .select({ id: threads.id })
-      .from(threads)
-      .where(and(inArray(threads.id, thread.path), eq(threads.isPrivate, true)))
-      .limit(1);
-    if (hidden) missing();
-  }
+  // requireThread checks the current member against the post, every
+  // private ancestor, and the channel, including on the final recheck.
+  if (thread.deletedAt) missing();
   const { posted_at, updated_at } = postTimes(thread);
   if (
     new Date(updated_at ?? posted_at).toISOString() !== source.revision ||
     (expected &&
       (thread.body !== expected.body ||
+        thread.isPrivate !== expected.isPrivate ||
         thread.syncRevision !== expected.syncRevision))
   )
     throw changed();

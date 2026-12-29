@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   channelMembers,
   channelReads,
@@ -6,7 +7,11 @@ import {
   threads,
 } from "@work-system/db/schema/conversations";
 import { dataOnlyPulls } from "@work-system/db/schema/data-pulls";
-import { inlineComments, projectPulls } from "@work-system/db/schema/projects";
+import {
+  inlineComments,
+  projectIssues,
+  projectPulls,
+} from "@work-system/db/schema/projects";
 import {
   type ChannelEventItem,
   conversationCommands as c,
@@ -596,6 +601,94 @@ function publicationOrder(a: PublicationPosition, b: PublicationPosition) {
   );
 }
 
+const candidateFields = {
+  id: threads.id,
+  parentThreadId: threads.parentThreadId,
+  body: threads.body,
+  path: threads.path,
+  createdAt: threads.createdAt,
+  agentPostKind: threads.agentPostKind,
+  dataReviewRdbId: threads.dataReviewRdbId,
+  type: threads.type,
+  bodyEditedAt: threads.bodyEditedAt,
+  syncRevision: threads.syncRevision,
+};
+type Candidate = Pick<Thread, keyof typeof candidateFields>;
+
+// A private edit does not change the public editedAt field. Compare the
+// locked posts themselves, including replacements with the same reply count.
+// The fingerprint never grants access or substitutes for authorization.
+async function publicationRevisions(
+  ctx: CommandContext,
+  root: Thread,
+  rows: Candidate[],
+  locked: boolean,
+) {
+  const input = ctx.db
+    .select({
+      id: projectIssues.threadId,
+      title: projectIssues.title,
+      assignee: projectIssues.assigneeId,
+    })
+    .from(projectIssues)
+    .where(
+      inArray(projectIssues.threadId, [
+        root.id,
+        ...root.path,
+        ...rows.map((r) => r.id),
+      ]),
+    )
+    .orderBy(asc(projectIssues.threadId));
+  const issues = locked ? await input.for("share") : await input;
+  const byId = new Map(issues.map((issue) => [issue.id, issue]));
+  const stamp = (list: Candidate[]) => {
+    const hash = createHash("sha256");
+    hash.update(
+      JSON.stringify([
+        root.id,
+        root.channelId,
+        root.authorId,
+        root.path.map((id) => byId.get(id)),
+      ]),
+    );
+    for (const row of list)
+      hash.update(
+        JSON.stringify([
+          row.id,
+          row.parentThreadId,
+          row.body,
+          row.path,
+          row.createdAt,
+          row.agentPostKind,
+          row.dataReviewRdbId,
+          row.type,
+          row.bodyEditedAt,
+          row.syncRevision,
+          byId.get(row.id),
+        ]),
+      );
+    return hash.digest("hex");
+  };
+  return { thread_only: stamp([root]), with_replies: stamp(rows) };
+}
+
+async function previewPublication(ctx: CommandContext, thread: Thread) {
+  const rows = await ctx.db
+    .select(candidateFields)
+    .from(threads)
+    .where(
+      and(
+        eq(threads.channelId, thread.channelId),
+        eq(threads.authorId, ctx.actor.memberId),
+        eq(threads.isPrivate, true),
+        isNull(threads.deletedAt),
+        or(eq(threads.id, thread.id), sql`${thread.id} = any(${threads.path})`),
+      ),
+    )
+    .orderBy(sql`cardinality(${threads.path})`, asc(threads.id));
+  return publicationRevisions(ctx, thread, rows, false);
+}
+
 async function publish(
   ctx: CommandContext,
   input: z.output<typeof c.publishThread.input>,
@@ -696,15 +789,7 @@ async function publish(
   );
   if (review) ids.push(...review.inlineThreadIds);
   const candidates = await ctx.db
-    .select({
-      id: threads.id,
-      parentThreadId: threads.parentThreadId,
-      body: threads.body,
-      path: threads.path,
-      createdAt: threads.createdAt,
-      agentPostKind: threads.agentPostKind,
-      dataReviewRdbId: threads.dataReviewRdbId,
-    })
+    .select(candidateFields)
     .from(threads)
     .where(
       and(
@@ -728,6 +813,20 @@ async function publish(
       reviewPosts.size
   )
     throw new CommandError("conflict", "The private review changed.", 409);
+  if (input.expectedPublicationRevision) {
+    const now = await publicationRevisions(ctx, root, candidates, true);
+    if (
+      review ||
+      root.type === "pr" ||
+      input.expectedPublicationRevision !== now[input.scope]
+    ) {
+      throw new CommandError(
+        "conflict",
+        "This thread changed. Review it again before making it public.",
+        409,
+      );
+    }
+  }
   const answerIds = candidates
     .filter((row) => row.agentPostKind === "answer")
     .map((row) => row.id);
@@ -915,6 +1014,13 @@ export function registerThreads(
       thread,
       ancestors: ancestorViews,
       privateReplyCount: t.isPrivate ? (privateReplies?.total ?? 0) : 0,
+      ...(input.includePublicationRevision &&
+        t.isPrivate &&
+        !t.deletedAt &&
+        !access &&
+        t.authorId === ctx.actor.memberId && {
+          publicationRevision: await previewPublication(ctx, t),
+        }),
       ...(!t.isPrivate && {
         visiblePrivateDirectReplies: privateReplies?.total ?? 0,
       }),
@@ -923,8 +1029,18 @@ export function registerThreads(
   });
   registry.register(
     c.editThread,
-    async ({ threadId, body, file_mentions }, ctx) => {
+    async ({ threadId, body, file_mentions, expectedPost }, ctx) => {
       const t = await requireThread(ctx, threadId, "author");
+      if (
+        expectedPost &&
+        (t.isPrivate !== expectedPost.isPrivate || t.body !== expectedPost.body)
+      ) {
+        throw new CommandError(
+          "conflict",
+          "This message changed. Copy your changes and reopen the latest version.",
+          409,
+        );
+      }
       await requireNotActiveRunPost(ctx, t);
       await requireEditablePost(ctx, t);
       if (t.body === body && !file_mentions?.length) return threadView(ctx, t);

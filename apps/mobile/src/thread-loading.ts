@@ -1,5 +1,6 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
+import { isDataChannel } from "@work-system/protocol/data-channels";
 import {
   type Issue,
   issueCommands,
@@ -21,6 +22,7 @@ type Source = Pick<
 
 export function threadPlace(channel: Channel, memberId: string) {
   if (channel.type === "file") return channel.name.split("/").at(-1);
+  if (isDataChannel(channel.type)) return channel.name;
   return (isDirect(channel) ? "" : "# ") + nameOf(channel, memberId);
 }
 

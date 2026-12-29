@@ -377,6 +377,7 @@ export function Header({
   onBack,
   cancel,
   onTitle,
+  menuTitle,
   menu,
 }: {
   title: string;
@@ -388,6 +389,7 @@ export function Header({
   onBack?: () => void;
   cancel?: boolean;
   onTitle?: () => void;
+  menuTitle?: string;
   menu?: MenuEntry[][];
 }) {
   const { back } = useApp();
@@ -420,6 +422,7 @@ export function Header({
             (typeof control.children === "string" ? undefined : "ellipsis"),
           disabled: control.disabled,
           run: control.onClick,
+          menuTitle,
           menu,
         }
       : undefined,
@@ -576,6 +579,7 @@ export function Page({
 }
 
 export type SheetContent = {
+  canDismiss?: () => boolean;
   title: string;
   body: ReactNode;
   large?: boolean;

@@ -37,6 +37,7 @@ import {
 import { EmptyList } from "./foundation-list";
 import { internalLink, readerAddress } from "./links";
 import { usePostedMentions } from "./posted-mentions";
+import { readableBranch, visibleTo } from "./private-threads";
 import { useOpenLink } from "./reader-navigation";
 import { replyPages, visibleReplies } from "./reply-pages";
 import { useContextActions } from "./thread-context-actions";
@@ -247,7 +248,7 @@ function ContextReader({
   id: string;
   setClosed: (closed: boolean) => void;
 }) {
-  const { api, go, close } = useApp();
+  const { api, me, go, close } = useApp();
   const cache = useQueryClient();
   const [initial, setInitial] = useState<SummaryDraft>();
   const draft = useRef<SummaryDraft | undefined>(undefined);
@@ -261,9 +262,8 @@ function ContextReader({
   const thread = detail.data?.thread;
   const hidden = !!(
     thread?.deletedAt ||
-    thread?.isPrivate ||
     thread?.type === "activity" ||
-    detail.data?.ancestors.some((row) => row.isPrivate)
+    (detail.data && !readableBranch(detail.data, me.member.id))
   );
   const channel = useRead(
     c.getChannel,
@@ -272,8 +272,8 @@ function ContextReader({
   );
   const read = useRead(
     contextCommands.getThread,
-    summaryRequest(id, part),
-    !hidden,
+    summaryRequest(id, part, thread?.isPrivate),
+    !!thread && !hidden,
   );
   const { people } = usePeople();
   const actions = useContextActions(id, part, channel.data, read.data);
@@ -320,9 +320,14 @@ function ContextReader({
   const rows = useMemo(
     () =>
       showReplies && thread && !hasNextPage
-        ? replySources(thread, visibleReplies(replies.data?.pages))
+        ? replySources(
+            thread,
+            visibleReplies(replies.data?.pages).filter((row) =>
+              visibleTo(row, me.member.id),
+            ),
+          )
         : undefined,
-    [showReplies, thread, hasNextPage, replies.data?.pages],
+    [showReplies, thread, hasNextPage, replies.data?.pages, me.member.id],
   );
 
   const content =
@@ -336,7 +341,10 @@ function ContextReader({
   );
   const author = saved?.editedBy && people.get(saved.editedBy);
   const editable =
-    !revoked && !!thread && canEditSummary(channel.data, read.data, part);
+    !revoked &&
+    !!thread &&
+    !thread.isPrivate &&
+    canEditSummary(channel.data, read.data, part);
   const editing = editable && initial;
   const confirmReset = useContextReset(
     part,
@@ -520,7 +528,7 @@ function ContextReader({
             openChannel={(id) => go({ kind: "channel", id })}
             status={
               <>
-                {saved?.summary && !messages && (
+                {!thread?.isPrivate && saved?.summary && !messages && (
                   <div className="ctx-row">
                     <span>
                       Updated {relativeTime(saved.updatedAt).toLowerCase()}

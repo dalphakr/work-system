@@ -2,12 +2,16 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { accountCommands } from "@work-system/protocol/account";
+import { agentRunCommands } from "@work-system/protocol/agent-runs";
 import { contextCommands as context } from "@work-system/protocol/context";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { dataPullCommands } from "@work-system/protocol/data-pulls";
 import { getEntity } from "@work-system/protocol/entities";
 import { fileCommentCommands } from "@work-system/protocol/file-comments";
-import { issueCommands as issues } from "@work-system/protocol/projects";
+import {
+  issueCommands as issues,
+  privateReviewCommands,
+} from "@work-system/protocol/projects";
 import { tableCommands } from "@work-system/protocol/rdb-structure";
 import { searchCommands as search } from "@work-system/protocol/search";
 import { channelPages } from "../src/channel-pages.ts";
@@ -94,14 +98,14 @@ test("the mobile bridge requests matching list and badge filters without changin
   ]) {
     await rejected(api.call(kind, {}));
     assert.deepEqual(messages.at(-1)?.name, kind.name);
-    assert.equal(messages.at(-1)?.body.excludePrivateThreads, true);
+    assert.equal(messages.at(-1)?.body.excludePrivateThreads, undefined);
     assert.equal(messages.at(-1)?.body.excludeRunEvents, true);
   }
   for (const request of [c.getThread, c.readThread]) {
     await rejected(
       api.call(request, request === c.getThread ? { threadId } : receipt),
     );
-    assert.equal(messages.at(-1)?.body.excludePrivateThreads, true);
+    assert.equal(messages.at(-1)?.body.excludePrivateThreads, undefined);
     assert.equal(messages.at(-1)?.body.excludeRunEvents, true);
   }
   assert.deepEqual(
@@ -111,6 +115,59 @@ test("the mobile bridge requests matching list and badge filters without changin
   await rejected(api.call(dataPullCommands.get, { pullRequestId: threadId }));
   assert.equal(messages.at(-1)?.name, "pullRequest.getDataChanges");
   assert.deepEqual(messages.at(-1)?.body, { pullRequestId: threadId });
+  const publish = {
+    threadId,
+    scope: "thread_only" as const,
+    includeWorkLogs: false,
+    expectedMemberId: "member",
+    expectedWorkspaceId: "workspace",
+  };
+  const privatePost = {
+    channelId,
+    body: "Author note",
+    visibility: "private" as const,
+    id: randomUUID(),
+  };
+  const pullId = randomUUID();
+  await rejected(api.call(privateReviewCommands.list, { pullId }));
+  assert.deepEqual(messages.at(-1)?.body, { pullId });
+  await rejected(api.call(agentRunCommands.list, { state: "active" }));
+  const initialCount = messages.length;
+  await assert.rejects(api.call(agentRunCommands.list, { state: "recent" }), {
+    code: "unsupported",
+  });
+  await assert.rejects(
+    api.call(c.createThread, { ...privatePost, sendToChannel: true }),
+    { code: "unsupported" },
+  );
+  await assert.rejects(api.call(c.publishThread, { threadId }), {
+    code: "unsupported",
+  });
+  await assert.rejects(api.call(c.publishThread, { ...publish, draft: true }), {
+    code: "unsupported",
+  });
+  assert.equal(messages.length, initialCount);
+  await rejected(api.call(c.createThread, privatePost));
+  assert.deepEqual(messages.at(-1)?.body, {
+    ...privatePost,
+    sendToChannel: false,
+  });
+  await rejected(api.call(c.publishThread, publish));
+  assert.deepEqual(messages.at(-1)?.body, publish);
+  const guarded = { ...publish, expectedPublicationRevision: "c".repeat(64) };
+  await rejected(api.call(c.publishThread, guarded));
+  assert.deepEqual(messages.at(-1)?.body, guarded);
+  for (const extra of [
+    { expectedPublicationRevision: "short" },
+    { expectedPaths: ["private.txt"] },
+    { includeWorkLogs: "no" },
+  ]) {
+    await assert.rejects(
+      api.call(c.publishThread, { ...guarded, ...extra } as typeof guarded),
+      { code: "unsupported" },
+    );
+    assert.deepEqual(messages.at(-1)?.body, guarded);
+  }
   const summary = { channelId, summary: "Launch timeline and plans" };
   await rejected(api.call(context.editChannel, summary));
   assert.deepEqual(messages.at(-1)?.body, summary);
@@ -139,7 +196,6 @@ test("the mobile bridge requests matching list and badge filters without changin
     after: "file-change",
     limit: 20,
     subChannels: "events",
-    excludePrivateThreads: true,
   });
   for (const subChannelDisplay of ["hidden", "threads"] as const)
     assert.equal(
@@ -194,7 +250,10 @@ test("the mobile bridge requests matching list and badge filters without changin
     });
   }
   for (const request of messages.slice(start)) {
-    assert.equal(request.body.excludePrivateThreads, true);
+    assert.equal(
+      request.body.excludePrivateThreads,
+      request.name === context.editThread.name ? true : undefined,
+    );
     assert.equal(request.body.excludeRunEvents, undefined);
   }
   await rejected(api.call(c.save, { threadId }));
@@ -271,7 +330,7 @@ test("the mobile bridge requests matching list and badge filters without changin
   // no per-thread visibility. Do not guess which of them are shared.
   const anchor = (isPrivate: boolean) => ({
     threadId: isPrivate ? "draft" : "visible",
-    authorId: "reader",
+    authorId: "member",
     isPrivate,
     postedAt: "2026-12-27T00:00:00Z",
     anchor: { quote: "Review", prefix: "", suffix: "", line: 4 },
@@ -312,7 +371,10 @@ test("the mobile bridge requests matching list and badge filters without changin
         : [preview, { id: "draft", firstLine: "An unshared draft" }],
     });
     const info = await client.call(fileCommentCommands.get, file);
-    assert.deepEqual(info.anchors, [anchor(false)]);
+    assert.deepEqual(
+      info.anchors,
+      current ? [anchor(false)] : [anchor(true), anchor(false)],
+    );
     assert.equal(info.canPost, false);
     const detail = await client.call(getEntity, {
       rdb: "workspace",

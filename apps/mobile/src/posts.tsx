@@ -57,7 +57,10 @@ import {
   ThreadIssueRow,
   type ThreadPull,
 } from "./post-issue-panel";
-import { useHold } from "./press";
+import { keepDraftFocus, useHold } from "./press";
+import { PrivateBadge } from "./private-badge";
+import { PublicationShortcut } from "./private-publication";
+import { visibleTo } from "./private-threads";
 import { Avatar, IconButton, Problem, State } from "./ui";
 import {
   useApp,
@@ -273,7 +276,15 @@ function Reaction({
     </button>
   );
 }
-function ReactionBar({ post, writable }: { post: Thread; writable: boolean }) {
+function ReactionBar({
+  post,
+  writable,
+  root,
+}: {
+  post: Thread;
+  writable: boolean;
+  root: boolean;
+}) {
   const ui = useApp(),
     reaction = useReaction(post);
   return (
@@ -303,6 +314,9 @@ function ReactionBar({ post, writable }: { post: Thread; writable: boolean }) {
               <SmilePlusIcon size={16} />
             </span>
           </button>
+        )}
+        {root && writable && post.isPrivate && (
+          <PublicationShortcut post={post} />
         )}
       </div>
       <Problem error={reaction.error} />
@@ -347,7 +361,7 @@ function Actions({
   return (
     <>
       {(post.reactions.length > 0 || (root && writable)) && !post.deletedAt && (
-        <ReactionBar post={post} writable={writable} />
+        <ReactionBar root={root} post={post} writable={writable} />
       )}
       {(replies || (!root && (!!post.shareCount || !!linked))) && (
         <div className="m-action-list m-post-links">
@@ -432,7 +446,6 @@ export function IssueRow({
 }) {
   const ui = useApp();
   const { people } = usePeople();
-  if (issue.isPrivate) return null;
   if (list && ui.route.kind === "thread")
     return <ThreadIssueRow issue={issue} open={open} />;
   const owner = issue.assigneeId ? people.get(issue.assigneeId) : undefined;
@@ -487,13 +500,7 @@ function PostIssue({
   const state = useRead(issueCommands.get, { threadId: post.id });
   const { people } = usePeople();
   const issue = state.data;
-  if (
-    !state.isSuccess ||
-    !issue ||
-    issue.isPrivate ||
-    issue.threadId !== post.id
-  )
-    return null;
+  if (!state.isSuccess || !issue || issue.threadId !== post.id) return null;
   if (root) return <IssuePanel issue={issue} />;
   if (parent) return <ParentIssue issue={issue} open={open} />;
   const owner = issue.assigneeId ? people.get(issue.assigneeId) : undefined;
@@ -596,7 +603,7 @@ export function ParentPost({ post, target }: { post: Thread; target: string }) {
   const ui = useApp();
   const { people } = usePeople();
   const when = post.publishedAt ?? post.createdAt;
-  if (post.isPrivate) return null;
+  if (!visibleTo(post, ui.me.member.id)) return null;
   const open = () => ui.go({ kind: "thread", id: post.id, target }, true);
   return (
     <div className="m-parent-post" data-skip-read="">
@@ -606,6 +613,7 @@ export function ParentPost({ post, target }: { post: Thread; target: string }) {
           <span className="m-parent-name">
             <strong>{byline(post, people).name}</strong>
             <time dateTime={when}>{timeFormat.format(new Date(when))}</time>
+            {post.isPrivate && <PrivateBadge />}
           </span>
           <span className="m-parent-excerpt">
             {post.deletedAt ? "Message deleted" : firstLine(post.body)}
@@ -633,7 +641,8 @@ type PostProps = {
 };
 
 export function Post(props: PostProps) {
-  if (props.post.isPrivate) return null;
+  const { me } = useApp();
+  if (!visibleTo(props.post, me.member.id)) return null;
   if (!props.channel && !props.post.subChannel) return <FeedPost {...props} />;
   return <VisiblePost {...props} />;
 }
@@ -680,7 +689,7 @@ function ApplePost(props: PostProps) {
     props.edits?.begin,
   );
   const system = useAppleContext(
-    "",
+    post.isPrivate ? "Private" : "",
     post.deletedAt && props.root ? undefined : nativeGroups,
   );
   return <Message {...props} system={system} />;
@@ -812,19 +821,25 @@ function Message({
       className="m-body"
       data-folded={(!root && !expanded && post.body.length > 900) || undefined}
     >
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: Rich text can contain its own links and controls. WebKit needs a direct click target to keep the first line separate from the timestamp. */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: The adjacent Open thread button provides keyboard and screen reader access to the same action. */}
       <div
-        onClickCapture={(e) => {
-          const target = e.target;
-          if (
-            !root &&
-            target instanceof Element &&
-            !target.closest(
-              "a,button,input,video,audio,summary,pre,code,table,details,select,[role=button],.fr-context",
-            ) &&
-            !window.getSelection()?.toString()
-          )
-            open();
-        }}
+        onClick={
+          root
+            ? undefined
+            : (e) => {
+                const target = e.target;
+                if (
+                  !e.defaultPrevented &&
+                  target instanceof Element &&
+                  !target.closest(
+                    "a,button,input,video,audio,summary,pre,code,table,details,select,[role=button],.fr-context",
+                  ) &&
+                  !window.getSelection()?.toString()
+                )
+                  open();
+              }
+        }
       >
         {post.body && (
           <Body
@@ -869,6 +884,8 @@ function Message({
     <article
       data-post={post.id}
       className="m-post"
+      onPointerDownCapture={keepDraftFocus}
+      onMouseDownCapture={keepDraftFocus}
       data-root={root || undefined}
       data-editing={editing || undefined}
       data-edit-saved={edits?.saved === post.id || undefined}
@@ -954,9 +971,18 @@ function Message({
           className="m-when"
           type="button"
           data-apple-trigger={root ? undefined : system?.token}
-          onClick={(e) =>
-            root ? open() : system ? system.present(e.currentTarget) : menu()
-          }
+          onClick={(e) => {
+            if (root) return open();
+            if (system) {
+              system.present(e.currentTarget);
+              const draft = document.activeElement;
+              if (
+                draft instanceof HTMLElement &&
+                draft.matches(".m-writing[contenteditable=true]")
+              )
+                draft.blur();
+            } else menu();
+          }}
           aria-haspopup={root ? undefined : system ? "menu" : "dialog"}
           aria-label={
             root
@@ -971,8 +997,11 @@ function Message({
           <span className="m-removing-time" aria-hidden>
             Deleting…
           </span>
-          {!editing && post.editedAt && <small>(edited)</small>}
+          {!editing && !post.isPrivate && post.editedAt && (
+            <small>(edited)</small>
+          )}
         </button>
+        {post.isPrivate && <PrivateBadge />}
         {editing && (
           <span className="m-edit-marker">
             <PencilIcon size={14} aria-hidden />

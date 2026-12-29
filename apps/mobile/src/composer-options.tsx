@@ -7,6 +7,7 @@ import {
 import { FolderClosedIcon } from "lucide-react";
 import { useState } from "react";
 import { ProjectFiles } from "./composer-files";
+import { statusNames } from "./composer-issue";
 import type { Draft } from "./drafts";
 import { Group, Row, State } from "./ui";
 import { usePeople, useProjects, useRead } from "./workspace";
@@ -57,6 +58,7 @@ export function FilePicker({
 }
 
 export function IssueSettings({
+  privatePost = false,
   initial,
   apply,
   action = "Done",
@@ -65,6 +67,7 @@ export function IssueSettings({
   action?: string;
   projectId?: string;
   initial?: Draft["issue"];
+  privatePost?: boolean;
   apply: (issue: Draft["issue"]) => void;
 }) {
   const project = useRead(
@@ -104,7 +107,7 @@ export function IssueSettings({
             })
           }
         >
-          <option value="">Default</option>
+          <option value="">{privatePost ? "Default (you)" : "Default"}</option>
           <option value="none">Unassigned</option>
           {Array.from(members.people.values())
             .filter(
@@ -120,6 +123,12 @@ export function IssueSettings({
             ))}
         </select>
       </label>
+      {privatePost && (
+        <p className="private-assignment">
+          Only you can see this issue. Other assignees won’t be notified until
+          you make it public.
+        </p>
+      )}
       <label>
         Status
         <select
@@ -131,7 +140,7 @@ export function IssueSettings({
         >
           {issueStatus.options.map((s) => (
             <option key={s} value={s}>
-              {s.replaceAll("_", " ")}
+              {privatePost ? statusNames[s] : s.replaceAll("_", " ")}
             </option>
           ))}
         </select>
@@ -146,7 +155,13 @@ export function IssueSettings({
           }
         >
           {issuePriority.options.map((p) => (
-            <option key={p}>{p}</option>
+            <option key={p} value={p}>
+              {privatePost
+                ? p === "none"
+                  ? "No priority"
+                  : p.charAt(0).toUpperCase() + p.slice(1)
+                : p}
+            </option>
           ))}
         </select>
       </label>

@@ -123,7 +123,7 @@ function FirstDiscussion({
           parent && ("id" in parent ? parent.id : parent.channelId),
         receipt: receipt?.post.channelId === id ? receipt?.post : undefined,
         sent(post) {
-          if (!post.isPrivate && !post.parentThreadId && !channel.data)
+          if (!post.parentThreadId && !channel.data)
             setReceipt({ post, at: checkedAt });
         },
       }}
