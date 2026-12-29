@@ -323,6 +323,17 @@ html[data-platform="ipad"] {
     overscroll-behavior: contain;
     scroll-padding-block: 12px;
   }
+  /* Keep the line inside the full-width opaque strip. Scrolled replies
+     and their positioned controls must paint below the sticky post. */
+  [data-slot="thread-screen-body"] > .sticky {
+    background-color: var(--background);
+    [data-slot="root-post-section-tabs"] [role="tab"]::after {
+      bottom: 3px;
+    }
+    ~ [data-slot="reply-list"] {
+      isolation: isolate;
+    }
+  }
   /* In short windows the pinned section underline can cross the latest
      author. Scroll the section tabs with the post while composing. */
   [data-conversation-thread]:has(
@@ -338,8 +349,7 @@ html[data-platform="ipad"] {
   [data-slot="thread-screen-body"] :is([role="tablist"], [role="tab"]) {
     height: 44px;
   }
-  /* The active Replies underline extends below the tab box. Keep the
-     disclosure clear of it, including when brought into view by focus. */
+  /* Keep the disclosure clear of the pinned tabs on keyboard focus. */
   [data-slot="reply-list"] > button[aria-expanded] {
     display: flex;
     width: fit-content;

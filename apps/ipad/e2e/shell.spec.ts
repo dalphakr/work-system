@@ -783,10 +783,95 @@ test("Private first keeps the latest reply and the sender's private message visi
     const badge = row.locator('[data-slot="thread-status"]');
     await expect(row).toContainText(draft);
     await expect(badge).toHaveText("Private");
-    await checkReply(draft, "Saved with no disclosure tap");
-    await expect.soft(badge.locator("svg")).toBeInViewport({ ratio: 1 });
     await expect(privacy).not.toBeChecked();
-    await capture(page, "private-first-sent");
+    // Keep the same saved message and scroll position for both appearances.
+    const root = page.locator("html");
+    try {
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expect
+          .poll(() => root.evaluate((el) => el.classList.contains("dark")))
+          .toBe(colorScheme === "dark");
+        await checkReply(
+          draft,
+          `Saved without a disclosure tap (${colorScheme})`,
+        );
+        await expect(badge.locator("svg")).toBeInViewport({ ratio: 1 });
+        const png = await page.screenshot({ animations: "disabled" });
+        const dir = process.env.PAD_TEST_OUTPUT;
+        if (dir) {
+          const file =
+            colorScheme === "dark"
+              ? "private-first-sent-dark.png"
+              : "private-first-sent.png";
+          await writeFile(join(dir, file), png);
+        }
+        const edge = await port.evaluate(async (body, data) => {
+          const strip = body.querySelector(":scope > .sticky");
+          const tab = strip?.querySelector(
+            '[data-slot="root-post-section-tabs"] [role="tab"][aria-selected="true"]',
+          );
+          if (!strip || !tab) throw Error("Missing pinned reply tabs.");
+          const box = body.getBoundingClientRect();
+          const pinned = strip.getBoundingClientRect();
+          const trigger = tab.getBoundingClientRect();
+          const line = getComputedStyle(tab, "::after");
+          const bottom =
+            trigger.bottom -
+            parseFloat(getComputedStyle(tab).borderBottomWidth) -
+            parseFloat(line.bottom);
+          // The rendered gap must be opaque across the entire scrollport,
+          // including the part outside the tab labels. Hit testing alone can
+          // select the scrollbar rather than the painted background.
+          const image = await createImageBitmap(
+            new Blob([Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0))], {
+              type: "image/png",
+            }),
+          );
+          const sample = document.createElement("canvas");
+          sample.width = body.clientWidth;
+          sample.height = Math.max(
+            1,
+            Math.floor(pinned.bottom) - Math.ceil(bottom),
+          );
+          const context = sample.getContext("2d");
+          if (!context) throw Error("Cannot read the rendered tab edge.");
+          context.drawImage(
+            image,
+            -Math.round(box.left) - body.clientLeft,
+            -Math.ceil(bottom),
+          );
+          image.close();
+          const { data: pixels } = context.getImageData(
+            0,
+            0,
+            sample.width,
+            sample.height,
+          );
+          const background = getComputedStyle(strip).backgroundColor;
+          context.fillStyle = background;
+          context.fillRect(0, 0, 1, 1);
+          const color = context.getImageData(0, 0, 1, 1).data;
+          return {
+            background,
+            width: sample.width,
+            opaque:
+              color[3] === 255 && pixels.every((v, i) => v === color[i % 4]),
+            clearance: pinned.bottom - bottom,
+            height: trigger.height,
+            offset: body.scrollHeight - body.clientHeight - body.scrollTop,
+          };
+        }, png.toString("base64"));
+        console.log("Pinned Replies", colorScheme, edge);
+        expect.soft(edge.opaque).toBe(true);
+        expect.soft(edge.clearance).toBeGreaterThan(0);
+        expect.soft(edge.height).toBeGreaterThanOrEqual(44);
+        expect.soft(Math.abs(edge.offset)).toBeLessThan(1);
+      }
+    } finally {
+      await page.emulateMedia({ colorScheme: "light" });
+      await expect(root).not.toHaveClass(/\bdark\b/);
+    }
     const visible = async (reader: typeof scenario.owner) =>
       (
         await reader("thread.listReplies", { threadId: scenario.threadId })
