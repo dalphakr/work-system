@@ -208,28 +208,38 @@ test("reject invalid envelopes, local routes, external redirects and embedded cr
   assert.throws(() => planTabletAddress("work.example.test", "link", snapshot));
 });
 
-test("fragment navigation forces a new document on the same local origin", (t) => {
+test("each handoff replaces the old account URL and reloads on the same local origin", (t) => {
+  const origin = "http://127.0.0.1:6000";
   const calls = [];
   globalThis.window = {
     location: {
-      origin: "http://127.0.0.1:6000",
-      pathname: "/",
-      search: "",
+      origin,
+      pathname: "/invite/old",
       reload: () => calls.push("reload"),
-      replace: (value) => calls.push(value),
     },
-    history: { replaceState: (_state, _title, value) => calls.push(value) },
+    history: {
+      replaceState(_state, _title, url) {
+        assert.ok(url instanceof URL);
+        assert.equal(url.origin, origin);
+        calls.push(url.href);
+      },
+    },
   };
   t.after(() => delete globalThis.window);
-  visitWorkspace(post);
-  visitWorkspace("/data/workspace");
-  assert.deepEqual(calls, [post, "reload", "/data/workspace"]);
+  const file = "/projects/A/files/June%20plan.md?ref=main#L4";
+  for (const path of [post, "/data/workspace", file]) {
+    visitWorkspace(path);
+    assert.deepEqual(calls.splice(0), [origin + path, "reload"]);
+  }
   for (const input of [
     "https://untrusted.test/",
     "//untrusted.test",
     "/\\redirect.test",
+    "/projects/..//untrusted.test",
+    "/%2e//untrusted.test",
   ])
     assert.throws(() => visitWorkspace(input));
+  assert.deepEqual(calls, []);
 });
 
 test("a blocked editor prevents Add, proof and selection, including a received address", async (t) => {

@@ -71,21 +71,26 @@ test("only the static location helper runs on shared routes and file paths", asy
   for (const path of ["/", "/projects/ABC/files/README.md?ref=main"]) {
     const result = await notice.request("https://s.example" + path);
     const page = await result.text();
-    const script = page.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    // Check the exact static block emitted by the template. Browser tests
+    // inspect the parsed DOM on both shared and account routes.
+    const parts = page.split("<script>");
+    assert.equal(parts.length, 2);
+    const [script, ...end] = parts[1].split("</script>");
+    assert.equal(end.length, 1);
     assert.ok(script);
     const hash = createHash("sha256").update(script).digest("base64");
     const policy = result.headers.get("content-security-policy");
     assert.ok(policy.includes("script-src 'sha256-" + hash + "';"));
     assert.ok(policy.includes("default-src 'none'"));
-    assert.doesNotMatch(script, /s\.example|ref=main|<\/script/);
+    assert.doesNotMatch(script, /s\.example|ref=main/i);
   }
   for (const path of ["/invite/code", "/reset/code", "/threads/example"]) {
     const response = await notice.request("https://s.example" + path);
-    assert.doesNotMatch(await response.text(), /<script/);
+    assert.doesNotMatch(await response.text(), /<script/i);
   }
   const unavailable = appNotice({ ...source, address: () => null });
   assert.doesNotMatch(
     await (await unavailable.request("https://s.example/")).text(),
-    /<script|worksystem:\/\//,
+    /<script|worksystem:\/\//i,
   );
 });
