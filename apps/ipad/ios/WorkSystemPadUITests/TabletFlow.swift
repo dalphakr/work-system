@@ -61,8 +61,18 @@ import XCTest
     // returns. Keep focus until the visible address is complete. Never
     // append to a partial field or resubmit credentials on a timeout.
     private func enterAddress(_ value: String, in field: XCUIElement) throws {
-        field.tap()
-        try wait(app.keyboards.firstMatch, "Address keyboard")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual:true, timeout:10))
+        let point = field.coordinate(withNormalizedOffset:CGVector(dx:0.35, dy:0.5))
+        point.tap()
+        // The last animation of the previous form can consume the first tap.
+        // Refocus only an untouched input and never retype a partial value.
+        if !keyboard.waitForExistence(timeout:6), field.isHittable,
+           (field.value as? String ?? "").isEmpty {
+            point.tap()
+        }
+        try wait(keyboard, "Address keyboard")
+        try wait(keyboard.keys.firstMatch, "Address keys")
         field.typeText(value)
         let filled = web.textFields.matching(NSPredicate(format:"value == %@", value)).firstMatch
         try wait(filled, "Complete address", 15)
@@ -103,8 +113,11 @@ import XCTest
         try wait(web.buttons["Continue"].firstMatch, "Continue").tap()
         try wait(app.alerts.firstMatch.buttons["Continue"].firstMatch,"Confirm local address").tap()
         let secure = try wait(web.secureTextFields.firstMatch,"Sign in",45)
+        let email = try wait(web.textFields["Email"].firstMatch, "Email")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:8),
+                      "Dismiss the server keyboard before entering the account")
         capture("02 Account")
-        try enterAddress(account, in:try wait(web.textFields.firstMatch,"Email"))
+        try enterAddress(account, in:email)
         secure.tap()
         try wait(app.keyboards.firstMatch, "Password keyboard")
         secure.typeText(password)
