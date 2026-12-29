@@ -773,10 +773,8 @@ export function useMessageMenu(
     const small = writable
       ? palette.map((entry): MenuEntry => ({ ...entry, rowSize: "small" }))
       : [];
-    const medium = main.map(
-      (entry): MenuEntry => ({ ...entry, rowSize: "medium" }),
-    );
-    nativeGroups = [small, medium, ...sections].filter((group) => group.length);
+    // Only reactions use compact tiles. Commands with subtitles need a full row.
+    nativeGroups = [small, main, ...sections].filter((group) => group.length);
   }
   return {
     writable,

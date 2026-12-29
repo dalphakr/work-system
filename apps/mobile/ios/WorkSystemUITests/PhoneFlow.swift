@@ -130,7 +130,19 @@ private final class Phone {
                 if !alternate { capture("01-connect") }
                 let keyboard = app.keyboards.firstMatch
                 focusAddress(address)
-                if !keyboard.waitForExistence(timeout: 12) {
+                // On a busy cold simulator the keyboard can be advertised for
+                // a single snapshot without any usable keys. Re-focus only on
+                // the unchanged form. No text or action has been submitted.
+                func canType() -> Bool {
+                    keyboard.waitForExistence(timeout: 8)
+                        && keyboard.keys.firstMatch.waitForExistence(timeout: 5)
+                        && keyboard.exists
+                }
+                if !canType(), address.exists, address.isHittable,
+                   !web.buttons["Continue"].firstMatch.isEnabled {
+                    address.tap()
+                }
+                if !canType() {
                     // A cold simulator can lose the WebKit accessibility process
                     // during keyboard startup. Activate would reuse its stale field.
                     // Relaunch only before entering anything, never after submitting.
@@ -141,6 +153,8 @@ private final class Phone {
                     XCTAssertFalse(next.isEnabled)
                     address = wait(web.textFields.firstMatch, "Return to the untouched address field")
                     focusAddress(address)
+                    if !canType(), address.exists, address.isHittable,
+                       !next.isEnabled { address.tap() }
                 }
                 wait(keyboard, "Address keyboard")
                 finishKeyboardIntro()
@@ -342,15 +356,27 @@ private final class Phone {
         test.wait(for: [done], timeout: timeout)
     }
 
+    // A synthesized event may be lost during an accessibility tree swap.
+    // Retry only a read-only route when the same source is still on screen.
+    // Never use this for a command or after a destination starts appearing.
+    func openReaderRow(_ source: XCUIElement, destination: XCUIElement) {
+        let start = source.frame
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.5)).tap()
+        if source.waitForNonExistence(timeout: 6) { return }
+        if !destination.exists, source.exists, source.isHittable, source.frame == start {
+            source.tap()
+        }
+    }
+
     func openOrders() throws -> XCUIElement {
         let orders = wait(button("orders, Table"), "Orders table in the sales schema")
         XCTAssertTrue(orders.wait(for: \.isHittable, toEqual: true, timeout: 8))
         try checkpoint("next-rows")
-        orders.tap()
-        // Even a native button lookup can snapshot WebKit during a route
-        // change. Wait for this visit's server response before either query.
+        let discussion = app.navigationBars.buttons["mobile.action.0"].firstMatch
+        openReaderRow(orders, destination: discussion)
+        // Both the server read and the actual first row must succeed.
         try checkpoint("rows", timeout: 85)
-        wait(app.navigationBars.buttons["mobile.action.0"].firstMatch, "Table discussion control")
+        wait(discussion, "Table discussion control")
         return firstOrder()
     }
 
@@ -540,9 +566,10 @@ final class PhoneFlow: XCTestCase {
         let attach = p.web.buttons["Attach"].firstMatch
         let composerEdge = p.wait(attach, "Reply actions").frame.maxY
         p.more()
-        p.wait(p.app.buttons["Share"].firstMatch, "Share")
+        let share = p.menuAction("Share")
+        XCTAssertGreaterThan(share.frame.width, 145, "Share needs a full row for the destination")
         p.capture("31-thread-menu")
-        p.native("Share")
+        share.tap()
         p.wait(p.button("Mina Kim"), "Recipients loaded")
         p.capture("32-share")
         p.tap("Mina Kim")
@@ -733,14 +760,14 @@ final class ReaderFlow: XCTestCase {
     func test12Attachments() throws {
         let p = Phone(self)
         try p.launch()
-        // Wait for the restored Home row to be reachable before the one tap.
         // Verify navigation separately from resolving the attachment cards.
         let channel = p.wait(p.web.buttons.matching(
             NSPredicate(format: "label BEGINSWITH %@", "# campaign-files")
         ).firstMatch, "Campaign files channel")
         XCTAssertTrue(channel.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        channel.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.5)).tap()
-        p.wait(p.app.navigationBars.buttons["mobile.back"].firstMatch, "Opened the campaign files channel")
+        let back = p.app.navigationBars.buttons["mobile.back"].firstMatch
+        p.openReaderRow(channel, destination: back)
+        p.wait(back, "Opened the campaign files channel")
         p.wait(p.button("Campaign.pdf"), "Chat attachments")
         p.capture("58-attachments")
         p.tap("Outline.wav")
