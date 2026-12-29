@@ -12,6 +12,7 @@ import {
   WorkspaceMenuContent,
   type WorkspaceRegistration,
 } from "@work-system/ui/patterns/account/workspace-menu";
+import { BuiltInAppsOnly } from "@work-system/ui/patterns/plugin/custom-apps-menu";
 import { PluginIcon } from "@work-system/ui/patterns/plugin/plugin-icon";
 import { PluginSidebarMenu } from "@work-system/ui/patterns/plugin/plugin-sidebar-menu";
 import type { SettingsSection } from "@work-system/ui/screens/settings/settings-dialog";
@@ -80,6 +81,8 @@ import {
   type SidebarMode,
   selectApp,
 } from "./layout";
+import { iPadBuiltin } from "./ipad/builtins";
+import { tabletLayout, tabletViewport } from "./ipad/shell";
 import { workspaceOrigin } from "./registered-workspaces";
 import { RemoveRegistrationDialog } from "./remove-registration-dialog";
 import { SidebarResize, sidebarWidth } from "./sidebar-resize";
@@ -156,6 +159,7 @@ export function Sidebar({
   state,
   collapsed,
   rail,
+  tablet,
   previewApp,
   onPreviewApp,
   onKeepApp,
@@ -190,6 +194,7 @@ export function Sidebar({
   state: Layout;
   collapsed: boolean;
   rail: boolean;
+  tablet?: ReturnType<typeof tabletLayout>;
   previewApp?: string;
   onPreviewApp: (
     id: string,
@@ -244,6 +249,7 @@ export function Sidebar({
         (row) =>
           row.id === id &&
           row.status !== "disabled" &&
+          (!tablet || !!iPadBuiltin(row)) &&
           opensGlobal(
             row,
             "installed",
@@ -348,7 +354,7 @@ export function Sidebar({
     window.addEventListener("resize", change);
     return () => window.removeEventListener("resize", change);
   }, []);
-  const { portrait } = viewport;
+  const portrait = tablet?.portrait ?? viewport.portrait;
   const [removing, setRemoving] = useState<Registration>();
   const [updatingAddress, setUpdatingAddress] = useState<Registration>();
   const [inviting, setInviting] = useState(false);
@@ -485,12 +491,12 @@ export function Sidebar({
         );
       });
   }
-  const resizable = !narrow && !collapsed && !preview;
+  const resizable = !narrow && !collapsed && !preview && !(tablet && rail);
   const split = tab.panes.length === 2;
-  const widthLimit = sidebarLimit(split, viewport);
+  const widthLimit = tablet ? sidebarWidth(tablet.sidebarLimit) : sidebarLimit(split, viewport);
   const width = sidebarWidth(
-    state.sidebarWidth,
-    preview ? Infinity : widthLimit,
+    tablet && rail ? undefined : state.sidebarWidth,
+    preview || (tablet && rail) ? Infinity : widthLimit,
   );
   return (
     <div
@@ -507,10 +513,11 @@ export function Sidebar({
     >
       <ShellSidebar
         appUpdate={appUpdate}
+        customAppsLabel={tablet ? "Built-in apps" : undefined}
         layout={!rail && portrait ? "portrait" : "landscape"}
         railOnly={rail && collapsed}
         onDismissOverlay={
-          !collapsed && (narrow || preview) ? dismiss : undefined
+          !collapsed && (narrow || preview || (tablet && rail)) ? dismiss : undefined
         }
         onPreviewApp={rail ? onPreviewApp : undefined}
         onLeavePreview={rail ? onPointerLeave : undefined}
@@ -563,8 +570,8 @@ export function Sidebar({
         appUnread={marks}
         onSelectApp={(id) => {
           selectMenu(id);
-          if (rail) onKeepApp(id);
           const selected = pinned.find((row) => row.id === id);
+          if (rail && !(tablet && selected)) onKeepApp(id);
           if (selected)
             open(
               pluginLocation(
@@ -572,7 +579,7 @@ export function Sidebar({
                 selected.displayName,
               ),
               false,
-              true,
+              !tablet,
             );
         }}
         onToggleSidebar={() => {
@@ -821,7 +828,13 @@ export function Sidebar({
                         {title}
                       </h2>
                     )}
-                    <Section {...sidebarProps} />
+                    {tablet && id === "custom-apps" ? (
+                      <BuiltInAppsOnly value>
+                        <Section {...sidebarProps} />
+                      </BuiltInAppsOnly>
+                    ) : (
+                      <Section {...sidebarProps} />
+                    )}
                   </section>
                 ))}
             </>
@@ -833,7 +846,11 @@ export function Sidebar({
           width={width}
           limit={widthLimit}
           preferredWidth={state.sidebarWidth}
-          readLimit={() => sidebarLimit(split, sidebarViewport())}
+          readLimit={() => {
+            if (!tablet) return sidebarLimit(split, sidebarViewport());
+            const {width, height} = tabletViewport();
+            return sidebarWidth(tabletLayout(width,height,split).sidebarLimit);
+          }}
           onResize={(next) =>
             edit((s) => {
               s.sidebarWidth = next;

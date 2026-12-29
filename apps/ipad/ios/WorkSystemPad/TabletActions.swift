@@ -4,7 +4,7 @@ import QuickLook
 /// All device presentation belongs to the top-level workspace web view. Neither
 /// a preview nor the web content inside an installed app gets this handler.
 @MainActor final class TabletActions: NSObject, UIDocumentPickerDelegate, QLPreviewControllerDataSource,
-                                      QLPreviewControllerDelegate {
+                                      @preconcurrency QLPreviewControllerDelegate {
     private var completion: CheckedContinuation<Bool, Never>?
     private var output: URL?
 
@@ -14,7 +14,7 @@ import QuickLook
         UIApplication.shared.open(url)
     }
 
-    func perform(_ action: String, values: PadObject, from owner: UIViewController) async throws -> Any {
+    func perform(_ action: String, values: PadObject, from owner: UIViewController) async throws -> Bool {
         guard owner.presentedViewController == nil else { throw PadFailure.badRequest }
         if action == "confirmAddress", let origin = values["origin"] as? String {
             let http = values["unencrypted"] as? Bool == true

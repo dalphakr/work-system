@@ -6,6 +6,7 @@ import { sameRegistration } from "../unread.ts";
 import { tabletRequest } from "./git/disk.ts";
 import { padAction } from "./native.ts";
 import "./entry.css";
+import "./shell.css";
 
 type Saved = RegistrationIdentity & {id:string;signedIn:boolean;workspaceName:string;memberEmail:string};
 interface Registrations {origin:string;active:string;registrations:Saved[]}

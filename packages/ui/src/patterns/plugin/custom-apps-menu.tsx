@@ -48,7 +48,7 @@ import {
   PowerIcon,
   Trash2Icon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { createContext, type ReactNode, useContext } from "react";
 import { PluginIcon } from "./plugin-icon";
 import type { PluginIdentity } from "./plugin-types";
 
@@ -78,6 +78,9 @@ export type CustomAppsPlugin = PluginIdentity &
     /** The viewer added the plugin or is an Owner or Admin (PA-09). */
     canManage?: boolean;
   };
+
+/** The tablet shell exposes the included catalog without installation controls. */
+export const BuiltInAppsOnly = createContext(false);
 
 export type CustomAppsMenuProps = {
   state: "ready" | "loading" | "error";
@@ -139,6 +142,7 @@ export function CustomAppsMenu({
   onEnabledChange,
   onRemove,
 }: CustomAppsMenuProps) {
+  const builtInOnly = useContext(BuiltInAppsOnly);
   const catalog = getCustomAppsCatalog(plugins);
   const hasBuiltIns = catalog.builtIn.length > 0;
   const disconnected = client === "runtime-disconnected";
@@ -229,8 +233,8 @@ export function CustomAppsMenu({
 
   return (
     <>
-      <SidebarItems>
-        <SidebarGroupLabel
+      {(!builtInOnly || state === "error") && <SidebarItems>
+        {!builtInOnly && <SidebarGroupLabel
           type="base"
           label="Apps"
           menu={{
@@ -249,7 +253,7 @@ export function CustomAppsMenu({
               </>
             ),
           }}
-        />
+        />}
         {state === "loading" && (
           <div className="flex min-h-33.75 flex-col gap-0.5">
             <SidebarItemsSkeleton count={hasBuiltIns ? 4 : 1} />
@@ -293,12 +297,16 @@ export function CustomAppsMenu({
           </Empty>
         )}
         {state === "ready" && catalog.added.map(renderRow)}
-      </SidebarItems>
-      {(hasBuiltIns || state === "loading") && (
+      </SidebarItems>}
+      {(hasBuiltIns || state === "loading" || (builtInOnly && state === "ready")) && (
         <SidebarItems>
           <SidebarGroupLabel type="base" label="Built-in" />
           {hasBuiltIns ? (
             catalog.builtIn.map(renderRow)
+          ) : state === "ready" ? (
+            <Empty>
+              <EmptyTitle>No built-in apps available</EmptyTitle>
+            </Empty>
           ) : (
             <SidebarItemsSkeleton count={3} />
           )}
