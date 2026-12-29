@@ -374,7 +374,12 @@ export function viewGateway(
     ) {
       const local = () =>
         localCommand("local.plugin.mediaUrl", input, readSignal);
-      const remote = () => callCommand(commands.mediaUrl, input, readSignal);
+      const remote = async () =>
+        callCommand(
+          commands.mediaUrl,
+          isIPad() ? { ...input, viewId: await remoteId() } : input,
+          readSignal,
+        );
       const isFile = input.uri.startsWith("ws-file://");
       if (isFile && globalFiles)
         return globalFiles.read(input.uri, local, remote);

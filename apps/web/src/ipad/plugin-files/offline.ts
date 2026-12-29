@@ -72,6 +72,7 @@ export type EditorGrant = {
   session: EditorSession;
   input: Input & { cachedEditor: Digest };
   serverId?: string;
+  mediaId?: string;
   blocked: boolean;
   online: boolean;
   writable: boolean;
@@ -80,7 +81,12 @@ export type EditorGrant = {
 // IndexedDB is only a body cache. The native registration must authenticate
 // its exact digest even when this session has previously seen the same app.
 function current(session: EditorSession) {
-  if (session.signal.aborted || editorSession() !== session) throw denied();
+  try {
+    if (!session.signal.aborted && editorSession() === session) return;
+  } catch {
+    // The selected registration changed before its editor provider unmounted.
+  }
+  throw denied();
 }
 
 export function editorGrant(view: Open, input: Input): EditorGrant | undefined {
@@ -109,6 +115,28 @@ export function editorGrant(view: Open, input: Input): EditorGrant | undefined {
     writable: file.writable,
     blocked: false,
   };
+}
+
+// An editor opened online also needs a local-only ticket identity if
+// its next media renewal occurs after the connection drops.
+export function offlineMedia(view: View, file: FileBinding) {
+  const grant = view.editor;
+  if (!grant || grant.online) return;
+  check(view, grant);
+  const { pluginId, cachedEditor, filePath, projectId } = grant.input;
+  if (
+    view.builtin !== "media" ||
+    view.file !== file ||
+    file.ref ||
+    file.path !== filePath ||
+    file.identity.projectId !== projectId ||
+    cachedEditor.uri !== "ui://media/viewer.html"
+  )
+    throw denied();
+  grant.mediaId ??= localEditorId(view.id)
+    ? view.id
+    : localPrefix + createUuid();
+  return { viewId: grant.mediaId, pluginId, cachedEditor };
 }
 
 const actor = z.object({
@@ -331,6 +359,9 @@ async function authorize(
   signal?: AbortSignal,
 ) {
   check(view, grant, signal);
+  // A server downgrade, including save-only retirement, must never
+  // become an active offline grant on the next loss of connectivity.
+  if (!grant.writable) throw denied();
   const { input } = grant;
   const item = await iPadInstallation(
     input.pluginId,
@@ -384,7 +415,9 @@ export async function verifyEditor(
       file.ref ||
       request.asset ||
       request.purpose ||
-      (request.operation !== "read" && request.operation !== "write")
+      (request.operation !== "read" &&
+        request.operation !== "write" &&
+        !(request.operation === "media" && view.builtin === "media"))
     )
       throw new CommandError(
         "server_unreachable",

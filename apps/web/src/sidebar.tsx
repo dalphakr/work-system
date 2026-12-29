@@ -29,6 +29,7 @@ import {
   GitBranch,
   House,
   LayoutGrid,
+  PanelsTopLeft,
   Send,
 } from "lucide-react";
 import {
@@ -39,6 +40,7 @@ import {
   type ReactElement,
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -69,6 +71,7 @@ import { historySteps } from "./history-access";
 import { HistoryButton } from "./history-button";
 import { WorkspaceHome } from "./home-menu";
 import { iPadBuiltin } from "./ipad/builtins";
+import { TabletRecovery } from "./ipad/recovery-context";
 import { tabletLayout, tabletViewport } from "./ipad/shell";
 import { TabletAgentNavigation } from "./ipad/shell-navigation";
 import {
@@ -364,6 +367,7 @@ export function Sidebar({
     close: () => void;
   }>();
   const sidebar = useRef<HTMLDivElement>(null);
+  const recovery = useContext(TabletRecovery);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [error, setError] = useState("");
@@ -656,11 +660,23 @@ export function Sidebar({
                 window.workSystemWorkspaces ? registrationRows : undefined
               }
               currentRegistrationId={registrationId(active)}
-              extraItems={extra("workspaceMenu", [
-                "members",
-                "invite-people",
-                "workspace-settings",
-              ])}
+              extraItems={
+                <>
+                  {extra("workspaceMenu", [
+                    "members",
+                    "invite-people",
+                    "workspace-settings",
+                  ])}
+                  {recovery && (
+                    <DropdownMenuItem
+                      onClick={() => run(window.workSystemWorkspaces?.manage())}
+                    >
+                      <PanelsTopLeft aria-hidden />
+                      Manage workspaces
+                    </DropdownMenuItem>
+                  )}
+                </>
+              }
               onAction={(action) => {
                 if (action === "workspace-settings")
                   settings(
@@ -669,14 +685,20 @@ export function Sidebar({
                       : "workspace-general",
                   );
                 else if (action === "add-workspace")
-                  run(window.workSystemWorkspaces?.manage());
+                  run(
+                    recovery
+                      ? window.workSystemWorkspaces?.openAddWorkspace?.("")
+                      : window.workSystemWorkspaces?.manage(),
+                  );
                 else if (action === "invite") setInviting(true);
                 else open({ kind: "members", title: "Members" });
               }}
               onRegistrationAction={(item, action) => {
                 const row = all.find((r) => registrationId(r) === item.id);
                 if (!row) return;
-                if (action === "remove") setRemoving(row);
+                if (recovery && action !== "copy-address")
+                  recovery.onRegistrationAction(row, action);
+                else if (action === "remove") setRemoving(row);
                 else if (action === "update-address") setUpdatingAddress(row);
                 else if (action === "copy-address") run(copyText(row.origin));
                 else run(window.workSystemWorkspaces?.select(row));

@@ -8,7 +8,6 @@ evidence=${PAD_ARTIFACTS:-"$base/evidence"}
 mkdir -p "$evidence"
 device=""
 finish() {
-  if [[ -n "${boot:-}" && -f "$boot" ]]; then grep -E '^Tablet ' "$boot" || true; fi
   if [[ -d "$PAD_RESULTS" ]]; then
     xcrun xcresulttool export attachments --path "$PAD_RESULTS" --output-path "$evidence/attachments" || true
   fi
@@ -40,15 +39,5 @@ test -s "$bundle/dist/index.html"
 test -s "$bundle/dist/Legal/notices.txt"
 ditto -c -k --keepParent "$bundle" "$evidence/Work-System-iPad-Simulator.zip"
 xcrun simctl bootstatus "$device"
-xcrun simctl install "$device" "$bundle"
-container=$(xcrun simctl get_app_container "$device" app.work-system.ipad data)
-boot="$container/Library/Caches/WorkSystemBoot.txt"
-xcrun simctl launch "$device" app.work-system.ipad
-for attempt in {1..30}; do
-  if [[ -f "$boot" ]] && grep -qE '^Tablet (DOM|setup failed|navigation error|navigation status)' "$boot"; then break; fi
-  sleep 1
-done
-if [[ -f "$boot" ]]; then grep -E '^Tablet ' "$boot" || true; fi
-xcrun simctl terminate "$device" app.work-system.ipad || true
 xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3
 pnpm exec playwright test --config apps/ipad/playwright.config.ts simulator.spec.ts --project=chromium

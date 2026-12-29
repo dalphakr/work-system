@@ -94,9 +94,6 @@ final class PadLoopback: Sendable {
         listener.newConnectionHandler = { [weak self] client in
             guard let self, let port = self.listener.port?.rawValue,
                   Self.loopbackPeer(client.endpoint) else {
-                #if DEBUG && targetEnvironment(simulator)
-                tabletBoot("Tablet transport refused peer")
-                #endif
                 client.cancel()
                 return
             }
@@ -155,12 +152,6 @@ final class PadLoopback: Sendable {
             deadline.setEventHandler { [state] in state.withLock { $0.clients[id] }?.cancel() }
             deadline.schedule(deadline: .now() + 8)
             deadline.activate()
-            #if DEBUG && targetEnvironment(simulator)
-            client.stateUpdateHandler = { state in
-                if case .failed(let error) = state { tabletBoot("Tablet transport failed \(error)") }
-            }
-            tabletBoot("Tablet transport accepted")
-            #endif
             client.start(queue: queue)
             pool.clients[id] = Task { [state, nonce, handler] in
                 var reserved = 0
@@ -194,20 +185,11 @@ final class PadLoopback: Sendable {
                         let request = PadRequest(method: head.method, target: head.target,
                                                  headers: head.headers, body: data)
                         let response = await handler(request)
-                        #if DEBUG && targetEnvironment(simulator)
-                        if head.target == "/" { tabletBoot("Tablet document \(response.status) length \(response.length ?? -1)") }
-                        #endif
                         try await client.respond(response, headOnly: head.method == "HEAD",
                                                  launchNonce: head.launch ? nonce : nil)
                     } catch let error as Refused {
-                        #if DEBUG && targetEnvironment(simulator)
-                        tabletBoot("Tablet transport rejected \(error.status)")
-                        #endif
                         try? await client.respond(PadResponse(status: error.status), headOnly: true)
                     } catch {
-                        #if DEBUG && targetEnvironment(simulator)
-                        tabletBoot("Tablet transport error \((error as NSError).domain) \((error as NSError).code)")
-                        #endif
                         // A closed peer or failed stream cannot receive a second response.
                     }
                 } onCancel: { client.forceCancel() }

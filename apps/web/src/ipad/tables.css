@@ -26,6 +26,7 @@ html[data-platform="ipad"] {
     }
     [data-slot="table-toolbar"] button {
       flex-shrink: 0;
+      min-height: var(--ipad-hit);
     }
     [data-slot="local-changes-bar"] button {
       min-height: var(--ipad-hit);
@@ -449,10 +450,27 @@ html[data-platform="ipad"] {
       color: var(--foreground);
       background: var(--background);
     }
+    &:has(> select) {
+      position: relative;
+    }
     select {
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: 8px 12px;
+      appearance: none;
+      -webkit-appearance: none;
+      height: var(--ipad-hit);
+      line-height: 24px;
+      border: 1px solid var(--input);
+      border-radius: 8px;
+      padding: 9px 44px 9px 12px;
+      background-color: var(--input-surface);
+      text-overflow: ellipsis;
+    }
+    select + svg {
+      position: absolute;
+      inset: auto 12px 14px auto;
+      pointer-events: none;
+      color: var(--muted-foreground);
+      width: 16px;
+      height: 16px;
     }
     input[type="date"] {
       text-align: left;

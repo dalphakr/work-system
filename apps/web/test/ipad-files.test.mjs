@@ -4,13 +4,12 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkout, preview, read } from "../src/ipad/files/checkout.ts";
-import { status, workingTree } from "../src/ipad/files/status.ts";
-
 import { readLocalPatch } from "../src/features/projects/local-patch.ts";
 import { authorize, localResult } from "../src/ipad/files/access.ts";
+import { checkout, preview, read } from "../src/ipad/files/checkout.ts";
 import { execute } from "../src/ipad/files/commands.ts";
 import { save } from "../src/ipad/files/edits.ts";
+import { status, workingTree } from "../src/ipad/files/status.ts";
 
 async function fixture(t) {
   const dir = await fs.mkdtemp(join(tmpdir(), "ipad-files-"));
@@ -162,6 +161,18 @@ const command =
         ...input,
       }),
     );
+async function review(run, path, action) {
+  const { branch, headSha } = await run("local.getStatus", {
+    checkoutOnly: true,
+  });
+  const tip = { expectedBranch: branch, expectedHeadSha: headSha };
+  return {
+    path,
+    ...(action === "restore"
+      ? tip
+      : await run("local.files.review", { ...tip, path, action })),
+  };
+}
 const disk = (dir, path) => fs.readFile(join(dir, path), "utf8");
 
 test("desktop commands save offline without a commit, protect stale writes, and yield applicable patches", async (t) => {
@@ -199,7 +210,7 @@ test("desktop commands save offline without a commit, protect stale writes, and 
     (await run("local.repo.getDiff", { paths: [path, path] })).files,
     [{ path, diff }],
   );
-  await run("local.files.discard", { path });
+  await run("local.files.discard", await review(run, path, "discard-changes"));
   assert.equal(await disk(dir, path), file.content);
   assert.equal(git("status", "--porcelain"), "");
 });
@@ -222,19 +233,34 @@ test("files and folders survive move, trash, Git restore and discard", async (t)
     "folder",
   );
   await assert.rejects(
-    run("local.files.move", { path: "reports", to: "reports/more" }),
+    run("local.files.move", {
+      ...(await review(run, "reports", "move")),
+      to: "reports/more",
+    }),
     { code: "invalid_path" },
   );
-  await assert.rejects(run("local.files.move", { path, to: "docs/one.md" }), {
-    code: "already_exists",
+  await assert.rejects(
+    run("local.files.move", {
+      ...(await review(run, path, "rename")),
+      to: "docs/one.md",
+    }),
+    {
+      code: "already_exists",
+    },
+  );
+  await run("local.files.discard", await review(run, path, "discard-changes"));
+  await run("local.files.trash", await review(run, "reports", "delete"));
+  await run("local.files.move", {
+    ...(await review(run, "docs", "move")),
+    to: "notes",
   });
-  await run("local.files.discard", { path });
-  await run("local.files.trash", { path: "reports" });
-  await run("local.files.move", { path: "docs", to: "notes" });
   const renamed = await run("local.files.listTree");
   assert.equal(renamed.commentRenames.length, 2);
-  await run("local.files.discard", { path: "notes/two.md" });
-  await run("local.files.trash", { path: "notes/one.md" });
+  await run(
+    "local.files.discard",
+    await review(run, "notes/two.md", "discard-changes"),
+  );
+  await run("local.files.trash", await review(run, "notes/one.md", "delete"));
   const original = "docs/one.md";
   assert.equal(
     (await run("local.files.pathInfo", { path: original })).kind,
@@ -246,7 +272,7 @@ test("files and folders survive move, trash, Git restore and discard", async (t)
     input: deletion.diff,
     cwd: dir,
   });
-  await run("local.files.restore", { path: original });
+  await run("local.files.restore", await review(run, original, "restore"));
   assert.equal(await disk(dir, original), "Alpha\nBeta\n");
   assert.equal(git("status", "--porcelain"), "");
 });
@@ -374,4 +400,128 @@ test("plugin batch guards every etag and rolls back installed assets if the last
     true,
   );
   assert.equal(git("diff", "--cached", "--name-only"), "");
+});
+
+test("a reviewed discard cannot replace a later edit on the same branch, including identical-size saves", async (t) => {
+  const { repo, dir, write, git } = await fixture(t);
+  const path = "docs/one.md",
+    run = command(repo);
+  for (const next of ["Edit after opening confirmation\n", "Edit B\n"]) {
+    await write(path, "Edit A\n");
+    const selected = await review(run, path, "discard-changes");
+    assert.equal(selected.status, "modified");
+    const file = await run("local.files.read", { path });
+    assert.equal(file.revision, selected.revision);
+    await run("local.files.write", { ...file, content: next });
+    await assert.rejects(run("local.files.discard", selected), {
+      code: "file_changed",
+    });
+    assert.equal(await disk(dir, path), next);
+    assert.equal(git("rev-parse", "HEAD"), selected.expectedHeadSha);
+    assert.equal(git("diff", "--cached", "--name-only"), "");
+  }
+  await run("local.files.discard", await review(run, path, "discard-changes"));
+  assert.equal(await disk(dir, path), "Alpha\nBeta\n");
+});
+
+test("delete, move and rename bind the original bytes, folder contents, branch, tip and account", async (t) => {
+  const { repo, dir, git, write } = await fixture(t);
+  const run = command(repo);
+  const path = "docs/one.md",
+    to = "archive.md";
+  const rename = await review(run, path, "rename");
+  const remove = await review(run, path, "delete");
+  const folder = await review(run, "docs", "move");
+  const gone = await review(run, "docs", "delete");
+  assert.equal(gone.count, 2);
+  const originalStat = await fs.stat(join(dir, path));
+  await write(path, "Alpha\nLate\n");
+  // Even when the filesystem supplies identical stamps the byte hash differs.
+  const stat = repo.fs.promises.lstat;
+  repo.fs.promises.lstat = async (name) =>
+    name === join(dir, path) ? originalStat : stat(name);
+  for (const [name, input] of [
+    ["move", { ...rename, to }],
+    ["trash", remove],
+    ["move", { ...folder, to: "archive" }],
+    ["trash", gone],
+    ["move", { path, to }],
+    ["discard", { path }],
+    ["trash", { path }],
+  ])
+    await assert.rejects(run(`local.files.${name}`, input), {
+      code: "changes_changed",
+    });
+  repo.fs.promises.lstat = stat;
+  const fresh = await review(run, path, "delete");
+  await assert.rejects(
+    run("local.files.trash", { ...fresh, expectedWorkspaceId: "other" }),
+    { code: "wrong_account" },
+  );
+  await assert.rejects(
+    run("local.files.trash", { ...fresh, expectedMemberId: "other" }),
+    { code: "wrong_account" },
+  );
+  git("switch", "-qc", "branch-b");
+  await assert.rejects(run("local.files.trash", fresh), {
+    code: "changes_changed",
+  });
+  git("switch", "-q", "main");
+  git("commit", "--allow-empty", "-qm", "Advance only the branch tip");
+  await assert.rejects(run("local.files.move", { ...fresh, to }), {
+    code: "changes_changed",
+  });
+  assert.equal(await disk(dir, path), "Alpha\nLate\n");
+  await assert.rejects(fs.stat(join(dir, to)), { code: "ENOENT" });
+});
+
+test("a previously absent path and its replacement remain distinct across restore and rename", async (t) => {
+  const { repo, dir, write } = await fixture(t);
+  const path = "docs/one.md",
+    run = command(repo);
+  const original = await review(run, path, "rename");
+  await run("local.files.trash", await review(run, path, "delete"));
+  const deleted = await review(run, path, "restore");
+  await write(path, "Replacement");
+  await assert.rejects(run("local.files.restore", deleted), {
+    code: "changes_changed",
+  });
+  await assert.rejects(run("local.files.move", { ...original, to: "new.md" }), {
+    code: "changes_changed",
+  });
+  assert.equal(await disk(dir, path), "Replacement");
+});
+
+test("large files use bounded reads for review and stale folder checks include ignored descendants", async (t) => {
+  const { repo, dir, write } = await fixture(t);
+  const run = command(repo);
+  const path = "docs/large.bin";
+  const bytes = Buffer.alloc(2 * 1024 * 1024 + 10, 35);
+  await write(path, bytes);
+  const fsApi = repo.fs.promises;
+  const ranges = [];
+  const readRange = fsApi.readRange;
+  fsApi.readRange = (name, offset, length) => {
+    if (name === join(dir, path)) ranges.push([offset, length]);
+    return readRange(name, offset, length);
+  };
+  const move = await review(run, path, "move");
+  assert.deepEqual(ranges.at(-1), [2 * 1024 * 1024, 10]);
+  assert.ok(ranges.every(([, length]) => length <= 512 * 1024));
+  bytes[bytes.length - 1] = 21;
+  await write(path, bytes);
+  await assert.rejects(run("local.files.move", { ...move, to: "new.bin" }), {
+    code: "changes_changed",
+  });
+  await write("docs/child.ignored", "a");
+  const removal = await review(run, "docs", "delete");
+  await write("docs/child.ignored", "b");
+  await assert.rejects(run("local.files.trash", removal), {
+    code: "changes_changed",
+  });
+  assert.equal(await disk(dir, "docs/child.ignored"), "b");
+  assert.deepEqual(
+    await fs.readdir(join(dir, ".git", "work-system-trash")),
+    [],
+  );
 });

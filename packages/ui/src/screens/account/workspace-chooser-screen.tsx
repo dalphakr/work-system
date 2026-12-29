@@ -47,6 +47,8 @@ export interface WorkspaceChooserRow {
   current?: boolean;
   opening?: boolean;
   failure?: string;
+  /** Offer the same action as opening the row, next to the failure. */
+  retryable?: boolean;
 }
 
 export interface WorkspaceChooserScreenProps {
@@ -226,6 +228,15 @@ function SavedRow({
           >
             {row.failure}
           </span>
+        )}
+        {row.failure && row.retryable && (
+          <RetryButton
+            size="sm"
+            className="relative z-1 self-start"
+            disabled={disabled}
+            aria-describedby={failureId}
+            onClick={() => onSelect(row.key)}
+          />
         )}
       </ItemContent>
       <ItemActions className="relative shrink-0">

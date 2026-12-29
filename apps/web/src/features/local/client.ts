@@ -1,9 +1,9 @@
-import { isIPad } from "../../ipad/platform.ts";
-import { allowIPadCommand } from "../../ipad/builtins.ts";
 import { repositoryAccess } from "@work-system/protocol/projects";
 import { z } from "zod";
 import { requestCommandOutput } from "../../api.ts";
 import type { Session } from "../../feature";
+import { allowIPadCommand } from "../../ipad/builtins.ts";
+import { isIPad } from "../../ipad/platform.ts";
 
 export const projectInfo = z.object({
   archived: z.boolean().optional(),
@@ -69,8 +69,8 @@ export function hasLocalRuntime() {
   return typeof window !== "undefined" && !!window.workSystemLocal;
 }
 /** Device files and the change journal can run without an Agent runtime. */
-export function hasProjectRuntime(){
- return isIPad() || hasLocalRuntime();
+export function hasProjectRuntime() {
+  return isIPad() || hasLocalRuntime();
 }
 export class LocalCommandError extends Error {
   code: string;
@@ -112,10 +112,11 @@ async function invokeDevice<T>(run: () => Promise<T>, signal?: AbortSignal) {
 }
 
 export function chooseLocalFolder(signal?: AbortSignal) {
-  if (isIPad())return invokeDevice(async()=>{
-    const {padAction}=await import("../../ipad/native.ts");
-    return padAction<{grantId:string}|null>("folder");
-  },signal);
+  if (isIPad())
+    return invokeDevice(async () => {
+      const { padAction } = await import("../../ipad/native.ts");
+      return padAction<{ grantId: string } | null>("folder");
+    }, signal);
   return invokeDevice(
     async () => (await window.workSystemLocal?.chooseFolder()) ?? null,
     signal,
@@ -140,13 +141,25 @@ export async function localCommand(
   input: unknown = {},
   signal?: AbortSignal,
 ): Promise<unknown> {
-  if (isIPad()){
-  signal?.throwIfAborted();
-  if(name==="local.plugin.listDev") return {plugins:[]};
-  if(name==="local.plugin.listDevWidgets") return {widgets:[]};
-  if(!allowIPadCommand(name,input)) throw new LocalCommandError("forbidden","Only built-in apps are available on this iPad.");
-  return invokeDevice(async()=> (await import("../../ipad/dispatch.ts")).tabletCommand(name,input,signal),signal);
- }
+  if (isIPad()) {
+    signal?.throwIfAborted();
+    if (name === "local.plugin.listDev") return { plugins: [] };
+    if (name === "local.plugin.listDevWidgets") return { widgets: [] };
+    if (!allowIPadCommand(name, input))
+      throw new LocalCommandError(
+        "forbidden",
+        "Only built-in apps are available on this iPad.",
+      );
+    return invokeDevice(
+      async () =>
+        (await import("../../ipad/dispatch.ts")).tabletCommand(
+          name,
+          input,
+          signal,
+        ),
+      signal,
+    );
+  }
   const bridge = window.workSystemLocal;
   if (!bridge)
     throw new LocalCommandError("runtime_unavailable", localRuntimeUnavailable);

@@ -160,18 +160,36 @@ export function LinkLocalFolderDialog({
               <Field
                 key={option.value}
                 orientation="horizontal"
-                className="min-w-0"
+                className={
+                  device === "iPad"
+                    ? "grid min-w-0 grid-cols-[auto_minmax(0,1fr)]"
+                    : "min-w-0"
+                }
               >
                 <RadioGroupItem
+                  className={
+                    device === "iPad" ? "mt-0! self-center" : undefined
+                  }
                   value={option.value}
                   id={`${id}-${option.value}`}
                   disabled={existingOnly && option.value === "clone"}
                 />
-                <FieldContent className="min-w-0 gap-2">
-                  <FieldLabel htmlFor={`${id}-${option.value}`}>
+                <FieldContent
+                  className={device === "iPad" ? "contents" : "min-w-0 gap-2"}
+                >
+                  <FieldLabel
+                    className={device === "iPad" ? "min-h-11" : undefined}
+                    htmlFor={`${id}-${option.value}`}
+                  >
                     {option.label}
                   </FieldLabel>
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <div
+                    className={
+                      device === "iPad"
+                        ? "col-start-2 flex min-w-0 flex-wrap items-center gap-2"
+                        : "flex min-w-0 flex-wrap items-center gap-2"
+                    }
+                  >
                     <Button
                       variant="outline"
                       size="sm"

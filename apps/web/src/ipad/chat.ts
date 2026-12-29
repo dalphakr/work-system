@@ -24,9 +24,13 @@ export function useTabletReplyScroll(container: RefObject<HTMLElement | null>) {
     };
     if (!body) return stop;
     let follow = false;
+    let width = body.clientWidth;
+    let height = body.clientHeight;
     const remember = () => {
-      if (body.clientHeight)
-        follow = body.scrollHeight - body.clientHeight - body.scrollTop < 6;
+      // WebKit can clamp scrollTop between the viewport resize and the split
+      // reflow. That intermediate scroll is not a reader leaving the bottom.
+      if (height && height === body.clientHeight && width === body.clientWidth)
+        follow = body.scrollHeight - height - body.scrollTop < 6;
     };
     const toEnd = () => {
       if (follow && body.clientHeight) body.scrollTop = body.scrollHeight;
@@ -45,7 +49,11 @@ export function useTabletReplyScroll(container: RefObject<HTMLElement | null>) {
         toEnd();
       }
     };
-    const observer = new ResizeObserver(toEnd);
+    const observer = new ResizeObserver(() => {
+      width = body.clientWidth;
+      height = body.clientHeight;
+      toEnd();
+    });
     observer.observe(body);
     composer.addEventListener("focusin", focus);
     body.addEventListener("scroll", remember);
@@ -56,6 +64,62 @@ export function useTabletReplyScroll(container: RefObject<HTMLElement | null>) {
       body.removeEventListener("scroll", remember);
     };
   }, [container]);
+}
+
+// The bottom-aligned channel and the first unread answer can both scroll
+// out of sight when the split stacks. Yield to manual scrolling and typing.
+export function useTabletReadingAnchor(
+  container: RefObject<HTMLElement | null>,
+  rowId: string | undefined,
+) {
+  useLayoutEffect(() => {
+    const pane = container.current;
+    if (!isIPad() || !pane || !rowId) return;
+    const list = pane.querySelector<HTMLElement>(
+      '[data-slot="thread-list"], [data-slot="thread-screen-body"]',
+    );
+    const row = list?.querySelector<HTMLElement>(
+      `[data-thread-row-focus="${CSS.escape(rowId)}"]`,
+    );
+    if (
+      !list ||
+      !row ||
+      pane.querySelector("[data-ipad-composer]:focus-within")
+    )
+      return;
+    const observer = new ResizeObserver(() => {
+      if (!list.clientHeight || !row.offsetHeight) return;
+      // In a short source pane the post can be taller than its viewport.
+      // Keep the nearest part of that post, without displacing a long
+      // reply's unread marker in the thread pane.
+      if (
+        list.dataset.slot === "thread-list" ||
+        row.offsetHeight <= list.clientHeight
+      )
+        row.scrollIntoView({ block: "nearest" });
+    });
+    observer.observe(list);
+    observer.observe(row);
+    const stop = () => observer.disconnect();
+    const focus = (event: FocusEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[data-ipad-composer]")
+      )
+        stop();
+    };
+    pane.addEventListener("focusin", focus);
+    list.addEventListener("touchmove", stop, { passive: true });
+    list.addEventListener("wheel", stop, { passive: true });
+    list.addEventListener("keydown", stop);
+    return () => {
+      stop();
+      pane.removeEventListener("focusin", focus);
+      list.removeEventListener("touchmove", stop);
+      list.removeEventListener("wheel", stop);
+      list.removeEventListener("keydown", stop);
+    };
+  }, [container, rowId]);
 }
 
 export function useTabletMention(

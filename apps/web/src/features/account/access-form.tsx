@@ -14,10 +14,11 @@ import {
   type SignInNotice,
   SignInScreen,
 } from "@work-system/ui/screens/account/sign-in-screen";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { failureText } from "../../action-failure";
 import { CommandError, serverUnreachable } from "../../api";
 import type { AuthScreenProps } from "../../feature";
+import { TabletRecovery } from "../../ipad/recovery-context";
 import { commands, type Invitation, isErrorCode } from "./api";
 import { retryingRead } from "./fields";
 
@@ -40,6 +41,7 @@ export function OwnerSetup({
   needsCode,
   address,
 }: AuthProps & { needsCode: boolean; address: string }) {
+  const recovery = useContext(TabletRecovery);
   const [form, setForm] = useState<SetupWorkspaceValues>({
     workspaceName: "",
     name: "",
@@ -48,6 +50,7 @@ export function OwnerSetup({
     setupCode: "",
   });
   const submit = useMutation({
+    ...(recovery && { networkMode: "always" as const, retry: false }),
     mutationFn: () =>
       command(commands.createOwner, {
         ...form,
@@ -73,6 +76,7 @@ export function OwnerSetup({
           : messageError(submit.error)
       }
       onGoToSignIn={onSignIn}
+      onBack={recovery?.chooseServer}
     />
   );
 }
@@ -92,13 +96,18 @@ export function SignIn({
   notice?: SignInNotice;
   onSetupRequired: () => void;
 }) {
-  const [form, setForm] = useState({ email: "", password: "" });
+  const recovery = useContext(TabletRecovery);
+  const [form, setForm] = useState({
+    email: recovery?.email ?? "",
+    password: "",
+  });
   const [forgot, setForgot] = useState(false);
   const registrations = window.workSystemWorkspaces;
   const chooseServer = useMutation({
     mutationFn: async () => registrations?.manage(),
   });
   const submit = useMutation({
+    ...(recovery && { networkMode: "always" as const, retry: false }),
     mutationFn: () =>
       command(commands.signIn, { ...form, email: form.email.trim() }),
     onSuccess: onAuthenticated,
@@ -144,7 +153,9 @@ export function SignIn({
         (() => {
           if (submit.isPending || chooseServer.isPending) return;
           submit.reset();
-          chooseServer.mutate();
+          // iPad navigation is local even while the workspace is offline.
+          if (recovery) recovery.chooseServer();
+          else chooseServer.mutate();
         })
       }
     />

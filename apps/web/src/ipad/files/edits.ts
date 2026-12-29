@@ -26,6 +26,12 @@ import {
   stamp,
   stat,
 } from "./checkout.ts";
+import {
+  requireTip,
+  reviewed,
+  type Selection,
+  verifyRevision,
+} from "./review.ts";
 import { workingTree } from "./status.ts";
 
 export const batch = z
@@ -37,7 +43,7 @@ export const batch = z
     }),
   )
   .min(1);
-export type Write = {path: string; bytes: Uint8Array; ifMatch: string | null};
+export type Write = { path: string; bytes: Uint8Array; ifMatch: string | null };
 
 async function validate(c: Checkout, op: Write) {
   const info = await inspect(c.repo, op.path);
@@ -108,7 +114,7 @@ export async function save(c: Checkout, files: Write[], restoreMode?: number) {
     for (const { target, next, backup, file } of prepared.reverse()) {
       await validate(c, file);
       c.signal?.throwIfAborted();
-      await fs.rename(next, target);
+      await fs.rename(next, target, file.ifMatch === null);
       temps.delete(next);
       installed.push({ target, backup });
       const info = await stat(repo, file.path);
@@ -140,47 +146,73 @@ export async function save(c: Checkout, files: Write[], restoreMode?: number) {
   }
 }
 
-async function trash(c: Checkout, path: string) {
+async function trash(c: Checkout, path: string, revision: string) {
   const { repo } = c;
   const fs = repo.fs.promises;
   const base = ".git/work-system-trash";
   const info = await stat(repo, base);
   if (!info) await fs.mkdir(absolute(repo, base));
   else if (!info.isDirectory() || info.isSymbolicLink()) throw invalid();
-  let folder = absolute(repo, `${base}/${createUuid()}`);
-  await fs.mkdir(folder);
-  for (const part of path.split("/").slice(0, -1)) {
-    folder += `/${part}`;
-    await fs.mkdir(folder);
+  const created: string[] = [];
+  let folder = base;
+  try {
+    for (const part of [createUuid(), ...path.split("/").slice(0, -1)]) {
+      folder += `/${part}`;
+      await fs.mkdir(absolute(repo, folder));
+      created.push(folder);
+    }
+    await confirm(c);
+    await verifyRevision(c, path, revision);
+    await fs.rename(
+      absolute(repo, path),
+      absolute(repo, `${folder}/${path.split("/").at(-1)}`),
+      true,
+    );
+  } catch (error) {
+    await cleanupFolders(repo, created);
+    throw error;
   }
-  await confirm(c);
-  await fs.rename(absolute(repo, path), `${folder}/${path.split("/").at(-1)}`);
 }
 
-async function discard(c: Checkout, path: string, restore: boolean) {
+async function discard(
+  c: Checkout,
+  path: string,
+  restore: boolean,
+  selection?: Selection,
+  gitRevision?: string,
+) {
   const { changes, staged } = await workingTree(c);
   const item = changes.find((row) => row.path === path);
   if (
     !item ||
     (restore && item.status !== "deleted") ||
+    (selection &&
+      (item.status !== selection.status ||
+        item.originalPath !== selection.originalPath)) ||
     staged.has(path) ||
     (item.originalPath && staged.has(item.originalPath))
   )
     throw stale();
+  const revision =
+    selection?.revision ??
+    gitRevision ??
+    (item.status !== "deleted" ? (await read(c, path)).etag : undefined);
   if (item.status === "added") {
-    await trash(c, path);
+    if (!revision) throw stale();
+    await trash(c, path, revision);
   } else {
     if (!c.headSha) throw stale();
     const target = item.originalPath ?? path;
     const { bytes, mode } = await pinned(c.repo, target, c.headSha);
-    const ifMatch =
-      item.status === "modified" ? (await read(c, path)).etag : null;
+    if (item.originalPath && revision) await verifyRevision(c, path, revision);
+    const ifMatch = item.status === "modified" ? revision : null;
+    if (ifMatch === undefined) throw stale();
     await save(
       c,
       [{ path: target, bytes, ifMatch }],
       mode === "100755" ? 0o755 : 0o644,
     );
-    if (item.originalPath) await trash(c, path);
+    if (item.originalPath && revision) await trash(c, path, revision);
   }
   return { path };
 }
@@ -193,8 +225,19 @@ export async function fileOperation(
 ) {
   const { repo } = c;
   const fs = repo.fs.promises;
-  if (name === "local.files.discard" || name === "local.files.restore")
-    return discard(c, path, name === "local.files.restore");
+  // The repository screen has its own saved selection and Git command.
+  if (name === "local.discard") {
+    const { revision } = z
+      .object({ revision: z.string().min(1).optional() })
+      .parse(input);
+    return discard(c, path, false, undefined, revision);
+  }
+  if (name === "local.files.restore") {
+    requireTip(c, input);
+    return discard(c, path, true);
+  }
+  if (name === "local.files.discard")
+    return discard(c, path, false, reviewed(c, input));
   if (name === "local.files.mkdir") {
     const created: string[] = [];
     try {
@@ -227,10 +270,11 @@ export async function fileOperation(
     return { count };
   }
   if (name === "local.files.trash") {
-    await trash(c, path);
+    await trash(c, path, reviewed(c, input).revision);
     return { path };
   }
   if (name !== "local.files.move") throw invalid();
+  const { revision } = reviewed(c, input);
   const { to } = z.object({ to: pathSchema }).parse(input);
   if (to.startsWith(`${path}/`))
     throw new LocalCommandError(
@@ -243,6 +287,7 @@ export async function fileOperation(
     throw missing();
   await checkIgnored(repo, to, info.isDirectory());
   await confirm(c);
-  await fs.rename(absolute(repo, path), absolute(repo, to));
+  await verifyRevision(c, path, revision);
+  await fs.rename(absolute(repo, path), absolute(repo, to), true);
   return { path: to, originalPath: path };
 }

@@ -61,7 +61,6 @@ export async function workingTree(c: Checkout) {
         removed.set(before, [...(removed.get(before) ?? []), path]);
       } else if (onDisk && !before) {
         changes.push({ path, status: "added" });
-
       } else if (
         before &&
         (before !== (await work?.oid()) ||
@@ -79,11 +78,11 @@ export async function workingTree(c: Checkout) {
   const paired = new Set<string>();
   for (const candidates of removed.values()) candidates.sort();
   for (const change of ordered) {
-    if (change.status!=="added" || !removed.size) continue;
+    if (change.status !== "added" || !removed.size) continue;
     c.signal?.throwIfAborted();
-    const object = await fs.promises.readFile(absolute(c.repo,change.path));
+    const object = await fs.promises.readFile(absolute(c.repo, change.path));
     if (!(object instanceof Uint8Array)) throw stale();
-    const {oid} = await git.hashBlob({object});
+    const { oid } = await git.hashBlob({ object });
     const originalPath = removed.get(oid)?.shift();
     if (!removed.get(oid)?.length) removed.delete(oid);
     if (!originalPath) continue;
@@ -185,23 +184,23 @@ export function checkoutInfo(c: Checkout) {
 // A merge can still be open after its last conflict was resolved. The stage
 // bits in the already validated Git index distinguish that state from an
 // unmerged file. isomorphic-git supports index versions 2 and 3.
-async function unmerged(repo:Repo) {
+async function unmerged(repo: Repo) {
   const path = ".git/index";
-  if (!(await stat(repo,path))) return false;
-  const data=await repo.fs.promises.readFile(absolute(repo,path));
+  if (!(await stat(repo, path))) return false;
+  const data = await repo.fs.promises.readFile(absolute(repo, path));
   if (!(data instanceof Uint8Array)) throw stale();
-  const view=new DataView(data.buffer,data.byteOffset,data.byteLength);
-  const version=view.getUint32(4);
-  if (version!==2 && version!==3) throw stale();
-  const count=view.getUint32(8);
-  let at=12;
-  for(let i=0;i<count;i++) {
-    const flags=view.getUint16(at+60);
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const version = view.getUint32(4);
+  if (version !== 2 && version !== 3) throw stale();
+  const count = view.getUint32(8);
+  let at = 12;
+  for (let i = 0; i < count; i++) {
+    const flags = view.getUint16(at + 60);
     if (flags & 0x3000) return true;
-    const entryName=at+62+((flags & 0x4000) ? 2 : 0);
-    const end=data.indexOf(0,entryName);
-    if (end<0) throw stale();
-    at+= Math.ceil((end+1-at)/8)*8;
+    const entryName = at + 62 + (flags & 0x4000 ? 2 : 0);
+    const end = data.indexOf(0, entryName);
+    if (end < 0) throw stale();
+    at += Math.ceil((end + 1 - at) / 8) * 8;
   }
   return false;
 }

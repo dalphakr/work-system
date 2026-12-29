@@ -119,7 +119,13 @@ async function fixture(t) {
     const body = JSON.parse(options.body);
     if (url === "/__ipad/checkout") {
       assert.equal(body.projectId, projectId);
-      return Response.json({ value: { ...access, writable: state.writable } });
+      return Response.json({
+        value: {
+          ...access,
+          identity: state.identity ?? identity,
+          writable: state.writable,
+        },
+      });
     }
     assert.equal(body.lease, access.lease);
     if (url === "/__ipad/disk") {
@@ -308,6 +314,12 @@ test("prepared publication binds identity and selection and retries a failed pus
   await f.write(path, "PR text\n");
   const request = { ...selection, threadId: pr };
   const prepared = await op("preparePullCommit", request);
+  f.state.identity = { ...identity, origin: "https://moved.example.test" };
+  await assert.rejects(op("preparePullCommit", request), {
+    code: "changes_changed",
+  });
+  // Native storageOrigin is issued only after the server identity proof succeeds.
+  f.state.identity.storageOrigin = identity.origin;
   assert.equal((await op("preparePullCommit", request)).sha, prepared.sha);
   await assert.rejects(
     op("preparePullCommit", { ...request, message: "Changed" }),

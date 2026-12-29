@@ -1,4 +1,3 @@
-import {useDeviceFileLabels} from "@work-system/ui/patterns/files/device-labels";
 import {
   ContextMenuContent,
   ContextMenuItem,
@@ -20,6 +19,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@work-system/ui/components/ui/tooltip";
+import { useDeviceFileLabels } from "@work-system/ui/patterns/files/device-labels";
 import {
   OpenPlacementMenu,
   placementMenuActions,
@@ -163,7 +163,7 @@ function FileMenuItems({
   Item: (props: MenuItemProps) => ReactNode;
   Separator: (props: { className?: string }) => ReactNode;
 }) {
-  const labels=useDeviceFileLabels();
+  const labels = useDeviceFileLabels();
   const runtimeDisconnected = client === "runtime-disconnected";
   const local = source === "local";
 

@@ -15,6 +15,7 @@ import { requireRepository, withTabletRepo } from "../git/index.ts";
 import { cancelImages, prepareImages } from "./assets.ts";
 import { draft, note, resource, status, writeDocument } from "./documents.ts";
 import { listFiles } from "./listing.ts";
+import { offlineMedia } from "./offline.ts";
 import {
   binding,
   closeTabletPluginView,
@@ -54,17 +55,16 @@ async function media(view: View, file: FileBinding, signal?: AbortSignal) {
         "too_large",
         "This file is too large to preview.",
       );
-    view.media = true;
+    const offline = offlineMedia(view, file);
+    const proof = offline ?? {
+      viewId: serverViewId(view),
+      ...(file.ref && { ref: file.ref, base64: base64(bytes) }),
+    };
+    view.media.add(proof.viewId);
     const ticket = pluginCommands.mediaUrl.output.parse(
       await tabletRequest(
-        "media",
-        {
-          lease: c.repo.lease,
-          path: file.path,
-          uri: file.uri,
-          viewId: serverViewId(view),
-          ...(file.ref && { ref: file.ref, base64: base64(bytes) }),
-        },
+        offline ? "media/offline" : "media",
+        { lease: c.repo.lease, path: file.path, uri: file.uri, ...proof },
         signal,
       ),
     );

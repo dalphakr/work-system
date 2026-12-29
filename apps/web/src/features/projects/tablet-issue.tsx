@@ -16,7 +16,7 @@ import { useId, useState } from "react";
 import type { IssueEdits } from "./complete-issue";
 import type { Connection } from "./data";
 import { useProjectIssueStatusMenu } from "./issue-status-menu";
-import { TabletForm } from "./tablet-review";
+import { TabletForm, TabletSelect } from "./tablet-review";
 
 type Props = {
   p: Connection;
@@ -121,76 +121,70 @@ function EditIssue({
           onChange={(e) => setDraft({ ...draft, title: e.currentTarget.value })}
         />
       </label>
-      <label>
-        Status
-        <select
-          disabled={pending}
-          value={draft.status}
-          onChange={(e) =>
-            setDraft({
-              ...draft,
-              status: issueStatus.parse(e.currentTarget.value),
-            })
-          }
-        >
-          {issueStatus.options.map((s) => (
-            <option key={s} value={s} disabled={s === "completed" && !!blocked}>
-              {
-                issueStatusLabel[
-                  s === "in_progress"
-                    ? "in-progress"
-                    : s === "need_review"
-                      ? "need-review"
-                      : s
-                ]
-              }
-            </option>
-          ))}
-        </select>
-      </label>
+      <TabletSelect
+        label="Status"
+        disabled={pending}
+        value={draft.status}
+        onChange={(e) =>
+          setDraft({
+            ...draft,
+            status: issueStatus.parse(e.currentTarget.value),
+          })
+        }
+      >
+        {issueStatus.options.map((s) => (
+          <option key={s} value={s} disabled={s === "completed" && !!blocked}>
+            {
+              issueStatusLabel[
+                s === "in_progress"
+                  ? "in-progress"
+                  : s === "need_review"
+                    ? "need-review"
+                    : s
+              ]
+            }
+          </option>
+        ))}
+      </TabletSelect>
       {warning && <p role="status">{warning}</p>}
-      <label>
-        Priority
-        <select
-          disabled={pending}
-          value={draft.priority}
-          onChange={(e) =>
-            setDraft({
-              ...draft,
-              priority: issuePriority.parse(e.currentTarget.value),
-            })
-          }
-        >
-          {issuePriority.options.map((v) => (
-            <option key={v} value={v}>
-              {issuePriorityLabel[v]}
+      <TabletSelect
+        label="Priority"
+        disabled={pending}
+        value={draft.priority}
+        onChange={(e) =>
+          setDraft({
+            ...draft,
+            priority: issuePriority.parse(e.currentTarget.value),
+          })
+        }
+      >
+        {issuePriority.options.map((v) => (
+          <option key={v} value={v}>
+            {issuePriorityLabel[v]}
+          </option>
+        ))}
+      </TabletSelect>
+      <TabletSelect
+        label="Assignee"
+        disabled={pending}
+        value={draft.assigneeId ?? ""}
+        onChange={(e) =>
+          setDraft({ ...draft, assigneeId: e.currentTarget.value || null })
+        }
+      >
+        {draft.assigneeId &&
+          !members.some((m) => m.id === draft.assigneeId) && (
+            <option value={draft.assigneeId} disabled>
+              Current assignee
             </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Assignee
-        <select
-          disabled={pending}
-          value={draft.assigneeId ?? ""}
-          onChange={(e) =>
-            setDraft({ ...draft, assigneeId: e.currentTarget.value || null })
-          }
-        >
-          {draft.assigneeId &&
-            !members.some((m) => m.id === draft.assigneeId) && (
-              <option value={draft.assigneeId} disabled>
-                Current assignee
-              </option>
-            )}
-          {members.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-          <option value="">No assignee</option>
-        </select>
-      </label>
+          )}
+        {members.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.name}
+          </option>
+        ))}
+        <option value="">No assignee</option>
+      </TabletSelect>
       <label htmlFor={dueId}>
         Due date
         <Input

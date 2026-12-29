@@ -10,7 +10,8 @@ export async function deviceInput(
     typeof input !== "object"
   )
     return input;
-  if (isIPad()) return { ...input, client: "desktop", deviceName:"Work System on iPad" };
+  if (isIPad())
+    return { ...input, client: "desktop", deviceName: "Work System on iPad" };
   const local = window.workSystemLocal;
   let deviceName = "Work System on macOS";
   if (

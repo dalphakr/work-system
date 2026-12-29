@@ -2487,10 +2487,32 @@ export function mountBridge(
           target.entrypoint === "file" ? events.widgetState : undefined,
         )
       : undefined;
+  let mediaRequest = 0;
+  const tabletMedia =
+    isIPad() &&
+    !embedded &&
+    target.entrypoint === "file" &&
+    target.fileSource === "local" &&
+    !target.ref &&
+    view.resource.uri === "ui://media/viewer.html" &&
+    attached;
+  if (tabletMedia)
+    window.addEventListener("offline", () => void access.refresh(), {
+      signal: controller.signal,
+    });
   const stopMedia = access.subscribe(() => {
     if (access.get().state !== "active") surface?.invalidate();
+    else if (tabletMedia && mediaRequest && !controller.signal.aborted) {
+      // A stream issued while disconnected stops working as soon as the
+      // workspace responds. Renew it only after a successful access check.
+      void extensions
+        .notification({
+          method: "notifications/resources/updated",
+          params: { uri: tabletMedia.resourceUri, reason: "changed" },
+        })
+        .catch(report);
+    }
   });
-  let mediaRequest = 0;
   async function confirmImagePost(
     image: NonNullable<typeof postedImage>,
     signal: AbortSignal,

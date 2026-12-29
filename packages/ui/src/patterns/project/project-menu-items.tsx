@@ -1,8 +1,8 @@
-import {useDeviceFileLabels} from "@work-system/ui/patterns/files/device-labels";
 import {
   ContextMenuItem,
   ContextMenuSeparator,
 } from "@work-system/ui/components/ui/context-menu";
+import { useDeviceFileLabels } from "@work-system/ui/patterns/files/device-labels";
 import {
   FolderOpenIcon,
   FolderPlusIcon,
@@ -45,7 +45,7 @@ export function ProjectMenuItems({
   onCopyLink,
   onLeave,
 }: ProjectMenuItemsProps) {
-  const labels=useDeviceFileLabels();
+  const labels = useDeviceFileLabels();
   return (
     <>
       <ContextMenuItem onClick={onOpenIssues}>

@@ -23,6 +23,7 @@ import {
 } from "./checkout.ts";
 import { fileDiff } from "./diff.ts";
 import { fileOperation, save } from "./edits.ts";
+import { review } from "./review.ts";
 import { checkoutInfo, comparison, status, workingTree } from "./status.ts";
 
 const operations = new Set([
@@ -31,6 +32,8 @@ const operations = new Set([
   "local.files.trash",
   "local.files.restore",
   "local.files.discard",
+  "local.discard",
+  "local.files.review",
 ]);
 const opens = new Set([
   "local.files.info",
@@ -102,6 +105,7 @@ export async function execute(
     create && (raw.split("/").at(-1)?.lastIndexOf(".") ?? -1) <= 0
       ? pathSchema.parse(`${raw}.md`)
       : raw;
+  if (name === "local.files.review") return review(c, path, input);
   if (name === "local.getFileDiff")
     return fileDiff(c, (await workingTree(c)).changes, path);
   if (name === "local.files.pathInfo") {

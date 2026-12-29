@@ -31,6 +31,20 @@ import XCTest
         field.typeText(value)
     }
 
+    private func label(_ text: String) -> XCUIElement {
+        web.descendants(matching:.any).matching(
+            NSPredicate(format:"label CONTAINS[c] %@", text)).firstMatch
+    }
+
+    private func reading(_ state: String, source: XCUIElement, reply: XCUIElement) throws {
+        try wait(source, state + " channel message", 45)
+        try wait(reply, state + " thread reply", 45)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:4),
+                      "Only a direct request to write should raise the keyboard")
+        XCTAssertTrue(reply.frame.intersects(web.frame), "The first reply must be on screen")
+        capture(state)
+    }
+
     func testWorkspace() throws {
         continueAfterFailure = false
         let env = ProcessInfo.processInfo.environment
@@ -51,26 +65,47 @@ import XCTest
         enter(account, in:try wait(web.textFields.firstMatch,"Email"))
         enter(password, in:secure)
         try wait(web.buttons["Sign in"].firstMatch,"Sign in button").tap()
-        let channel = web.descendants(matching:.any).matching(
-            NSPredicate(format:"label CONTAINS[c] %@", "discussion")).firstMatch
+        let channel = label("discussion")
         try wait(channel,"Project channel",60)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:4))
         capture("03 Home")
         channel.tap()
-        let issue = web.descendants(matching:.any).matching(
-            NSPredicate(format:"label CONTAINS[c] %@", "Redesign the client dashboard")).firstMatch
+        let issue = label("Redesign the client dashboard")
+        let source = label("Can you review the timeline before Friday?")
         try wait(issue,"Issue")
+        try wait(source,"Second channel post")
         capture("04 Channel")
         issue.tap()
-        let reply = web.descendants(matching:.any).matching(
-            NSPredicate(format:"label CONTAINS[c] %@", "The table can stay above")).firstMatch
-        try wait(reply,"Thread reply")
-        capture("05 Thread")
+        let reply = label("The table can stay above")
+        try reading("05 Thread", source:source, reply:reply)
         XCUIDevice.shared.orientation = .portrait
-        try wait(reply,"Thread after rotation")
-        capture("06 Portrait")
+        try reading("06 Portrait", source:source, reply:reply)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        try reading("07 Resume", source:source, reply:reply)
         app.terminate()
         app.launch()
         try wait(channel,"Restored account",45)
-        capture("07 Return")
+        try reading("08 Return", source:source, reply:reply)
+
+        // Choose the reply composer in the lower pane, not the channel one.
+        XCUIDevice.shared.orientation = .portrait
+        let toggles = web.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "Private"))
+        try wait(toggles.firstMatch, "Private control")
+        let privacy = try XCTUnwrap(toggles.allElementsBoundByIndex
+            .filter { $0.isHittable && $0.frame.midY > web.frame.midY }
+            .max { $0.frame.midY < $1.frame.midY })
+        let input = privacy.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5))
+            .withOffset(CGVector(dx:0, dy:-44))
+        privacy.tap()
+        input.tap()
+        try wait(app.keyboards.firstMatch, "Explicit reply keyboard")
+        app.typeText("Keep the figures private")
+        let send = web.buttons.matching(NSPredicate(format:"label == %@ AND enabled == true", "Send")).firstMatch
+        try wait(send, "Enabled Send for the reply")
+        capture("09 Write privately")
+        send.tap()
+        try wait(label("Keep the figures private"), "Saved private reply")
+        capture("10 Reply")
     }
 }

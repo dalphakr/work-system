@@ -2145,7 +2145,11 @@ function PluginSurfaceBody({
         memberId: session.member.id,
         projectId: file.projectId,
       },
-      async () => {
+      async (reason) => {
+        // Workspace changes must leave an explicit failed-save recovery
+        // in place until the user retries it in the editor.
+        if (reason === "workspace" && failedSave === existing.viewId)
+          return false;
         const bridge = channel.current;
         if (conflict || sourceConflict || deleted || closing.current)
           return false;
@@ -2171,6 +2175,16 @@ function PluginSurfaceBody({
           return false;
         }
       },
+      () => {
+        const status = existing.access.get();
+        return (
+          current &&
+          !closing.current &&
+          !existing.edits.dirty &&
+          status.state === "active" &&
+          status.writable
+        );
+      },
     );
     return () => {
       current = false;
@@ -2190,6 +2204,7 @@ function PluginSurfaceBody({
     conflict,
     sourceConflict,
     deleted,
+    failedSave,
   ]);
 
   const finishEdit = useCallback(

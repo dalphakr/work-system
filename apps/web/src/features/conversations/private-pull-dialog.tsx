@@ -33,6 +33,7 @@ import {
   useConfirmedPublication,
 } from "./confirmed-publication";
 import { key } from "./data";
+import { PublicationReopen } from "./publication-reopen";
 
 const parentPrivate = "Make the parent thread public first.";
 const pushed = z.object({
@@ -185,6 +186,16 @@ export function PrivatePullDialog(
     ]);
     p.close();
   }
+  if (publish.stale)
+    return (
+      <PublicationReopen
+        publication={publish}
+        title="Create this pull request?"
+        action="Create pull request"
+        close={p.close}
+        refresh={() => preview.refetch({ throwOnError: true })}
+      />
+    );
   if (!preview.isSuccess)
     return (
       <Dialog

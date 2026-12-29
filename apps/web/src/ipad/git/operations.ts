@@ -171,13 +171,7 @@ async function run(
     if (revision !== undefined && (await read(c, path)).etag !== revision)
       throw changed();
   }
-  if (delegated)
-    return execute(
-      repo,
-      `local.${name === "discard" ? "files.discard" : name}`,
-      input,
-      signal,
-    );
+  if (delegated) return execute(repo, `local.${name}`, input, signal);
   if (name === "branches" || name === "listBranches") return listBranches(repo);
   if (name === "history") return history(c);
   if (name === "getPullDiff") return pullDiff(repo, input);

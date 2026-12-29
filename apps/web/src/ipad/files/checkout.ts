@@ -221,7 +221,7 @@ export async function preview(
 export async function read(c: Checkout, path: string, ref?: string | null) {
   const { source, snapshot, bytes } = await preview(c, path, ref);
   return {
-    identity: { ...c.repo.identity,checkoutBranch:c.branch },
+    identity: { ...c.repo.identity, checkoutBranch: c.branch },
     bytes,
     etag: etag(snapshot.stamp, bytes),
     source,

@@ -11,7 +11,14 @@ import {
   DialogTrigger,
 } from "@work-system/ui/components/ui/dialog";
 import { Textarea } from "@work-system/ui/components/ui/textarea";
-import { type ReactNode, useId, useState, useSyncExternalStore } from "react";
+import { ChevronDownIcon } from "lucide-react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useId,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 function subscribeNetwork(update: () => void) {
   window.addEventListener("offline", update);
@@ -33,6 +40,46 @@ export function useTabletOnline(enabled: boolean) {
 }
 function noSubscription() {
   return () => {};
+}
+
+/** Keep the system picker and keyboard handling, with the tablet field sizing. */
+export function TabletSelect({
+  label,
+  ...props
+}: ComponentProps<"select"> & { label: string }) {
+  const id = useId();
+  return (
+    <label htmlFor={id}>
+      {label}
+      <select {...props} id={id} />
+      <ChevronDownIcon aria-hidden="true" />
+    </label>
+  );
+}
+
+// The keyboard and the separate error region can shrink this scrollport
+// without changing focus. Scroll only the form, never the tab behind it.
+function trackFocusedField(body: HTMLDivElement | null) {
+  if (!body || typeof ResizeObserver === "undefined") return;
+  const reveal = () => {
+    const active = body.ownerDocument.activeElement;
+    if (!active || !body.contains(active)) return;
+    const area = body.getBoundingClientRect();
+    const field = active.getBoundingClientRect();
+    const label = active.closest("label")?.getBoundingClientRect();
+    const box = label && label.height + 8 <= area.height ? label : field;
+    if (box.bottom > area.bottom - 4)
+      body.scrollTop += Math.ceil(box.bottom - area.bottom + 4);
+    else if (box.top < area.top + 4)
+      body.scrollTop -= Math.ceil(area.top - box.top + 4);
+  };
+  const observer = new ResizeObserver(reveal);
+  observer.observe(body);
+  body.addEventListener("focusin", reveal);
+  return () => {
+    body.removeEventListener("focusin", reveal);
+    observer.disconnect();
+  };
 }
 
 /** The header and footer stay outside the scrolling keyboard viewport. */
@@ -82,7 +129,7 @@ export function TabletForm({
           </DialogDescription>
         )}
       </DialogHeader>
-      <DialogBody>{children}</DialogBody>
+      <DialogBody ref={trackFocusedField}>{children}</DialogBody>
       {(!connected || error) && (
         <DialogBody>
           <p role="alert" className="text-destructive">
@@ -162,30 +209,28 @@ export function TabletReview({
         {commentOnlyReason && (
           <p className="text-muted-foreground">{commentOnlyReason}</p>
         )}
-        <label>
-          Review
-          <select
-            disabled={pending}
-            value={verdict}
-            onChange={(e) => {
-              const v = e.currentTarget.value;
-              if (
-                v === "comment" ||
-                (!commentOnlyReason &&
-                  (v === "approve" || v === "request_changes"))
-              )
-                onVerdict(v);
-            }}
-          >
-            <option value="comment">Comment</option>
-            {!commentOnlyReason && (
-              <>
-                <option value="approve">Approve</option>
-                <option value="request_changes">Request changes</option>
-              </>
-            )}
-          </select>
-        </label>
+        <TabletSelect
+          label="Review"
+          disabled={pending}
+          value={verdict}
+          onChange={(e) => {
+            const v = e.currentTarget.value;
+            if (
+              v === "comment" ||
+              (!commentOnlyReason &&
+                (v === "approve" || v === "request_changes"))
+            )
+              onVerdict(v);
+          }}
+        >
+          <option value="comment">Comment</option>
+          {!commentOnlyReason && (
+            <>
+              <option value="approve">Approve</option>
+              <option value="request_changes">Request changes</option>
+            </>
+          )}
+        </TabletSelect>
         <label htmlFor={textId}>
           Comment
           <Textarea

@@ -2,19 +2,6 @@ import UIKit
 import SafariServices
 import WebKit
 
-#if DEBUG && targetEnvironment(simulator)
-private let tabletLogLock = NSLock()
-func tabletBoot(_ status: String) {
-    tabletLogLock.lock()
-    defer { tabletLogLock.unlock() }
-    // Only stage, layout and error codes. Never log an address, cookie or input.
-    let folder = FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0]
-    let path = folder.appendingPathComponent("WorkSystemBoot.txt")
-    let prior = (try? String(contentsOf:path,encoding:.utf8)) ?? ""
-    try? (String(prior.suffix(4000)) + status + "\n").write(to:path, atomically:true,encoding:.utf8)
-}
-#endif
-
 @MainActor private final class PadReceiver: NSObject, WKScriptMessageHandlerWithReply {
     weak var owner: PadController?
 
@@ -42,6 +29,9 @@ func tabletBoot(_ status: String) {
     private var listener: PadLoopback?
     private var opening: Task<Void, Never>?
     private var active = true
+    private var launchRequest: URLRequest?
+    private var recoveryNeeded = false
+    private var canvasIsDark: Bool?
     let actions = TabletActions()
     private weak var approvalBrowser: SFSafariViewController?
     private var approvalID: String?
@@ -62,9 +52,6 @@ func tabletBoot(_ status: String) {
             do { try await self?.prepare() }
             catch {
                 guard let self, !Task.isCancelled else { return }
-                #if DEBUG && targetEnvironment(simulator)
-                tabletBoot("Tablet setup failed \((error as NSError).domain) \((error as NSError).code)")
-                #endif
                 self.listener?.stop()
                 self.listener = nil
                 let alert = UIAlertController(title:"Couldn't open Work System",
@@ -97,9 +84,6 @@ func tabletBoot(_ status: String) {
         await current.start(bound)
         session = current
         UserDefaults.standard.set(Int(bound), forKey:"workspacePort")
-        #if DEBUG && targetEnvironment(simulator)
-        tabletBoot("Tablet server available")
-        #endif
         guard let url = URL(string:"http://127.0.0.1:\(bound)/"),
               let cookie = HTTPCookie(properties:[
                 .domain:"127.0.0.1", .name:PadLoopback.cookieName, .value:nonce,
@@ -107,27 +91,10 @@ func tabletBoot(_ status: String) {
                 HTTPCookiePropertyKey("HttpOnly"):"TRUE", .sameSitePolicy:"Strict"
               ]), cookie.isHTTPOnly else { throw PadFailure.invalidReply }
 
-        #if DEBUG && targetEnvironment(simulator)
-        var probe = URLRequest(url:url, timeoutInterval:6)
-        probe.setValue(nonce, forHTTPHeaderField:"X-Work-System-Launch")
-        let localProbe = padTransport()
-        do {
-            let (bytes, response) = try await localProbe.data(for:probe)
-            tabletBoot("Tablet native document \((response as? HTTPURLResponse)?.statusCode ?? -1) length \(bytes.count)")
-        } catch { tabletBoot("Tablet native probe error \((error as NSError).code)") }
-        localProbe.finishTasksAndInvalidate()
-        #endif
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let scripts = config.userContentController
-        #if DEBUG && targetEnvironment(simulator)
-        scripts.addUserScript(WKUserScript(source: """
-            window.__tabletBoot=[];
-            window.addEventListener("error",e=>window.__tabletBoot.push(e.error?.name ?? e.target?.tagName ?? "resource"),true);
-            window.addEventListener("securitypolicyviolation",e=>window.__tabletBoot.push(e.effectiveDirective));
-            """,injectionTime:.atDocumentStart,forMainFrameOnly:true))
-        #endif
         let receiver = PadReceiver()
         receiver.owner = self
         scripts.addScriptMessageHandler(receiver, contentWorld:.page, name:"tablet")
@@ -170,9 +137,8 @@ func tabletBoot(_ status: String) {
         // the web process has a top-level site. Authenticate that GET explicitly.
         var launch = URLRequest(url:url)
         launch.setValue(nonce,forHTTPHeaderField:"X-Work-System-Launch")
-        #if DEBUG && targetEnvironment(simulator)
-        tabletBoot("Tablet loading \(web.frame)")
-        #endif
+        launchRequest = launch
+        recoveryNeeded = false
         web.load(launch)
     }
 
@@ -198,23 +164,10 @@ func tabletBoot(_ status: String) {
         }
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        #if DEBUG && targetEnvironment(simulator)
-        tabletBoot("Tablet navigation finished")
-        DispatchQueue.main.asyncAfter(deadline:.now()+3) { [weak webView] in
-            webView?.evaluateJavaScript("""
-                JSON.stringify([document.readyState,document.querySelector('#root')?.childElementCount,
-                  document.querySelectorAll('input').length,document.documentElement.clientHeight,
-                  window.__tabletBoot])
-                """) { result, _ in
-                tabletBoot("Tablet DOM \(result as? String ?? "unavailable")")
-            }
-        }
-        #endif
-    }
-
     private func interrupted(_ web: WKWebView, code: Int) {
-        guard browser === web, active, presentedViewController == nil else { return }
+        guard browser === web else { return }
+        guard active else { recoveryNeeded = true; return }
+        guard presentedViewController == nil else { return }
         let alert = UIAlertController(title:"Couldn’t open Work System",
             message:"The workspace couldn’t start. Your files are still on this iPad. (\(code))",preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Try again",style:.default) { [weak self] _ in
@@ -224,34 +177,46 @@ func tabletBoot(_ status: String) {
         present(alert,animated:true)
     }
 
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as? URLError)?.code != .cancelled { interrupted(webView, code:(error as NSError).code) }
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        #if DEBUG && targetEnvironment(simulator)
-        tabletBoot("Tablet navigation error \((error as NSError).code)")
-        #endif
         if (error as? URLError)?.code != .cancelled { interrupted(webView, code:(error as NSError).code) }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         if response.isForMainFrame, let reply = response.response as? HTTPURLResponse, reply.statusCode != 200 {
-            #if DEBUG && targetEnvironment(simulator)
-            tabletBoot("Tablet navigation status \(reply.statusCode)")
-            #endif
             decisionHandler(.cancel)
             interrupted(webView, code:reply.statusCode)
         } else { decisionHandler(.allow) }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        guard active, webView === browser else { return }
-        Task {
-            await session?.pauseEvents(notify:false)
-            webView.reload()
+        guard webView === browser else { return }
+        recoveryNeeded = true
+        restoreDocument()
+    }
+
+    // A terminated web process can retain its last URL. Start only our original
+    // authenticated document. Never attach the launch credential to a page URL.
+    private func restoreDocument() {
+        guard recoveryNeeded, active, let browser, let launchRequest,
+              allows(launchRequest.url), launchRequest.url?.path == "/" else { return }
+        recoveryNeeded = false
+        Task { [weak self, weak browser] in
+            guard let self, let browser, self.browser === browser else { return }
+            await self.session?.pauseEvents(notify:false)
+            guard self.browser === browser else { return }
+            guard self.active else { self.recoveryNeeded = true; return }
+            browser.load(launchRequest)
         }
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        view.backgroundColor == UIColor.white ? .darkContent : .lightContent
+        let dark = canvasIsDark ?? (traitCollection.userInterfaceStyle == .dark)
+        return dark ? .lightContent : .darkContent
     }
 
     func pause() {
@@ -262,19 +227,38 @@ func tabletBoot(_ status: String) {
     func resume() {
         active = true
         guard let browser else { return }
-        if browser.url == nil, !browser.isLoading { browser.reload() }
-        else {
-            browser.evaluateJavaScript("window.dispatchEvent(new Event('online'));window.dispatchEvent(new Event('focus'))")
+        if recoveryNeeded || (browser.url == nil && !browser.isLoading) {
+            recoveryNeeded = true
+            restoreDocument()
+            return
+        }
+        guard !browser.isLoading, allows(browser.url) else { return }
+        browser.evaluateJavaScript("""
+            (() => {
+                if (!document.getElementById("root")) return false;
+                window.dispatchEvent(new Event("focus"));
+                window.dispatchEvent(new Event("work-system:ipad-resumed"));
+                return true;
+            })()
+            """) { [weak self, weak browser] result, error in
+            guard let self, let browser, self.browser === browser, !browser.isLoading,
+                  error != nil || result as? Bool != true else { return }
+            self.recoveryNeeded = true
+            self.restoreDocument()
         }
     }
 
     func disconnect() {
+        launchRequest = nil
+        recoveryNeeded = false
+        port = 0
         opening?.cancel()
         listener?.stop()
         listener = nil
         let current = session
         Task { await current?.stop() }
         browser?.configuration.userContentController.removeScriptMessageHandler(forName:"tablet", contentWorld:.page)
+        browser?.removeFromSuperview()
         browser = nil
         session = nil
     }
@@ -323,6 +307,7 @@ func tabletBoot(_ status: String) {
             return true
         case "appearance":
             if let dark = values["dark"] as? Bool {
+                canvasIsDark = dark
                 view.backgroundColor = dark ? UIColor(white:0.09, alpha:1) : .white
                 setNeedsStatusBarAppearanceUpdate()
             }

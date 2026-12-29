@@ -1,9 +1,9 @@
-import { workspaceSocket } from "../../ipad/native.ts";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { conversationCommands } from "@work-system/protocol/conversations";
 import { useEffect } from "react";
 import { z } from "zod";
 import type { Session } from "../../feature";
+import { workspaceSocket } from "../../ipad/native.ts";
 import { hasProjectRuntime, localCommand } from "../local/client";
 
 const envelope = z.object({

@@ -1,4 +1,3 @@
-import {useDeviceFileLabels} from "@work-system/ui/patterns/files/device-labels";
 import { File } from "@pierre/diffs/react";
 import { Button } from "@work-system/ui/components/ui/button";
 import {
@@ -10,6 +9,7 @@ import {
 } from "@work-system/ui/components/ui/empty";
 import { Skeleton } from "@work-system/ui/components/ui/skeleton";
 import { cn } from "@work-system/ui/lib/utils";
+import { useDeviceFileLabels } from "@work-system/ui/patterns/files/device-labels";
 import { diffThemeStyle } from "@work-system/ui/patterns/pr/diff";
 import {
   ExternalLinkIcon,
@@ -142,7 +142,7 @@ function FileView({
   onLinkFolder,
   onAction,
 }: Omit<FileTabBodyProps, "banners" | "onBannerAction"> & { narrow: boolean }) {
-  const labels=useDeviceFileLabels();
+  const labels = useDeviceFileLabels();
   const target: FileTreeTarget = { kind: "file", path };
   const paddingX = narrow ? "px-4" : "px-6";
 

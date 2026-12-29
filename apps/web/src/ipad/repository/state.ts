@@ -281,6 +281,24 @@ export function repository(session: Session, project: Project) {
       if (result.branch !== at.branch || result.sha !== at.headSha) stale();
     },
     fetch: (at: Tip) => call("fetch", at),
+    async checkPush(at: Tip) {
+      // fetchHead refers to the default branch. Check the attempted branch
+      // against its own refreshed upstream, under the original checkout guard.
+      await call("fetch", at);
+      const current = await readStatus(at);
+      const refs = branches.parse(await call("listBranches", at));
+      if (
+        current.branch !== at.branch ||
+        current.headSha !== at.headSha ||
+        refs.branch !== at.branch ||
+        refs.headSha !== at.headSha
+      )
+        stale();
+      if (!refs.remote.includes(at.branch)) return "retry";
+      if (current.unpushed === null || current.behind === null) throw stale();
+      if (current.unpushed === 0) return "confirmed";
+      return current.behind > 0 ? "pull" : "retry";
+    },
     async pull(at: Tip) {
       await save();
       return updated.parse(await call("pull", at, { branch: at.branch }));

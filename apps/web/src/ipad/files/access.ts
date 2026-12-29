@@ -7,7 +7,7 @@ import { LocalCommandError } from "../../features/local/client.ts";
 import type { withTabletRepo } from "../git/index.ts";
 
 export type Repo = Parameters<Parameters<typeof withTabletRepo>[1]>[0];
-export type TabletIdentity = Repo["identity"] & {checkoutBranch?:string};
+export type TabletIdentity = Repo["identity"] & { checkoutBranch?: string };
 export type TabletPath = {
   projectId: string;
   path: string;
@@ -102,7 +102,7 @@ export async function localResult<T>(
 
 export function scopeOf(id: TabletIdentity) {
   return digest([
-    id.origin,
+    id.storageOrigin ?? id.origin,
     id.workspaceId,
     id.memberId,
     id.projectId,

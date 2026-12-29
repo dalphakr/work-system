@@ -151,7 +151,13 @@ export function resource(
       view.observed = item.etag;
       view.stamp = undefined;
     }
-    const body = content(item.bytes);
+    // PDF offsets are byte offsets, even when an entire file decodes as
+    // UTF-8. Preserve the binary resource contract for every PDF reader.
+    const mimeType = mime(file.path);
+    const body =
+      mimeType === "application/pdf"
+        ? { blob: base64(item.bytes) }
+        : content(item.bytes);
     const version = file === view.file ? view.revision : 0;
     return {
       sourceVerified: true,
@@ -159,7 +165,7 @@ export function resource(
       contents: [
         {
           uri: file.uri,
-          mimeType: mime(file.path),
+          mimeType,
           ...body,
           _meta: { etag: item.etag, revision: version, editVersion: version },
         },
@@ -299,8 +305,9 @@ export function writeDocument(
       throw conflict();
     const pending = { revision, ifMatch, contentHash };
     const received = { writeId: createUuid(), sourceKey: file.source, pending };
-    const check = () =>
-      verify(
+    let receivedBy: string | undefined;
+    const check = async () => {
+      await verify(
         view,
         file,
         "write",
@@ -308,6 +315,9 @@ export function writeDocument(
         assets ? { asset: assets.proof } : { save: received },
         c,
       );
+      if (!assets && (!view.editor || view.editor.online))
+        receivedBy = serverViewId(view);
+    };
     try {
       await check();
       const prior =
@@ -338,12 +348,9 @@ export function writeDocument(
       return ack;
     } finally {
       // A lost retirement response must never cause a second disk mutation.
-      if (
-        !assets &&
-        (!view.editor || (view.editor.online && !view.editor.blocked))
-      )
+      if (receivedBy && !view.editor?.blocked)
         await callCommand(pluginCommands.finishWrite, {
-          viewId: serverViewId(view),
+          viewId: receivedBy,
           writeId: received.writeId,
         }).catch(() => {});
     }

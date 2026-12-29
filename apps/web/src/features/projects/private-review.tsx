@@ -36,6 +36,7 @@ import { isIPad } from "../../ipad/platform";
 import { LoadErrorEmpty } from "../../load-error";
 import { useConfirmedPublication } from "../conversations/confirmed-publication";
 import { workspaceConversationLinks } from "../conversations/conversation-link";
+import { PublicationReopen } from "../conversations/publication-reopen";
 import { postTimestamp } from "../timestamps";
 import { projectKey, useAction, useData } from "./data";
 
@@ -203,6 +204,25 @@ function ReviewDialog({
     }
   };
   if (action === "publish") {
+    if (publication.stale)
+      return (
+        <PublicationReopen
+          publication={publication}
+          title="Submit this review?"
+          action="Submit review"
+          close={close}
+          refresh={async (signal) => {
+            const fresh = await p.command(
+              c.get,
+              { id: original.id, pullId: original.pullId },
+              signal,
+            );
+            if (fresh.version !== original.version)
+              throw Error("The review changed.");
+            await thread.refetch({ throwOnError: true });
+          }}
+        />
+      );
     if (!thread.data || thread.error)
       return (
         <Dialog open onOpenChange={onOpenChange}>

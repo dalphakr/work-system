@@ -338,6 +338,23 @@ html[data-platform="ipad"] {
   [data-slot="thread-screen-body"] :is([role="tablist"], [role="tab"]) {
     height: 44px;
   }
+  /* The active Replies underline extends below the tab box. Keep the
+     disclosure clear of it, including when brought into view by focus. */
+  [data-slot="reply-list"] > button[aria-expanded] {
+    display: flex;
+    width: fit-content;
+    margin: 12px 16px 0;
+    scroll-margin-block-start: calc(var(--reply-tabs-height, 0px) + 12px);
+  }
+  [data-slot="reply-list"] > button[aria-expanded],
+  [data-slot="root-post-reactions"]:has(> [data-variant="outline"]) > button,
+  [data-request-id][data-status="pending"]
+    [data-slot="item-footer"]
+    fieldset
+    > button {
+    min-width: var(--ipad-hit);
+    min-height: var(--ipad-hit);
+  }
   [data-ipad-thread-menu] {
     width: min(264px, 88vw);
     scroll-padding-block: 6px;
@@ -417,5 +434,22 @@ html[data-platform="ipad"] {
   [data-slot="screen-section"] :where(button),
   [data-slot="ai-model-card"] :where(button) {
     min-height: 44px;
+  }
+  /* Keep the requester clear of the pinned Replies line when a pending
+     decision grows to touch height. Retain the gap above the actions. */
+  [data-request-id][data-status="pending"]:has(
+      [data-slot="item-footer"] > fieldset
+    ) {
+    padding-block: 8px;
+    row-gap: 4px;
+    > div:has(> [data-slot="item-footer"]) {
+      row-gap: 4px;
+    }
+    [data-slot="item-footer"] {
+      margin-top: 4px;
+    }
+    [data-slot="item-footer"] > fieldset {
+      gap: 8px;
+    }
   }
 }

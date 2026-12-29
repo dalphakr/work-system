@@ -16,7 +16,9 @@ import {
 import { cloudAgentMcpResponse } from "../src/modules/cloud-agents/mcp.ts";
 import { oauthRoutes } from "../src/modules/cloud-agents/oauth.ts";
 import { packageResponse } from "../src/modules/plugins/device-runtime.ts";
+import { mediaResponse } from "../src/modules/plugins/media.ts";
 import { registerProjectMediaHttp } from "../src/modules/projects/media.ts";
+import { CommandError } from "../src/registry.ts";
 
 export async function listenToCommands(t, db, registry, secret) {
   const app = new Hono();
@@ -79,6 +81,24 @@ export async function listenToCommands(t, db, registry, secret) {
   app.get("/api/avatars/:id", (c) => {
     const state = requestState(c.req.raw, c.env.incoming.socket.remoteAddress);
     return db.transaction((tx) => avatarResponse(tx, state, c.req.param("id")));
+  });
+  // Use the same authenticated range handler as the deployed workspace.
+  app.get("/api/plugin-media/:id", async (c) => {
+    const state = requestState(c.req.raw, c.env.incoming.socket.remoteAddress);
+    return db.transaction(async (tx) => {
+      const { actor, sessionId } = await principal(tx, state);
+      if (actor.agentId)
+        throw new CommandError("forbidden", "Permission denied.", 403);
+      return requests.run({ ...state, sessionId }, () =>
+        mediaResponse(
+          db,
+          registry,
+          context(tx, actor),
+          c.req.param("id"),
+          c.req.raw,
+        ),
+      );
+    });
   });
   // The CLI download a Cloud Agent updates itself from, as in start.ts.
   app.get(cliPath, () => new Response(cliScript));

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WorkspaceSaveBlocked } from "./ipad/workspace-save-blocked.ts";
 import type { RegistrationIdentity } from "./registered-workspaces";
 
 const counts = z.object({
@@ -26,6 +27,7 @@ export function registrationRemoval(
   bridge: RegistrationRemovalBridge | undefined,
   registration: RegistrationIdentity,
   change: (state: RemovalState) => void,
+  showEditor?: () => void,
 ) {
   const { origin, workspaceId, memberId } = registration;
   const key = { origin, workspaceId, memberId };
@@ -65,7 +67,8 @@ export function registrationRemoval(
         return false;
       const request = ++generation;
       const expected = counts.parse(state);
-      publish({ ...state, pending: true });
+      const previous = state;
+      publish({ ...previous, pending: true });
       try {
         const result = removal.parse(
           await bridge.removeIfUnchanged(key, expected),
@@ -73,8 +76,12 @@ export function registrationRemoval(
         if (request !== generation) return false;
         if (result.removed) return true;
         publish({ state: "counted", ...result.counts, changed: true });
-      } catch {
-        if (request === generation) publish({ state: "failed" });
+      } catch (error) {
+        if (request !== generation) return false;
+        if (error instanceof WorkspaceSaveBlocked) {
+          publish(previous);
+          showEditor?.();
+        } else publish({ state: "failed" });
       }
       return false;
     },

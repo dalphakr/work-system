@@ -8,7 +8,7 @@ import {
 } from "@work-system/ui/patterns/structured-data/data-changes-picker";
 import { FileIcon, GitCommitHorizontalIcon } from "lucide-react";
 import { useId, useState } from "react";
-import { TabletForm } from "./tablet-review";
+import { TabletForm, TabletSelect } from "./tablet-review";
 
 type Props = {
   subtitle: string;
@@ -103,19 +103,15 @@ export function TabletPublication(props: Props) {
           )}
         </div>
         {props.onDraft && (
-          <label>
-            Pull request status
-            <select
-              value={props.draft ? "draft" : "ready"}
-              disabled={props.pending}
-              onChange={(e) =>
-                props.onDraft?.(e.currentTarget.value === "draft")
-              }
-            >
-              <option value="draft">Draft</option>
-              <option value="ready">Ready for review</option>
-            </select>
-          </label>
+          <TabletSelect
+            label="Pull request status"
+            value={props.draft ? "draft" : "ready"}
+            disabled={props.pending}
+            onChange={(e) => props.onDraft?.(e.currentTarget.value === "draft")}
+          >
+            <option value="draft">Draft</option>
+            <option value="ready">Ready for review</option>
+          </TabletSelect>
         )}
         <label htmlFor={textId}>
           {props.update ? "Commit message" : "Description"}

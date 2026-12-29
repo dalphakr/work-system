@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { issueCommands } from "@work-system/protocol/projects";
 import { Button } from "@work-system/ui/components/ui/button";
 import {
@@ -66,6 +66,7 @@ import { withGitHubConnection } from "../../features/projects/github-gate";
 import { ProjectPullComposer } from "../../features/projects/pull-composer";
 import { FrameHeader, frameLayouts } from "../../frame-header";
 import { useFrameToastManager } from "../../frame-toast";
+import { readStorage, removeStorage, writeStorage } from "../../storage";
 import { Changes, type CommitDraft, Commits, Diff, More } from "./changes";
 import {
   AbortDialog,
@@ -82,6 +83,35 @@ import {
   type Snapshot,
 } from "./state";
 import "./workspace.css";
+
+type PushRecovery =
+  | { action: "pushing" }
+  | { action: "check"; failed?: boolean }
+  | { action: "retry"; head: string | null }
+  | null;
+
+// Share the recovery step across workspace panes. A reload while waiting for
+// the server must not turn an uncertain result into an invitation to push.
+function usePushRecovery(keys: string[], repository: string, branch: string) {
+  const cache = useQueryClient();
+  const key = [...keys, "push-recovery", repository, branch];
+  const storageKey = JSON.stringify(key);
+  const { data } = useQuery<PushRecovery>({
+    queryKey: key,
+    queryFn: skipToken,
+    initialData: (): PushRecovery =>
+      readStorage(storageKey, "session") === "check"
+        ? { action: "check" }
+        : null,
+  });
+  function set(next: PushRecovery) {
+    if (next?.action === "check" || next?.action === "pushing")
+      writeStorage(storageKey, "check", "session");
+    else removeStorage(storageKey, "session");
+    cache.setQueryData<PushRecovery>(key, next);
+  }
+  return [data, set] as const;
+}
 
 function watchNetwork(notify: () => void) {
   window.addEventListener("online", notify);
@@ -265,7 +295,11 @@ function Workspace({
   const [draft, setDraft] = useState<CommitDraft>({ message: "", paths: [] });
   const [prompt, setPrompt] = useState<Prompt>();
   const [failure, setFailure] = useState<string>();
-  const [pushFailure, setPushFailure] = useState<string>();
+  const [recovery, setRecovery] = usePushRecovery(
+    keys,
+    project.repository,
+    branch,
+  );
   const [working, setWorking] = useState(false);
   const busy = useRef(false);
   const [diff, setDiff] = useState<string>();
@@ -277,7 +311,16 @@ function Workspace({
     !!merge ||
     s.conflicted ||
     (!!pullId && (prMerge.isError || prMerge.isPending));
-  const networkBlocked = blocked || offlineNow;
+  const networkBlocked =
+    blocked || offlineNow || recovery?.action === "pushing";
+  const checking = recovery?.action === "check" && s.canPush;
+  const needPull = !!s.behind && !merge && !checking;
+  const retryPush =
+    recovery?.action === "retry" &&
+    recovery.head === headSha &&
+    s.canPush &&
+    !needPull;
+  const recovering = (checking || retryPush) && !merge && !s.conflicted;
   const pullLabel = pull
     ? "Open pull request"
     : issue
@@ -349,21 +392,54 @@ function Workspace({
     );
   }
   function push() {
-    if (networkBlocked || !s.canPush) return;
+    if (networkBlocked || !s.canPush || checking || needPull) return;
     void run(async () => {
+      setRecovery({ action: "pushing" });
       try {
         await repo.push(s);
-        setPushFailure(undefined);
+        setRecovery(null);
         notify(`Pushed to ${branch}`);
       } catch (error) {
-        setPushFailure(msg(error));
+        // Keep the check step for an uncertain receipt or a remote rejection.
+        // Permission and checkout failures must retain their actual reason.
+        if (
+          !(
+            error instanceof LocalCommandError &&
+            [
+              "push_failed",
+              "non_fast_forward",
+              "git_failed",
+              "runtime_unavailable",
+            ].includes(error.code)
+          )
+        ) {
+          setRecovery(null);
+          throw error;
+        }
+        setRecovery({ action: "check" });
       }
     });
   }
+  function fetchAndCheck() {
+    if (networkBlocked || !checking) return;
+    void run(async () => {
+      try {
+        const result = await repo.checkPush(s);
+        await refresh();
+        setRecovery(
+          result === "retry" ? { action: "retry", head: headSha } : null,
+        );
+        if (result === "confirmed") notify(`Confirmed on ${branch}`);
+      } catch {
+        setRecovery({ action: "check", failed: true });
+      }
+    }, false);
+  }
   function pullBranch() {
-    if (networkBlocked) return;
+    if (networkBlocked || checking) return;
     void run(async () => {
       const result = await repo.pull(s);
+      setRecovery(null);
       if (!("mergeId" in result))
         notify(
           result.alreadyMerged ? "Already up to date" : `Updated ${branch}`,
@@ -408,7 +484,6 @@ function Workspace({
         back={() => setDiff(undefined)}
       />
     );
-  const retryPush = pushFailure && s.canPush;
   const remaining = merge?.remaining[0];
   return (
     <>
@@ -447,19 +522,24 @@ function Workspace({
                   <RotateCw />
                   Refresh
                 </Item>
+                {!checking && (
+                  <Item
+                    disabled={networkBlocked}
+                    onClick={() =>
+                      void run(async () => {
+                        await repo.fetch(s);
+                        notify("Fetched remote branches");
+                      })
+                    }
+                  >
+                    <ArrowDown />
+                    Fetch
+                  </Item>
+                )}
                 <Item
-                  disabled={networkBlocked}
-                  onClick={() =>
-                    void run(async () => {
-                      await repo.fetch(s);
-                      notify("Fetched remote branches");
-                    })
-                  }
+                  disabled={networkBlocked || checking}
+                  onClick={pullBranch}
                 >
-                  <ArrowDown />
-                  Fetch
-                </Item>
-                <Item disabled={networkBlocked} onClick={pullBranch}>
                   <ArrowDown />
                   Pull
                 </Item>
@@ -557,10 +637,10 @@ function Workspace({
                 </Item>
               </DropdownMenuContent>
             </DropdownMenu>
-            {!retryPush && (
+            {!recovering && (
               <Button
                 variant="outline"
-                disabled={networkBlocked || !s.canPush}
+                disabled={networkBlocked || !s.canPush || needPull}
                 onClick={push}
               >
                 <ArrowUp />
@@ -571,23 +651,33 @@ function Workspace({
           {failure && !prompt && (
             <Failure error={failure} retry={() => void run(refresh, false)} />
           )}
-          {retryPush && (
+          {recovering && recovery && (
             <div role="alert" className="ipad-git-notice">
               <CircleAlert className="text-destructive" />
               <div>
-                <strong>Couldn’t push to GitHub.</strong>
+                <strong>
+                  {checking
+                    ? recovery.action === "check" && recovery.failed
+                      ? "Couldn’t check GitHub."
+                      : "Couldn’t confirm the push."
+                    : "Couldn’t push to GitHub."}
+                </strong>
                 <p>
-                  {pending === 1 ? "Your commit is" : "Your commits are"} still
-                  on this iPad. {pushFailure}
+                  {checking
+                    ? "Your work is saved on this iPad. Check whether GitHub received it."
+                    : pending === 1
+                      ? "Your commit is still on this iPad."
+                      : "Your commits are still on this iPad."}
                 </p>
               </div>
               <Button
+                key={recovery.action}
                 variant="outline"
                 disabled={networkBlocked}
-                onClick={push}
+                onClick={checking ? fetchAndCheck : push}
               >
                 <RotateCw />
-                Retry push
+                {checking ? "Fetch and check" : "Retry push"}
               </Button>
             </div>
           )}
@@ -611,7 +701,7 @@ function Workspace({
               </Button>
             </div>
           )}
-          {!!s.behind && !merge && (
+          {needPull && (
             <div className="ipad-git-notice">
               <ArrowDown />
               <div>

@@ -46,6 +46,7 @@ import { listVisibleDatabases } from "./database-list";
 import { DefinitionYamlDiff } from "./definition-diff";
 import {
   DiscardConfirmation,
+  type DiscardKind,
   type DiscardRequest,
   deviceDiffs,
   discardScope,
@@ -255,7 +256,7 @@ function DeviceChanges(p: ScreenProps) {
   const snapshot = result.data;
   function askAction(
     changes: NonNullable<typeof snapshot.changes>,
-    action: "discard" | "move" | "row" = "discard",
+    action: DiscardKind | "move",
   ) {
     if (!snapshot.hash || !changes.length) return;
     const request = {
@@ -269,7 +270,7 @@ function DeviceChanges(p: ScreenProps) {
       setDiscard({
         request,
         scope: isIPad()
-          ? discardScope(database.display_name, changes, action === "row")
+          ? discardScope(database.display_name, changes, action)
           : undefined,
       });
   }
@@ -367,7 +368,7 @@ function DeviceChanges(p: ScreenProps) {
                       <DropdownMenuItem
                         variant="destructive"
                         disabled={!snapshot.changes?.length}
-                        onClick={() => askAction(snapshot.changes ?? [])}
+                        onClick={() => askAction(snapshot.changes ?? [], "all")}
                       >
                         <Undo2Icon aria-hidden />
                         Discard all…
@@ -405,6 +406,7 @@ function DeviceChanges(p: ScreenProps) {
                       (snapshot.changes ?? []).filter(
                         (c) => c.targetId === group.target.id,
                       ),
+                      "table",
                     )
                   }
                 />
@@ -456,7 +458,7 @@ function DeviceChanges(p: ScreenProps) {
                           <Button
                             size="xs"
                             variant="outline"
-                            onClick={() => askAction([c])}
+                            onClick={() => askAction([c], "structure")}
                           >
                             Discard structure change
                           </Button>

@@ -7,6 +7,8 @@ import {
 import { z } from "zod";
 import { requestCommandOutput } from "../../api";
 import type { ScreenLocation, Session } from "../../feature";
+import { isIPad } from "../../ipad/platform.ts";
+import { account } from "../../ipad/repository/identity.ts";
 import { decodePlugin } from "../plugins/location.ts";
 import {
   customFileChange,
@@ -61,6 +63,10 @@ export function locationOf(loc: ScreenLocation) {
     return urlLocation.parse({ projectId: "" });
   }
 }
+// iPad's authenticated loopback can still serve these queries after the
+// system has announced an offline transition.
+const localReads = () => (isIPad() ? { networkMode: "always" as const } : {});
+
 export const fileProjectQuery = (session: Session, projectId: string) => ({
   queryKey: [
     "file-project",
@@ -69,6 +75,7 @@ export const fileProjectQuery = (session: Session, projectId: string) => ({
     projectId,
   ],
   enabled: !!projectId,
+  ...localReads(),
   queryFn: async ({ signal }: { signal: AbortSignal }) =>
     requestCommandOutput(
       projectInfo.extend({ archived: z.boolean() }),
@@ -101,12 +108,20 @@ export async function readRemoteTree(projectId: string, signal?: AbortSignal) {
     signal,
   );
 }
-export async function listing(id: string) {
+export async function listing(
+  id: string,
+  session?: Session,
+  signal?: AbortSignal,
+) {
   if (hasProjectRuntime())
     try {
       return {
         ...tree.parse(
-          await localCommand("local.files.listTree", { projectId: id }),
+          await localCommand(
+            "local.files.listTree",
+            { projectId: id, ...(isIPad() && session && account(session)) },
+            signal,
+          ),
         ),
         local: true,
       };
@@ -115,14 +130,16 @@ export async function listing(id: string) {
         throw e;
     }
   return {
-    ...(await readRemoteTree(id)),
+    ...(await readRemoteTree(id, signal)),
     local: false,
   };
 }
 export const fileTreeQuery = (session: Session, projectId: string) => ({
   queryKey: listKey(session, projectId),
-  queryFn: () => listing(projectId),
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    listing(projectId, session, signal),
   enabled: !!projectId,
+  ...localReads(),
 });
 export function fileTreeChanges(
   data: Awaited<ReturnType<typeof listing>> | undefined,

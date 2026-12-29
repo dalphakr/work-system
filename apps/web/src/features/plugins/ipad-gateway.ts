@@ -190,7 +190,17 @@ export async function openIPadView(
   if (target.source !== "installed" || !iPadScreen(item, input)) throw denied();
   const localHead = input.refOrigin?.kind === "local-head";
   const name = localHead ? "local.plugin.openServerHead" : commands.open.name;
-  const request = checkedIPadInput(name, input, item);
+  let remote = input;
+  if (input.parentViewId?.startsWith("ipad-editor:")) {
+    const { lookup, serverViewId } = await import(
+      "../../ipad/plugin-files/scope.ts"
+    );
+    const parent = lookup(input.parentViewId);
+    if (!parent.file || parent.file.identity.projectId !== input.projectId)
+      throw denied();
+    remote = { ...input, parentViewId: serverViewId(parent) };
+  }
+  const request = checkedIPadInput(name, remote, item);
   if (!allowIPadCommand(name, request)) throw denied();
   const view = localHead
     ? commands.open.output.parse(await localCommand(name, request))

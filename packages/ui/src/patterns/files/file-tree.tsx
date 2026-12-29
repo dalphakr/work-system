@@ -1,3 +1,4 @@
+import { Menu } from "@base-ui/react/menu";
 import {
   type FileTreeDirectoryHandle,
   type FileTreeSortEntry,
@@ -5,6 +6,7 @@ import {
   FileTree as TreeModel,
 } from "@pierre/trees";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { Button } from "@work-system/ui/components/ui/button";
 import {
   ContextMenu,
   ContextMenuTrigger,
@@ -18,7 +20,12 @@ import {
 } from "@work-system/ui/components/ui/tooltip";
 import { cn } from "@work-system/ui/lib/utils";
 import { SIDEBAR_ROW_GAP_PX } from "@work-system/ui/shell/sidebar-menu";
-import { ChevronDownIcon, ChevronRightIcon, FolderIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  EllipsisVerticalIcon,
+  FolderIcon,
+} from "lucide-react";
 import {
   type CSSProperties,
   type DragEvent,
@@ -47,6 +54,7 @@ import type {
 
 /** Row height of the tree, the same as a sidebar item. */
 const ROW_HEIGHT = 32;
+const TABLET_ROW_HEIGHT = 44;
 
 // Same folder: folders first, then names in ascending order. Case is ignored
 // and numbers in names compare as numbers, so "2. a.md" comes before "10. b.md" (06 FS-08).
@@ -131,6 +139,8 @@ function expandFolders(model: TreeModel, paths: Iterable<string>) {
 }
 
 export type FileTreeProps = {
+  /** Reserve a touch target for each row and its persistent action menu. */
+  tablet?: boolean;
   /**
    * File paths from the project root, such as `docs/spec.md`. A path ending
    * with "/" is a folder that shows nothing inside: an empty folder (06 FL-12)
@@ -187,6 +197,7 @@ export type FileTreeProps = {
  * in view are drawn, in the sidebar item style.
  */
 export function FileTree({
+  tablet = false,
   paths,
   changes = noChanges,
   filter = "",
@@ -299,12 +310,18 @@ export function FileTree({
   );
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const rowHeight = tablet ? TABLET_ROW_HEIGHT : ROW_HEIGHT;
+  // The virtualized triggers share one menu, including Open with and Rename.
+  const actionMenu = useMemo(
+    () => (tablet ? Menu.createHandle<FileTreeTarget>() : undefined),
+    [tablet],
+  );
   const count = noMatches ? 0 : model.getVisibleCount();
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
-    gap: SIDEBAR_ROW_GAP_PX,
+    estimateSize: () => rowHeight,
+    gap: tablet ? 0 : SIDEBAR_ROW_GAP_PX,
     overscan: 10,
   });
   const virtualRows = virtualizer.getVirtualItems();
@@ -476,10 +493,34 @@ export function FileTree({
   }
 
   const focusedIndex = model.getFocusedIndex();
-  const menuChange =
-    menuTarget.kind === "file" ? changeByPath.get(menuTarget.path) : undefined;
-
-  return (
+  function menuFor(target: FileTreeTarget) {
+    return (
+      <FileTreeMenuContent
+        target={target}
+        source={source}
+        client={client}
+        change={
+          target.kind === "file" ? changeByPath.get(target.path) : undefined
+        }
+        customFileTypes={customFileTypes}
+        onNewCustomFile={onNewCustomFile}
+        openWith={
+          target.kind === "file" ? renderOpenWith?.(target.path) : undefined
+        }
+        finalFocus={() => {
+          const restore = !renameChosen.current;
+          renameChosen.current = false;
+          return restore;
+        }}
+        onAction={(action, target) => {
+          if (target.kind !== "root") model.focusPath(rowIdOf(target));
+          renameChosen.current = action === "rename";
+          onAction?.(action, target);
+        }}
+      />
+    );
+  }
+  const tree = (
     <ContextMenu>
       <ContextMenuTrigger
         render={
@@ -515,6 +556,8 @@ export function FileTree({
               <FileTreeRow
                 key={row.path}
                 row={row}
+                actionMenu={actionMenu}
+                rowHeight={rowHeight}
                 measureElement={virtualizer.measureElement}
                 path={path}
                 customIcon={
@@ -565,30 +608,17 @@ export function FileTree({
           })}
         </div>
       </ContextMenuTrigger>
-      <FileTreeMenuContent
-        target={menuTarget}
-        source={source}
-        client={client}
-        change={menuChange}
-        customFileTypes={customFileTypes}
-        onNewCustomFile={onNewCustomFile}
-        openWith={
-          menuTarget.kind === "file"
-            ? renderOpenWith?.(menuTarget.path)
-            : undefined
-        }
-        finalFocus={() => {
-          const restore = !renameChosen.current;
-          renameChosen.current = false;
-          return restore;
-        }}
-        onAction={(action, target) => {
-          if (target.kind !== "root") model.focusPath(rowIdOf(target));
-          renameChosen.current = action === "rename";
-          onAction?.(action, target);
-        }}
-      />
+      {menuFor(menuTarget)}
     </ContextMenu>
+  );
+  if (!actionMenu) return tree;
+  return (
+    <>
+      {tree}
+      <Menu.Root handle={actionMenu}>
+        {({ payload }) => payload && menuFor(payload)}
+      </Menu.Root>
+    </>
   );
 }
 
@@ -597,6 +627,8 @@ function rowIdOf(target: Exclude<FileTreeTarget, { kind: "root" }>) {
 }
 
 type FileTreeRowProps = {
+  actionMenu?: Menu.Handle<FileTreeTarget>;
+  rowHeight: number;
   row: FileTreeVisibleRow;
   measureElement: (element: HTMLDivElement | null) => void;
   /** Path without the trailing slash of a folder. */
@@ -627,6 +659,8 @@ type FileTreeRowProps = {
 /** A tree row: chevron (folders), icon, name, and the local change letter or dot. */
 function FileTreeRow({
   row,
+  actionMenu,
+  rowHeight,
   measureElement,
   path,
   customIcon,
@@ -651,6 +685,7 @@ function FileTreeRow({
   onDrop,
 }: FileTreeRowProps) {
   const isFolder = row.kind === "directory";
+  const tablet = !!actionMenu;
   const labelRef = useRef<HTMLSpanElement>(null);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   // FS-09: "src / components" for folders that only hold one folder.
@@ -676,6 +711,8 @@ function FileTreeRow({
           <div
             ref={measureElement}
             role="treeitem"
+            aria-label={tablet ? label : undefined}
+            aria-description={tablet && change ? change : undefined}
             aria-level={row.level + 1}
             aria-posinset={row.posInSet + 1}
             aria-setsize={row.setSize}
@@ -689,11 +726,17 @@ function FileTreeRow({
             data-renaming={renaming || undefined}
             draggable={draggable && !renaming}
             // Measure the inline error as part of the row so the next item moves with it.
-            className="absolute top-0 left-0 flex h-8 w-full items-center gap-2 rounded-md pr-2 text-sm text-sidebar-foreground outline-hidden select-none hover:bg-sidebar-accent/50 aria-selected:font-medium aria-selected:hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring aria-selected:bg-sidebar-accent aria-selected:text-sidebar-accent-foreground data-drop-target:bg-sidebar-accent data-drop-target:ring-1 data-drop-target:ring-ring data-drop-target:ring-inset data-renaming:h-auto data-renaming:items-start data-renaming:py-1 data-renaming:has-data-[above=true]:items-end data-renaming:[&>span]:flex data-renaming:[&>span]:h-6 data-renaming:[&>span]:items-center"
-            // Each level adds 12px to the 8px row padding.
+            className={cn(
+              "absolute top-0 left-0 flex h-8 w-full items-center gap-2 rounded-md pr-2 text-sm text-sidebar-foreground outline-hidden select-none hover:bg-sidebar-accent/50 aria-selected:font-medium aria-selected:hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring aria-selected:bg-sidebar-accent aria-selected:text-sidebar-accent-foreground data-drop-target:bg-sidebar-accent data-drop-target:ring-1 data-drop-target:ring-ring data-drop-target:ring-inset data-renaming:h-auto data-renaming:items-start data-renaming:py-1 data-renaming:has-data-[above=true]:items-end data-renaming:[&>span]:flex data-renaming:[&>span]:h-6 data-renaming:[&>span]:items-center",
+              tablet &&
+                "h-11 min-h-11 gap-0 rounded-lg pr-0 data-renaming:gap-2 data-renaming:pr-2 data-renaming:[&>span]:h-9",
+            )}
+            // Limit indentation on the tablet to leave room for the name and menu.
             style={{
               ...style,
-              paddingLeft: `calc(var(--spacing) * ${2 + row.depth * 3})`,
+              paddingLeft: tablet
+                ? `min(${8 + row.depth * 16}px, 34%)`
+                : `calc(var(--spacing) * ${2 + row.depth * 3})`,
             }}
             onClick={onClick}
             onDoubleClick={onDoubleClick}
@@ -705,13 +748,17 @@ function FileTreeRow({
         }
       >
         <span className="flex shrink-0 items-center gap-1">
-          <span className="flex size-4 items-center justify-center text-muted-foreground [&_svg]:size-4">
-            {isFolder &&
-              row.hasChildren &&
-              (row.isExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />)}
-          </span>
+          {(!tablet || (isFolder && row.hasChildren)) && (
+            <span className="flex size-4 items-center justify-center text-muted-foreground [&_svg]:size-4">
+              {isFolder &&
+                row.hasChildren &&
+                (row.isExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />)}
+            </span>
+          )}
           {isFolder ? (
-            <FolderIcon aria-hidden className="size-4" />
+            (!tablet || !row.hasChildren) && (
+              <FolderIcon aria-hidden className="size-4" />
+            )
           ) : customIcon ? (
             <span className="flex size-4 items-center justify-center [&_svg]:size-4">
               {customIcon}
@@ -722,6 +769,7 @@ function FileTreeRow({
         </span>
         {renaming ? (
           <RenameField
+            rowHeight={rowHeight}
             name={nameOf(path)}
             pending={renamePending}
             error={renameError}
@@ -734,13 +782,14 @@ function FileTreeRow({
             ref={labelRef}
             className={cn(
               "min-w-0 flex-1 truncate",
+              tablet && "ml-2",
               change === "deleted" && "line-through",
             )}
           >
             {label}
           </span>
         )}
-        {change !== undefined && (
+        {!tablet && change !== undefined && (
           <span
             className={cn(
               "w-3 shrink-0 text-center text-xs font-medium",
@@ -750,10 +799,40 @@ function FileTreeRow({
             {changeLetters[change]}
           </span>
         )}
-        {change === undefined && hasChangesInside && (
-          <span className="flex w-3 shrink-0 justify-center">
+        {(tablet
+          ? change || hasChangesInside
+          : change === undefined && hasChangesInside) && (
+          <span
+            className={cn(
+              "flex shrink-0 justify-center",
+              tablet ? "ml-1" : "w-3",
+            )}
+            title={change}
+          >
             <span className="size-1.5 rounded-full bg-muted-foreground" />
           </span>
+        )}
+        {actionMenu && !renaming && (
+          <Menu.Trigger
+            handle={actionMenu}
+            payload={targetOf(row)}
+            tabIndex={tabbable ? 0 : -1}
+            aria-label={`Actions for ${path}`}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            onTouchStart={(event) => event.stopPropagation()}
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-11 text-muted-foreground"
+              />
+            }
+          >
+            <EllipsisVerticalIcon aria-hidden />
+          </Menu.Trigger>
         )}
       </TooltipTrigger>
       <TooltipContent side="right">{path}</TooltipContent>
@@ -763,6 +842,7 @@ function FileTreeRow({
 
 /** The name field of a row in rename (06 FL-13). Enter renames and Esc cancels. */
 function RenameField({
+  rowHeight,
   name,
   pending,
   error,
@@ -770,6 +850,7 @@ function RenameField({
   onRename,
   onCancel,
 }: {
+  rowHeight: number;
   name: string;
   pending?: boolean;
   error?: string;
@@ -792,13 +873,13 @@ function RenameField({
     setAbove(
       tree.getBoundingClientRect().bottom -
         input.getBoundingClientRect().bottom <
-        ROW_HEIGHT,
+        rowHeight,
     );
     const frame = requestAnimationFrame(() => {
       input.closest('[role="treeitem"]')?.scrollIntoView({ block: "nearest" });
     });
     return () => cancelAnimationFrame(frame);
-  }, [invalid]);
+  }, [invalid, rowHeight]);
 
   useEffect(() => {
     const input = inputRef.current;
@@ -839,7 +920,11 @@ function RenameField({
         aria-invalid={invalid || undefined}
         aria-describedby={invalid ? errorId : undefined}
         value={value}
-        className={cn("h-6 rounded-md px-1.5", pending && "pr-6")}
+        className={cn(
+          "rounded-md px-1.5",
+          rowHeight === TABLET_ROW_HEIGHT ? "h-9" : "h-6",
+          pending && "pr-6",
+        )}
         onChange={(event) => {
           setValue(event.target.value);
           setTaken(false);

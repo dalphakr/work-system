@@ -44,6 +44,7 @@ import { projectDestination } from "./features/projects/project-destination";
 import { searchLocation, useSearchSuggestions } from "./features/search";
 import { searchReadPending } from "./features/search/access";
 import { type HistoryAccess, historyAccessOf } from "./history-access";
+import { isIPad } from "./ipad/platform";
 import { samePlace } from "./layout";
 import { tabThread } from "./thread-tab-author";
 
@@ -155,10 +156,13 @@ export function NewTab({
 }) {
   const kinds = screens.map((x) => x.kind);
   const screen = useRef<HTMLDivElement>(null);
+  // The first tablet Home frame is a reading surface after sign-in.
+  // The keyboard New Tab command requests focus separately in Workspace.
+  const autoFocus = active && !isIPad();
   useEffect(() => {
-    if (active)
+    if (autoFocus)
       screen.current?.querySelector("input")?.focus({ preventScroll: true });
-  }, [active]);
+  }, [autoFocus]);
   const [input, setInput] = useState("");
   const channelsKey = [
     "conversations",
@@ -318,7 +322,7 @@ export function NewTab({
           dropPendingDestination();
           setInput(query.slice(0, searchQueryLimit));
         }}
-        autoFocus={active}
+        autoFocus={autoFocus}
         recent={recentItems.map((place) => ({
           id: placeId(place),
           title: placeTitle(place),

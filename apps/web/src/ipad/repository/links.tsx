@@ -93,6 +93,16 @@ export function useBranchPull(p: SidebarProps, issue?: Issue) {
   };
 }
 
+export function repositoryLocation(
+  project: Pick<Project, "id" | "name">,
+): ScreenLocation {
+  return {
+    kind: "ipad-repository",
+    id: JSON.stringify({ projectId: project.id }),
+    title: `Git · ${project.name}`,
+  };
+}
+
 export function RepositoryLinks({
   p,
   project,
@@ -110,11 +120,7 @@ export function RepositoryLinks({
 }) {
   const { pull, label } = useBranchPull(p, issue);
   const toast = useFrameToastManager();
-  const git = {
-    kind: "ipad-repository",
-    id: JSON.stringify({ projectId: project.id }),
-    title: `Git · ${project.name}`,
-  };
+  const git = repositoryLocation(project);
   const show = async () => {
     const input = {
       ...account(p.session),

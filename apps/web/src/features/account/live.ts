@@ -1,9 +1,9 @@
-import { workspaceSocket } from "../../ipad/native.ts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { z } from "zod";
 import type { ScreenProps } from "../../feature";
 import { useFrameToastManager } from "../../frame-toast";
+import { workspaceSocket } from "../../ipad/native.ts";
 import { commands } from "./api";
 
 const eventEnvelope = z.object({

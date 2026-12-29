@@ -60,7 +60,8 @@ export type View = {
   stamp?: string;
   edit?: { revision: number; digest: string };
   prepared: Map<string, Prepared>;
-  media: boolean;
+  media: Set<string>;
+  detach?: () => void;
   entrypoint: string;
   parent?: { viewId: string; referenceId: string };
   declarations?: {
@@ -79,6 +80,16 @@ export function serverViewId(view: View) {
   if (!view.editor.online || !view.editor.serverId || view.editor.blocked)
     throw forbidden();
   return view.editor.serverId;
+}
+// A child proof on reconnect names the new server grant, while its
+// lifetime remains owned by the same locally opened parent tab.
+export function serverParent(id: string) {
+  const view =
+    views.get(id) ??
+    Array.from(views.values()).find((v) => v.editor?.serverId === id);
+  if (!view || serverViewId(view) !== id) throw forbidden();
+  active(view);
+  return view;
 }
 export function active(view: View, signal?: AbortSignal) {
   signal?.throwIfAborted();
@@ -123,7 +134,7 @@ export async function bindTabletPluginView(
     listed: new Map(),
     revision: 0,
     prepared: new Map(),
-    media: false,
+    media: new Set(),
   };
   if (input.entrypoint !== "global") {
     if (
@@ -182,13 +193,18 @@ export async function bindTabletPluginView(
   }
   if (views.has(state.id)) throw forbidden();
   views.set(state.id, state);
-  state.editor?.session.signal.addEventListener(
-    "abort",
-    () => {
+  const session = state.editor?.session.signal;
+  if (session) {
+    const expire = () => {
       if (views.get(state.id) === state) views.delete(state.id);
-    },
-    { once: true },
-  );
+    };
+    session.addEventListener("abort", expire, { once: true });
+    state.detach = () => session.removeEventListener("abort", expire);
+    if (session.aborted) {
+      expire();
+      throw forbidden();
+    }
+  }
 }
 
 async function releaseChildren(id: string) {
@@ -214,7 +230,7 @@ export async function retireReferences(view: View, etag?: string) {
   view.declarations = { ...previous, generation, entries: new Map() };
   await Promise.allSettled([
     releaseChildren(view.id),
-    (!view.editor || view.editor.online) &&
+    (!view.editor || (view.editor.online && !view.editor.blocked)) &&
       tabletRequest("runtime", {
         name: pluginCommands.confirmLocalReferences.name,
         input: {
@@ -233,13 +249,13 @@ export async function retireReferences(view: View, etag?: string) {
 export async function closeTabletPluginView(viewId: string) {
   const state = views.get(viewId);
   views.delete(viewId);
+  state?.detach?.();
   if (state)
     await Promise.all([
       releaseChildren(viewId),
-      state.media &&
-        tabletRequest("media/close", {
-          viewId: state.editor?.serverId ?? viewId,
-        }),
+      ...Array.from(state.media, (id) =>
+        tabletRequest("media/close", { viewId: id }),
+      ),
       localEditorId(viewId) &&
         state.editor?.serverId &&
         callCommand(pluginCommands.closeView, {
@@ -320,8 +336,11 @@ export async function verify(
       (!grant.writable ||
         grant.writeRoot?.kind !== "file" ||
         grant.writeRoot.uri !== file.uri))
-  )
-    throw forbidden();
+  ) {
+    const error = forbidden();
+    if (file === view.file) rejectAccess(view, error);
+    throw error;
+  }
   if (view.parent || grant.referenceChecks?.length) {
     if (!c || writing || !grant.referenceChecks?.length) throw forbidden();
     await (await import("./references.ts")).checkParents(
@@ -345,6 +364,7 @@ export async function inCheckout<T>(
 ) {
   if (write && (!file.writable || file !== view.file || file.ref))
     throw forbidden();
+  let authorized = false;
   return withTabletRepo(
     file.identity.projectId,
     async (repo) => {
@@ -379,6 +399,7 @@ export async function inCheckout<T>(
       )
         throw forbidden();
       active(view, signal);
+      authorized = true;
       const result = await run(c);
       active(view, signal);
       return result;
@@ -389,12 +410,7 @@ export async function inCheckout<T>(
       view.editor &&
       file === view.file &&
       error instanceof LocalCommandError &&
-      [
-        "wrong_account",
-        "wrong_repository",
-        "repository_mismatch",
-        "unauthenticated",
-      ].includes(error.code)
+      (!authorized || error.code === "unauthenticated")
     )
       rejectAccess(view, error);
     throw error;

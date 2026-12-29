@@ -27,7 +27,7 @@ import {
   type FileBinding,
   forbidden,
   inCheckout,
-  lookup,
+  serverParent,
   serverViewId,
   type View,
   verify,
@@ -184,13 +184,13 @@ export async function checkParents(
   if (
     view.parent &&
     (!last ||
-      last.parentViewId !== view.parent.viewId ||
+      serverParent(last.parentViewId).id !== view.parent.viewId ||
       last.referenceId !== view.parent.referenceId ||
       last.targetUri !== file.uri)
   )
     throw forbidden();
   for (const check of checks) {
-    const parent = lookup(check.parentViewId);
+    const parent = serverParent(check.parentViewId);
     const file = parent.file;
     const observed = parent.declarations;
     const entry = observed?.entries.get(check.referenceId);

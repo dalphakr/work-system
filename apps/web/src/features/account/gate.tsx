@@ -7,8 +7,9 @@ import {
 } from "@work-system/ui/screens/account/auth-layout";
 import { ResetPasswordScreen } from "@work-system/ui/screens/account/reset-password-screen";
 import type { SignInNotice } from "@work-system/ui/screens/account/sign-in-screen";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { AuthScreenProps } from "../../feature";
+import { TabletRecovery } from "../../ipad/recovery-context";
 import { workspaceOrigin } from "../../registered-workspaces";
 import { JoinWorkspace, messageError, OwnerSetup, SignIn } from "./access-form";
 import { commands, isErrorCode } from "./api";
@@ -34,14 +35,16 @@ export function AccountGate(props: AuthScreenProps) {
   );
 }
 function PublicGate(props: AuthScreenProps & { notice?: SignInNotice }) {
+  const recovery = useContext(TabletRecovery);
   const address = workspaceOrigin();
   const info = useQuery({
     queryKey: ["account", "server-info", address],
+    ...(recovery && { networkMode: "always" as const }),
     queryFn: ({ signal }) => props.command(commands.getInfo, {}, signal),
   });
   if (!info.data)
     return (
-      <AuthScreen>
+      <AuthScreen onBack={recovery?.chooseServer}>
         {info.error || retryingRead(info) ? (
           <AuthCard title="Workspace">
             <ReadFailure query={info} />

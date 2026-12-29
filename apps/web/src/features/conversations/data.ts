@@ -1,4 +1,3 @@
-import { workspaceSocket } from "../../ipad/native.ts";
 import {
   type QueryClient,
   useQuery,
@@ -16,6 +15,7 @@ import {
   observeInitialReads,
   unchangedInitialRead,
 } from "../../initial-workspace-read";
+import { workspaceSocket } from "../../ipad/native.ts";
 import { noticeRefresh } from "../../notification-delivery";
 import { threadFirstLine } from "./conversation-link-resolver";
 import {

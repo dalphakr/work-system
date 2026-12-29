@@ -24,7 +24,10 @@ export function tabletIdentity(
         projectId,
         async (repo) => {
           authorize(repo, { projectId }, undefined, false);
-          return { ...repo.identity,checkoutBranch:(await checkout(repo,undefined,signal)).branch };
+          return {
+            ...repo.identity,
+            checkoutBranch: (await checkout(repo, undefined, signal)).branch,
+          };
         },
         signal,
       ),
@@ -44,7 +47,8 @@ export function verifyTabletIdentity(
         expected.projectId,
         async (repo) => {
           authorize(repo, { projectId: expected.projectId }, expected, write);
-          if(expected.checkoutBranch!==undefined) await checkout(repo,expected.checkoutBranch,signal);
+          if (expected.checkoutBranch !== undefined)
+            await checkout(repo, expected.checkoutBranch, signal);
         },
         signal,
       ),
@@ -55,14 +59,18 @@ export function verifyTabletIdentity(
 export function readTabletFile(input: TabletPath, signal?: AbortSignal) {
   return localResult(async () => {
     const args = address.parse(input);
-    if(args.fileSource==="remote") throw readOnly();
+    if (args.fileSource === "remote") throw readOnly();
     const path = pathSchema.parse(input.path);
     const expected = input.identity && { ...input.identity };
     return withTabletRepo(
       args.projectId,
       async (repo) => {
         authorize(repo, args, expected, false);
-        return read(await checkout(repo, expected?.checkoutBranch ?? args.branch, signal), path, args.ref);
+        return read(
+          await checkout(repo, expected?.checkoutBranch ?? args.branch, signal),
+          path,
+          args.ref,
+        );
       },
       signal,
     );
@@ -83,7 +91,10 @@ export function writeTabletFiles(
       expected.projectId,
       async (repo) => {
         authorize(repo, { projectId: expected.projectId }, expected, true);
-        return save(await checkout(repo, expected.checkoutBranch, signal), copies);
+        return save(
+          await checkout(repo, expected.checkoutBranch, signal),
+          copies,
+        );
       },
       signal,
     );

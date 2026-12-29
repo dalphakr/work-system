@@ -7,7 +7,7 @@ import { createUuid } from "../../../uuid.ts";
 import { errorCode, stale } from "../../files/access.ts";
 import { checkout, refSha } from "../../files/checkout.ts";
 import { remoteUrl } from "../disk.ts";
-import { type Repo, requireRepository } from "../index.ts";
+import { matchesOrigin, type Repo, requireRepository } from "../index.ts";
 import {
   apply,
   type Metadata,
@@ -100,8 +100,7 @@ async function auditRemote(repo: Repo) {
     config("http.corsProxy"),
   ]);
   if (
-    urls.length !== 1 ||
-    urls[0] !== remoteUrl(repo.identity) ||
+    !matchesOrigin(urls, repo.identity.repository) ||
     push.length ||
     proxy.length ||
     fetch.length !== 1 ||

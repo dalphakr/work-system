@@ -345,7 +345,9 @@ actor PadSession {
                   address == current.origin + path, let expiry = media["expiresAt"] as? String else { throw PadFailure.invalidReply }
             guard let view = try padObject(incoming.body)["viewId"] as? String else { throw PadFailure.invalidReply }
             let locator = try ticket(PadMedia(view: view, source: .remote(path)))
-            return .json(["url": locator, "expiresAt": expiry])
+            var response: PadObject = ["url": locator, "expiresAt": expiry]
+            if let size = media["byteSize"] as? Int, size >= 0 { response["byteSize"] = size }
+            return .json(response)
         }
         let type = result.headers.mimeType == "application/x-ndjson" ? "application/x-ndjson" : "application/json"
         return PadResponse(status: result.status, headers: ["content-type": type], body: result.data)

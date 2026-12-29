@@ -186,7 +186,63 @@ test("tablet navigation keeps Agents, Models, Activity and built-ins without ins
     );
   }
   assert.match(render(true, "ready", rows), /Text Editor/);
+  assert.match(
+    render(true, "ready", rows),
+    /aria-label="Actions for Text Editor"/,
+  );
+  assert.doesNotMatch(
+    render(false, "ready", rows),
+    /aria-label="Actions for Text Editor"/,
+  );
   assert.match(render(true, "error", []), /Try again/);
   assert.match(render(false, "ready", [plugin]), /Add to Apps/);
   assert.match(render(false, "ready", rows), /External/);
+});
+
+test("tablet Files exposes Git and file creation controls without changing desktop actions", async (t) => {
+  const vite = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    configFile: false,
+    logLevel: "error",
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+    appType: "custom",
+  });
+  t.after(() => vite.close());
+  const { ProjectFilesMenu } = await vite.ssrLoadModule(
+    "@work-system/ui/patterns/files/project-files-menu",
+  );
+  const project = {
+    id: "project",
+    name: "Dashboard",
+    key: "DSH",
+    branch: "main",
+    source: "local",
+  };
+  function menu(tablet) {
+    return JSDOM.fragment(
+      renderToStaticMarkup(
+        h(ProjectFilesMenu, {
+          projects: [project],
+          projectId: project.id,
+          client: "desktop",
+          tablet,
+          state: "loading",
+          filter: "",
+          paths: [],
+          expandedPaths: [],
+          onOpenRepository: () => {},
+        }),
+      ),
+    );
+  }
+  const mobile = menu(true),
+    desktop = menu(false);
+  assert.ok(mobile.querySelector('button[aria-label="Folder actions"]'));
+  assert.ok(mobile.querySelector('button[aria-label="New file"]'));
+  assert.ok(mobile.querySelector('[data-slot="file-tree-skeleton"] > .h-11'));
+  assert.ok(!desktop.querySelector('button[aria-label="Folder actions"]'));
+  assert.ok(desktop.querySelector('button[aria-label="New folder"]'));
+  assert.ok(desktop.querySelector('button[aria-label="Refresh"]'));
+  assert.ok(desktop.querySelector('[data-slot="file-tree-skeleton"] > .h-8'));
 });

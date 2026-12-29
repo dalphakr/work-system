@@ -170,6 +170,36 @@ final class PadCache {
                result:PadHTTP(status:200, data:Data(hash.utf8), headers:response.headers))
     }
 
+    func authorizedMedia(_ row: PadRegistration, lease: PadLease, name: String, uri: String, proof: Data) throws -> Bool {
+        let identity = try padObject(proof)
+        guard let app = identity["pluginId"] as? String,
+              let editor = identity["cachedEditor"] as? PadObject,
+              editor["uri"] as? String == "ui://media/viewer.html",
+              let release = editor["releaseId"] as? String,
+              let ext = name.split(separator:".").last?.lowercased(),
+              !ext.isEmpty, !name.hasPrefix("/"), !name.contains("\\"),
+              !name.split(separator:"/", omittingEmptySubsequences:false).contains(where:{
+                  $0.isEmpty || $0 == "." || $0 == ".." || $0.lowercased() == ".git"
+              }) else { return false }
+        let query = try padJSON(["projectId":lease.project])
+        let open: PadObject = ["pluginId":app, "cachedEditor":editor, "projectId":lease.project,
+                               "filePath":name, "fileSource":"local", "entrypoint":"file"]
+        guard try confirmEditor(row, input:padJSON(open)) != nil,
+              let project = try unseal(row, command:"projects.get", input:query),
+              let types = try unseal(row, command:"projects.files.customTypes", input:query),
+              let fileTypes = try padObject(types)["types"] as? [PadObject],
+              fileTypes.contains(where: {
+                  $0["pluginId"] as? String == app && $0["releaseId"] as? String == release &&
+                  $0["kind"] as? String == "file" && $0["extension"] as? String == ext
+              }) else { return false }
+        let info = try padObject(project)
+        guard let identifier = info["identifier"] as? String, info["id"] as? String == lease.project,
+              info["repository"] as? String == lease.repository, PadRepositories.writable(info) else { return false }
+        let characters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()/")
+        guard let escaped = name.addingPercentEncoding(withAllowedCharacters:characters) else { return false }
+        return uri == "ws-file://\(identifier)/\(escaped)"
+    }
+
     private func confirmEditor(_ row: PadRegistration, input: Data) throws -> PadResponse? {
         guard let request = try? padObject(input),
               let project = request["projectId"] as? String,

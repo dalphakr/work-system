@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 struct PadMedia {
     enum Source {
         case remote(String)
-        case repository(PadLease, String, String, RepositoryDisk.MediaID)
+        case repository(PadLease, String, String, RepositoryDisk.MediaID, Data?)
         case committed(PadLease, String, String, String, Data)
     }
     let view: String
@@ -70,6 +70,7 @@ extension PadSession {
             case "/__ipad/journal": return try journal.access(padObject(request.body), as: authenticated())
             case "/__ipad/runtime": return try await runtime(padObject(request.body))
             case "/__ipad/media": return try await openMedia(padObject(request.body))
+            case "/__ipad/media/offline": return try await openMedia(padObject(request.body), offline:true)
             case "/__ipad/media/close":
                 guard let id = try padObject(request.body)["viewId"] as? String else { throw PadFailure.badRequest }
                 tickets = tickets.filter { $0.value.view != id }
@@ -173,6 +174,7 @@ extension PadSession {
 
     private func verifyMedia(_ lease: PadLease, view: String, uri: String, path: String, ref: String?) async throws {
         let row = try authenticated()
+        guard !view.hasPrefix("ipad-editor:") else { throw PadFailure.denied }
         let fields = ["viewId": view, "uri": uri, "operation": "media"]
         let result = try await send(row, name:"plugin.verifyView", body: padJSON(fields), runtime: true)
         guard result.ok else { throw PadFailure.denied }
@@ -185,12 +187,44 @@ extension PadSession {
               proof["resourceUri"] as? String == uri, repositories.leases[lease.key] != nil else { throw PadFailure.denied }
     }
 
-    private func openMedia(_ data: PadObject) async throws -> PadResponse {
+    // A local stream ticket cannot outlive its lease, the file version, or
+    // the disconnected session. On return the normal server view takes over.
+    private func verifyOfflineMedia(_ lease: PadLease, path:String, uri:String, proof:Data) async throws {
+        let row = try authenticated()
+        _ = try repositories.resolve(lease.key, row)
+        let version = epoch
+        let probe = try padJSON(["projectId":lease.project])
+        do {
+            let response = try await send(row, name:"projects.files.verifyAccess", body:probe, timeout:8)
+            if [401,403,404].contains(response.status) {
+                cache.revokeProject(row, id: lease.project)
+                repositories.revoke(lease.project)
+            }
+            throw PadFailure.denied
+        } catch let error as URLError where PadCache.disconnected(error) {
+            guard !Task.isCancelled, epoch == version, repositories.leases[lease.key] != nil,
+                  try cache.authorizedMedia(authenticated(), lease:lease, name:path, uri:uri, proof:proof)
+            else { throw PadFailure.denied }
+        }
+    }
+
+    private func openMedia(_ data: PadObject, offline:Bool = false) async throws -> PadResponse {
         let lease = try repositories.resolve(data["lease"] as? String, authenticated())
         guard let path = data["path"] as? String, let view = data["viewId"] as? String,
               let uri = data["uri"] as? String else { throw PadFailure.badRequest }
         let ref = data["ref"] as? String
-        try await verifyMedia(lease, view: view, uri: uri, path: path, ref: ref)
+        var localProof: Data?
+        if offline {
+            guard Set(data.keys) == ["lease","path","uri","viewId","pluginId","cachedEditor"],
+                  view.hasPrefix("ipad-editor:"), UUID(uuidString:String(view.dropFirst("ipad-editor:".count))) != nil,
+                  let id = data["pluginId"] as? String, let editor = data["cachedEditor"] as? [String:String],
+                  Set(editor.keys) == ["releaseId","sha256","uri"] else { throw PadFailure.denied }
+            let proof = try padJSON(["pluginId":id,"cachedEditor":editor] as PadObject)
+            try await verifyOfflineMedia(lease, path:path, uri:uri, proof:proof)
+            localProof = proof
+        } else {
+            try await verifyMedia(lease, view: view, uri: uri, path: path, ref: ref)
+        }
         let media: PadMedia
         let count: Int
         if let ref {
@@ -200,7 +234,7 @@ extension PadSession {
         } else {
             let (id, _) = try await repositories.disk.media(scope:lease.scope, path:path, mount:lease.mount)
             count = id.size
-            media = PadMedia(view:view, source:.repository(lease, path, uri, id))
+            media = PadMedia(view:view, source:.repository(lease, path, uri, id, localProof))
         }
         guard repositories.leases[lease.key] != nil else { throw PadFailure.denied }
         let result: PadObject = ["url": try ticket(media), "expiresAt": ISO8601DateFormatter().string(from: media.end),
@@ -222,8 +256,12 @@ extension PadSession {
             content = data
             handle = nil
             size = data.count
-        case .repository(let lease, let name, let uri, let id):
-            try await verifyMedia(lease, view: file.view, uri: uri, path:name, ref:nil)
+        case .repository(let lease, let name, let uri, let id, let proof):
+            if let proof {
+                try await verifyOfflineMedia(lease, path:name, uri:uri, proof:proof)
+            } else {
+                try await verifyMedia(lease, view: file.view, uri: uri, path:name, ref:nil)
+            }
             path = name
             content = nil
             handle = try await repositories.disk.media(scope:lease.scope, path:name, match:id, mount:lease.mount).1

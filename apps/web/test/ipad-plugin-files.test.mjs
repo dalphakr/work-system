@@ -368,7 +368,8 @@ async function fixture(t) {
             workspaceId: state.workspaceId,
             projectId: project.id,
             repository: project.repository,
-            origin: "https://example.test",
+            origin: state.origin ?? "https://example.test",
+            storageOrigin: state.storageOrigin,
             defaultBranch: "main",
           },
         },
@@ -382,6 +383,16 @@ async function fixture(t) {
         "plugin.setEditing",
       ].includes(name)
     ) {
+      if (state.transportError)
+        return Response.json(
+          {
+            error: {
+              code: "transport_error",
+              message: "The connection could not be verified.",
+            },
+          },
+          { status: 502 },
+        );
       if (state.denied)
         return Response.json(
           { error: { code: "forbidden", message: "Access revoked." } },
@@ -405,7 +416,7 @@ async function fixture(t) {
       assert.ok(!JSON.stringify(raw).includes("deviceKey"));
       return Response.json({ value: server(raw.name, raw.input) });
     }
-    if (name === "media")
+    if (name === "media" || name === "offline")
       return Response.json({
         value: {
           url: `${origin}/api/local-media/${hash(raw.uri)}`,
@@ -554,6 +565,31 @@ test("a checkout switch detaches the draft. Only the original account, path and 
   await second.call("discardDraft", { ifMatch: etag, revision: 4 });
   assert.equal((await second.call("readDraft")).draft, null);
   assert.equal(await read("docs/one.md"), saved.text);
+});
+
+test("a verified address change recovers only that registration's editor draft", async (t) => {
+  const { open, state } = await fixture(t);
+  const first = await open();
+  const { etag } = (await first.session.read(first.uri)).contents[0]._meta;
+  await first.session.draft("keepDraft", {
+    uri: first.uri,
+    ifMatch: etag,
+    text: "Earlier draft",
+    revision: 7,
+  });
+  await ownView(Promise.resolve(first.view)).close();
+  state.origin = "https://relocated.example.test";
+  window.workSystemWorkspaces.origin = state.origin;
+  const fresh = await open();
+  assert.equal((await fresh.call("readDraft")).draft, null);
+  await ownView(Promise.resolve(fresh.view)).close();
+  state.storageOrigin = "https://example.test";
+  const recovered = await open();
+  assert.deepEqual((await recovered.call("readDraft")).draft, {
+    ifMatch: etag,
+    text: "Earlier draft",
+    revision: 7,
+  });
 });
 
 test("text edits detect another tab, deliberate overwrite and recreation use the latest observed version", async (t) => {
@@ -898,6 +934,12 @@ test("the signed working Markdown query binds the edited bytes and rechecks the 
 
 test("PDF file bytes are conditional, while an attachment stays on the server path", async (t) => {
   const { open, write, calls } = await fixture(t);
+  const ascii = Buffer.from("%PDF-1.5\r\nstartxref\r\n0\r\n%%EOF\r\n");
+  await write("ascii.pdf", ascii);
+  const plain = await open("ascii.pdf", "file", "pdf");
+  const body = (await plain.call("read")).contents[0];
+  assert.equal(body.text, undefined);
+  assert.equal(body.blob, ascii.toString("base64"));
   await write("report.pdf", Buffer.from([37, 80, 68, 70, 0, 1]));
   const { call } = await open("report.pdf", "file", "pdf");
   const [file] = (await call("read")).contents;
@@ -972,14 +1014,14 @@ async function offlineFixture(t) {
     expire();
     client.clear();
   });
-  const open = async (filePath = "docs/one.md") => {
+  const open = async (filePath = "docs/one.md", builtin = "markdown") => {
     const target = {
       source: "installed",
       entrypoint: "file",
       fileSource: "local",
       projectId: project.id,
       filePath,
-      pluginId: items[0].id,
+      pluginId: items.find((item) => item.name === builtin).id,
     };
     const view = await openEditor(target);
     const { viewId } = view;
@@ -1000,6 +1042,7 @@ async function offlineFixture(t) {
   };
   return {
     ...fixtureData,
+    openChild: fixtureData.open,
     session: () => {
       expire = session();
     },
@@ -1110,4 +1153,208 @@ test("an offline editor refuses a changed server body before submitting any byte
     ).length,
     0,
   );
+});
+
+test("TLS failure, a missing receipt and an offline asset request do not authorize new disk writes", async (t) => {
+  const { state, open, read, calls } = await offlineFixture(t);
+  const live = await open();
+  const original = await live.read();
+  state.transportError = true;
+  await assert.rejects(live.save("TLS", original._meta.etag, 1), {
+    code: "transport_error",
+  });
+  await assert.rejects(open(), { code: "transport_error" });
+  state.transportError = false;
+  state.disconnected = state.offlineProof = true;
+  const offline = await open();
+  await offline.read();
+  await assert.rejects(
+    send("local.plugin.prepareAssets", {
+      viewId: offline.viewId,
+      uri: offline.uri,
+      operationId: randomUUID(),
+      ifMatch: original._meta.etag,
+      revision: 0,
+      kind: "paste",
+      images: [{ data: "AA==", mimeType: "image/png" }],
+    }),
+    { code: "server_unreachable" },
+  );
+  state.offlineProof = false;
+  await assert.rejects(offline.save("No receipt", original._meta.etag, 1), {
+    code: "server_unreachable",
+  });
+  assert.equal(await read("docs/one.md"), original.text);
+  assert.equal(
+    calls.filter(([name]) => name === "plugin.finishWrite").length,
+    0,
+  );
+});
+
+test("a disconnected Media File requests one checkout-bound native ticket and cannot select a sibling", async (t) => {
+  const { state, open, calls } = await offlineFixture(t);
+  const live = await open("docs/chart.png", "media");
+  await live.close();
+  state.disconnected = state.offlineProof = true;
+  const file = await open("docs/chart.png", "media");
+  const { uri, viewId } = file;
+  const ticket = await send("local.plugin.mediaUrl", { uri, viewId });
+  assert.equal(ticket.byteSize, 9);
+  await assert.rejects(
+    send("local.plugin.mediaUrl", { uri: uriFor("docs/other.png"), viewId }),
+    { code: "forbidden" },
+  );
+  const all = calls
+    .filter(([name]) => name === "offline")
+    .map(([, input]) => input);
+  const plugin = items.find((i) => i.name === "media");
+  assert.deepEqual(all, [
+    {
+      lease: "unit-test",
+      viewId,
+      uri,
+      path: "docs/chart.png",
+      pluginId: plugin.id,
+      cachedEditor: {
+        releaseId: plugin.activeReleaseId,
+        uri: "ui://media/viewer.html",
+        sha256: hash("<main/>"),
+      },
+    },
+  ]);
+  await file.close();
+  assert.equal(calls.find(([name]) => name === "close")[1].viewId, viewId);
+});
+
+test("a live Media renewal uses a stable offline UUID and retires both ticket identities", async (t) => {
+  const { state, open, calls } = await offlineFixture(t);
+  const file = await open("docs/chart.png", "media");
+  const { uri, viewId } = file;
+  const renew = () => send("local.plugin.mediaUrl", { uri, viewId });
+  await renew();
+  state.disconnected = true;
+  await renew();
+  await renew();
+  state.disconnected = false;
+  await renew();
+  const offline = calls
+    .filter(([name]) => name === "offline")
+    .map(([, args]) => args);
+  assert.equal(offline.length, 2);
+  assert.deepEqual(offline[0], offline[1]);
+  assert.match(
+    offline[0].viewId,
+    /^ipad-editor:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+  );
+  assert.deepEqual(Object.keys(offline[0]).sort(), [
+    "cachedEditor",
+    "lease",
+    "path",
+    "pluginId",
+    "uri",
+    "viewId",
+  ]);
+  assert.equal(offline[0].uri, uri);
+  assert.deepEqual(
+    calls.filter(([n]) => n === "media").map(([, input]) => input.viewId),
+    [viewId, viewId],
+  );
+  await file.close();
+  assert.deepEqual(
+    calls
+      .filter(([n]) => n === "close")
+      .map(([, input]) => input.viewId)
+      .sort(),
+    [viewId, offline[0].viewId].sort(),
+  );
+});
+
+test("disconnected branches isolate draft recovery, including a later disk replacement", async (t) => {
+  const { open, select, state, read, write } = await offlineFixture(t);
+  const first = await open();
+  const { uri } = first;
+  const original = await first.read();
+  state.disconnected = state.offlineProof = true;
+  const draft = {
+    ifMatch: original._meta.etag,
+    text: "Recover my changes",
+    revision: 3,
+  };
+  await select("review");
+  await assert.rejects(first.save(draft.text, draft.ifMatch, draft.revision), {
+    code: "source_changed",
+  });
+  await first.host.draft("keepDraft", { uri, ...draft });
+  await first.close();
+  const review = await open();
+  assert.deepEqual(await review.host.draft("readDraft", { uri }), {
+    draft: null,
+  });
+  await review.close();
+  await select("main");
+  await write("docs/one.md", "Updated in Files");
+  const recovered = await open();
+  const loaded = await recovered.host.resource(uri, undefined, true);
+  assert.equal(loaded.contents[0].text, "Updated in Files");
+  assert.deepEqual(loaded.recovery.draft, draft);
+  state.disconnected = false;
+  await assert.rejects(
+    recovered.save(draft.text, draft.ifMatch, draft.revision),
+    { code: "conflict" },
+  );
+  assert.equal(await read("docs/one.md"), "Updated in Files");
+  assert.deepEqual(await recovered.host.draft("readDraft", { uri }), { draft });
+  await recovered.close();
+});
+
+test("a live permission downgrade cannot become a fresh offline editing grant", async (t) => {
+  const { state, open, read } = await offlineFixture(t);
+  const file = await open();
+  const initial = await file.read();
+  state.server = false;
+  assert.equal((await file.lifecycle("viewStatus")).writable, false);
+  state.disconnected = state.offlineProof = true;
+  await assert.rejects(file.lifecycle("viewStatus"), { code: "forbidden" });
+  await assert.rejects(file.save("No", initial._meta.etag, 1), {
+    code: "forbidden",
+  });
+  assert.equal(await read("docs/one.md"), initial.text);
+});
+
+test("reconnected Markdown verifies a linked image with its server parent and closes it with its local tab", async (t) => {
+  const { state, open, openChild, calls } = await offlineFixture(t);
+  const initial = await open();
+  await initial.close();
+  state.disconnected = state.offlineProof = true;
+  const parent = await open();
+  const { viewId, uri } = parent;
+  const { etag, revision } = (await parent.read())._meta;
+  const resolve = () =>
+    send("local.plugin.resolveDocumentReference", {
+      viewId,
+      uri,
+      etag,
+      revision,
+      markdown: "![Chart](chart.png)",
+    });
+  await assert.rejects(resolve(), { code: "forbidden" });
+  state.disconnected = false;
+  await parent.lifecycle("viewStatus");
+  const { referenceId } = await resolve();
+  const child = await openChild("docs/chart.png", "preview", "media", {
+    parentViewId: viewId,
+    referenceId,
+  });
+  assert.equal((await child.call("mediaUrl")).byteSize, 9);
+  assert.equal(
+    calls.some(
+      ([name, body]) =>
+        name.startsWith("plugin.") &&
+        JSON.stringify(body).includes("ipad-editor:"),
+    ),
+    false,
+  );
+  await parent.close();
+  await assert.rejects(child.call("mediaUrl"), { code: "forbidden" });
+  await ownView(Promise.resolve(child.view)).close();
 });

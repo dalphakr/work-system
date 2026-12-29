@@ -8,6 +8,7 @@ struct PadLease: Sendable {
     let branch: String
     let scope: String
     let origin: String
+    let storageOrigin: String
     let writable: Bool
     let location: PadLocation?
     let mount: RepositoryMount?
@@ -16,7 +17,7 @@ struct PadLease: Sendable {
 
     var identity: PadObject {
         ["workspaceId": account.workspaceId, "memberId": account.memberId,
-         "origin": origin, "projectId": project, "repository": repository, "defaultBranch": branch]
+         "origin": origin, "storageOrigin": storageOrigin, "projectId": project, "repository": repository, "defaultBranch": branch]
     }
 }
 
@@ -74,7 +75,7 @@ final class PadRepositories {
         let item: PadLease
         if folder == nil, let live = leases.values.first(where: {
             !$0.linking &&
-            $0.scope == scope && $0.writable == writable && $0.branch == branch && now.timeIntervalSince($0.created) < 900
+            $0.scope == scope && $0.origin == row.origin && $0.writable == writable && $0.branch == branch && now.timeIntervalSince($0.created) < 900
         }) {
             item = live
         } else {
@@ -83,7 +84,8 @@ final class PadRepositories {
             do { selected = try saved?.mount(cloning:folder?["method"] as? String == "clone") }
             catch { return .failure("folder_missing", "Choose the project folder in Files again.",409) }
             item = PadLease(key: try deviceSecret(), project: project, account: account, repository: repo,
-                            branch: branch, scope: scope, origin: row.origin, writable: writable,
+                            branch: branch, scope: scope, origin: row.origin, storageOrigin: row.localScope,
+                            writable: writable,
                             location:saved, mount:selected, linking:folder != nil)
             leases[item.key] = item
         }
@@ -97,7 +99,8 @@ final class PadRepositories {
     func resolve(_ token: String?, _ current: PadRegistration) throws -> PadLease {
         guard let key = token, let item = leases[key], let account = current.account,
               item.account.workspaceId == account.workspaceId, item.account.memberId == account.memberId,
-              item.origin == current.origin, Date().timeIntervalSince(item.created) < 1800 else { throw PadFailure.denied }
+              item.origin == current.origin, item.storageOrigin == current.localScope,
+              Date().timeIntervalSince(item.created) < 1800 else { throw PadFailure.denied }
         return item
     }
 

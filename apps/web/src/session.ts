@@ -1,4 +1,3 @@
-import { workspaceSocket } from "./ipad/native.ts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { accountCommands } from "@work-system/protocol/account";
 import { navigation } from "@work-system/protocol/account-settings";
@@ -29,6 +28,7 @@ import {
   UnchangedInitialReadEvent,
   unchangedInitialRead,
 } from "./initial-workspace-read";
+import { workspaceSocket } from "./ipad/native.ts";
 import { modelListKey, modelRecoveryQuery } from "./model-recovery";
 import { meKey } from "./navigation-settings";
 import { noticeRefresh } from "./notification-delivery";

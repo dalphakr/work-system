@@ -12,7 +12,11 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@work-system/ui/components/ui/context-menu";
-import { DropdownMenuItem } from "@work-system/ui/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@work-system/ui/components/ui/dropdown-menu";
 import {
   Empty,
   EmptyDescription,
@@ -40,6 +44,7 @@ import {
 import {
   CircleAlertIcon,
   CircleOffIcon,
+  EllipsisVerticalIcon,
   FolderOpenIcon,
   InfoIcon,
   PinIcon,
@@ -362,9 +367,13 @@ function PluginRow({
   /** ContextMenuItem rows. */
   menu: ReactNode;
 }) {
-  return (
+  const tablet = useContext(BuiltInAppsOnly);
+  const row = (
     <ContextMenu>
-      <ContextMenuTrigger data-slot="custom-apps-item" className="w-full">
+      <ContextMenuTrigger
+        data-slot="custom-apps-item"
+        className={tablet ? "min-w-0 flex-1" : "w-full"}
+      >
         <Tooltip>
           <TooltipTrigger render={<div />}>
             <SidebarMenuItem
@@ -387,5 +396,29 @@ function PluginRow({
       </ContextMenuTrigger>
       <ContextMenuContent className="w-56">{menu}</ContextMenuContent>
     </ContextMenu>
+  );
+  if (!tablet) return row;
+  return (
+    <div
+      data-slot="built-in-app-row"
+      className="mx-1 flex min-w-0 items-center rounded-lg"
+    >
+      {row}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          aria-label={`Actions for ${plugin.displayName}`}
+          render={
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-11 text-muted-foreground"
+            />
+          }
+        >
+          <EllipsisVerticalIcon />
+        </DropdownMenuTrigger>
+        <ContextMenuContent className="w-56">{menu}</ContextMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }

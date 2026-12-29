@@ -18,11 +18,21 @@ const button = (page: Page | Locator, name: string) =>
   page.getByRole("button", exact(name)).filter({ visible: true }).first();
 const publishDialog = (page: Page) =>
   page.locator('[data-slot="make-public-dialog"]:visible').last();
+async function capture(page: Page, name: string) {
+  const output = process.env.PAD_TEST_OUTPUT;
+  if (output)
+    await page.screenshot({
+      path: join(output, name + ".png"),
+      animations: "disabled",
+    });
+}
+
 async function reconnect(
   page: Page,
   confirm: Locator,
   attempts: string[],
   reopen: Locator,
+  label: string,
 ) {
   await expect(confirm).toBeEnabled();
   await page.context().setOffline(true);
@@ -30,12 +40,14 @@ async function reconnect(
   await expect(publishDialog(page)).toContainText(
     "Reconnect and confirm again",
   );
+  await capture(page, label + "-offline");
   await page.context().setOffline(false);
   // An account recheck can remount the frame. Reopen the preview only.
   await expect(confirm.or(reopen).first()).toBeVisible({ timeout: 14000 });
   if (!(await confirm.isVisible())) await reopen.tap();
   await expect(confirm).toBeEnabled({ timeout: 14000 });
   expect(attempts).toEqual([]);
+  await capture(page, label + "-reconnected");
 }
 function publicationCalls(page: Page) {
   page.setDefaultTimeout(9000);
@@ -84,12 +96,18 @@ test("private thread keeps reply selection, rejects stale identity, then require
     const all = dialog.getByRole("radio", { name: /Thread and all replies/ });
     await dialog.getByText(/Thread and all replies/).tap();
     await expect(all).toBeChecked();
-    await reconnect(page, confirm, calls, button(page, "Make public"));
+    await reconnect(
+      page,
+      confirm,
+      calls,
+      button(page, "Make public"),
+      "thread",
+    );
     await expect(all).toBeChecked();
     await expect(guest("thread.get", { threadId: root.id })).rejects.toThrow(
       /404/,
     );
-    // Return a different member on the preflight only. The host session stays put.
+    // Keep the first reopen on the wrong account as well. The host stays put.
     await page.route(
       "**/api/commands/me.get",
       async (route) => {
@@ -103,11 +121,26 @@ test("private thread keeps reply selection, rejects stale identity, then require
           },
         });
       },
-      { times: 1 },
+      { times: 2 },
     );
     await confirm.tap();
     await expect(dialog).toContainText("signed-in account changed");
+    await expect(confirm).toBeDisabled();
+    const refresh = button(dialog, "Reopen");
+    await capture(page, "thread-identity-changed");
+    await refresh.tap();
+    await expect(dialog).toContainText("switch back");
+    await expect(confirm).toBeDisabled();
     expect(calls).toEqual([]);
+    await refresh.tap();
+    await expect(confirm).toBeEnabled();
+    await expect(all).not.toBeChecked();
+    await expect(guest("thread.get", { threadId: root.id })).rejects.toThrow(
+      /404/,
+    );
+    expect(calls).toEqual([]);
+    await capture(page, "thread-identity-reopened");
+    await dialog.getByText(/Thread and all replies/).tap();
     await expect(all).toBeChecked();
     await confirm.tap();
     await expect(dialog).toBeHidden();
@@ -160,7 +193,13 @@ test("private review is not submitted when connectivity returns", async ({
     const dialog = publishDialog(page);
     const confirm = button(dialog, "Submit review");
     await expect(dialog).toContainText("Request changes");
-    await reconnect(page, confirm, calls, button(page, "Submit review"));
+    await reconnect(
+      page,
+      confirm,
+      calls,
+      button(page, "Submit review"),
+      "private-review",
+    );
     expect(
       await owner(privateReviewCommands.get.name, { id, pullId }),
     ).toMatchObject({ version: 1, verdict: "request_changes" });
@@ -269,6 +308,33 @@ test("Issue shortcut brings dirty files, composer leaves them and returning rest
     console.log(
       "The issue shortcut brought the edit, Clear left it on the issue branch, and Set restored the exact file.",
     );
+    await composer.locator('[contenteditable="true"]').first().tap();
+    await page.getByRole("tab", exact("PR")).tap();
+    await button(page, "Create pull request").tap();
+    const form = page.locator("[data-tablet-form]:visible").last();
+    const file = form.getByRole("checkbox", exact("README.md"));
+    await expect(file).toBeVisible();
+    if (!(await file.isChecked())) await file.tap();
+    await form
+      .getByLabel("Description", { exact: true })
+      .fill("Update the campaign forecast for Seoul.");
+    await expect(file).toBeChecked();
+    const status = form.getByRole("combobox", exact("Pull request status"));
+    await expect(status).toHaveCSS("height", "44px");
+    await expect(form.locator("select + svg")).toBeVisible();
+    await status.selectOption("ready");
+    await expect(status).toHaveValue("ready");
+    await capture(page, "pr-selection-ready");
+    await page.context().setOffline(true);
+    await expect(button(form, "Create pull request")).toBeDisabled();
+    await expect(form.getByRole("alert")).toContainText("Offline");
+    await expect(status).toHaveValue("ready");
+    await page.context().setOffline(false);
+    await expect(button(form, "Create pull request")).toBeEnabled();
+    await expect(file).toBeChecked();
+    await expect(status).toHaveValue("ready");
+    await button(form, "Cancel").tap();
+    expect(await read()).toBe(edited);
   } finally {
     await host.close();
   }
@@ -342,7 +408,7 @@ test("private PR pauses after prepare and reconnect never pushes it", async ({
       await page.context().setOffline(true);
       await route.abort("internetdisconnected").catch(() => {});
     });
-    await reconnect(page, confirm, calls, reopen);
+    await reconnect(page, confirm, calls, reopen, "private-pr");
     expect(reservations).toBe(0);
     expect(pushes).toEqual([]);
     await confirm.tap();
@@ -373,6 +439,84 @@ test("private PR pauses after prepare and reconnect never pushes it", async ({
     ).toBe(false);
     console.log(
       "Offline before confirmation: no reservation. Disconnected after prepare: no push and no public post. Explicit confirmation pushed README.md once and published the draft.",
+    );
+    // Only the fixture's isolated GitHub adapter and disposable repository
+    // participate. Confirm the pending reviewer before invoking the merge UI.
+    const pullId = id;
+    const opened = pullCommands.get.output.parse(
+      await scenario.owner(pullCommands.change.name, {
+        pullId,
+        action: "ready",
+      }),
+    );
+    expect(opened.headSha).toBe(after);
+    projectFlow.github.externalReview(
+      713,
+      projectFlow.github.login("third"),
+      "APPROVED",
+      opened.number,
+    );
+    await scenario.owner(pullCommands.refresh.name, { pullId });
+    await scenario.guest(pullCommands.review.name, {
+      pullId,
+      id: randomUUID(),
+      headSha: after,
+      verdict: "request_changes",
+      body: "Please check the Seoul delivery dates.",
+      comments: [],
+    });
+    const options = pullCommands.mergeOptions.output.parse(
+      await scenario.owner(pullCommands.mergeOptions.name, { pullId }),
+    );
+    expect(options.requesters).toHaveLength(1);
+    expect(options.mergeAllowed).toBe(true);
+    await page.setViewportSize({ width: 834, height: 1150 });
+    await page.goto(host.origin + "/#/pull-request/" + pullId);
+    const merge = page
+      .locator('[data-slot="merge-button"]:visible')
+      .getByRole("button")
+      .first();
+    await expect(merge).toBeEnabled({ timeout: 15000 });
+    const method = (await merge.textContent())?.trim();
+    if (!method) throw Error("Missing merge method");
+    const verdict = page
+      .locator('[data-slot="reviewers"]:visible [title*="Changes requested"]')
+      .first();
+    await expect(verdict).toBeVisible();
+    await expect(merge).toBeInViewport();
+    await expect(
+      page
+        .getByText("Please check the Seoul delivery dates.", { exact: true })
+        .first(),
+    ).toBeVisible();
+    await capture(page, "pr-requested");
+    await merge.tap();
+    const override = page.getByRole(
+      "alertdialog",
+      exact("Merge with changes requested?"),
+    );
+    await expect(override).toContainText(options.requesters[0].name);
+    await button(override, method).tap();
+    const readPull = async () =>
+      pullCommands.get.output.parse(
+        await scenario.owner(pullCommands.get.name, { pullId }),
+      );
+    await expect
+      .poll(async () => (await readPull()).state, { timeout: 15000 })
+      .toBe("merged");
+    await expect(merge).toBeHidden();
+    await expect(
+      page.getByText("Merged", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(verdict).toBeVisible();
+    await page.setViewportSize({ width: 480, height: 790 });
+    await expect(verdict).toBeVisible();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await expect(verdict).toBeVisible();
+    await capture(page, "merged-history-narrow-dark");
+    console.log(
+      "The isolated merge required an override and kept the existing request for changes.",
     );
   } catch (error) {
     console.log(

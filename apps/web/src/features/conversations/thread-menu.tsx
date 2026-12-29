@@ -35,6 +35,7 @@ import { useFileMentionSelection } from "./file-mention-selection";
 import { ConversationFileMentions } from "./file-mentions";
 import { dropLocal } from "./local-posts";
 import { PrivatePullDialog } from "./private-pull-dialog";
+import { PublicationReopen } from "./publication-reopen";
 import { ShareThread } from "./share";
 import {
   useDisplayedThreadReactions,
@@ -178,6 +179,23 @@ export function ThreadMenu(p: Props) {
         thread={thread}
         channelName={`# ${p.channel.name}`}
         close={p.onClose}
+      />
+    );
+  if (action === "publish" && publication.stale)
+    return (
+      <PublicationReopen
+        publication={publication}
+        title={labels.publish}
+        action="Make public"
+        close={p.onClose}
+        refresh={async () => {
+          const fresh = await publishPreview.refetch({ throwOnError: true });
+          if (
+            !fresh.data?.thread.isPrivate ||
+            fresh.data.thread.id !== thread.id
+          )
+            throw Error("This thread is no longer private.");
+        }}
       />
     );
   if (action === "publish")

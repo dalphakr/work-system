@@ -33,6 +33,7 @@ import { isIPad } from "../../ipad/platform";
 import { account } from "../../ipad/repository/identity";
 import {
   RepositoryLinks,
+  repositoryLocation,
   useLinkRepository,
 } from "../../ipad/repository/links";
 import { readStorage, readStorageJson, writeStorage } from "../../storage.ts";
@@ -353,6 +354,12 @@ function Menu(
   return (
     <>
       <FilterableMenu
+        tablet={isIPad()}
+        onOpenRepository={
+          isIPad() && current && p.projects.isSuccess
+            ? () => p.navigate(repositoryLocation(current))
+            : undefined
+        }
         onSwitcherOpenChange={setProjectPickerOpen}
         projects={projects.map((v, i) => ({
           id: v.id,

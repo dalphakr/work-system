@@ -147,6 +147,67 @@ html[data-platform="ipad"] {
     scroll-padding-block: 12px;
     overscroll-behavior: contain;
   }
+  /* The tree owns its scrolling. Keep the project links below it in reach
+     when the keyboard shortens the window, even with a long file list. */
+  [data-slot="menu-list"] > div:has([data-slot="project-files-menu"]) {
+    height: 100%;
+  }
+  section:has(> [data-slot="project-files-menu"]) {
+    min-height: 0;
+  }
+  [data-slot="project-files-menu"]:has([data-slot="project-files-source"]) {
+    height: auto;
+    flex: 0 1 auto;
+    min-height: calc(5 * var(--ipad-hit) + 12px);
+
+    > div:first-child {
+      padding-inline: 4px;
+      align-items: center;
+    }
+    > div:first-child button,
+    [data-slot="project-files-source"] button,
+    [data-slot="alert"] button,
+    [data-slot="empty-content"] button {
+      min-height: var(--ipad-hit);
+      min-width: var(--ipad-hit);
+    }
+    > div:first-child button[aria-haspopup] {
+      font-size: 14px;
+    }
+    [data-slot="project-files-source"] {
+      height: var(--ipad-hit);
+      padding-inline: 0;
+      gap: 0;
+    }
+    [data-slot="project-files-source"] > span:last-child {
+      margin: 0;
+    }
+    [data-slot="project-files-source"] + div {
+      padding-inline: 4px;
+    }
+    [data-slot="input-group"] {
+      height: 40px;
+    }
+    [data-slot="input-group"] input {
+      font-size: 16px;
+    }
+    [data-slot="file-tree"],
+    [data-slot="file-tree-skeleton"] {
+      flex: 0 1 auto;
+      min-height: calc(2 * var(--ipad-hit));
+      scroll-padding-block: 4px;
+    }
+    [data-slot="file-tree-skeleton"] {
+      overflow: hidden;
+    }
+    [data-slot="file-tree-skeleton"] > div {
+      flex-shrink: 0;
+    }
+    [role="treeitem"][aria-selected="true"] {
+      background: var(--ipad-selection);
+      color: var(--foreground);
+    }
+  }
   [data-slot="sidebar-items"] {
     gap: 0;
     padding-bottom: 6px;
@@ -221,6 +282,13 @@ html[data-platform="ipad"] {
     [data-slot="unread-badge"][data-variant="secondary"] {
     background: none;
     color: var(--sidebar-foreground);
+  }
+  [data-slot="built-in-app-row"]:has([aria-current="page"]) {
+    background: var(--ipad-selection);
+  }
+  [data-slot="built-in-app-row"] button[aria-current="page"] {
+    background: transparent;
+    font-weight: 500;
   }
   [data-slot="notifications-menu-header"] {
     height: 52px;

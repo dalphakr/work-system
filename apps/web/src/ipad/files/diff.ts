@@ -8,7 +8,7 @@ export async function patch(
   original: string,
   before: Uint8Array | null,
   after: Uint8Array | null,
-  mode?:string,
+  mode?: string,
 ) {
   const from = before ? asText(original, before) : "";
   const to = after ? asText(path, after) : "";
@@ -77,5 +77,5 @@ export async function fileDiff(c: Checkout, changes: Change[], path: string) {
       ? null
       : await pinned(c.repo, original, c.headSha);
   const after = item.status === "deleted" ? null : (await read(c, path)).bytes;
-  return patch(path, original, before?.bytes??null, after, before?.mode);
+  return patch(path, original, before?.bytes ?? null, after, before?.mode);
 }

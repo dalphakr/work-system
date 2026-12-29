@@ -852,6 +852,20 @@ export function Workspace({
     return () =>
       window.removeEventListener("work-system:horizontal-tabs", horizontal);
   }, []);
+  const keyboardNewTab = useRef(false);
+  useLayoutEffect(() => {
+    if (!keyboardNewTab.current) return;
+    keyboardNewTab.current = false;
+    // The frame portal mounts after the workspace places its host.
+    const frame = requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLInputElement>(
+          `[data-frame="${CSS.escape(state.focus)}"] [data-slot="new-tab-screen"] input`,
+        )
+        ?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [state.focus]);
   const [verticalFocus, requestVerticalFocus] = useState(0);
   useLayoutEffect(() => {
     if (!verticalFocus) return;
@@ -1035,8 +1049,10 @@ export function Workspace({
       code === "KeyT"
     )
       focusVerticalTabs();
-    else if (mod && code === "KeyT") edit(event.shiftKey ? reopen : newTab);
-    else if (mod && code === "KeyW") closeFrame(state.focus);
+    else if (mod && code === "KeyT") {
+      keyboardNewTab.current = tabletMode && !event.shiftKey;
+      edit(event.shiftKey ? reopen : newTab);
+    } else if (mod && code === "KeyW") closeFrame(state.focus);
     else if (mod && code === "Backslash") {
       toggleSidebar();
       if (narrow) focusSidebarToggle();

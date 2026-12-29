@@ -7,6 +7,22 @@ import { isIPad } from "../../ipad/platform";
 import { account } from "../../ipad/repository/identity";
 import { useTabletOnline } from "../projects/tablet-review";
 
+class ChangedAccount extends Error {
+  constructor() {
+    super(
+      "The signed-in account changed. Switch back to the original account and reopen the preview.",
+    );
+  }
+}
+function accountChanged(error: unknown) {
+  return (
+    error instanceof ChangedAccount ||
+    (error instanceof Error &&
+      "code" in error &&
+      error.code === "wrong_account")
+  );
+}
+
 const disconnected =
   "The connection changed. Check the result and confirm again if needed.";
 type Connection = Pick<ScreenProps, "command" | "session">;
@@ -45,6 +61,12 @@ export function useConfirmedPublication(
     ],
     [target, expectedWorkspaceId, expectedMemberId],
   );
+  const [opened] = useState(choiceKey);
+  const changedTarget =
+    tablet &&
+    (opened[1] !== expectedWorkspaceId ||
+      opened[2] !== expectedMemberId ||
+      opened[3] !== target);
   const [local, setLocal] = useState(() => ({
     key: choiceKey,
     value: (tablet && client.getQueryData<Choices>(choiceKey)) || initial,
@@ -70,22 +92,22 @@ export function useConfirmedPublication(
       for (const event of events) window.removeEventListener(event, interrupt);
     };
   }, [tablet, choiceKey]);
+  async function verify(signal: AbortSignal) {
+    checkPublication(signal);
+    if (changedTarget) throw new ChangedAccount();
+    const current = await p.command(accountCommands.getSession, {}, signal);
+    checkPublication(signal);
+    if (
+      !current.member.active ||
+      current.workspace.id !== expectedWorkspaceId ||
+      current.member.id !== expectedMemberId
+    )
+      throw new ChangedAccount();
+  }
   const mutation = useMutation({
     ...(tablet && { networkMode: "always" as const, retry: false }),
     mutationFn: async ({ signal, run }: Attempt) => {
-      checkPublication(signal);
-      if (signal) {
-        const current = await p.command(accountCommands.getSession, {}, signal);
-        checkPublication(signal);
-        if (
-          !current.member.active ||
-          current.workspace.id !== expectedWorkspaceId ||
-          current.member.id !== expectedMemberId
-        )
-          throw Error(
-            "The signed-in account changed. Reopen this item before publishing.",
-          );
-      }
+      if (signal) await verify(signal);
       return run(signal);
     },
     onSuccess: async (_, attempt) => {
@@ -94,12 +116,36 @@ export function useConfirmedPublication(
         await attempt.complete();
       }
     },
+    onError: (error) => {
+      if (tablet && accountChanged(error)) forget();
+    },
     onSettled: () => {
       active.current = null;
     },
   });
+  const stale = tablet && (changedTarget || accountChanged(mutation.error));
+  // Only reread the preview. Never pass a previous attempt to this action.
+  async function reopen(refresh: (signal: AbortSignal) => Promise<unknown>) {
+    if (!stale || active.current || !online) return;
+    const controller = new AbortController();
+    active.current = controller;
+    try {
+      await verify(controller.signal);
+      await refresh(controller.signal);
+      checkPublication(controller.signal);
+      setLocal({ key: choiceKey, value: initial });
+      mutation.reset();
+    } finally {
+      active.current = null;
+    }
+  }
   function confirm(run: Attempt["run"], complete: Attempt["complete"]) {
-    if (active.current || !online || (tablet && navigator.onLine === false))
+    if (
+      stale ||
+      active.current ||
+      !online ||
+      (tablet && navigator.onLine === false)
+    )
       return;
     const controller = new AbortController();
     active.current = controller;
@@ -111,6 +157,8 @@ export function useConfirmedPublication(
   }
   return {
     confirm,
+    stale,
+    reopen,
     forget,
     ...choices,
     setScope: (scope: MakePublicScope) => change({ scope }),
