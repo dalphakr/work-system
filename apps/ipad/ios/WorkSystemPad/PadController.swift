@@ -28,6 +28,7 @@ import WebKit
     private(set) var port: UInt16 = 0
     private var listener: PadLoopback?
     private var opening: Task<Void, Never>?
+    private var openingStatus: UIView?
     private var active = true
     private var launchRequest: URLRequest?
     private var recoveryNeeded = false
@@ -39,6 +40,7 @@ import WebKit
     override func viewDidLoad() {
         super.viewDidLoad()
         updateAppearance()
+        showOpening()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
             (self: PadController, _: UITraitCollection) in
             self.updateAppearance()
@@ -50,12 +52,65 @@ import WebKit
         if browser == nil && opening == nil { begin() }
     }
 
+    // Match TabletEntry's opening row through its first paint. Leave the
+    // web view live and interactive throughout startup.
+    private func showOpening() {
+        guard openingStatus == nil else { return }
+        let surface = UIView(frame:view.bounds)
+        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        surface.isUserInteractionEnabled = false
+        surface.backgroundColor = UIColor { traits in
+            UIColor(white:(traits.userInterfaceStyle == .dark ? 10 : 250) / 255.0, alpha:1)
+        }
+        let muted = UIColor { traits in
+            UIColor(white:(traits.userInterfaceStyle == .dark ? 163 : 115) / 255.0, alpha:1)
+        }
+        let title = UILabel()
+        title.font = .systemFont(ofSize:14)
+        title.textColor = muted
+        title.text = "Opening workspace…"
+        let image = UIGraphicsImageRenderer(size:CGSize(width:16,height:16)).image { _ in
+            let arc = UIBezierPath(arcCenter:CGPoint(x:8,y:8), radius:6,
+                                   startAngle:0, endAngle:1.6 * .pi, clockwise:true)
+            arc.lineWidth = 4.0 / 3
+            arc.lineCapStyle = .round
+            arc.stroke()
+        }
+        let spinner = UIImageView(image:image.withRenderingMode(.alwaysTemplate))
+        spinner.tintColor = muted
+        let row = UIStackView(arrangedSubviews:[spinner, title])
+        row.alignment = .center
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        surface.addSubview(row)
+        view.addSubview(surface)
+        NSLayoutConstraint.activate([
+            row.centerXAnchor.constraint(equalTo:view.safeAreaLayoutGuide.centerXAnchor),
+            row.centerYAnchor.constraint(equalTo:view.safeAreaLayoutGuide.centerYAnchor, constant:4)
+        ])
+        if !UIAccessibility.isReduceMotionEnabled {
+            let turn = CABasicAnimation(keyPath:"transform.rotation.z")
+            turn.toValue = 2 * Double.pi
+            turn.duration = 1
+            turn.repeatCount = .infinity
+            spinner.layer.add(turn, forKey:"spin")
+        }
+        openingStatus = surface
+    }
+
+    private func endOpening() {
+        openingStatus?.removeFromSuperview()
+        openingStatus = nil
+    }
+
     private func begin() {
         opening?.cancel()
+        showOpening()
         opening = Task { [weak self] in
             do { try await self?.prepare() }
             catch {
                 guard let self, !Task.isCancelled else { return }
+                self.endOpening()
                 self.listener?.stop()
                 self.listener = nil
                 let alert = UIAlertController(title:"Couldn't open Work System",
@@ -128,7 +183,7 @@ import WebKit
         web.translatesAutoresizingMaskIntoConstraints = false
         browser?.removeFromSuperview()
         browser = web
-        view.addSubview(web)
+        view.insertSubview(web, at:0)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             web.topAnchor.constraint(equalTo:safe.topAnchor),
@@ -143,7 +198,14 @@ import WebKit
         launch.setValue(nonce,forHTTPHeaderField:"X-Work-System-Launch")
         launchRequest = launch
         recoveryNeeded = false
-        web.load(launch)
+        loadWorkspace(web, request:launch)
+    }
+
+    private func loadWorkspace(_ web: WKWebView, request: URLRequest) {
+        showOpening()
+        if web.load(request) == nil {
+            interrupted(web, code:NSURLErrorCannotLoadFromNetwork)
+        }
     }
 
     func allows(_ url: URL?) -> Bool {
@@ -184,6 +246,7 @@ import WebKit
 
     private func interrupted(_ web: WKWebView, code: Int) {
         guard browser === web else { return }
+        endOpening()
         guard active else { recoveryNeeded = true; return }
         guard presentedViewController == nil else { return }
         let alert = UIAlertController(title:"Couldn’t open Work System",
@@ -213,6 +276,7 @@ import WebKit
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === browser else { return }
+        showOpening()
         recoveryNeeded = true
         restoreDocument()
     }
@@ -228,7 +292,7 @@ import WebKit
             await self.session?.pauseEvents(notify:false)
             guard self.browser === browser else { return }
             guard self.active else { self.recoveryNeeded = true; return }
-            browser.load(launchRequest)
+            self.loadWorkspace(browser, request:launchRequest)
         }
     }
 
@@ -277,6 +341,7 @@ import WebKit
     }
 
     func disconnect() {
+        endOpening()
         launchRequest = nil
         recoveryNeeded = false
         port = 0
@@ -335,6 +400,9 @@ import WebKit
             guard let id = values["projectId"] as? String else { throw PadFailure.badRequest }
             let url = try await current.revealLocation(project:id,path:values["path"] as? String)
             _ = try await actions.folder(from:self,start:url)
+            return true
+        case "entryReady":
+            endOpening()
             return true
         case "appearance":
             return darkAppearance ? "dark" : "light"

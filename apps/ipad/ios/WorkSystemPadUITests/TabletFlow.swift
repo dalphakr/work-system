@@ -108,7 +108,10 @@ import XCTest
         XCUIDevice.shared.orientation = .landscapeLeft
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
+        let opening = app.staticTexts["Opening workspace…"].firstMatch
+        if suite != "project" && opening.exists { capture("00 Opening") }
         let server = try wait(web.textFields.firstMatch, "server address",45)
+        XCTAssertTrue(opening.waitForNonExistence(timeout:10))
         let showLogin = suite != "project"
         XCTAssertTrue(server.wait(for: \.isHittable, toEqual:true, timeout:10))
         if showLogin { capture("01 Connect") }
@@ -195,6 +198,8 @@ import XCTest
         try reading("11 Dark while open", source:source, reply:reply, dark:true)
         app.terminate()
         app.launch()
+        let opening = app.staticTexts["Opening workspace…"].firstMatch
+        if opening.exists { capture("12 Opening in dark mode") }
         try reading("12 Restored in dark mode", source:source, reply:reply, dark:true)
         NSLog("PAD_TEST_LIGHT")
         try reading("12 Back to light", source:source, reply:reply, dark:false)

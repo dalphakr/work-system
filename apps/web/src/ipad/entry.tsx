@@ -93,6 +93,17 @@ export default function TabletEntry({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    // Navigation can finish before this lazy entry mounts. Let its first
+    // frame paint before retiring the native opening row.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        void padAction("entryReady").catch(() => {});
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
     installTabletServices();
     const connection = installWorkspaceBridge({
       manage: () => show("manage"),

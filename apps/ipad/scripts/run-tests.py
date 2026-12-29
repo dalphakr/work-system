@@ -22,6 +22,10 @@ fixture = {key: os.environ.pop(key) for key in ["PAD_ORIGIN", "PAD_EMAIL", "PAD_
 fixture["PAD_TEST_SUITE"] = os.environ["PAD_TEST_SUITE"]
 for target in targets:
     target.setdefault("EnvironmentVariables", {}).update(fixture)
+    # Each assertion attaches the exact screen it needs. Do not encode
+    # an additional full-session movie of the disposable tablet.
+    target["PreferredScreenCaptureFormat"] = "screenshots"
+    target["SystemAttachmentLifetime"] = "keepNever"
 local = plan.with_name("PadIntegration.xctestrun")
 try:
     local.write_bytes(plistlib.dumps(configuration))

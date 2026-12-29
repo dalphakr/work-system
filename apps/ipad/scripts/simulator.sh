@@ -23,6 +23,18 @@ finish() {
 }
 trap finish EXIT
 xcodebuild -version
+# Build the clients while the simulator is off. The iPad runtime, the
+# TypeScript build and the device compiler otherwise contend for memory.
+source apps/ipad/scripts/test-editors.sh "$base"
+bash apps/ipad/scripts/prepare-client.sh
+common=(-project apps/ipad/ios/WorkSystemPad.xcodeproj -scheme WorkSystemPad -derivedDataPath "$PAD_DERIVED" WORK_SYSTEM_IPAD_PREBUILT=1)
+if [[ "$PAD_TEST_SUITE" != conversations ]]; then
+  xcodebuild "${common[@]}" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+  release="$PAD_DERIVED/Build/Products/Release-iphoneos/Work System.app"
+  test -s "$release/dist/index.html"
+  test -s "$release/dist/Legal/notices.txt"
+  ditto -c -k --keepParent "$release" "$evidence/Work-System-iPad-Device-Unsigned.zip"
+fi
 runtime=$(xcrun simctl list runtimes available -j | python3 -c '
 import json,sys
 options=[r for r in json.load(sys.stdin)["runtimes"] if "SimRuntime.iOS-" in r["identifier"] and r["isAvailable"]]
@@ -35,16 +47,12 @@ print(options[-1]["identifier"])
 ')
 device=$(xcrun simctl create "Work System iPad QA" "$tablet" "$runtime")
 export PAD_SIMULATOR_ID="$device"
-xcrun simctl boot "$device"
-source apps/ipad/scripts/test-editors.sh "$base"
-bash apps/ipad/scripts/prepare-client.sh
-common=(-project apps/ipad/ios/WorkSystemPad.xcodeproj -scheme WorkSystemPad -derivedDataPath "$PAD_DERIVED" WORK_SYSTEM_IPAD_PREBUILT=1)
 xcodebuild "${common[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$device" build-for-testing
 bundle="$PAD_DERIVED/Build/Products/Debug-iphonesimulator/Work System.app"
 test -s "$bundle/dist/index.html"
 test -s "$bundle/dist/Legal/notices.txt"
 ditto -c -k --keepParent "$bundle" "$evidence/Work-System-iPad-Simulator.zip"
-xcrun simctl bootstatus "$device"
+xcrun simctl bootstatus "$device" -b
 xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3
 test_installed_app() {
   pnpm exec playwright test --config apps/ipad/playwright.config.ts simulator.spec.ts --project=chromium
@@ -53,11 +61,6 @@ if [[ "$PAD_TEST_SUITE" == conversations ]]; then
   test_installed_app
   exit 0
 fi
-xcodebuild "${common[@]}" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
-release="$PAD_DERIVED/Build/Products/Release-iphoneos/Work System.app"
-test -s "$release/dist/index.html"
-test -s "$release/dist/Legal/notices.txt"
-ditto -c -k --keepParent "$release" "$evidence/Work-System-iPad-Device-Unsigned.zip"
 
 # Use a new, local-only working copy in this simulator. Its remote name
 # identifies the repository in the test workspace. Nothing is pushed.
