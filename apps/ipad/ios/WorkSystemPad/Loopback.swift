@@ -255,8 +255,8 @@ private struct RequestHead {
             guard fields["origin"] == nil || fields["origin"] == origin,
                   (fields["sec-fetch-dest"] ?? "document") == "document" else { throw Refused(403) }
         } else if handoff {
-            // One-time GitHub App form in the system browser. The capability
-            // authorizes only a top-level navigation and expires on first use.
+            // Safari can fetch the sealed GitHub form once, only as a document.
+            // The request path contains the ciphertext digest, never the key.
             guard fields["origin"] == nil, fields["referer"] == nil,
                   (fields["sec-fetch-dest"] ?? "document") == "document"
             else { throw Refused(403) }

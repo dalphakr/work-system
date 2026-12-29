@@ -2,7 +2,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { type Scenario, test } from "../../mobile/e2e/samples";
-import { connect, tablet } from "./host";
+import { connect, selectedSession, tablet } from "./host";
 
 test.skip(
   !process.env.PAD_TEST_HOST || !process.env.WORK_SYSTEM_REFERENCE_PACKAGES,
@@ -184,11 +184,9 @@ test("a Markdown conflict holds the workspace for the guest shortcut, Add, addre
       .toContain(draft);
     await expect(conflict).toHaveCount(0);
     await menu.tap();
-    const changed = page.waitForResponse(
-      (r) => r.url().endsWith("/me.get") && r.ok(),
-    );
+    const changed = selectedSession(page);
     await peer.tap();
-    expect((await (await changed).json()).member.id).toBe(scenario.peerId);
+    expect(await changed).toBe(scenario.peerId);
     expect(attempts).toEqual(["/__ipad/choose"]);
     expect(await readFile(file, "utf8")).toContain(draft);
     expect(errors).toEqual([]);
@@ -266,22 +264,14 @@ test("a failed save must be retried before a keyboard workspace switch can compl
     await expect(retry).toHaveCount(0);
     hold = true;
     await write(later);
-    const switched = page.waitForResponse(
-      (r) => r.url().endsWith("/__ipad/choose"),
-      { timeout: 15000 },
-    );
-    const peer = page.waitForResponse(
-      (r) => r.url().endsWith("/me.get") && r.ok(),
-      { timeout: 20000 },
-    );
+    const peer = selectedSession(page);
     await page.keyboard.press("Control+Shift+Digit1");
     await expect.poll(() => writing, { timeout: 9000 }).toBe(true);
     expect(choose).toBe(0);
     expect(await readFile(file, "utf8")).not.toContain(later);
     release.resolve();
-    expect((await switched).ok()).toBe(true);
     expect(await beforeSwitch).toContain(later);
-    expect((await (await peer).json()).member.id).toBe(scenario.peerId);
+    expect(await peer).toBe(scenario.peerId);
     expect(choose).toBe(1);
     console.log(
       "A failed write stayed pending until Try again. The next guest shortcut waited for the delayed working-file replacement.",
@@ -329,22 +319,16 @@ test("the workspace row waits for the active file and preserves it on return to 
     await expect.poll(() => writing, { timeout: 10000 }).toBe(true);
     expect(selected).toBe(false);
     expect(await readFile(file, "utf8")).not.toContain(value);
-    const peerSession = page.waitForResponse(
-      (r) => r.url().endsWith("/me.get") && r.ok(),
-    );
+    const peerSession = selectedSession(page);
     release.resolve();
-    expect((await (await peerSession).json()).member.id).toBe(scenario.peerId);
+    expect(await peerSession).toBe(scenario.peerId);
     expect(snapshots).toHaveLength(1);
     expect(await snapshots[0]).toContain(value);
     await expect(menu).toBeVisible();
     await menu.tap();
-    const ownerSession = page.waitForResponse(
-      (r) => r.url().endsWith("/me.get") && r.ok(),
-    );
+    const ownerSession = selectedSession(page);
     await page.getByRole("menuitem").filter({ hasText: scenario.email }).tap();
-    expect((await (await ownerSession).json()).member.id).toBe(
-      scenario.memberId,
-    );
+    expect(await ownerSession).toBe(scenario.memberId);
     expect(await readFile(file, "utf8")).toContain(value);
     console.log(
       "The row waited for the atomic replacement. The first switch read the new text and the return preserved it.",

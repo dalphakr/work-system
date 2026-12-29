@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// One isolated transport per selected workspace. Never follow a server redirect
@@ -60,7 +61,7 @@ actor PadSession {
     let repositories: PadRepositories
     let exchangeGit: GitTransport.Exchange
     var approvals = [String:PadApproval]()
-    var handoffs = [String:PadApproval]()
+    private var handoffs = [String: (sealed: Data, expiry: Date)]()
     var sockets = [String: PadSocket]()
     var tickets = [String: PadMedia]()
     var localOrigin = ""
@@ -432,27 +433,49 @@ extension PadSession {
               let item = approvals.removeValue(forKey:step), item.expiry > Date(),
               item.url.absoluteString == address else { throw PadFailure.denied }
         guard step == "create-app" else { return item.url }
-        let token = try deviceSecret()
-        handoffs = [token:item]
-        guard let url = URL(string:localOrigin + "/__ipad/setup/" + token) else { throw PadFailure.invalidReply }
+        // The system browser accepts a URL, while app registration needs a
+        // form POST. Give Safari a sealed, one-use page. Only the digest of
+        // the ciphertext travels in the loopback request. The key stays in
+        // the fragment and is removed before any external navigation.
+        guard let manifest = item.manifest,
+              var link = URLComponents(string: localOrigin), link.host == "127.0.0.1",
+              link.port != nil, link.scheme == "http" else { throw PadFailure.invalidReply }
+        let payload = try padJSON(["action":item.url.absoluteString,"manifest":manifest])
+        let key = SymmetricKey(size: .bits256)
+        guard let sealed = try AES.GCM.seal(payload, using:key).combined else { throw PadFailure.invalidReply }
+        let locator = digest(sealed)
+        link.path = "/__ipad/setup/" + locator
+        link.fragment = key.withUnsafeBytes { Data($0).base64EncodedString() }
+        guard let url = link.url else { throw PadFailure.invalidReply }
+        handoffs = [locator: (sealed, item.expiry)]
         return url
     }
 
-    func creationForm(token:String) throws -> PadResponse {
+    func creationForm(locator: String) throws -> PadResponse {
         _ = try authenticated()
-        guard let item = handoffs.removeValue(forKey:token), item.expiry > Date(),
-              let manifest = item.manifest else { throw PadFailure.denied }
-        let address = Data(item.url.absoluteString.utf8).base64EncodedString()
-        let content = Data(manifest.utf8).base64EncodedString()
+        guard let page = handoffs.removeValue(forKey:locator), page.expiry > Date() else { throw PadFailure.denied }
+        let content = page.sealed.base64EncodedString()
         let once = try deviceSecret()
         let form = """
         <!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
         <title>Continue to GitHub</title>
         <form method="post"><input name="manifest" type="hidden"></form>
         <script nonce="\(once)">
-        const text=value=>new TextDecoder().decode(Uint8Array.from(atob(value),c=>c.charCodeAt(0)));
-        const form=document.forms[0]; form.action=text("\(address)");
-        form.elements.manifest.value=text("\(content)");form.submit();
+        (async () => {
+          const fragment = location.hash.slice(1);
+          history.replaceState(null, "", location.pathname);
+          const bytes = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+          const key = await crypto.subtle.importKey("raw", bytes(decodeURIComponent(fragment)), "AES-GCM", false, ["decrypt"]);
+          const sealed = bytes("\(content)");
+          const data = await crypto.subtle.decrypt({name:"AES-GCM", iv:sealed.slice(0,12)}, key, sealed.slice(12));
+          const {action, manifest} = JSON.parse(new TextDecoder().decode(data));
+          const form = document.forms[0];
+          form.action = action;
+          form.elements.manifest.value = manifest;
+          form.submit();
+        })().catch(() => {
+          document.body.textContent = "Return to Work System and restart GitHub setup.";
+        });
         </script>
         """
         let policy = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action https://github.com; script-src 'nonce-\(once)'"

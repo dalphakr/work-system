@@ -61,19 +61,33 @@ export async function tablet(
         value: { messageHandlers: stub },
       });
     });
+    let received: ((url: string) => void) | undefined;
     lines.on("line", (line) => {
+      const result = JSON.parse(line);
+      if (typeof result.testGitHubForm === "string") {
+        received?.(result.testGitHubForm);
+        received = undefined;
+        return;
+      }
       void page
         .evaluate((frame) => {
           window.dispatchEvent(
             new CustomEvent("work-system:ipad-event", { detail: frame }),
           );
-        }, JSON.parse(line))
+        }, result)
         .catch(() => {});
     });
     await page.goto(origin);
     return {
       work,
       origin,
+      testGitHubForm: () =>
+        new Promise<string>((resolve) => {
+          received = resolve;
+          child.stdin.write(
+            JSON.stringify({ action: "testGitHubForm", id: "test" }) + "\n",
+          );
+        }),
       close: async () => {
         child.stdin.end();
         await exit;
@@ -99,4 +113,28 @@ export async function connect(
   await expect(
     page.getByText("discussion", { exact: true }).first(),
   ).toBeVisible({ timeout: 25000 });
+}
+
+// A foreground refresh can finish an old me.get while a menu is open.
+// Check both the committed registration and the first session request made
+// after that selection. Never filter replies by the member we hope to see.
+export async function selectedSession(page: Page) {
+  const chosen = await page.waitForResponse(
+    (r) => r.url().endsWith("/__ipad/choose"),
+    { timeout: 20000 },
+  );
+  expect(chosen.ok()).toBe(true);
+  const next = page.waitForRequest((r) => r.url().endsWith("/me.get"), {
+    timeout: 20000,
+  });
+  const { active, registrations } = (await chosen.json()).value;
+  expect(active).toBe(chosen.request().postDataJSON().id);
+  const installed = registrations.find(
+    (row: { id: string }) => row.id === active,
+  );
+  const session = await (await next).response();
+  if (!session?.ok()) throw Error("No session for the selected workspace");
+  const identity = await session.json();
+  expect(identity.member.id).toBe(installed.memberId);
+  return identity.member.id as string;
 }

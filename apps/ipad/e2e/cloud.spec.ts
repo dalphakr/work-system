@@ -7,7 +7,7 @@ import {
 } from "@work-system/protocol/cloud-agents";
 import { conversationCommands as chat } from "@work-system/protocol/conversations";
 import { type Scenario, test } from "../../mobile/e2e/samples";
-import { connect, tablet } from "./host";
+import { connect, selectedSession, tablet } from "./host";
 
 test.skip(
   !process.env.PAD_TEST_HOST,
@@ -403,13 +403,9 @@ test("switching members on the same iPad isolates private roots, drafts and save
     });
 
     await menu.tap();
-    const restored = page.waitForResponse(
-      (r) => r.url().endsWith("/me.get") && r.ok(),
-    );
+    const restored = selectedSession(page);
     await page.getByRole("menuitem").filter({ hasText: scenario.email }).tap();
-    expect(await (await restored).json()).toMatchObject({
-      member: { id: scenario.memberId },
-    });
+    expect(await restored).toBe(scenario.memberId);
     await expect(menu).toBeVisible();
     await page.goto(privateUrl);
     await expect(discussion(page)).toContainText(message);
