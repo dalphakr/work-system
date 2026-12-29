@@ -26,7 +26,15 @@ export function useTabletReplyScroll(container: RefObject<HTMLElement | null>) {
     let follow = false;
     let frame = 0;
     const toEnd = () => {
-      if (follow && body.clientHeight) body.scrollTop = body.scrollHeight;
+      // With no replies the parent is the reading target. Following the
+      // empty placeholder on resize can hide it beneath the channel header.
+      if (
+        !follow ||
+        !body.clientHeight ||
+        body.querySelector('[data-slot="reply-list-empty"]')
+      )
+        return;
+      body.scrollTop = body.scrollHeight;
     };
     const align = () => {
       if (!follow) return;
