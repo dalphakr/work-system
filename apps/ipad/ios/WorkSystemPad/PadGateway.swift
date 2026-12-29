@@ -28,10 +28,22 @@ struct PadMedia {
 }
 
 extension PadSession {
+    // Rehydrate the same client after a tab URL change, including file names
+    // with periods. API and bundle paths must never fall back to HTML.
+    nonisolated static func clientPath(_ path: String) -> Bool {
+        if path == "/" { return true }
+        guard path.first == "/", !path.hasPrefix("//") else { return false }
+        return ["projects","threads","apps","data","attachments","invite","reset"].contains(
+            String(path.dropFirst().prefix(while:{ $0 != "/" })))
+    }
+
     func respond(_ request: PadRequest, assets: URL) async -> PadResponse {
         do {
             if request.method != "POST" {
                 let path = String(request.target.prefix(while: { $0 != "?" }))
+                if request.method == "GET", path.hasPrefix("/__ipad/setup/") {
+                    return try creationForm(token:String(path.dropFirst("/__ipad/setup/".count)))
+                }
                 if path.hasPrefix("/api/avatars/"),
                    path.range(of: #"^/api/avatars/[a-zA-Z0-9_-]{1,168}$"#, options: .regularExpression) != nil {
                     return try await upstream(path, request: request, avatar: true)
@@ -77,7 +89,7 @@ extension PadSession {
     }
 
     private static func asset(_ path: String, root: URL) -> PadResponse {
-        let name = path == "/" ? "index.html" : String(path.dropFirst())
+        let name = clientPath(path) ? "index.html" : String(path.dropFirst())
         guard path.first == "/", !name.isEmpty, !name.hasPrefix("/"), !name.contains("\\"),
               !name.contains("%"), !name.split(separator: "/").contains(where: { $0.hasPrefix(".") })
         else { return PadResponse(status: 404) }

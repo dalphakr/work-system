@@ -199,8 +199,8 @@ html[data-platform="ipad"] {
       display: contents;
     }
     [data-ipad-mentions] :is(legend, fieldset > p),
-    [data-ipad-mentions] [role="option"] > span[title] + span,
-    [data-ipad-mentions] [data-slot="mention-agent"] > span:last-child {
+    [data-ipad-mentions] [data-slot="mention-agent"] > span:last-child,
+    [data-ipad-mentions] [role="option"] > span[title] + span {
       display: none;
     }
     [data-ipad-mentions] [role="option"] {
@@ -276,7 +276,7 @@ html[data-platform="ipad"] {
     font-size: 15px;
     overflow-wrap: anywhere;
   }
-  [data-slot="thread-header"] > span:not([data-slot]) {
+  [data-slot="thread-header"] > :where(span:not([data-slot])) {
     font-size: 13px;
     font-weight: 400;
   }
@@ -322,6 +322,15 @@ html[data-platform="ipad"] {
   [data-slot="thread-screen-body"] {
     overscroll-behavior: contain;
     scroll-padding-block: 12px;
+  }
+  /* In short windows the pinned section underline can cross the latest
+     author. Scroll the section tabs with the post while composing. */
+  [data-conversation-thread]:has(
+      [data-ipad-composer][data-short] [data-slot="composer-context-area"]
+    )
+    [data-slot="thread-screen-body"]
+    > .sticky {
+    position: static;
   }
   [data-slot="thread-screen-body"] > [data-slot="root-post"] {
     flex-shrink: 0;
@@ -389,6 +398,20 @@ html[data-platform="ipad"] {
   }
   [data-ipad-edit] .work-markdown-editor:has(:focus-visible) {
     box-shadow: 0 0 0 2px var(--badge-blue-foreground);
+  }
+  /* The cloud dialog already explains the required public HTTPS address.
+     Do not show instructions for managing the host computer on the tablet. */
+  [data-slot="no-public-address"] [data-slot="alert-description"] > p + p {
+    display: none;
+  }
+  [data-slot="no-public-address"]
+    [data-slot="alert-description"]
+    > p:first-child {
+    margin-bottom: 0;
+  }
+  [data-slot="dialog-content"]:has([data-slot="no-public-address"])
+    [data-slot="dialog-body"] {
+    overflow-y: auto;
   }
   [data-slot="screen-section"] > div:first-child,
   [data-slot="screen-section"] :where(button),

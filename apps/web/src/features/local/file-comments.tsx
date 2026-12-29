@@ -38,6 +38,7 @@ import {
   frameLayouts,
   useFramePlacement,
 } from "../../frame-header";
+import { isIPad } from "../../ipad/platform";
 import { locationUrl } from "../../location-url";
 import { createUuid } from "../../uuid";
 import { conversationDraftStorage } from "../account/shell-storage";
@@ -181,6 +182,35 @@ function FileProbe({
     </div>
   );
 }
+// Keep the live editor in the frame across a Drawer → split transition.
+// Moving the footer into a different portal would lose the IME and selection.
+function TabletCommentFooter({ children }: { children: ReactNode }) {
+  const placement = useFramePlacement();
+  const previous = useRef(placement);
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const expanded =
+      placement === "split" &&
+      (previous.current === "drawer" || previous.current === "floating");
+    previous.current = placement;
+    if (!expanded) return;
+    // The split button takes focus before WebKit dispatches blur, when
+    // getSelection() can already be empty. Tiptap keeps the original selection.
+    const field = root.current?.querySelector<
+      HTMLElement & {
+        editor?: { commands: { focus: () => boolean } };
+      }
+    >('[contenteditable="true"]');
+    if (!field?.textContent) return;
+    field.editor?.commands.focus();
+  }, [placement]);
+  return (
+    <div ref={root} data-ipad-file-comment="">
+      {children}
+    </div>
+  );
+}
+
 function Comments(
   props: ScreenProps & {
     file: FileAddress;
@@ -734,9 +764,10 @@ function Comments(
   const joinBar = (
     <FileCommentsJoinBar projectName={name} onJoinProject={() => void join()} />
   );
+  const Footer = isIPad() ? TabletCommentFooter : FrameFooter;
   function footer(content: ReactNode) {
     return (
-      <FrameFooter>
+      <Footer>
         {q.data?.canPost ? (
           content
         ) : project.data?.role === null && !project.data.archived ? (
@@ -761,7 +792,7 @@ function Comments(
           </p>
         ) : null}
         {error && <p role="alert">{error}</p>}
-      </FrameFooter>
+      </Footer>
     );
   }
   const fileFooter = (

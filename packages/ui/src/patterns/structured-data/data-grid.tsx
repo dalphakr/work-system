@@ -234,8 +234,13 @@ export function DataGrid(props: DataGridProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTableElement>) => {
-    if (props.touch && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
-      (event.target !== event.currentTarget && !editingCell))) return;
+    if (
+      props.touch &&
+      (event.nativeEvent.isComposing ||
+        event.nativeEvent.keyCode === 229 ||
+        (event.target !== event.currentTarget && !editingCell))
+    )
+      return;
     if (event.key === "Escape" && rowAction?.kind === "preparing") {
       event.preventDefault();
       event.stopPropagation();
@@ -636,7 +641,8 @@ type GridRowProps = DataGridProps & {
 };
 
 function GridRow({
-  touch, touchInput,
+  touch,
+  touchInput,
   row,
   selected,
   expandedCell,
@@ -807,7 +813,9 @@ function GridRow({
             onClick={(event) => {
               if (touch) {
                 if (editingCell || rowAction) return;
-                event.currentTarget.closest("table")?.focus({preventScroll:true});
+                event.currentTarget
+                  .closest("table")
+                  ?.focus({ preventScroll: true });
               }
               onActiveCellChange?.(cell);
             }}

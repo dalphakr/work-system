@@ -284,7 +284,11 @@ export function ModelsScreen(props: ScreenProps) {
       await client.invalidateQueries({ queryKey: modelKey });
     },
   });
-  const { entries, failures, checkServerSignIn } = useModelEntries(
+  const {
+    entries: registrations,
+    failures,
+    checkServerSignIn,
+  } = useModelEntries(
     fresh,
     rows,
     memberNames,
@@ -312,6 +316,17 @@ export function ModelsScreen(props: ScreenProps) {
       }),
     ]);
   }
+  // Personal aliases and switches live on the server. The connection belongs to the device.
+  const entries = isIPad()
+    ? registrations.map((entry) =>
+        entry.scope === "personal" && entry.permissions
+          ? {
+              ...entry,
+              permissions: { ...entry.permissions, canManageConnection: false },
+            }
+          : entry,
+      )
+    : registrations;
   const { handlers, dialog, error, resume } = useModelActions(
     fresh,
     rows,
@@ -352,16 +367,7 @@ export function ModelsScreen(props: ScreenProps) {
         ? { state: "loading" }
         : {
             state: "ready",
-            personal: entries
-              .filter((entry) => entry.scope === "personal")
-              .map((entry) =>
-                isIPad() && entry.permissions
-                  ? {
-                      ...entry,
-                      permissions: { ...entry.permissions, canEdit: false },
-                    }
-                  : entry,
-              ),
+            personal: entries.filter((entry) => entry.scope === "personal"),
             workspace: entries.filter(
               (entry) => entry.scope === "workspace" && !entry.pending,
             ),

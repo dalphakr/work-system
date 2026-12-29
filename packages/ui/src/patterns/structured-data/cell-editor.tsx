@@ -84,7 +84,11 @@ export function ReferenceOptionText({ option }: { option: ReferenceOption }) {
 }
 
 export type CellEditorProps = {
-  touchInput?: {input: Ref<HTMLInputElement>; errorId?: string; onChange: () => void};
+  touchInput?: {
+    input: Ref<HTMLInputElement>;
+    errorId?: string;
+    onChange: () => void;
+  };
   column: DataColumn;
   value: DataValue;
   /** Rows of the referenced table the editor can pick. Only rows the viewer can see. */
@@ -347,7 +351,8 @@ export function CellEditor({
       className={cellInput}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+          return;
         if (event.key === "Enter") onCommit(event.currentTarget.value);
         if (event.key === "Escape") onCancel();
       }}

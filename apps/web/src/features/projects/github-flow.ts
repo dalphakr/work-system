@@ -41,7 +41,7 @@ export async function waitForCallback(
   throw new Error("GitHub authorization timed out.");
 }
 type SetupStep = "create-app" | "install";
-type GitHubHandle = { open(address: string): Promise<void>; cancel(): void };
+type GitHubHandle = { open(address: string): Promise<void>; cancel(): void; onDismiss?(cancel:()=>void):void };
 declare global {
   interface Window {
     workSystemGitHub?: {
@@ -63,6 +63,7 @@ function reserveGitHubWindow(step?: SetupStep) {
   const controller = new AbortController();
   const signal = controller.signal;
   const handle = reserveDesktopHandle(step);
+  handle?.onDismiss?.(()=> controller.abort());
   const popup = handle
     ? null
     : window.open(

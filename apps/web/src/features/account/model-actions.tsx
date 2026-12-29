@@ -16,7 +16,6 @@ import type {
 import { type ReactNode, useState } from "react";
 import { failureReason, notifyFailure } from "../../action-failure";
 import type { ScreenProps } from "../../feature";
-import { isIPad } from "../../ipad/platform.ts";
 import {
   hasLocalRuntime,
   LocalCommandError,
@@ -66,18 +65,11 @@ export function useModelActions(
   const canOpen = (id: string, kind: Panel) => {
     const allowed = entry(id)?.permissions;
     if (!allowed) return false;
-    if (
-      isIPad() &&
-      find(id)?.scope === "personal" &&
-      (kind === "register" || kind === "relogin" || kind === "edit")
-    )
-      return false;
-    if (kind === "relogin") return allowed.canEdit;
     if (kind === "usage") return true;
     if (kind === "remove") return allowed.canRemove && !blocked(id);
     if (kind === "promote" || kind === "demote")
       return allowed.canChangeScope && !blocked(id);
-    return allowed.canEdit;
+    return allowed.canEdit && allowed.canManageConnection !== false;
   };
   const open = (id: string, kind: Panel) => {
     if (canOpen(id, kind)) {
@@ -129,7 +121,7 @@ export function useModelActions(
   const refreshModels = (id: string) => {
     const row = find(id);
     if (!row || !canEdit(id) || change.isPending) return;
-    if (isIPad() && row.scope === "personal") return;
+    if (entry(id)?.permissions?.canManageConnection === false) return;
     if (row.scope === "personal" && row.method === "subscription") {
       open(id, "register");
       return;

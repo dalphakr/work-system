@@ -85,6 +85,7 @@ import { FrameDocumentRevision } from "../../frame-host";
 import { useFrameToastManager } from "../../frame-toast";
 import { iPadBuiltin, iPadScreen } from "../../ipad/builtins.ts";
 import { isIPad } from "../../ipad/platform.ts";
+import { ReaderCommands } from "../../ipad/reader";
 import { FrameNavigation, locationUrl } from "../../location-link";
 import {
   fromPinnedParent,
@@ -382,6 +383,7 @@ function AttachmentFileHeader({
 
 function InstalledFileHeader({
   menuCommands,
+  onSave,
   file,
   view,
   target,
@@ -398,6 +400,7 @@ function InstalledFileHeader({
   children,
 }: {
   menuCommands?: DocumentMenu;
+  onSave?: () => void;
   file: ProjectFile;
   view: PluginView & { fileType?: ReturnType<typeof openedFileType> };
   target: PluginTarget;
@@ -414,7 +417,14 @@ function InstalledFileHeader({
   children: ReactNode;
 }) {
   const { projectId, path } = file;
-  const contributed = useFileCommands(menuCommands, !!file.writable);
+  const tabletEditor =
+    isIPad() &&
+    (view.resource.uri === "ui://markdown/viewer.html" ||
+      view.resource.uri === "ui://text-editor/file.html");
+  const contributed = useFileCommands(
+    tabletEditor ? undefined : menuCommands,
+    !!file.writable,
+  );
   const local = target.fileSource === "local" && !file.ref;
   const layout = frameLayouts(useFramePlacement()).header;
   const project = useQuery(fileProjectQuery(session, projectId)).data;
@@ -518,6 +528,14 @@ function InstalledFileHeader({
       ) : undefined,
     menuItems: (
       <>
+        {tabletEditor && (
+          <ReaderCommands
+            session={session}
+            view={view}
+            menu={menuCommands}
+            onSave={onSave}
+          />
+        )}
         {treeKind && paths && types.isSuccess && types.data && (
           <FileOpenWith
             session={session}
@@ -1412,6 +1430,58 @@ function PluginSurfaceBody({
   const channel = useRef<ReturnType<typeof mountBridge> | undefined>(undefined);
   const actions = useRef<HostEvents>(null);
   const [fileMenu, setFileMenu] = useState<DocumentMenu>();
+  const saveNotice = useRef<string | undefined>(undefined);
+  function reportSaved(title: string) {
+    if (saveNotice.current) manager?.close(saveNotice.current);
+    saveNotice.current = manager?.add({ title });
+  }
+  useEffect(() => {
+    if (
+      saveNotice.current &&
+      (conflict || sourceConflict || deleted || failedSave || denied || dirty)
+    ) {
+      manager?.close(saveNotice.current);
+      saveNotice.current = undefined;
+    }
+  }, [conflict, sourceConflict, deleted, failedSave, denied, dirty, manager]);
+  function saveEdits(retry = false) {
+    // 02 S-81, 06 FE-03: ⌘S saves only a writable fileSync file with pending edits.
+    const bridge = channel.current;
+    const status = existing?.access.get();
+    if (
+      !existing ||
+      !bridge ||
+      (!isIPad() && !existing.edits.dirty) ||
+      (isIPad() &&
+        (conflict ||
+          sourceConflict ||
+          deleted ||
+          (!retry && failedSave === existing.viewId))) ||
+      !bridge.supportsFileSync() ||
+      status?.state !== "active" ||
+      !status.writable
+    )
+      return;
+    return existing.edits
+      .save(() => bridge.save(), isIPad())
+      .then((saved) => {
+        if (bridge !== channel.current) return;
+        editing(existing.edits.dirty);
+        if (
+          isIPad() &&
+          saved &&
+          !existing.edits.dirty &&
+          existing.access.get().state === "active"
+        )
+          reportSaved("Saved on this iPad");
+      })
+      .catch((cause) => {
+        if (bridge === channel.current)
+          setError(
+            cause instanceof Error ? cause.message : "Couldn't save this file.",
+          );
+      });
+  }
   actions.current = {
     actionFailed: (title) => manager?.add({ type: "error", title }),
     hasLocalFolder: async (projectId) =>
@@ -1507,33 +1577,7 @@ function PluginSurfaceBody({
       )
         navigate(commentsDrawer(commentOrigin), { target: "drawer" });
     },
-    saveShortcut() {
-      // 02 S-81, 06 FE-03: ⌘S saves only a writable fileSync file with pending edits.
-      const bridge = channel.current;
-      const status = existing?.access.get();
-      if (
-        !existing ||
-        !bridge ||
-        !existing.edits.dirty ||
-        !bridge.supportsFileSync() ||
-        status?.state !== "active" ||
-        !status.writable
-      )
-        return;
-      return existing.edits
-        .save(() => bridge.save())
-        .then(() => {
-          if (bridge === channel.current) editing(existing.edits.dirty);
-        })
-        .catch((cause) => {
-          if (bridge === channel.current)
-            setError(
-              cause instanceof Error
-                ? cause.message
-                : "Couldn't save this file.",
-            );
-        });
-    },
+    saveShortcut: () => saveEdits(),
     async composeComment(viewId, anchor, signal) {
       if (
         !commentOrigin ||
@@ -1924,9 +1968,11 @@ function PluginSurfaceBody({
   useLayoutEffect(() => {
     if (!mountFrame || !frame.current || !view) return;
     const callbacks: HostEvents = {
-      saveFailure: builtinQueryFile
-        ? (failed) => setFailedSave(failed ? view.viewId : undefined)
-        : undefined,
+      saveFailure:
+        builtinQueryFile ||
+        (isIPad() && view.resource.uri === "ui://text-editor/file.html")
+          ? (failed) => setFailedSave(failed ? view.viewId : undefined)
+          : undefined,
       builtinQueryFile,
       openQueryEditor: (draft) => actions.current?.openQueryEditor?.(draft),
       widgetState: frameWidgetStateStore,
@@ -2027,6 +2073,10 @@ function PluginSurfaceBody({
     setInitializedView(undefined);
     const target = targetRef.current;
     const position = reportedPage.current;
+    // Preserve the issued resource and context identities. Only the File
+    // guest needs the tablet layout hint. No file or access fields change.
+    if (isIPad() && view.entrypoint === "file")
+      Object.assign(view.hostContext, { readerLayout: "ipad" });
     const bridge = mountBridge(
       frame.current,
       // The visit keeps its original target so scrolling never reopens the file.
@@ -2577,6 +2627,16 @@ function PluginSurfaceBody({
     readableFile && existing && !frameHasHeader ? (
       <InstalledFileHeader
         key={grantId}
+        onSave={
+          isIPad() &&
+          access.state === "active" &&
+          access.writable &&
+          readableFile.writable &&
+          !readableFile.ref &&
+          initializedView === existing.viewId
+            ? () => void actions.current?.saveShortcut?.()
+            : undefined
+        }
         menuCommands={
           access.state === "active" && fileMenu?.viewId === existing.viewId
             ? fileMenu
@@ -3043,6 +3103,16 @@ function PluginSurfaceBody({
               void resolution()
                 .then((saved) => {
                   if (saved) {
+                    if (
+                      isIPad() &&
+                      view.access.get().state === "active" &&
+                      action !== "discard"
+                    )
+                      reportSaved(
+                        action === "reload-from-disk"
+                          ? "Reloaded from disk"
+                          : "Saved on this iPad",
+                      );
                     setConflict((current) =>
                       current === shown ? undefined : current,
                     );
@@ -3069,8 +3139,7 @@ function PluginSurfaceBody({
         <FileBannerArea
           banners={[{ kind: "save-failed" }]}
           onAction={(action) => {
-            if (action === "try-again")
-              return actions.current?.saveShortcut?.();
+            if (action === "try-again") return saveEdits(true);
           }}
         />
       )}

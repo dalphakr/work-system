@@ -1,5 +1,16 @@
 import UIKit
+import SafariServices
 import WebKit
+
+#if DEBUG && targetEnvironment(simulator)
+private func tabletBoot(_ status: String) {
+    // Only stage, layout and error codes. Never log an address, cookie or input.
+    let folder = FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0]
+    let path = folder.appendingPathComponent("WorkSystemBoot.txt")
+    let prior = (try? String(contentsOf:path,encoding:.utf8)) ?? ""
+    try? (String(prior.suffix(4000)) + status + "\n").write(to:path, atomically:true,encoding:.utf8)
+}
+#endif
 
 @MainActor private final class PadReceiver: NSObject, WKScriptMessageHandlerWithReply {
     weak var owner: PadController?
@@ -29,6 +40,8 @@ import WebKit
     private var opening: Task<Void, Never>?
     private var active = true
     let actions = TabletActions()
+    private weak var approvalBrowser: SFSafariViewController?
+    private var approvalID: String?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -47,7 +60,7 @@ import WebKit
             catch {
                 guard let self, !Task.isCancelled else { return }
                 #if DEBUG && targetEnvironment(simulator)
-                print("Tablet setup failed \((error as NSError).domain) \((error as NSError).code)")
+                tabletBoot("Tablet setup failed \((error as NSError).domain) \((error as NSError).code)")
                 #endif
                 self.listener?.stop()
                 self.listener = nil
@@ -82,7 +95,7 @@ import WebKit
         session = current
         UserDefaults.standard.set(Int(bound), forKey:"workspacePort")
         #if DEBUG && targetEnvironment(simulator)
-        print("Tablet server available")
+        tabletBoot("Tablet server available")
         #endif
         guard let url = URL(string:"http://127.0.0.1:\(bound)/"),
               let cookie = HTTPCookie(properties:[
@@ -143,9 +156,9 @@ import WebKit
         // WKWebView can omit Strict cookies on the initial navigation, before
         // the web process has a top-level site. Authenticate that GET explicitly.
         var launch = URLRequest(url:url)
-        launch.setValue(PadLoopback.cookieName + "=" + nonce, forHTTPHeaderField:"Cookie")
+        launch.setValue(nonce,forHTTPHeaderField:"X-Work-System-Launch")
         #if DEBUG && targetEnvironment(simulator)
-        print("Tablet loading \(web.frame)")
+        tabletBoot("Tablet loading \(web.frame)")
         #endif
         web.load(launch)
     }
@@ -159,7 +172,7 @@ import WebKit
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
-        if action.targetFrame?.isMainFrame == true, allows(url), url.path == "/" {
+        if action.targetFrame?.isMainFrame == true, allows(url), PadSession.clientPath(url.path) {
             decisionHandler(.allow)
         } else if action.targetFrame?.isMainFrame == false &&
                     (allows(url) || ["about","blob","data","https"].contains(url.scheme)) {
@@ -174,23 +187,23 @@ import WebKit
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         #if DEBUG && targetEnvironment(simulator)
-        print("Tablet navigation finished")
+        tabletBoot("Tablet navigation finished")
         DispatchQueue.main.asyncAfter(deadline:.now()+3) { [weak webView] in
             webView?.evaluateJavaScript("""
                 JSON.stringify([document.readyState,document.querySelector('#root')?.childElementCount,
                   document.querySelectorAll('input').length,document.documentElement.clientHeight,
                   window.__tabletBoot])
                 """) { result, _ in
-                print("Tablet DOM \(result as? String ?? "unavailable")")
+                tabletBoot("Tablet DOM \(result as? String ?? "unavailable")")
             }
         }
         #endif
     }
 
-    private func interrupted(_ web: WKWebView) {
+    private func interrupted(_ web: WKWebView, code: Int) {
         guard browser === web, active, presentedViewController == nil else { return }
         let alert = UIAlertController(title:"Couldn’t open Work System",
-            message:"Your project files are still on this iPad.",preferredStyle:.alert)
+            message:"The workspace couldn’t start. Your files are still on this iPad. (\(code))",preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Try again",style:.default) { [weak self] _ in
             self?.disconnect()
             self?.begin()
@@ -200,19 +213,19 @@ import WebKit
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         #if DEBUG && targetEnvironment(simulator)
-        print("Tablet navigation error \((error as NSError).code)")
+        tabletBoot("Tablet navigation error \((error as NSError).code)")
         #endif
-        if (error as? URLError)?.code != .cancelled { interrupted(webView) }
+        if (error as? URLError)?.code != .cancelled { interrupted(webView, code:(error as NSError).code) }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         if response.isForMainFrame, let reply = response.response as? HTTPURLResponse, reply.statusCode != 200 {
             #if DEBUG && targetEnvironment(simulator)
-            print("Tablet navigation status \(reply.statusCode)")
+            tabletBoot("Tablet navigation status \(reply.statusCode)")
             #endif
             decisionHandler(.cancel)
-            interrupted(webView)
+            interrupted(webView, code:reply.statusCode)
         } else { decisionHandler(.allow) }
     }
 
@@ -255,6 +268,9 @@ import WebKit
 
     func action(_ name: String, values: PadObject) async throws -> Any {
         guard let current = session else { throw PadFailure.expired }
+        if name.hasPrefix("notices.") {
+            return try await TabletNotices.shared.perform(name,values:values,session:current,owner:self)
+        }
         switch name {
         case "subscribe":
             guard active, let id = values["id"] as? String, let path = values["path"] as? String,
@@ -265,6 +281,23 @@ import WebKit
             return true
         case "unsubscribe":
             if let id = values["id"] as? String { await current.unsubscribe(id) }
+            return true
+        case "github":
+            guard let id = values["id"] as? String, UUID(uuidString:id) != nil,
+                  presentedViewController == nil else { throw PadFailure.badRequest }
+            let url = try await current.takeApproval(values)
+            let surface = SFSafariViewController(url:url)
+            surface.delegate = self
+            approvalBrowser = surface
+            approvalID = id
+            present(surface,animated:true)
+            return true
+        case "githubClosed":
+            if let id = values["id"] as? String, approvalID == id {
+                approvalID = nil
+                approvalBrowser?.dismiss(animated:true)
+                approvalBrowser = nil
+            }
             return true
         case "folder":
             let version = await current.epoch
@@ -291,5 +324,21 @@ import WebKit
         _ = try? await browser.callAsyncJavaScript(
             "window.dispatchEvent(new CustomEvent('work-system:ipad-event',{detail:frame}))",
             arguments:["frame":payload], in:nil, contentWorld:.page)
+    }
+}
+
+extension PadController: SFSafariViewControllerDelegate {
+    func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        guard controller === approvalBrowser, let id = approvalID else { return }
+        approvalID = nil
+        approvalBrowser = nil
+        guard let browser, allows(browser.url) else { return }
+        // The original callback is on the workspace server. Let the existing
+        // callback check finish before cancelling a dismissed browser.
+        Task {
+            _ = try? await browser.callAsyncJavaScript(
+                "window.dispatchEvent(new CustomEvent('work-system:ipad-github-close',{detail:attempt}))",
+                arguments:["attempt":id],in:nil,contentWorld:.page)
+        }
     }
 }

@@ -7,8 +7,6 @@ import {
 import { MarkdownEditor } from "@work-system/editor";
 import { MarkdownView } from "@work-system/markdown";
 import { firstLine } from "@work-system/markdown/first-line";
-import { agentRunCommands } from "@work-system/protocol/agent-runs";
-import { aiModelCommands } from "@work-system/protocol/ai-model";
 import {
   localCacheStatus,
   localSetChosenChannelsOutput,
@@ -29,11 +27,7 @@ import { Composer } from "@work-system/ui/patterns/composer/composer";
 import { formatFileSize } from "@work-system/ui/patterns/files/file-format";
 import { ThreadRow } from "@work-system/ui/patterns/thread/thread-row";
 import { AddAgentDialogContent } from "@work-system/ui/screens/ai-models/add-agent-dialog";
-import {
-  AgentsAppMenu,
-  type AgentsAppScreen,
-  AgentsAppTabHeader,
-} from "@work-system/ui/screens/ai-models/agents-app-menu";
+import { AgentsAppTabHeader } from "@work-system/ui/screens/ai-models/agents-app-menu";
 import {
   type AgentsHarness,
   type AgentsScreenContent,
@@ -67,7 +61,7 @@ import { AgentRootBodySkeleton } from "../conversations/agent-root-body";
 import { workspaceConversationLinks } from "../conversations/conversation-link";
 import { Timeline } from "../conversations/timeline";
 import { useData } from "../projects/data";
-import { agentActivityKey } from "./agent-activity-query";
+import { AgentNavigation } from "./agent-navigation";
 import {
   chooseHarnessExecutable,
   hasLocalRuntime,
@@ -201,22 +195,6 @@ export function AgentSidebar({
     ...privateThreadList(session),
     refetchInterval: 3000,
   });
-  const models = useQuery({
-    queryKey: modelListKey(session.workspace.id, session.member.id),
-    queryFn: ({ signal }) => command(aiModelCommands.list, {}, signal),
-    staleTime: 30000,
-    retry: false,
-  });
-  const activeRuns = useQuery({
-    queryKey: [
-      ...agentActivityKey(session.workspace.id, session.member.id),
-      "active",
-    ],
-    queryFn: ({ signal }) =>
-      command(agentRunCommands.list, { state: "active" }, signal),
-    refetchInterval: 10000,
-    retry: false,
-  });
   const rootBodies = useQuery({
     queryKey: ["agent-root-bodies", session.workspace.id, session.member.id],
     queryFn: ({ signal }) => command(conversations.listAgentRoots, {}, signal),
@@ -236,38 +214,13 @@ export function AgentSidebar({
     rootBodies.data?.threads.map(({ id, body }) => [id, body]),
   );
   usePrivateSync(session);
-  const needsAttentionCount = (models.data?.models ?? []).filter(
-    (m) => m.status === "needs_attention",
-  ).length;
-  // 04 화면(AI Models & Agents 앱 사이드바): count each run waiting for approval or answer once.
-  const waitingRunCount = (activeRuns.data?.runs ?? []).filter(
-    (r) =>
-      r.state === "waiting_approval" ||
-      r.state === "waiting_input" ||
-      r.pendingApprovals > 0 ||
-      r.pendingInputs > 0,
-  ).length;
-  const selected: AgentsAppScreen | undefined =
-    location.kind === "agents"
-      ? "agents"
-      : location.kind === "workspace-models"
-        ? "models"
-        : location.kind === "agent-activity"
-          ? "activity"
-          : undefined;
-  function openScreen(screen: AgentsAppScreen) {
-    if (screen === "agents") navigate({ kind: "agents", title: "Agents" });
-    else if (screen === "models")
-      navigate({ kind: "workspace-models", title: "Models" });
-    else navigate({ kind: "agent-activity", title: "Activity" });
-  }
   return (
     <>
-      <AgentsAppMenu
-        selected={selected}
-        waitingRunCount={waitingRunCount}
-        needsAttentionCount={needsAttentionCount}
-        onSelect={openScreen}
+      <AgentNavigation
+        session={session}
+        command={command}
+        location={location}
+        navigate={navigate}
       />
       {!!threads.data?.length && (
         <>

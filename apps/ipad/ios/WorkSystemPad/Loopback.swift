@@ -174,7 +174,8 @@ final class PadLoopback: Sendable {
                         let request = PadRequest(method: head.method, target: head.target,
                                                  headers: head.headers, body: data)
                         let response = await handler(request)
-                        try await client.respond(response, headOnly: head.method == "HEAD")
+                        try await client.respond(response, headOnly: head.method == "HEAD",
+                                                 launchNonce: head.method == "GET" && head.target == "/" ? nonce : nil)
                     } catch let error as Refused {
                         try? await client.respond(PadResponse(status: error.status), headOnly: true)
                     } catch {
@@ -226,7 +227,20 @@ private struct RequestHead {
         // identifies a file path, workspace, or arbitrary upstream resource.
         let media = method != "POST" &&
             target.range(of: #"^/api/local-media/[a-f0-9]{64}$"#, options: .regularExpression) != nil
-        if media {
+        let handoff = method == "GET" &&
+            target.range(of: #"^/__ipad/setup/[a-f0-9]{64}$"#, options:.regularExpression) != nil
+        let launch = method == "GET" && target == "/" &&
+            Self.authenticated(fields["x-work-system-launch"].map { PadLoopback.cookieName + "=" + $0 },nonce)
+        if launch {
+            guard fields["origin"] == nil || fields["origin"] == origin,
+                  (fields["sec-fetch-dest"] ?? "document") == "document" else { throw Refused(403) }
+        } else if handoff {
+            // One-time GitHub App form in the system browser. The capability
+            // authorizes only a top-level navigation and expires on first use.
+            guard fields["origin"] == nil, fields["referer"] == nil,
+                  (fields["sec-fetch-dest"] ?? "document") == "document"
+            else { throw Refused(403) }
+        } else if media {
             guard fields["origin"] == nil || fields["origin"] == "null" || fields["origin"] == origin,
                   ["audio", "video", "image", "empty"].contains(fields["sec-fetch-dest"] ?? "empty")
             else { throw Refused(403) }
@@ -360,7 +374,7 @@ private extension NWConnection {
         }
     }
 
-    func respond(_ response: PadResponse, headOnly: Bool) async throws {
+    func respond(_ response: PadResponse, headOnly: Bool, launchNonce: String? = nil) async throws {
         let status = response.status
         guard (200...299).contains(status) || status == 304 || (400...599).contains(status),
               (response.length ?? 0) >= 0 else { throw Refused(502) }
@@ -392,6 +406,9 @@ private extension NWConnection {
         head += "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
         let policy = response.headers["cross-origin-resource-policy"] == "cross-origin" ? "cross-origin" : "same-origin"
         head += "Referrer-Policy: \(referrer)\r\nCross-Origin-Resource-Policy: \(policy)\r\n"
+        if let launchNonce, status == 200, fields["content-type"]?.hasPrefix("text/html") == true {
+            head += "Set-Cookie: \(PadLoopback.cookieName)=\(launchNonce); HttpOnly; SameSite=Strict; Path=/\r\n"
+        }
         for (name, value) in fields { head += "\(name): \(value)\r\n" }
         head += "\r\n"
         guard head.utf8.count <= RequestHead.maxHead else { throw Refused(502) }

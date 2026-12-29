@@ -141,8 +141,10 @@ export interface AIModelLimit {
 
 /** The current viewer's permissions for this registration, before default/last-model restrictions. */
 export interface AIModelPermissions {
-  /** Edit credentials, aliases and enabled models, and refresh the catalog. */
+  /** Edit aliases and enabled models. */
   canEdit: boolean;
+  /** Credential changes and catalog refresh also require the connection to be available. */
+  canManageConnection?: boolean;
   /** The registrant, or an Owner/Admin of a workspace model. */
   canRemove: boolean;
   /** Only the registrant can change scope. Subscriptions have a fixed scope (04, 12-3). */
@@ -442,6 +444,8 @@ function AIModelCard({
     canRemove: canManage,
     canChangeScope: !isWorkspace,
   };
+  const canManageConnection =
+    canEdit && model.permissions?.canManageConnection !== false;
   const showScopeAction = canChangeScope && !isSubscription;
   // A refresh may remove the default row. The registration is still the workspace default.
   const hasDefault =
@@ -458,7 +462,7 @@ function AIModelCard({
   const showUsage =
     model.usagePercent !== undefined && model.usagePercent >= 80;
   // The member who added a workspace subscription, an Owner, or an Admin signs the server in
-  // again (04 12-16, P-148). That is canEdit of the registration.
+  // again (04 12-16, P-148). The connection must be available.
   const reconnect =
     isWorkspace &&
     status.state === "needs_attention" &&
@@ -469,7 +473,7 @@ function AIModelCard({
     status.reason === "signed_out" &&
     isWorkspace &&
     isSubscription &&
-    canEdit;
+    canManageConnection;
 
   return (
     <ContextMenu>
@@ -510,7 +514,7 @@ function AIModelCard({
                 <ItemDescription className="line-clamp-none text-destructive wrap-anywhere">
                   {status.message}
                   {reconnect &&
-                    !canEdit &&
+                    !canManageConnection &&
                     " Ask a workspace admin to reconnect it."}
                 </ItemDescription>
               )}
@@ -522,7 +526,7 @@ function AIModelCard({
               {showUsage && (
                 <Badge variant="amber">{model.usagePercent}% used</Badge>
               )}
-              {reconnect && canEdit && !headerSignIn && onEdit && (
+              {reconnect && canManageConnection && !headerSignIn && onEdit && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -546,7 +550,7 @@ function AIModelCard({
                   <span className="text-xs text-muted-foreground">
                     Needs credentials on this device
                   </span>
-                  {canEdit && (
+                  {canManageConnection && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -577,7 +581,7 @@ function AIModelCard({
                 <ServerSignIn
                   model={model}
                   serverSignIn={model.serverSignIn}
-                  canManage={canEdit}
+                  canManage={canManageConnection}
                   showSignIn={!headerSignIn}
                   onSignInAgain={onSignInAgain}
                   onCheckServerSignIn={onCheckServerSignIn}
@@ -610,13 +614,13 @@ function AIModelCard({
         </Collapsible>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-60">
-        {canEdit && (
+        {canManageConnection && (
           <ContextMenuItem onClick={() => onEdit?.(model.id)}>
             <PencilIcon aria-hidden />
             Edit
           </ContextMenuItem>
         )}
-        {canEdit && (
+        {canManageConnection && (
           <ContextMenuItem onClick={() => onRefreshModels?.(model.id)}>
             <RotateCwIcon aria-hidden />
             Refresh models

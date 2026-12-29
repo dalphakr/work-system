@@ -1,10 +1,10 @@
-import { isIPad } from "../../ipad/platform";
 import { useQuery } from "@tanstack/react-query";
 import { pullCommands } from "@work-system/protocol/projects";
 import { DataChanges } from "@work-system/ui/patterns/pr/data-changes";
 import { DataDiff } from "@work-system/ui/patterns/structured-data/data-diff";
 import { z } from "zod";
 import type { ScreenProps } from "../../feature";
+import { isIPad } from "../../ipad/platform";
 import { LoadErrorLine } from "../../load-error";
 import { hasProjectRuntime, localCommand } from "../local/client";
 import { DefinitionYamlDiff } from "../structured-data/definition-diff";
@@ -123,7 +123,8 @@ export function PrivatePullData({
         dataPullDiffs(source.changes, targets[0]?.databaseName ?? "")
           .filter((group) => ids.includes(group.target.id))
           .map((group) => (
-            <DataDiff filterLoaded={isIPad()}
+            <DataDiff
+              filterLoaded={isIPad()}
               key={group.target.id}
               {...group}
               defaultOpen

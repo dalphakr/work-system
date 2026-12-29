@@ -312,7 +312,8 @@ export function PostComposer(p: Props) {
   const setPlanMode = (enabled: boolean) =>
     setPlanDraft(enabled ? draftKey : null);
   const [privateChecked, setPrivate] = useState(
-    restoredDelivery === "private" || (tablet && restoredDelivery === "ai"),
+    restoredDelivery === "private" ||
+      (tablet && (restoredDelivery === "ai" || !!p.startWithAi)),
   );
   const [broadcast, setBroadcast] = useState(
     !!p.parent && !p.parent.isPrivate && !ai && restoredDelivery === "channel",

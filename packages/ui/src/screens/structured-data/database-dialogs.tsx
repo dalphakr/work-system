@@ -1040,7 +1040,10 @@ export function DiscardChangesAlertContent({
   count,
   scope,
   ...props
-}: ConfirmProps & { count: number; scope?: {title:string; description:string; action:string} }) {
+}: ConfirmProps & {
+  count: number;
+  scope?: { title: string; description: string; action: string };
+}) {
   return (
     <ConfirmContent
       {...props}

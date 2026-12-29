@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { JSDOM } from "jsdom";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
@@ -88,7 +90,7 @@ test("short stacks hide only the unselected pane and its Drawer from notificatio
   assert.deepEqual([...visibleFrames(state)], [channel, reply, drawer]);
 });
 
-test("tablet navigation keeps Agents, Models and built-ins without installation or local runner controls", async (t) => {
+test("tablet navigation keeps Agents, Models, Activity and built-ins without installation or local runner controls", async (t) => {
   const vite = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
     configFile: false,
@@ -101,13 +103,40 @@ test("tablet navigation keeps Agents, Models and built-ins without installation 
   const { TabletAgentNavigation } = await vite.ssrLoadModule(
     "/src/ipad/shell-navigation.tsx",
   );
+  const client = new QueryClient({
+    defaultOptions: { queries: { gcTime: Infinity } },
+  });
+  t.after(() => client.clear());
+  const session = { workspace: { id: "workspace" }, member: { id: "viewer" } };
+  client.setQueryData(["agent-activity", "workspace", "viewer", "active"], {
+    runs: [
+      { state: "waiting_approval", pendingApprovals: 3, pendingInputs: 1 },
+      { state: "waiting_input", pendingApprovals: 0, pendingInputs: 2 },
+      { state: "running", pendingApprovals: 0, pendingInputs: 0 },
+    ],
+  });
+  client.setQueryData(["account", "workspace", "viewer", "models"], {
+    models: [{ status: "needs_attention" }],
+  });
   const agentMenu = renderToStaticMarkup(
-    h(TabletAgentNavigation, { location: { kind: "workspace-models" } }),
+    h(
+      QueryClientProvider,
+      { client },
+      h(TabletAgentNavigation, {
+        session,
+        location: { kind: "agent-activity" },
+      }),
+    ),
   );
-  assert.match(agentMenu, />Agents</);
-  assert.match(agentMenu, />Models</);
-  assert.match(agentMenu, /aria-current="page"/);
-  assert.doesNotMatch(agentMenu, /Activity|Local|Add agent/);
+  const buttons = Array.from(
+    JSDOM.fragment(agentMenu).querySelectorAll("button"),
+  );
+  assert.deepEqual(
+    buttons.map((button) => button.textContent.trim()),
+    ["Agents", "Models1", "Activity2"],
+  );
+  assert.equal(buttons[2].getAttribute("aria-current"), "page");
+  assert.doesNotMatch(agentMenu, /Local|Add agent|Agent conversations/);
   const { BuiltInAppsOnly, CustomAppsMenu } = await vite.ssrLoadModule(
     fileURLToPath(
       new URL(

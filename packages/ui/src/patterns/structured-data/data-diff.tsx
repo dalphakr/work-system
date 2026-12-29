@@ -317,7 +317,10 @@ export function DataDiff({
 }: DataDiffProps) {
   const [localFilter, setLocalFilter] = useState<DataDiffFilter>("all");
   const local = filterLoaded && !onFilterChange;
-  const visibleRows = local && localFilter !== "all" ? rows?.filter(row => row.change === localFilter) : rows;
+  const visibleRows =
+    local && localFilter !== "all"
+      ? rows?.filter((row) => row.change === localFilter)
+      : rows;
   const [showAllColumns, setShowAllColumns] = useState(false);
   const shownColumns =
     columns === undefined || rows === undefined || showAllColumns
@@ -385,7 +388,10 @@ export function DataDiff({
                 value={local ? localFilter : filter}
                 onValueChange={(next) => {
                   const picked = filters.find((item) => item.value === next);
-                  if (picked !== undefined) { if (local) setLocalFilter(picked.value); else onFilterChange?.(picked.value); }
+                  if (picked !== undefined) {
+                    if (local) setLocalFilter(picked.value);
+                    else onFilterChange?.(picked.value);
+                  }
                 }}
               >
                 <TabsList size="sm">

@@ -31,7 +31,16 @@ import { preferredMergeMethod } from "./merge-method";
 import { cleanupMergedBranch } from "./merged-branch";
 
 type Pulls = z.output<typeof c.completion.output>["pulls"];
-type Attempt = { issue: Issue; pulls: Pulls; requestId: string };
+export type IssueEdits = Partial<
+  Pick<Issue, "assigneeId" | "priority" | "status" | "dueDate" | "title">
+>;
+type FormSubmission = { fields: IssueEdits; onSaved: () => void };
+type Attempt = {
+  issue: Issue;
+  pulls: Pulls;
+  requestId: string;
+  form?: FormSubmission;
+};
 type Failure = { attempt: Attempt; reason: string };
 export function useIssueUpdate(
   p: Pick<ScreenProps, "command" | "session" | "navigate">,
@@ -91,7 +100,12 @@ export function useIssueUpdate(
   function openPull(pullId: string) {
     p.navigate({ kind: "pull-request", id: pullId }, { element: "thread" });
   }
-  async function prepare(issue: Issue, pulls: Pulls, changed = false) {
+  async function prepare(
+    issue: Issue,
+    pulls: Pulls,
+    changed = false,
+    form?: FormSubmission,
+  ) {
     const enriched = await Promise.all(
       pulls.map(async (pull) => {
         let databaseNames = pull.databaseNames;
@@ -126,6 +140,7 @@ export function useIssueUpdate(
         issue,
         requestId: createUuid(),
         pulls: enriched,
+        form,
       },
     });
   }
@@ -143,6 +158,7 @@ export function useIssueUpdate(
         p.command(c.update, {
           threadId: id,
           ...(pulls.length ? { requestId } : {}),
+          ...attempt.form?.fields,
           status: "completed",
           confirmMerges: pulls.map(
             ({ pullId, headSha, expectedDataVersion, method }) => ({
@@ -159,6 +175,7 @@ export function useIssueUpdate(
         completed.threadId === id &&
         completed.projectId === issue.projectId
       ) {
+        attempt.form?.onSaved();
         for (const pull of pulls) {
           if (!pull.dataOnly && pull.headSha)
             await cleanupMergedBranch(
@@ -184,7 +201,7 @@ export function useIssueUpdate(
         ["pull_request_changed", "merge_confirmation_required"].includes(e.code)
       ) {
         const latest = await p.command(c.completion, { threadId: id });
-        await prepare(issue, latest.pulls, true);
+        await prepare(issue, latest.pulls, true, attempt.form);
         return;
       }
       const reason =
@@ -211,19 +228,19 @@ export function useIssueUpdate(
       });
     }
   }
-  function update(
-    issue: Issue,
-    fields: Partial<
-      Pick<Issue, "assigneeId" | "priority" | "status" | "dueDate" | "title">
-    >,
-  ) {
+  function update(issue: Issue, fields: IssueEdits, onSaved?: () => void) {
     action.mutate(async () => {
       if (fields.status === "completed" && issue.status !== "completed") {
         const { pulls } = await p.command(c.completion, {
           threadId: issue.threadId,
         });
         if (pulls.length) {
-          await prepare(issue, pulls);
+          await prepare(
+            issue,
+            pulls,
+            false,
+            onSaved ? { fields, onSaved } : undefined,
+          );
           return;
         }
       }
@@ -233,6 +250,7 @@ export function useIssueUpdate(
         await connected(() =>
           p.command(c.update, { threadId: issue.threadId, ...fields }),
         );
+        onSaved?.();
       } catch (e) {
         if (!githubConnectionCancelled(e)) throw e;
       } finally {

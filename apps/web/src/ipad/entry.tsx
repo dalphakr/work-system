@@ -1,3 +1,4 @@
+import {installTabletServices} from "./services.ts";
 import { DeviceFileLabels } from "@work-system/ui/patterns/files/device-labels";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@work-system/ui/components/ui/button";
@@ -64,6 +65,7 @@ export default function TabletEntry({children}:{children:ReactNode}){
  const [failed,fail]=useState(false);
  useEffect(()=>{
   document.documentElement.dataset.platform="ipad";
+  installTabletServices();
   const signal=new AbortController();
   const read=async()=>{
    fail(false);

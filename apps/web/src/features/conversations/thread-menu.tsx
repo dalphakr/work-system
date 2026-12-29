@@ -80,6 +80,12 @@ export function ThreadMenu(p: Props) {
       );
   };
 
+  const tabletEdit = isIPad() && action === "edit";
+  const editKey = useQuery({
+    queryKey: [...key(p), "send-key"],
+    queryFn: () => p.command(c.getSendKey, {}),
+    enabled: tabletEdit,
+  });
   const [scope, setScope] = useState<MakePublicScope>("thread_only");
   const [includeWorkLogs, setIncludeWorkLogs] = useState(true);
   const publishPreview = useQuery({
@@ -160,6 +166,10 @@ export function ThreadMenu(p: Props) {
       ? failureText("Couldn't save changes.", mutation.error)
       : undefined,
   );
+  const canSave =
+    !mutation.isPending &&
+    !uploads.busy &&
+    (!!body.trim() || (tabletEdit && !!thread.shared));
   const labels = {
     follow: thread.isFollowing ? "Unfollow thread" : "Follow thread",
     later: thread.savedState ? "Remove from Later" : "Save for later",
@@ -263,9 +273,7 @@ export function ThreadMenu(p: Props) {
         if (!open) p.onClose();
       }}
     >
-      <DialogContent
-        data-ipad-edit={isIPad() && action === "edit" ? "" : undefined}
-      >
+      <DialogContent data-ipad-edit={tabletEdit ? "" : undefined}>
         <DialogHeader>
           <DialogTitle>{labels[action]}</DialogTitle>
         </DialogHeader>
@@ -285,8 +293,18 @@ export function ThreadMenu(p: Props) {
                 onInsertFilesError={uploadError}
                 onRemoveUpload={uploads.removeById}
                 value={body}
-                teamMentions={thread.teamMentions ?? undefined}
-                selfMentionId={p.session.member.id}
+                teamMentions={
+                  tabletEdit ? (thread.teamMentions ?? undefined) : undefined
+                }
+                selfMentionId={tabletEdit ? p.session.member.id : undefined}
+                sendKey={tabletEdit ? editKey.data?.sendKey : undefined}
+                onSend={
+                  tabletEdit
+                    ? () => {
+                        if (canSave) mutation.mutate();
+                      }
+                    : undefined
+                }
                 fileMentions={mentions.files}
                 onFileMentionsChange={mentions.change}
                 onChange={setBody}
@@ -302,17 +320,14 @@ export function ThreadMenu(p: Props) {
         </DialogBody>
         <DialogFooter>
           <Button
-            variant={isIPad() && action === "edit" ? "outline" : "ghost"}
+            variant={tabletEdit ? "outline" : "ghost"}
             onClick={p.onClose}
           >
             Cancel
           </Button>
           <Button
             aria-busy={mutation.isPending}
-            disabled={
-              mutation.isPending ||
-              (action === "edit" && (!body.trim() || uploads.busy))
-            }
+            disabled={mutation.isPending || (action === "edit" && !canSave)}
             onClick={() => mutation.mutate()}
           >
             {mutation.isPending && <Spinner aria-hidden />}

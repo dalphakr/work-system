@@ -64,6 +64,7 @@ import {
   TIME_ZONE_HINT,
 } from "@work-system/ui/patterns/structured-data/cell-editor";
 import type { DataColumn } from "@work-system/ui/patterns/structured-data/structured-data-types";
+import { invalidInteger } from "@work-system/ui/patterns/structured-data/touch-cells";
 import { format, parseISO } from "date-fns";
 import {
   CalendarIcon,
@@ -74,7 +75,6 @@ import {
   XIcon,
 } from "lucide-react";
 import { useId, useRef, useState } from "react";
-import { invalidInteger } from "@work-system/ui/patterns/structured-data/touch-cells";
 
 export type OnDeleteAction =
   | "NO ACTION"
@@ -1274,25 +1274,45 @@ export function InsertRowDialogContent({
   const dialog = useRef<HTMLDivElement>(null);
   const errorId = useId();
   const [attempt, setAttempt] = useState(0);
-  const required = (column: DataColumn) => touch && !column.nullable && column.defaultValue === undefined;
-  const missing = touch ? columns.filter(column => required(column) && !(values[column.name] ?? "").trim()) : [];
-  const invalid = touch ? columns.filter(column => {
-    const text = values[column.name] ?? "";
-    return text !== "" && invalidInteger(column, text);
-  }) : [];
+  const required = (column: DataColumn) =>
+    touch && !column.nullable && column.defaultValue === undefined;
+  const missing = touch
+    ? columns.filter(
+        (column) => required(column) && !(values[column.name] ?? "").trim(),
+      )
+    : [];
+  const invalid = touch
+    ? columns.filter((column) => {
+        const text = values[column.name] ?? "";
+        return text !== "" && invalidInteger(column, text);
+      })
+    : [];
   const first = missing[0] ?? invalid[0];
-  const message = attempt && first ? (missing.length
-    ? "Complete " + missing.map(c => c.name).join(", ") + "."
-    : "Enter a whole number for " + first.name + ".") : error;
+  const message =
+    attempt && first
+      ? missing.length
+        ? "Complete " + missing.map((c) => c.name).join(", ") + "."
+        : "Enter a whole number for " + first.name + "."
+      : error;
   function submit() {
     if (!first) return onInsert?.();
-    setAttempt(n => n + 1);
-    const field = dialog.current?.querySelector<HTMLElement>("#" + CSS.escape("insert-row-" + first.name));
-    field?.focus({preventScroll:true});
-    requestAnimationFrame(() => field?.closest('[data-slot="field"]')?.scrollIntoView({block:"nearest"}));
+    setAttempt((n) => n + 1);
+    const field = dialog.current?.querySelector<HTMLElement>(
+      "#" + CSS.escape("insert-row-" + first.name),
+    );
+    field?.focus({ preventScroll: true });
+    requestAnimationFrame(() =>
+      field
+        ?.closest('[data-slot="field"]')
+        ?.scrollIntoView({ block: "nearest" }),
+    );
   }
   return (
-    <DialogContent ref={dialog} data-slot="insert-row-dialog" className="sm:max-w-md">
+    <DialogContent
+      ref={dialog}
+      data-slot="insert-row-dialog"
+      className="sm:max-w-md"
+    >
       <DialogHeader>
         <DialogTitle>Insert row into {table}</DialogTitle>
       </DialogHeader>
@@ -1302,12 +1322,16 @@ export function InsertRowDialogContent({
             const id = `insert-row-${column.name}`;
             const value = values[column.name] ?? "";
             const placeholder = placeholderOf(column);
-            const bad = !!attempt && (missing.includes(column) || invalid.includes(column));
-            const fieldState = touch ? {
-              "aria-required": required(column) || undefined,
-              "aria-invalid": bad || undefined,
-              "aria-describedby": bad ? errorId : undefined,
-            } : undefined;
+            const bad =
+              !!attempt &&
+              (missing.includes(column) || invalid.includes(column));
+            const fieldState = touch
+              ? {
+                  "aria-required": required(column) || undefined,
+                  "aria-invalid": bad || undefined,
+                  "aria-describedby": bad ? errorId : undefined,
+                }
+              : undefined;
             const choices =
               column.kind === "enum"
                 ? (column.enumValues ?? []).map((label) => ({
@@ -1322,7 +1346,11 @@ export function InsertRowDialogContent({
                   : undefined;
             return (
               <Field key={column.name}>
-                <FieldLabel htmlFor={id} data-required={required(column) || undefined} data-invalid={bad || undefined}>
+                <FieldLabel
+                  htmlFor={id}
+                  data-required={required(column) || undefined}
+                  data-invalid={bad || undefined}
+                >
                   {column.name}{" "}
                   <span className="font-normal text-muted-foreground">
                     {column.type}
@@ -1408,7 +1436,9 @@ export function InsertRowDialogContent({
       {/* Outside the scrolling body so the failure stays in view after Insert. */}
       {message && (
         <DialogBody>
-          <FieldError id={errorId} className="whitespace-pre-wrap">{message}</FieldError>
+          <FieldError id={errorId} className="whitespace-pre-wrap">
+            {message}
+          </FieldError>
         </DialogBody>
       )}
       <DialogFooter>

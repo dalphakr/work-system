@@ -236,7 +236,8 @@ function TableWithData({
 
   const touch = grid?.touch && view === "data" && content.state === "ready";
   const cells = useTouchCells(
-    touch ? grid : undefined, columns,
+    touch ? grid : undefined,
+    columns,
     touch && content.state === "ready" ? content.rows : undefined,
     kind === "table" && editBlock === undefined && !browseOnly,
   );
@@ -356,7 +357,11 @@ function TableWithData({
             deletingRows={grid?.rowAction?.kind === "deleting"}
             controls={
               toolbarControls === "enabled" &&
-              (!insert || (touch && content.state === "ready" && !content.rows.length && !filters.length)) &&
+              (!insert ||
+                (touch &&
+                  content.state === "ready" &&
+                  !content.rows.length &&
+                  !filters.length)) &&
               selectedRowKeys.length === 0
                 ? "hidden"
                 : toolbarControls
@@ -380,31 +385,29 @@ function TableWithData({
         </>
       )}
       {view === "data" && content.state === "ready" && (
-        <>
-          <DataGrid
-            {...grid}
-            touchInput={cells.editor}
-            onEditCommit={cells.commit ?? grid?.onEditCommit}
-            activeCell={(touch && grid?.editingCell) || grid?.activeCell}
-            columns={visibleColumns}
-            rows={content.rows}
-            selection={selection}
-            selectedRowKeys={selectedRowKeys}
-            onSelectedRowKeysChange={onSelectedRowKeysChange}
-            editState={editState}
-            onBlockedEdit={onBlockedEdit}
-            onInsertRow={insert}
-            onDeleteRows={dataControls === "enabled" ? onDeleteRows : undefined}
-            empty={
-              <RowsEmpty
-                filtered={filters.length > 0}
-                canInsert={!!insert}
-                onInsertRow={insert}
-                onClearFilters={() => onFiltersChange?.([])}
-              />
-            }
-          />
-        </>
+        <DataGrid
+          {...grid}
+          touchInput={cells.editor}
+          onEditCommit={cells.commit ?? grid?.onEditCommit}
+          activeCell={(touch && grid?.editingCell) || grid?.activeCell}
+          columns={visibleColumns}
+          rows={content.rows}
+          selection={selection}
+          selectedRowKeys={selectedRowKeys}
+          onSelectedRowKeysChange={onSelectedRowKeysChange}
+          editState={editState}
+          onBlockedEdit={onBlockedEdit}
+          onInsertRow={insert}
+          onDeleteRows={dataControls === "enabled" ? onDeleteRows : undefined}
+          empty={
+            <RowsEmpty
+              filtered={filters.length > 0}
+              canInsert={!!insert}
+              onInsertRow={insert}
+              onClearFilters={() => onFiltersChange?.([])}
+            />
+          }
+        />
       )}
       {cells.message}
       {view === "structure" &&

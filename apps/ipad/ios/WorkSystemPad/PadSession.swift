@@ -59,6 +59,8 @@ actor PadSession {
     let journal: DataJournal
     let repositories: PadRepositories
     let exchangeGit: GitTransport.Exchange
+    var approvals = [String:PadApproval]()
+    var handoffs = [String:PadApproval]()
     var sockets = [String: PadSocket]()
     var tickets = [String: PadMedia]()
     var localOrigin = ""
@@ -83,6 +85,8 @@ actor PadSession {
         wire = padTransport()
         repositories.clear()
         tickets.removeAll()
+        approvals.removeAll()
+        handoffs.removeAll()
         pauseEvents(notify: true)
     }
 
@@ -253,6 +257,9 @@ actor PadSession {
             cache.record(row, command: name, input: incoming.body, result: result)
             repositories.observe(name: name, request: incoming.body, result: result, registration: row)
         }
+        if result.ok && ["projects.github.beginApp","projects.github.authorize","projects.github.beginInstallation"].contains(name) {
+            try rememberApproval(command:name, result:padObject(result.data))
+        }
         if result.ok && name == "plugin.mediaUrl" {
             let media = try padObject(result.data)
             guard let address = media["url"] as? String, let path = URL(string: address)?.path,
@@ -264,5 +271,86 @@ actor PadSession {
         }
         let type = result.headers.mimeType == "application/x-ndjson" ? "application/x-ndjson" : "application/json"
         return PadResponse(status: result.status, headers: ["content-type": type], body: result.data)
+    }
+}
+
+/// The renderer can consume an approval the workspace just returned, but cannot
+/// substitute its own manifest, callback, or authorization destination.
+struct PadApproval {
+    let url: URL
+    let step: String
+    let manifest: String?
+    let expiry = Date().addingTimeInterval(120)
+}
+
+extension PadSession {
+    func rememberApproval(command:String, result:PadObject) throws {
+        if result["installationId"] != nil { return }
+        guard let address = result["url"] as? String, let components = URLComponents(string:address),
+              let url = components.url, url.scheme == "https", url.host == "github.com", url.port == nil,
+              url.user == nil, url.password == nil, url.fragment == nil,
+              url.absoluteString == address, components.path == components.percentEncodedPath else { throw PadFailure.denied }
+        let items = components.queryItems ?? []
+        func field(_ key:String) -> String? {
+            let values = items.filter { $0.name == key }
+            guard values.count == 1, let text = values.first?.value, !text.isEmpty else { return nil }
+            return text
+        }
+        guard field("state") != nil else { throw PadFailure.denied }
+        let step:String
+        let manifest = result["manifest"] as? String
+        switch command {
+        case "projects.github.beginApp":
+            guard let manifest, manifest.utf8.count <= 64 * 1024,
+                  (try? padObject(Data(manifest.utf8))) != nil,
+                  components.path.range(of:#"^(/organizations/[a-zA-Z0-9-]+)?/settings/apps/new$"#,options:.regularExpression) != nil
+            else { throw PadFailure.denied }
+            step = "create-app"
+        case "projects.github.beginInstallation":
+            guard components.path.range(of:#"^/apps/[A-Za-z0-9_-]+/installations/new$"#,options:.regularExpression) != nil
+            else { throw PadFailure.denied }
+            step = "install"
+        case "projects.github.authorize":
+            guard components.path == "/login/oauth/authorize",
+                  field("client_id") != nil,field("redirect_uri") != nil,
+                  field("code_challenge") != nil,field("code_challenge_method") == "S256" else { throw PadFailure.denied }
+            step = "member"
+        default: throw PadFailure.denied
+        }
+        approvals[step] = PadApproval(url:url,step:step,manifest:manifest)
+    }
+
+    func takeApproval(_ values: PadObject) throws -> URL {
+        _ = try authenticated()
+        guard let address = values["address"] as? String, let step = values["step"] as? String,
+              let item = approvals.removeValue(forKey:step), item.expiry > Date(),
+              item.url.absoluteString == address else { throw PadFailure.denied }
+        guard step == "create-app" else { return item.url }
+        let token = try deviceSecret()
+        handoffs = [token:item]
+        guard let url = URL(string:localOrigin + "/__ipad/setup/" + token) else { throw PadFailure.invalidReply }
+        return url
+    }
+
+    func creationForm(token:String) throws -> PadResponse {
+        _ = try authenticated()
+        guard let item = handoffs.removeValue(forKey:token), item.expiry > Date(),
+              let manifest = item.manifest else { throw PadFailure.denied }
+        let address = Data(item.url.absoluteString.utf8).base64EncodedString()
+        let content = Data(manifest.utf8).base64EncodedString()
+        let once = try deviceSecret()
+        let form = """
+        <!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+        <title>Continue to GitHub</title>
+        <form method="post"><input name="manifest" type="hidden"></form>
+        <script nonce="\(once)">
+        const text=value=>new TextDecoder().decode(Uint8Array.from(atob(value),c=>c.charCodeAt(0)));
+        const form=document.forms[0]; form.action=text("\(address)");
+        form.elements.manifest.value=text("\(content)");form.submit();
+        </script>
+        """
+        let policy = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action https://github.com; script-src 'nonce-\(once)'"
+        return PadResponse(status:200,headers:["content-type":"text/html; charset=utf-8",
+            "content-security-policy":policy,"referrer-policy":"no-referrer"],body:Data(form.utf8))
     }
 }
