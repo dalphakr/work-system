@@ -164,7 +164,7 @@ import XCTest
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:4))
         if suite != "project" {
             capture("03 Home")
-            try verifyConversation(channel)
+            try await verifyConversation(channel, at:address)
             if suite == "conversations" { try await verifySimulatorAlert(address) }
         }
         if suite != "conversations" {
@@ -227,7 +227,20 @@ import XCTest
         #endif
     }
 
-    private func verifyConversation(_ channel: XCUIElement) throws {
+    private func checkpoint(_ step: String, at origin: String) async throws {
+        let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
+        guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
+        var request = URLRequest(url: url, timeoutInterval: 70)
+        request.httpMethod = "POST"
+        request.setValue("ipad", forHTTPHeaderField: "X-XCTest")
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 204 else {
+            XCTFail("Missing iPad server checkpoint: " + step)
+            throw Failure.unavailable
+        }
+    }
+
+    private func verifyConversation(_ channel: XCUIElement, at address: String) async throws {
         channel.tap()
         let issue = label("Redesign the client dashboard")
         let source = label("Can you review the timeline before Friday?")
@@ -240,7 +253,11 @@ import XCTest
         XCUIDevice.shared.orientation = .portrait
         try reading("06 Portrait", source:source, reply:reply)
         XCUIDevice.shared.press(.home)
+        // Resuming reconnects the event stream and revalidates both locations.
+        // Wait for the fresh access check before inspecting the visible reply.
+        try await checkpoint("watchResume", at:address)
         app.activate()
+        try await checkpoint("waitResume", at:address)
         try reading("07 Resume", source:source, reply:reply)
         app.terminate()
         app.launch()
@@ -287,17 +304,8 @@ import XCTest
     }
 
     private func verifySharedTable(_ address: String) async throws {
-        func checkpoint(_ step: String) async throws {
-            let url = try XCTUnwrap(URL(string: address + "/api/commands/simulator." + step))
-            guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
-            var request = URLRequest(url: url, timeoutInterval: 70)
-            request.httpMethod = "POST"
-            request.setValue("table", forHTTPHeaderField: "X-XCTest")
-            let (_, response) = try await URLSession.shared.data(for: request)
-            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, "Fresh table response: " + step)
-        }
         XCUIDevice.shared.orientation = .portrait
-        try await checkpoint("watchRows")
+        try await checkpoint("watchRows", at:address)
         // Exercise the same scheme as the Open Work System button on a
         // workspace landing page. Only a synthetic loopback URL is used.
         var link = try XCTUnwrap(URLComponents(string:"worksystem://open"))
@@ -307,7 +315,7 @@ import XCTest
         try wait(app.alerts.firstMatch.buttons["Continue"].firstMatch, "Confirm shared local address", 45).tap()
         // The server signal only starts the UI checks. Still require a visible
         // row and open the editor through its actual button on this visit.
-        try await checkpoint("rows")
+        try await checkpoint("waitRows", at:address)
         let add = try wait(web.buttons["Insert row"].firstMatch, "Linked table actions", 55)
         try wait(label("1001"), "First order")
         capture("13 Table from a shared link")
@@ -338,16 +346,35 @@ import XCTest
         picker.tap()
         let elements = app.descendants(matching:.any)
         let project = elements.matching(NSPredicate(format:"label BEGINSWITH[c] %@", "Campaign")).firstMatch
-        if !project.waitForExistence(timeout:7) {
-            let welcome = app.buttons["Continue"].firstMatch
-            if welcome.exists && welcome.isHittable { welcome.tap() }
-            for section in ["Browse", "On My iPad", "Work System"] {
+        // On a fresh Files provider, iPadOS can start one level above
+        // Documents, then index the app folder after the sidebar appears.
+        // Follow only visible picker destinations, including labels with
+        // item counts. Never press Open until Campaign itself was entered.
+        _ = project.waitForExistence(timeout:5)
+        let applicationFolder = elements.matching(NSPredicate(
+            format:"label == %@ OR label BEGINSWITH[c] %@", "Work System", "Work System,")).firstMatch
+        let browse = app.buttons["Browse"].firstMatch
+        let local = elements.matching(NSPredicate(format:"label == %@", "On My iPad")).firstMatch
+        let welcome = app.buttons["Continue"].firstMatch
+        let deadline = Date(timeIntervalSinceNow:45)
+        var visited = Set<String>()
+        while !project.exists && Date() < deadline {
+            let steps = [("welcome", welcome), ("documents", applicationFolder),
+                         ("local", local), ("browse", browse)]
+            if let (step, item) = steps.first(where: { name, element in
+                !visited.contains(name) && element.exists && element.isHittable
+            }) {
                 if project.exists { break }
-                let destination = elements.matching(NSPredicate(format:"label == %@",section)).firstMatch
-                if destination.waitForExistence(timeout:3) && destination.isHittable { destination.tap() }
+                item.tap()
+                visited.insert(step)
+                if step == "documents" { break }
+                if step == "local" { visited.insert("browse") }
+            } else {
+                RunLoop.current.run(until:Date(timeIntervalSinceNow:0.3))
             }
         }
-        try wait(project, "Campaign folder", 16)
+        try wait(project, "Campaign folder", 20)
+        XCTAssertTrue(project.wait(for:\.isHittable, toEqual:true, timeout:8))
         capture("16 On My iPad")
         project.tap()
         let open = app.buttons.matching(NSPredicate(format:"label IN %@ AND enabled == true", ["Open", "Choose", "Done", "Select Folder"])).firstMatch
