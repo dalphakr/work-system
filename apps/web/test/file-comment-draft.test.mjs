@@ -363,6 +363,8 @@ test("01 I-15: closing an inline file comment and opening Comments restores the 
     );
   }
   const currentEditor = () => host.querySelector('[contenteditable="true"]');
+  const composerQuote = () =>
+    host.querySelector('[data-slot="composer-quote"]');
   async function open(location, account = session) {
     mount(location, account);
     return waitFor(currentEditor, "comment editor did not open");
@@ -399,7 +401,7 @@ test("01 I-15: closing an inline file comment and opening Comments restores the 
     kind: "fileComments",
     id: JSON.stringify({ ...file, workingCopy: true, quoteKey }),
   });
-  assert.equal(host.querySelector("blockquote").textContent, anchor.quote);
+  assert.equal(composerQuote()?.textContent, anchor.quote);
   editor.editor.commands.insertContent("Keep this unsent note");
   await waitFor(
     () => editor.textContent === "Keep this unsent note",
@@ -411,7 +413,7 @@ test("01 I-15: closing an inline file comment and opening Comments restores the 
   const comments = await commentsLocation();
   let reopened = await open(comments);
   assert.equal(reopened.textContent, "Keep this unsent note");
-  assert.equal(host.querySelector("blockquote")?.textContent, anchor.quote);
+  assert.equal(composerQuote()?.textContent, anchor.quote);
   assert.equal(privateOption().getAttribute("aria-checked"), "true");
   canPost = false;
   await client.invalidateQueries({ queryKey: ["file-comments"] });
@@ -420,6 +422,7 @@ test("01 I-15: closing an inline file comment and opening Comments restores the 
     "revoked write access still showed the draft",
   );
   assert.equal(host.textContent.includes("Keep this unsent note"), false);
+  assert.equal(composerQuote(), null);
   canPost = true;
   await client.invalidateQueries({ queryKey: ["file-comments"] });
   reopened = await waitFor(
@@ -427,7 +430,11 @@ test("01 I-15: closing an inline file comment and opening Comments restores the 
     "authorized comment editor did not return",
   );
   assert.equal(reopened.textContent, "Keep this unsent note");
-  await user.click(host.querySelector('button[aria-label="Remove quote"]'));
+  assert.equal(composerQuote()?.textContent, anchor.quote);
+  await user.click(
+    composerQuote().querySelector('button[aria-label="Remove quote"]'),
+  );
+  assert.equal(composerQuote(), null);
   await close();
 
   const otherQuote = rememberQuote(
@@ -443,7 +450,7 @@ test("01 I-15: closing an inline file comment and opening Comments restores the 
     id: JSON.stringify({ ...file, workingCopy: true, quoteKey: otherQuote }),
   });
   assert.equal(reopened.textContent, "Keep this unsent note");
-  assert.equal(host.querySelector("blockquote"), null);
+  assert.equal(composerQuote(), null);
   send();
   await waitFor(
     () => host.textContent.includes("Temporary posting error."),

@@ -156,6 +156,7 @@ test("a plugin File composes file comments on its own anchor and on selected tex
     );
 
     const drawer = page.locator('[data-slot="drawer-tab"]');
+    const composerQuote = drawer.locator('[data-slot="composer-quote"]');
     await test.step("compose on a plugin anchor from a Comment button", async () => {
       await guest.getByRole("button", { name: "Comment on block" }).click();
       await expect
@@ -165,7 +166,7 @@ test("a plugin File composes file comments on its own anchor and on selected tex
           ),
         )
         .toMatchObject({ result: {} });
-      await expect(drawer.locator("blockquote").first()).toHaveText(label);
+      await expect(composerQuote).toHaveText(label);
       const composer = drawer.locator('[contenteditable="true"]').last();
       await expect(composer).toBeFocused();
       await page.screenshot({
@@ -210,11 +211,12 @@ test("a plugin File composes file comments on its own anchor and on selected tex
       await body.evaluate(() => window.getSelection()?.removeAllRanges());
       await guest.getByRole("button", { name: "Comment on block" }).focus();
       await page.keyboard.press("ControlOrMeta+Shift+M");
-      await expect(drawer.locator("blockquote").first()).toHaveText(label);
+      await expect(composerQuote).toHaveText(label);
       await page.screenshot({
         path: info.outputPath("03-shortcut-plugin-anchor.png"),
       });
-      await drawer.getByRole("button", { name: "Remove quote" }).click();
+      await composerQuote.getByRole("button", { name: "Remove quote" }).click();
+      await expect(composerQuote).toHaveCount(0);
     });
 
     await test.step("⇧⌘M still attaches selected text as a text anchor", async () => {
@@ -230,7 +232,7 @@ test("a plugin File composes file comments on its own anchor and on selected tex
         window.getSelection()?.addRange(range);
       });
       await page.keyboard.press("ControlOrMeta+Shift+M");
-      await expect(drawer.locator("blockquote").first()).toHaveText(quote);
+      await expect(composerQuote).toHaveText(quote);
       await page.screenshot({
         path: info.outputPath("04-shortcut-text-anchor.png"),
       });

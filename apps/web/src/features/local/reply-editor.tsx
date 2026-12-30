@@ -5,6 +5,7 @@ import { conversationCommands } from "@work-system/protocol/conversations";
 import { DropdownMenuItem } from "@work-system/ui/components/ui/dropdown-menu";
 import {
   Composer,
+  type ComposerProps,
   type ComposerRowAnchor,
   type ComposerSize,
 } from "@work-system/ui/patterns/composer/composer";
@@ -29,6 +30,8 @@ type Props = Pick<ScreenProps, "session" | "command" | "navigate"> & {
   projectId?: string;
   size?: ComposerSize;
   contextBarContext?: "channel" | "data-channel";
+  quote?: ComposerProps["quote"];
+  onRemoveQuote?: ComposerProps["onRemoveQuote"];
   rowAnchor?: ComposerRowAnchor;
   value: string;
   onChange: (value: string) => void;
@@ -93,6 +96,8 @@ export function ReplyEditor(p: Props) {
         state={focus.focused || attachOpen || p.value ? "focus" : "default"}
         placeholder={p.label}
         contextBar={{ context: p.contextBarContext ?? "channel" }}
+        quote={p.quote}
+        onRemoveQuote={p.onRemoveQuote}
         rowAnchor={p.rowAnchor}
         draftedBy={
           p.draftedBy?.pluginId
