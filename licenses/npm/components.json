@@ -2055,15 +2055,15 @@
   },
   {
     "license": "BlueOak-1.0.0",
-    "lockDigest": "18f9bf0dbbe4e512e68519f15c86bb9d3a4ad31b65e04d308f432c96cb8d889d45211394fb6fbd960502fdd805ec4cb84025a17c4b20c6294c44c09d1cf7c37f",
+    "lockDigest": "7aa8f33663f0d40c8ba943a04be08f2cf098934e6f999d725d979483e32fd058366130ad3d6553f3bfcc7fd61b9a176fa78312a544287ec99ee39c3aa63fa9f5",
     "name": "@isaacs/nonrecursive-glob-match",
     "notices": {
       "LICENSE.md": "1a9975c75cfc205b5461"
     },
     "scope": "runtime",
-    "sha256": "d8eab172188bcaa83b950160fcd7c0b9dc68f44f7c470660e5d7f4c8a437d658",
-    "source": "https://registry.npmjs.org/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.1.0.tgz",
-    "version": "1.1.0"
+    "sha256": "4af8d31b918f985641bf6defbe90a6985e505e0fd227734827483ba1e5f2d296",
+    "source": "https://registry.npmjs.org/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.1.14.tgz",
+    "version": "1.1.14"
   },
   {
     "license": "MIT",
@@ -6414,15 +6414,15 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "69ad750efe3dd462a762ac5aba5dda449d2ccdec3bc8c24c7d93e7a83e383631ab657a23eb6978d4e1030e97690b8784d8ff3cbc115f2ee4b2461a46f75354be",
+    "lockDigest": "e6510543e974c9cc329d191cedff429f2df63dedad981bc4d86eeab655d1f9b168dbbd23f4dd2fe69503b89403cdbcc53f05631048a3b3bd0531e027bf86ec4b",
     "name": "brace-expansion",
     "notices": {
       "LICENSE": "f36e2da26df2488bf0d0"
     },
     "scope": "runtime",
-    "sha256": "2d1000870fffb3c831b0fbf353a4da3d46f1648619e8ab412b966a85432bb749",
-    "source": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.1.0.tgz",
-    "version": "5.1.0"
+    "sha256": "b48af9ac230f8fc465a12e6d71dc825fad1816d006e8bddbb324d96b80ec85d5",
+    "source": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.1.6.tgz",
+    "version": "5.1.6"
   },
   {
     "license": "MIT",
@@ -10661,15 +10661,15 @@
   },
   {
     "license": "BlueOak-1.0.0",
-    "lockDigest": "2f7fdc8e143913a95fb74542a7fda63b721cef8467bad2b2debcfb886c29ffac3584a70edbada0dab6df69c172c3a7818a0e4e748d27bb93e9b80d3f590b3d4f",
+    "lockDigest": "ee317fa7b14303f16e365ba23fbe47d590474e924b40d0153afe062e8acad83b9afa338d111b8c6b06c427765ae541e62b847121ee0db61ff8e33a4c4030febb",
     "name": "minimatch",
     "notices": {
       "LICENSE.md": "aa4c6585f201d6525bf7"
     },
     "scope": "runtime",
-    "sha256": "d40cebf4cdc8685dc7d4dad80e9da37e37d40a182d23232a9468062a46304258",
-    "source": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.10.tgz",
-    "version": "11.0.10"
+    "sha256": "08137ed1b282d98e1997a0c1a83ac2d76e4600a57c242a23a8a48486ab9d76b3",
+    "source": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.30.tgz",
+    "version": "11.0.30"
   },
   {
     "license": "MIT",
