@@ -294,11 +294,11 @@ test("context.assemble follows the selected file comment and its read permission
         line: 5,
         prefix: "",
         quote: "Current clause",
-        suffix: " [Confidential](thread://".padStart(64),
+        suffix: " [Confidential [Q4]](thread://".padStart(64),
       });
       const result = await read(note.id);
       expectTarget(result, "<quote>Current clause</quote>");
-      assert.doesNotMatch(result.context, /Confidential|thread:\/\//);
+      assert.doesNotMatch(result.context, /Confidential|Q4|thread:\/\//);
     },
   );
 

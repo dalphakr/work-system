@@ -15,15 +15,30 @@ import {
 import { attr, type Piece } from "./representation.ts";
 import type { Frame } from "./share-graph.ts";
 
+// A clipped destination can follow nested brackets in a Markdown label.
+// Match the outer opening bracket, or mask back to the start of the window.
+function labelStart(text: string, close: number) {
+  let depth = 1;
+  for (let i = close - 1; i >= 0; i--) {
+    if (text[i] !== "[" && text[i] !== "]") continue;
+    let j = i;
+    while (j > 0 && text[j - 1] === "\\") j--;
+    if ((i - j) % 2) continue;
+    depth += text[i] === "]" ? 1 : -1;
+    if (depth === 0) return i;
+  }
+  return 0;
+}
+
 // Resolve spans before separating the selection from its neighbors. A
 // reference can straddle all three fields, or start before the saved prefix.
 function passage({ prefix, quote, suffix }: TextAnchor) {
   const text = prefix + quote + suffix;
   const spans = linkedSpans(text).map(({ start, end }) => {
     // If the window begins inside a label, only its URL was parsed.
-    const clipped = /\]\(\s*<?$/.test(text.slice(0, start));
+    const clipped = /\]\(\s*<?$/.exec(text.slice(0, start));
     return {
-      start: clipped ? Math.max(0, text.lastIndexOf("[", start)) : start,
+      start: clipped ? labelStart(text, clipped.index) : start,
       end,
     };
   });
@@ -35,7 +50,7 @@ function passage({ prefix, quote, suffix }: TextAnchor) {
     !text.includes(")", labelEnd) &&
     hasAddress(text.slice(labelEnd))
   ) {
-    const start = Math.max(0, text.lastIndexOf("[", labelEnd));
+    const start = labelStart(text, labelEnd);
     spans.push({ start, end: text.length });
   }
   spans.sort((a, b) => a.start - b.start);
