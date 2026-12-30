@@ -13,6 +13,7 @@ test.skip(
 test("the iPad uses the workspace with no desktop runtime", async ({
   scenario,
 }) => {
+  const rowsBeforeLaunch = scenario.rowResponses.length;
   const child = spawn(
     "python3",
     [fileURLToPath(new URL("../scripts/run-tests.py", import.meta.url))],
@@ -28,10 +29,9 @@ test("the iPad uses the workspace with no desktop runtime", async ({
   );
   const [code] = await once(child, "exit");
   if (process.env.PAD_TEST_SUITE !== "conversations") {
-    console.log(
-      "Table read status codes from the isolated server",
-      scenario.rowResponses,
-    );
+    const statuses = scenario.rowResponses.slice(rowsBeforeLaunch);
+    console.log("Table read status codes from the isolated server", statuses);
+    expect.soft(statuses[0], "First shared table request").toBe(200);
   }
   expect(code).toBe(0);
   // The project suite has no conversation. Its Git and file assertions

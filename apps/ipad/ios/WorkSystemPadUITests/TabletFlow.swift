@@ -235,14 +235,29 @@ import XCTest
     private func checkpoint(_ step: String, at origin: String) async throws {
         let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
         guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
-        var request = URLRequest(url: url, timeoutInterval: 70)
+        var request = URLRequest(url: url, timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue("ipad", forHTTPHeaderField: "X-XCTest")
-        let (_, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 204 else {
-            XCTFail("Missing iPad server checkpoint: " + step)
-            throw Failure.unavailable
-        }
+        // Only a fresh HTTP 200 from the installed app completes the check.
+        // A poll never repeats the link, login, consent or app command.
+        let waiting = step.hasPrefix("wait")
+        let deadline = ContinuousClock.now + .seconds(step == "waitRows" ? 105 : 60)
+        repeat {
+            do {
+                let (_, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode
+                if status == 204 { return }
+                if !waiting || status != 202 { break }
+            } catch let error as URLError where waiting &&
+                (error.code == .timedOut || error.code == .networkConnectionLost) {
+                // A saturated simulator can interrupt this read-only probe.
+                // It must still retrieve the original result before the deadline.
+            }
+            try await Task.sleep(for: .seconds(1))
+        } while ContinuousClock.now < deadline
+        capture("Unavailable server checkpoint " + step)
+        XCTFail("Missing iPad server checkpoint: " + step)
+        throw Failure.unavailable
     }
 
     private func verifyConversation(_ channel: XCUIElement, at address: String) async throws {
@@ -317,7 +332,9 @@ import XCTest
         link.queryItems = [URLQueryItem(name:"url", value:address + "/data/workspace/schemas/sales/tables/orders")]
         app.open(try XCTUnwrap(link.url))
         // The disposable server uses local HTTP, so Work System asks for LAN confirmation.
-        try wait(app.alerts.firstMatch.buttons["Continue"].firstMatch, "Confirm shared local address", 45).tap()
+        let consent = try wait(app.alerts.firstMatch.buttons["Continue"].firstMatch, "Confirm shared local address", 45)
+        XCTAssertTrue(consent.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        consent.tap()
         // The server signal only starts the UI checks. Still require a visible
         // row and open the editor through its actual button on this visit.
         try await checkpoint("waitRows", at:address)

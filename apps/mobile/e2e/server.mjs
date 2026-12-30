@@ -48,25 +48,42 @@ if (process.env.PAD_SIMULATOR_ID) {
   function watch(name, command) {
     server.beforeNextCommand(`simulator.watch${name}`, (request) => {
       if (!tablet(request)) return new Response(null, { status: 403 });
-      const result = new Promise((resolve) => {
-        function observe(req, response) {
-          if (req.url !== `/api/commands/${command}`) return;
-          response.once("finish", () => {
-            server.server.off("request", observe);
-            resolve(response.statusCode);
-          });
-        }
-        server.server.on("request", observe);
-      });
-      server.beforeNextCommand(`simulator.wait${name}`, async (req) => {
+      const start = Date.now();
+      let status;
+      function observe(req, response) {
+        if (req.method !== "POST" || req.url !== `/api/commands/${command}`)
+          return;
+        response.once("finish", () => {
+          if (status !== undefined) return;
+          server.server.off("request", observe);
+          status = response.statusCode;
+          console.log(
+            "iPad received",
+            command,
+            status,
+            "after ms",
+            Date.now() - start,
+          );
+        });
+      }
+      server.server.on("request", observe);
+      // Return immediately. A long-lived XCTest connection can time out
+      // while the installed app is still restoring its first document.
+      const headers = { Connection: "close" };
+      const check = `simulator.wait${name}`;
+      function report(req) {
         if (!tablet(req)) return new Response(null, { status: 403 });
-        const status = await Promise.race([
-          result,
-          delay(60_000, 504, { ref: false }),
-        ]);
-        return new Response(null, { status: status === 200 ? 204 : 502 });
-      });
-      return new Response(null, { status: 204 });
+        if (status === undefined) {
+          server.beforeNextCommand(check, report);
+          return new Response(null, { status: 202, headers });
+        }
+        return new Response(null, {
+          status: status === 200 ? 204 : 502,
+          headers,
+        });
+      }
+      server.beforeNextCommand(check, report);
+      return new Response(null, { status: 204, headers });
     });
   }
   watch("Resume", "navigation.checkLocations");
