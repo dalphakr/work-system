@@ -196,9 +196,12 @@ export function documentText(root: HTMLElement, source: string) {
       // A selection can also end immediately before or after an inline chip.
       const adjacent = container.childNodes[offset - (end ? 1 : 0)];
       if (!adjacent || !content.contains(container)) return;
-      return end
-        ? chunks.findLast((c) => adjacent.contains(c.node))?.end
-        : chunks.find((c) => adjacent.contains(c.node))?.start;
+      if (!end) return chunks.find((c) => adjacent.contains(c.node))?.start;
+      for (let i = chunks.length - 1; i >= 0; i--) {
+        const last = chunks[i];
+        if (last && adjacent.contains(last.node)) return last.end;
+      }
+      return;
     }
     if (chunk.node instanceof Text) return chunk.start + offset;
     const inside = owner.createRange();
