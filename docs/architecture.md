@@ -68,11 +68,21 @@ The shared discussion wrapper identifies a forwarding relationship only when bot
 
 The device uses the selected model’s advertised window and available usage information when planning a turn. It reserves space for the request, instructions, plugin content and a reply. UTF-8 bytes give a conservative planning bound for the remaining conversation when exact counts are unavailable. The server’s character and source limits still apply. Only the provider’s usage record is a token measurement.
 
+### Keeping model requests small
+
+The built-in harness checks the count and encoded size of the extra tool definitions on every provider, including compatible endpoints and local models. It keeps a small catalog inline when the model has room. For a larger catalog it offers the core tools and a local `tool_search` function. The search runs over the current run's available tools. A query can use names or keywords. Use `*` and the returned offset to browse, or the exact name to request a large definition on its own.
+
+The next step receives the selected definitions. It can keep up to eight extra tools within 8 KiB, subject to the provider limit and the model's remaining space. Older results can be found again. Discovery never changes the executor, input validation, plan restrictions, access checks, approval flow or work log. No tool list or search result is shared between runs. A lookup can add a model call, so compare complete tasks as well as first requests.
+
+Stable instructions and tool definitions come before changing conversation data. The OpenAI routes can send a thread-scoped cache key. A provider decides whether to reuse any of the prefix. Other providers do not have to understand this field. The runtime still assembles the authorized input, including the current versions of all selected sources. No prompt text is stored for provider caching.
+
 ### Continuing a session
 
 Write continues the current session. Write with AI inside an AI thread freezes the parent when the side conversation starts. It includes a prompt already in progress and completed intermediate items, and excludes the streaming answer, open calls and later results. Edit and resend stops immediately before the selected prompt, including inside a side conversation. A child treats inherited instructions, work plans, calls and approvals as historical information.
 
 The server compares the selected material with an opaque receipt bound to the reader, destination, watermark and delivered representations. An intact native session can receive only additions. A lost or unverifiable boundary, changed access, superseded material or a different model can require a fresh snapshot. A stateless turn asks for the full applicable context. If a resumed or forked session cannot be used, the device reconstructs history from authorized records and refetches external context at the original anchor.
+
+On a verified continuation the device can omit unchanged location details. This hint lasts only in memory and is checked against the previous completed delivery. If the location changes or continuity is uncertain, the device supplies it again. The built-in harness already receives the working directory in its instructions, so its location can use `.`. Preparing a turn resolves only the current project. The `context_get_location` tool still returns the complete list of available linked projects.
 
 The device marks delivery uncertain before dispatch and commits the checkpoint only on completion. A failed attempt, a context preview or a log read cannot move this boundary forward. The server privately associates a delivered run with source IDs and revisions, including tracked tool reads. On replay it checks the current sources behind generated answers as well as the answers themselves. Reading a private delivery record requires the owner, the corresponding run and current source access. This protection governs subsequent reads and model inputs. It cannot recall text already sent to a provider or erase a message someone already saw.
 

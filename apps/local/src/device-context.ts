@@ -26,7 +26,7 @@ import type { CacheMessage, ConversationCache } from "./conversation-cache.ts";
 import { LocalError } from "./http.ts";
 import type { PrivateStore, PrivateThread, Run } from "./private-store.ts";
 import { observeLoss, type Regrant, recoverPosts } from "./regrant.ts";
-import { withDataChannelLocation } from "./run-location.ts";
+import { type RunLocation, withDataChannelLocation } from "./run-location.ts";
 import { contextAssembledMethod } from "./run-log.ts";
 import { formatPluginScreenContext } from "./run-plugin-context.ts";
 import {
@@ -292,18 +292,22 @@ function snapshotInput(snapshot: Snapshot, previous?: Cursor): Input {
     context,
     contextComposition: composition,
     contextCursor: cursor,
-    contextLocation:
-      composition.mode === "delta" || (!composition.mode && previous)
-        ? undefined
-        : location,
+    contextLocation: !composition.mode && previous ? undefined : location,
   };
 }
 
-function rendered(input: Input, channelId: string, workspace?: string) {
+function channelLocation(input: Input, channelId: string, workspace?: string) {
   const location = input.contextLocation;
   return location &&
     location.channelId === channelId &&
     location.rdbId === workspace
+    ? location
+    : undefined;
+}
+
+function rendered(input: Input, channelId: string, workspace?: string) {
+  const location = channelLocation(input, channelId, workspace);
+  return location && input.contextComposition?.mode !== "delta"
     ? withDataChannelLocation(input.context, location)
     : input.context;
 }
@@ -516,6 +520,75 @@ export class DeviceContext {
   get text() {
     return this.external;
   }
+  get deltaLocation() {
+    return this.staged?.contextComposition?.mode === "delta"
+      ? channelLocation(this.staged, this.thread.channelId, this.workspace)
+      : undefined;
+  }
+
+  // Presentation only. Never persist a path or use this hint to authorize
+  // a session, a source or a cache read. A cold runtime starts empty.
+  private readonly locations?: Map<string, string>;
+  private readonly previousLocation?: string;
+  private locationKey?: string;
+  private locationStamp(session: string, boundary: string, receipt: string) {
+    return createHash("sha256")
+      .update(JSON.stringify([session, boundary, receipt, this.locationKey]))
+      .digest("hex");
+  }
+  retainsLocation(
+    location: RunLocation,
+    session: string | null | undefined,
+    online: boolean,
+  ) {
+    const t = this.thread;
+    const stage = this.staged;
+    this.locationKey = undefined;
+    if (
+      !this.locations ||
+      !this.canRead ||
+      !stage?.contextCursor?.receipt ||
+      !stage.contextComposition?.mode ||
+      stage.contextOffline ||
+      t.side ||
+      t.harness === "work-system" ||
+      (t.projectId && !location.branch)
+    )
+      return false;
+    this.locationKey = JSON.stringify([
+      location,
+      stage.contextLocation,
+      this.run.worktreeKey,
+      this.run.settings?.permissionMode,
+      this.run.settings?.actionApprovals,
+      this.run.planMode,
+      t.visibility,
+      online,
+    ]);
+    if (
+      !session ||
+      !this.nativeResume ||
+      this.newSession ||
+      this.compacted ||
+      stage.contextComposition.mode !== "delta" ||
+      !this.previousLocation
+    )
+      return false;
+    const prior = this.state.read(t.id);
+    const saved = prior?.saved;
+    // An authorized addition can change the new access ID. Match the
+    // preceding signed receipt and let beforeSend verify the new one.
+    return !!(
+      !prior?.uncertain &&
+      saved?.session === session &&
+      saved.boundary &&
+      saved.cursor?.receipt &&
+      (!saved.cursor.accessId || stage.contextCursor.accessId) &&
+      saved.binding === binding(t, this.run) &&
+      this.previousLocation ===
+        this.locationStamp(session, saved.boundary, saved.cursor.receipt)
+    );
+  }
   private compacted = false;
   private cacheDigest?: string;
   private revision = 0;
@@ -541,7 +614,11 @@ export class DeviceContext {
     post?: ContextPost,
     restored?: RemoteReplay,
     opening?: PreparedStart,
+    locations?: Map<string, string>,
   ) {
+    this.locations = locations;
+    this.previousLocation = locations?.get(thread.id);
+    locations?.delete(thread.id);
     this.opening = opening;
     this.restored = restored;
     this.store = store;
@@ -2401,6 +2478,20 @@ export class DeviceContext {
       !stage.contextCursor
     )
       this.state.invalidate(t.id);
+    else if (
+      this.locationKey &&
+      t.sessionId &&
+      run.nativeBoundaryId &&
+      stage.contextCursor.receipt
+    )
+      this.locations?.set(
+        t.id,
+        this.locationStamp(
+          t.sessionId,
+          run.nativeBoundaryId,
+          stage.contextCursor.receipt,
+        ),
+      );
   }
 }
 

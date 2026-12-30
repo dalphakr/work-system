@@ -390,14 +390,18 @@ test("an installed plugin submits once from the member's original private sessio
         opened.method === "thread/start" ? threadId : undefined,
       ),
     );
-  for (const turn of native.filter((e) => e.method === "turn/start").slice(1)) {
+  const submitted = native.filter((e) => e.method === "turn/start").slice(1);
+  for (const turn of submitted) {
     assert.equal(turn.threadId, "fixture-session");
-    assert.ok(
-      turn.input.some(
-        (item) =>
-          item.type === "text" && item.text.endsWith(`\n\n${input.prompt}`),
-      ),
-    );
+    const text = turn.input.find((item) => item.type === "text").text;
+    // The first assembled turn and the first after restart need the paths.
+    // The last turn resumes the same verified session with no changes.
+    if (turn === submitted.at(-1)) assert.equal(text, input.prompt);
+    else {
+      assert.ok(text.includes(original.cwd));
+      assert.ok(text.includes(rt.agents.cache.dir));
+      assert.ok(text.endsWith(`\n\n${input.prompt}`));
+    }
   }
 });
 
