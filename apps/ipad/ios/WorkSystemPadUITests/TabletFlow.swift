@@ -116,7 +116,7 @@ import XCTest
         else { capture(state) }
     }
 
-    func testWorkspace() throws {
+    func testWorkspace() async throws {
         continueAfterFailure = false
         let env = ProcessInfo.processInfo.environment
         let suite = try XCTUnwrap(env["PAD_TEST_SUITE"])
@@ -155,7 +155,7 @@ import XCTest
         secure.typeText(password)
         let ready = Date(timeIntervalSinceNow:10)
         while (secure.value as? String ?? "").isEmpty && Date() < ready {
-            RunLoop.current.run(until: Date(timeIntervalSinceNow:0.2))
+            try await Task.sleep(for: .milliseconds(200))
         }
         XCTAssertFalse((secure.value as? String ?? "").isEmpty, "Password present before submitting")
         try wait(web.buttons["Sign in"].firstMatch,"Sign in button").tap()
@@ -164,15 +164,103 @@ import XCTest
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:4))
         if suite != "project" {
             capture("03 Home")
-            try verifyConversation(channel)
+            try await verifyConversation(channel, at:address)
+            if suite == "conversations" { try await verifySimulatorAlert(address) }
         }
         if suite != "conversations" {
-            try verifySharedTable(address)
+            try await verifySharedTable(address)
             try verifyWorkingCopy()
         }
     }
 
-    private func verifyConversation(_ channel: XCUIElement) throws {
+    // Restore the real session after the conversation checks. No enrollment
+    // or tap is simulated. Only SpringBoard can show this terminated-app alert.
+    private func verifySimulatorAlert(_ origin: String) async throws {
+        #if targetEnvironment(simulator)
+        func checkpoint(_ step: String) async throws -> Int {
+            let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
+            guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
+            let timeout: TimeInterval = step == "readyForPermission" ? 85 : 20
+            var request = URLRequest(url: url, timeoutInterval: timeout)
+            request.httpMethod = "POST"
+            request.setValue("alert", forHTTPHeaderField: "X-XCTest")
+            let (_, response) = try await URLSession.shared.data(for: request)
+            return try XCTUnwrap(response as? HTTPURLResponse).statusCode
+        }
+
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+        let armed = try await checkpoint("arm")
+        if armed == 204 { return } // Outside the dedicated CI suite.
+        XCTAssertEqual(armed, 200)
+        app.launch()
+        let checked = try await checkpoint("readyForPermission")
+        guard checked == 200 else {
+            capture("Missing authenticated notification support check")
+            return XCTFail("The restored app did not check notification support")
+        }
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let prompt = board.alerts.firstMatch
+        let allow = prompt.buttons["Allow"].firstMatch
+        guard allow.waitForExistence(timeout: 45) else {
+            capture("Missing notification permission")
+            return XCTFail("Expected the system notification prompt")
+        }
+        let text = ([prompt.label] + prompt.staticTexts.allElementsBoundByIndex.map(\.label))
+            .joined(separator: " ")
+        guard text.contains("Work System"), text.localizedCaseInsensitiveContains("notification") else {
+            return XCTFail("Unexpected permission prompt")
+        }
+        allow.tap()
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 10))
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+
+        let sent = try await checkpoint("alert")
+        XCTAssertEqual(sent, 200)
+        let notice = board.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS[c] %@", "You have a new notification")).firstMatch
+        if !notice.waitForExistence(timeout: 3) || !notice.isHittable {
+            // The banner can expire before the first accessibility snapshot.
+            board.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0)).press(
+                forDuration: 0.1, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.85)))
+        }
+        let visible = notice.waitForExistence(timeout: 8) && notice.frame.intersects(board.frame)
+        capture("Terminated app notification")
+        XCTAssertTrue(visible, "SpringBoard must display the simulator alert")
+        XCTAssertEqual(app.state, .notRunning)
+        #endif
+    }
+
+    private func checkpoint(_ step: String, at origin: String) async throws {
+        let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
+        guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("ipad", forHTTPHeaderField: "X-XCTest")
+        // Only a fresh HTTP 200 from the installed app completes the check.
+        // A poll never repeats the link, login, consent or app command.
+        let waiting = step.hasPrefix("wait")
+        let deadline = ContinuousClock.now + .seconds(step == "waitRows" ? 105 : 60)
+        repeat {
+            do {
+                let (_, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode
+                if status == 204 { return }
+                if !waiting || status != 202 { break }
+            } catch let error as URLError where waiting &&
+                (error.code == .timedOut || error.code == .networkConnectionLost) {
+                // A saturated simulator can interrupt this read-only probe.
+                // It must still retrieve the original result before the deadline.
+            }
+            try await Task.sleep(for: .seconds(1))
+        } while ContinuousClock.now < deadline
+        capture("Unavailable server checkpoint " + step)
+        XCTFail("Missing iPad server checkpoint: " + step)
+        throw Failure.unavailable
+    }
+
+    private func verifyConversation(_ channel: XCUIElement, at address: String) async throws {
         channel.tap()
         let issue = label("Redesign the client dashboard")
         let source = label("Can you review the timeline before Friday?")
@@ -185,7 +273,11 @@ import XCTest
         XCUIDevice.shared.orientation = .portrait
         try reading("06 Portrait", source:source, reply:reply)
         XCUIDevice.shared.press(.home)
+        // Resuming reconnects the event stream and revalidates both locations.
+        // Wait for the fresh access check before inspecting the visible reply.
+        try await checkpoint("watchResume", at:address)
         app.activate()
+        try await checkpoint("waitResume", at:address)
         try reading("07 Resume", source:source, reply:reply)
         app.terminate()
         app.launch()
@@ -231,15 +323,21 @@ import XCTest
         try reading("12 Back to light", source:source, reply:reply, dark:false)
     }
 
-    private func verifySharedTable(_ address: String) throws {
+    private func verifySharedTable(_ address: String) async throws {
         XCUIDevice.shared.orientation = .portrait
+        try await checkpoint("watchRows", at:address)
         // Exercise the same scheme as the Open Work System button on a
         // workspace landing page. Only a synthetic loopback URL is used.
         var link = try XCTUnwrap(URLComponents(string:"worksystem://open"))
         link.queryItems = [URLQueryItem(name:"url", value:address + "/data/workspace/schemas/sales/tables/orders")]
         app.open(try XCTUnwrap(link.url))
         // The disposable server uses local HTTP, so Work System asks for LAN confirmation.
-        try wait(app.alerts.firstMatch.buttons["Continue"].firstMatch, "Confirm shared local address", 45).tap()
+        let consent = try wait(app.alerts.firstMatch.buttons["Continue"].firstMatch, "Confirm shared local address", 45)
+        XCTAssertTrue(consent.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        consent.tap()
+        // The server signal only starts the UI checks. Still require a visible
+        // row and open the editor through its actual button on this visit.
+        try await checkpoint("waitRows", at:address)
         let add = try wait(web.buttons["Insert row"].firstMatch, "Linked table actions", 55)
         try wait(label("1001"), "First order")
         capture("13 Table from a shared link")
@@ -270,16 +368,35 @@ import XCTest
         picker.tap()
         let elements = app.descendants(matching:.any)
         let project = elements.matching(NSPredicate(format:"label BEGINSWITH[c] %@", "Campaign")).firstMatch
-        if !project.waitForExistence(timeout:7) {
-            let welcome = app.buttons["Continue"].firstMatch
-            if welcome.exists && welcome.isHittable { welcome.tap() }
-            for section in ["Browse", "On My iPad", "Work System"] {
+        // On a fresh Files provider, iPadOS can start one level above
+        // Documents, then index the app folder after the sidebar appears.
+        // Follow only visible picker destinations, including labels with
+        // item counts. Never press Open until Campaign itself was entered.
+        _ = project.waitForExistence(timeout:5)
+        let applicationFolder = elements.matching(NSPredicate(
+            format:"label == %@ OR label BEGINSWITH[c] %@", "Work System", "Work System,")).firstMatch
+        let browse = app.buttons["Browse"].firstMatch
+        let local = elements.matching(NSPredicate(format:"label == %@", "On My iPad")).firstMatch
+        let welcome = app.buttons["Continue"].firstMatch
+        let deadline = Date(timeIntervalSinceNow:45)
+        var visited = Set<String>()
+        while !project.exists && Date() < deadline {
+            let steps = [("welcome", welcome), ("documents", applicationFolder),
+                         ("local", local), ("browse", browse)]
+            if let (step, item) = steps.first(where: { name, element in
+                !visited.contains(name) && element.exists && element.isHittable
+            }) {
                 if project.exists { break }
-                let destination = elements.matching(NSPredicate(format:"label == %@",section)).firstMatch
-                if destination.waitForExistence(timeout:3) && destination.isHittable { destination.tap() }
+                item.tap()
+                visited.insert(step)
+                if step == "documents" { break }
+                if step == "local" { visited.insert("browse") }
+            } else {
+                RunLoop.current.run(until:Date(timeIntervalSinceNow:0.3))
             }
         }
-        try wait(project, "Campaign folder", 16)
+        try wait(project, "Campaign folder", 20)
+        XCTAssertTrue(project.wait(for:\.isHittable, toEqual:true, timeout:8))
         capture("16 On My iPad")
         project.tap()
         let open = app.buttons.matching(NSPredicate(format:"label IN %@ AND enabled == true", ["Open", "Choose", "Done", "Select Folder"])).firstMatch

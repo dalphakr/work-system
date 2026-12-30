@@ -5,6 +5,7 @@ import { installationSecret } from "@work-system/db/connection";
 
 export type SealedPurpose =
   | "external-rdb-credentials"
+  | "push-device-token"
   | "model-credentials"
   | "github-webhook-secret"
   | "github-secrets"

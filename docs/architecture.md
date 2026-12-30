@@ -11,6 +11,7 @@ Work System 앱의 구조와, 여러 세션이 같은 저장소에서 병렬로 
 | 로컬 런타임 | `apps/local` | 사용자의 컴퓨터에서 도는 Node 프로세스다. 로컬 Git, 파일, Codex와 Claude Code 실행을 맡고 localhost의 HTTP와 WebSocket으로 웹 클라이언트에 기능을 제공한다. 요청은 토큰과 Origin으로 검사한다. |
 | 데스크톱 앱 | `apps/desktop` | Tauri 2다. 웹 클라이언트를 띄우고 로컬 런타임을 sidecar로 실행한다. 통합본은 서버도 함께 실행한다. |
 | iPhone and Android | [`apps/mobile`](../apps/mobile/README.md) | The native shells bundle a shared phone UI and built-in readers. They manage workspace sessions, events and file transfers. The workspace server reads project files from GitHub and serves Structured Data. |
+| Mobile alerts | [Server and device setup](mobile-push.md) | The workspace commits per-device delivery jobs with inbox notifications. A worker checks access and settings again before sending through APNs or Firebase Cloud Messaging. Taps resolve an opaque notification through the signed-in client. |
 
 브라우저만으로도 대화, Issue, 리뷰를 쓸 수 있어야 한다. 로컬 런타임이 필요한 기능(로컬 Agent, 로컬 파일과 Git)은 로컬 런타임이 연결됐을 때만 켠다. 개발과 E2E 테스트는 브라우저에서 하고, Tauri 빌드는 데스크톱 세션만 한다.
 

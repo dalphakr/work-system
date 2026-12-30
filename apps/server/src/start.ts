@@ -59,6 +59,8 @@ import { sealStoredGithubSecrets } from "./modules/projects/github-secrets.ts";
 import { registerProjectMediaHttp } from "./modules/projects/media.ts";
 import { startProjectSync } from "./modules/projects/sync.js";
 import { syncGithubWebhook } from "./modules/projects/webhook-sync.ts";
+import { loadPushTransport } from "./modules/push/configuration.ts";
+import { expirePushBacklog, startPushJobs } from "./modules/push/worker.ts";
 import { inheritedContainerControl } from "./modules/structured-data/container-control.ts";
 import { startExternalRdbHealth } from "./modules/structured-data/external-rdb-health.ts";
 import { inheritedIntegratedControl } from "./modules/structured-data/integrated-control.ts";
@@ -214,6 +216,7 @@ if (!readControl && !workspaceControl && database.userSql.externalReads) {
 }
 // Integrated and container launches attach their verified generation after
 // the first Owner, so commands read the current runtime when they run.
+const push = await loadPushTransport(dataDir);
 const registry = makeRegistry(
   database.userSql.available,
   externalRuntime ?? (() => readControl?.runtime),
@@ -221,6 +224,7 @@ const registry = makeRegistry(
     readControl?.overlay ??
     containerControl?.overlay ??
     overlayLifetime?.overlay,
+  push,
 );
 await sealStoredGithubSecrets(database.db);
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -584,6 +588,14 @@ try {
   stopJobs.push(startContextJobs(database.db));
   stopJobs.push(startModelRecovery(database.db));
   stopJobs.push(startCloudAgentEvents(database.db, secret));
+  if (push)
+    stopJobs.push(
+      startPushJobs(
+        { db: database.db, registry, secret, transport: push },
+        database.listen,
+      ),
+    );
+  else stopJobs.push(await expirePushBacklog(database.db));
   process.once("SIGINT", () => void stop());
   process.once("SIGTERM", () => void stop());
   database.takeOwnershipOfShutdownSignals();

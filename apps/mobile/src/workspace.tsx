@@ -22,10 +22,12 @@ import {
 } from "./api";
 import { appleUI, isForeground, native, observe, randomId } from "./native";
 import type { Route, Tab } from "./navigation";
+import type { PhonePush } from "./push";
 
 export interface WorkspaceUI {
   api: Workspace;
   me: Session;
+  pushAlerts: PhonePush;
   tab: Tab;
   route: Route;
   entryId: number;

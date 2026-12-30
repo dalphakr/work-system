@@ -51,6 +51,8 @@ import {
   registerDataPullSummary,
 } from "./modules/projects/data-only-pulls.ts";
 import { register as registerProjects } from "./modules/projects/index.ts";
+import { registerPush } from "./modules/push/registration.ts";
+import type { PushTransport } from "./modules/push/transport.ts";
 import { registerDataApply } from "./modules/structured-data/data-apply.ts";
 import { registerDocumentQuery } from "./modules/structured-data/document-query.ts";
 import { registerEntities } from "./modules/structured-data/entities.ts";
@@ -96,8 +98,10 @@ export function makeRegistry(
   sqlAvailable: () => Promise<boolean> = async () => false,
   queryRuntime?: QueryRuntime | (() => QueryRuntime | undefined),
   rowOverlay?: RowOverlay,
+  push?: PushTransport,
 ) {
   const registry = new Registry();
+  registerPush(registry, push);
   if (typeof queryRuntime !== "function" && queryRuntime?.externalReads)
     externalRuntimes.set(registry, queryRuntime);
   registerRdb(registry, sqlAvailable);
@@ -299,6 +303,7 @@ export async function execute(
       name !== "server.getNetworkSettings" &&
       name !== "server.setPublicAddress" &&
       name !== "server.setLanAccess" &&
+      name !== "push.unregister" &&
       name !== "me.get" &&
       !(await workspaceHasModel(tx))
     )

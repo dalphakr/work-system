@@ -1,5 +1,5 @@
 #!/bin/bash
-# The simulator runner calls this after the disposable server has started.
+# Run on the newly created device before starting the disposable server.
 set -euo pipefail
 device=${PAD_SIMULATOR_ID:?}
 [[ "$device" == "$(cat "$PAD_DERIVED/tablet-id")" ]] || exit 1
@@ -7,11 +7,14 @@ bundle="$PAD_DERIVED/Build/Products/Debug-iphonesimulator/Work System.app"
 test -s "$bundle/dist/index.html"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3
+# Give CoreSimulator the cold boot budget for the first appearance change.
+# Both suites must finish installing the app before XCTest starts it.
+xcrun simctl ui "$device" appearance light
+xcrun simctl install "$device" "$bundle"
 if [[ "$PAD_TEST_SUITE" == conversations ]]; then exit 0; fi
 
 # Use a new, local-only working copy in this simulator. Its remote name
 # identifies the repository in the test workspace. Nothing is pushed.
-xcrun simctl install "$device" "$bundle"
 data=$(xcrun simctl get_app_container "$device" app.work-system.ipad data)
 case "$data" in
   */"$device"/data/Containers/Data/Application/*) ;;

@@ -7,7 +7,25 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UNUserNotificationCenter.current().delegate = TabletNotices.shared
         BackgroundNotices.shared.register()
+        NotificationCenter.default.addObserver(self, selector: #selector(timeZoneChanged(_:)),
+                                               name: .NSSystemTimeZoneDidChange, object: nil)
         return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        TabletNotices.shared.push.received(token)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        TabletNotices.shared.push.received(nil)
+    }
+
+    @objc private nonisolated func timeZoneChanged(_ notification: Notification) {
+        Task { @MainActor in TabletNotices.shared.sync() }
+    }
+
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+        TabletNotices.shared.resumeNotices()
     }
 
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
@@ -29,6 +47,7 @@ final class WorkspaceScene: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = controller
         self.window = window
         self.controller = controller
+        if let response = options.notificationResponse { TabletNotices.shared.receive(response) }
         if let url = options.urlContexts.first?.url { controller.receive(url) }
         window.makeKeyAndVisible()
     }
@@ -43,13 +62,13 @@ final class WorkspaceScene: UIResponder, UIWindowSceneDelegate {
         BackgroundNotices.shared.enterBackground()
     }
     func sceneWillEnterForeground(_ scene: UIScene) {
-        BackgroundNotices.shared.cancel()
+        TabletNotices.shared.enterForeground()
         controller?.resume()
-        TabletNotices.shared.reconcile()
     }
     func sceneDidBecomeActive(_ scene: UIScene) {
         BackgroundNotices.shared.cancel()
         controller?.signalAddress()
+        TabletNotices.shared.resumeNotices()
     }
     func sceneDidDisconnect(_ scene: UIScene) { controller?.disconnect() }
 }

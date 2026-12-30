@@ -79,6 +79,8 @@ function mobileInput(name: string, input: unknown, scopedDiscussions: boolean) {
     // feed. Local run events still have no destination on phones.
     case "unread.getSummary":
     case "notification.list":
+    case "notification.get":
+    case "notification.deliveredUnread":
     case "thread.listFollowed":
     case "thread.listSent":
     case "later.list":

@@ -12,7 +12,7 @@ import {
   type NotificationConversation,
   useConversationPage,
 } from "./conversation-notifications";
-import type { BannerPermission } from "./device-settings";
+import type { BannerPermission, TabletPush } from "./device-settings";
 import {
   type BannerSetting,
   NotificationSettings,
@@ -87,6 +87,7 @@ const example: NotificationConversation[] = [
 
 interface ExampleProps extends NotificationSettingsProps {
   browser?: boolean;
+  tabletPush?: TabletPush["state"];
   permission?: BannerPermission;
   quiet?: boolean;
   empty?: boolean;
@@ -99,6 +100,7 @@ function Example({
   saveState,
   onValueChange,
   browser,
+  tabletPush,
   permission = "granted",
   quiet,
   empty,
@@ -110,23 +112,29 @@ function Example({
   const [save, setSave] = useState(saveState);
   const [status, setStatus] = useState(permission);
   const [fail, setFail] = useState(failDevice);
+  const [push, setPush] = useState(tabletPush);
   const [preferences, setPreferences] = useState({
     pauseUntil: 0,
     quietHours: !!quiet,
     quietStart: "22:00",
     quietEnd: "08:00",
     sound: false,
-    previews: true,
+    previews: tabletPush !== "sync" && tabletPush !== "saving",
     dockBadge: true,
   });
   const [rows, setRows] = useState<NotificationConversation[]>(() =>
     empty
       ? []
-      : example.map((item) =>
-          failConversation && item.id === "6"
+      : example.map((item) => {
+          if (tabletPush)
+            return {
+              ...item,
+              level: item.kind === "channel" ? "mentions" : "all",
+            };
+          return failConversation && item.id === "6"
             ? { ...item, failed: "mentions" }
-            : item,
-        ),
+            : item;
+        }),
   );
   if (page.active)
     return (
@@ -152,9 +160,16 @@ function Example({
       }}
       conversations={{ ...page, summary: conversationSummary(rows) }}
       device={{
-        workspace: "TeamName",
-        account: "jinsu-choi",
-        client: browser ? "browser" : "mac",
+        workspace: tabletPush ? "Northwind" : "TeamName",
+        account: tabletPush ? "Jinsu Choi" : "jinsu-choi",
+        client: tabletPush ? "ipad" : browser ? "browser" : "mac",
+        push: push && {
+          state: push,
+          onRetry: () => {
+            setPush(push === "sync" ? "saving" : "pending");
+            window.setTimeout(() => setPush(undefined), 750);
+          },
+        },
         permission: status,
         soundAvailable: !browser,
         onAllow: () => setStatus("granted"),
@@ -165,6 +180,8 @@ function Example({
             setFail(false);
             return false;
           }
+          if (patch.previews && (push === "sync" || push === "saving"))
+            setPush(undefined);
           setPreferences((current) => ({ ...current, ...patch }));
           return true;
         },
@@ -235,6 +252,21 @@ export const BrowserUnavailable: Story = {
     <SettingsWithNotifications {...args} browser permission="unavailable" />
   ),
 };
+function tabletStory(tabletPush: TabletPush["state"]): Story {
+  return {
+    ...Default,
+    render: (args) => (
+      <SettingsWithNotifications {...args} tabletPush={tabletPush} />
+    ),
+  };
+}
+
+export const IPadChecking = tabletStory("pending");
+export const IPadUnavailable = tabletStory("unavailable");
+export const IPadSetupFailed = tabletStory("failed");
+export const IPadPreviewSyncFailed = tabletStory("sync");
+export const IPadPreviewSyncing = tabletStory("saving");
+
 export const QuietHours: Story = {
   ...Default,
   render: (args) => <SettingsWithNotifications {...args} quiet />,

@@ -15,6 +15,7 @@
   "preference.getConversation",
   "notification.list",
   "notification.get",
+  "notification.deliveredUnread",
   "notification.markRead",
   "notification.markUnread",
   "notification.markAllRead",

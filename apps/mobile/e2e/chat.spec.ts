@@ -51,7 +51,7 @@ test("mobile uses the workspace protocol for posts, replies and reactions", asyn
     await post(c.createThread.name, {
       channelId,
       id: randomUUID(),
-      body: "Not for the mobile timeline",
+      body: "Only I can see this planning note.",
       visibility: "private",
     });
     await shot("login");
@@ -65,7 +65,12 @@ test("mobile uses the workspace protocol for posts, replies and reactions", asyn
     await expect(
       page.getByText("Planning the June release", { exact: false }).first(),
     ).toBeVisible();
-    await expect(page.getByText("Not for the mobile timeline")).toHaveCount(0);
+    const ownPrivate = page.getByRole("article").filter({
+      hasText: "Only I can see this planning note.",
+    });
+    await expect(
+      ownPrivate.getByRole("img", { name: "Private, only you" }),
+    ).toBeVisible();
     await shot("channel");
     await page.getByRole("button", { name: "1 reply", exact: true }).click();
     await expect(
