@@ -1343,9 +1343,9 @@
     "OFL-1.1",
     "8f49bebcb42e1b95c06281ed18256ed2ca6f946ade477133a44094573905988d664d59c03b7f25fcd10f0c2160675efb271cd82422d29934226c88983e2946ac"
   ],
-  "npm:@isaacs/nonrecursive-glob-match@1.1.0": [
+  "npm:@isaacs/nonrecursive-glob-match@1.1.14": [
     "BlueOak-1.0.0",
-    "18f9bf0dbbe4e512e68519f15c86bb9d3a4ad31b65e04d308f432c96cb8d889d45211394fb6fbd960502fdd805ec4cb84025a17c4b20c6294c44c09d1cf7c37f"
+    "7aa8f33663f0d40c8ba943a04be08f2cf098934e6f999d725d979483e32fd058366130ad3d6553f3bfcc7fd61b9a176fa78312a544287ec99ee39c3aa63fa9f5"
   ],
   "npm:@tauri-apps/api@2.12.5": [
     "Apache-2.0 OR MIT",
@@ -1479,9 +1479,9 @@
     "CC0-1.0",
     "f58b9b9edddef00d0e2b0c58497ca12f29865b8b02b9f70b1ba55d88375419590f869a8bc65bcfe6f975f7cde0423265deda9baccef7d668da65a3faf00828b1"
   ],
-  "npm:minimatch@11.0.10": [
+  "npm:minimatch@11.0.30": [
     "BlueOak-1.0.0",
-    "2f7fdc8e143913a95fb74542a7fda63b721cef8467bad2b2debcfb886c29ffac3584a70edbada0dab6df69c172c3a7818a0e4e748d27bb93e9b80d3f590b3d4f"
+    "ee317fa7b14303f16e365ba23fbe47d590474e924b40d0153afe062e8acad83b9afa338d111b8c6b06c427765ae541e62b847121ee0db61ff8e33a4c4030febb"
   ],
   "npm:minipass@7.1.3": [
     "BlueOak-1.0.0",

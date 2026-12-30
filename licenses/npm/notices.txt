@@ -694,8 +694,8 @@ https://registry.npmjs.org/@google/genai/-/genai-1.52.0.tgz
 https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.11.tgz
   [35d16fc259cf940287db] LICENSE
 
-@isaacs/nonrecursive-glob-match 1.1.0 (BlueOak-1.0.0, runtime)
-https://registry.npmjs.org/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.1.0.tgz
+@isaacs/nonrecursive-glob-match 1.1.14 (BlueOak-1.0.0, runtime)
+https://registry.npmjs.org/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.1.14.tgz
   [1a9975c75cfc205b5461] LICENSE.md
 
 @joshwooding/vite-plugin-react-docgen-typescript 0.7.0 (MIT, development)
@@ -2197,8 +2197,8 @@ bowser 2.15.1 (MIT, runtime)
 https://registry.npmjs.org/bowser/-/bowser-2.15.1.tgz
   [0139f2c14d4ec161cf28] LICENSE
 
-brace-expansion 5.1.0 (MIT, runtime)
-https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.1.0.tgz
+brace-expansion 5.1.6 (MIT, runtime)
+https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.1.6.tgz
   [f36e2da26df2488bf0d0] LICENSE
 
 braces 3.0.3 (MIT, runtime)
@@ -3628,8 +3628,8 @@ min-indent 1.0.1 (MIT, development)
 https://registry.npmjs.org/min-indent/-/min-indent-1.0.1.tgz
   [15d3087ff5173a9aead1] license
 
-minimatch 11.0.10 (BlueOak-1.0.0, runtime)
-https://registry.npmjs.org/minimatch/-/minimatch-11.0.10.tgz
+minimatch 11.0.30 (BlueOak-1.0.0, runtime)
+https://registry.npmjs.org/minimatch/-/minimatch-11.0.30.tgz
   [aa4c6585f201d6525bf7] LICENSE.md
 
 minimist 1.2.8 (MIT, runtime)
