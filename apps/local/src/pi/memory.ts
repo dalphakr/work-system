@@ -231,17 +231,21 @@ export function groundedSummary(
   if (!runs.length) return;
   const rows = originalRows(runs, planFor);
   const record = read(value);
-  const note = record?.fingerprint === fingerprint(rows) ? record.note : "";
+  const note =
+    record && record.fingerprint === fingerprint(rows) ? record.note : "";
   const available = budget - summaryFrame;
   // Re-select for the new request, even when no model call is needed.
   if (budget < minimumGroundedTokens) throw tooLarge();
+  // An optional generated note must never crowd out the source and its IDs.
   const clipped = note.slice(0, Math.floor(available / 6));
-  const left = available - estimateText(safe(clipped));
-  const originals = evidence(rows, query, Math.min(12000, Math.floor(left)));
-  if (!originals) throw tooLarge();
-  const result = asSummary(clipped, originals);
-  if (messageTokens(result) > budget) throw tooLarge();
-  return result;
+  for (const candidate of clipped ? [clipped, ""] : [""]) {
+    const left = available - estimateText(safe(candidate));
+    const originals = evidence(rows, query, Math.min(12000, left));
+    if (!originals) continue;
+    const result = asSummary(candidate, originals);
+    if (messageTokens(result) <= budget) return result;
+  }
+  throw tooLarge();
 }
 
 export function tooLarge() {

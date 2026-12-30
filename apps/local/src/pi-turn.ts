@@ -746,8 +746,8 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
   // Reuse quotations only within this turn and for this exact covered
   // prefix. A smaller budget always forces selection from the originals.
   let grounded: { cut: number; message: Message; tokens: number } | undefined;
-  const suffixCost = () =>
-    (priorCosts.at(-1) ?? 0) - (priorCosts[prior.starts[cut] ?? 0] ?? 0);
+  const suffixCost = (from: number) =>
+    (priorCosts.at(-1) ?? 0) - (priorCosts[prior.starts[from] ?? 0] ?? 0);
   const fitInput = (
     live: AgentMessage[],
     visible: Tool[],
@@ -762,8 +762,13 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
     );
     if (available < userTokens) throw tooLarge();
     const spare = available - userTokens;
-    const reserve =
+    const needsSummary = covered.length > 0 || (pressure && cut < runs.length);
+    const historyShare =
       runs.length || covered.length ? Math.min(4200, Math.floor(spare / 3)) : 0;
+    const reserve = needsSummary
+      ? Math.max(minimumGroundedTokens, historyShare)
+      : historyShare;
+    if (reserve > spare) throw tooLarge();
     const references = o.review
       ? []
       : referenceMessages(
@@ -778,17 +783,45 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
     const fitted = fitLive(live, afterRefs - reserve, query, frame);
     const room =
       afterRefs - fitted.reduce((n, m) => n + messageTokens(m) + frame, 0);
-    // Keep room for the grounded summary when the prior runs cannot fit.
-    // A retry may remove optional schemas, never the required evidence.
+    // Plan the whole-run cut before discovery commits a page or compaction
+    // starts a model call. Only the space after the retained suffix is free.
+    let nextCut = cut;
     if (
-      margin &&
-      (covered.length ||
-        (pressure && cut < runs.length) ||
-        suffixCost() > room) &&
-      reserve < minimumGroundedTokens
+      cut < runs.length &&
+      (pressure || suffixCost(cut) + (covered.length ? reserve : 0) > room)
+    ) {
+      const keptBudget = Math.min(
+        DEFAULT_COMPACTION_SETTINGS.keepRecentTokens,
+        Math.floor(room * 0.4),
+        room - minimumGroundedTokens,
+      );
+      do {
+        nextCut++;
+      } while (nextCut < runs.length && suffixCost(nextCut) > keptBudget);
+    }
+    const summaryRoom = Math.min(16000, room - suffixCost(nextCut));
+    if (
+      (covered.length || nextCut > cut) &&
+      (summaryRoom < minimumGroundedTokens ||
+        (margin && historyShare < minimumGroundedTokens))
     )
       throw tooLarge();
-    return { references, fitted, room, reserve };
+    // In a tight window, prove a real excerpt and its identifiers fit
+    // before starting compaction. Avoid a second history scan when we have
+    // ample space or can reuse an already grounded selection.
+    if (
+      summaryRoom < minimumGroundedTokens + 1024 &&
+      (nextCut > cut ||
+        (covered.length && (!grounded || grounded.tokens > summaryRoom)))
+    )
+      groundedSummary(
+        undefined,
+        [...covered, ...runs.slice(cut, nextCut)],
+        query,
+        summaryRoom,
+        o.planFor,
+      );
+    return { references, fitted, nextCut, summaryRoom };
   };
   const search = discoverTools(
     extra,
@@ -816,25 +849,14 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
   const compact = async (live: AgentMessage[]) => {
     const measured = estimateContextTokens(live);
     const pressure = measured.usageTokens > 0 && measured.tokens > limitTokens;
-    const { references, fitted, room, reserve } = search
+    const { references, fitted, nextCut, summaryRoom } = search
       ? search.fit(live, (batch, margin) =>
           fitInput(batch, search.offered(tools), margin, pressure),
         )
-      : fitInput(live, tools);
-    const originalCut = cut;
-    const summaryRoom = () => Math.min(16000, room - suffixCost());
-    const keptBudget = Math.min(
-      DEFAULT_COMPACTION_SETTINGS.keepRecentTokens,
-      Math.floor(room * 0.4),
-    );
-    if (
-      cut < runs.length &&
-      (pressure || suffixCost() + (covered.length ? reserve : 0) > room)
-    ) {
-      do {
-        cut++;
-      } while (cut < runs.length && suffixCost() > keptBudget);
-      const newlyCovered = runs.slice(originalCut, cut);
+      : fitInput(live, tools, 0, pressure);
+    if (nextCut > cut) {
+      const newlyCovered = runs.slice(cut, nextCut);
+      cut = nextCut;
       covered.push(...newlyCovered);
       const id = randomUUID();
       ctx.record.started({ id, type: "contextCompaction" });
@@ -852,13 +874,13 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
     }
     if (
       covered.length &&
-      (grounded?.cut !== cut || grounded.tokens > summaryRoom())
+      (grounded?.cut !== cut || grounded.tokens > summaryRoom)
     ) {
       const message = groundedSummary(
         summary,
         covered,
         query,
-        summaryRoom(),
+        summaryRoom,
         o.planFor,
       );
       if (message) grounded = { cut, message, tokens: messageTokens(message) };

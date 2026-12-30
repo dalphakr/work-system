@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -9,7 +10,10 @@ import { agentToolName } from "@work-system/protocol/agent-runs";
 import { issueCommands } from "@work-system/protocol/projects";
 import { z } from "zod";
 import {
+  compactionInput,
+  groundedSummary,
   inputLimit,
+  minimumGroundedTokens,
   instructionTokens,
   messageTokens,
   serializedInputTokens,
@@ -602,7 +606,159 @@ test("a run with more tools than the provider takes finds them with tool_search"
       },
     );
   }
+  await t.test(
+    "forced compaction budgets the summary after retaining whole prior runs",
+    async () => {
+      // About 330 tokens remain after references and the search exchange.
+      // The 120-token latest run fits the 40% target but leaves too little
+      // room for the summary, so the first and only cut must cover both.
+      const latest = {
+        ...history[0],
+        id: "latest",
+        promptId: "p2",
+        answerId: "a2",
+        prompt: "X".repeat(150),
+        answer: "Y".repeat(150),
+      };
+      const tight = padding("tight", available - 1412);
+      const start = requests.length;
+      const cuts = [];
+      steps.push(
+        { ...search("tight".padEnd(488)), inputTokens: 6900 },
+        "Keep private.",
+        "Done.",
+      );
+      const result = await piTurn(narrow, {
+        ...options(prompt, () => [tight, ...catalog]),
+        history: [...history, latest],
+        importedHistory: "Z".repeat(810),
+        onCompacted: (_, through) => cuts.push(through),
+      });
+      assert.equal(result.answer, "Done.");
+      assert.deepEqual(cuts, ["latest"]);
+      assert.equal(requests.length - start, 3);
+      const [, summary, last] = requests.slice(start);
+      assert.match(JSON.stringify(summary.input), /YYYYYYYY/);
+      assert.match(JSON.stringify(last.input), /Original excerpts/);
+      assert.match(JSON.stringify(last.input), /Earlier question/);
+      assert.ok(names(last).includes("tight"));
+    },
+  );
+  await t.test(
+    "discovery checks actual source identifiers before starting compaction",
+    async () => {
+      const original = sourceRun();
+      const latest = {
+        ...sourceRun(),
+        prompt: "X".repeat(150),
+        answer: "Y".repeat(150),
+      };
+      const tight = padding("tight", available - 1412);
+      const start = requests.length;
+      const cuts = [];
+      steps.push(
+        { ...search("tight".padEnd(488)), inputTokens: 6900 },
+        "Keep private.",
+        "Done.",
+      );
+      const result = await piTurn(narrow, {
+        ...options(prompt, () => [tight, ...catalog]),
+        history: [original, latest],
+        importedHistory: "Z".repeat(810),
+        onCompacted: (_, through) => cuts.push(through),
+      });
+      assert.equal(result.answer, "Done.");
+      assert.deepEqual(cuts, [original.id]);
+      assert.equal(requests.length - start, 3);
+      const [, summary, last] = requests.slice(start);
+      assert.doesNotMatch(JSON.stringify(summary.input), /YYYYYYYY/);
+      assert.match(JSON.stringify(last.input), /Never publish/);
+      assert.ok(JSON.stringify(last.input).includes(original.threadId));
+      assert.ok(JSON.stringify(last.input).includes(latest.answer));
+      assert.ok(!names(last).includes("tight"));
+    },
+  );
+
+  // Without discovery the same floor applies, including on the first
+  // request when an existing summary and a recent run compete for space.
+  for (const existing of [false, true]) {
+    await t.test(
+      existing
+        ? "existing coverage keeps its summary floor without pressure"
+        : "usage pressure also plans a full cut without discovery",
+      async () => {
+        const fixed = before.tools.filter((t) => t.name !== "tool_search");
+        const space =
+          inputLimit(8192) -
+          instructionTokens(before.input[0].content, fixed) -
+          10;
+        const latest = {
+          ...history[0],
+          id: "newer",
+          promptId: "p2",
+          answerId: "a2",
+          prompt: "X".repeat(existing ? 330 : 435),
+          answer: "Y".repeat(existing ? 330 : 435),
+        };
+        if (!existing)
+          steps.push({
+            name: "update_plan",
+            args: { explanation: "D".repeat(300), plan: [] },
+            inputTokens: 6900,
+          });
+        const cuts = [];
+        steps.push("Keep private.", "Done.");
+        const result = await piTurn(narrow, {
+          ...options("Q".repeat(3 * (space - (existing ? 490 : 820)))),
+          history: existing ? [latest] : [...history, latest],
+          coveredHistory: existing ? history : [],
+          onCompacted: (_, through) => cuts.push(through),
+        });
+        assert.equal(result.answer, "Done.");
+        assert.deepEqual(cuts, ["newer"]);
+        assert.match(
+          JSON.stringify(requests.at(-1).input),
+          /Original excerpts/,
+        );
+      },
+    );
+  }
   assert.equal(steps.length, 0);
+});
+
+function sourceRun() {
+  return {
+    id: randomUUID(),
+    threadId: randomUUID(),
+    promptId: randomUUID(),
+    answerId: randomUUID(),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    state: "completed",
+    prompt:
+      "Never publish this draft until the owner has reviewed all proposed changes.",
+    answer: "I will wait for review. ".repeat(10),
+  };
+}
+
+test("a generated note yields to the original when only its citation fits", () => {
+  const run = sourceRun();
+  const saved = compactionInput([run], "draft", 8192).save(
+    "Generated note. ".repeat(20),
+  );
+  const row = {
+    postId: run.promptId,
+    role: "user",
+    text: run.prompt,
+    createdAt: run.createdAt,
+    sourceThreadId: run.threadId,
+  };
+  const budget =
+    minimumGroundedTokens - 100 + Buffer.byteLength(JSON.stringify(row)) + 1;
+  const message = groundedSummary(saved, [run], "draft", budget);
+  assert.ok(message.content.includes(run.prompt));
+  assert.ok(message.content.includes(run.threadId));
+  assert.doesNotMatch(message.content, /Generated note/);
+  assert.ok(messageTokens(message) <= budget);
 });
 
 function extension(name, description = name, hint = "") {
