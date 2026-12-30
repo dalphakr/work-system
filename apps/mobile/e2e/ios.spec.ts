@@ -75,6 +75,7 @@ test("the native iPhone app talks to the same workspace as Android", async ({
     // Wait for this visit's table response before querying the large
     // accessibility tree. The simulator must still find the actual first row.
     if (request.method === "POST" && request.url === `${path}/next-rows`) {
+      checkedRows = false;
       startRows = scenario.rowResponses.length;
       console.log("iPhone reader awaiting fresh rows at index", startRows);
       // The AX transition can outlast the loopback server's idle socket.
@@ -87,23 +88,17 @@ test("the native iPhone app talks to the same workspace as Android", async ({
       request.url === `${path}/rows` &&
       startRows !== undefined
     ) {
-      const index = startRows;
-      console.log("iPhone reader reached the native orders title");
-      startRows = undefined;
-      try {
-        await expect
-          .poll(() => scenario.rowResponses[index], { timeout: 75000 })
-          .toBeDefined();
-        checkedRows = scenario.rowResponses[index] === 200;
-        console.log(
-          "iPhone reader fresh rows status",
-          scenario.rowResponses[index],
-        );
-        response.writeHead(checkedRows ? 204 : 500).end();
-      } catch {
-        console.log("iPhone reader missing fresh rows at index", index);
-        response.writeHead(504).end();
+      // A slow simulator can lose an idle connection during the database
+      // read. Each probe observes the same first response, including errors.
+      const status = scenario.rowResponses[startRows];
+      const headers = { Connection: "close" };
+      if (status === undefined) {
+        response.writeHead(202, headers).end();
+        return;
       }
+      checkedRows = status === 200;
+      console.log("iPhone reader fresh rows status", status);
+      response.writeHead(checkedRows ? 204 : 500, headers).end();
       return;
     }
     if (request.method === "POST" && request.url === `${path}/mixed` && !race) {

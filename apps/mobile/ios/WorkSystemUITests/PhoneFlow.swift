@@ -459,29 +459,39 @@ private final class Phone {
         }
     }
 
+    // Even a UIKit title query can snapshot the entire WebKit grid. Check
+    // the first response from this visit before asking XCTest for a snapshot.
+    private func waitForOrderRows() async throws {
+        let request = try checkpointRequest("rows", timeout: 15)
+        let deadline = ContinuousClock.now + .seconds(85)
+        repeat {
+            do {
+                let (_, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode
+                if status == 204 { return }
+                if status != 202 { throw URLError(.badServerResponse) }
+            } catch let error as URLError where error.code == .timedOut || error.code == .networkConnectionLost {
+                // This probe reads the same observation. It never asks the app
+                // to reopen the table or repeat its query.
+            }
+            try await Task.sleep(for: .seconds(1))
+        } while ContinuousClock.now < deadline
+        throw URLError(.timedOut)
+    }
+
     func openOrders() async throws -> XCUIElement {
-        let schema = wait(readerTitle("sales"), "Sales schema navigation title")
+        wait(readerTitle("sales"), "Sales schema navigation title")
         let orders = wait(button("orders, Table"), "Orders table in the sales schema")
         XCTAssertTrue(orders.wait(for: \.isHittable, toEqual: true, timeout: 8))
-        let table = readerTitle("orders")
         try checkpoint("next-rows")
-        openReaderRow(orders, destination: table, from: schema)
-        wait(table, "Orders table navigation title")
-        // The title appears before table.describe settles. Do not query the
-        // large WebKit grid until this visit's server response has completed.
-        // Capture the actual reader on transport, validation or server failure.
+        orders.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.5)).tap()
         do {
-            let request = try checkpointRequest("rows", timeout: 85)
-            let (_, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            guard http.statusCode == 204 else {
-                print("Orders row checkpoint returned HTTP", http.statusCode)
-                throw URLError(.badServerResponse)
-            }
+            try await waitForOrderRows()
         } catch {
             capture("Orders opened without a fresh row response")
             throw error
         }
+        wait(readerTitle("orders"), "Orders table navigation title")
         wait(app.navigationBars.buttons["mobile.action.0"].firstMatch, "Table discussion control")
         return firstOrder()
     }
