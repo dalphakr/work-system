@@ -28,14 +28,16 @@ export function EmptyList({
   title,
   children,
   action,
+  fill,
 }: {
   icon: LucideIcon;
   title: string;
   children?: ReactNode;
   action?: ReactNode;
+  fill?: boolean;
 }) {
   return (
-    <div className="f-empty" role="status">
+    <div className="f-empty" role="status" data-fill={fill || undefined}>
       <Icon size={24} aria-hidden strokeWidth={1.75} />
       <b>{title}</b>
       {children && <p>{children}</p>}
@@ -47,25 +49,42 @@ export function LoadError({
   title,
   error,
   retry,
+  fill,
 }: {
   title: string;
   error: unknown;
   retry: () => unknown;
+  fill?: boolean;
 }) {
+  const message = withFailureTitle(title, messageOf(error));
+  const action = (
+    <button
+      className="f-btn outlined"
+      type="button"
+      onClick={() => void retry()}
+    >
+      <RotateCwIcon size={16} aria-hidden />
+      Try again
+    </button>
+  );
+  if (fill) {
+    const detail = message.slice(title.length).trimStart();
+    return (
+      <div className="f-empty" role="alert" data-fill>
+        <CircleAlertIcon aria-hidden size={24} strokeWidth={1.75} />
+        <b>{title}</b>
+        {detail && <p>{detail}</p>}
+        {action}
+      </div>
+    );
+  }
   return (
     <div className="f-problem" role="alert">
       <span className="slot">
         <CircleAlertIcon aria-hidden size={20} strokeWidth={1.75} />
       </span>
-      <span>{withFailureTitle(title, messageOf(error))}</span>
-      <button
-        className="f-btn outlined"
-        type="button"
-        onClick={() => void retry()}
-      >
-        <RotateCwIcon size={16} aria-hidden />
-        Try again
-      </button>
+      <span>{message}</span>
+      {action}
     </div>
   );
 }

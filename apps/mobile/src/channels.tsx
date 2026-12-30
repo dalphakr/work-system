@@ -913,6 +913,7 @@ export function BrowseChannels({ projectId }: { projectId?: string }) {
           <Skeleton label="Loading channels" widths={[130, 90, 160, 110]} />
         ) : query.isError || projects.isError ? (
           <LoadError
+            fill
             title="Couldn’t load channels."
             error={query.error ?? projects.error}
             retry={() => {
@@ -936,6 +937,7 @@ export function BrowseChannels({ projectId }: { projectId?: string }) {
           ))
         ) : q ? (
           <EmptyList
+            fill
             title={`No channels match “${filter.trim()}”`}
             icon={SearchIcon}
           >
@@ -944,15 +946,15 @@ export function BrowseChannels({ projectId }: { projectId?: string }) {
               : "Try another word from the name or description."}
           </EmptyList>
         ) : archived ? (
-          <EmptyList icon={ArchiveIcon} title="No archived channels">
+          <EmptyList fill icon={ArchiveIcon} title="No archived channels">
             Channels you archive stay readable here.
           </EmptyList>
         ) : onlyArchived(query.data, projectId ? { projectId } : "all") ? (
-          <EmptyList icon={ArchiveIcon} title="No active channels">
+          <EmptyList fill icon={ArchiveIcon} title="No active channels">
             You can still read archived channels.
           </EmptyList>
         ) : (
-          <EmptyList icon={HashIcon} title="No matching channels." />
+          <EmptyList fill icon={HashIcon} title="No matching channels." />
         )}
       </section>
     </Page>
@@ -996,13 +998,14 @@ export function Directs() {
         </div>
       )}
       <section aria-label="Conversations">
-        <State query={directs}>
+        <State fill query={directs}>
           {rows.map((d) => (
             <ChannelRow key={d.id} channel={d} preview />
           ))}
           {!rows.length &&
             (term ? (
               <EmptyList
+                fill
                 icon={SearchIcon}
                 title={`No conversations match “${filter.trim()}”`}
               >
@@ -1010,6 +1013,7 @@ export function Directs() {
               </EmptyList>
             ) : (
               <EmptyList
+                fill
                 icon={MessagesSquareIcon}
                 title="No direct messages yet"
                 action={
@@ -1249,6 +1253,7 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
     return (
       <Page header={header}>
         <EmptyList
+          fill
           icon={UsersRoundIcon}
           title={`Everyone in ${project.data?.name ?? me.workspace.name} is already in ${context}`}
         />
@@ -1450,6 +1455,7 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
         </>
       ) : !channel && people.isError ? (
         <EmptyList
+          fill={!task.error}
           icon={CircleAlertIcon}
           title="Couldn’t load people"
           action={
@@ -1525,6 +1531,7 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
             ) : term && !channel ? (
               deactivated?.length === 1 && deactivated[0] ? (
                 <EmptyList
+                  fill={!task.error}
                   icon={UserRoundXIcon}
                   title={`${deactivated[0].name} is deactivated`}
                 >
@@ -1532,13 +1539,18 @@ function PeoplePicker({ channel }: { channel?: Channel }) {
                 </EmptyList>
               ) : isEmail ? (
                 <EmptyList
+                  fill={!task.error}
                   icon={UserRoundXIcon}
                   title={`No one in ${me.workspace.name} uses ${term}`}
                 >
                   Direct messages are for people in {me.workspace.name}.
                 </EmptyList>
               ) : (
-                <EmptyList icon={SearchIcon} title={`No one matches “${term}”`}>
+                <EmptyList
+                  fill={!task.error}
+                  icon={SearchIcon}
+                  title={`No one matches “${term}”`}
+                >
                   Check the spelling or try an email address.
                 </EmptyList>
               )
@@ -1579,7 +1591,7 @@ export function ChannelPage({
   if (!ch || query.isError)
     return (
       <Page header={<Header title={title} />}>
-        <State query={query} />
+        <State fill query={query} />
       </Page>
     );
   if (view === "editChannel" && ch.canManage && !ch.archived)
@@ -1909,7 +1921,7 @@ function Members({ channel }: { channel: Channel }) {
           <div className="f-sep" />
         </>
       )}
-      <State query={query}>
+      <State fill={!!q || !canAdd(channel)} query={query}>
         <div className="f-section">
           <h2>
             {q
@@ -1965,6 +1977,7 @@ function Members({ channel }: { channel: Channel }) {
         })}
         {q && !matches.length && (
           <EmptyList
+            fill
             icon={SearchIcon}
             title={`No members match “${filter.trim()}”`}
           />

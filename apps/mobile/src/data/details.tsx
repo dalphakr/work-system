@@ -121,6 +121,7 @@ export function EntityPage({
       }
     >
       <State
+        fill
         query={state}
         empty={detail?.state !== "ready" && "This row is no longer available."}
       >

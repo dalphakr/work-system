@@ -75,11 +75,6 @@
   color: var(--m-ink-2);
   overflow-wrap: anywhere;
 }
-.dr-state[data-center] {
-  min-height: 100%;
-  justify-content: center;
-  padding-block: 24px 72px;
-}
 .dr-state b {
   font: 500 1rem / 1.375rem var(--m-font);
   color: var(--m-ink);
@@ -89,17 +84,9 @@
   font: var(--t-secondary);
   max-width: 300px;
 }
-.dr-recovery .m-scroll {
-  padding-bottom: var(--bottom);
-}
-.dr-recovery .dr-state {
-  padding-inline: var(--page-padding);
-}
-.dr-recovery .dr-state p {
-  text-wrap: balance;
-}
 .dr-recovery .dr-state p span {
   display: inline-block;
+  max-width: 100%;
 }
 :root[data-platform="ios"] .dr-recovery .dr-state > svg {
   width: 1.5rem;
@@ -195,7 +182,7 @@
   }
 }
 
-.dr-row .m-scroll,
+.dr-row .m-scroll:not(:has(> [data-fill])),
 .dr-entity .m-scroll:has(> .dr-record-fields) {
   padding-top: 8px;
   padding-bottom: calc(var(--bottom) + 12px);

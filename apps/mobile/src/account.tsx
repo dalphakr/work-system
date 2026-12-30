@@ -693,7 +693,7 @@ export function Opening({
     <main className="auth-viewport">
       <div className="auth-scroll">
         <div className="auth">
-          <div className="auth-splash">
+          <div className="auth-splash" data-fill={error ? true : undefined}>
             <img width={56} height={56} alt="" src="./icon.png" />
             {error ? (
               <>

@@ -270,8 +270,24 @@ a:active {
 .m-shell[data-root] .m-scroll {
   padding-bottom: 0;
 }
+/* A composer, footer or tab bar already accounts for the bottom inset. */
+.m-page > .m-scroll:has(> [data-fill], > * > [data-fill]) {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
 :root[data-apple] .m-shell[data-root] .m-scroll {
   padding-bottom: 12px;
+}
+.m-shell:not([data-root])
+  .m-page
+  > .m-scroll:last-child:has(> [data-fill], > * > [data-fill]) {
+  padding-bottom: var(--bottom);
+}
+:root[data-apple]
+  .m-shell[data-root]
+  .m-scroll:has(> [data-fill], > * > [data-fill]) {
+  padding-bottom: 0;
 }
 /* One fixed alpha mask. Animating mask layers on the same scroll timeline
    as the end opacity left a hard cut in WKWebView after a tab switch. */
@@ -307,6 +323,45 @@ a:active {
   margin-top: -10px;
   padding-top: 10px;
   scroll-padding-top: 22px;
+}
+
+/* Only a state that owns the body opts in. Keep headers, filters and context
+   at their natural size. Auto margins collapse when the body must scroll. */
+.m-scroll:has(> [data-fill], > * > [data-fill]) > * {
+  flex-shrink: 0;
+}
+.m-scroll > :has(> [data-fill]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-width: 0;
+}
+.auth-splash[data-fill],
+.m-scroll [data-fill] {
+  flex: none;
+  min-height: 0;
+  margin-block: auto;
+  padding: 24px max(32px, var(--page-padding));
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.m-scroll [data-fill] > :is(strong, b, span, p, h2) {
+  max-width: min(100%, 18rem);
+  text-wrap: balance;
+}
+.auth-splash[data-fill] button,
+.m-scroll [data-fill] button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.m-scroll .m-problem[data-fill] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.m-scroll .m-problem[data-fill] > svg {
+  margin-top: 0;
 }
 .m-ellipsis {
   display: block;

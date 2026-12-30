@@ -152,9 +152,10 @@ function MissingFile({
     !!project,
     "files",
   );
-  if (!project || tree.isError) return <Problem error={error} retry={retry} />;
+  if (!project || tree.isError)
+    return <Problem fill error={error} retry={retry} />;
   return (
-    <div className="fr-state fr-centered" role="alert">
+    <div className="fr-state" role="alert" data-fill>
       <FileIcon size={24} strokeWidth={1.75} aria-hidden />
       <b>This file is no longer available</b>
       <p>It was moved, renamed or deleted in {project.name}.</p>
@@ -185,15 +186,13 @@ function FileDenied({ file, retry }: { file: File; retry: () => void }) {
         ?.name
     : undefined;
   return (
-    <div className="fr-centered">
-      <ReaderState
-        alert
-        icon={LockIcon}
-        title="You don't have access to this file"
-        text={`Ask a project admin for access${name ? ` to ${name}` : ""}, then try again.`}
-        retry={retry}
-      />
-    </div>
+    <ReaderState
+      alert
+      icon={LockIcon}
+      title="You don't have access to this file"
+      text={`Ask a project admin for access${name ? ` to ${name}` : ""}, then try again.`}
+      retry={retry}
+    />
   );
 }
 
@@ -234,7 +233,7 @@ export function FileError({
       const name = file.path.split("/").at(-1) ?? file.path;
       const size = error.byteSize;
       return (
-        <div className="fr-state fr-centered" role="alert">
+        <div className="fr-state" role="alert" data-fill>
           <Icon size={24} strokeWidth={1.75} aria-hidden />
           <b>
             {old
@@ -267,17 +266,15 @@ export function FileError({
     !navigator.onLine
   )
     return (
-      <div className="fr-centered">
-        <ReaderState
-          icon={WifiOffIcon}
-          alert
-          title="Couldn't open this file"
-          text="Can't reach the server."
-          retry={retry}
-        />
-      </div>
+      <ReaderState
+        icon={WifiOffIcon}
+        alert
+        title="Couldn't open this file"
+        text="Can't reach the server."
+        retry={retry}
+      />
     );
-  return <Problem error={error} retry={retry} />;
+  return <Problem fill error={error} retry={retry} />;
 }
 
 export function NoPreview({
@@ -299,7 +296,7 @@ export function NoPreview({
     ? `${name} may be damaged, or its contents aren't a ${format} image. Try again, or save a copy to open it in another app.`
     : `${name} · ${fileSize(size)}`;
   return (
-    <div className="fr-state fr-centered" role={retry ? "alert" : "status"}>
+    <div className="fr-state" role={retry ? "alert" : "status"} data-fill>
       <Icon size={24} strokeWidth={1.75} aria-hidden />
       <b>{retry ? "Couldn't read this image" : "No preview available"}</b>
       <p>{message}</p>

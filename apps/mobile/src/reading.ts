@@ -272,6 +272,16 @@ function settleTabs(port: HTMLDivElement, following: boolean) {
   );
 }
 
+// An empty channel can overflow at large text sizes or above the keyboard.
+// Follow the first delivery as usual once the outbox has content.
+function followingOffset(port: HTMLDivElement) {
+  return port.firstElementChild?.matches(
+    ".m-channel-stream:has(> [data-fill] + .m-stream-tail:empty)",
+  )
+    ? 0
+    : port.scrollHeight;
+}
+
 export function useReadingPosition(
   ready: boolean,
   last: string | undefined,
@@ -340,7 +350,7 @@ export function useReadingPosition(
         stick.current &&
         (!editing || editing.getAttribute("data-post") === last)
       )
-        port.scrollTop = port.scrollHeight;
+        port.scrollTop = followingOffset(port);
       else if (!editing) reflow(port, before);
       remember(port);
     },
@@ -436,14 +446,14 @@ export function useReadingPosition(
         focused ?? port.querySelector<HTMLElement>("[data-anchor]");
       if (prior !== undefined)
         port.scrollTop = screens.get(entryId)?.get("reading.following")
-          ? port.scrollHeight
+          ? followingOffset(port)
           : prior;
       else if (marker)
         port.scrollTop +=
           marker.getBoundingClientRect().top -
           port.getBoundingClientRect().top -
           8;
-      else if (start === "end") port.scrollTop = port.scrollHeight;
+      else if (start === "end") port.scrollTop = followingOffset(port);
       remember(port);
     } else sync(port);
   }, [entryId, scroll, screens, ready, start, remember, sync, target]);

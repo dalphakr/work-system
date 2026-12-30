@@ -139,6 +139,24 @@
 .auth-splash {
   flex: none;
 }
+.auth:has(> .auth-splash[data-fill]) {
+  padding: 0 0 var(--safe-bottom);
+}
+.auth-splash[data-fill] .auth-head {
+  max-width: 18rem;
+  text-wrap: balance;
+}
+#root > .m-fallback {
+  height: 100%;
+  padding: var(--top) var(--safe-right) var(--bottom) var(--safe-left);
+}
+.m-fallback .m-form {
+  align-items: center;
+}
+.notices[data-fill] {
+  display: flex;
+  justify-content: center;
+}
 .auth-splash h1 {
   font: var(--t-heading);
   text-align: center;

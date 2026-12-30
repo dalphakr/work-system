@@ -26,7 +26,7 @@ export function DiscussionScreen({ route }: { route: ReaderRoute }) {
   if (!result.isFetchedAfterMount || !result.isSuccess)
     return (
       <Page header={<Header title={route.title} />}>
-        {result.isError ? <State query={result} /> : <Loading />}
+        {result.isError ? <State fill query={result} /> : <Loading />}
       </Page>
     );
   return (
@@ -104,7 +104,11 @@ function FirstDiscussion({
   if (id && (unavailable(channel.error) || (channel.isError && !channel.data)))
     return (
       <Page header={<Header title="Comments" />}>
-        <Problem error={channel.error} retry={() => void channel.refetch()} />
+        <Problem
+          fill
+          error={channel.error}
+          retry={() => void channel.refetch()}
+        />
       </Page>
     );
   const parents = lookup.parents;

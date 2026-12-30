@@ -561,15 +561,17 @@ function itemId(row: ReturnType<typeof channelItems>[number]) {
 
 function ChatError({
   thread,
+  fill,
   error,
   retry,
 }: {
   thread?: boolean;
+  fill?: boolean;
   error: unknown;
   retry: () => void;
 }) {
   return (
-    <div className="m-chat-state" role="alert">
+    <div className="m-chat-state" role="alert" data-fill={fill || undefined}>
       <CircleAlertIcon size={24} strokeWidth={1.75} />
       <strong>
         {thread ? "Couldn't load this thread." : "Couldn't load threads."}
@@ -765,6 +767,8 @@ export function Conversation({
   );
   const earlier = posts.hasNextPage || (fileFeed && files.hasNextPage);
   const later = posts.hasPreviousPage || (fileFeed && files.hasPreviousPage);
+  const fileError = fileFeed && files.isError && !denied;
+  const emptyStream = !rows.length && (denied || (!earlier && !later));
   const busy = posts.isFetching || (fileFeed && files.isFetching);
   const ready =
     !!id &&
@@ -900,7 +904,7 @@ export function Conversation({
       >
         <ScrollingDay view={view.el} move={move} />
         {first && !id && (
-          <div className="m-chat-state m-first-comment" role="status">
+          <div className="m-chat-state m-first-comment" role="status" data-fill>
             <strong>No comments yet</strong>
             <span>Start the first thread.</span>
           </div>
@@ -908,6 +912,7 @@ export function Conversation({
         {id && waiting && !receipt && !posts.isError && <ChannelLoading />}
         {posts.isError && (
           <ChatError
+            fill={emptyStream && !fileError}
             error={posts.error}
             retry={() => {
               if (posts.isFetchNextPageError) loadEarlier();
@@ -916,8 +921,9 @@ export function Conversation({
             }}
           />
         )}
-        {fileFeed && files.isError && !denied && (
+        {fileError && (
           <Problem
+            fill={emptyStream && !posts.isError && !waiting}
             error={files.error}
             retry={() => {
               if (files.isFetchNextPageError) loadEarlier();
@@ -929,30 +935,23 @@ export function Conversation({
         {!denied && earlier && (
           <More pending={busy} label="Earlier messages" load={loadEarlier} />
         )}
-        {ready &&
-          channel &&
-          !rows.length &&
-          !earlier &&
-          !later &&
-          !(fileFeed && files.isError) && (
-            <div className="m-chat-state">
-              {ordinary ? (
-                !channel.joined && <HashIcon size={24} strokeWidth={1.75} />
-              ) : (
-                <MessagesSquareIcon size={24} strokeWidth={1.75} />
-              )}
-              <strong>
-                {ordinary ? "No threads yet" : "No messages yet."}
-              </strong>
-              {canPost && ordinary && (
-                <span>
-                  {channel.joined
-                    ? "Start the first thread."
-                    : `Start the first thread in # ${channel.name}.`}
-                </span>
-              )}
-            </div>
-          )}
+        {ready && channel && emptyStream && !fileError && (
+          <div className="m-chat-state" data-fill>
+            {ordinary ? (
+              !channel.joined && <HashIcon size={24} strokeWidth={1.75} />
+            ) : (
+              <MessagesSquareIcon size={24} strokeWidth={1.75} />
+            )}
+            <strong>{ordinary ? "No threads yet" : "No messages yet."}</strong>
+            {canPost && ordinary && (
+              <span>
+                {channel.joined
+                  ? "Start the first thread."
+                  : `Start the first thread in # ${channel.name}.`}
+              </span>
+            )}
+          </div>
+        )}
         {rows.map((row, index) => {
           const prior = rows[index - 1],
             date = new Date(row.at);
@@ -1061,6 +1060,7 @@ export function ChannelScreen({
           <ChannelLoading />
         ) : (
           <ChatError
+            fill
             error={channel.error}
             retry={() => void channel.refetch()}
           />
@@ -2018,9 +2018,13 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
   ) {
     return (
       <Page header={<Header title="Thread" />}>
-        <div role="alert" className="private-blocked private-unavailable">
+        <div
+          role="alert"
+          className="private-blocked private-unavailable"
+          data-fill
+        >
           <LockKeyholeIcon size={19} aria-hidden />
-          Private conversation
+          <span>Private conversation</span>
         </div>
       </Page>
     );
@@ -2068,6 +2072,7 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
       {detail.isError || channel.isError ? (
         <ChatError
           thread
+          fill
           error={detail.error ?? channel.error}
           retry={() =>
             void (detail.isError ? detail.refetch() : channel.refetch())
@@ -2076,7 +2081,7 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
       ) : waiting ? (
         <ThreadLoading expanded={expanded} source={source} />
       ) : (
-        <Empty>This conversation isn't available on mobile.</Empty>
+        <Empty fill>This conversation isn't available on mobile.</Empty>
       )}
     </Page>
   );

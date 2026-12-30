@@ -571,7 +571,7 @@ export default function Pdf({
   }, [bytes]);
   if (problem)
     return (
-      <div className="fr-state fr-pdf-damaged" role="alert">
+      <div className="fr-state" role="alert" data-fill>
         <FileXIcon size={24} strokeWidth={1.75} aria-hidden />
         <b>Couldn't open this PDF</b>
         <p>

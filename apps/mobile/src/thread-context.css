@@ -45,13 +45,6 @@
   position: absolute;
   inset: min(0px, (100% - var(--m-hit)) / 2) -6px;
 }
-.ctx-zero .f-empty {
-  padding-top: 32px;
-}
-.ctx-zero b,
-.ctx-denied b {
-  text-wrap: balance;
-}
 .ctx-row {
   display: flex;
   flex-wrap: wrap;
@@ -348,10 +341,6 @@
 
 :root:not([data-apple]) .ctx-line:has(.ctx-src) {
   padding-top: 2px;
-}
-
-.ctx-denied .f-empty > b {
-  max-width: 18rem;
 }
 
 :root[data-apple] .ctx-body article .work-markdown-body > p:first-child {

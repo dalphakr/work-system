@@ -295,7 +295,8 @@
   display: block;
 }
 .dr-gridfoot,
-.dr-table .dr-state {
+.dr-table .dr-state,
+.dr-table [data-fill] {
   position: sticky;
   left: 0;
   width: 100%;
@@ -318,7 +319,7 @@
     flex-direction: column;
     align-items: stretch;
   }
-  .dr-table .dr-state {
+  .dr-table .dr-state:not([data-fill]) {
     padding-top: 32px;
   }
 }

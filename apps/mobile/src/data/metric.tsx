@@ -220,6 +220,7 @@ export function MetricPage({
     >
       {accessError || data.isError ? (
         <DataFailure
+          center
           noun="this metric view"
           error={accessError ?? data.error}
           retry={() => {

@@ -23,9 +23,9 @@ import {
 } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import type { ScreenProps } from "../../feature";
-import { msg } from "../../features/local/client";
 import { LocalDiffContent } from "../../features/projects/local-change-diff";
 import { FrameHeader, frameLayouts } from "../../frame-header";
+import { PanelLoad } from "./panel-state";
 import type { Change, Repository, Snapshot } from "./state";
 
 export function More({
@@ -367,18 +367,11 @@ export function Diff({
     return (
       <>
         {header}
-        {query.isError ? (
-          <p role="alert" className="p-4">
-            {msg(query.error)}{" "}
-            <Button variant="outline" onClick={() => void query.refetch()}>
-              Try again
-            </Button>
-          </p>
-        ) : (
+        <PanelLoad key={path} query={query}>
           <p role="status" className="p-4">
             Loading changes…
           </p>
-        )}
+        </PanelLoad>
       </>
     );
   return (

@@ -232,7 +232,7 @@ export function ThreadContext({ id }: { id: string }) {
   if (closed)
     return (
       <Page header={<Header title="Thread" />} className="ctx-denied">
-        <div role="alert" className="f-empty">
+        <div role="alert" className="f-empty" data-fill>
           <LockKeyholeIcon size={24} strokeWidth={1.75} aria-hidden />
           <b>This page doesn't exist or you don't have access.</b>
         </div>
@@ -503,6 +503,7 @@ function ContextReader({
           </>
         ) : error || content?.unavailable ? (
           <EmptyList
+            fill
             icon={CircleAlertIcon}
             title="Couldn't load the context."
             action={
