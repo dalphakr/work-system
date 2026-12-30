@@ -116,7 +116,7 @@ export function ReaderState({
   alert?: boolean;
 }) {
   return (
-    <div className="fr-state" role={alert ? "alert" : "status"}>
+    <div className="fr-state" role={alert ? "alert" : "status"} data-fill>
       <Icon size={24} strokeWidth={1.75} aria-hidden />
       <b>{title}</b>
       {text && <p>{text}</p>}

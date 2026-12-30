@@ -319,7 +319,7 @@ function About() {
   );
 }
 function Notices() {
-  const [notices, setNotices] = useState("");
+  const [notices, setNotices] = useState<string | null>("");
   useEffect(() => {
     void fetch("./notices.txt")
       .then((r) => {
@@ -327,11 +327,17 @@ function Notices() {
         return r.text();
       })
       .then(setNotices)
-      .catch(() => setNotices("Couldn't load license information."));
+      .catch(() => setNotices(null));
   }, []);
   return (
     <Page header={<Header title="Third-party notices" />}>
-      <pre className="notices">{notices || "Loading…"}</pre>
+      {notices === null ? (
+        <pre className="notices" data-fill>
+          <span>Couldn't load license information.</span>
+        </pre>
+      ) : (
+        <pre className="notices">{notices || "Loading…"}</pre>
+      )}
     </Page>
   );
 }
@@ -822,17 +828,21 @@ class Boundary extends Component<
   override render() {
     if (this.state.failed)
       return (
-        <div className="m-form">
-          <h2>Couldn't open this view.</h2>
-          <button
-            type="button"
-            className="m-outline"
-            onClick={() =>
-              this.props.onReset ? this.props.onReset() : location.reload()
-            }
-          >
-            {this.props.onReset ? "Go back" : "Try again"}
-          </button>
+        <div className="m-page m-fallback">
+          <div className="m-scroll">
+            <div className="m-form" data-fill>
+              <h2>Couldn't open this view.</h2>
+              <button
+                type="button"
+                className="m-outline"
+                onClick={() =>
+                  this.props.onReset ? this.props.onReset() : location.reload()
+                }
+              >
+                {this.props.onReset ? "Go back" : "Try again"}
+              </button>
+            </div>
+          </div>
         </div>
       );
     return this.props.children;

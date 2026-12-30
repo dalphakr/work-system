@@ -117,6 +117,7 @@ function Databases() {
         <Skeleton label="Loading databases" widths={[46, 62, 38]} />
       ) : dbs.isError ? (
         <DataFailure
+          center
           noun="databases"
           error={dbs.error}
           retry={() => void dbs.refetch()}
@@ -124,11 +125,13 @@ function Databases() {
       ) : !databases.length ? (
         needle ? (
           <DataState
+            center
             icon={ListFilterIcon}
             title={`No databases match “${term.trim()}”`}
           />
         ) : (
           <DataState
+            center
             icon={DatabaseIcon}
             title="No databases yet"
             text="Databases appear here after a workspace admin adds one on desktop."
@@ -265,6 +268,7 @@ function Database({ route }: { route: DatabaseRoute }) {
     return (
       <Page header={<ReaderBar title="Database" />}>
         <DataFailure
+          center
           noun="this database"
           error={accessError ?? info.error}
           retry={() => {
@@ -342,6 +346,7 @@ function Database({ route }: { route: DatabaseRoute }) {
       />
       {blocked ? (
         <DataState
+          center
           alert
           icon={CircleAlertIcon}
           title={unreachable ? `Can't reach ${name}` : "Unavailable"}
@@ -358,6 +363,7 @@ function Database({ route }: { route: DatabaseRoute }) {
         <CatalogLoading />
       ) : noMatches ? (
         <DataState
+          center
           icon={SearchIcon}
           title={`No matches in ${name}`}
           text="Search looks at the names of tables, views, schemas, entities and metric views."
@@ -549,6 +555,7 @@ function Schema({ route, schema }: { route: DatabaseRoute; schema: string }) {
       />
       {blocked ? (
         <DataState
+          center
           alert
           icon={CircleAlertIcon}
           title={
@@ -560,6 +567,7 @@ function Schema({ route, schema }: { route: DatabaseRoute; schema: string }) {
         />
       ) : failed ? (
         <DataFailure
+          center
           noun="this schema"
           error={accessError ?? info.error ?? data.error}
           retry={() => {
@@ -575,12 +583,14 @@ function Schema({ route, schema }: { route: DatabaseRoute; schema: string }) {
       ) : !rows.length ? (
         needle ? (
           <DataState
+            center
             icon={SearchIcon}
             title="No matching tables or views"
             text="Check the spelling or search for another name."
           />
         ) : (
           <DataState
+            center
             icon={Table2Icon}
             title="No tables in this schema"
             text={`Tables and views created in ${schema} appear here.`}

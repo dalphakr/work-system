@@ -294,7 +294,8 @@
   color: var(--m-ink-2);
 }
 .scope-hint {
-  padding: 14px var(--m-gutter) 0;
+  display: flex;
+  justify-content: center;
   font: var(--t-secondary);
   color: var(--m-ink-2);
 }

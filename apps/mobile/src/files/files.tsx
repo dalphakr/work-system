@@ -279,11 +279,7 @@ function Viewer({
     (file.kind === "markdown" || file.kind === "pdf") ? (
       <VersionNotice file={projectFile} updated={updated} />
     ) : null;
-  const empty = (
-    <div className="fr-centered">
-      <ReaderState icon={FileIcon} title="This file is empty" />
-    </div>
-  );
+  const empty = <ReaderState icon={FileIcon} title="This file is empty" />;
   const header = (
     <FileHeader
       origin={origin}

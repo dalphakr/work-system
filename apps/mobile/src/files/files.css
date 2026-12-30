@@ -103,11 +103,10 @@
   flex: 1;
   min-height: 100%;
 }
-.fr-state.fr-centered,
-.fr-centered > .fr-state {
+.fr-state.fr-centered {
   padding-block: 24px calc(72px + var(--bottom));
 }
-.fr-state.fr-centered > div {
+.fr-state[data-fill] > div {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;

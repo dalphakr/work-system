@@ -3602,4 +3602,32 @@ test("a new mention during read confirmation survives cancel and the actions sta
   expect(
     phone.commands.filter((command) => command === c.readAll.name),
   ).toHaveLength(1);
+
+  // Restore the larger viewport with the same text size. The status belongs
+  // between the filter and tab bar until another member writes to us.
+  const empty = text(page, "You’re all caught up");
+  await expect(empty).toBeVisible();
+  await page.setViewportSize({ width: 412, height: 915 });
+  const gapDifference = () =>
+    empty.evaluate((title) => {
+      const body = title.closest(".m-scroll");
+      const group = title.closest('[role="status"]');
+      const first = group?.querySelector("svg");
+      const last = group?.querySelector("button");
+      if (!body || !first || !last) throw Error("Missing activity controls");
+      const box = body.getBoundingClientRect();
+      const above = first.getBoundingClientRect().top - box.top;
+      const below = box.bottom - last.getBoundingClientRect().bottom;
+      return Math.abs(above - below);
+    });
+  await expect.poll(gapDifference).toBeLessThanOrEqual(2);
+  await scenario.guest(c.createThread.name, {
+    id: randomUUID(),
+    channelId: scenario.channelId,
+    body: `[@Jinsu Choi](member://${scenario.memberId}) One more shipment.`,
+  });
+  await expect(page.locator(".f-note-row.unread").first()).toContainText(
+    "One more shipment.",
+  );
+  await expect(empty).toHaveCount(0);
 });

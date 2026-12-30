@@ -1,4 +1,4 @@
-.dr-metric .m-scroll {
+.dr-metric .m-scroll:not(:has(> [data-fill])) {
   padding-block: 8px calc(var(--bottom) + 12px);
 }
 .dr-metric .dr-chips {
@@ -134,7 +134,7 @@
   overflow-wrap: anywhere;
 }
 
-.dr-metric-compact .m-scroll {
+.dr-metric-compact .m-scroll:not(:has(> [data-fill])) {
   padding-top: 16px;
 }
 .dr-metric-compact .dr-chips {
@@ -159,7 +159,7 @@
   overflow: visible;
 }
 .dr-metric-compact .dr-chip svg,
-.dr-metric-compact .dr-state svg {
+.dr-metric-compact .dr-state:not([data-fill]) svg {
   width: 1rem;
   height: 1rem;
   stroke-width: 1.75;
@@ -167,7 +167,7 @@
 .dr-metric-compact .dr-chips + .dr-description {
   padding-top: 12px;
 }
-.dr-metric-compact .dr-state {
+.dr-metric-compact .dr-state:not([data-fill]) {
   display: block;
   margin-inline: var(--m-gutter);
   border-top: 1px solid var(--m-line);
@@ -176,7 +176,7 @@
 .dr-metric-compact .dr-chips + .dr-state {
   margin-top: 12px;
 }
-.dr-metric-compact .dr-state > svg {
+.dr-metric-compact .dr-state:not([data-fill]) > svg {
   display: inline-block;
   vertical-align: middle;
   margin: 0 8px 0 0;
@@ -184,11 +184,11 @@
 .dr-metric-compact .dr-state b {
   vertical-align: middle;
 }
-.dr-metric-compact .dr-state p {
+.dr-metric-compact .dr-state:not([data-fill]) p {
   margin: 4px auto 0;
   max-width: none;
 }
-.dr-metric-compact .dr-state .dr-button {
+.dr-metric-compact .dr-state:not([data-fill]) .dr-button {
   display: flex;
   width: fit-content;
   min-height: var(--m-hit);

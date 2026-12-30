@@ -44,15 +44,13 @@ export function VideoFailure({
   retry,
 }: Pick<MediaProps, "name" | "retry">) {
   return (
-    <div className="fr-media-failure">
-      <ReaderState
-        alert
-        icon={WifiOffIcon}
-        title="Couldn't play this video"
-        text={`The download of ${name} stopped before it finished. Check the connection, then try again.`}
-        retry={retry}
-      />
-    </div>
+    <ReaderState
+      alert
+      icon={WifiOffIcon}
+      title="Couldn't play this video"
+      text={`The download of ${name} stopped before it finished. Check the connection, then try again.`}
+      retry={retry}
+    />
   );
 }
 
@@ -136,7 +134,7 @@ export function Picture({
 
 function Unavailable() {
   return (
-    <Empty>
+    <Empty fill>
       Can’t preview this format on this device. Use the file menu to save a
       copy.
     </Empty>

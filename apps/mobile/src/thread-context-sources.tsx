@@ -95,9 +95,7 @@ export function ContextReadout({
         {status}
       </div>
       {part === "preceding" && emptyEarlier(data) ? (
-        <div className="ctx-zero">
-          <EmptyList icon={HistoryIcon} title="No earlier messages" />
-        </div>
+        <EmptyList fill icon={HistoryIcon} title="No earlier messages" />
       ) : (
         children
       )}

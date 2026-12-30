@@ -471,6 +471,7 @@ export function Activity() {
           !list.isFetchNextPageError &&
           (!list.data || ui.connection !== "offline") ? (
           <LoadError
+            fill
             title="Couldn’t load activity."
             error={list.error}
             retry={list.refetch}
@@ -488,6 +489,7 @@ export function Activity() {
               !list.hasNextPage &&
               (filter === "unread" ? (
                 <EmptyList
+                  fill
                   icon={CheckCheckIcon}
                   title="You’re all caught up"
                   action={
@@ -503,7 +505,9 @@ export function Activity() {
                   New mentions, replies and assignments show up here.
                 </EmptyList>
               ) : (
-                <Empty icon={BellIcon}>No notifications yet.</Empty>
+                <Empty fill icon={BellIcon}>
+                  No notifications yet.
+                </Empty>
               ))}
             <NextPage label="Loading earlier activity" query={list} />
           </>
@@ -1094,6 +1098,7 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
         !list.isFetchNextPageError &&
         (!list.data || ui.connection !== "offline") ? (
         <LoadError
+          fill
           title={
             feed === "Sent"
               ? "Couldn’t load sent messages."
@@ -1119,6 +1124,7 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
             !list.hasNextPage &&
             (feed === "Later" ? (
               <EmptyList
+                fill
                 icon={completed ? CircleCheckIcon : BookmarkIcon}
                 title={completed ? "Nothing completed yet" : "Nothing saved"}
               >
@@ -1127,8 +1133,8 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
                   : "Long-press a message and choose Save for later."}
               </EmptyList>
             ) : feed === "Sent" ? (
-              <Empty icon={SendIcon}>
-                No sent messages.
+              <Empty fill icon={SendIcon}>
+                <span>No sent messages.</span>
                 {place && (
                   <button
                     type="button"
@@ -1140,7 +1146,7 @@ export function Feed({ feed }: { feed: "Threads" | "Sent" | "Later" }) {
                 )}
               </Empty>
             ) : (
-              <Empty icon={MessagesSquareIcon}>
+              <Empty fill icon={MessagesSquareIcon}>
                 {filter === "unread"
                   ? "You’re all caught up."
                   : "Threads you follow will appear here."}
@@ -1344,6 +1350,7 @@ export function Issues({ projectId }: { projectId?: string }) {
         <Loading />
       ) : list.isError && !list.isFetchNextPageError ? (
         <LoadError
+          fill
           title="Couldn’t load issues."
           error={list.error}
           retry={list.refetch}
@@ -1384,6 +1391,7 @@ export function Issues({ projectId }: { projectId?: string }) {
             !list.hasNextPage &&
             (status === "open" ? (
               <EmptyList
+                fill
                 icon={CircleCheckIcon}
                 title={
                   projectId
@@ -1396,6 +1404,7 @@ export function Issues({ projectId }: { projectId?: string }) {
               </EmptyList>
             ) : (
               <EmptyList
+                fill
                 icon={ListTodoIcon}
                 title={
                   status === "all"
@@ -2271,6 +2280,7 @@ export function Search({
       {!searching ? (
         tooLong ? (
           <EmptyList
+            fill
             icon={SearchIcon}
             title={`Use up to ${searchQueryLimit} characters.`}
           />
@@ -2306,7 +2316,9 @@ export function Search({
             ))}
           </>
         ) : (
-          <p className="scope-hint">Search messages, channels and people.</p>
+          <p className="scope-hint" data-fill>
+            <span>Search messages, channels and people.</span>
+          </p>
         )
       ) : !valid || active.isPending ? (
         <div aria-busy="true">
@@ -2336,6 +2348,7 @@ export function Search({
           !(results.error instanceof RequestError)
         ) ? (
         <LoadError
+          fill
           title="Couldn’t search."
           error={active.error}
           retry={() => active.refetch()}
@@ -2344,6 +2357,7 @@ export function Search({
         <section className="search-results" aria-label="Results">
           {noMatches && (
             <EmptyList
+              fill
               icon={SearchIcon}
               title={`No ${section === "threads" ? "messages" : section} match “${query}”`}
               action={
@@ -2466,6 +2480,7 @@ export function Search({
               )}
               {people.isError && !members && (
                 <Problem
+                  fill={!channels.data?.results.length && !groups.length}
                   error={people.error}
                   retry={() => void people.refetch()}
                 />

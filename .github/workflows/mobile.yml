@@ -92,20 +92,24 @@ jobs:
             apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @work-system/mobile run build
-      - name: Test Firebase messaging with local fixtures
-        run: bash apps/mobile/scripts/check-fcm.sh
-      - name: Build both Android variants
+      - name: Test Firebase messaging and build both Android variants
         working-directory: apps/mobile/android
         shell: bash
         run: |
-          tasks=(:app:testDebugUnitTest :app:assembleDebug :app:bundleRelease)
-          log="$RUNNER_TEMP/android-build.log"
-          if ! ./gradlew --no-daemon "${tasks[@]}" 2>&1 | tee "$log"; then
-            # Only retry rate-limited artifact downloads on a cold runner.
-            grep -Eq 'Could not (GET|HEAD).*Received status code 429' "$log" || exit 1
+          set -o pipefail
+          # The first Gradle invocation can fetch the pinned Robolectric SDKs.
+          # Retry only a rate-limited artifact request and only once per command.
+          with_download_retry() {
+            local log="$RUNNER_TEMP/android-build.log"
+            if "$@" 2>&1 | tee "$log"; then
+              return 0
+            fi
+            grep -Eq 'Could not (GET|HEAD).*Received status code 429' "$log" || return 1
             sleep 30
-            ./gradlew --no-daemon "${tasks[@]}"
-          fi
+            "$@"
+          }
+          with_download_retry bash ../scripts/check-fcm.sh
+          with_download_retry ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:bundleRelease
           unzip -t app/build/outputs/apk/debug/app-debug.apk assets/notices.txt
           unzip -t app/build/outputs/bundle/release/app-release.aab base/assets/notices.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

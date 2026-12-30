@@ -649,6 +649,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
     >
       {denied ? (
         <DataState
+          center
           alert
           icon={LockIcon}
           title="You don't have access to this table"
@@ -662,6 +663,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
         />
       ) : accessError || info.isError ? (
         <DataFailure
+          center
           noun="this table"
           error={accessError ?? info.error}
           retry={refresh}
@@ -675,7 +677,9 @@ export function TableScreen({ route }: { route: TableRoute }) {
       ) : tab === "structure" ? (
         <Structure info={info.data} route={route} />
       ) : missingKey ? (
-        <p role="alert">This row is no longer available.</p>
+        <p role="alert" data-fill>
+          This row is no longer available.
+        </p>
       ) : (
         <Grid
           name={route.table}
@@ -692,7 +696,12 @@ export function TableScreen({ route }: { route: TableRoute }) {
           open={open}
         >
           {rows.isError ? (
-            <DataFailure noun="this table" error={rows.error} retry={refresh} />
+            <DataFailure
+              center={!list.length}
+              noun="this table"
+              error={rows.error}
+              retry={refresh}
+            />
           ) : (
             rows.isSuccess &&
             (list.length ? (
@@ -721,6 +730,7 @@ export function TableScreen({ route }: { route: TableRoute }) {
               </div>
             ) : filters.length || entityLink ? (
               <DataState
+                center
                 icon={FunnelIcon}
                 title="No rows match these filters"
                 action={
@@ -734,9 +744,12 @@ export function TableScreen({ route }: { route: TableRoute }) {
                 }
               />
             ) : target ? (
-              <p role="alert">This row is no longer available.</p>
+              <p role="alert" data-fill>
+                This row is no longer available.
+              </p>
             ) : (
               <DataState
+                center
                 icon={Table2Icon}
                 title="This table has no rows"
                 text="Rows added on desktop or by an agent appear here."

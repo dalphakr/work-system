@@ -76,6 +76,7 @@ import {
   ResolveDialog,
 } from "./dialogs";
 import { useBranchPull, useLinkRepository } from "./links";
+import { PanelLoad, PanelMessage } from "./panel-state";
 import {
   type Change,
   type Repository,
@@ -147,18 +148,12 @@ function RepositoryPage(p: ScreenProps) {
     retry: false,
   });
   if (!z.uuid().safeParse(projectId).success)
-    return (
-      <p role="alert" className="p-4">
-        Choose a project in Files.
-      </p>
-    );
-  if (access.isError)
-    return <Failure error={access.error} retry={() => void access.refetch()} />;
+    return <PanelMessage role="alert" message="Choose a project in Files." />;
   if (!access.isSuccess || access.data.id !== projectId)
     return (
-      <p role="status" className="p-4">
-        Loading project…
-      </p>
+      <PanelLoad key={projectId} query={access}>
+        <PanelMessage role="status" message="Loading project…" />
+      </PanelLoad>
     );
   return <Checkout p={p} project={access.data} key={access.data.repository} />;
 }
@@ -216,21 +211,21 @@ function Checkout({ p, project }: { p: ScreenProps; project: Project }) {
       ].includes(error.code)
     )
       return (
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 p-4 text-sm">
-          <p>{error.message}</p>
+        <PanelMessage message={error.message}>
           <Button onClick={() => void link()}>
             <FolderOpen />
             Link local folder…
           </Button>
-        </div>
+        </PanelMessage>
       );
-    return <Failure error={error} retry={() => void status.refetch()} />;
   }
   if (!status.isSuccess || !status.isFetchedAfterMount)
     return (
-      <p role="status" className="p-4">
-        Reading working copy…
-      </p>
+      <PanelLoad key={project.id} query={status}>
+        <p role="status" className="p-4">
+          Reading working copy…
+        </p>
+      </PanelLoad>
     );
   return (
     <Workspace

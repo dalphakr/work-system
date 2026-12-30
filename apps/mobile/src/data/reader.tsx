@@ -240,7 +240,7 @@ export function DataState({
   return (
     <div
       className="dr-state"
-      data-center={center || undefined}
+      data-fill={center || undefined}
       role={alert ? "alert" : "status"}
     >
       <Icon aria-hidden size={24} strokeWidth={1.75} />
@@ -323,7 +323,8 @@ export function DataFailure({
   center?: boolean;
 }) {
   const offline = !(error instanceof RequestError) || error.status === 0;
-  if (unavailable(error)) return <Problem error={error} retry={retry} />;
+  if (unavailable(error))
+    return <Problem fill={center} error={error} retry={retry} />;
   return (
     <DataState
       alert

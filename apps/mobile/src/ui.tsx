@@ -185,13 +185,15 @@ export function Loading({ label = "Loading…" }: { label?: string }) {
 export function Problem({
   error,
   retry,
+  fill,
 }: {
   error: unknown;
   retry?: () => void;
+  fill?: boolean;
 }) {
   if (!error) return null;
   return (
-    <div role="alert" className="m-problem">
+    <div role="alert" className="m-problem" data-fill={fill || undefined}>
       <CircleAlertIcon aria-hidden size={16} />
       <span>{messageOf(error)}</span>
       {retry && (
@@ -206,6 +208,7 @@ export function State({
   query,
   children,
   empty,
+  fill,
 }: {
   query: {
     isPending: boolean;
@@ -215,23 +218,36 @@ export function State({
   };
   children?: ReactNode;
   empty?: string | false;
+  fill?: boolean;
 }) {
   if (query.isPending) return <Loading />;
   if (query.isError)
-    return <Problem error={query.error} retry={() => void query.refetch()} />;
-  return empty ? <Empty>{empty}</Empty> : children;
+    return (
+      <Problem
+        fill={fill}
+        error={query.error}
+        retry={() => void query.refetch()}
+      />
+    );
+  return empty ? <Empty fill={fill}>{empty}</Empty> : children;
 }
 export function Empty({
   children,
   icon: Icon,
+  fill,
 }: {
   children: ReactNode;
   icon?: LucideIcon;
+  fill?: boolean;
 }) {
   return (
-    <div className="m-empty">
+    <div className="m-empty" data-fill={fill || undefined}>
       {Icon && <Icon size={25} />}
-      {children}
+      {fill && typeof children === "string" ? (
+        <span>{children}</span>
+      ) : (
+        children
+      )}
     </div>
   );
 }

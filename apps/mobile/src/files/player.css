@@ -60,15 +60,6 @@
 .fr-reset svg {
   color: var(--m-ink-2);
 }
-.fr-media-failure {
-  display: grid;
-  align-items: center;
-  min-height: 100%;
-  padding-bottom: 48px;
-}
-.fr-media-failure .fr-state {
-  padding-block: 24px;
-}
 .fr-surface {
   position: absolute;
   inset: 0;

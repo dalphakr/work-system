@@ -342,11 +342,6 @@
 :root[data-apple] .m-pdf-port:has(~ .fr-dock) {
   mask-image: linear-gradient(to top, transparent 0, black 16px);
 }
-.fr-pdf-damaged {
-  flex: 1;
-  justify-content: center;
-  padding-block: 32px calc(72px + var(--bottom));
-}
 .fr-password {
   padding: 48px 24px calc(40px + var(--bottom));
   display: grid;
