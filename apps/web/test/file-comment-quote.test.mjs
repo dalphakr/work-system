@@ -271,6 +271,20 @@ test("trusted click and shortcut evidence match partial, mixed and repeated text
   assert.deepEqual(evidence(null), expected(""));
 });
 
+test("native line breaks around a chip survive without accepting other differences", (t) => {
+  const { root, evidence } = guest(
+    t,
+    '<p>Alpha <button data-markdown-host-target="thread://t">Title</button><br>Beta</p>',
+    { visibleText: "Alpha Title\nBeta" },
+  );
+  const p = root.querySelector("p");
+  const range = select(p.firstChild, 0, p.lastChild, 4);
+  assert.equal(range.toString(), "Alpha TitleBeta");
+  const view = documentText(root, "Alpha [ref](thread://t)\nBeta");
+  assert.equal(view.selection(range).quote, "Alpha …\nBeta");
+  assert.deepEqual(evidence(range), expected("Alpha …\nBeta"));
+});
+
 test("package overrides and synthetic events cannot supply comment evidence", (t) => {
   const { root, w, evidence } = guest(
     t,
@@ -298,7 +312,7 @@ test("ambiguous native selections supply no text evidence", (t) => {
   const { root, evidence } = guest(
     t,
     '<p>Keep <button data-markdown-host-target="thread://id">Title</button>.</p>',
-    { visibleText: "Different Title." },
+    { visibleText: "Keep Title\n ." },
   );
   const p = root.querySelector("p");
   assert.deepEqual(

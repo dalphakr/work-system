@@ -278,14 +278,28 @@
       return false;
     }
   }
+  // Selection includes line feeds for visual breaks such as <br>. Every
+  // Range character must still match in order, including literal whitespace.
+  function selectedPositions(raw, text) {
+    const positions = { __proto__: null };
+    let at = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (at < raw.length && text[i] === raw[at]) positions[at++] = i;
+      else if (text[i] !== "\n") return;
+    }
+    if (at === raw.length) return positions;
+  }
   function commentQuote() {
     const active = selection();
     const text = (active && selectedText(active)) || "";
     if (!blockFile || !text) return text;
+    // Bound the offset map even when hidden titles dwarf the saved excerpt.
+    if (text.length > 65_536) return "";
     if (get(rangeCount, active, []) !== 1) return "";
     const range = caretRange(active, 0);
     const chips = queryAll("button[data-markdown-host-target]");
     const count = get(listLength, chips, []);
+    let raw, positions;
     let offset = 0;
     let quote = "";
     for (let i = 0; i < count; i++) {
@@ -293,17 +307,25 @@
       if (!get(intersects, range, [chip])) continue;
       const target = get(attribute, chip, ["data-markdown-host-target"]);
       if (!target || !conversationTarget(target)) continue;
-      // Range text can include content absent from the visible selection.
-      // Only use DOM offsets when they describe exactly the selected text.
-      if (!offset && get(rangeText, range, []) !== text) return "";
+      if (raw === undefined) {
+        raw = get(rangeText, range, []);
+        if (raw !== text) {
+          positions = selectedPositions(raw, text);
+          if (!positions) return "";
+        }
+      }
       const before = get(copyRange, range, []);
       const after = get(copyRange, range, []);
       get(endBefore, before, [chip]);
       get(startAfter, after, [chip]);
-      const start = get(rangeText, before, []).length;
-      const end = text.length - get(rangeText, after, []).length;
-      if (start === end) continue;
-      if (start < offset || end < start) return "";
+      const from = get(rangeText, before, []).length;
+      const to = raw.length - get(rangeText, after, []).length;
+      if (from === to) continue;
+      if (to < from) return "";
+      // Map the first and last selected characters so adjacent breaks survive.
+      const start = positions ? positions[from] : from;
+      const end = positions ? positions[to - 1] + 1 : to;
+      if (start < offset) return "";
       quote += `${get(slice, text, [offset, start])}…`;
       offset = end;
     }
