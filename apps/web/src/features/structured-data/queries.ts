@@ -11,6 +11,7 @@ import {
 } from "@work-system/protocol/rdb-structure";
 import type { ScreenProps, SidebarProps } from "../../feature";
 import { branchTableName } from "./branch-names";
+import { readWorkspaceCatalog } from "./catalog-read";
 import { findCreatedTable } from "./created-table";
 import { listVisibleDatabases } from "./database-list";
 import type { Change } from "./device-edits";
@@ -27,7 +28,9 @@ export function useDatabases(p: QueryProps) {
     queryKey: databaseListKey(p.session),
     queryFn: ({ signal }) =>
       listVisibleDatabases((input) =>
-        p.command(rdbCommands.list, input, signal),
+        readWorkspaceCatalog(signal, () =>
+          p.command(rdbCommands.list, input, signal),
+        ),
       ),
   });
 }
@@ -195,7 +198,11 @@ export function useTableDescription(
     queryKey: tableDescriptionKey(p.session, rdb, schema, table),
     queryFn: ({ signal }) => {
       if (!rdb || !schema || !table) throw new Error("Missing table");
-      return p.command(tableCommands.describe, { rdb, schema, table }, signal);
+      const read = () =>
+        p.command(tableCommands.describe, { rdb, schema, table }, signal);
+      return rdb === p.session.workspace.id || rdb === "workspace"
+        ? readWorkspaceCatalog(signal, read)
+        : read();
     },
     enabled: enabled && !!rdb && !!schema && !!table,
     staleTime: catalogLifetime,

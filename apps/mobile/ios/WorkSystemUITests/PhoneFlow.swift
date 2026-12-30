@@ -218,12 +218,11 @@ private final class Phone {
             RunLoop.current.run(until:Date(timeIntervalSinceNow:0.6))
             field.coordinate(withNormalizedOffset:fieldAnchor).tap()
             RunLoop.current.run(until:Date(timeIntervalSinceNow:0.7))
+            wait(keyboard, "Sign-in keyboard")
             field.typeText(password)
-            let formReady = Date(timeIntervalSinceNow: 10)
-            while (field.value as? String ?? "").isEmpty && Date()<formReady {
-                RunLoop.current.run(until:Date(timeIntervalSinceNow:0.25))
-            }
-            XCTAssertFalse((field.value as? String ?? "").isEmpty,"Test password present before submitting")
+            // WebKit may withhold the secure field's accessibility value.
+            // The form enables submission only when both fields have input.
+            let submit = web.buttons["Sign in"].firstMatch
             RunLoop.current.run(until:Date(timeIntervalSinceNow:1.0))
             // On short screens, WebKit's accessory may obscure most of the
             // submit button while the password keyboard is appearing.
@@ -232,8 +231,11 @@ private final class Phone {
                 done.tap()
                 _ = keyboard.waitForNonExistence(timeout:6)
             }
-            RunLoop.current.run(until:Date(timeIntervalSinceNow:1.2))
-            exact("Sign in")
+            wait(submit, "Sign in action")
+            XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: 15),
+                          "The sign-in form must be complete before submission")
+            XCTAssertTrue(submit.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            submit.tap()
             if !alternate {
                 wait(workspace, "Home menu while channel lists load")
                 wait(button("Threads"), "Threads during startup")

@@ -1,8 +1,8 @@
 import { infiniteQueryOptions, type QueryKey } from "@tanstack/react-query";
 import { tableCommands } from "@work-system/protocol/rdb-structure";
-import { CommandError, serverUnreachable } from "../../api";
+import { CommandError } from "../../api";
 import type { ScreenProps, Session } from "../../feature";
-import { isIPad } from "../../ipad/platform";
+import { interruptedTabletRead } from "./catalog-read";
 
 export function tablePreferencesKey(
   session: Session,
@@ -25,18 +25,7 @@ export function retryTableRead(
   error: unknown,
   external = false,
 ) {
-  // A shared link can start reading a new workspace view while WebKit
-  // retires the previous connection. Only replay a lost local table read.
-  if (
-    isIPad() &&
-    !external &&
-    failures === 0 &&
-    navigator.onLine &&
-    error instanceof CommandError &&
-    serverUnreachable(error) &&
-    (error.status === 0 || error.status === 503)
-  )
-    return true;
+  if (!external && failures === 0 && interruptedTabletRead(error)) return true;
   return (
     failures < 2 &&
     error instanceof CommandError &&
