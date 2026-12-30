@@ -354,18 +354,25 @@ private final class Phone {
         func checkpoint(_ step: String) async throws -> Int {
             let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
             guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
-            var request = URLRequest(url: url, timeoutInterval: 20)
+            let timeout: TimeInterval = step == "readyForPermission" ? 85 : 20
+            var request = URLRequest(url: url, timeoutInterval: timeout)
             request.httpMethod = "POST"
             request.setValue("alert", forHTTPHeaderField: "X-XCTest")
             let (_, response) = try await URLSession.shared.data(for: request)
             return try XCTUnwrap(response as? HTTPURLResponse).statusCode
         }
 
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
         let armed = try await checkpoint("arm")
         if armed == 204 { return } // Outside the dedicated CI suite.
         XCTAssertEqual(armed, 200)
-        app.terminate()
         app.launch()
+        let checked = try await checkpoint("readyForPermission")
+        guard checked == 200 else {
+            capture("Missing authenticated notification support check")
+            return XCTFail("The restored app did not check notification support")
+        }
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let prompt = board.alerts.firstMatch
         let allow = prompt.buttons["Allow"].firstMatch
@@ -378,8 +385,6 @@ private final class Phone {
         guard text.contains("Work System"), text.localizedCaseInsensitiveContains("notification") else {
             return XCTFail("Unexpected permission prompt")
         }
-        let checked = try await checkpoint("permission")
-        XCTAssertEqual(checked, 200)
         allow.tap()
         XCTAssertTrue(prompt.waitForNonExistence(timeout: 10))
         app.terminate()
@@ -599,6 +604,9 @@ final class PhoneFlow: XCTestCase {
     func test03Home() throws {
         let p = Phone(self)
         try p.launch()
+        // The native title is ready before the restored channel list. Let
+        // WebKit replace its placeholders before tapping the first feed.
+        p.wait(p.web.buttons["More for Dashboard"].firstMatch, "Restored home directory")
         for (name, label) in [("17-following", "Threads"), ("18-sent", "Sent"), ("19-later", "Later"), ("20-issues", "My issues")] {
             p.tap(label)
             if label == "Threads" {

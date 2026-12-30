@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 
 // One-shot XCTest checkpoints on the disposable loopback workspace. Only
 // simulator.sh knows the newly created device. Never target "booted".
@@ -20,15 +21,15 @@ export function simulatorAlert(server, registry) {
     throw Error("Expected a dedicated alert simulator");
 
   function once(step, action) {
-    server.beforeNextCommand(`simulator.${step}`, (request) => {
+    server.beforeNextCommand(`simulator.${step}`, async (request) => {
       if (
         request.method !== "POST" ||
         request.headers.get("X-XCTest") !== "alert"
       )
         return new Response(null, { status: 403 });
       if (!enabled) return new Response(null, { status: 204 });
-      action();
-      return new Response(null, { status: 200 });
+      const status = await action();
+      return new Response(null, { status: status ?? 200 });
     });
   }
   once("arm", () => {
@@ -36,7 +37,8 @@ export function simulatorAlert(server, registry) {
     // is no delivery provider and push.register remains unavailable.
     const status = registry.commands.get("push.status");
     const original = status.run;
-    let checked = false;
+    const checked = Promise.withResolvers();
+    const start = Date.now();
     status.run = async (input, context) => {
       const result = await original(input, context);
       if (
@@ -44,13 +46,18 @@ export function simulatorAlert(server, registry) {
         input.platform !== (phone ? "iphone" : "ipad")
       )
         return result;
-      if (!checked)
-        console.log("Authenticated simulator notification support check");
-      checked = true;
+      checked.resolve(Date.now() - start);
       return { available: true };
     };
-    once("permission", () => {
-      if (!checked) throw Error("Missing authenticated sandbox support check");
+    // The app restores its session before requesting system permission.
+    // Wait here without polling SpringBoard during cold WebKit startup.
+    once("readyForPermission", async () => {
+      const elapsed = await Promise.race([
+        checked.promise,
+        delay(75_000, null, { ref: false }),
+      ]);
+      if (elapsed === null) return 504;
+      console.log("Authenticated notification support check in ms", elapsed);
       once("alert", () => {
         const bundle = phone
           ? "app.work-system.mobile"
