@@ -40,13 +40,30 @@ enum WorkspaceAddress {
 private struct Registration: Codable {
     let origin: String
     var cookie: String
-    private static let query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "app.work-system.mobile") + ".session",
-        kSecAttrAccount as String: "workspace",
-    ]
+    var push: PushRecord?
 
-    static func restore() throws -> Registration? {
+    @MainActor func persist(to store: SessionStorage) throws {
+        try store.save(JSONEncoder().encode(self))
+    }
+}
+
+@MainActor
+protocol SessionStorage {
+    func load() throws -> Data?
+    func save(_ data: Data) throws
+    func remove() throws
+}
+
+private struct DeviceSessionStorage: SessionStorage {
+    private var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "app.work-system.mobile") + ".session",
+            kSecAttrAccount as String: "workspace",
+        ]
+    }
+
+    func load() throws -> Data? {
         guard UserDefaults.standard.bool(forKey: "registered") else { return nil }
         var search = query
         search[kSecReturnData as String] = true
@@ -54,26 +71,23 @@ private struct Registration: Codable {
         let result = SecItemCopyMatching(search as CFDictionary, &item)
         if result == errSecItemNotFound { return nil }
         guard result == errSecSuccess, let data = item as? Data else { throw MobileError.unavailable }
-        let value = try JSONDecoder().decode(Registration.self, from: data)
-        _ = try WorkspaceAddress.check(value.origin, localConfirmed: true)
-        return value
+        return data
     }
 
-    func persist() throws {
-        let data = try JSONEncoder().encode(self)
+    func save(_ data: Data) throws {
         let fields: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
-        var status = SecItemUpdate(Self.query as CFDictionary, fields as CFDictionary)
+        var status = SecItemUpdate(query as CFDictionary, fields as CFDictionary)
         if status == errSecItemNotFound {
-            status = SecItemAdd(Self.query.merging(fields) { _, new in new } as CFDictionary, nil)
+            status = SecItemAdd(query.merging(fields) { _, new in new } as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw MobileError.unavailable }
         UserDefaults.standard.set(true, forKey: "registered")
     }
 
-    static func remove() throws {
+    func remove() throws {
         UserDefaults.standard.removeObject(forKey: "registered")
         let result = SecItemDelete(query as CFDictionary)
         guard result == errSecSuccess || result == errSecItemNotFound else { throw MobileError.unavailable }
@@ -163,6 +177,22 @@ private final class MediaTransfer {
 
 @MainActor
 final class WorkspaceSession {
+    // The phone has a single workspace scene. Retain cold taps even while
+    // there is no web view, including a scene or WebKit process restart.
+    static let shared = WorkspaceSession(
+        device: ApplePush.shared, storage: DeviceSessionStorage(), config: .ephemeral,
+        commandsURL: Bundle.main.url(forResource: "commands", withExtension: "json", subdirectory: "dist")
+    )
+    private let device: PushDevice
+    private let storage: SessionStorage
+    lazy var push = PhonePush(device: device, store: { [weak self] record in
+        guard let self, var current = self.registration, !current.cookie.isEmpty,
+              record == nil || record?.account.origin == current.origin else { throw MobileError.staleSession }
+        current.push = record
+        try current.persist(to: self.storage)
+        self.registration = current
+    }, changed: { [weak self] in self?.emit?(["event": "pushChanged"]) })
+
     private let commands: Set<String>
     private var registration: Registration?
     private var generation = 0
@@ -171,29 +201,43 @@ final class WorkspaceSession {
     private let transport: URLSession
     var emit: (([String: Any]) -> Void)?
 
-    init() {
-        let config = URLSessionConfiguration.ephemeral
+    init(device: PushDevice, storage: SessionStorage, config: URLSessionConfiguration, commandsURL: URL?) {
+        self.device = device
+        self.storage = storage
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
         config.timeoutIntervalForRequest = 75
         transport = URLSession(configuration: config, delegate: TransportDelegate(), delegateQueue: nil)
-        if let path = Bundle.main.url(forResource: "commands", withExtension: "json", subdirectory: "dist"),
+        if let path = commandsURL,
            let data = try? Data(contentsOf: path),
            let names = try? JSONDecoder().decode([String].self, from: data) {
             commands = Set(names)
         } else { commands = [] }
     }
 
+    private func pushEndpoint() -> PushEndpoint? {
+        guard let current = registration, !current.cookie.isEmpty,
+              let base = try? request(current.origin, path: "/api/commands/") else { return nil }
+        return PushEndpoint(transport: transport, base: base)
+    }
+
+    private func endPushSession() {
+        push.reset(saved: registration?.push, server: pushEndpoint())
+        registration?.push = nil
+    }
+
     private func clear() throws {
+        endPushSession()
         disconnect()
         generation += 1
         registration = nil
-        try Registration.remove()
+        try storage.remove()
     }
 
     func disconnect() {
+        push.forgetView()
         stop()
         transfers.removeAll()
     }
@@ -231,6 +275,7 @@ final class WorkspaceSession {
             Task { @MainActor in
                 guard let self, let ws, self.socket === ws else { return }
                 if error == nil {
+                    self.push.reconnected()
                     self.emit?(["event": "online", "stream": id])
                 } else {
                     self.stop()
@@ -310,17 +355,26 @@ final class WorkspaceSession {
         let origin = args["origin"] as? String ?? ""
         switch op {
         case "restore":
-            registration = try Registration.restore()
+            let restored = try storage.load().map { try JSONDecoder().decode(Registration.self, from: $0) }
+            if let restored { _ = try WorkspaceAddress.check(restored.origin, localConfirmed: true) }
+            if let previous = registration,
+               previous.origin != restored?.origin || previous.cookie != restored?.cookie {
+                endPushSession()
+                generation += 1
+            }
+            registration = restored
             return ["platform": "ios", "origin": registration?.origin as Any? ?? NSNull()] as [String: Any]
         case "bind":
             _ = try WorkspaceAddress.check(origin, localConfirmed: args["localConfirmed"] as? Bool ?? false)
             if origin != registration?.origin {
                 try clear()
                 let current = Registration(origin: origin, cookie: "")
-                try current.persist()
+                try current.persist(to: storage)
                 registration = current
             }
             return true
+        case "pushSync", "pushVisible", "pushSettings", "pushOpen", "pushAck", "pushDelivered", "pushRemove":
+            return try await push.perform(op, args)
         case "homeRowsKey":
             guard let current = registration, current.origin == origin, !current.cookie.isEmpty,
                   let workspace = args["workspace"] as? String, !workspace.isEmpty,
@@ -344,7 +398,6 @@ final class WorkspaceSession {
         default: throw MobileError.unavailable
         }
 
-        let start = generation
         var message: URLRequest
         if op == "avatar" {
             guard let path = args["path"] as? String,
@@ -353,7 +406,7 @@ final class WorkspaceSession {
             }
             message = try request(origin, path: path)
         } else {
-            guard let name = args["name"] as? String, commands.contains(name),
+            guard let name = args["name"] as? String, !name.hasPrefix("push."), commands.contains(name),
                   let body = args["body"] as? [String: Any] else { throw MobileError.unavailable }
             if name == "thread.create" {
                 guard let visibility = body["visibility"] as? String,
@@ -382,6 +435,14 @@ final class WorkspaceSession {
             message.setValue("application/json", forHTTPHeaderField: "Content-Type")
             message.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
+        let command = op == "command" ? args["name"] as? String : nil
+        if command == "auth.signOut" {
+            // Capture the old cookie before sign-out can expire or replace it.
+            generation += 1
+            endPushSession()
+            try? registration?.persist(to: storage)
+        }
+        let start = generation
         let data: Data
         let result: URLResponse
         do {
@@ -407,14 +468,31 @@ final class WorkspaceSession {
             }
             return "data:image/webp;base64," + data.base64EncodedString()
         }
+        if response.statusCode == 401 && command != "auth.signIn" && registration?.cookie.isEmpty == false {
+            endPushSession()
+            try? registration?.persist(to: storage)
+        }
         let resultBody = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
         if (200...299).contains(response.statusCode), let url = message.url,
            let header = response.value(forHTTPHeaderField: "Set-Cookie") {
             let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: url)
             for cookie in cookies where cookie.name.range(of: #"^(?:__Secure-)?ws-[a-f0-9]{10}\.session_token$"#, options: .regularExpression) != nil {
                 guard !cookie.isSecure || url.scheme == "https" else { continue }
-                registration?.cookie = cookie.expiresDate.map({$0 <= Date()}) == true ? "" : cookie.name + "=" + cookie.value
-                try registration?.persist()
+                let next = cookie.expiresDate.map({$0 <= Date()}) == true ? "" : cookie.name + "=" + cookie.value
+                if registration?.cookie != next {
+                    generation += 1
+                    endPushSession()
+                    registration?.cookie = next
+                }
+                try registration?.persist(to: storage)
+            }
+        }
+        if command == "me.get", (200...299).contains(response.statusCode), let endpoint = pushEndpoint() {
+            if let identity = PushAccount(origin: origin, session: resultBody) {
+                push.authenticate(identity, saved: registration?.push, server: endpoint)
+            } else {
+                endPushSession()
+                try? registration?.persist(to: storage)
             }
         }
         return ["status": response.statusCode, "body": resultBody] as [String: Any]

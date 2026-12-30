@@ -75,6 +75,8 @@ import {
   rootNavigation,
   type Tab,
 } from "./navigation";
+import { usePhonePush } from "./push";
+import { usePushActivation } from "./push-open";
 import { ThreadContext } from "./thread-context";
 import { ChannelScreen, ThreadDetail } from "./timeline";
 import {
@@ -533,8 +535,10 @@ function Phone({
     }
     navigate((v) => ({ ...v, tab }));
   }
+  const pushAlerts = usePhonePush(api, me);
   const ui: WorkspaceUI = {
     ...appearance,
+    pushAlerts,
     api,
     me,
     connection,
@@ -600,6 +604,7 @@ function Phone({
       });
     },
   };
+  usePushActivation(ui, sheets.length > 0 || leaving.current);
   return (
     <WorkspaceContext.Provider value={ui}>
       {appleUI && <SystemTabs root={hasTabs} overlay={sheets.length > 0} />}

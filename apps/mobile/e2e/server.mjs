@@ -34,6 +34,10 @@ const server = await listenToCommands(
   registry,
   secret,
 );
+if (process.env.MOBILE_SIMULATOR_ID || process.env.PAD_SIMULATOR_ID) {
+  const { simulatorAlert } = await import("./simulator-alert.mjs");
+  simulatorAlert(server, registry);
+}
 // Record completion at the server, since the viewer can keep showing a cached
 // page or playback position while a conditional refresh is still in flight.
 server.server.on("request", (req, response) => {

@@ -17,6 +17,7 @@ export * from "./metrics.ts";
 export * from "./original-row-witness.ts";
 export * from "./plugin-sql-directory.ts";
 export * from "./project-directory.ts";
+export * from "./push.ts";
 export * from "./reference-anchors.ts";
 export * from "./session-registration.ts";
 export * from "./table-comments.ts";

@@ -4,7 +4,7 @@ import WebKit
 
 // Mirrors notification-preferences.ts. Only an absent record means defaults.
 // A missing snapshot, malformed preference or inaccessible store fails closed.
-struct NoticePreferences: Codable {
+struct NoticePreferences: Codable, Equatable {
     let pauseUntil: Int64
     let quietHours: Bool
     let quietStart: String
@@ -49,7 +49,7 @@ struct NoticeBanner {
 
 // Read only the server's permission-filtered summary. Never derive a preview
 // from raw Markdown, an attachment, or a cached thread.
-private struct UnreadNotice: Decodable {
+struct UnreadNotice: Decodable {
     struct Post: Decodable { let isPrivate: Bool; let deletedAt: String? }
     struct Actor: Decodable {
         struct CloudAgent: Decodable { let id: String }
@@ -135,15 +135,20 @@ struct NoticeReceipts {
 }
 
 extension PadRegistration {
-    var noticeAccount: String? {
-        guard signedIn, let account,
+    var noticeAccount: String? { signedIn ? noticeIdentity : nil }
+
+    private var noticeIdentity: String? {
+        guard !cookie.isEmpty, let account,
               let bytes = try? padJSON([origin, account.workspaceId, account.memberId]) else { return nil }
         return digest(bytes)
     }
 
     // A subsequent sign-in by the same member cannot inherit an old task.
-    var noticeSession: String? {
-        guard let noticeAccount, let bytes = try? padJSON([noticeAccount, id.uuidString, cookie]) else { return nil }
+    var noticeSession: String? { signedIn ? noticeFingerprint : nil }
+
+    // An expired row can locate its old binding for removal, never for a read.
+    var noticeFingerprint: String? {
+        guard let noticeAccount = noticeIdentity, let bytes = try? padJSON([noticeAccount, id.uuidString, cookie]) else { return nil }
         return digest(bytes)
     }
 }
@@ -155,21 +160,26 @@ extension PadSession {
 
     // A cold launch rebuilds the web client's list of shown IDs from scratch.
     // Reconcile native deliveries without treating a partial page as proof of removal.
-    func reconcileMentions(account: String) async throws {
+    func reconcileMentions(account: String, binding: NoticeBinding?,
+                           received: @MainActor ([String]) -> Void) async throws {
         guard let row = active, row.noticeAccount == account, let token = row.noticeSession else { return }
         let center = UNUserNotificationCenter.current()
-        let delivered = await center.deliveredNotifications().compactMap { item -> String? in
-            let info = item.request.content.userInfo
-            guard info["account"] as? String == account, info["refreshed"] as? Bool == true else { return nil }
-            return info["noticeId"] as? String
+        let delivered = await center.deliveredNotifications().compactMap { item -> (String, String)? in
+            let request = item.request
+            let info = request.content.userInfo
+            let remote = request.trigger is UNPushNotificationTrigger
+            guard remote || info["refreshed"] as? Bool == true,
+                  let tap = NoticeTap(info, remote: remote), tap.matches(row, current: binding) else { return nil }
+            return (tap.id, request.identifier)
         }
-        guard !delivered.isEmpty else { return }
+        guard !delivered.isEmpty, permitsNotices(token), !Task.isCancelled else { return }
+        await received(delivered.map { $0.0 })
         let input = Data(#"{"filter":"unread","limit":100,"offset":0}"#.utf8)
         let bytes = try await noticeRead(token, command: "notification.list", input: input)
         let page = try JSONDecoder().decode([UnreadNotice].self, from: bytes)
-        guard page.count < 100 else { return }
+        guard page.count < 100, permitsNotices(token), !Task.isCancelled else { return }
         let ids = Set(page.map(\.id))
-        let removed = delivered.filter { !ids.contains($0) }.map { account + "." + $0 }
+        let removed = delivered.compactMap { ids.contains($0.0) ? nil : $0.1 }
         if !removed.isEmpty { center.removeDeliveredNotifications(withIdentifiers: removed) }
     }
 
@@ -199,9 +209,9 @@ extension UNNotificationSettings {
     }
 }
 
-@MainActor private extension NoticePreferences {
+@MainActor extension NoticePreferences {
     static func capture(in web: WKWebView, origin: String, member: PadAccount,
-                        receive: @escaping @MainActor (NoticePreferences) -> Void) {
+                        receive: @escaping @MainActor (NoticePreferences?) -> Void) {
         web.callAsyncJavaScript("""
             if (window.workSystemWorkspaces?.origin !== origin) return null;
             const scope = JSON.stringify([workspace, member]);
@@ -217,13 +227,13 @@ extension UNNotificationSettings {
             return raw === null ? false : raw;
             """, arguments: ["origin": origin, "workspace": member.workspaceId, "member": member.memberId],
             in: nil, in: .page) { result in
-                guard case .success(let value) = result else { return }
+                guard case .success(let value) = result else { receive(nil); return }
                 if let raw = value as? String,
                    let parsed = try? JSONDecoder().decode(Self.self, from: Data(raw.utf8)), parsed.valid {
                     receive(parsed)
                 } else if value as? Bool == false {
                     receive(.defaults)
-                }
+                } else { receive(nil) }
             }
     }
 }
@@ -254,10 +264,11 @@ import UIKit
         guard registered, UIApplication.shared.backgroundRefreshStatus == .available,
               let web = owner.browser, owner.allows(web.url), !web.isLoading,
               let row = try? PadVault.load().active, row.noticeAccount == account,
-              let session = row.noticeSession, let member = row.account else { return }
+              let session = row.noticeSession, let member = row.account,
+              !TabletNotices.shared.push.ownsBackground(session) else { return }
         let revision = generation
         NoticePreferences.capture(in: web, origin: row.origin, member: member) { [weak owner, weak web] device in
-            guard self.generation == revision, let web, owner?.browser === web,
+            guard self.generation == revision, let device, let web, owner?.browser === web,
                   owner?.allows(web.url) == true else { return }
             self.snapshot = NoticeWindow(session: session, since: Date(), device: device)
             self.arm()
@@ -270,7 +281,7 @@ import UIKit
     }
 
     private func arm() {
-        guard let entered, var snapshot else { return }
+        guard let entered, var snapshot, !TabletNotices.shared.push.ownsBackground(snapshot.session) else { return }
         snapshot.since = entered
         let revision = generation
         Task {
@@ -304,7 +315,7 @@ import UIKit
               UIApplication.shared.backgroundRefreshStatus == .available,
               let data = UserDefaults.standard.data(forKey: storage),
               let window = try? JSONDecoder().decode(NoticeWindow.self, from: data),
-              window.device.valid else { task.setTaskCompleted(success: false); return }
+              window.device.valid, !TabletNotices.shared.push.ownsBackground(window.session) else { task.setTaskCompleted(success: false); return }
         let job = Task { @MainActor in
             var success = false
             defer {

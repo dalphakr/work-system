@@ -159,7 +159,7 @@ function MarkAll() {
     />
   );
 }
-function notificationEntry(note: Notice) {
+export function notificationEntry(note: Notice) {
   const dedicated =
     (note.event?.type === "mention" && note.event.origin === "edit") ||
     [

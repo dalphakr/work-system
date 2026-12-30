@@ -52,6 +52,7 @@ import {
   type Platform,
   pickFiles,
 } from "./native";
+import { PushSettings } from "./push-settings";
 import { Avatar, Confirm, Header, Page } from "./ui";
 import { useApp, useTask, useWorkspaceConfirmation } from "./workspace";
 import "./auth-fields.css";
@@ -856,11 +857,7 @@ export function Settings() {
         <div className="f-section">
           <h2>Notifications</h2>
         </div>
-        <p className="f-note flush">
-          Activity, DMs and badges update while Work System is open and catch up
-          when you come back. Choose what each channel notifies you about from
-          its menu.
-        </p>
+        <PushSettings />
       </section>
       <div className="f-sep" />
       <section aria-label="Workspace">

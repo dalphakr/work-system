@@ -120,6 +120,19 @@ actor PadSession {
     }
 
     func update(_ value: PadVault, reset: Bool) throws {
+        #if os(iOS)
+        // Capture the outgoing credentials before a switch invalidates the wire.
+        // The web view can disappear without ever calling notices.stop.
+        let previous = active
+        defer {
+            if let previous, let old = previous.noticeFingerprint, old != active?.noticeFingerprint {
+                let next = active
+                Task { @MainActor in
+                    TabletNotices.shared.changed(from: previous, to: next, client: self)
+                }
+            }
+        }
+        #endif
         if reset { stop() }
         do {
             try persist(value)
@@ -139,6 +152,11 @@ actor PadSession {
         var changed = vault
         changed.save(current)
         try update(changed, reset: true)
+    }
+
+    func authenticationEnded(_ row: PadRegistration) {
+        guard active?.id == row.id, active?.cookie == row.cookie, active?.origin == row.origin else { return }
+        try? clearSession()
     }
 
     func authenticated() throws -> PadRegistration {
@@ -259,6 +277,16 @@ actor PadSession {
 
     func send(_ current: PadRegistration, name: String, body: Data, runtime: Bool = false,
               anonymous: Bool = false, headers: [String: String] = [:], timeout: TimeInterval = 75) async throws -> PadHTTP {
+        let version = epoch
+        let reply = try await Self.exchange(current, name: name, body: body, runtime: runtime,
+                                            anonymous: anonymous, headers: headers, timeout: timeout, over: wire)
+        guard epoch == version else { throw PadFailure.expired }
+        return reply
+    }
+
+    static func exchange(_ current: PadRegistration, name: String, body: Data, runtime: Bool = false,
+                         anonymous: Bool = false, headers: [String: String] = [:], timeout: TimeInterval,
+                         over wire: URLSession) async throws -> PadHTTP {
         guard name.range(of: #"^[a-zA-Z][a-zA-Z0-9_.]{0,159}$"#, options: .regularExpression) != nil,
               let url = URL(string: current.origin + "/api/commands/" + name) else { throw PadFailure.badRequest }
         var request = URLRequest(url: url, timeoutInterval: timeout)
@@ -274,10 +302,8 @@ actor PadSession {
             request.setValue("work-system", forHTTPHeaderField: "X-Work-System-Run-Harness")
         }
         request.setValue(headers["accept"] ?? "application/json", forHTTPHeaderField: "Accept")
-        let version = epoch
         let (bytes, result) = try await wire.data(for: request)
         try Task.checkCancellation()
-        guard epoch == version else { throw PadFailure.expired }
         guard let http = result as? HTTPURLResponse, http.url == url,
               !(300...399).contains(http.statusCode) else { throw PadFailure.invalidReply }
         return PadHTTP(status: http.statusCode, data: bytes, headers: http)
@@ -313,6 +339,10 @@ actor PadSession {
             let object = try padObject(http.data)
             guard let member = object["member"] as? PadObject, let workspace = object["workspace"] as? PadObject,
                   let mid = member["id"] as? String, let wid = workspace["id"] as? String else { throw PadFailure.invalidReply }
+            if member["active"] as? Bool == false {
+                try clearSession()
+                throw PadFailure.expired
+            }
             if let prior = current.account, prior.memberId != mid || prior.workspaceId != wid {
                 try clearSession()
                 throw PadFailure.expired
@@ -337,7 +367,8 @@ actor PadSession {
     }
 
     func command(_ incoming: PadRequest, name: String) async throws -> PadResponse {
-        guard let current = active, !name.hasPrefix("local."), !Self.runtimeOnly.contains(name),
+        guard let current = active, !name.hasPrefix("local."), !name.hasPrefix("push."),
+              !Self.runtimeOnly.contains(name),
               !name.hasPrefix("plugin.install"), !name.hasPrefix("plugin.add"),
               !name.hasPrefix("plugin.upload") else { throw PadFailure.denied }
         let transition = Self.login.contains(name) || name == "auth.signOut"
@@ -352,6 +383,12 @@ actor PadSession {
             result = try await send(current, name: name, body: incoming.body,
                                     anonymous: Self.login.contains(name), headers: incoming.headers)
         } catch let error as URLError where before == epoch && !transition && !Task.isCancelled {
+            #if os(iOS)
+            if name == "notification.get", let token = current.noticeSession {
+                await TabletNotices.shared.observed(command: name, input: incoming.body,
+                                                    status: 0, data: Data(), session: token)
+            }
+            #endif
             if let cached = try cache.read(current, command: name, input: incoming.body, on: error) { return cached }
             throw error
         }
@@ -376,6 +413,13 @@ actor PadSession {
             if let size = media["byteSize"] as? Int, size >= 0 { response["byteSize"] = size }
             return .json(response)
         }
+        #if os(iOS)
+        if name.hasPrefix("notification."), let token = active?.noticeSession {
+            await TabletNotices.shared.observed(command: name, input: incoming.body,
+                                                status: result.status, data: result.data, session: token)
+            guard before == epoch, active?.noticeSession == token else { throw PadFailure.expired }
+        }
+        #endif
         let type = result.headers.mimeType == "application/x-ndjson" ? "application/x-ndjson" : "application/json"
         return PadResponse(status: result.status, headers: ["content-type": type], body: result.data)
     }

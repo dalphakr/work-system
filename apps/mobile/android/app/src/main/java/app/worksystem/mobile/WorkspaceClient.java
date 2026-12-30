@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -34,6 +35,10 @@ final class WorkspaceClient {
             .connectTimeout(12, TimeUnit.SECONDS).readTimeout(75, TimeUnit.SECONDS)
             .pingInterval(25, TimeUnit.SECONDS).build();
     private final SessionVault vault;
+    final AndroidPush push;
+    private final Runnable pushChanged;
+    private String verifiedWorkspace, verifiedMember;
+    private boolean signingOut;
     private final Set<String> allowed = new HashSet<>();
     private final Set<String> queued = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String,Call> requests = new ConcurrentHashMap<>();
@@ -55,7 +60,9 @@ final class WorkspaceClient {
     WorkspaceClient(Context context, Consumer<JSONObject> send) throws Exception {
         this.send = send;
         hasCamera = context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY);
-        vault = new SessionVault(context);
+        push = AndroidPush.get(context);
+        vault = push.vault;
+        pushChanged = () -> send.accept(object("event", "pushChanged"));
         try (InputStream stream = context.getAssets().open("commands.json");
                 java.util.Scanner scanner = new java.util.Scanner(stream, "UTF-8")) {
             JSONArray commands = new JSONArray(scanner.useDelimiter("\\A").next());
@@ -65,6 +72,7 @@ final class WorkspaceClient {
         origin = last.optString("origin", "");
         if (!origin.isEmpty()) WorkspaceOrigin.validate(origin, true);
         cookie = last.optString("cookie", "");
+        push.controller.listen(pushChanged);
     }
 
     static JSONObject object(Object... pairs) {
@@ -77,7 +85,53 @@ final class WorkspaceClient {
         return value;
     }
 
+    private void forgetEnrollment() {
+        verifiedWorkspace = null;
+        verifiedMember = null;
+        push.controller.revoke();
+    }
+
+    private void verifyIdentity(Object data) {
+        JSONObject identity = data instanceof JSONObject ? (JSONObject) data : null;
+        JSONObject workspace = identity == null ? null : identity.optJSONObject("workspace");
+        JSONObject member = identity == null ? null : identity.optJSONObject("member");
+        if (cookie.isEmpty() || workspace == null || member == null || !Boolean.TRUE.equals(member.opt("active"))
+                || !(workspace.opt("id") instanceof String) || !(member.opt("id") instanceof String)
+                || !PushBinding.validIdentity(workspace.optString("id"), member.optString("id"))) {
+            forgetEnrollment();
+            return;
+        }
+        verifiedWorkspace = workspace.optString("id");
+        verifiedMember = member.optString("id");
+        push.controller.verify(origin, cookie, verifiedWorkspace, verifiedMember);
+    }
+
+    synchronized boolean verified(JSONObject request) {
+        return !closed && !signingOut && !cookie.isEmpty() && verifiedWorkspace != null
+                && origin.equals(request.opt("origin"))
+                && verifiedWorkspace.equals(request.opt("workspaceId"))
+                && verifiedMember.equals(request.opt("memberId"));
+    }
+
+    synchronized CompletableFuture<String> syncPush(JSONObject request) {
+        if (!verified(request)) return CompletableFuture.completedFuture("unavailable");
+        if (!(request.opt("previews") instanceof Boolean) || !(request.opt("sound") instanceof Boolean)
+                || !(request.opt("requestPermission") instanceof Boolean)
+                || (request.has("retry") && !(request.opt("retry") instanceof Boolean))) {
+            return CompletableFuture.completedFuture("failed");
+        }
+        return push.controller.sync(origin, cookie, verifiedWorkspace, verifiedMember,
+                request.optBoolean("previews"), request.optBoolean("sound"), request.optBoolean("retry"));
+    }
+
+    synchronized Object notices(JSONObject request) throws Exception {
+        if (!verified(request)) return "pushDelivered".equals(request.opt("op")) ? new JSONArray() : null;
+        return push.controller.notices(request, cookie);
+    }
+
     private synchronized void clear() throws IOException {
+        forgetEnrollment();
+        signingOut = false;
         generation++;
         stopStream();
         queued.clear();
@@ -105,6 +159,7 @@ final class WorkspaceClient {
 
     synchronized void close() {
         closed = true;
+        push.controller.detach(pushChanged);
         generation++;
         queued.clear();
         stopStream();
@@ -121,6 +176,10 @@ final class WorkspaceClient {
 
     private synchronized Request.Builder endpoint(String address, String path) throws IOException {
         if (closed || origin.isEmpty() || !origin.equals(address)) throw new IOException();
+        return authenticated(origin, cookie, path);
+    }
+
+    static Request.Builder authenticated(String origin, String cookie, String path) {
         Request.Builder request = new Request.Builder().url(origin + path).header("Origin",origin);
         if (!cookie.isEmpty()) request.header("Cookie",cookie);
         return request;
@@ -220,7 +279,7 @@ final class WorkspaceClient {
                 request = endpoint(address,path).get().build();
             } else {
                 String name = message.getString("name");
-                if (!allowed.contains(name)) throw new IOException();
+                if (!allowed.contains(name) || name.startsWith("push.")) throw new IOException();
                 JSONObject body = message.getJSONObject("body");
                 if (name.equals("thread.create") &&
                         !WorkspaceOrigin.mobilePost(body.optString("visibility"), !Boolean.FALSE.equals(body.opt("sendToChannel")),
@@ -241,6 +300,10 @@ final class WorkspaceClient {
                 request = endpoint(address,"/api/commands/" + name)
                         .post(RequestBody.create(body.toString(),MediaType.get("application/json")))
                         .build();
+                if (name.equals("auth.signOut")) {
+                    signingOut = true;
+                    forgetEnrollment();
+                }
             }
             started = generation;
             JSONObject payload = message.optJSONObject("body");
@@ -289,14 +352,25 @@ final class WorkspaceClient {
                 Object data = new JSONTokener(payload).nextValue();
                 synchronized (this) {
                     if (closed || started != generation || call.isCanceled()) throw new IOException();
+                    String command = message.optString("name");
+                    if (!java.util.Objects.equals(call.request().header("Cookie"), cookie.isEmpty() ? null : cookie)) {
+                        throw new IOException();
+                    }
+                    if (response.code() == 401 || (command.equals("me.get") && response.code() == 403)) {
+                        forgetEnrollment();
+                    }
                     if (response.isSuccessful()) {
                         for (Cookie set : Cookie.parseAll(call.request().url(),response.headers())) {
                             if (!set.name().matches("(?:__Secure-)?ws-[0-9a-f]{10}\\.session_token")
                                     || (!call.request().isHttps() && set.secure())) continue;
                             String next = set.expiresAt() <= System.currentTimeMillis() ? "" : set.name() + "=" + set.value();
-                            vault.store(object("origin",origin,"cookie",next));
-                            cookie = next;
+                            if (!next.equals(cookie)) {
+                                forgetEnrollment();
+                                vault.store(object("origin",origin,"cookie",next));
+                                cookie = next;
+                            }
                         }
+                        if (command.equals("me.get") && !signingOut) verifyIdentity(data);
                     }
                 }
                 return object("status",response.code(),"body",data);

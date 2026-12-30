@@ -56,6 +56,10 @@ ditto -c -k --keepParent "$bundle" "$evidence/Work-System-iPad-Simulator.zip"
 # Start the isolated workspace before booting iPadOS. Fresh simulator
 # migrations must not compete with PostgreSQL setup and seed imports.
 printf '%s\n' "$device" > "$PAD_DERIVED/tablet-id"
+unset WORK_SYSTEM_ALERT_SIMULATOR
+if [[ "$GITHUB_ACTIONS" == true && "$PAD_TEST_SUITE" == conversations ]]; then
+  export WORK_SYSTEM_ALERT_SIMULATOR="$device"
+fi
 pnpm exec playwright test --config apps/ipad/playwright.config.ts simulator.spec.ts --project=chromium
 if [[ "$PAD_TEST_SUITE" == conversations ]]; then exit 0; fi
 

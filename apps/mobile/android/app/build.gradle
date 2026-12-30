@@ -2,21 +2,71 @@ plugins {
     id 'com.android.application'
 }
 
+// Keep client configuration outside the repo. Only export the four Firebase
+// options used by Messaging, selecting the exact Android application ID.
+def firebaseResources = { String variable, String packageName ->
+    def path = providers.environmentVariable(variable).orNull
+    if (!path) return [:]
+    try {
+        def input = new File(path)
+        if (!input.isAbsolute() || !input.isFile()) throw new IllegalArgumentException()
+        def config = new groovy.json.JsonSlurper().parse(input)
+        def project = config.project_info
+        def client = config.client.find { it.client_info.android_client_info.package_name == packageName }
+        def sender = project.project_number
+        def appId = client.client_info.mobilesdk_app_id
+        def key = client.api_key[0].current_key
+        if (!(sender ==~ /[1-9][0-9]{0,19}/) || !(appId ==~ /1:${sender}:android:[a-f0-9]+/) ||
+                !(key ==~ /A[A-Za-z0-9_-]{38}/) || !(project.project_id ==~ /[a-z0-9][a-z0-9-]{0,62}/)) {
+            throw new IllegalArgumentException()
+        }
+        return [google_app_id: appId, google_api_key: key, project_id: project.project_id,
+                gcm_defaultSenderId: sender]
+    } catch (Exception invalid) {
+        // JSON parser diagnostics can contain the configuration itself.
+        throw new GradleException("Set $variable to the absolute path of a valid google-services.json for $packageName.")
+    }
+}
+def firebase = [
+    debug: firebaseResources('WORK_SYSTEM_ANDROID_GOOGLE_SERVICES_DEBUG', 'app.worksystem.mobile.debug'),
+    release: firebaseResources('WORK_SYSTEM_ANDROID_GOOGLE_SERVICES_RELEASE', 'app.worksystem.mobile')
+]
+
 android {
     namespace = 'app.worksystem.mobile'
     compileSdk = 37
-    buildFeatures { buildConfig = true }
+    buildFeatures {
+        buildConfig = true
+        resValues = true
+    }
     defaultConfig {
         applicationId = 'app.worksystem.mobile'
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
+        versionCode = 2
         versionName = '0.1.0'
     }
     buildTypes {
         debug {
             applicationIdSuffix = '.debug'
             versionNameSuffix = '-debug'
+        }
+    }
+    firebase.each { variant, options ->
+        def sources = sourceSets.getByName(variant)
+        sources.java.srcDir(options ? 'src/fcm/java' : 'src/offline/java')
+        if (options) {
+            sources.manifest.srcFile 'src/fcm/AndroidManifest.xml'
+            sources.res.srcDir 'src/fcm/res'
+            options.each { key, value -> buildTypes.getByName(variant).resValue 'string', key, value }
+        }
+    }
+    if (firebase.debug) {
+        sourceSets.testDebug.java.srcDir 'src/testFcm/java'
+        testOptions.unitTests.includeAndroidResources = true
+        testOptions.unitTests.all {
+            systemProperty 'maven.repo.local', new File(gradle.gradleUserHomeDir, 'robolectric').absolutePath
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
         }
     }
     compileOptions {
@@ -39,5 +89,62 @@ tasks.named('preBuild').configure { dependsOn 'checkMobileAssets' }
 dependencies {
     implementation 'androidx.webkit:webkit:1.14.0'
     implementation 'com.squareup.okhttp3:okhttp:5.5.1'
+    firebase.each { variant, options ->
+        if (options) {
+            add("${variant}Implementation", 'com.google.firebase:firebase-messaging:26.0.3')
+            add("${variant}Implementation", 'com.google.android.gms:play-services-base:18.9.0')
+            add("${variant}Implementation", 'com.google.android.gms:play-services-tasks:18.4.1')
+        }
+    }
+    if (firebase.debug) testDebugImplementation 'org.robolectric:robolectric:4.18.1'
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'com.vaadin.external.google:android-json:0.0.20131108.vaadin1'
+}
+
+// Preserve the license files delivered in the exact runtime AARs. The mobile
+// viewer reads one notices.txt. Overlay only this variant's merged assets so
+// the shared client and other Android builds stay unchanged.
+abstract class AndroidPushNotices extends DefaultTask {
+    @InputFile @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getSharedNotices()
+
+    @InputFiles @PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract ConfigurableFileCollection getLibraries()
+
+    @OutputDirectory
+    abstract DirectoryProperty getNoticeDirectory()
+
+    @TaskAction void collectNotices() {
+        def notices = [:].withDefault { [] }
+        def archives = libraries.files.findAll { it.name.endsWith('.aar') }.sort { it.name }
+        archives.each { aar ->
+            new java.util.zip.ZipFile(aar).withCloseable { zip ->
+                def entry = zip.getEntry('third_party_licenses.txt')
+                if (entry && entry.size > 0) {
+                    def content = zip.getInputStream(entry).withCloseable { it.getText('UTF-8') }
+                    notices[content].add(aar.name)
+                }
+            }
+        }
+        if (!notices.values().flatten().any { it.startsWith('play-services-base-') }) {
+            throw new GradleException('The Google Play services third-party notices are missing.')
+        }
+        noticeDirectory.file('notices.txt').get().asFile.withWriter('UTF-8') { out ->
+            out << sharedNotices.get().asFile.getText('UTF-8')
+            out << '\n\nAndroid push notifications\n'
+            notices.each { text, names ->
+                out << '\n' << names.join(', ') << '\n' << text << '\n'
+            }
+        }
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    if (firebase[variant.name]) {
+        def notices = tasks.register("collect${variant.name.capitalize()}PushNotices", AndroidPushNotices) {
+            sharedNotices.set(layout.projectDirectory.file('../../dist/notices.txt'))
+            libraries.from(variant.runtimeConfiguration)
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(notices) { it.noticeDirectory }
+    }
 }

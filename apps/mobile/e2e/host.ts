@@ -26,6 +26,15 @@ type Request = {
   name?: string;
   path?: string;
   body?: Record<string, unknown>;
+  memberId?: string;
+  workspaceId?: string;
+  noticeId?: string;
+  view?: string;
+  ids?: string[];
+  previews?: boolean;
+  sound?: boolean;
+  requestPermission?: boolean;
+  retry?: boolean;
   stream?: string;
   transfer?: string;
   after: number;
@@ -45,6 +54,7 @@ export async function browserHost(
   page: Page,
   client: APIRequestContext,
   url: string,
+  push?: (request: Request) => unknown,
 ) {
   const commands: string[] = [],
     errors: string[] = [],
@@ -91,7 +101,7 @@ export async function browserHost(
     delays.delete(gate);
     if (gate.reject) throw Error("Connection interrupted.");
   }
-  async function lifecycle(event: "pause" | "resume") {
+  async function lifecycle(event: "pause" | "resume" | "pushChanged") {
     await page.evaluate(
       (name) =>
         (window as Host).workSystemReceive(JSON.stringify({ event: name })),
@@ -105,6 +115,11 @@ export async function browserHost(
     old?.close();
   }
   async function request(p: Request): Promise<unknown> {
+    if (p.op.startsWith("push")) {
+      if (push) return push(p);
+      if (p.op === "pushSync") return { state: "unavailable" };
+      return p.op === "pushDelivered" ? [] : null;
+    }
     if (p.op === "cancel") {
       opening.delete(p.id);
       return true;

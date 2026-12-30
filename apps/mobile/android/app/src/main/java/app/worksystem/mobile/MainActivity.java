@@ -71,6 +71,7 @@ public final class MainActivity extends Activity {
         }
         try {
             workspace = new WorkspaceClient(this, this::send);
+            workspace.push.tap(getIntent());
         } catch (Exception invalid) {
             showFailure("Couldn't open secure storage. Unlock the phone and reopen Work System.");
             return;
@@ -177,6 +178,16 @@ public final class MainActivity extends Activity {
         web.loadUrl(START);
     }
 
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (workspace != null) workspace.push.tap(intent);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == AndroidPush.REQUEST && workspace != null) workspace.push.permissionResult();
+    }
+
     private boolean deviceDark() {
         return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
@@ -276,6 +287,31 @@ public final class MainActivity extends Activity {
         String op = request.getString("op");
         switch (op) {
             case "cancel": workspace.cancel(id); return;
+            case "pushSync":
+                workspace.syncPush(request).thenAccept(state -> runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    String result = workspace.verified(request) ? state : "unavailable";
+                    if ("prompt".equals(result) && request.optBoolean("requestPermission")
+                            && foreground && !isFinishing()) result = workspace.push.prompt(this);
+                    resolve(id, WorkspaceClient.object("state", result));
+                }));
+                return;
+            case "pushSettings":
+                try {
+                    workspace.push.settings(this);
+                    resolve(id, true);
+                } catch (RuntimeException failed) {
+                    reject(id, "Couldn't open notification settings.");
+                }
+                return;
+            case "pushVisible":
+            case "pushOpen":
+            case "pushAck":
+            case "pushDelivered":
+            case "pushRemove":
+                try { resolve(id, workspace.notices(request)); }
+                catch (Exception failed) { reject(id, "Couldn't update notifications."); }
+                return;
             case "minimize": moveTaskToBack(true); resolve(id,true); return;
             case "appearance":
                 if (request.has("reader")) {
@@ -442,13 +478,20 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
+        if (workspace != null) {
+            workspace.push.resumed = true;
+            workspace.push.controller.checkAccess();
+        }
         reportedKeyboard = -1;
         reportInsets();
         send(WorkspaceClient.object("event","resume"));
     }
     @Override protected void onPause() {
         foreground=false;
-        if (workspace!=null) workspace.pause();
+        if (workspace != null) {
+            workspace.push.resumed = false;
+            workspace.pause();
+        }
         send(WorkspaceClient.object("event","pause"));
         super.onPause();
     }

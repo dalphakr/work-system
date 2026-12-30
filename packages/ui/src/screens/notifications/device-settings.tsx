@@ -18,7 +18,13 @@ import {
   SelectValue,
 } from "@work-system/ui/components/ui/select";
 import { Switch } from "@work-system/ui/components/ui/switch";
-import { BellIcon, BellOffIcon, ChevronDownIcon } from "lucide-react";
+import { RetryButton } from "@work-system/ui/patterns/feedback/retry-button";
+import {
+  BellIcon,
+  BellOffIcon,
+  ChevronDownIcon,
+  CircleAlertIcon,
+} from "lucide-react";
 import {
   type ReactNode,
   useEffect,
@@ -78,7 +84,13 @@ const tabletErrors = {
   settings: "Couldn't open Settings.",
 };
 
+export interface TabletPush {
+  state: "pending" | "unavailable" | "failed" | "sync" | "saving";
+  onRetry: () => void;
+}
+
 export interface DeviceSettingsProps {
+  push?: TabletPush;
   workspace: string;
   account: string;
   client: keyof typeof deviceText;
@@ -89,6 +101,49 @@ export interface DeviceSettingsProps {
   soundAvailable: boolean;
   preferences: DevicePreferences;
   update: (patch: Partial<DevicePreferences>) => boolean;
+}
+
+function PushNotice({ state, onRetry, id }: TabletPush & { id: string }) {
+  const preview = state === "sync" || state === "saving";
+  const failed = state === "failed" || state === "sync";
+  const message = {
+    pending: "Checking push alerts…",
+    unavailable:
+      "Push alerts are unavailable. Background refresh may still show mentions.",
+    failed: "Couldn’t set up push alerts.",
+    sync: "Couldn’t sync this setting.",
+    saving: "Updating push alerts… Alerts may still show names and messages.",
+  }[state];
+  return (
+    <div
+      data-push={preview ? "preview" : "delivery"}
+      role={failed ? "alert" : "status"}
+      className={`flex flex-wrap items-center gap-x-3 wrap-anywhere text-muted-foreground ${preview ? "mt-2 basis-full" : ""}`}
+    >
+      <div id={id} className="min-w-0 max-w-full grow shrink-0 basis-60">
+        {failed ? (
+          <p className="flex items-start gap-2 text-destructive leading-5">
+            <CircleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <span>{message}</span>
+          </p>
+        ) : (
+          <p className={`${description} text-pretty`}>{message}</p>
+        )}
+        {state === "sync" && (
+          <p className={`${description} ml-6 text-pretty`}>
+            Alerts may still show names and messages.
+          </p>
+        )}
+      </div>
+      {failed && (
+        <RetryButton
+          aria-describedby={id}
+          className="my-1 min-h-11 rounded-md border-input px-3 text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-muted-foreground active:bg-accent has-data-[icon=inline-start]:pl-3 dark:bg-background dark:hover:bg-accent"
+          onClick={onRetry}
+        />
+      )}
+    </div>
+  );
 }
 
 function PermissionNotice({
@@ -376,6 +431,21 @@ export function DeviceSettings(props: DeviceSettingsProps) {
   const { preferences, update, client, soundAvailable, permissionError } =
     props;
   const { here, badge } = deviceText[client];
+  const push =
+    client === "ipad" && props.permission === "granted" && !permissionError
+      ? props.push
+      : undefined;
+  const previewStatus = push?.state === "sync" || push?.state === "saving";
+  const previewWarning = previewStatus && !preferences.previews;
+  const pushId = `${id}-push`;
+  const previewRow = useRef<HTMLDivElement>(null);
+  const revealPreview = useRef(false);
+  useLayoutEffect(() => {
+    if (previewWarning && revealPreview.current) {
+      revealTabletError(previewRow.current);
+      if (push?.state === "sync") revealPreview.current = false;
+    }
+  }, [previewWarning, push?.state]);
   const [failed, setFailed] = useState<Partial<Record<Setting, Attempt>>>({});
   const permissionAlert = useRef<HTMLParagraphElement>(null);
   const badgeAlert = useRef<HTMLDivElement>(null);
@@ -410,14 +480,20 @@ export function DeviceSettings(props: DeviceSettingsProps) {
   });
 
   function save(key: Setting, attempt: Attempt) {
-    const ok = update(attempt());
+    const patch = attempt();
+    const ok = update(patch);
+    if (ok && key === "previews") revealPreview.current = !patch.previews;
     setFailed((current) => ({ ...current, [key]: ok ? undefined : attempt }));
   }
 
   function setting(key: Setting, children: ReactNode) {
     const retry = failed[key];
     return (
-      <div data-setting={key} className={`${row} flex-wrap gap-y-0`}>
+      <div
+        ref={key === "previews" ? previewRow : undefined}
+        data-setting={key}
+        className={`${row} flex-wrap gap-y-0`}
+      >
         {children}
         {retry && (
           <div
@@ -458,7 +534,11 @@ export function DeviceSettings(props: DeviceSettingsProps) {
               : undefined
           }
           aria-labelledby={`${id}-${key}`}
-          aria-describedby={hint ? `${id}-${key}-hint` : undefined}
+          aria-describedby={
+            hint
+              ? `${id}-${key}-hint${key === "previews" && previewWarning ? ` ${pushId}` : ""}`
+              : undefined
+          }
           checked={!disabled && preferences[key]}
           disabled={disabled}
           onCheckedChange={(value) => save(key, () => ({ [key]: value }))}
@@ -495,6 +575,7 @@ export function DeviceSettings(props: DeviceSettingsProps) {
         </p>
       </div>
       <PermissionNotice {...props} />
+      {push && !previewStatus && <PushNotice {...push} id={pushId} />}
       {typeof permissionError === "object" ? (
         <p ref={permissionAlert} role="alert" className={description}>
           <span className="block text-sm/5 text-destructive">
@@ -537,7 +618,10 @@ export function DeviceSettings(props: DeviceSettingsProps) {
           {toggle(
             "previews",
             "Show message previews",
-            "When off, banners hide the sender, channel, and message.",
+            previewWarning
+              ? "Saved on this iPad."
+              : "When off, banners hide the sender, channel, and message.",
+            previewWarning && push && <PushNotice {...push} id={pushId} />,
           )}
           {toggle(
             "sound",

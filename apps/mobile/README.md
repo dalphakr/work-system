@@ -18,7 +18,9 @@ Project files come from the workspace’s GitHub App. You can leave your compute
 | Structured Data | Browse tables and views, check individual records and references, inspect schemas and query available metrics |
 | Access | The server checks the current member’s permissions. Cloud Agent mentions use workspace connections. You can read synced Private Threads and write private notes and replies. Local Agent execution and community plugin installation are excluded. |
 
-File and database views are read-only. If you have permission to post, you can discuss a file, table or metric without changing it. You can send direct messages to people and groups. The app receives workspace events while it is open and catches up after reconnecting. It does not register the phone for background push notifications.
+File and database views are read-only. If you have permission to post, you can discuss a file, table or metric without changing it. You can send direct messages to people and groups. The app receives workspace events while it is open and catches up after reconnecting. When your workspace and app build support [push notifications](../../docs/mobile-push.md), allow alerts after signing in. You can then receive a reply or mention while the phone is locked or the app is closed. Tap the alert to open the conversation.
+
+Open **Settings → Notifications** to check this device or change **Show message previews**. Turning previews off keeps names, locations and messages out of future alerts once the change syncs. If a sync warning appears, use **Try again**. Your existing workspace and channel settings still determine which alerts arrive.
 
 ## Work in a thread
 
@@ -48,11 +50,11 @@ pnpm --filter @work-system/mobile check
 
 Xcode reuses the prepared client in `apps/mobile/dist`. A direct build from a clean checkout needs Node.js and npm or pnpm on the build path. If the client is missing, Xcode installs the mobile dependencies from the frozen lockfile on an empty checkout and builds the client before copying resources. After editing the client, run the build above again.
 
-Open [WorkSystem.xcodeproj](ios/WorkSystem.xcodeproj) in Xcode 26 or later. Select **WorkSystem** and an iPhone simulator. The deployment target is iOS 16.4. On iOS 26, the app uses the system’s Liquid Glass navigation, tab bar and menus. For a physical phone, configure signing with your development team and select that device. The simulator build cannot be installed on a phone.
+Open [WorkSystem.xcodeproj](ios/WorkSystem.xcodeproj) in Xcode 26 or later. Select **WorkSystem** and an iPhone simulator. The deployment target is iOS 16.4. On iOS 26, the app uses the system’s Liquid Glass navigation, tab bar and menus. For a physical phone, configure signing with your development team and select that device. Use an App ID and provisioning profile with Push Notifications enabled. Debug selects the APNs sandbox. Release selects production. The simulator build cannot be installed on a phone.
 
 ### Android
 
-Use JDK 21 and Android SDK platform 37. The minimum Android API level is 28. Set `ANDROID_HOME` and ensure the device has a current Android System WebView.
+Use JDK 21 and Android SDK platform 37. The minimum Android API level is 28. Set `ANDROID_HOME` and ensure the device has a current Android System WebView. To enable push, supply the [Firebase client file for each build variant](../../docs/mobile-push.md#android). Without that file the variant omits Firebase Messaging and runs with in-app notifications.
 
 ```sh
 cd apps/mobile/android
@@ -67,6 +69,8 @@ Run these from the repository root after building. Local WebKit and Chromium run
 
 ```sh
 pnpm exec playwright install chromium webkit
+pnpm exec playwright test -c apps/mobile/playwright.config.ts push.spec.ts push-settings.spec.ts
+bash apps/mobile/scripts/check-fcm.sh
 pnpm exec playwright test -c apps/mobile/playwright.config.ts chat.spec.ts journeys.spec.ts arrivals.spec.ts reactions.spec.ts
 pnpm exec playwright test -c apps/mobile/playwright.config.ts issue-guard.spec.ts issue-pages.spec.ts discussions.spec.ts private-threads.spec.ts --project=chromium
 MOBILE_CAPTURE=1 pnpm exec playwright test -c apps/mobile/playwright.config.ts baseline.spec.ts

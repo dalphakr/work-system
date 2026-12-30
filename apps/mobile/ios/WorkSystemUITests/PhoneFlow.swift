@@ -347,6 +347,60 @@ private final class Phone {
         control("Replies")
     }
 
+    // Restore the real session after the conversation checks. No enrollment
+    // or tap is simulated. Only SpringBoard can show this terminated-app alert.
+    func verifySimulatorAlert(_ origin: String) async throws {
+        #if targetEnvironment(simulator)
+        func checkpoint(_ step: String) async throws -> Int {
+            let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
+            guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
+            var request = URLRequest(url: url, timeoutInterval: 20)
+            request.httpMethod = "POST"
+            request.setValue("alert", forHTTPHeaderField: "X-XCTest")
+            let (_, response) = try await URLSession.shared.data(for: request)
+            return try XCTUnwrap(response as? HTTPURLResponse).statusCode
+        }
+
+        let armed = try await checkpoint("arm")
+        if armed == 204 { return } // Outside the dedicated CI suite.
+        XCTAssertEqual(armed, 200)
+        app.terminate()
+        app.launch()
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let prompt = board.alerts.firstMatch
+        let allow = prompt.buttons["Allow"].firstMatch
+        guard allow.waitForExistence(timeout: 45) else {
+            capture("Missing notification permission")
+            return XCTFail("Expected the system notification prompt")
+        }
+        let text = ([prompt.label] + prompt.staticTexts.allElementsBoundByIndex.map(\.label))
+            .joined(separator: " ")
+        guard text.contains("Work System"), text.localizedCaseInsensitiveContains("notification") else {
+            return XCTFail("Unexpected permission prompt")
+        }
+        let checked = try await checkpoint("permission")
+        XCTAssertEqual(checked, 200)
+        allow.tap()
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 10))
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+
+        let sent = try await checkpoint("alert")
+        XCTAssertEqual(sent, 200)
+        let notice = board.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS[c] %@", "You have a new notification")).firstMatch
+        if !notice.waitForExistence(timeout: 3) || !notice.isHittable {
+            // The banner can expire before the first accessibility snapshot.
+            board.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0)).press(
+                forDuration: 0.1, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.85)))
+        }
+        let visible = notice.waitForExistence(timeout: 8) && notice.frame.intersects(board.frame)
+        capture("Terminated app notification")
+        XCTAssertTrue(visible, "SpringBoard must display the simulator alert")
+        XCTAssertEqual(app.state, .notRunning)
+        #endif
+    }
+
     private func checkpointRequest(_ path: String, timeout: TimeInterval) throws -> URLRequest {
         let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
         let url = try XCTUnwrap(URL(string: endpoint + (path.isEmpty ? "" : "/" + path)))
@@ -661,7 +715,7 @@ final class PhoneFlow: XCTestCase {
     }
 
     @MainActor
-    func test07Actions() throws {
+    func test07Actions() async throws {
         let p = Phone(self)
         try p.launch()
         p.thread()
@@ -677,6 +731,8 @@ final class PhoneFlow: XCTestCase {
         p.capture("42-delete")
         p.exact("Cancel")
         try p.checkpoint("actions-complete")
+        let origin = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_ORIGIN"])
+        try await p.verifySimulatorAlert(origin)
     }
 }
 
