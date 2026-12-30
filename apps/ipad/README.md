@@ -12,7 +12,9 @@ Open your workspace, edit a project, and send a pull request from an iPad. The i
 
 In Safari, choose **Open Work System** on a shared link. The app opens the location with your current account for that server, or the account you last used there. When you need to sign in first, it keeps the destination until sign-in completes. You can also paste a link into **Add a workspace**.
 
-When you enable notifications, the app can also check for new mentions during [iPadOS background refresh](https://developer.apple.com/documentation/backgroundtasks/choosing-background-strategies-for-your-app). Delivery can be delayed or skipped while the iPad is locked or the app is suspended. On return, the app reconnects and catches up with the workspace.
+With [push notifications](../../docs/mobile-push.md) configured, allow alerts to receive updates while the iPad is locked or Work System is closed. Tap an alert to open its destination. In **Settings → Notifications**, adjust previews, quiet hours and sound for this iPad. If preview changes cannot sync, alerts may still use your previous settings until the server confirms the change.
+
+If push is unavailable, the app can check for new mentions during [iPadOS background refresh](https://developer.apple.com/documentation/backgroundtasks/choosing-background-strategies-for-your-app). The system can delay or skip a refresh. The app catches up when you return.
 
 A private thread is visible only to its author. Replies to a private parent stay private. Review the scope before choosing **Make public**. Publishing just the parent leaves its private replies with their author.
 

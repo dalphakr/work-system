@@ -50,4 +50,8 @@ sleep 18
 xcrun simctl io "$device" screenshot "$evidence/launch.png"
 grep -E '^(Mobile launch |Mobile page )' "$base"/launch.* || true
 xcrun simctl terminate "$device" app.work-system.mobile
+unset WORK_SYSTEM_ALERT_SIMULATOR
+if [[ "$GITHUB_ACTIONS" == true && "$MOBILE_IPHONE_SUITE" == PhoneFlow ]]; then
+  export WORK_SYSTEM_ALERT_SIMULATOR="$device"
+fi
 pnpm exec playwright test --config playwright.config.ts ios.spec.ts --project=chromium

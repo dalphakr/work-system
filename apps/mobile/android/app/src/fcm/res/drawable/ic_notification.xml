@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Transparent monochrome version of the Work System mark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="200" android:viewportHeight="200">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M60 25L70 15H160V35H70Z
+            M40 45L50 35L60 45V65A20 20 0 0 0 80 85H130V105H60L40 85Z
+            M140 85H160V105H140Z
+            M40 125L50 115L60 125V145A20 20 0 0 0 80 165H130V185H60L40 165Z
+            M140 165H160V185H140Z"/>
+</vector>

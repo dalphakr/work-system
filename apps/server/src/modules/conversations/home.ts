@@ -327,7 +327,7 @@ export function registerHome(registry: Registry) {
     await changed(ctx, "later.updated");
     return ok;
   });
-  registry.register(c.getNotice, async ({ id }, ctx) => {
+  registry.register(c.getNotice, async ({ id, excludeRunEvents }, ctx) => {
     const [row] = await ctx.db
       .select({ note: notifications, thread: threads })
       .from(notifications)
@@ -342,6 +342,7 @@ export function registerHome(registry: Registry) {
           ),
           eq(notifications.userId, ctx.actor.memberId),
           eq(notifications.id, id),
+          excludeRunEvents ? ne(notifications.type, "agent_run") : undefined,
         ),
       );
     if (!row) missing();
@@ -350,6 +351,30 @@ export function registerHome(registry: Registry) {
     ]);
     return view ?? missing();
   });
+  registry.register(
+    c.deliveredUnread,
+    async ({ ids, excludeRunEvents }, ctx) => {
+      const rows = await ctx.db
+        .select({ id: notifications.id })
+        .from(notifications)
+        .innerJoin(threads, eq(threads.id, notifications.threadId))
+        .where(
+          and(
+            await scope(ctx, { excludeRunEvents }),
+            visibleNotification(
+              ctx.actor.memberId,
+              ctx.actor.workspaceId,
+              notifications.eventData,
+            ),
+            eq(notifications.userId, ctx.actor.memberId),
+            inArray(notifications.id, ids),
+            eq(notifications.read, false),
+            excludeRunEvents ? ne(notifications.type, "agent_run") : undefined,
+          ),
+        );
+      return { ids: rows.map((row) => row.id) };
+    },
+  );
   registry.register(
     c.notifications,
     async ({ offset, limit, filter, before, ...view }, ctx) => {

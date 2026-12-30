@@ -157,6 +157,8 @@ import WebKit
         let receiver = PadReceiver()
         receiver.owner = self
         scripts.addScriptMessageHandler(receiver, contentWorld:.page, name:"tablet")
+        scripts.addUserScript(WKUserScript(source: NoticeScript.install, injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: true))
         // Host-only cookies are not port-specific. A local frame must never
         // contact a different HTTP service on this iPad.
         let rules = #"""
@@ -241,7 +243,10 @@ import WebKit
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if browser === webView { signalAddress() }
+        if browser === webView {
+            signalAddress()
+            TabletNotices.shared.documentReady(self)
+        }
     }
 
     private func interrupted(_ web: WKWebView, code: Int) {
@@ -276,6 +281,7 @@ import WebKit
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === browser else { return }
+        TabletNotices.shared.detach(self)
         showOpening()
         recoveryNeeded = true
         restoreDocument()
@@ -341,6 +347,7 @@ import WebKit
     }
 
     func disconnect() {
+        TabletNotices.shared.detach(self)
         endOpening()
         launchRequest = nil
         recoveryNeeded = false

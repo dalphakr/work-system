@@ -1,5 +1,6 @@
 import { createUuid } from "../uuid.ts";
 import { padAction } from "./native.ts";
+import { startTabletNotices, stopTabletNotices } from "./push-status.ts";
 
 function approval(step: "member" | "install" | "create-app") {
   if (!navigator.userActivation.isActive)
@@ -49,7 +50,7 @@ export function installTabletServices() {
     },
   };
   window.workSystemNotifications = {
-    start: (accountId) => padAction("notices.start", { accountId }),
+    start: startTabletNotices,
     permissionStatus: () => padAction("notices.status"),
     requestPermission: () => padAction("notices.permission"),
     async openSettings() {
@@ -70,6 +71,6 @@ export function installTabletServices() {
     },
     badge: (count) => padAction("notices.badge", { count }),
     remove: (ids) => padAction("notices.remove", { ids }),
-    stop: () => padAction("notices.stop"),
+    stop: stopTabletNotices,
   };
 }

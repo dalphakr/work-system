@@ -22,6 +22,7 @@ import {
 } from "@work-system/ui/screens/notifications/notification-settings";
 import { useState } from "react";
 import type { ScreenProps } from "../../feature";
+import { useTabletPush } from "../../ipad/push-status";
 import { useNotificationPreferences } from "../../notification-preferences";
 import { key, useChannels } from "../conversations/data";
 import { projectKey } from "../projects/data";
@@ -210,6 +211,7 @@ export function Notifications(p: Access) {
   const { query, change, save } = useBanner(p);
   const levels = useConversationLevels(p, !!page.active);
   const permission = useBannerPermission();
+  const push = useTabletPush(session.member.id);
   const preferences = useNotificationPreferences(session);
   const loading = <p role="status">Loading notifications…</p>;
   if (page.active) {
@@ -253,6 +255,7 @@ export function Notifications(p: Access) {
           workspace: session.workspace.name,
           account: session.member.name,
           ...permission,
+          push,
           ...preferences,
         }}
       />

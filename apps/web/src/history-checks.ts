@@ -50,6 +50,7 @@ import {
   originalTableName,
 } from "./features/structured-data/branch-names.ts";
 import { readSelectedBranch } from "./features/structured-data/branch-selection.ts";
+import { readWorkspaceCatalog } from "./features/structured-data/catalog-read.ts";
 import { deviceSchemas } from "./features/structured-data/created-schema.ts";
 import { findCreatedTable } from "./features/structured-data/created-table.ts";
 import { listVisibleDatabases } from "./features/structured-data/database-list.ts";
@@ -223,6 +224,12 @@ export async function checkHistoryLocations(
       ),
     );
   }
+  function describeTable(rdb: string, schema: string, table: string) {
+    const read = () => command(tableCommands.describe, { rdb, schema, table });
+    return rdb === session.workspace.id
+      ? readWorkspaceCatalog(signal, read)
+      : read();
+  }
   const updates = new Map<HistoryTarget, HistoryUpdate>();
   const appliedPages = new Map<
     string,
@@ -281,7 +288,9 @@ export async function checkHistoryLocations(
   const schemas = new Map<string, Promise<Set<string>>>();
   async function readableDatabaseInfo(name: string) {
     readableDatabases ??= listVisibleDatabases((input) =>
-      io.remote(rdbCommands.list.name, input, signal),
+      readWorkspaceCatalog(signal, () =>
+        io.remote(rdbCommands.list.name, input, signal),
+      ),
     ).then((value) => rdbCommands.list.output.parse(value));
     return (await readableDatabases).rdbs.find(
       (database) => database.name === name,
@@ -699,11 +708,7 @@ export async function checkHistoryLocations(
         const rdb = db.id;
         // The schema listing can retain a dropped or renamed relation until refresh.
         try {
-          const detail = await command(tableCommands.describe, {
-            rdb,
-            schema,
-            table,
-          });
+          const detail = await describeTable(rdb, schema, table);
           return detail.schema === schema && detail.name === table;
         } catch (error) {
           if (
@@ -733,17 +738,13 @@ export async function checkHistoryLocations(
             )
           : undefined;
         if (branch && !branchThreadId) return false;
+        const builtin = rdb === session.workspace.id;
         const describe = async (schema: string, table: string) => {
-          const detail = await command(tableCommands.describe, {
-            rdb,
-            schema,
-            table,
-          });
+          const detail = await describeTable(rdb, schema, table);
           return detail.schema === schema && detail.name === table
             ? detail
             : undefined;
         };
-        const builtin = rdb === session.workspace.id;
         const externalTable = db.kind === "postgres" && !row && !branch;
         const useDevice = builtin && !!db.my_role && projectRuntime;
         const changes =

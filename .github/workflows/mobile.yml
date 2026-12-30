@@ -48,6 +48,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @work-system/mobile run build
       - run: pnpm exec playwright install chromium
+      - name: Verify iPhone push registration and tap handling
+        if: matrix.suite == 'PhoneFlow'
+        run: bash apps/mobile/ios/Tests/check-push.sh
       - name: Build the device and simulator targets and test the iPhone app
         run: bash apps/mobile/scripts/simulator.sh
         env:
@@ -89,6 +92,8 @@ jobs:
             apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @work-system/mobile run build
+      - name: Test Firebase messaging with local fixtures
+        run: bash apps/mobile/scripts/check-fcm.sh
       - name: Build both Android variants
         working-directory: apps/mobile/android
         shell: bash

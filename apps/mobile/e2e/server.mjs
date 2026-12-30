@@ -34,6 +34,61 @@ const server = await listenToCommands(
   registry,
   secret,
 );
+if (process.env.MOBILE_SIMULATOR_ID || process.env.PAD_SIMULATOR_ID) {
+  const { simulatorAlert } = await import("./simulator-alert.mjs");
+  simulatorAlert(server, registry);
+}
+// The iPad can still expose its previous accessibility tree when it resumes,
+// and the next navigation check temporarily hides both panes. Observe the
+// real response before querying them. A linked table also needs its rows to
+// finish loading before XCTest starts its expensive WebKit snapshots.
+if (process.env.PAD_SIMULATOR_ID) {
+  const tablet = (request) =>
+    request.method === "POST" && request.headers.get("X-XCTest") === "ipad";
+  function watch(name, command) {
+    server.beforeNextCommand(`simulator.watch${name}`, (request) => {
+      if (!tablet(request)) return new Response(null, { status: 403 });
+      const start = Date.now();
+      let status;
+      function observe(req, response) {
+        if (req.method !== "POST" || req.url !== `/api/commands/${command}`)
+          return;
+        response.once("finish", () => {
+          if (status !== undefined) return;
+          server.server.off("request", observe);
+          status = response.statusCode;
+          console.log(
+            "iPad received",
+            command,
+            status,
+            "after ms",
+            Date.now() - start,
+          );
+        });
+      }
+      server.server.on("request", observe);
+      // Return immediately. A long-lived XCTest connection can time out
+      // while the installed app is still restoring its first document.
+      const headers = { Connection: "close" };
+      const check = `simulator.wait${name}`;
+      function report(req) {
+        if (!tablet(req)) return new Response(null, { status: 403 });
+        if (status === undefined) {
+          server.beforeNextCommand(check, report);
+          return new Response(null, { status: 202, headers });
+        }
+        return new Response(null, {
+          status: status === 200 ? 204 : 502,
+          headers,
+        });
+      }
+      server.beforeNextCommand(check, report);
+      return new Response(null, { status: 204, headers });
+    });
+  }
+  watch("Resume", "navigation.checkLocations");
+  watch("Rows", "table.rows");
+}
 // Record completion at the server, since the viewer can keep showing a cached
 // page or playback position while a conditional refresh is still in flight.
 server.server.on("request", (req, response) => {

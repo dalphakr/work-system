@@ -31,6 +31,7 @@ export type NativeEvent = {
     | "online"
     | "offline"
     | "push"
+    | "pushChanged"
     | "select"
     | "control"
     | "appearance"

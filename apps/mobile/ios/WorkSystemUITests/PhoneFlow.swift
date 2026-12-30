@@ -218,12 +218,11 @@ private final class Phone {
             RunLoop.current.run(until:Date(timeIntervalSinceNow:0.6))
             field.coordinate(withNormalizedOffset:fieldAnchor).tap()
             RunLoop.current.run(until:Date(timeIntervalSinceNow:0.7))
+            wait(keyboard, "Sign-in keyboard")
             field.typeText(password)
-            let formReady = Date(timeIntervalSinceNow: 10)
-            while (field.value as? String ?? "").isEmpty && Date()<formReady {
-                RunLoop.current.run(until:Date(timeIntervalSinceNow:0.25))
-            }
-            XCTAssertFalse((field.value as? String ?? "").isEmpty,"Test password present before submitting")
+            // WebKit may withhold the secure field's accessibility value.
+            // The form enables submission only when both fields have input.
+            let submit = web.buttons["Sign in"].firstMatch
             RunLoop.current.run(until:Date(timeIntervalSinceNow:1.0))
             // On short screens, WebKit's accessory may obscure most of the
             // submit button while the password keyboard is appearing.
@@ -232,8 +231,11 @@ private final class Phone {
                 done.tap()
                 _ = keyboard.waitForNonExistence(timeout:6)
             }
-            RunLoop.current.run(until:Date(timeIntervalSinceNow:1.2))
-            exact("Sign in")
+            wait(submit, "Sign in action")
+            XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: 15),
+                          "The sign-in form must be complete before submission")
+            XCTAssertTrue(submit.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            submit.tap()
             if !alternate {
                 wait(workspace, "Home menu while channel lists load")
                 wait(button("Threads"), "Threads during startup")
@@ -347,6 +349,65 @@ private final class Phone {
         control("Replies")
     }
 
+    // Restore the real session after the conversation checks. No enrollment
+    // or tap is simulated. Only SpringBoard can show this terminated-app alert.
+    func verifySimulatorAlert(_ origin: String) async throws {
+        #if targetEnvironment(simulator)
+        func checkpoint(_ step: String) async throws -> Int {
+            let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
+            guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
+            let timeout: TimeInterval = step == "readyForPermission" ? 85 : 20
+            var request = URLRequest(url: url, timeoutInterval: timeout)
+            request.httpMethod = "POST"
+            request.setValue("alert", forHTTPHeaderField: "X-XCTest")
+            let (_, response) = try await URLSession.shared.data(for: request)
+            return try XCTUnwrap(response as? HTTPURLResponse).statusCode
+        }
+
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+        let armed = try await checkpoint("arm")
+        if armed == 204 { return } // Outside the dedicated CI suite.
+        XCTAssertEqual(armed, 200)
+        app.launch()
+        let checked = try await checkpoint("readyForPermission")
+        guard checked == 200 else {
+            capture("Missing authenticated notification support check")
+            return XCTFail("The restored app did not check notification support")
+        }
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let prompt = board.alerts.firstMatch
+        let allow = prompt.buttons["Allow"].firstMatch
+        guard allow.waitForExistence(timeout: 45) else {
+            capture("Missing notification permission")
+            return XCTFail("Expected the system notification prompt")
+        }
+        let text = ([prompt.label] + prompt.staticTexts.allElementsBoundByIndex.map(\.label))
+            .joined(separator: " ")
+        guard text.contains("Work System"), text.localizedCaseInsensitiveContains("notification") else {
+            return XCTFail("Unexpected permission prompt")
+        }
+        allow.tap()
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 10))
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+
+        let sent = try await checkpoint("alert")
+        XCTAssertEqual(sent, 200)
+        let notice = board.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS[c] %@", "You have a new notification")).firstMatch
+        if !notice.waitForExistence(timeout: 3) || !notice.isHittable {
+            // The banner can expire before the first accessibility snapshot.
+            board.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0)).press(
+                forDuration: 0.1, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.85)))
+        }
+        let visible = notice.waitForExistence(timeout: 8) && notice.frame.intersects(board.frame)
+        capture("Terminated app notification")
+        XCTAssertTrue(visible, "SpringBoard must display the simulator alert")
+        XCTAssertEqual(app.state, .notRunning)
+        #endif
+    }
+
     private func checkpointRequest(_ path: String, timeout: TimeInterval) throws -> URLRequest {
         let endpoint = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_PEER"])
         let url = try XCTUnwrap(URL(string: endpoint + (path.isEmpty ? "" : "/" + path)))
@@ -398,29 +459,39 @@ private final class Phone {
         }
     }
 
+    // Even a UIKit title query can snapshot the entire WebKit grid. Check
+    // the first response from this visit before asking XCTest for a snapshot.
+    private func waitForOrderRows() async throws {
+        let request = try checkpointRequest("rows", timeout: 15)
+        let deadline = ContinuousClock.now + .seconds(85)
+        repeat {
+            do {
+                let (_, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode
+                if status == 204 { return }
+                if status != 202 { throw URLError(.badServerResponse) }
+            } catch let error as URLError where error.code == .timedOut || error.code == .networkConnectionLost {
+                // This probe reads the same observation. It never asks the app
+                // to reopen the table or repeat its query.
+            }
+            try await Task.sleep(for: .seconds(1))
+        } while ContinuousClock.now < deadline
+        throw URLError(.timedOut)
+    }
+
     func openOrders() async throws -> XCUIElement {
-        let schema = wait(readerTitle("sales"), "Sales schema navigation title")
+        wait(readerTitle("sales"), "Sales schema navigation title")
         let orders = wait(button("orders, Table"), "Orders table in the sales schema")
         XCTAssertTrue(orders.wait(for: \.isHittable, toEqual: true, timeout: 8))
-        let table = readerTitle("orders")
         try checkpoint("next-rows")
-        openReaderRow(orders, destination: table, from: schema)
-        wait(table, "Orders table navigation title")
-        // The title appears before table.describe settles. Do not query the
-        // large WebKit grid until this visit's server response has completed.
-        // Capture the actual reader on transport, validation or server failure.
+        orders.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.5)).tap()
         do {
-            let request = try checkpointRequest("rows", timeout: 85)
-            let (_, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            guard http.statusCode == 204 else {
-                print("Orders row checkpoint returned HTTP", http.statusCode)
-                throw URLError(.badServerResponse)
-            }
+            try await waitForOrderRows()
         } catch {
             capture("Orders opened without a fresh row response")
             throw error
         }
+        wait(readerTitle("orders"), "Orders table navigation title")
         wait(app.navigationBars.buttons["mobile.action.0"].firstMatch, "Table discussion control")
         return firstOrder()
     }
@@ -545,6 +616,9 @@ final class PhoneFlow: XCTestCase {
     func test03Home() throws {
         let p = Phone(self)
         try p.launch()
+        // The native title is ready before the restored channel list. Let
+        // WebKit replace its placeholders before tapping the first feed.
+        p.wait(p.web.buttons["More for Dashboard"].firstMatch, "Restored home directory")
         for (name, label) in [("17-following", "Threads"), ("18-sent", "Sent"), ("19-later", "Later"), ("20-issues", "My issues")] {
             p.tap(label)
             if label == "Threads" {
@@ -661,7 +735,7 @@ final class PhoneFlow: XCTestCase {
     }
 
     @MainActor
-    func test07Actions() throws {
+    func test07Actions() async throws {
         let p = Phone(self)
         try p.launch()
         p.thread()
@@ -677,6 +751,8 @@ final class PhoneFlow: XCTestCase {
         p.capture("42-delete")
         p.exact("Cancel")
         try p.checkpoint("actions-complete")
+        let origin = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_ORIGIN"])
+        try await p.verifySimulatorAlert(origin)
     }
 }
 

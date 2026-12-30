@@ -12,7 +12,7 @@ private final class ScriptReceiver: NSObject, WKScriptMessageHandler {
 }
 
 final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDelegate, UIScrollViewDelegate {
-    private let session = WorkspaceSession()
+    private let session = WorkspaceSession.shared
     private let chrome = WorkspaceChrome()
     private var pending: [String: Task<Void, Never>] = [:]
     private var browser: WKWebView!

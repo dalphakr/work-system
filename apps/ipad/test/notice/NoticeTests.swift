@@ -54,6 +54,8 @@ import Foundation
     }
 
     static func main() async throws {
+        try await push()
+        try replayAndBridge()
         let member = PadAccount(workspaceId:"workspace", memberId:"member", workspaceName:"W", memberName:"M", email:"")
         var row = PadRegistration(id: UUID(), origin:"https://example.invalid", deviceKey:"", cookie:"fake", account:member)
         let token = row.noticeSession

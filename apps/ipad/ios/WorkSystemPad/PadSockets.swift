@@ -82,6 +82,7 @@ extension PadSession {
             guard sockets[id]?.task === ws else { return }
             let code = (ws.response as? HTTPURLResponse)?.statusCode == 401 ? 4401 : ws.closeCode.rawValue
             unsubscribe(id)
+            if code == 4401 { authenticationEnded(current) }
             await emit(PadEvent(id:id, type:"close", code: code == 0 ? 1006 : code))
         }
     }

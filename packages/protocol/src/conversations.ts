@@ -680,9 +680,18 @@ export const conversationCommands = {
   getNotice: command(
     "notification.get",
     "Read one of your accessible notifications",
-    z.object({ id }),
+    z.object({ id, excludeRunEvents: z.boolean().optional() }),
     note,
     true,
+  ),
+  deliveredUnread: command(
+    "notification.deliveredUnread",
+    "Check which system notifications remain readable and unread on this device",
+    z.strictObject({
+      ids: z.array(z.uuid()).min(1).max(100),
+      excludeRunEvents: z.boolean().optional(),
+    }),
+    z.object({ ids: z.array(z.uuid()) }),
   ),
   notifications: command(
     "notification.list",
