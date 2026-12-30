@@ -239,6 +239,98 @@
   const caretBounds = Function.prototype.call.bind(
     Range.prototype.getBoundingClientRect,
   );
+  // Keep the host's exact comparison with the Markdown quote index. Only
+  // replace the selected portion of each conversation chip, never a matching
+  // string elsewhere in the selection. Capture all APIs before package code.
+  const rangeCount = getter(Selection, "rangeCount");
+  const queryAll = document.querySelectorAll.bind(document);
+  const listLength = getter(NodeList, "length");
+  const itemAt = NodeList.prototype.item;
+  const intersects = Range.prototype.intersectsNode;
+  const copyRange = Range.prototype.cloneRange;
+  const endBefore = Range.prototype.setEndBefore;
+  const startAfter = Range.prototype.setStartAfter;
+  const rangeText = Range.prototype.toString;
+  const slice = String.prototype.slice;
+  const trim = String.prototype.trim;
+  const exec = RegExp.prototype.exec;
+  const Address = URL;
+  const path = getter(URL, "pathname");
+  const hash = getter(URL, "hash");
+  const params = getter(URL, "searchParams");
+  const param = URLSearchParams.prototype.get;
+  // Match conversationTarget in @work-system/markdown/quote-index. This
+  // script runs in the isolated guest and cannot import package helpers.
+  function conversationTarget(target) {
+    try {
+      if (get(exec, /^worksystem:/i, [target])) {
+        const query = get(params, new Address(target), []);
+        target = get(trim, get(param, query, ["url"]) || "", []);
+      }
+      if (get(exec, /^(?:thread|channel|dm):\/\//i, [target])) return true;
+      if (!get(exec, /^(?:https?:\/\/|\/|#\/)/i, [target])) return false;
+      const url = new Address(target, "https://relative.invalid");
+      return (
+        get(exec, /^#\/(?:thread|channel|dm)\//i, [get(hash, url, [])]) ||
+        get(exec, /^\/(?:threads?|channels?|dms?)\//i, [get(path, url, [])])
+      );
+    } catch {
+      return false;
+    }
+  }
+  // Selection includes line feeds for visual breaks such as <br>. Every
+  // Range character must still match in order, including literal whitespace.
+  function selectedPositions(raw, text) {
+    const positions = { __proto__: null };
+    let at = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (at < raw.length && text[i] === raw[at]) positions[at++] = i;
+      else if (text[i] !== "\n") return;
+    }
+    if (at === raw.length) return positions;
+  }
+  function commentQuote() {
+    const active = selection();
+    const text = (active && selectedText(active)) || "";
+    if (!blockFile || !text) return text;
+    // Bound the offset map even when hidden titles dwarf the saved excerpt.
+    if (text.length > 65_536) return "";
+    if (get(rangeCount, active, []) !== 1) return "";
+    const range = caretRange(active, 0);
+    const chips = queryAll("button[data-markdown-host-target]");
+    const count = get(listLength, chips, []);
+    let raw, positions;
+    let offset = 0;
+    let quote = "";
+    for (let i = 0; i < count; i++) {
+      const chip = get(itemAt, chips, [i]);
+      if (!get(intersects, range, [chip])) continue;
+      const target = get(attribute, chip, ["data-markdown-host-target"]);
+      if (!target || !conversationTarget(target)) continue;
+      if (raw === undefined) {
+        raw = get(rangeText, range, []);
+        if (raw !== text) {
+          positions = selectedPositions(raw, text);
+          if (!positions) return "";
+        }
+      }
+      const before = get(copyRange, range, []);
+      const after = get(copyRange, range, []);
+      get(endBefore, before, [chip]);
+      get(startAfter, after, [chip]);
+      const from = get(rangeText, before, []).length;
+      const to = raw.length - get(rangeText, after, []).length;
+      if (from === to) continue;
+      if (to < from) return "";
+      // Map the first and last selected characters so adjacent breaks survive.
+      const start = positions ? positions[from] : from;
+      const end = positions ? positions[to - 1] + 1 : to;
+      if (start < offset) return "";
+      quote += `${get(slice, text, [offset, start])}…`;
+      offset = end;
+    }
+    return offset ? quote + get(slice, text, [offset]) : text;
+  }
   const pickerKeys = [
     "ArrowUp",
     "ArrowDown",
@@ -274,8 +366,7 @@
           return;
         prevent(event);
         stop(event);
-        const active = selection();
-        const quote = active && selectedText(active);
+        const quote = commentQuote();
         post(
           {
             documentBinding: token,
@@ -470,9 +561,8 @@
       return;
     }
     if (!get(closest, event.target, [composeMarker])) return;
-    const active = selection();
     // A plugin anchor (07 CC-02) can be composed without a text selection.
-    const quote = (active && selectedText(active)) || "";
+    const quote = commentQuote();
     if (quote.length <= 2000)
       post({ documentBinding: token, action: "compose", quote }, "*");
   };

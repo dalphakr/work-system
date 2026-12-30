@@ -157,8 +157,12 @@ export function pack(sections: Section[], limit: number, anchor?: string) {
       : piece;
     // No single large reply may starve the target, first objective or a
     // changed constraint. Short entries give their unused room back.
+    // A saved file selection is atomic. Leave room for its line range and
+    // both neighbors even at the minimum window, without starving the post.
     const cap = crowded
-      ? itemLimit(limit, piece.priority, !!piece.shared)
+      ? piece.kind === "file"
+        ? Math.floor(limit / 2)
+        : itemLimit(limit, piece.priority, !!piece.shared)
       : limit;
     const kept = abridge(candidate, Math.min(room, cap), anchor);
     if (!kept) continue;

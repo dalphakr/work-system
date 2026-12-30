@@ -872,25 +872,6 @@ function Comments(
   }
   const fileFooter = (
     <div ref={editor} className="grid gap-2" inert={busy}>
-      {anchor && (
-        <div className="flex gap-2">
-          <blockquote className="line-clamp-2 border-l-2 px-2">
-            {"quote" in anchor ? anchor.quote : anchor.label}
-          </blockquote>
-          <Button
-            aria-label="Remove quote"
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              forgetQuote(props.quoteKey);
-              setPluginQuoteKey(undefined);
-              updateDraft({ anchor: null });
-            }}
-          >
-            ×
-          </Button>
-        </div>
-      )}
       {pluginQuoteKey && !anchor && (
         <p role="alert">Open the original file to comment.</p>
       )}
@@ -900,6 +881,16 @@ function Comments(
         navigate={props.navigate}
         projectId={props.file.projectId}
         channelId={channelId}
+        quote={
+          anchor
+            ? { text: "quote" in anchor ? anchor.quote : anchor.label }
+            : undefined
+        }
+        onRemoveQuote={() => {
+          forgetQuote(props.quoteKey);
+          setPluginQuoteKey(undefined);
+          updateDraft({ anchor: null });
+        }}
         uploads={uploads}
         mentions={{
           files: draftVisible ? draft.mentions : undefined,
