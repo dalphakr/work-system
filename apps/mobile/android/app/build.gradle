@@ -64,10 +64,6 @@ android {
     if (firebase.debug) {
         sourceSets.testDebug.java.srcDir 'src/testFcm/java'
         testOptions.unitTests.includeAndroidResources = true
-        testOptions.unitTests.all {
-            systemProperty 'maven.repo.local', new File(gradle.gradleUserHomeDir, 'robolectric').absolutePath
-            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
-        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -99,6 +95,43 @@ dependencies {
     if (firebase.debug) testDebugImplementation 'org.robolectric:robolectric:4.18.1'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'com.vaadin.external.google:android-json:0.0.20131108.vaadin1'
+}
+
+// AndroidPushTest uses API 28 and 33. Resolve the Android framework jars
+// with the other Gradle dependencies so the test process needs no Maven
+// access. Keep this configuration out of both app runtime classpaths.
+if (firebase.debug) {
+    def frameworks = [
+        '9-robolectric-4913185-2-i7': 'dbb1c88987b54cef3132695a1b4d2f4851ba06286a6fa7d15772f98fd1f0cdf7',
+        '13-robolectric-9030017-i7': '1c3fd182c03d47626686ca3b39c4ec5bdb0898b1056f4eb8f96f32c6209a5c04',
+    ]
+    // Resolve each API level separately. In a single configuration Gradle
+    // selects only the newer of two versions of the same module.
+    def sdks = frameworks.keySet().collect { version ->
+        configurations.detachedConfiguration(
+            dependencies.create("org.robolectric:android-all-instrumented:${version}@jar"))
+    }
+    def folder = layout.buildDirectory.dir('push-test-frameworks').get().asFile
+    def prepare = tasks.register('preparePushTestFrameworks', Sync) {
+        inputs.property('frameworkDigests', frameworks)
+        from sdks
+        into folder
+        eachFile { entry ->
+            def version = entry.name - 'android-all-instrumented-' - '.jar'
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            entry.file.eachByte(65536) { buffer, count -> digest.update(buffer, 0, count) }
+            if (digest.digest().encodeHex().toString() != frameworks[version]) {
+                throw new GradleException("Unexpected checksum for ${entry.name}.")
+            }
+        }
+    }
+    tasks.withType(Test).configureEach {
+        if (name == 'testDebugUnitTest') {
+            inputs.files(prepare).withPathSensitivity(PathSensitivity.NAME_ONLY)
+            systemProperty 'robolectric.offline', 'true'
+            systemProperty 'robolectric.dependency.dir', folder.absolutePath
+        }
+    }
 }
 
 // Preserve the license files delivered in the exact runtime AARs. The mobile
