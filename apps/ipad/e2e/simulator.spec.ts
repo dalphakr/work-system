@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
 import { test } from "../../mobile/e2e/samples";
 
-// Include workspace setup and simulator boot in the same total budget.
+// This timeout covers workspace setup and XCTest. The simulator has already booted.
 test.describe.configure({ timeout: 1_200_000 });
 test.skip(
   !process.env.PAD_SIMULATOR_ID,

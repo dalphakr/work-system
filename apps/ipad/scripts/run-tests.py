@@ -28,11 +28,6 @@ for target in targets:
     target["SystemAttachmentLifetime"] = "keepNever"
 local = plan.with_name("PadIntegration.xctestrun")
 try:
-    subprocess.run(
-        ["bash", str(Path(__file__).with_name("boot-simulator.sh"))],
-        check=True,
-        timeout=600,
-    )
     local.write_bytes(plistlib.dumps(configuration))
     device = os.environ["PAD_SIMULATOR_ID"]
     # XCUIDevice can acknowledge a change while the simulator scene stays
@@ -41,7 +36,6 @@ try:
     def apply_appearance(mode):
         subprocess.run(["xcrun", "simctl", "ui", device, "appearance", mode], check=True, timeout=45)
 
-    apply_appearance("light")
     args = [
         "xcodebuild", "test-without-building", "-xctestrun", str(local),
         "-destination", "platform=iOS Simulator,id=" + device,

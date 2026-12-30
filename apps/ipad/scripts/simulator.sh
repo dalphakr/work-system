@@ -53,9 +53,13 @@ test -s "$bundle/dist/index.html"
 test -s "$bundle/dist/Legal/notices.txt"
 ditto -c -k --keepParent "$bundle" "$evidence/Work-System-iPad-Simulator.zip"
 
-# Start the isolated workspace before booting iPadOS. Fresh simulator
-# migrations must not compete with PostgreSQL setup and seed imports.
+# Run the first iPadOS boot and install before Playwright, PostgreSQL
+# and the workspace are resident. Keep first launch and login in XCTest.
 printf '%s\n' "$device" > "$PAD_DERIVED/tablet-id"
+python3 - <<'PY'
+import subprocess
+subprocess.run(["bash", "apps/ipad/scripts/boot-simulator.sh"], check=True, timeout=600)
+PY
 unset WORK_SYSTEM_ALERT_SIMULATOR
 if [[ "$GITHUB_ACTIONS" == true && "$PAD_TEST_SUITE" == conversations ]]; then
   export WORK_SYSTEM_ALERT_SIMULATOR="$device"
