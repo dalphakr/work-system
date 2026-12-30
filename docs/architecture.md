@@ -410,6 +410,20 @@ DV-08·DV-20 행 변경 계산용 DB 단위는 새 임시 디렉터리에서 별
 
 DB-03·DB-15의 `DATABASE_URL` 설치(검증된 릴리스 또는 단독 Docker 이미지)는 외부 DB에서도 DB-15 펜스(`externalReadGeneration`의 공유 lease, DBA 스탬프, primary·recovery 확인)를 읽기와 원본 쓰기(`withOriginalWriter`, `original-row-edits`, `fixedRowSource`, `trackOriginalTables`)에 모두 적용하고, 첫 미리보기 때 `/tmp` 아래에 `generationWriteOverlay`를 지연 생성해 서버 종료 시 닫고 정리한다. 역할·가드 변경과 primary 전환 전후에는 DBA가 `external-read-pause.sql`과 `external-read-resume.sql`로 모든 서버의 읽기·쓰기를 중지·재개한다. 비슈퍼유저 외부 DB에서는 `user-sql-roles.sql`이 DB 소유자에게 `ws_sql_reader`·`ws_sql_writer` 멤버십(`INHERIT TRUE, SET TRUE`)을 부여하며, 기존 행의 수정·삭제·Revert(P-279)는 DBA가 `original-row-tracking.sql`로 전역 DDL 감시(`ws_original_row_ddl`)를 설치한 뒤 열린다.
 
+### Mobile content areas
+
+An empty view or full-page error takes the space left by navigation, filters, the composer and the keyboard. Center the message and its action together inside that space. When large text no longer fits, let the view scroll from the top. Keep an empty reply list under its parent post and a pagination error next to the loaded rows.
+
+| State | Behavior | Compiled client comparisons |
+| --- | --- | --- |
+| Thread unavailable | The retry button stays with the error below navigation. | [Before](assets/mobile-states/phone-unavailable-before.png) · [After](assets/mobile-states/phone-unavailable-after.png) |
+| No earlier messages | The source stays below the tabs and above the empty area. | [Before](assets/mobile-states/phone-earlier-before.png) · [After](assets/mobile-states/phone-earlier-after.png) |
+| All activity read | The unread filter stays active. A new mention replaces the empty state. | [Before](assets/mobile-states/android-read-before.png) · [After](assets/mobile-states/android-read-after.png) |
+| No matches | The keyboard leaves the filters and feedback visible. | [Before](assets/mobile-states/android-search-before.png) · [After](assets/mobile-states/android-search-after.png) |
+| iPad Git panel | Retrying a lookup preserves the neighboring conversation. | [Before](assets/mobile-states/ipad-split-before.png) · [After](assets/mobile-states/ipad-split-after.png) |
+
+The phone comparisons use simulated system insets. The iPhone images show the web view below the native bar. The iPad example uses a split workspace with an isolated Git host.
+
 ## 디자인 체계와의 경계
 
 - 디자이너 세션은 `packages/ui`에 표시 컴포넌트를 만든다. 표시 컴포넌트는 props만 받고 서버를 호출하지 않는다. Storybook에 상태별 예시가 있다.
