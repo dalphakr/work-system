@@ -38,6 +38,32 @@ if (process.env.MOBILE_SIMULATOR_ID || process.env.PAD_SIMULATOR_ID) {
   const { simulatorAlert } = await import("./simulator-alert.mjs");
   simulatorAlert(server, registry);
 }
+// Avoid polling the entire iPad accessibility tree while a table is being
+// materialized on a cold simulator. Observe the next unmodified HTTP response.
+// Only XCTest can arm this one-shot barrier on the disposable fixture.
+let firstRows;
+if (process.env.PAD_SIMULATOR_ID) {
+  server.beforeNextCommand("simulator.watchRows", (request) => {
+    if (
+      request.headers.get("X-XCTest") !== "table" ||
+      request.method !== "POST"
+    )
+      return new Response(null, { status: 403 });
+    const result = new Promise((resolve) => {
+      firstRows = resolve;
+    });
+    server.beforeNextCommand("simulator.rows", async (req) => {
+      if (req.headers.get("X-XCTest") !== "table" || req.method !== "POST")
+        return new Response(null, { status: 403 });
+      const status = await Promise.race([
+        result,
+        delay(60_000, 504, { ref: false }),
+      ]);
+      return new Response(null, { status: status === 200 ? 204 : 502 });
+    });
+    return new Response(null, { status: 204 });
+  });
+}
 // Record completion at the server, since the viewer can keep showing a cached
 // page or playback position while a conditional refresh is still in flight.
 server.server.on("request", (req, response) => {
@@ -66,6 +92,10 @@ server.server.on("request", (req, response) => {
             : null;
   if (!kind) return;
   response.once("finish", () => {
+    if (kind === "rowsStatus" && firstRows) {
+      firstRows(response.statusCode);
+      firstRows = undefined;
+    }
     if (process.connected) process.send?.({ [kind]: response.statusCode });
   });
 });

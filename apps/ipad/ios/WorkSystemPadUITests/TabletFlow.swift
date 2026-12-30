@@ -168,7 +168,7 @@ import XCTest
             if suite == "conversations" { try await verifySimulatorAlert(address) }
         }
         if suite != "conversations" {
-            try verifySharedTable(address)
+            try await verifySharedTable(address)
             try verifyWorkingCopy()
         }
     }
@@ -286,8 +286,18 @@ import XCTest
         try reading("12 Back to light", source:source, reply:reply, dark:false)
     }
 
-    private func verifySharedTable(_ address: String) throws {
+    private func verifySharedTable(_ address: String) async throws {
+        func checkpoint(_ step: String) async throws {
+            let url = try XCTUnwrap(URL(string: address + "/api/commands/simulator." + step))
+            guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
+            var request = URLRequest(url: url, timeoutInterval: 70)
+            request.httpMethod = "POST"
+            request.setValue("table", forHTTPHeaderField: "X-XCTest")
+            let (_, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, "Fresh table response: " + step)
+        }
         XCUIDevice.shared.orientation = .portrait
+        try await checkpoint("watchRows")
         // Exercise the same scheme as the Open Work System button on a
         // workspace landing page. Only a synthetic loopback URL is used.
         var link = try XCTUnwrap(URLComponents(string:"worksystem://open"))
@@ -295,6 +305,9 @@ import XCTest
         app.open(try XCTUnwrap(link.url))
         // The disposable server uses local HTTP, so Work System asks for LAN confirmation.
         try wait(app.alerts.firstMatch.buttons["Continue"].firstMatch, "Confirm shared local address", 45).tap()
+        // The server signal only starts the UI checks. Still require a visible
+        // row and open the editor through its actual button on this visit.
+        try await checkpoint("rows")
         let add = try wait(web.buttons["Insert row"].firstMatch, "Linked table actions", 55)
         try wait(label("1001"), "First order")
         capture("13 Table from a shared link")
