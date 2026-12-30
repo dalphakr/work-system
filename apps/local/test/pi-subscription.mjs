@@ -125,7 +125,9 @@ test("the Work System ChatGPT grant owns the callback, listed model, first respo
       request.input.some((m) => m.role === "system"),
       false,
     );
-    assert.ok(request.instructions.length > 0);
+    assert.equal(request.instructions, undefined);
+    assert.equal(request.input[0].role, "developer");
+    assert.match(request.input[0].content, /Work System tools act as the owner/);
     assert.equal(request.stream, true);
     assert.ok(request.tools.some(tool => tool.name === "request_user_input"));
     assert.equal(request.model, "fixture-visible");

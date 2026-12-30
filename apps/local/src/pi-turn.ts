@@ -18,6 +18,7 @@ import {
   Type,
 } from "@earendil-works/pi-ai";
 import { z } from "zod";
+import { writeWithAiInstructions } from "./agent-instructions.ts";
 import type { Fields } from "./codex.ts";
 import { LocalError } from "./http.ts";
 import { codingTools, type ToolOptions } from "./pi/coding-tools.ts";
@@ -28,16 +29,17 @@ import {
   groundedSummary,
   inputLimit,
   instructionTokens,
-  limitReplayOutput,
   messageTokens,
+  minimumGroundedTokens,
   referenceMessages,
   savedTokens,
   summaryPrompt,
   tooLarge,
 } from "./pi/memory.ts";
 import { projectContext } from "./pi/project-context.ts";
+import { piPayload } from "./pi/prompt-cache.ts";
 import { renderReview, reviewRubric } from "./pi/review.ts";
-import { providerToolLimit, toolSearch } from "./pi/tool-search.ts";
+import { discoverTools } from "./pi/tool-search.ts";
 import { webFetchTool } from "./pi/web-tools.ts";
 import { piFailure } from "./pi-failure.ts";
 import type { Run } from "./private-store.ts";
@@ -262,7 +264,7 @@ function todoTool(ctx: PiToolContext): AgentTool<typeof planInput, undefined> {
 }
 
 const planModeInstructions =
-  "\n\nPlan mode is on. Explore with the read-only tools and ask the user with request_user_input when a decision is needed. Do not change files or run commands that change anything. When the plan is ready, reply with the complete plan in Markdown between <proposed_plan> and </proposed_plan>. When the user comments on a plan, reply with the whole revised plan between the same tags.";
+  "Plan mode is on. Use read-only tools and request_user_input for decisions. Never change files or run mutating commands. Return the full Markdown plan inside <proposed_plan> and </proposed_plan>, including the full revision after feedback.";
 const proposedPlan = /<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>/;
 // Used when the provider's model list gives no context window, as pi coding agent does.
 const fallbackContextWindow = 128_000;
@@ -416,6 +418,8 @@ function rateLimitHeaders(headers: Record<string, string>) {
 type AgentTurn = Pick<PiToolContext, "permission"> & {
   record?: PiRecorder;
   onAccountLimits?: (snapshot: unknown) => void;
+  threadId?: string;
+  extraCount?: number;
 };
 
 function newAgent(
@@ -429,11 +433,8 @@ function newAgent(
   turn?: AgentTurn,
   transformContext?: (messages: AgentMessage[]) => Promise<AgentMessage[]>,
   /** The tools each model request carries, when the run holds back some of its tools. */
-  offered?: (tools: Tool[]) => Tool[],
+  discovery?: ReturnType<typeof discoverTools>,
 ) {
-  // Direct requests pay for the final tool schemas and live messages even
-  // when no imported history fits. Never substitute the fallback window.
-  const window = connection.model.contextWindow;
   const plan = connection.chatGPTPlan ? turn : undefined;
   const searches = plan?.record;
   return new Agent({
@@ -445,12 +446,12 @@ function newAgent(
       thinkingLevel: level,
     },
     ...(transformContext && { transformContext }),
-    ...((searches || offered) && {
+    ...((searches || discovery) && {
       streamFn: (model, context, options) => {
         const source = streamSimple(
           model,
-          offered
-            ? { ...context, tools: offered(context.tools ?? []) }
+          discovery
+            ? { ...context, tools: discovery.offered(context.tools ?? []) }
             : context,
           options,
         );
@@ -473,53 +474,20 @@ function newAgent(
       },
     }),
     getApiKey: () => connection.apiKey,
+    onPayload: piPayload(connection, {
+      threadId: turn?.threadId,
+      extraCount: turn?.extraCount,
+      evictDiscovery: discovery?.evict,
+      webSearch: searches ? plan?.permission : undefined,
+    }),
     ...(connection.chatGPTPlan
       ? {
           onResponse: ({ headers }) => {
             const snapshot = rateLimitHeaders(headers);
             if (snapshot) plan?.onAccountLimits?.(snapshot);
           },
-          onPayload: (raw: unknown) => {
-            const payload = z
-              .object({
-                model: z.string(),
-                input: z.array(z.unknown()),
-                tools: z.array(z.unknown()).optional(),
-              })
-              .passthrough()
-              .parse(raw);
-            // SIWC accepts instructions separately and rejects role=system and max_output_tokens.
-            const { max_output_tokens: _limit, ...rest } = payload;
-            return {
-              ...rest,
-              input: payload.input.filter(
-                (item) =>
-                  !(
-                    item &&
-                    typeof item === "object" &&
-                    "role" in item &&
-                    item.role === "system"
-                  ),
-              ),
-              // Like Codex, search reads live pages only with Full access and the cached index otherwise.
-              ...(searches && {
-                tools: [
-                  ...(payload.tools ?? []),
-                  {
-                    type: "web_search",
-                    external_web_access: plan?.permission === "full-access",
-                  },
-                ],
-              }),
-              instructions: systemPrompt,
-              store: false,
-              stream: true,
-            };
-          },
         }
-      : window
-        ? { onPayload: (raw: unknown) => limitReplayOutput(raw, window) }
-        : {}),
+      : {}),
   });
 }
 
@@ -663,20 +631,20 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
     images: connection.model.input.includes("image"),
     patches: connection.model.api === "openai-responses",
   };
-  const systemPrompt = o.review
-    ? reviewRubric +
-      "\n\nYou work in " +
-      ctx.cwd +
-      ". Use the read-only tools to read files and run git commands." +
-      (await projectContext(ctx.cwd))
-    : o.instructions +
-      "\n\n" +
-      memoryPolicy +
-      "\n\nYou work in " +
-      ctx.cwd +
-      ". Use the tools to read, search and change files and to run commands. When you need the user to choose between options, call request_user_input and wait for their answer. Actions that need permission show the user an approval card. If the user denies one, do not try it another way." +
-      (o.planMode ? planModeInstructions : "") +
-      (await projectContext(ctx.cwd));
+  // The shared instructions already cover history and approval. Keep the
+  // standalone history policy for callers supplying their own instructions.
+  const instructions = o.review
+    ? [reviewRubric, "Use read-only tools for files and Git commands."]
+    : [
+        o.instructions,
+        !o.instructions.startsWith(writeWithAiInstructions) && memoryPolicy,
+        "Use tools for files, search and commands. For choices call request_user_input and wait. Respect approval cards. Never work around a denial.",
+        o.planMode && planModeInstructions,
+      ];
+  const systemPrompt =
+    [...instructions, `Working directory: ${JSON.stringify(ctx.cwd)}`]
+      .filter(Boolean)
+      .join("\n\n") + (await projectContext(ctx.cwd));
 
   // A subagent works on its own task with the same tools and returns its report (04 3-6).
   const subagentInput = Type.Object({
@@ -761,17 +729,6 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
   const extra = o.review ? [] : (o.extraTools?.(ctx) ?? []);
   // A ChatGPT plan request also carries the hosted web_search.
   const hosted = connection.chatGPTPlan && !o.review ? 1 : 0;
-  const limit = providerToolLimit(connection.model.provider);
-  // Past the provider's limit, the Work System and MCP tools wait for tool_search as in Codex (P-319).
-  const search =
-    limit !== undefined && builtIn.length + extra.length + hosted > limit
-      ? toolSearch(extra, limit - builtIn.length - hosted - 1)
-      : undefined;
-  const tools: AgentTool[] = [
-    ...builtIn,
-    ...(search ? [search.tool] : []),
-    ...extra,
-  ];
   // Only whole prior runs enter durable compaction. Live messages (the
   // expanded current request, attachments, steering and tool exchanges) stay
   // outside it, so a later turn cannot inherit stale external instructions.
@@ -789,18 +746,29 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
   // Reuse quotations only within this turn and for this exact covered
   // prefix. A smaller budget always forces selection from the originals.
   let grounded: { cut: number; message: Message; tokens: number } | undefined;
-  const compact = async (live: AgentMessage[]) => {
+  const suffixCost = (from: number) =>
+    (priorCosts.at(-1) ?? 0) - (priorCosts[prior.starts[from] ?? 0] ?? 0);
+  const fitInput = (
+    live: AgentMessage[],
+    visible: Tool[],
+    margin = 0,
+    pressure = false,
+  ) => {
     const available =
-      limitTokens -
-      instructionTokens(systemPrompt, search?.offered(tools) ?? tools);
+      limitTokens - margin - instructionTokens(systemPrompt, visible);
     const userTokens = live.reduce(
       (n, m) => (m.role === "user" ? n + messageTokens(m) : n),
       0,
     );
     if (available < userTokens) throw tooLarge();
     const spare = available - userTokens;
-    const reserve =
+    const needsSummary = covered.length > 0 || (pressure && cut < runs.length);
+    const historyShare =
       runs.length || covered.length ? Math.min(4200, Math.floor(spare / 3)) : 0;
+    const reserve = needsSummary
+      ? Math.max(minimumGroundedTokens, historyShare)
+      : historyShare;
+    if (reserve > spare) throw tooLarge();
     const references = o.review
       ? []
       : referenceMessages(
@@ -811,26 +779,84 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
         );
     const afterRefs =
       available - references.reduce((n, m) => n + messageTokens(m), 0);
-    const fitted = fitLive(live, afterRefs - reserve, query);
-    const room = afterRefs - fitted.reduce((n, m) => n + messageTokens(m), 0);
-    const measured = estimateContextTokens(live);
-    const pressure = measured.usageTokens > 0 && measured.tokens > limitTokens;
-    const originalCut = cut;
-    const suffixCost = () =>
-      (priorCosts.at(-1) ?? 0) - (priorCosts[prior.starts[cut] ?? 0] ?? 0);
-    const summaryRoom = () => Math.min(16000, room - suffixCost());
-    const keptBudget = Math.min(
-      DEFAULT_COMPACTION_SETTINGS.keepRecentTokens,
-      Math.floor(room * 0.4),
-    );
+    const frame = margin ? 32 : 0;
+    const fitted = fitLive(live, afterRefs - reserve, query, frame);
+    const room =
+      afterRefs - fitted.reduce((n, m) => n + messageTokens(m) + frame, 0);
+    // Plan the whole-run cut before discovery commits a page or compaction
+    // starts a model call. Only the space after the retained suffix is free.
+    let nextCut = cut;
     if (
       cut < runs.length &&
-      (pressure || suffixCost() + (covered.length ? reserve : 0) > room)
+      (pressure || suffixCost(cut) + (covered.length ? reserve : 0) > room)
     ) {
+      const keptBudget = Math.min(
+        DEFAULT_COMPACTION_SETTINGS.keepRecentTokens,
+        Math.floor(room * 0.4),
+        room - minimumGroundedTokens,
+      );
       do {
-        cut++;
-      } while (cut < runs.length && suffixCost() > keptBudget);
-      const newlyCovered = runs.slice(originalCut, cut);
+        nextCut++;
+      } while (nextCut < runs.length && suffixCost(nextCut) > keptBudget);
+    }
+    const summaryRoom = Math.min(16000, room - suffixCost(nextCut));
+    if (
+      (covered.length || nextCut > cut) &&
+      (summaryRoom < minimumGroundedTokens ||
+        (margin && historyShare < minimumGroundedTokens))
+    )
+      throw tooLarge();
+    // In a tight window, prove a real excerpt and its identifiers fit
+    // before starting compaction. Avoid a second history scan when we have
+    // ample space or can reuse an already grounded selection.
+    if (
+      summaryRoom < minimumGroundedTokens + 1024 &&
+      (nextCut > cut ||
+        (covered.length && (!grounded || grounded.tokens > summaryRoom)))
+    )
+      groundedSummary(
+        undefined,
+        [...covered, ...runs.slice(cut, nextCut)],
+        query,
+        summaryRoom,
+        o.planFor,
+      );
+    return { references, fitted, nextCut, summaryRoom };
+  };
+  const search = discoverTools(
+    extra,
+    connection.model.provider,
+    builtIn.length + hosted,
+    // Only the initial inline decision counts the original images.
+    () =>
+      fitInput(
+        [
+          {
+            role: "user",
+            content: [{ type: "text", text: o.prompt }, ...o.images],
+            timestamp: 0,
+          },
+        ],
+        [...builtIn, ...extra],
+        512,
+      ),
+  );
+  const tools: AgentTool[] = [
+    ...builtIn,
+    ...(search ? [search.tool] : []),
+    ...extra,
+  ];
+  const compact = async (live: AgentMessage[]) => {
+    const measured = estimateContextTokens(live);
+    const pressure = measured.usageTokens > 0 && measured.tokens > limitTokens;
+    const { references, fitted, nextCut, summaryRoom } = search
+      ? search.fit(live, (batch, margin) =>
+          fitInput(batch, search.offered(tools), margin, pressure),
+        )
+      : fitInput(live, tools, 0, pressure);
+    if (nextCut > cut) {
+      const newlyCovered = runs.slice(cut, nextCut);
+      cut = nextCut;
       covered.push(...newlyCovered);
       const id = randomUUID();
       ctx.record.started({ id, type: "contextCompaction" });
@@ -848,13 +874,13 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
     }
     if (
       covered.length &&
-      (grounded?.cut !== cut || grounded.tokens > summaryRoom())
+      (grounded?.cut !== cut || grounded.tokens > summaryRoom)
     ) {
       const message = groundedSummary(
         summary,
         covered,
         query,
-        summaryRoom(),
+        summaryRoom,
         o.planFor,
       );
       if (message) grounded = { cut, message, tokens: messageTokens(message) };
@@ -875,7 +901,12 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
     // Codex's reviewer runs without web search.
     o.review
       ? { permission: turn.permission, onAccountLimits: turn.onAccountLimits }
-      : turn,
+      : {
+          ...turn,
+          threadId: o.threadId,
+          // Discovery already keeps a stable load order across tool calls.
+          extraCount: search ? 0 : extra.length,
+        },
     // Attach each original only to the model request that first consumes it.
     // Later tool continuations retain the text and answers without replaying bytes.
     async (messages) => {
@@ -910,7 +941,7 @@ export async function piTurn(connection: PiConnection, o: PiTurnOptions) {
         }),
       );
     },
-    search?.offered,
+    search,
   );
   const abort = () => agent.abort();
   o.signal.addEventListener("abort", abort, { once: true });

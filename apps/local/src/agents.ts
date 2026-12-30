@@ -144,7 +144,7 @@ import {
   toolsUnavailable,
 } from "./run-failure.ts";
 import { type FileRestorer, RunFileRestores } from "./run-file-restore.ts";
-import { type RunLocation, runLocation } from "./run-location.ts";
+import { nativeLocationPrefix, promptLocation } from "./run-location.ts";
 import {
   contextAssembledMethod,
   newSessionNoticeMessage,
@@ -313,6 +313,7 @@ export class Agents {
   private closed = false;
   private readonly preparedSides = new PreparedSides();
   private openingEpoch = 0;
+  private readonly nativeLocations = new Map<string, string>();
   // Reuse limits advertised by an already inspected native catalog. Do not
   // infer a selected model's window from a different account or harness.
   private readonly windows = new Map<string, number>();
@@ -879,6 +880,7 @@ export class Agents {
     }
     if (name === "local.agent.cacheClear") {
       this.openingEpoch++;
+      this.nativeLocations.clear();
       this.preparedSides.clear();
       const { redownload } = z
         .object({ redownload: z.boolean().default(true) })
@@ -922,6 +924,7 @@ export class Agents {
           this.finish(active, "interrupted");
         }
       }
+      this.nativeLocations.delete(threadId);
       this.store.deleteThread(threadId);
       return { ok: true };
     }
@@ -2624,6 +2627,7 @@ export class Agents {
       post,
       restored,
       opening,
+      this.nativeLocations,
     );
     const a: Active = {
       context,
@@ -2694,16 +2698,20 @@ export class Agents {
     const t = a.thread;
     const delivery = a.context;
     const pluginContexts = this.store.retries.plugins.forRun(a.run.id, t.id);
-    // 04 8-5 item 2: the place a new session works, read when the run starts.
-    const location: RunLocation | undefined = await runLocation(t, {
+    const online = !!mcp;
+    // 04 8-5, 8-8: read the current checkout even when resuming.
+    const location = await promptLocation(t, {
       workspaceId: this.workspaceId,
       workspaceName: this.workspaceName,
       projects: this.projects,
       sessionCache: this.cache?.dir,
-    }).catch(() => undefined);
+    });
     if (a.closed) return;
-    const promptFor = (sessionId?: string | null) =>
-      this.store.retries.input(
+    const promptFor = (sessionId?: string | null) => {
+      const builtin = t.harness === "work-system";
+      const retained =
+        !builtin && delivery.retainsLocation(location, sessionId, online);
+      const { prompt } = this.store.retries.input(
         a.run,
         [
           pluginContexts.text(sessionId),
@@ -2712,12 +2720,20 @@ export class Agents {
         ]
           .filter(Boolean)
           .join("\n"),
-        sessionId ? undefined : location,
+        // The built-in system prompt already supplies the exact absolute cwd.
+        retained
+          ? undefined
+          : builtin
+            ? { ...location, workFolder: "." }
+            : location,
         delivery.text,
-      ).prompt;
-    // The <location> element already names the folder and the cache.
-    const located = (text: string) =>
-      text.includes('<work_system_context version="1">\n<location ');
+      );
+      if (retained || builtin) return prompt;
+      return (
+        nativeLocationPrefix(delivery.text, location, delivery.deltaLocation) +
+        prompt
+      );
+    };
     const displayAnswer = (raw: string) => {
       const text = this.store.events.displayText(a.run.id, raw);
       return t.projectId && text.includes("/") && text.includes("[")
@@ -2740,7 +2756,6 @@ export class Agents {
       await verifyExistingDirectory(t.cwd);
       if (a.closed) return;
     }
-    const online = !!mcp;
     const dev = this.devWidgets && {
       widgets: this.devWidgets,
       tools: await this.devWidgets.offers(),
@@ -3159,10 +3174,6 @@ export class Agents {
       }
       const cached = delivery.messages;
       let prompt = promptFor(t.sessionId);
-      const withCacheDir = (text: string) =>
-        this.cache && !located(text)
-          ? `${t.projectId ? "Work System project directory" : "Work System workspace folder"}: ${t.cwd}\nRead-only Work System conversation cache: ${this.cache.dir}\n\n${text}`
-          : text;
       const withMainHistory = async (
         text: string,
         downloaded: CacheMessage[],
@@ -3222,7 +3233,6 @@ export class Agents {
           cacheFilePath,
         );
       }
-      prompt = withCacheDir(prompt);
       const boundary = delivery.side;
       const fork =
         !t.sessionId &&
@@ -3321,7 +3331,7 @@ export class Agents {
                 delivery.historyOptions,
               );
               delivery.selectedImport(restoredHistory.child);
-              const nextPrompt = withCacheDir(promptFor());
+              const nextPrompt = promptFor();
               return {
                 prompt:
                   (claudeSkills
@@ -3340,13 +3350,11 @@ export class Agents {
             const cacheFilePath = downloaded.length
               ? ((await delivery.historyCache?.threadFilePath(t.id)) ?? null)
               : null;
-            const nextPrompt = withCacheDir(
-              await withMainHistory(
-                promptFor(),
-                downloaded,
-                delivery.priorRuns,
-                cacheFilePath,
-              ),
+            const nextPrompt = await withMainHistory(
+              promptFor(),
+              downloaded,
+              delivery.priorRuns,
+              cacheFilePath,
             );
             return {
               prompt:
@@ -4400,9 +4408,7 @@ export class Agents {
       });
     } else {
       const prepareInput = async () => {
-        let prompt = promptFor(fresh ? null : nativeId);
-        if (this.cache && !located(prompt))
-          prompt = `${t.projectId ? "Work System project directory" : "Work System workspace folder"}: ${t.cwd}\nRead-only Work System conversation cache: ${this.cache.dir}\n\n${prompt}`;
+        const prompt = promptFor(fresh ? null : nativeId);
         const collaborationMode =
           a.run.planMode === undefined
             ? undefined

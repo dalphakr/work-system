@@ -50,28 +50,32 @@ test("a Work System harness run calls a Work System tool and records it in the w
     const current = JSON.parse(Buffer.concat(body).toString());
     // Answers the key check that local.models.connect sends before saving the connection.
     if (!current.stream) {
-      res
-        .writeHead(200, { "content-type": "application/json" })
-        .end(
-          JSON.stringify({
-            choices: [{ message: { role: "assistant", content: "OK" } }],
-          }),
-        );
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "OK" } }],
+        }),
+      );
       return;
     }
     requests.push(current);
     res.writeHead(200, { "content-type": "text/event-stream" });
     const last = current.messages.at(-1);
-    if (last.role !== "tool") {
+    const discover = last.role !== "tool";
+    if (discover || last.tool_call_id === "call_search") {
       res.write(
         chunk(
           {
             tool_calls: [
               {
                 index: 0,
-                id: "call_location",
+                id: discover ? "call_search" : "call_location",
                 type: "function",
-                function: { name: "context_get_location", arguments: "{}" },
+                function: discover
+                  ? {
+                      name: "tool_search",
+                      arguments: JSON.stringify({ query: "현재 작업 위치" }),
+                    }
+                  : { name: "context_get_location", arguments: "{}" },
               },
             ],
           },
@@ -201,13 +205,17 @@ test("a Work System harness run calls a Work System tool and records it in the w
   assert.equal(run.state, "completed", run.error);
   assert.equal(run.answer, "Located");
 
-  // The model saw the bridge's tools once each, next to the harness's own.
-  const names = requests[0].tools.map((tool) => tool.function.name);
-  assert.ok(names.includes("context_get_location"));
-  assert.ok(names.includes("read"));
-  assert.equal(new Set(names).size, names.length);
+  // Even the offline bridge has dozens of tools. Load just the selected one.
+  const names = (request) => request.tools.map((tool) => tool.function.name);
+  const first = names(requests[0]);
+  assert.ok(first.includes("tool_search") && first.includes("read"));
+  assert.ok(!first.includes("context_get_location"));
+  assert.equal(new Set(first).size, first.length);
+  assert.deepEqual(names(requests[1]), [...first, "context_get_location"]);
+  assert.match(requests[1].messages.at(-1).content, /context_get_location/);
+  assert.deepEqual(requests[2].tools, requests[1].tools);
   // The tool answered with this run's location.
-  const answer = requests[1].messages.at(-1);
+  const answer = requests[2].messages.at(-1);
   assert.equal(answer.tool_call_id, "call_location");
   assert.ok(JSON.stringify(answer.content).includes(projectId));
 

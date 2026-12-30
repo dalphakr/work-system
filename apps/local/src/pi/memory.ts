@@ -41,17 +41,7 @@ function estimateText(s: string) {
 // after importing history. Inspect the final provider shape, including the
 // actual tool schemas and escaped text. Inline images have a separate cost
 // in messageTokens. Their base64 data is not ordinary prompt text.
-export function limitReplayOutput(raw: unknown, window: number) {
-  if (!window || typeof raw !== "object" || raw === null) return raw;
-  const body = raw as Record<string, unknown>;
-  const field = [
-    "max_tokens",
-    "max_completion_tokens",
-    "max_output_tokens",
-  ].find((key) => typeof body[key] === "number");
-  if (!field) return raw;
-  const maximum = body[field];
-  if (typeof maximum !== "number" || maximum <= 0) return raw;
+export function serializedInputTokens(body: object) {
   let images = 0;
   const text = JSON.stringify(body, (key, value: unknown) => {
     if (
@@ -66,7 +56,25 @@ export function limitReplayOutput(raw: unknown, window: number) {
   });
   // Keep the framing allowance from instructionTokens. This is still an
   // estimate and is never returned as measured usage.
-  const remaining = window - estimateText(text) - images - 64;
+  return estimateText(text) + images + 64;
+}
+
+export function limitReplayOutput(
+  raw: unknown,
+  window: number,
+  measured?: number,
+) {
+  if (!window || typeof raw !== "object" || raw === null) return raw;
+  const body = raw as Record<string, unknown>;
+  const field = [
+    "max_tokens",
+    "max_completion_tokens",
+    "max_output_tokens",
+  ].find((key) => typeof body[key] === "number");
+  if (!field) return raw;
+  const maximum = body[field];
+  if (typeof maximum !== "number" || maximum <= 0) return raw;
+  const remaining = window - (measured ?? serializedInputTokens(body));
   if (remaining < window - inputLimit(window)) throw tooLarge();
   return maximum > remaining ? { ...body, [field]: remaining } : raw;
 }
@@ -209,6 +217,10 @@ export function savedTokens(summary: string) {
   return messageTokens(asSummary(record?.note ?? "", record?.evidence ?? ""));
 }
 
+// Keep the planner and the grounding step on the same evidence floor.
+const summaryFrame = messageTokens(asSummary("", ""));
+export const minimumGroundedTokens = summaryFrame + 100;
+
 export function groundedSummary(
   value: string | undefined,
   runs: readonly Run[],
@@ -219,17 +231,21 @@ export function groundedSummary(
   if (!runs.length) return;
   const rows = originalRows(runs, planFor);
   const record = read(value);
-  const note = record?.fingerprint === fingerprint(rows) ? record.note : "";
-  const available = budget - messageTokens(asSummary("", ""));
+  const note =
+    record && record.fingerprint === fingerprint(rows) ? record.note : "";
+  const available = budget - summaryFrame;
   // Re-select for the new request, even when no model call is needed.
-  if (available < 100) throw tooLarge();
+  if (budget < minimumGroundedTokens) throw tooLarge();
+  // An optional generated note must never crowd out the source and its IDs.
   const clipped = note.slice(0, Math.floor(available / 6));
-  const left = available - estimateText(safe(clipped));
-  const originals = evidence(rows, query, Math.min(12000, Math.floor(left)));
-  if (!originals) throw tooLarge();
-  const result = asSummary(clipped, originals);
-  if (messageTokens(result) > budget) throw tooLarge();
-  return result;
+  for (const candidate of clipped ? [clipped, ""] : [""]) {
+    const left = available - estimateText(safe(candidate));
+    const originals = evidence(rows, query, Math.min(12000, left));
+    if (!originals) continue;
+    const result = asSummary(candidate, originals);
+    if (messageTokens(result) <= budget) return result;
+  }
+  throw tooLarge();
 }
 
 export function tooLarge() {
@@ -246,8 +262,12 @@ export function fitLive(
   messages: AgentMessage[],
   budget: number,
   query: string,
+  frame = 0,
 ) {
-  const size = messages.reduce((sum, m) => sum + messageTokens(m), 0);
+  // Count wrappers on the candidate messages, then only on the retained
+  // subset if the earlier exchanges need to be condensed.
+  const cost = (m: AgentMessage) => messageTokens(m) + frame;
+  const size = messages.reduce((sum, m) => sum + cost(m), 0);
   if (size <= budget) return messages;
   const latest = messages.findLastIndex((m) => m.role === "assistant");
   const users = messages.slice(0, latest).filter((m) => m.role === "user");
@@ -260,7 +280,8 @@ export function fitLive(
   if (!results.length) throw tooLarge();
   const remaining =
     budget -
-    [...users, ...steering, call].reduce((sum, m) => sum + messageTokens(m), 0);
+    [...users, ...steering, call].reduce((sum, m) => sum + cost(m), 0) -
+    frame * (results.length + 1);
   // Preserve newly read images through their first request. Only text
   // and past tool exchanges are candidates for extractive shortening.
   const images = results.map((m) =>
@@ -323,8 +344,7 @@ export function fitLive(
     ...tail,
     ...steering,
   ];
-  if (compact.reduce((n, m) => n + messageTokens(m), 0) > budget)
-    throw tooLarge();
+  if (compact.reduce((n, m) => n + cost(m), 0) > budget) throw tooLarge();
   return compact;
 }
 
