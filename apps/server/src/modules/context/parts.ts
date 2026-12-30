@@ -6,6 +6,7 @@ import { type CommandContext, CommandError } from "../../registry.ts";
 import { type Channel, readThread } from "../conversations/access.ts";
 import { loadPosts } from "./data.ts";
 import { evidencePreview } from "./evidence-text.ts";
+import { fileCommentTargets } from "./file-comment.ts";
 import { project } from "./grounded-memory.ts";
 import { contextChannelName, dataChannelLocation } from "./location.ts";
 import { materialize } from "./material.ts";
@@ -292,6 +293,10 @@ export async function parts(
   if (!main) stale();
   const frames = await shareGraph(ctx, main, options);
   const checks = [...frames];
+  // Keep comment positions out of summary jobs and editable Earlier notes.
+  const targets = input.preview
+    ? undefined
+    : await fileCommentTargets(ctx, frames);
 
   const build = async (f: Frame) => {
     const edit =
@@ -309,6 +314,9 @@ export async function parts(
     if (edit) {
       data.result.preceding.unshift(...edit.prefix);
     }
+    const target = targets?.get(f);
+    if (target && (f.via || options.requested.has("body")))
+      data.result.body.unshift(target);
     const edited =
       edit && !f.via && f.current?.id === edit.holder.threadId
         ? { row: edit.holder, changes: edit.changes }

@@ -8,7 +8,12 @@ type Detail = "asWritten" | "summarized" | "abridged";
 function sourceTypes(pieces: Piece[]) {
   const types = new Map<string, Detail>();
   for (const piece of pieces) {
-    if (piece.kind === "event" || piece.excerptKind === "removed") continue;
+    if (
+      piece.kind === "file" ||
+      piece.kind === "event" ||
+      piece.excerptKind === "removed"
+    )
+      continue;
     const changed = new Set(piece.changedSummaries);
     for (const id of piece.ids) {
       const kind = piece.abridged

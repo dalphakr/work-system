@@ -14,7 +14,14 @@ import { priority, type Role } from "./scope.ts";
 
 export type Piece = {
   text: string;
-  kind: "post" | "recent" | "event" | "summary" | "discussion" | "channel";
+  kind:
+    | "post"
+    | "recent"
+    | "event"
+    | "summary"
+    | "discussion"
+    | "channel"
+    | "file";
   ids: string[];
   priority: number;
   version?: string;
