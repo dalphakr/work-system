@@ -121,7 +121,8 @@ final class WorkspaceClient {
             return CompletableFuture.completedFuture("failed");
         }
         return push.controller.sync(origin, cookie, verifiedWorkspace, verifiedMember,
-                request.optBoolean("previews"), request.optBoolean("sound"), request.optBoolean("retry"));
+                request.optBoolean("previews"), request.optBoolean("sound"), request.optBoolean("retry"),
+                request.optBoolean("requestPermission"));
     }
 
     synchronized Object notices(JSONObject request) throws Exception {

@@ -103,7 +103,7 @@ public class PushControllerTest {
     private void drain() throws Exception { worker.submit(() -> {}).get(3, TimeUnit.SECONDS); }
 
     private String sync(boolean previews, boolean sound) throws Exception {
-        return controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, previews, sound, false).get(3, TimeUnit.SECONDS);
+        return controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, previews, sound, false, false).get(3, TimeUnit.SECONDS);
     }
 
     private String enroll() throws Exception {
@@ -158,6 +158,36 @@ public class PushControllerTest {
         assertTrue(server.removed.isEmpty());
     }
 
+    @Test public void onlyTheSameLoginCanResumeAnUnshownPrompt() throws Exception {
+        device.access = PushController.Access.PROMPT;
+        device.visible = false;
+        assertEquals("prompt", controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER,
+                true, true, false, true).get(3, TimeUnit.SECONDS));
+        assertFalse(controller.takePrompt());
+        device.visible = true;
+        assertEquals("prompt", sync(false, true));
+        assertTrue(controller.takePrompt());
+        assertFalse(controller.takePrompt());
+
+        assertEquals("prompt", controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER,
+                true, true, false, true).get(3, TimeUnit.SECONDS));
+        assertEquals("prompt", controller.sync(ORIGIN, "session=other", WORKSPACE,
+                "other", true, true, false, false).get(3, TimeUnit.SECONDS));
+        assertFalse(controller.takePrompt());
+
+        server.unsupported = true;
+        assertEquals("unavailable", controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER,
+                true, true, false, true).get(3, TimeUnit.SECONDS));
+        server.unsupported = false;
+        assertEquals("prompt", sync(true, true));
+        assertFalse(controller.takePrompt());
+        device.access = PushController.Access.DENIED;
+        assertEquals("denied", controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER,
+                true, true, false, true).get(3, TimeUnit.SECONDS));
+        assertFalse(controller.takePrompt());
+        assertEquals(0, device.registrations);
+    }
+
     @Test public void stableAcrossSettingsRotationAndProcessDeathWithoutPersistingFids() throws Exception {
         String nonce = enroll();
         assertTrue(PushBinding.uuid(nonce));
@@ -194,7 +224,7 @@ public class PushControllerTest {
         var requested = new CountDownLatch(1);
         device.registrationHook = requested::countDown;
         server.registerHook = () -> assertFalse(device.autoInit);
-        var sync = controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, true, true, false);
+        var sync = controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, true, true, false, false);
         assertTrue(requested.await(2, TimeUnit.SECONDS));
         assertFalse(sync.isDone());
         assertTrue(server.writes.isEmpty());
@@ -214,11 +244,11 @@ public class PushControllerTest {
         assertTrue(server.writes.isEmpty());
         device.sdkFailure = false;
         device.fid = "bad value";
-        assertEquals("failed", controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, false, false, true).get());
+        assertEquals("failed", controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, false, false, true, false).get());
         assertFalse(device.autoInit);
         assertTrue(server.writes.isEmpty());
         device.fid = ROTATED;
-        assertEquals("active", controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, false, false, true).get());
+        assertEquals("active", controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, false, false, true, false).get());
         assertEquals(1, server.writes.size());
         assertEquals(ROTATED, server.writes.get(0).getString("fid"));
     }
@@ -234,7 +264,7 @@ public class PushControllerTest {
         assertTrue(server.writes.isEmpty());
         device.emitCallback = true;
         device.fid = ROTATED;
-        assertEquals("active", controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, true, true, true).get());
+        assertEquals("active", controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, true, true, true, false).get());
         assertEquals(1, server.writes.size());
         assertEquals(ROTATED, server.writes.get(0).getString("fid"));
     }
@@ -301,11 +331,11 @@ public class PushControllerTest {
             if (device.registrations == 2) controller.registered(FID);
         };
         assertEquals("failed", controller.sync(ORIGIN, "session=second", WORKSPACE,
-                "second", true, true, false).get(3, TimeUnit.SECONDS));
+                "second", true, true, false, false).get(3, TimeUnit.SECONDS));
         assertEquals(1, server.writes.size());
         assertFalse(device.autoInit);
         assertEquals("active", controller.sync(ORIGIN, "session=second", WORKSPACE,
-                "second", true, true, true).get(3, TimeUnit.SECONDS));
+                "second", true, true, true, false).get(3, TimeUnit.SECONDS));
         controller.registered(FID);
         drain();
         drain();
@@ -421,9 +451,9 @@ public class PushControllerTest {
             started.countDown();
             try { finish.await(3, TimeUnit.SECONDS); } catch (InterruptedException e) { throw new AssertionError(e); }
         };
-        var previous = controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, true, true, false);
+        var previous = controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, true, true, false, false);
         assertTrue(started.await(3, TimeUnit.SECONDS));
-        var next = controller.sync("http://server.local:8080", "session=second", SECOND, "other", false, false, false);
+        var next = controller.sync("http://server.local:8080", "session=second", SECOND, "other", false, false, false, false);
         finish.countDown();
         assertEquals("pending", previous.get(3, TimeUnit.SECONDS));
         assertEquals("active", next.get(3, TimeUnit.SECONDS));
@@ -465,10 +495,10 @@ public class PushControllerTest {
             started.countDown();
             try { finish.await(3, TimeUnit.SECONDS); } catch (InterruptedException e) { throw new AssertionError(e); }
         };
-        var first = controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, true, true, false);
+        var first = controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, true, true, false, false);
         assertTrue(started.await(3, TimeUnit.SECONDS));
-        assertSame(first, controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, true, true, false));
-        var latest = controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, false, false, false);
+        assertSame(first, controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, true, true, false, false));
+        var latest = controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, false, false, false, false);
         PushBinding persisted = PushBinding.restore(device.saved);
         assertEquals(nonce, persisted.binding);
         assertFalse(persisted.previews);
@@ -539,7 +569,7 @@ public class PushControllerTest {
         drain();
         assertEquals(2, server.checks);
         assertEquals(List.of(2L), delays);
-        assertEquals("active", controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, false, false, true).get());
+        assertEquals("active", controller.sync(ORIGIN, COOKIE, WORKSPACE, MEMBER, false, false, true, false).get());
         assertEquals(3, server.checks);
         assertEquals(2, server.writes.size());
         assertFalse(server.writes.get(1).getJSONObject("preferences").getBoolean("previews"));
@@ -682,7 +712,7 @@ public class PushControllerTest {
         assertEquals(1, device.posts.size());
         assertEquals(true, controller.notices(scoped("pushVisible").put("view", ""), COOKIE));
         assertEquals("active", controller.sync(ORIGIN, "session=other", WORKSPACE,
-                "another", false, true, false).get(3, TimeUnit.SECONDS));
+                "another", false, true, false, false).get(3, TimeUnit.SECONDS));
         String replacement = server.writes.get(1).getString("binding");
         assertFalse(controller.tap(previousKey));
         route(nonce, UUID.randomUUID().toString(), "channel:old");

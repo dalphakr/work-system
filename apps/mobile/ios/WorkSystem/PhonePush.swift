@@ -212,7 +212,13 @@ final class PhonePush {
                 cancelRetry()
                 tokenUnavailable = false
             }
-            if prompt != wantsPrompt { wantsPrompt = prompt; revision += 1 }
+            // A resume or visibility refresh may arrive before the scene is
+            // active. Its passive check must not cancel the first request.
+            // Authorization, refusal, unsupported servers and reset clear it.
+            if prompt && !wantsPrompt {
+                wantsPrompt = true
+                revision += 1
+            }
             let start = generation
             let state = await run()
             guard generation == start else { return ["state": State.unavailable.rawValue] }

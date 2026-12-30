@@ -53,6 +53,9 @@ final class PushController {
     private CompletableFuture<String> awaitingFid;
     private String confirmedFid;
     private boolean confirmAfterBoundary;
+    // Keep one request in memory if the Activity leaves before the server
+    // replies. A passive sync on return still has to confirm this login.
+    private boolean wantsPrompt;
     private Runnable listener;
     // Only the current authenticated WebView can say what is visible.
     // Never serialize this value with the enrollment or the notification.
@@ -113,6 +116,7 @@ final class PushController {
     // Invalidate first, including work whose status/FID response has yet to
     // return. The serial queue orders a late registration before its removal.
     synchronized void revoke() {
+        wantsPrompt = false;
         PushBinding old = current;
         if (old == null) return;
         current = null;
@@ -208,13 +212,22 @@ final class PushController {
         }
     }
 
+    // Called on the UI thread only after a successful provider check.
+    synchronized boolean takePrompt() {
+        if (!wantsPrompt || current == null || !device.visible()) return false;
+        wantsPrompt = false;
+        return device.access(current.sound) == Access.PROMPT;
+    }
+
     // The caller has matched both IDs against the current me.get response.
     synchronized CompletableFuture<String> sync(String origin, String cookie, String workspace, String member,
-                                                  boolean previews, boolean sound, boolean explicitRetry) {
+                                                  boolean previews, boolean sound, boolean explicitRetry,
+                                                  boolean requestPermission) {
         if (device.sender() == null) return CompletableFuture.completedFuture("unavailable");
         verify(origin, cookie, workspace, member);
         boolean fresh = current == null;
         if (fresh) current = new PushBinding(origin, cookie, workspace, member, device.sender());
+        if (requestPermission) wantsPrompt = true;
         boolean changed = fresh || current.previews != previews || current.sound != sound;
         if (current.previews && !previews) device.clearDelivered();
         current.previews = previews;
@@ -342,7 +355,7 @@ final class PushController {
                 case DENIED: return "denied";
                 case PROMPT: return "prompt";
                 case PENDING: return "pending";
-                default: break;
+                default: wantsPrompt = false; break;
             }
             if (!target.requestedRegistration) {
                 target.requestedRegistration = true;

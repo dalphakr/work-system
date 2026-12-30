@@ -300,6 +300,7 @@ private enum PhonePushTests {
         print("Passed authentication, old servers, permission gating, registration and rotation (\(environment))")
         try await taps(vault, binding)
         try await failures()
+        try await pendingPermission()
         try await unsupportedAndDenied()
         try await clearDuringRegistration()
         try await foregroundAlerts()
@@ -406,9 +407,16 @@ private enum PhonePushTests {
         precondition(calls("push.status").count == before && phone.device.prompts == 0)
         try await phone.sync("prompt", prompt: true, extra: ["retry": true])
         precondition(calls("push.status").count == before + 1 && phone.device.prompts == 0)
+        // WebKit can announce visibility before sceneDidBecomeActive.
+        // A passive update has newer preferences, but it does not withdraw
+        // the request that is waiting for the scene.
+        try await phone.sync("prompt", previews: true)
+        try await phone.sync("prompt")
+        precondition(phone.device.prompts == 0)
         phone.device.isActive = true
         phone.session.push.becameActive()
         try await wait { phone.device.requests == 1 }
+        precondition(phone.device.prompts == 1 && vault.record?.previews == false)
         let registered = calls("push.register").count
         phone.session.push.registered(Data([1]))
         try await phone.sync("failed")
@@ -447,6 +455,56 @@ private enum PhonePushTests {
         precondition(next.vault.record == nil && next.device.stops == 1)
         Offline.fixture.withLock { $0.registration = 200 }
         print("Passed legacy storage, redirect refusal, automatic backoff, explicit retry, simulator failure and stale registration")
+    }
+
+    static func pendingPermission() async throws {
+        // Let a second sync change previews while the device is still
+        // reporting its original permission state.
+        let interrupted = Phone(Vault())
+        try await interrupted.call("bind")
+        try await interrupted.command("auth.signIn")
+        try await interrupted.command("me.get")
+        interrupted.device.holdPermission = true
+        let request = Task { try await interrupted.sync("pending", prompt: true, previews: true) }
+        try await wait { interrupted.device.suspended != nil }
+        let refresh = Task { try await interrupted.sync("pending") }
+        try await wait { interrupted.vault.record?.previews == false }
+        interrupted.device.holdPermission = false
+        interrupted.device.suspended?.resume()
+        try await request.value
+        try await refresh.value
+        precondition(interrupted.device.prompts == 1 && interrupted.device.requests == 1)
+        try await interrupted.call("clear")
+
+        for reason in ["unsupported", "denied", "sign-out"] {
+            let phone = Phone(Vault())
+            try await phone.call("bind")
+            try await phone.command("auth.signIn")
+            try await phone.command("me.get")
+            phone.device.isActive = false
+            try await phone.sync("prompt", prompt: true)
+            switch reason {
+            case "unsupported":
+                Offline.fixture.withLock { $0.available = #"{"available":false}"# }
+                try await phone.sync("unavailable")
+                Offline.fixture.withLock { $0.available = #"{"available":true}"# }
+            case "denied":
+                phone.device.access = .denied
+                try await phone.sync("denied")
+                phone.device.access = .prompt
+            default:
+                try await phone.call("clear")
+                try await phone.call("bind")
+                try await phone.command("auth.signIn")
+                try await phone.command("me.get")
+            }
+            phone.device.isActive = true
+            phone.session.push.becameActive()
+            try await phone.sync("prompt")
+            precondition(phone.device.prompts == 0 && phone.device.requests == 0)
+            try await phone.call("clear")
+        }
+        print("Passed permission refresh and cancellation across server, device and session changes")
     }
 
     static func unsupportedAndDenied() async throws {

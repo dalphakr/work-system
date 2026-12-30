@@ -44,6 +44,8 @@ export function simulatorAlert(server, registry) {
         input.platform !== (phone ? "iphone" : "ipad")
       )
         return result;
+      if (!checked)
+        console.log("Authenticated simulator notification support check");
       checked = true;
       return { available: true };
     };

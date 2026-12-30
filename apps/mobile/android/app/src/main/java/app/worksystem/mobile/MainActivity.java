@@ -291,8 +291,8 @@ public final class MainActivity extends Activity {
                 workspace.syncPush(request).thenAccept(state -> runOnUiThread(() -> {
                     if (isDestroyed()) return;
                     String result = workspace.verified(request) ? state : "unavailable";
-                    if ("prompt".equals(result) && request.optBoolean("requestPermission")
-                            && foreground && !isFinishing()) result = workspace.push.prompt(this);
+                    if ("prompt".equals(result) && foreground && !isFinishing()
+                            && workspace.push.controller.takePrompt()) result = workspace.push.prompt(this);
                     resolve(id, WorkspaceClient.object("state", result));
                 }));
                 return;
