@@ -93,11 +93,88 @@ const joiners = new Set(
 );
 const claim =
   /^(?:approved|confirmed|completed|cancelled|canceled|rejected|denied|mandatory|guaranteed|failed|successful|decided|확정|완료|승인됨|거절됨|취소됨|결정됨)$/iu;
+type Subject = { name: string; lines: string[]; words: Map<string, number> };
+
+function headingWords(text: string) {
+  return [...terms(text)].filter(
+    (w) => !joiners.has(w) && !descriptors.has(w) && !protectedWord.test(w),
+  );
+}
+
+// Only swap labels when the alternative has stronger joint evidence, neither
+// label loses support and no competing pair would also qualify.
+function alignTitles(groups: Subject[]) {
+  const support = groups.map(({ name }) => {
+    const words = headingWords(name);
+    return groups.map((group) =>
+      words.reduce((sum, w) => sum + Math.min(2, group.words.get(w) ?? 0), 0),
+    );
+  });
+  const score = (i: number, j: number) => support[i]?.[j] ?? 0;
+  const matches = groups.map((_, i) =>
+    groups.filter((_, j) => {
+      if (i === j) return false;
+      const a = score(i, i),
+        b = score(j, j),
+        x = score(i, j),
+        y = score(j, i);
+      return (
+        x > 0 && y > 0 && x >= a && y >= b && (!a || !b || (x > a && y > b))
+      );
+    }),
+  );
+  for (const [i, group] of groups.entries()) {
+    const candidate = matches[i]?.[0];
+    if (!candidate || matches[i]?.length !== 1) continue;
+    const j = groups.indexOf(candidate);
+    if (j > i && matches[j]?.length === 1)
+      [group.name, candidate.name] = [candidate.name, group.name];
+  }
+}
+
+// For a paraphrase with no literal anchor, use a short contiguous phrase
+// from the model's own group. Do not copy figures, directives or decisions.
+function representative(group: Subject) {
+  let best = "",
+    score = 0;
+  for (const line of group.lines) {
+    let last = "";
+    for (const token of line.split(/\s+/u)) {
+      const word = token.replace(/[.,?!。！？]+$/u, "");
+      const key = stem(word.toLowerCase());
+      if (
+        !/^\p{L}{2,}$/u.test(word) ||
+        omit.has(key) ||
+        joiners.has(key) ||
+        /^(?:gonna|wanna|stuff|thing|whole|some|actually|mean|example|within|across|anyway|because|whereas|first|last|own|name|today)$/u.test(
+          key,
+        ) ||
+        protectedWord.test(key) ||
+        claim.test(key) ||
+        backchannel(key) ||
+        (/^[a-z]+$/iu.test(word) && word.length < 3)
+      ) {
+        last = "";
+        continue;
+      }
+      const phrase = last && last !== word ? `${last} ${word}` : word;
+      const weight =
+        (group.words.get(key) ?? 0) + (last && last !== word ? 2 : 0);
+      if (phrase.length <= 36 && weight > score) {
+        best = phrase;
+        score = weight;
+      }
+      last = token === word ? word : "";
+    }
+  }
+  return best;
+}
+
 function label(
   value: unknown,
   speech: string,
   limit: number,
-  fallback?: string,
+  fallback?: string | (() => string),
 ) {
   check(
     typeof value === "string" &&
@@ -105,12 +182,18 @@ function label(
       value.length <= limit &&
       !unsafe.test(value),
   );
+  const initials = (s: string) =>
+    s.replace(/\b(?:[A-Za-z]_){2,}[A-Za-z]?\b/gu, (m) => m.replaceAll("_", ""));
   const words = Array.from(
-    value.normalize("NFKC").matchAll(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu),
+    initials(value)
+      .normalize("NFKC")
+      .matchAll(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu),
     (m) => m[0],
   );
-  const raw = tokens(speech);
+  const raw = tokens(initials(speech));
   const source = new Set(raw.map(stem));
+  for (const w of raw)
+    if (/(?:ch|sh|ss|x)es$/u.test(w)) source.add(w.slice(0, -2));
   const amounts = digits(speech);
   const keep: string[] = [];
   let connector = "";
@@ -126,14 +209,19 @@ function label(
     else if (joiners.has(word)) {
       if (keep.length && /^(?:and|or|vs|versus|및|과|와|또는)$/u.test(word))
         connector = part;
-    } else if (spoken && !omit.has(word) && /\p{L}/u.test(word)) {
+    } else if (
+      spoken &&
+      !/^[a-z]$/iu.test(word) &&
+      !omit.has(word) &&
+      /\p{L}/u.test(word)
+    ) {
       if (connector) keep.push(connector);
       connector = "";
       keep.push(part);
     } else if (!spoken && !descriptors.has(word)) complete = false;
   }
-  // The conversation can use previously verified, model-selected headings.
-  // Never salvage a topic from an ungrounded or missing assignment.
+  // A model paraphrase may have no literal matches. Only use the supplied
+  // group's extract or previously grounded model titles after validation.
   if (!keep.length) {
     if (
       backchannel(speech) &&
@@ -150,14 +238,16 @@ function label(
     check(
       fallback &&
         words.length &&
-        words.every(
-          (w) =>
-            descriptors.has(w.toLowerCase()) || joiners.has(w.toLowerCase()),
-        ),
+        !digits(value).length &&
+        !words.some((w) => claim.test(w)),
     );
-    return fallback;
+    const grounded = typeof fallback === "string" ? fallback : fallback();
+    check(grounded);
+    return grounded;
   }
-  return complete ? value.trim() : keep.join(" ").slice(0, limit).trim();
+  return complete
+    ? initials(value.trim())
+    : keep.join(" ").slice(0, limit).trim();
 }
 
 function excerpt(text: string, n: number) {
@@ -574,6 +664,7 @@ function unpack(
   const assignments = new Map<number, Assignment>();
   const used = new Set<number>();
   const attached = new Set<number>();
+  const subjects = new Map<number, Subject>();
   const indirect = new Set(
     batch.turns.filter((_, i) => dependent(batch.turns, i)).map((t) => t[0]),
   );
@@ -591,33 +682,61 @@ function unpack(
     used.add(topic);
     const existing = history[topic];
     if (existing) check(name === "" || name === existing.title);
-    const speech = ids.map((id) => rows.get(id)).join(" ");
     // A model can still subdivide a complete sentence or put an isolated
     // acknowledgment under a descriptive label. Such fragments carry no
     // independent subject. Check their coverage before attaching them.
+    const preamble =
+      ids.includes(0) &&
+      ids.length >= 3 &&
+      ids.some((id) => indirect.has(id)) &&
+      ids.every((id) =>
+        /^['’]?\p{L}{1,4}[.!…]?$/u.test(rows.get(id)?.trim() ?? ""),
+      );
     const fragment =
-      !existing && topics.length > 1 && ids.every((id) => indirect.has(id));
-    if (fragment) {
+      !existing &&
+      topics.length > 1 &&
+      (preamble || ids.every((id) => indirect.has(id)));
+    if (!existing)
       check(
         typeof name === "string" &&
           name.trim() &&
           name.length <= 80 &&
           !unsafe.test(name),
       );
-      attached.add(topic);
-    }
-    const topicTitle =
-      existing?.title ?? (fragment ? "" : label(name, speech, 80));
+    if (fragment) attached.add(topic);
+    const group: Subject = { name, lines: [], words: new Map() };
     for (const id of ids) {
-      check(integer(id) && rows.has(id) && !assignments.has(id));
-      assignments.set(id, { topic, topicTitle });
+      check(integer(id) && !assignments.has(id));
+      const text = rows.get(id);
+      check(text);
+      assignments.set(id, { topic, topicTitle: existing?.title ?? "" });
+      group.lines.push(text);
+      for (const word of headingWords(text))
+        group.words.set(word, 1 + (group.words.get(word) ?? 0));
     }
+    if (!existing && !fragment) subjects.set(topic, group);
   }
   check(assignments.size === rows.size);
   const fresh = [...used]
     .filter((id) => id >= batch.next)
     .sort((a, b) => a - b);
   check(fresh.every((id, i) => id === batch.next + i));
+  // Validate the entire partition before using a single model heading.
+  alignTitles([...subjects.values()]);
+  for (const [topic, group] of subjects) {
+    const canExtract =
+      topics.length > 1 ||
+      (typeof title === "string" &&
+        headingWords(title).some((w) => group.words.has(w)));
+    const name = label(
+      group.name,
+      group.lines.join(" "),
+      80,
+      canExtract ? () => representative(group) : undefined,
+    );
+    for (const assignment of assignments.values())
+      if (assignment.topic === topic) assignment.topicTitle = name;
+  }
   if (attached.size) {
     // Only use a genuine neighboring model assignment, including when an
     // interjection precedes the first full turn. Do not leave ID holes.
@@ -898,6 +1017,64 @@ async function request(
   });
 }
 
+// A pair of different model labels can reduce to the same display text.
+// Coalesce adjacent runs only with a second shared anchor from their speech.
+// This happens after inference so the model's conversation-local IDs stay
+// stable throughout all requests.
+function combineHeadings(turns: Reply[]) {
+  const evidence = new Map<number, Set<string>>();
+  const key = (t: Reply) => t.topicTitle?.normalize("NFKC").toLowerCase();
+  for (const [i, t] of turns.entries()) {
+    const prev = turns[i - 1];
+    if (prev && prev.topic !== t.topic && key(t) === key(prev)) {
+      evidence.set(t.topic, new Set());
+      evidence.set(prev.topic, new Set());
+    }
+  }
+  if (!evidence.size) return;
+  for (const t of turns) {
+    const words = evidence.get(t.topic);
+    if (!words) continue;
+    if (!t.uncertain)
+      for (const word of headingWords(t.text))
+        if (word.length >= 4)
+          words.add(word.replace(/^([a-z]{4,})ing$/u, "$1"));
+  }
+  const aliases = new Map<number, number>();
+  for (const [i, t] of turns.entries()) {
+    const prev = turns[i - 1];
+    const name = key(t);
+    if (
+      !name ||
+      !prev ||
+      aliases.has(t.topic) ||
+      t.topic <= prev.topic ||
+      key(prev) !== name
+    )
+      continue;
+    const keys = new Set(headingWords(name));
+    const prior = evidence.get(prev.topic);
+    if (
+      [...(evidence.get(t.topic) ?? [])].some(
+        (w) => !keys.has(w) && prior?.has(w),
+      )
+    )
+      aliases.set(t.topic, aliases.get(prev.topic) ?? prev.topic);
+  }
+  if (!aliases.size) return;
+  const ids = new Map<number, number>();
+  const titles = new Map<number, string | undefined>();
+  for (const t of turns) {
+    const id = aliases.get(t.topic) ?? t.topic;
+    if (!ids.has(id)) {
+      ids.set(id, ids.size);
+      titles.set(id, t.topicTitle);
+    }
+    t.topic = ids.get(id) ?? t.topic;
+    t.topicTitle = titles.get(id);
+  }
+}
+
 export async function composeTranscript(
   raw: { turns: readonly SourceTurn[] },
   invoke: (prompt: string) => Promise<string>,
@@ -963,5 +1140,6 @@ export async function composeTranscript(
       });
     }
   }
+  combineHeadings(replies);
   return { title, turns: replies };
 }

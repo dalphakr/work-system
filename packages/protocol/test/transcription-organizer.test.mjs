@@ -977,3 +977,143 @@ test("a later blank heading preserves the earlier title, and a refusal cannot ma
     assert.equal(requested, 1);
   }
 });
+
+test("repair uniquely reversed headings without moving turns or losing a speaker correction", async () => {
+  const source = raw(
+    ["s1", "I'm Dana. I can review the rental policy."],
+    ["s2", "I'm Sam. I handle parking permits."],
+    ["s1", "Sam, would you renew the permits?"],
+    ["s1", "I would send a reminder before expiry."],
+    ["s2", "The rental policy needs a signature."],
+    ["s1", "The rental office opens on Tuesday."],
+  );
+  let calls = 0;
+  const result = await composeTranscript(
+    source,
+    mock(() => {
+      calls++;
+      return {
+        title: "",
+        topics: [
+          [0, "rental policy", [0, 1, 2, 3]],
+          [1, "parking permits", [4, 5]],
+        ],
+        speakers: [[3, 1, 1]],
+      };
+    }),
+  );
+  assert.equal(calls, 1);
+  assert.equal(result.title, "parking permits, rental policy");
+  assert.deepEqual(
+    result.turns.map((t) => t.topic),
+    [0, 0, 0, 0, 1, 1],
+  );
+  assert.equal(result.turns[3].speaker, "s2");
+  assert.equal(result.turns[3].originalSpeaker, "s1");
+  assert.deepEqual(
+    result.turns.map((t) => t.text),
+    source.turns.map((t) => t.text),
+  );
+});
+
+test("equally grounded headings stay assigned as the model chose", async () => {
+  const source = raw(
+    ["s1", "Training materials and revision notes are due."],
+    ["s2", "Revision notes and training materials are here."],
+  );
+  const result = await composeTranscript(
+    source,
+    mock({
+      title: "",
+      topics: [
+        [0, "Revision notes", [0]],
+        [1, "Training materials", [1]],
+      ],
+    }),
+  );
+  assert.deepEqual(
+    result.turns.map((t) => t.topicTitle),
+    ["Revision notes", "Training materials"],
+  );
+});
+
+test("a valid paraphrased subject can use its own dialogue, without accepting a false claim", async () => {
+  const source = raw(
+    ["s1", "Check the parcel address."],
+    ["s2", "Use the main lobby."],
+    ["s3", "Staff parking."],
+  );
+  const plan = {
+    title: "",
+    topics: [
+      [0, "Delivery logistics", [0, 1]],
+      [1, "Staff parking", [2]],
+    ],
+  };
+  let calls = 0;
+  const result = await composeTranscript(
+    source,
+    mock(() => {
+      calls++;
+      return plan;
+    }),
+  );
+  assert.equal(calls, 1);
+  const label = result.turns[0].topicTitle;
+  assert.ok(
+    label && source.turns.slice(0, 2).some((t) => t.text.includes(label)),
+  );
+  assert.equal(result.turns[1].topicTitle, label);
+  assert.equal(result.turns[2].topicTitle, "Staff parking");
+  assert.deepEqual(
+    result.turns.map((t) => t.topic),
+    [0, 0, 1],
+  );
+  for (const fake of [
+    "Payment approved",
+    "Payment 900",
+    "[hidden](https://example.org)",
+    "",
+  ]) {
+    await assert.rejects(
+      composeTranscript(
+        source,
+        mock({ ...plan, topics: [[0, fake, [0, 1]], plan.topics[1]] }),
+      ),
+      /Invalid transcript/,
+    );
+  }
+});
+
+test("collapse identical normalized labels only for adjacent speech with another subject anchor", async () => {
+  const source = raw(
+    ["s1", "The telescope needs a new lens mount."],
+    ["s2", "We can reuse that mount for the telescope."],
+    ["s3", "The telescope needs insurance."],
+    ["s2", "The outdoor tables are ready."],
+  );
+  const result = await composeTranscript(
+    source,
+    mock({
+      title: "Telescope and outdoor tables",
+      topics: [
+        [0, "Telescope servicing", [0]],
+        [1, "telescope mechanics", [1]],
+        [2, "Telescope expenses", [2]],
+        [3, "Outdoor tables", [3]],
+      ],
+    }),
+  );
+  assert.deepEqual(
+    result.turns.map((t) => t.topic),
+    [0, 0, 1, 2],
+  );
+  assert.deepEqual(
+    result.turns.map((t) => t.topicTitle),
+    ["Telescope", "Telescope", "Telescope", "Outdoor tables"],
+  );
+  assert.deepEqual(
+    result.turns.map((t) => t.text),
+    source.turns.map((t) => t.text),
+  );
+});
