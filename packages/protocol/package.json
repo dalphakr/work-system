@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./transcription-organizer": "./src/transcription-organizer.ts",
     "./*": "./src/*.ts"
   },
   "scripts": {
