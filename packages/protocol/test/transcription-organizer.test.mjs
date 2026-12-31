@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   composeTranscript,
+  organizerBatchStart,
   parseOrganizerPrompt,
 } from "@work-system/protocol/transcription-organizer";
 import { transcriptionResult } from "../src/transcriptions.ts";
@@ -308,7 +309,78 @@ test("the model gateway accepts only canonical prompts including retries and unt
     ].map((v) => prefix + JSON.stringify(v)),
   ]) {
     assert.throws(() => parseOrganizerPrompt(v), /Invalid transcription/);
+    assert.throws(() => organizerBatchStart(v), /Invalid transcription/);
   }
+});
+
+test("only a validated batch advances the checkpoint, including on retry and byte-limited splits", async () => {
+  const source = raw(
+    ["s1", `Contracts\n999 V1 "quoted speech" ${"file ".repeat(800)}`],
+    ["s2", `Contracts ${"folder ".repeat(70)}`],
+    ["s1", "The contracts need review."],
+  );
+  const starts = [];
+  const accepted = [];
+  const invoke = async (prompt) => {
+    const start = organizerBatchStart(prompt);
+    starts.push(start);
+    const batch = input(prompt);
+    assert.equal(start, batch.turns[0][0]);
+    if (start) {
+      assert.equal(batch.context[0][1][0], 0);
+      assert.deepEqual(accepted, [{ start: 0, endExclusive: 1 }]);
+    }
+    if (starts.length === 1) return "{}";
+    return JSON.stringify({
+      title: "Contracts",
+      through: batch.turns.at(-1)[0],
+      topics: { B0: start ? 0 : "Contracts" },
+    });
+  };
+  await composeTranscript(source, invoke, undefined, (r) => accepted.push(r));
+  assert.deepEqual(starts, [0, 0, 1]);
+  assert.deepEqual(accepted, [
+    { start: 0, endExclusive: 1 },
+    { start: 1, endExclusive: 3 },
+  ]);
+
+  const stopped = [];
+  await assert.rejects(
+    composeTranscript(
+      source,
+      async (p) => {
+        const start = organizerBatchStart(p);
+        stopped.push(start);
+        return start ? "{}" : invoke(p);
+      },
+      undefined,
+      (r) => stopped.push(r),
+    ),
+    /Invalid transcript/,
+  );
+  assert.deepEqual(stopped, [0, { start: 0, endExclusive: 1 }, 1, 1]);
+});
+
+test("checkpoint callback errors stop the next request without retrying an accepted plan", async () => {
+  let calls = 0;
+  await assert.rejects(
+    composeTranscript(
+      raw(...Array.from({ length: 41 }, () => ["s1", "Budget review."])),
+      mock((batch) => {
+        calls++;
+        return {
+          title: "Budget",
+          topics: [[0, "Budget", batch.turns.map((row) => row[0])]],
+        };
+      }),
+      undefined,
+      () => {
+        throw new Error("Checkpoint failed");
+      },
+    ),
+    /Checkpoint failed/,
+  );
+  assert.equal(calls, 1);
 });
 
 test("never pass raw proposals, identities, extra audio or unknown input to the model", async () => {
@@ -780,6 +852,75 @@ test("structural attachments respect other scripts, a real short new subject and
     out.turns.map((t) => t.text),
     source.turns.map((t) => t.text),
   );
+});
+
+test("a boundary acknowledgment and false start retain the last subject without inventing a heading", async () => {
+  const previous = Array.from({ length: 40 }, () => ["s1", "Lighting setup."]);
+  const source = raw(
+    ...previous,
+    ["s2", "Sure."],
+    ["s2", "Well I wa uh."],
+    ["s1", "What about seat reservations?"],
+    ["s2", "I can check the seat numbers."],
+  );
+  const calls = [];
+  const result = await composeTranscript(
+    source,
+    mock((b) => {
+      calls.push(b.turns[0][0]);
+      return b.next
+        ? {
+            title: "",
+            through: 43,
+            topics: { B0: "General availability", B1: "Seat reservations" },
+          }
+        : {
+            title: "Lighting setup",
+            topics: [[0, "Lighting setup", b.turns.map((t) => t[0])]],
+          };
+    }),
+  );
+  assert.deepEqual(calls, [0, 40]);
+  assert.deepEqual(
+    result.turns.slice(39).map((t) => [t.topic, t.topicTitle]),
+    [
+      [0, "Lighting setup"],
+      [0, "Lighting setup"],
+      [0, "Lighting setup"],
+      [1, "Seat reservations"],
+      [1, "Seat reservations"],
+    ],
+  );
+  assert.deepEqual(
+    result.turns.map((t) => t.text),
+    source.turns.map((t) => t.text),
+  );
+});
+
+test("a final acknowledgment can close a subject but a short new one stays distinct", async () => {
+  for (const [line, name, topic] of [
+    ["음.", "Closing remarks", 0],
+    ["So HR, yeah.", "HR", 1],
+    ["And ui, yeah.", "UI", 1],
+    ["So taxes?", "Taxes", 1],
+    ["So 12 invoices.", "Invoices", 1],
+  ]) {
+    const result = await composeTranscript(
+      raw(
+        ...Array.from({ length: 40 }, () => ["s1", "Floor plan."]),
+        ["s2", "Right."],
+        ["s2", line],
+      ),
+      mock((b) => ({
+        title: "",
+        topics: [
+          [b.next, b.next ? name : "Floor plan", b.turns.map((t) => t[0])],
+        ],
+      })),
+    );
+    assert.equal(result.turns.at(-1).topic, topic);
+    assert.equal(result.turns.at(-1).topicTitle, topic ? name : "Floor plan");
+  }
 });
 test("a named answer can be misattributed to a third voice, but mentions and acknowledgments are not handoffs", async () => {
   const source = raw(

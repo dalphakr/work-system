@@ -623,6 +623,30 @@ function readPlan(document: string): unknown {
   }
 }
 
+// An arbitrary batch boundary can separate a reply from its subject. An
+// acknowledgment followed by a false start has no independent heading.
+// Keep questions, figures, acronyms and substantive short replies separate.
+function boundaryReplies(lines: string[]) {
+  return (
+    lines.some(backchannel) &&
+    lines.every((line) => {
+      const text = line.trim();
+      return (
+        backchannel(text) ||
+        (tokens(text).length <= 5 &&
+          !question.test(text) &&
+          !shift(text) &&
+          !/\p{N}|\b[A-Z]{2,}\b/u.test(text) &&
+          (followOn.test(text) ||
+            backchannel(text.split(/\s+/u).at(-1) ?? "")) &&
+          tokens(text).every(
+            (w) => omit.has(w) || backchannel(w) || /^[a-z]{1,2}$/u.test(w),
+          ))
+      );
+    })
+  );
+}
+
 function unpack(
   output: string,
   batch: Batch,
@@ -665,6 +689,7 @@ function unpack(
   const used = new Set<number>();
   const attached = new Set<number>();
   const subjects = new Map<number, Subject>();
+  const previous = history[batch.context[0]?.[0] ?? -1];
   const indirect = new Set(
     batch.turns.filter((_, i) => dependent(batch.turns, i)).map((t) => t[0]),
   );
@@ -692,10 +717,6 @@ function unpack(
       ids.every((id) =>
         /^['’]?\p{L}{1,4}[.!…]?$/u.test(rows.get(id)?.trim() ?? ""),
       );
-    const fragment =
-      !existing &&
-      topics.length > 1 &&
-      (preamble || ids.every((id) => indirect.has(id)));
     if (!existing)
       check(
         typeof name === "string" &&
@@ -703,7 +724,6 @@ function unpack(
           name.length <= 80 &&
           !unsafe.test(name),
       );
-    if (fragment) attached.add(topic);
     const group: Subject = { name, lines: [], words: new Map() };
     for (const id of ids) {
       check(integer(id) && !assignments.has(id));
@@ -714,7 +734,20 @@ function unpack(
       for (const word of headingWords(text))
         group.words.set(word, 1 + (group.words.get(word) ?? 0));
     }
-    if (!existing && !fragment) subjects.set(topic, group);
+    if (existing) continue;
+    const carry =
+      previous &&
+      ids.every((id, i) => id === previous.last + 1 + i) &&
+      boundaryReplies(group.lines) &&
+      !headingWords(name).some((w) => group.words.has(w)) &&
+      !digits(name).length &&
+      !tokens(name).some((w) => claim.test(w));
+    if (
+      carry ||
+      (topics.length > 1 && (preamble || ids.every((id) => indirect.has(id))))
+    )
+      attached.add(topic);
+    else subjects.set(topic, group);
   }
   check(assignments.size === rows.size);
   const fresh = [...used]
@@ -740,9 +773,11 @@ function unpack(
   if (attached.size) {
     // Only use a genuine neighboring model assignment, including when an
     // interjection precedes the first full turn. Do not leave ID holes.
-    const first = batch.turns
-      .map((t) => assignments.get(t[0]))
-      .find((a) => a && !attached.has(a.topic));
+    const first = previous
+      ? { topic: previous.id, topicTitle: previous.title }
+      : batch.turns
+          .map((t) => assignments.get(t[0]))
+          .find((a) => a && !attached.has(a.topic));
     check(first);
     const remaining = fresh.filter((id) => !attached.has(id));
     const numbers = new Map(remaining.map((id, i) => [id, batch.next + i]));
@@ -925,6 +960,13 @@ function readRow(row: unknown): InputRow {
   return [id, voice, weak, text];
 }
 export function parseOrganizerPrompt(prompt: string): string {
+  organizerBatchStart(prompt);
+  return prompt;
+}
+
+// Return the first active turn only after validating the entire prompt.
+// Earlier context rows and quoted speech never determine this offset.
+export function organizerBatchStart(prompt: string): number {
   try {
     check(
       typeof prompt === "string" &&
@@ -991,7 +1033,7 @@ export function parseOrganizerPrompt(prompt: string): string {
     }
     hints(rebuilt);
     check(message(rebuilt) === prompt || message(rebuilt, true) === prompt);
-    return prompt;
+    return first;
   } catch {
     throw new Error("Invalid transcription model request");
   }
@@ -1079,6 +1121,7 @@ export async function composeTranscript(
   raw: { turns: readonly SourceTurn[] },
   invoke: (prompt: string) => Promise<string>,
   signal?: AbortSignal,
+  onAccepted?: (range: { start: number; endExclusive: number }) => void,
 ): Promise<TranscriptionResult> {
   signal?.throwIfAborted();
   const turns = snapshot(raw);
@@ -1093,7 +1136,8 @@ export async function composeTranscript(
   let title = "";
   while (replies.length < turns.length) {
     signal?.throwIfAborted();
-    const batch = batchFor(turns, voices, replies.length, history, replies);
+    const start = replies.length;
+    const batch = batchFor(turns, voices, start, history, replies);
     let plan: Plan | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       const response = await request(
@@ -1139,6 +1183,8 @@ export async function composeTranscript(
         ...(body !== original.text ? { body } : {}),
       });
     }
+    onAccepted?.({ start, endExclusive: replies.length });
+    signal?.throwIfAborted();
   }
   combineHeadings(replies);
   return { title, turns: replies };
