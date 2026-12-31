@@ -257,6 +257,33 @@ test("Composer keeps the body, announces the last failure before the tools, and 
   const send = tree.querySelector('button[aria-busy="true"]');
   assert.ok(send.disabled || send.getAttribute("aria-disabled") === "true");
 });
+test("Focused desktop and tablet composers reserve space for recording controls and alerts", async () => {
+  const { Composer } = await ui("composer/composer");
+  for (const tablet of [false, true]) {
+    for (const status of [
+      h("button", { type: "button" }, "Attach audio"),
+      h("p", { role: "alert" }, "Microphone unavailable"),
+    ]) {
+      const tree = render(Composer, {
+        state: "focus",
+        contextBar: { context: "channel", tablet },
+        recordingStatus: status,
+      });
+      const composer = tree.querySelector('[data-slot="composer"]');
+      const row = composer.querySelector(
+        ':scope > [data-slot="composer-recording-status"]',
+      );
+      assert.equal(row.textContent, status.props.children);
+      assert.equal(row.nextElementSibling.dataset.slot, "composer-panel");
+      assert.ok(composer.querySelector('[data-slot="composer-context-area"]'));
+      assert.equal(
+        !!composer.querySelector('[data-slot="composer-writing-controls"]'),
+        !tablet,
+      );
+    }
+  }
+});
+
 test("Attachment loading and failed uploads keep a bounded inline action and a readable full name", async () => {
   const { ComposerUpload, ComposerAttachmentLoading } = await ui(
     "composer/composer-uploads",

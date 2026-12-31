@@ -1791,6 +1791,7 @@ export function PostComposer(p: Props) {
         </Button>
       )}
       <Composer
+        recordingStatus={capture.status}
         recordingIndicator={capture.pill}
         error={composerError}
         size={
@@ -2259,7 +2260,6 @@ export function PostComposer(p: Props) {
   return (
     <>
       {capture.panel}
-      {capture.status}
       {messageComposer}
     </>
   );

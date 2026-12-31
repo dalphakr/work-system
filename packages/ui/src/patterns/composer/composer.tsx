@@ -291,6 +291,8 @@ export interface ComposerProps
   onSendKeyChange?: (value: ComposerSendKey) => void;
   onAttach?: () => void;
   onMention?: () => void;
+  /** Keep recording actions and alerts inside the anchor for the floating context bar. */
+  recordingStatus?: React.ReactNode;
   recordingIndicator?: React.ReactNode;
   /** The host submits a private Write reply to the same AI thread and Write with AI to a new side chat. */
   onSend?: () => void;
@@ -600,6 +602,7 @@ export function Composer({
   onSendKeyChange,
   onAttach,
   onMention,
+  recordingStatus,
   recordingIndicator,
   onSend,
   className,
@@ -762,6 +765,14 @@ export function Composer({
       )}
       {...props}
     >
+      {recordingStatus && (
+        <div
+          data-slot="composer-recording-status"
+          className="min-w-0 shrink-0 wrap-anywhere"
+        >
+          {recordingStatus}
+        </div>
+      )}
       {promptQueue && (
         <ComposerPromptQueue
           {...promptQueue}

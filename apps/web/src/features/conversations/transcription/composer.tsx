@@ -342,7 +342,7 @@ export function useCaptureComposer(
       ) : failed && !setup ? (
         <div
           role="alert"
-          className="flex items-center gap-2 px-4 py-2 text-sm text-destructive"
+          className="flex flex-wrap items-center gap-2 px-4 py-2 text-sm text-destructive"
         >
           {state.error || error || "Couldn't start transcription."}
           <Button size="sm" variant="outline" onClick={() => setSetup(true)}>
