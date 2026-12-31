@@ -561,6 +561,7 @@ export function Setup({
       <PrivateConfirmation
         workspaceName={workspaceName}
         open={confirming}
+        overRequest={!!request}
         disabled={busy || unavailable}
         onCancel={() => setConfirming(false)}
         onAllow={() => {

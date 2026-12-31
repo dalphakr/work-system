@@ -11,6 +11,8 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
+  AlertDialogOverlay,
+  AlertDialogPortal,
   AlertDialogTitle,
 } from "@work-system/ui/components/ui/alert-dialog";
 import { Button } from "@work-system/ui/components/ui/button";
@@ -319,6 +321,7 @@ export function needsPrivateConsent(state: TranscriptionState) {
 export function PrivateConfirmation({
   workspaceName,
   open,
+  overRequest,
   onDiscard,
   otherDevice,
   error,
@@ -328,6 +331,7 @@ export function PrivateConfirmation({
 }: {
   workspaceName: string;
   open: boolean;
+  overRequest?: boolean;
   onCancel?: () => void;
   onDiscard?: () => void;
   otherDevice?: boolean;
@@ -343,6 +347,12 @@ export function PrivateConfirmation({
         if (!next) onCancel?.();
       }}
     >
+      {/* Base UI omits the backdrop inside the Mac request dialog. */}
+      {overRequest && (
+        <AlertDialogPortal>
+          <AlertDialogOverlay forceRender />
+        </AlertDialogPortal>
+      )}
       <AlertDialogContent
         className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto wrap-anywhere"
         initialFocus={onDiscard ? title : undefined}

@@ -239,6 +239,7 @@ test("An approved source is explicit, private and bound to its original destinat
   await user.click(button("Start transcribing", document));
   const confirmation = () => document.querySelector('[role="alertdialog"]');
   await until(confirmation);
+  assert.equal(consentOverlays().length, 1);
   assert.match(
     confirmation().textContent,
     /A model in North workspace gets this recording’s text/,
@@ -423,6 +424,7 @@ test("Mac defaults follow privacy until the recorder makes an explicit choice", 
   await until(() => !dialog());
   await user.click(start());
   await until(() => button("Allow for this recording", document));
+  assert.equal(consentOverlays().length, 1);
   assert.equal(starts.length, 0);
   await user.keyboard("{Escape}");
   await until(() => !document.querySelector('[role="alertdialog"]'));
@@ -467,6 +469,26 @@ test("Unavailable models disable local start, with recovery inside details", asy
   await until(() => !dialog());
   await user.click(start());
   assert.deepEqual(started.model, { scope: "workspace" });
+});
+
+test("A standalone iPad confirmation has one backdrop", async (t) => {
+  const { h, show, feature, user } = await setup(t, "ipad");
+  const { Setup } = await feature("transcription/setup.tsx");
+  show(
+    h(Setup, {
+      ...modelSetup(
+        async () => ({ workspace: { name: "Editor" }, personal: [] }),
+        assert.fail,
+      ),
+      initialPrivate: true,
+    }),
+  );
+  const start = () => button("Start transcribing", document);
+  await until(() => !start().disabled);
+  await user.click(start());
+  await until(approve);
+  assert.equal(consentOverlays().length, 1);
+  assert.equal(document.querySelector('[data-slot="dialog-overlay"]'), null);
 });
 
 test("A paired iPad defers choice and private consent to the recording Mac", async (t) => {
@@ -594,6 +616,8 @@ async function recordingFixture(t, platform, initial) {
 
 const confirmation = () => document.querySelector('[role="alertdialog"]');
 const approve = () => button("Allow for this recording", confirmation());
+const consentOverlays = () =>
+  document.querySelectorAll('[data-slot="alert-dialog-overlay"]');
 
 test("Mac request locks a private audience and returns to the request on consent cancellation", async (t) => {
   const { show, user, owner, controller } = await recordingFixture(t, "mac", {
@@ -644,12 +668,28 @@ test("Mac request locks a private audience and returns to the request on consent
   );
   await user.click(button("Start transcribing"));
   await until(approve);
+  assert.equal(
+    document.querySelectorAll('[data-slot="dialog-overlay"]').length,
+    1,
+  );
+  assert.equal(consentOverlays().length, 1);
+  const overlay = consentOverlays()[0];
+  assert.ok(
+    dialog().compareDocumentPosition(overlay) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  assert.ok(
+    overlay.compareDocumentPosition(confirmation()) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  );
   assert.match(
     confirmation().textContent,
     /A model in North workspace.*Audio stays on this Mac/,
   );
   await user.click(button("Cancel", confirmation()));
   await until(() => !confirmation());
+  assert.equal(consentOverlays().length, 0);
+  assert.ok(document.querySelector('[data-slot="dialog-overlay"]'));
   assert.equal(accepted.length, 0);
   await user.click(button("Start transcribing"));
   await until(approve);
