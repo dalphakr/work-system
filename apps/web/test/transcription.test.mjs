@@ -674,6 +674,11 @@ test("Mac request locks a private audience and returns to the request on consent
   );
   assert.equal(consentOverlays().length, 1);
   const overlay = consentOverlays()[0];
+  assert.match(dialog().style.filter, /^blur\(/);
+  assert.equal(overlay.style.backdropFilter, "none");
+  assert.equal(overlay.style.WebkitBackdropFilter, "none");
+  assert.equal(dialog().contains(confirmation()), false);
+  assert.equal(confirmation().style.filter, "");
   assert.ok(
     dialog().compareDocumentPosition(overlay) &
       Node.DOCUMENT_POSITION_FOLLOWING,
@@ -689,6 +694,7 @@ test("Mac request locks a private audience and returns to the request on consent
   await user.click(button("Cancel", confirmation()));
   await until(() => !confirmation());
   assert.equal(consentOverlays().length, 0);
+  assert.equal(dialog().style.filter, "");
   assert.ok(document.querySelector('[data-slot="dialog-overlay"]'));
   assert.equal(accepted.length, 0);
   await user.click(button("Start transcribing"));

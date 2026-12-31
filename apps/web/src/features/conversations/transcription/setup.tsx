@@ -587,6 +587,9 @@ export function Setup({
       >
         <DialogContent
           className="max-h-[calc(100dvh-2rem)] overflow-auto shadow-none sm:max-w-120"
+          style={
+            confirming ? { filter: "blur(var(--blur-xs, 4px))" } : undefined
+          }
           initialFocus={requestTitle}
           showCloseButton={false}
         >

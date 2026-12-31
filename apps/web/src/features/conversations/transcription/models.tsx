@@ -347,10 +347,14 @@ export function PrivateConfirmation({
         if (!next) onCancel?.();
       }}
     >
-      {/* Base UI omits the backdrop inside the Mac request dialog. */}
+      {/* WebKit can omit backdrop blur when painting a nested dialog.
+          The inactive request blurs itself, so this overlay only dims it. */}
       {overRequest && (
         <AlertDialogPortal>
-          <AlertDialogOverlay forceRender />
+          <AlertDialogOverlay
+            forceRender
+            style={{ WebkitBackdropFilter: "none", backdropFilter: "none" }}
+          />
         </AlertDialogPortal>
       )}
       <AlertDialogContent
