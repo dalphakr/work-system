@@ -58,7 +58,7 @@ export const textTurnConfig = {
 export async function streamTextTurn(
   conn: Connection,
   model: string,
-  prompt: string,
+  prompt: string | (() => Promise<string>),
   onText: ((text: string) => Promise<void>) | undefined,
   stop?: AbortSignal,
 ) {
@@ -208,11 +208,16 @@ export async function streamTextTurn(
         else finish();
       }
     };
+    // Login and thread setup can outlive the speaker's authorization.
+    // Only resolve guarded text at the final send boundary.
     signal.throwIfAborted();
+    const text = typeof prompt === "string" ? prompt : await prompt();
+    signal.throwIfAborted();
+    if (interrupted || conn.closed) throw failure();
     const started = z.object({ turn: z.object({ id: z.string() }) }).parse(
       await conn.rpc("turn/start", {
         threadId,
-        input: [{ type: "text", text: prompt, text_elements: [] }],
+        input: [{ type: "text", text, text_elements: [] }],
         environments: [],
         approvalPolicy: "never",
         sandboxPolicy: { type: "readOnly", networkAccess: false },

@@ -1,3 +1,4 @@
+export { modelUsage } from "./account.js";
 export * from "./agent-context-access.ts";
 export * from "./agent-mention-replies.ts";
 export * from "./builtin-rdb.ts";
@@ -7,7 +8,9 @@ export * from "./cloud-agent-oauth.ts";
 export * from "./cloud-agent-requests.ts";
 export * from "./cloud-agents.ts";
 export {
+  transcriptBatches,
   transcriptCorrections,
+  transcriptPersonalGrants,
   transcriptPosts,
   transcriptTopics,
   transcriptTurns,

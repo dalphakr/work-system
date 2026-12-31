@@ -7,6 +7,7 @@ export type SealedPurpose =
   | "external-rdb-credentials"
   | "push-device-token"
   | "model-credentials"
+  | "transcription-receipt"
   | "github-webhook-secret"
   | "github-secrets"
   | "cloud-agent-event-secret";

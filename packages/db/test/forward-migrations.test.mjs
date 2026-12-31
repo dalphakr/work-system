@@ -272,7 +272,9 @@ test("empty database runs all migrations and places product tables in work_syste
   assert.deepEqual(
     internalTables.filter((name) => name.startsWith("transcript_")),
     [
+      "transcript_batches",
       "transcript_corrections",
+      "transcript_personal_grants",
       "transcript_posts",
       "transcript_topics",
       "transcript_turns",
@@ -347,6 +349,24 @@ test("legacy database without ws_migrations records 0000_baseline only when snap
            ('legacy-project', 'b', 'invitee', 'pending', 17)
   `);
 
+  // Pre-existing usage has only the registration's scope as evidence.
+  // The migration snapshots that audience without altering measured tokens.
+  await db.execute(
+    sql`insert into public.ws_workspace (name) values ('Legacy models')`,
+  );
+  await db.execute(
+    sql`insert into public.ws_user (id, name, email) values ('legacy-owner', 'Owner', 'owner@example.test')`,
+  );
+  await db.execute(sql`
+    insert into public.ws_model (workspace_id, creator_id, model_id, alias, base_url, secret, key_last_4, scope)
+    select w.id, 'legacy-owner', kind, kind, '', '', '', kind
+    from public.ws_workspace w cross join (values ('personal'),('workspace')) kinds(kind)
+  `);
+  await db.execute(sql`
+    insert into public.ws_model_usage (ai_model_id,model_id,purpose,member_id,input_tokens,output_tokens)
+    select id,model_id,'agent_run','legacy-owner',23,5 from public.ws_model
+  `);
+
   // Convert to a pre-runner legacy state: remove ws_migrations, install ws_schema_version in public.
   await db.execute(sql`drop table work_system_internal.ws_migrations`);
   await db.execute(
@@ -397,6 +417,25 @@ test("legacy database without ws_migrations records 0000_baseline only when snap
   );
   const migrated = await openDatabase(dir, url);
   await migrated.close();
+
+  const ledger = await db.execute(sql`
+    select model_id, personal_owner_id, input_tokens, output_tokens
+    from work_system_internal.ws_model_usage order by model_id
+  `);
+  assert.deepEqual(Array.from(ledger), [
+    {
+      model_id: "personal",
+      personal_owner_id: "legacy-owner",
+      input_tokens: 23,
+      output_tokens: 5,
+    },
+    {
+      model_id: "workspace",
+      personal_owner_id: null,
+      input_tokens: 23,
+      output_tokens: 5,
+    },
+  ]);
 
   assert.equal(await hasMigrationsTable(), true);
   const rows = await db.execute(

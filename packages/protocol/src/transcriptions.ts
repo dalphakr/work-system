@@ -27,10 +27,27 @@ export const transcriptionSpeaker = z.object({
   memberId: id.optional(),
 });
 export type TranscriptionSpeaker = z.infer<typeof transcriptionSpeaker>;
+const voice = z.string().regex(/^[A-Za-z0-9_-]{1,48}$/);
+const personalModel = {
+  aiModelId: z.uuid(),
+  modelId: z.string().min(1).max(256),
+};
+export const transcriptionModel = z.discriminatedUnion("scope", [
+  z.strictObject({
+    scope: z.literal("workspace"),
+    allowPrivate: z.literal(true).optional(),
+  }),
+  z.strictObject({ scope: z.literal("personal"), ...personalModel }),
+]);
+export type TranscriptionModel = z.infer<typeof transcriptionModel>;
 const speech = {
   startMs: ms,
   endMs: ms,
-  text: z.string().trim().min(1).max(16_384),
+  text: z
+    .string()
+    .min(1)
+    .max(16_384)
+    .refine((value) => !!value.trim()),
   uncertain: z.boolean().optional(),
 };
 const topic = z.int().nonnegative().max(20_000);
@@ -47,6 +64,7 @@ export const transcriptTurn = z.object({
   topicThreadId: id,
   ...speech,
   speaker: transcriptionSpeaker,
+  originalSpeaker: voice.optional(),
   topic,
   topicTitle,
 });
@@ -78,13 +96,14 @@ export type Transcript = z.infer<typeof transcript>;
 // are local to this recording, never workspace user IDs or voice profiles.
 const phrase = z.strictObject({
   ...speech,
-  speaker: z.string().regex(/^[A-Za-z0-9_-]{1,48}$/),
+  speaker: voice,
 });
 export const transcriptionResult = z.strictObject({
   title: z.string().trim().min(1).max(240),
   turns: z
     .array(
       phrase.extend({
+        originalSpeaker: voice.optional(),
         topic,
         topicTitle,
         body: z.string().trim().min(1).max(16_384).optional(),
@@ -122,6 +141,43 @@ export const transcriptionCommands = {
     input: z.strictObject({ ...scope, channelId: id }),
     output: z.object({ allowed: z.literal(true) }),
   }),
+  models: defineCommand({
+    name: "transcription.models",
+    description:
+      "List available models for organizing a conversation in this channel.",
+    input: z.strictObject({ ...scope, channelId: id }),
+    output: z.object({
+      workspace: z.object({ name: z.string() }).optional(),
+      personal: z.array(z.object({ ...personalModel, name: z.string() })),
+    }),
+  }),
+  organize: defineCommand({
+    name: "transcription.organize",
+    description:
+      "Organize a verified batch of recognized speech with the selected workspace model.",
+    input: z.strictObject({ ...scoped, batch: z.string().min(1).max(262_144) }),
+    output: z.object({ text: z.string() }),
+  }),
+  personal: defineCommand({
+    name: "transcription.personal",
+    description:
+      "Check the selected personal model before processing this recording on your Mac.",
+    input: z.strictObject({ ...scoped, ...personalModel, callId: z.uuid() }),
+    output: z.object({ allowed: z.literal(true) }),
+  }),
+  personalUsage: defineCommand({
+    name: "transcription.personalUsage",
+    description:
+      "Record the selected personal model's measured usage for one transcription call.",
+    input: z.strictObject({
+      ...scoped,
+      ...personalModel,
+      callId: z.uuid(),
+      inputTokens: z.int().nonnegative().max(65_536).nullable(),
+      outputTokens: z.int().nonnegative().max(8_192).nullable(),
+    }),
+    output: z.object({ allowed: z.literal(true) }),
+  }),
   get: defineCommand({
     name: "transcription.get",
     description: "Read the original words of a visible transcription.",
@@ -151,6 +207,7 @@ export const transcriptionCommands = {
       channelId: id,
       isPrivate: z.boolean(),
       source: transcriptionSource,
+      model: transcriptionModel,
       stopPermit: z.string().max(200).optional(),
       durationMs: ms,
       recordedAt: z.iso.datetime().optional(),
@@ -165,7 +222,14 @@ export const transcriptionCommands = {
       ...scoped,
       status: z.enum(["separating", "organizing", "failed"]),
       reason: z
-        .enum(["unavailable", "empty", "interrupted", "storage", "processing"])
+        .enum([
+          "unavailable",
+          "empty",
+          "interrupted",
+          "storage",
+          "processing",
+          "model",
+        ])
         .optional(),
     }),
     output: state,

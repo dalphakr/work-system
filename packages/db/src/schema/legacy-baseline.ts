@@ -1,3 +1,10 @@
+import { modelUsageColumns } from "./account.js";
+import { internalSchema } from "./namespace.ts";
+
+export const modelUsage = internalSchema.table(
+  "ws_model_usage",
+  modelUsageColumns(),
+);
 export * from "./account.js";
 export * from "./agent-runs.ts";
 export * from "./channel-events.ts";

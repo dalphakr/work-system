@@ -16,6 +16,7 @@ import {
 } from "@work-system/db/schema/projects";
 import {
   type Transcript,
+  type TranscriptionModel,
   type TranscriptionResult,
   type TranscriptionSource,
   type TranscriptionStatus,
@@ -32,6 +33,11 @@ import {
   indexNewThreadBodies,
   indexThreadBody,
 } from "../../thread-body-parts.ts";
+import {
+  selectRecordingModel,
+  validateChoice,
+  verifyOrganization,
+} from "../transcription/models.ts";
 import {
   denied,
   emitThread,
@@ -58,6 +64,7 @@ type CreatePost = {
   channelId: string;
   isPrivate: boolean;
   source: TranscriptionSource;
+  model: TranscriptionModel;
   durationMs: number;
   recordedAt?: string;
   incomplete?: boolean;
@@ -174,7 +181,7 @@ export async function createTranscriptionPost(
     .returning();
   if (!root) {
     const [existing] = await ctx.db
-      .select({ id: threads.id })
+      .select({ post: transcriptPosts })
       .from(threads)
       .innerJoin(transcriptPosts, eq(transcriptPosts.rootId, threads.id))
       .where(
@@ -186,6 +193,13 @@ export async function createTranscriptionPost(
           eq(threads.isPrivate, isPrivate),
           eq(transcriptPosts.isPrivate, isPrivate),
           eq(transcriptPosts.source, source),
+          eq(transcriptPosts.modelScope, input.model.scope),
+          input.model.scope === "personal"
+            ? and(
+                eq(transcriptPosts.aiModelId, input.model.aiModelId),
+                eq(transcriptPosts.modelId, input.model.modelId),
+              )
+            : eq(transcriptPosts.allowPrivate, !!input.model.allowPrivate),
           eq(transcriptPosts.durationMs, durationMs),
           recordedAt
             ? eq(transcriptPosts.recordedAt, recordedAt)
@@ -195,10 +209,13 @@ export async function createTranscriptionPost(
       )
       .for("share");
     if (!existing) conflict("Message ID is unavailable.");
+    await validateChoice(ctx, existing.post);
     return;
   }
+  const binding = await selectRecordingModel(ctx, input.model, isPrivate);
   await ctx.db.insert(transcriptPosts).values({
     rootId,
+    ...binding,
     source,
     durationMs,
     recordedAt,
@@ -249,7 +266,8 @@ async function recording(ctx: CommandContext, rootId: string, write: boolean) {
         eq(transcriptPosts.rootId, root.id),
         eq(transcriptPosts.isPrivate, root.isPrivate),
       ),
-    );
+    )
+    .for(write ? "update" : "share");
   if (!post) missing();
   return { root, post, owner };
 }
@@ -289,7 +307,25 @@ function prepareTurns(
     string,
     Pick<Turn, "speakerNumber" | "speakerId" | "speakerName" | "memberId">
   >();
-  const ordered = [...result.turns].sort((a, b) => a.startMs - b.startMs);
+  // Only an original, isolated microphone track may identify the recorder.
+  // A repair must name another observed voice, never a member or a new ID.
+  const reliable = new Set(
+    result.turns
+      .filter((t) => !t.uncertain)
+      .map((t) => t.originalSpeaker ?? t.speaker),
+  );
+  const ordered = result.turns
+    .map((t) => {
+      if (!t.originalSpeaker || t.originalSpeaker === t.speaker) return t;
+      if (t.speaker === "me") return { ...t, speaker: t.originalSpeaker };
+      if (t.speaker === "unknown" || !reliable.has(t.speaker))
+        throw new CommandError(
+          "invalid_input",
+          "Choose a recognized voice from this conversation.",
+        );
+      return t;
+    })
+    .sort((a, b) => a.startMs - b.startMs);
   // Recognition confidence and anonymous voice grouping are independent.
   // Keep uncertain personal attribution and mixed voices isolated per turn.
   const grouped = (turn: TranscriptionResult["turns"][number]) =>
@@ -395,6 +431,8 @@ function prepareTurns(
       topic: item.topic,
       topicTitle: topic.body,
       original: item.text,
+      originalSpeaker: item.originalSpeaker ?? item.speaker,
+      modelSpeaker: item.speaker,
       uncertain,
       ...identity,
     };
@@ -436,6 +474,7 @@ export async function completeTranscriptionPost(
   if (post.status === "failed")
     conflict("Retry this transcription before posting it.");
   const { topics, replies, speakerCount } = prepareTurns(result, post, owner);
+  await verifyOrganization(ctx, post, result);
   const now = new Date().toISOString();
   const common = {
     channelId: root.channelId,

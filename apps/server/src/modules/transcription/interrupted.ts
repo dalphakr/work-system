@@ -2,6 +2,7 @@ import type { Database } from "@work-system/db";
 import {
   channels,
   threads,
+  transcriptBatches,
   transcriptPosts,
 } from "@work-system/db/schema/conversations";
 import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
@@ -44,20 +45,24 @@ export async function interruptMissingDevices(db: Database) {
         .update(transcriptPosts)
         .set({
           status: "failed",
+          personalPending: null,
           error: "The recording device disconnected. Retry on that device.",
         })
         .where(and(eq(transcriptPosts.rootId, row.id), stale))
         .returning({ id: transcriptPosts.rootId });
-      if (updated)
-        await emitWorkspaceEvent(
-          tx,
-          row.workspaceId,
-          "thread.updated",
-          { channelId: row.channelId, threadId: row.id },
-          row.private
-            ? { type: "member", id: row.author }
-            : { type: "thread", id: row.id },
-        );
+      if (!updated) continue;
+      await tx
+        .delete(transcriptBatches)
+        .where(eq(transcriptBatches.rootId, row.id));
+      await emitWorkspaceEvent(
+        tx,
+        row.workspaceId,
+        "thread.updated",
+        { channelId: row.channelId, threadId: row.id },
+        row.private
+          ? { type: "member", id: row.author }
+          : { type: "thread", id: row.id },
+      );
     }
     return rows.length;
   });

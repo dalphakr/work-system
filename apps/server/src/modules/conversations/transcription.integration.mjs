@@ -40,6 +40,10 @@ import { encrypt } from "../../sealed-value.ts";
 import { requests } from "../account/request.ts";
 import { scopedCommand } from "../plugins/reads.ts";
 import { deliverDuePush } from "../push/worker.ts";
+import {
+  checkPersonal,
+  personalModel,
+} from "../transcription/model.fixture.mjs";
 
 const notFound = { code: "not_found" };
 const forbidden = { code: "forbidden" };
@@ -106,7 +110,9 @@ test("native transcription threads", async (t) => {
   });
   await reader.run("channel.join", { channelId });
   await reader.run("channel.setNotificationLevel", { channelId, level: "all" });
+  const model = await personalModel(db, workspaceId, owner.id);
   const spec = (options = {}) => ({
+    model,
     rootId: randomUUID(),
     channelId,
     isPrivate: false,
@@ -115,8 +121,22 @@ test("native transcription threads", async (t) => {
     ...options,
   });
   const session = { workspaceId, memberId: owner.id };
-  const create = (input) =>
-    owner.run("transcription.create", { ...session, ...input });
+  const authorized = new Set();
+  const create = async (input) => {
+    const receipt = await owner.run("transcription.create", {
+      ...session,
+      ...input,
+    });
+    if (receipt.status === "receiving" && !authorized.has(input.rootId)) {
+      authorized.add(input.rootId);
+      await checkPersonal(
+        owner.run,
+        { ...session, rootId: input.rootId },
+        model,
+      );
+    }
+    return receipt;
+  };
   const complete = (rootId, result) =>
     owner.run("transcription.complete", { ...session, rootId, result });
   const status = (rootId, status, reason) =>
@@ -188,6 +208,7 @@ test("native transcription threads", async (t) => {
       );
       await assert.rejects(complete(rootId, result), conflict);
       await owner.run("transcription.retry", { rootId });
+      await checkPersonal(owner.run, { ...session, rootId }, model);
       assert.equal(
         (await reader.get(rootId)).thread.transcription.error,
         undefined,

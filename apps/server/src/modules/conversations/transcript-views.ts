@@ -78,6 +78,7 @@ export function speaker(
 export function originalTurn(
   turn: Turn,
   topicThreadId: string,
+  includeSource = true,
 ): TranscriptTurn {
   return {
     id: turn.threadId,
@@ -89,6 +90,10 @@ export function originalTurn(
     ...(turn.topicTitle && { topicTitle: turn.topicTitle }),
     text: turn.original,
     speaker: speaker(turn),
+    ...(includeSource &&
+      turn.originalSpeaker !== turn.modelSpeaker && {
+        originalSpeaker: turn.originalSpeaker,
+      }),
     ...(turn.uncertain && { uncertain: true }),
   };
 }
@@ -219,7 +224,8 @@ export async function transcriptionViews(
       canManage,
       ...(post.error && { error: post.error }),
       ...(post.incomplete && { incomplete: true }),
-      ...(turn?.threadId && parentId && { turn: originalTurn(turn, parentId) }),
+      ...(turn?.threadId &&
+        parentId && { turn: originalTurn(turn, parentId, personal) }),
     });
   }
   return views;

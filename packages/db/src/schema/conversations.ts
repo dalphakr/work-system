@@ -397,12 +397,54 @@ export const transcriptPosts = internalSchema.table("transcript_posts", {
   durationMs: integer("duration_ms").notNull(),
   recordedAt: instant("recorded_at"),
   completionHash: text("completion_hash"),
+  modelScope: text("model_scope", {
+    enum: ["workspace", "personal"],
+  }).notNull(),
+  aiModelId: uuid("ai_model_id").notNull(),
+  modelId: text("model_id").notNull(),
+  allowPrivate: boolean("allow_private").notNull().default(false),
+  personalPending: text("personal_pending"),
+  personalCalls: integer("personal_calls").notNull().default(0),
+  attempt: integer("attempt").notNull().default(0),
   speakerCount: integer("speaker_count").notNull().default(0),
   revision: integer("revision").notNull().default(0),
   incomplete: boolean("incomplete").notNull().default(false),
   error: text("error"),
   progressAt: instant("progress_at").notNull().defaultNow(),
 });
+
+// Keep retired call IDs across retries so a late response can never claim
+// a new authorization. The binding is a digest, never a session token.
+export const transcriptPersonalGrants = internalSchema.table(
+  "transcript_personal_grants",
+  {
+    callId: uuid("call_id").primaryKey(),
+    rootId: text("root_id")
+      .notNull()
+      .references(() => transcriptPosts.rootId, { onDelete: "cascade" }),
+    attempt: integer("attempt").notNull(),
+    binding: text("binding").notNull(),
+  },
+  (t) => [index("transcript_personal_grants_root").on(t.rootId)],
+);
+
+// Short-lived model receipts. No prompt, audio or raw provider credentials.
+export const transcriptBatches = internalSchema.table(
+  "transcript_batches",
+  {
+    rootId: text("root_id")
+      .notNull()
+      .references(() => transcriptPosts.rootId, { onDelete: "cascade" }),
+    promptHash: text("prompt_hash").notNull(),
+    sealedReply: text("sealed_reply").notNull(),
+  },
+  (t) => [
+    primaryKey({
+      name: "transcript_batches_pk",
+      columns: [t.rootId, t.promptHash],
+    }),
+  ],
+);
 
 export const transcriptTopics = internalSchema.table(
   "transcript_topics",
@@ -433,6 +475,8 @@ export const transcriptTurns = internalSchema.table(
     topic: integer("topic").notNull(),
     topicTitle: text("topic_title"),
     original: text("original").notNull(),
+    originalSpeaker: text("original_speaker").notNull(),
+    modelSpeaker: text("model_speaker").notNull(),
     uncertain: boolean("uncertain").notNull(),
     speakerId: text("speaker_id").notNull(),
     speakerNumber: integer("speaker_number").notNull(),

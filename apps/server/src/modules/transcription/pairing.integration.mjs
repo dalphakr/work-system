@@ -20,6 +20,7 @@ import { makeRegistry } from "../../commands.ts";
 import { context } from "../../context.ts";
 import { requests } from "../account/request.ts";
 import { interruptMissingDevices } from "./interrupted.ts";
+import { personalModel } from "./model.fixture.mjs";
 
 test("a recorder controls a single meeting across two signed-in devices", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "meeting-pair-"));
@@ -70,6 +71,7 @@ test("a recorder controls a single meeting across two signed-in devices", async 
       .values({ id: person.memberId, workspaceId, role: person.role });
   }
   await add(actor);
+  const model = await personalModel(db, workspaceId, memberId);
   const laptop = await device(actor),
     phone = await device(actor),
     other = await device(actor);
@@ -155,6 +157,7 @@ test("a recorder controls a single meeting across two signed-in devices", async 
         ...key,
         channelId,
         source: "mac",
+        model,
         stopPermit,
         durationMs: 1200,
         isPrivate: true,
@@ -251,6 +254,7 @@ test("a recorder controls a single meeting across two signed-in devices", async 
         ...who,
         rootId: fresh,
         source: "call",
+        model,
         isPrivate: true,
         incomplete: true,
         durationMs: 9500,

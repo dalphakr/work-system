@@ -22,6 +22,10 @@ import { eq } from "drizzle-orm";
 import { makeRegistry } from "../../commands.js";
 import { context } from "../../context.js";
 import { requests } from "../account/request.ts";
+import {
+  checkPersonal,
+  personalModel,
+} from "../transcription/model.fixture.mjs";
 
 const missing = (e) => e.code === "not_found" && e.status === 404;
 
@@ -399,6 +403,7 @@ test("plugin screens read lists and records only inside their PB-07 range (07 PB
   await t.test(
     "recording links and direct reply authors respect the active plugin view",
     async () => {
+      const model = await personalModel(db, workspace.id, jinsu.id);
       async function record(isPrivate, topicTitle, body) {
         const rootId = randomUUID();
         const identity = {
@@ -411,8 +416,10 @@ test("plugin screens read lists and records only inside their PB-07 range (07 PB
           channelId: room.id,
           isPrivate,
           source: "room",
+          model,
           durationMs: 1000,
         });
+        await checkPersonal(jinsu.run, identity, model);
         await jinsu.run("transcription.complete", {
           ...identity,
           result: {

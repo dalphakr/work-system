@@ -9,6 +9,7 @@ import {
   CommandError,
   type Registry,
 } from "../../registry.ts";
+import { transcriptionOptions } from "../account/model.ts";
 import { denied, missing, requireChannel } from "../conversations/access.ts";
 import { personalSession } from "../conversations/transcript-views.ts";
 import {
@@ -17,6 +18,13 @@ import {
   registerTranscriptPosts,
   setTranscriptionStatus,
 } from "../conversations/transcription.ts";
+import {
+  checkModelSession,
+  checkPersonal,
+  clearBatches,
+  organizeBatch,
+  personalUsage,
+} from "./models.ts";
 import { registerPairing } from "./pairing.ts";
 
 const failure = {
@@ -25,6 +33,7 @@ const failure = {
   interrupted: "Transcription was interrupted on the recording device.",
   storage: "There isn't enough space on the recording device.",
   processing: "The recording device couldn't finish the transcription.",
+  model: "The selected model couldn't organize this conversation. Try again.",
 };
 
 function checkAccount(
@@ -80,10 +89,35 @@ export function registerTranscriptions(registry: Registry) {
     await checkChannel(ctx, input.channelId);
     return { allowed: true as const };
   });
+  registry.register(commands.models, async (input, ctx) => {
+    checkAccount(ctx, input);
+    await checkModelSession(ctx);
+    await checkChannel(ctx, input.channelId);
+    const { workspace, personal } = await transcriptionOptions(ctx);
+    return {
+      ...(workspace && { workspace: { name: workspace.name } }),
+      personal,
+    };
+  });
+  registry.register(commands.organize, async (input, ctx) => {
+    checkAccount(ctx, input);
+    return organizeBatch(ctx, input.rootId, input.batch);
+  });
+  registry.register(commands.personal, async (input, ctx) => {
+    checkAccount(ctx, input);
+    await serialize(ctx, input.rootId);
+    return checkPersonal(ctx, input);
+  });
+  registry.register(commands.personalUsage, async (input, ctx) => {
+    checkAccount(ctx, input);
+    await serialize(ctx, input.rootId);
+    return personalUsage(ctx, input);
+  });
   registry.register(commands.create, async (input, ctx) => {
     checkAccount(ctx, input);
     await serialize(ctx, input.rootId);
     confirmPair(input);
+    await checkModelSession(ctx);
     await createTranscriptionPost(ctx, input);
     return progress(ctx, input.rootId);
   });
@@ -104,9 +138,13 @@ export function registerTranscriptions(registry: Registry) {
       status,
       status === "failed" ? failure[input.reason ?? "processing"] : undefined,
     );
+    if (status === "failed") await clearBatches(ctx, rootId);
     await ctx.db
       .update(transcriptPosts)
-      .set({ progressAt: sql`now()` })
+      .set({
+        progressAt: sql`now()`,
+        ...(status === "failed" && { personalPending: null }),
+      })
       .where(eq(transcriptPosts.rootId, rootId));
     return { rootId, status };
   });
@@ -129,10 +167,16 @@ export function registerTranscriptions(registry: Registry) {
     await serialize(ctx, rootId);
     const { status } = await progress(ctx, rootId);
     if (status === "failed") {
+      await clearBatches(ctx, rootId);
       await setTranscriptionStatus(ctx, rootId, "receiving");
       await ctx.db
         .update(transcriptPosts)
-        .set({ progressAt: sql`now()` })
+        .set({
+          progressAt: sql`now()`,
+          attempt: sql`${transcriptPosts.attempt} + 1`,
+          personalPending: null,
+          personalCalls: 0,
+        })
         .where(eq(transcriptPosts.rootId, rootId));
     }
     return { rootId };
