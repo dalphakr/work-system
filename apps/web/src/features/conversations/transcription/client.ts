@@ -1,12 +1,14 @@
 import {
   type TranscriptionClient,
+  type TranscriptionOptions,
   transcriptionClient,
 } from "@work-system/protocol/transcription-client";
+import { transcriptionCommands } from "@work-system/protocol/transcriptions";
 import { useMemo, useSyncExternalStore } from "react";
 import type { ScreenProps } from "../../../feature";
 import { isIPad } from "../../../ipad/platform";
 import { workspaceOrigin } from "../../../registered-workspaces";
-import { hasLocalRuntime } from "../../local/client";
+import { hasLocalRuntime, localCommand } from "../../local/client";
 
 export function capturePlatform() {
   if (isIPad()) return "ipad";
@@ -15,6 +17,13 @@ export function capturePlatform() {
     ? "mac"
     : "web";
 }
+
+const personalModel: NonNullable<
+  TranscriptionOptions["personalModel"]
+> = async (input, signal) =>
+  transcriptionCommands.organize.output.parse(
+    await localCommand("local.models.transcription", input, signal),
+  );
 
 export function useCaptureClient({
   command,
@@ -25,6 +34,7 @@ export function useCaptureClient({
   const displayName = session.member.name;
   const registrationId =
     typeof window !== "undefined" ? workspaceOrigin() : undefined;
+  const platform = capturePlatform();
   return useMemo(
     () =>
       transcriptionClient({
@@ -33,9 +43,10 @@ export function useCaptureClient({
         displayName,
         registrationId,
         command,
-        platform: capturePlatform(),
+        platform,
+        ...(platform === "mac" && hasLocalRuntime() && { personalModel }),
       }),
-    [workspaceId, memberId, displayName, registrationId, command],
+    [workspaceId, memberId, displayName, registrationId, command, platform],
   );
 }
 

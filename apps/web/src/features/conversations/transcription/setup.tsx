@@ -41,11 +41,17 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { captureError, capturePlatform } from "./client";
+import {
+  ModelAndPrivacy,
+  PrivateConfirmation,
+  useRecordingModels,
+} from "./models";
 
 type Source = TranscriptionSource;
 type Channel = { id: string; name: string; project?: string };
 type SetupProps = {
   client: TranscriptionClient;
+  workspaceName: string;
   channel: Channel;
   initialPrivate: boolean;
   request?: CaptureRequest;
@@ -203,7 +209,7 @@ function choices(
           "room",
           "In the room",
           mac
-            ? "This Mac's microphone picks up everyone nearby."
+            ? "This Mac’s microphone picks up everyone nearby."
             : "This device's microphone picks up everyone nearby.",
         ]
       : [
@@ -224,18 +230,13 @@ function choices(
           "Meeting on my Mac",
           `${macName ?? "Your Mac"} captures the meeting. You confirm there first.`,
         ],
-    [
-      "file",
-      "An audio file",
-      mac
-        ? "A recorded call or meeting. It posts the same way, without the live view."
-        : "A recorded call or meeting. No live view.",
-    ],
+    ["file", "An audio file", "A recorded call or meeting. No live view."],
   ];
 }
 
 export function Setup({
   client,
+  workspaceName,
   channel,
   initialPrivate,
   request,
@@ -256,6 +257,16 @@ export function Setup({
   const [app, setApp] = useState("");
   const [file, setFile] = useState<File>();
   const [isPrivate, setPrivate] = useState(initialPrivate);
+  const [confirming, setConfirming] = useState(false);
+  const column = useRef<HTMLDivElement>(null);
+  const models = useRecordingModels(
+    client,
+    channel.id,
+    workspaceName,
+    isPrivate,
+    !!waiting,
+  );
+  const model = source === "mac" ? undefined : models.selected?.model;
   const [attempt, reload] = useState(0);
   const details = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -298,14 +309,15 @@ export function Setup({
   const appId = app || (apps.length === 1 ? apps[0]?.id : undefined);
   const selected = apps.find((item) => item.id === appId);
   const unavailable =
-    source === "file"
+    (source !== "mac" && !model) ||
+    (source === "file"
       ? !file?.size
       : !devices ||
         (source === "mac"
           ? !devices.macName
           : disabled ||
             !!(mic && !microphones.some((item) => item.id === mic)) ||
-            (source === "call" && !selected));
+            (source === "call" && !selected)));
   const when =
     source === "file"
       ? "as soon as you choose Transcribe and post"
@@ -338,17 +350,20 @@ export function Setup({
       </span>
     </div>
   );
+  const target = (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5 font-medium wrap-anywhere">
+      Posts to <Hash className="size-4" />
+      {channel.name}
+      {channel.project && (
+        <span className="font-normal text-muted-foreground">
+          in {channel.project}
+        </span>
+      )}
+    </div>
+  );
   const scope = (
     <div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-      <div className="flex flex-wrap items-center gap-1.5 font-medium">
-        Posts to <Hash className="size-4" />
-        {channel.name}
-        {channel.project && (
-          <span className="font-normal text-muted-foreground">
-            in {channel.project}
-          </span>
-        )}
-      </div>
+      {target}
       <p className="text-muted-foreground">
         {isPrivate
           ? `A private thread ${when}. Only you can read it.`
@@ -491,6 +506,30 @@ export function Setup({
       )}
     </div>
   );
+  function start(allowPrivate = false) {
+    if (busy || unavailable) return;
+    const needsConsent = model?.scope === "workspace" && isPrivate;
+    if (needsConsent && !allowPrivate) {
+      setConfirming(true);
+      return;
+    }
+    onStart(
+      {
+        channelId: channel.id,
+        isPrivate,
+        source,
+        ...(model && {
+          model: needsConsent
+            ? { scope: "workspace", allowPrivate: true }
+            : model,
+        }),
+        ...(source === "call" && { appId }),
+        ...((source === "call" || source === "room") && { microphoneId }),
+        ...(source === "file" && { file }),
+      },
+      selected?.name,
+    );
+  }
   const controls = (
     <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
       <CapturePrivacy
@@ -506,22 +545,7 @@ export function Setup({
       >
         {request ? "Decline" : "Cancel"}
       </Button>
-      <Button
-        disabled={busy || unavailable}
-        onClick={() =>
-          onStart(
-            {
-              channelId: channel.id,
-              isPrivate,
-              source,
-              ...(source === "call" && { appId }),
-              ...((source === "call" || source === "room") && { microphoneId }),
-              ...(source === "file" && { file }),
-            },
-            selected?.name,
-          )
-        }
-      >
+      <Button disabled={busy || unavailable} onClick={() => start()}>
         {busy && <LoaderCircle className="animate-spin" />}
         {source === "file"
           ? "Transcribe and post"
@@ -529,6 +553,17 @@ export function Setup({
             ? "Send request to Mac"
             : "Start transcribing"}
       </Button>
+      <PrivateConfirmation
+        workspaceName={workspaceName}
+        open={confirming}
+        disabled={busy || unavailable}
+        onCancel={() => setConfirming(false)}
+        onAllow={() => {
+          if (!confirming) return;
+          setConfirming(false);
+          start(true);
+        }}
+      />
     </div>
   );
   const failure = error && (
@@ -577,13 +612,7 @@ export function Setup({
       >
         <div className="flex items-start gap-3">
           <AudioLines className="mt-0.5 size-4 shrink-0" />
-          <div className="min-w-0 flex-1">
-            <p className="font-medium">Transcribe conversation</p>
-            <p className="text-pretty text-muted-foreground">
-              Posts the conversation as a thread. Each person's words become
-              their own replies, marked as transcribed.
-            </p>
-          </div>
+          <p className="min-w-0 flex-1 font-medium">Transcribe conversation</p>
           <Button
             variant="ghost"
             size="icon-sm"
@@ -609,7 +638,7 @@ export function Setup({
           </div>
         ) : (
           <div className="grid max-w-240 grid-cols-2 gap-x-10 gap-y-4 @max-[680px]:grid-cols-1">
-            <div className="flex min-w-0 flex-col gap-2">
+            <div className="flex min-w-0 flex-col gap-2" ref={column}>
               <span className="font-medium">Audio source</span>
               <RadioGroup
                 aria-label="Audio source"
@@ -662,26 +691,30 @@ export function Setup({
           </div>
         )}
       </div>
-      {!waiting && (
-        <div className={cn("shrink-0 border-t py-3", pad)}>
-          <div className="grid max-w-240 grid-cols-2 items-start gap-x-10 gap-y-2 @max-[680px]:grid-cols-1">
-            {scope}
-            {reminder}
-          </div>
-        </div>
-      )}
       {failure && <div className={cn("pb-2", pad)}>{failure}</div>}
       <div
         className={cn(
           "flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 pb-4",
+          !waiting && "border-t pt-3",
           pad,
         )}
       >
-        <p className="min-w-0 flex-[1_1_240px] text-muted-foreground">
-          {waiting
-            ? `Posts to ${destination(channel)} when you stop.`
-            : "Audio stays on the recording device. Only the transcript is posted."}
-        </p>
+        {waiting ? (
+          <p className="min-w-0 flex-[1_1_240px] text-muted-foreground">
+            Posts to {destination(channel)} when you stop.
+          </p>
+        ) : (
+          <div className="flex min-w-0 flex-[1_1_240px] flex-wrap items-center gap-x-2 gap-y-1">
+            {target}
+            <ModelAndPrivacy
+              models={models}
+              column={column}
+              remote={source === "mac"}
+              isPrivate={isPrivate}
+              when={when}
+            />
+          </div>
+        )}
         {waiting ? (
           <Button variant="ghost" onClick={onDismiss}>
             Cancel request

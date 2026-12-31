@@ -77,6 +77,7 @@ export function CaptureOwner({
       <Setup
         key={request.id}
         client={client}
+        workspaceName={session.workspace.name}
         channel={{ id: request.channelId, name: request.channelName }}
         request={request}
         size="standard"
@@ -84,14 +85,15 @@ export function CaptureOwner({
         busy={busy}
         error={error || state.error}
         onDismiss={() => void act(() => client.decline(request.id))}
-        onStart={({ microphoneId, appId, isPrivate }) => {
-          if (!appId) return;
+        onStart={({ microphoneId, appId, isPrivate, model }) => {
+          if (!appId || !model) return;
           void act(async () => {
             await client.accept({
               id: request.id,
               microphoneId,
               appId,
               isPrivate,
+              model,
             });
             if (!visible(request.channelId)) onOpen(request.channelId);
           });

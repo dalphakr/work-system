@@ -31,7 +31,7 @@ async function until(condition) {
   }
 }
 
-async function setup(t) {
+async function setup(t, mode = "test") {
   const dom = new JSDOM("<!doctype html><main></main>", {
     url: "https://workspace.example.test",
     pretendToBeVisual: true,
@@ -44,6 +44,7 @@ async function setup(t) {
     "HTMLElement",
     "HTMLButtonElement",
     "HTMLInputElement",
+    "HTMLSelectElement",
     "HTMLTextAreaElement",
     "Element",
     "Node",
@@ -84,6 +85,7 @@ async function setup(t) {
   const loader = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
     configFile: false,
+    mode,
     logLevel: "error",
     appType: "custom",
     server: { middlewareMode: true, ws: false, watch: null, hmr: false },
@@ -180,7 +182,7 @@ const topicRow = (id, topic, body) => ({
 });
 const schedule = topicRow("schedule", 0, "Release schedule");
 const customer = topicRow("customer", 8, "Customer notice");
-const session = { workspace: { id: "ws" }, member: members[0] };
+const session = { workspace: { id: "ws", name: "North" }, member: members[0] };
 const findLabel = (part) =>
   [...document.querySelectorAll("label")].find((label) =>
     label.textContent.includes(part),
@@ -191,6 +193,10 @@ test("An approved source is explicit, private and bound to its original destinat
   const { Setup } = await feature("transcription/setup.tsx");
   let input;
   const client = {
+    models: async (channelId) => {
+      assert.equal(channelId, "room");
+      return { workspace: { name: "Editor" }, personal: [] };
+    },
     devices: async () => ({
       microphones: [{ id: "input", name: "USB microphone" }],
       apps: [{ id: "tab", name: "Choose a tab with audio" }],
@@ -200,6 +206,7 @@ test("An approved source is explicit, private and bound to its original destinat
   show(
     h(Setup, {
       client,
+      workspaceName: session.workspace.name,
       channel: { id: "room", name: "planning", project: "Launch" },
       initialPrivate: true,
       size: "compact",
@@ -209,7 +216,19 @@ test("An approved source is explicit, private and bound to its original destinat
     }),
   );
   await until(() => document.querySelector("select")?.value === "input");
-  assert.match(document.body.textContent, /Only you can read it/);
+  assert.equal(document.querySelectorAll('[role="checkbox"]').length, 1);
+  assert.doesNotMatch(
+    document.body.textContent,
+    /Everyone with|Only you can|Before you start|Thread model|marked as transcribed/,
+  );
+  await user.click(button("Model and privacy", document));
+  await until(() => text().includes("Only you can read them"));
+  assert.match(text(), /EditorNorth workspace/);
+  assert.match(text(), /Stays on this device/);
+  assert.doesNotMatch(text(), /another workspace model/);
+  assert.equal(dialog().querySelector('[role="combobox"]'), null);
+  await user.keyboard("{Escape}");
+  await until(() => !dialog());
   await user.click(findLabel("On a call"));
   await until(
     () =>
@@ -218,7 +237,23 @@ test("An approved source is explicit, private and bound to its original destinat
   );
   assert.equal(input, undefined);
   await user.click(button("Start transcribing", document));
+  const confirmation = () => document.querySelector('[role="alertdialog"]');
+  await until(confirmation);
+  assert.match(
+    confirmation().textContent,
+    /A model in North workspace gets this recording’s text/,
+  );
+  assert.doesNotMatch(confirmation().textContent, /Editor|fallback/);
+  assert.equal(input, undefined);
+  await user.click(button("Cancel", confirmation()));
+  await until(() => !confirmation());
+  assert.equal(input, undefined);
+  await user.click(button("Start transcribing", document));
+  await until(confirmation);
+  await user.click(button("Allow for this recording", confirmation()));
+  await until(() => !confirmation());
   assert.deepEqual(input, {
+    model: { scope: "workspace", allowPrivate: true },
     channelId: "room",
     source: "call",
     microphoneId: "input",
@@ -227,8 +262,243 @@ test("An approved source is explicit, private and bound to its original destinat
   });
   await user.click(findLabel("An audio file"));
   assert.equal(button("Transcribe and post", document).disabled, true);
-  assert.match(document.body.textContent, /Only the transcript is posted/);
   assert.equal(document.querySelectorAll("input[type=file]").length, 1);
+  const file = new window.File(["sample"], "sample.wav", { type: "audio/wav" });
+  t.mock.method(URL, "createObjectURL", () => "blob:sample");
+  t.mock.method(window.HTMLMediaElement.prototype, "load", () => {});
+  await user.upload(document.querySelector("input[type=file]"), file);
+  input = undefined;
+  await user.click(button("Transcribe and post", document));
+  await until(confirmation);
+  assert.equal(input, undefined);
+  await user.click(button("Allow for this recording", confirmation()));
+  assert.deepEqual(input, {
+    channelId: "room",
+    source: "file",
+    isPrivate: true,
+    model: { scope: "workspace", allowPrivate: true },
+    file,
+  });
+});
+
+const personal = {
+  name: "Writer",
+  aiModelId: "d20fe1f2-b785-44ab-bbe4-3942f7fc262a",
+  modelId: "direct",
+};
+const modelSetup = (models, onStart) => ({
+  client: {
+    models,
+    devices: async () => ({
+      microphones: [],
+      apps: [],
+      permission: "granted",
+      macName: "Recording Mac",
+    }),
+  },
+  workspaceName: session.workspace.name,
+  channel: { id: "room", name: "planning" },
+  initialPrivate: false,
+  size: "standard",
+  onStart,
+});
+
+test("Only the native Mac binds the cancellable local personal model command", async (t) => {
+  const { h, show, feature } = await setup(t);
+  const { useCaptureClient } = await feature("transcription/client.ts");
+  const command = async () => ({ personal: [personal] });
+  let client;
+  function Capture() {
+    client = useCaptureClient({ command, session });
+    return null;
+  }
+  show(h(Capture));
+  assert.equal(client.options.personalModel, undefined);
+  assert.deepEqual((await client.models("room")).personal, []);
+  client.dispose();
+
+  globalThis.workSystemTranscription = {};
+  t.after(() => {
+    delete globalThis.workSystemTranscription;
+    client.dispose();
+  });
+  const signal = new AbortController().signal;
+  const requested = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requested.push({
+      path: url.pathname,
+      input: JSON.parse(options.body),
+      signal: options.signal,
+    });
+    return Response.json({ text: "organized" });
+  });
+  window.workSystemLocal = {
+    discovery: async () => ({
+      baseUrl: "http://127.0.0.1:39001",
+      token: "fixture",
+    }),
+  };
+  show(h(Capture));
+  assert.deepEqual((await client.models("room")).personal, [personal]);
+  const input = {
+    expectedWorkspaceId: session.workspace.id,
+    expectedMemberId: session.member.id,
+    rootId: "meeting",
+    aiModelId: personal.aiModelId,
+    modelId: personal.modelId,
+    batch: "opaque test batch",
+  };
+  assert.deepEqual(await client.options.personalModel(input, signal), {
+    text: "organized",
+  });
+  assert.deepEqual(requested, [
+    { path: "/api/commands/local.models.transcription", input, signal },
+  ]);
+  const cancelled = new AbortController();
+  cancelled.abort();
+  await assert.rejects(client.options.personalModel(input, cancelled.signal), {
+    name: "AbortError",
+  });
+  assert.equal(requested.length, 1);
+});
+
+test("Mac defaults follow privacy until the recorder makes an explicit choice", async (t) => {
+  const { h, show, feature, user } = await setup(t);
+  window.workSystemLocal = {};
+  const { Setup } = await feature("transcription/setup.tsx");
+  const starts = [];
+  show(
+    h(
+      Setup,
+      modelSetup(
+        async () => ({
+          workspace: { name: "Editor", hasFallback: true },
+          personal: [personal],
+        }),
+        (input) => starts.push(input),
+      ),
+    ),
+  );
+  const start = () => button("Start transcribing", document);
+  const privacy = () => document.querySelector('[role="checkbox"]');
+  await until(() => !start().disabled);
+  await user.click(start());
+  assert.deepEqual(starts.pop().model, { scope: "workspace" });
+  await user.click(privacy());
+  await user.click(start());
+  const chosen = {
+    scope: "personal",
+    aiModelId: personal.aiModelId,
+    modelId: personal.modelId,
+  };
+  assert.deepEqual(starts.pop().model, chosen);
+  const details = () => button("Model and privacy", document);
+  await user.click(details());
+  await until(() => text().includes("Writer · Personal"));
+  assert.match(text(), /Stays on this Mac/);
+  assert.doesNotMatch(text(), /another workspace model|confirm before/);
+  async function select(label) {
+    await user.click(dialog().querySelector('[role="combobox"]'));
+    const option = () =>
+      Array.from(document.querySelectorAll('[role="option"]')).find(
+        (node) => node.textContent === label,
+      );
+    await until(
+      () => option() && getComputedStyle(option()).pointerEvents !== "none",
+    );
+    await user.click(option());
+    await until(() =>
+      dialog()
+        .querySelector('[role="combobox"][aria-expanded="false"]')
+        ?.textContent.includes(label),
+    );
+  }
+  await select("Editor · North workspace");
+  assert.match(
+    text(),
+    /If it isn’t available, another workspace model is used./,
+  );
+  assert.match(text(), /For a private recording, you confirm/);
+  await user.keyboard("{Escape}");
+  await until(() => !dialog());
+  await user.click(start());
+  await until(() => button("Allow for this recording", document));
+  assert.equal(starts.length, 0);
+  await user.keyboard("{Escape}");
+  await until(() => !document.querySelector('[role="alertdialog"]'));
+  await user.click(privacy());
+  await user.click(details());
+  await until(dialog);
+  await select("Writer · Personal");
+  await user.keyboard("{Escape}");
+  await until(() => !dialog());
+  await user.click(privacy());
+  await user.click(privacy());
+  await user.click(start());
+  assert.equal(starts[0].isPrivate, false);
+  assert.deepEqual(starts[0].model, chosen);
+});
+
+test("Unavailable models disable local start, with recovery inside details", async (t) => {
+  const { h, show, feature, user } = await setup(t);
+  const { Setup } = await feature("transcription/setup.tsx");
+  let calls = 0;
+  let started;
+  const props = modelSetup(
+    async () => {
+      if (++calls === 1) throw new Error("Offline");
+      return { workspace: { name: "Editor" }, personal: [] };
+    },
+    (input) => {
+      started = input;
+    },
+  );
+  show(h(Setup, props));
+  await until(() => button("No model available", document));
+  const start = () => button("Start transcribing", document);
+  assert.equal(start().disabled, true);
+  await user.click(button("No model available", document));
+  await until(() => button("Try again"));
+  assert.doesNotMatch(text(), /personal model on this Mac/);
+  await user.click(button("Try again"));
+  await until(() => text().includes("Editor") && !start().disabled);
+  assert.equal(calls, 2);
+  await user.keyboard("{Escape}");
+  await until(() => !dialog());
+  await user.click(start());
+  assert.deepEqual(started.model, { scope: "workspace" });
+});
+
+test("A paired iPad defers choice and private consent to the recording Mac", async (t) => {
+  const { h, show, feature, user } = await setup(t, "ipad");
+  const { Setup } = await feature("transcription/setup.tsx");
+  let started;
+  show(
+    h(Setup, {
+      ...modelSetup(
+        async () => ({ personal: [] }),
+        (input) => {
+          started = input;
+        },
+      ),
+      initialPrivate: true,
+    }),
+  );
+  await until(() => button("No model available", document));
+  assert.equal(button("Start transcribing", document).disabled, true);
+  await user.click(findLabel("Meeting on my Mac"));
+  await until(() => !button("Send request to Mac", document)?.disabled);
+  await user.click(button("Model and privacy", document));
+  await until(() => text().includes("Chosen on your Mac"));
+  assert.match(text(), /Stays on your Mac/);
+  await user.keyboard("{Escape}");
+  await until(() => !dialog());
+  await user.click(button("Send request to Mac", document));
+  assert.deepEqual(started, {
+    source: "mac",
+    channelId: "room",
+    isPrivate: true,
+  });
 });
 
 test("Live captions keep recent speech separate from the draft and expose interrupted capture", async (t) => {
@@ -894,6 +1164,10 @@ test("The call footer names the browser meeting tab and a second start tap canno
     return () => subscribers.delete(fn);
   });
   t.mock.method(client, "snapshot", () => state);
+  t.mock.method(client, "models", async () => ({
+    workspace: { name: "Editor" },
+    personal: [],
+  }));
   t.mock.method(client, "devices", async () => ({
     apps: [{ id: "tab", name: "Choose a tab with audio" }],
     microphones: [{ id: "default", name: "Microphone" }],
@@ -940,6 +1214,8 @@ test("The call footer names the browser meeting tab and a second start tap canno
   await user.click(findLabel("On a call"));
   await until(() => !button("Start transcribing", document).disabled);
   await user.click(button("Start transcribing", document));
+  await until(() => button("Allow for this recording", document));
+  await user.click(button("Allow for this recording", document));
   await until(() => button("Stop and post", document));
   await user.click(button("Stop and post", document));
   assert.equal(stops, 0);

@@ -221,7 +221,9 @@ export function useCaptureComposer(
         event.key !== "Escape" ||
         event.defaultPrevented ||
         event.isComposing ||
-        document.querySelector('[role="menu"],[aria-modal="true"]')
+        document.querySelector(
+          '[role="menu"],[aria-modal="true"],[data-transcription="model-details"],[data-transcription="private-confirm"]',
+        )
       )
         return;
       if (event.target instanceof HTMLSelectElement) return;
@@ -252,7 +254,9 @@ export function useCaptureComposer(
   const entries = options.enabled && !clip && available && !working;
   const panel = showSetup ? (
     <Setup
+      key={channel.id}
       client={client}
+      workspaceName={p.session.workspace.name}
       channel={channel}
       initialPrivate={waiting ? state.isPrivate : options.isPrivate}
       busy={busy}
