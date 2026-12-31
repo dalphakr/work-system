@@ -111,11 +111,13 @@ export function CapturePill({
   onShow,
   paused,
   destination,
+  instruction,
 }: {
   state: Live;
   onShow: () => void;
   paused: boolean;
   destination?: string;
+  instruction?: string;
 }) {
   const turn = state.turns.at(-1);
   const title = destination
@@ -125,11 +127,15 @@ export function CapturePill({
     <button
       type="button"
       className="inline-flex h-7 min-w-0 max-w-130 items-center gap-2 rounded-full border bg-background pr-2.5 pl-2 text-sm shadow-xs hover:bg-muted"
-      aria-label={title}
+      aria-label={instruction ? `${instruction} ${title}` : title}
       title={title}
       onClick={onShow}
     >
-      <LiveTimer ms={state.elapsedMs} paused={paused} />
+      {instruction ? (
+        <span className="truncate">{instruction}</span>
+      ) : (
+        <LiveTimer ms={state.elapsedMs} paused={paused} />
+      )}
       {state.isPrivate && <Lock className="size-3.5 shrink-0" />}
       {destination ? (
         <span className="truncate"># {destination}</span>
@@ -433,6 +439,7 @@ export function LiveCapture(props: {
   onPause: () => void;
   onStop: () => void;
   onDiscard: () => void;
+  privacyLocked?: boolean;
   onPrivate: (value: boolean) => void;
 }) {
   const { state, expanded, paused, size, tablet, busy } = props;
@@ -545,7 +552,7 @@ export function LiveCapture(props: {
             <span className="mx-1 h-4 w-px bg-input @max-[580px]:hidden" />
           )}
           <CapturePrivacy
-            locked={busy}
+            locked={busy || props.privacyLocked}
             value={state.isPrivate}
             onChange={props.onPrivate}
             iconOnly={small}

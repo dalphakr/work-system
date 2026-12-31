@@ -26,6 +26,7 @@ import {
   useCaptureClient,
   useCaptureState,
 } from "./client";
+import { needsPrivateConsent, PrivateConfirmation } from "./models";
 import { audience, destination, Setup } from "./setup";
 
 type Clip = Awaited<ReturnType<TranscriptionClient["recordVoice"]>>;
@@ -91,6 +92,7 @@ export function useCaptureComposer(
   const state = useCaptureState(client);
   const people = usePeople(p);
   const [setup, setSetup] = useState(false);
+  const [consentFor, askConsent] = useState<string>();
   const [write, setWrite] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState("");
@@ -124,6 +126,7 @@ export function useCaptureComposer(
         : "standard";
   const tablet = capturePlatform() === "ipad";
   useEffect(() => {
+    if (!active || state.isPrivate) askConsent(undefined);
     if (!active) {
       setExpanded(false);
       setWrite(false);
@@ -135,7 +138,7 @@ export function useCaptureComposer(
       (!here && !available)
     )
       setSetup(false);
-  }, [active, here, available, state.phase]);
+  }, [active, here, available, state.phase, state.isPrivate]);
   useEffect(
     () => () => {
       generation.current++;
@@ -272,58 +275,89 @@ export function useCaptureComposer(
       }}
     />
   ) : active && !write ? (
-    <LiveCapture
-      state={state}
-      size={size}
-      tablet={tablet}
-      expanded={expanded}
-      paused={state.phase === "paused"}
-      draft={options.draft}
-      busy={busy}
-      error={error || state.error}
-      source={
-        state.source === "call"
-          ? `Microphone and ${capturePlatform() === "web" ? "meeting tab" : app || "meeting app"}`
-          : state.source === "mac"
-            ? (state.macName ?? "Meeting on my Mac")
-            : tablet
-              ? "iPad microphone"
-              : "Microphone"
-      }
-      destination={`${channel.project ? `${channel.project} > ` : ""}# ${channel.name}`}
-      scope={
-        state.isPrivate
-          ? `Private thread in # ${channel.name}. Only you can read it.`
-          : `To ${destination(channel)}. ${audience(channel)}`
-      }
-      avatar={(id) =>
-        (id === p.session.member.id
-          ? p.session.member.avatar
-          : people.data?.members.find((member) => member.id === id)?.avatar) ??
-        undefined
-      }
-      onWrite={() => {
-        setWrite(true);
-        requestAnimationFrame(options.focus);
-      }}
-      onToggle={() => setExpanded(!expanded)}
-      onPause={() =>
-        void run(() =>
-          state.phase === "paused" ? client.resume() : client.pause(),
-        )
-      }
-      onStop={() => {
-        if (
-          state.phase === "recording" &&
-          !state.error &&
-          performance.now() < stopGuardUntil.current
-        )
-          return;
-        void run(() => client.stop());
-      }}
-      onDiscard={() => void run(() => client.discard())}
-      onPrivate={(value) => void run(() => client.setPrivate(value))}
-    />
+    <>
+      <LiveCapture
+        state={state}
+        size={size}
+        tablet={tablet}
+        expanded={expanded}
+        paused={state.phase === "paused"}
+        draft={options.draft}
+        busy={busy}
+        error={error || state.error}
+        source={
+          state.source === "call"
+            ? `Microphone and ${capturePlatform() === "web" ? "meeting tab" : app || "meeting app"}`
+            : state.source === "mac"
+              ? (state.macName ?? "Meeting on my Mac")
+              : tablet
+                ? "iPad microphone"
+                : "Microphone"
+        }
+        destination={`${channel.project ? `${channel.project} > ` : ""}# ${channel.name}`}
+        scope={
+          state.isPrivate
+            ? `Private thread in # ${channel.name}. Only you can read it.`
+            : `To ${destination(channel)}. ${audience(channel)}`
+        }
+        avatar={(id) =>
+          (id === p.session.member.id
+            ? p.session.member.avatar
+            : people.data?.members.find((member) => member.id === id)
+                ?.avatar) ?? undefined
+        }
+        onWrite={() => {
+          setWrite(true);
+          requestAnimationFrame(options.focus);
+        }}
+        onToggle={() => setExpanded(!expanded)}
+        onPause={() =>
+          void run(() =>
+            state.phase === "paused" ? client.resume() : client.pause(),
+          )
+        }
+        onStop={() => {
+          if (
+            state.phase === "recording" &&
+            !state.error &&
+            performance.now() < stopGuardUntil.current
+          )
+            return;
+          void run(() => client.stop());
+        }}
+        onDiscard={() => void run(() => client.discard())}
+        privacyLocked={
+          state.isPrivate &&
+          (state.source === "mac" || (state.incomplete && state.cannotResume))
+        }
+        onPrivate={(value) => {
+          if (value && needsPrivateConsent(state)) askConsent(state.rootId);
+          else void run(() => client.setPrivate(value));
+        }}
+      />
+      {consentFor &&
+        consentFor === state.rootId &&
+        !state.isPrivate &&
+        needsPrivateConsent(state) && (
+          <PrivateConfirmation
+            open
+            workspaceName={p.session.workspace.name}
+            disabled={busy}
+            onCancel={() => askConsent(undefined)}
+            onAllow={() => {
+              askConsent(undefined);
+              const current = client.snapshot();
+              if (
+                current.rootId !== consentFor ||
+                current.isPrivate ||
+                !needsPrivateConsent(current)
+              )
+                return;
+              void run(() => client.setPrivate(true, true));
+            }}
+          />
+        )}
+    </>
   ) : null;
   return {
     panel,

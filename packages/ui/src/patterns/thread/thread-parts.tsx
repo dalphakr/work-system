@@ -344,7 +344,7 @@ export function ThreadHeader({
         exact={timestampTitle}
         className="shrink-0 text-paragraph-small text-muted-foreground"
       />
-      {afterTimestamp}
+      {status !== "private" && afterTimestamp}
       {notSynced ? <NotSyncedMark /> : null}
       {saved ? (
         <BookmarkIcon
@@ -368,6 +368,7 @@ export function ThreadHeader({
           byCloudAgent={cloudAgent !== undefined}
         />
       ) : null}
+      {status === "private" && afterTimestamp}
       {runStatus && (
         <AgentRunBadge status={runStatus} pending={pendingRequests} />
       )}

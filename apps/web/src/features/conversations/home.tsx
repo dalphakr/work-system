@@ -73,7 +73,7 @@ import { useDisplayedThreadReactions } from "./thread-reactions";
 import { threadRowGutter } from "./thread-row-open";
 import { recordingRoot } from "./transcription/native";
 import {
-  inProgress,
+  hasTranscriptReceipt,
   RecordingProgress,
   TranscriptBadge,
 } from "./transcription/posts";
@@ -375,10 +375,7 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
             }
             withAgent={agentBadge(post)}
             {...threadTimestamp(post, feedSize)}
-            afterTimestamp={
-              recordingRoot(post) &&
-              inProgress(post.transcription) && <TranscriptBadge />
-            }
+            afterTimestamp={hasTranscriptReceipt(post) && <TranscriptBadge />}
             saved={!!savedState}
             status={post.isPrivate ? "private" : undefined}
             headerAction={

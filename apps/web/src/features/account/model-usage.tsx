@@ -116,8 +116,10 @@ export function ModelUsage({
   }
   const refs = [...destinations];
   const labels = useQueries({
-    queries: refs.map(([ref, { channel, id }]) => ({
-      queryKey: [...key, "usage-target", ref],
+    queries: refs.map(([, { channel, id }]) => ({
+      queryKey: [...key, "usage-target", channel ? "channel" : "thread", id],
+      gcTime: 0,
+      refetchOnMount: "always" as const,
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         if (channel) {
           const row = await command(
@@ -132,6 +134,12 @@ export function ModelUsage({
           { threadId: id },
           signal,
         );
+        if (
+          thread.id !== id ||
+          thread.deletedAt ||
+          (thread.isPrivate && thread.authorId !== session.member.id)
+        )
+          return null;
         return {
           kind: thread.type === "pr" ? "pull-request" : "thread",
           id: thread.id,
@@ -144,7 +152,9 @@ export function ModelUsage({
   const links = new Map(
     refs.map(([ref], index) => [
       ref,
-      labels[index]?.isSuccess ? labels[index].data : undefined,
+      labels[index]?.isSuccess && labels[index].fetchStatus === "idle"
+        ? labels[index].data
+        : undefined,
     ]),
   );
   const records = recent.map((record, index) => {

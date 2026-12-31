@@ -501,6 +501,490 @@ test("A paired iPad defers choice and private consent to the recording Mac", asy
   });
 });
 
+async function recordingFixture(t, platform, initial) {
+  const context = await setup(t, platform === "ipad" ? "ipad" : "test");
+  const { h, loader, feature } = context;
+  if (platform === "mac") window.workSystemLocal = {};
+  const { transcriptionClient } = await loader.ssrLoadModule(
+    "@work-system/protocol/transcription-client",
+  );
+  const { CaptureOwner } = await feature("transcription/owner.tsx");
+  const { useCaptureComposer } = await feature("transcription/composer.tsx");
+  const command = async (def) =>
+    def.name === "channel.list"
+      ? [{ id: "room", name: "planning", canPost: true }]
+      : { members };
+  const p = { session, command };
+  const controller = transcriptionClient({
+    command,
+    platform,
+    memberId: session.member.id,
+    workspaceId: session.workspace.id,
+    registrationId: window.location.origin,
+  });
+  t.after(() => controller.dispose());
+  const subscribers = new Set();
+  const arrivals = new Set();
+  let state = {
+    ...controller.snapshot(),
+    phase: "recording",
+    source: "room",
+    rootId: "meeting",
+    channelId: "room",
+    model: { scope: "workspace" },
+    ...initial,
+  };
+  function update(changes) {
+    state = { ...state, ...changes };
+    for (const fn of subscribers) fn();
+  }
+  function posted() {
+    for (const fn of arrivals) fn(state.rootId, state.channelId);
+  }
+  t.mock.method(controller, "snapshot", () => state);
+  t.mock.method(controller, "subscribe", (fn) => {
+    subscribers.add(fn);
+    return () => subscribers.delete(fn);
+  });
+  t.mock.method(controller, "subscribePosted", (fn) => {
+    arrivals.add(fn);
+    return () => arrivals.delete(fn);
+  });
+  t.mock.method(controller, "host", () => () => {});
+  const actions = [];
+  t.mock.method(controller, "setPrivate", async (...args) => {
+    actions.push(["private", ...args]);
+    update({
+      isPrivate: args[0],
+      ...(args[1] && { model: { scope: "workspace", allowPrivate: true } }),
+    });
+  });
+  for (const action of ["discard", "stop", "retry"])
+    t.mock.method(controller, action, async (...args) => {
+      actions.push([action, ...args]);
+    });
+  function Channel() {
+    return useCaptureComposer(
+      {
+        ...p,
+        focused: true,
+        location: { kind: "channel", id: "room" },
+        channel: { id: "room", name: "planning", type: "workspace" },
+      },
+      { enabled: true, draft: false, isPrivate: false },
+    ).panel;
+  }
+  const owner = h(CaptureOwner, {
+    ...p,
+    visible: () => true,
+    onOpen: () => {},
+    onError: assert.fail,
+  });
+  return {
+    ...context,
+    p,
+    controller,
+    channel: h(Channel),
+    owner,
+    actions,
+    update,
+    posted,
+  };
+}
+
+const confirmation = () => document.querySelector('[role="alertdialog"]');
+const approve = () => button("Allow for this recording", confirmation());
+
+test("Mac request locks a private audience and returns to the request on consent cancellation", async (t) => {
+  const { show, user, owner, controller } = await recordingFixture(t, "mac", {
+    phase: "idle",
+    model: undefined,
+    rootId: undefined,
+    channelId: undefined,
+    request: {
+      id: "link",
+      channelName: "planning",
+      channelId: "room",
+      isPrivate: true,
+    },
+  });
+  t.mock.method(controller, "devices", async () => ({
+    apps: [{ id: "call", name: "Meeting app" }],
+    microphones: [{ id: "mic", name: "Microphone" }],
+    permission: "granted",
+  }));
+  t.mock.method(controller, "models", async () => ({
+    workspace: { name: "Editor" },
+    personal: [],
+  }));
+  const accepted = [];
+  t.mock.method(controller, "accept", async (input) => {
+    accepted.push(input);
+  });
+  show(owner);
+  await until(
+    () =>
+      button("Start transcribing") && !button("Start transcribing").disabled,
+  );
+  const privacy = dialog().querySelector('[role="checkbox"]');
+  assert.equal(privacy.getAttribute("aria-checked"), "true");
+  assert.ok(
+    privacy.hasAttribute("disabled") ||
+      privacy.getAttribute("aria-disabled") === "true",
+  );
+  assert.doesNotMatch(text(), /marked as transcribed|Make sure|Thread model/);
+  await user.click(button("Model and privacy"));
+  await until(() =>
+    document.querySelector('[data-transcription="model-details"]'),
+  );
+  assert.match(document.body.textContent, /Only you can read them/);
+  await user.keyboard("{Escape}");
+  await until(
+    () => !document.querySelector('[data-transcription="model-details"]'),
+  );
+  await user.click(button("Start transcribing"));
+  await until(approve);
+  assert.match(
+    confirmation().textContent,
+    /A model in North workspace.*Audio stays on this Mac/,
+  );
+  await user.click(button("Cancel", confirmation()));
+  await until(() => !confirmation());
+  assert.equal(accepted.length, 0);
+  await user.click(button("Start transcribing"));
+  await until(approve);
+  await user.click(approve());
+  assert.deepEqual(accepted, [
+    {
+      id: "link",
+      isPrivate: true,
+      appId: "call",
+      microphoneId: "mic",
+      model: { scope: "workspace", allowPrivate: true },
+    },
+  ]);
+});
+
+test("Changing a running audience requests consent for this recording only", async (t) => {
+  const { show, user, channel, actions, update } = await recordingFixture(
+    t,
+    "web",
+  );
+  show(channel);
+  const privacy = () => document.querySelector('[aria-label="Private"]');
+  await user.click(privacy());
+  await until(approve);
+  assert.match(confirmation().textContent, /Audio stays on this device/);
+  assert.equal(actions.length, 0);
+  await user.click(button("Cancel", confirmation()));
+  await until(() => !confirmation());
+  assert.equal(privacy().getAttribute("aria-checked"), "false");
+  await user.click(privacy());
+  await until(approve);
+  await user.click(approve());
+  await until(
+    () => !confirmation() && privacy().getAttribute("aria-checked") === "true",
+  );
+  assert.deepEqual(actions, [["private", true, true]]);
+  await user.click(privacy());
+  await user.click(privacy());
+  assert.deepEqual(actions.slice(1), [
+    ["private", false],
+    ["private", true],
+  ]);
+  update({ rootId: "second", isPrivate: false, model: { scope: "workspace" } });
+  await until(() => privacy().getAttribute("aria-checked") === "false");
+  await user.click(privacy());
+  await until(approve);
+  assert.equal(actions.length, 3);
+  update({ rootId: "third", model: { ...personal, scope: "personal" } });
+  await until(() => !confirmation());
+  await user.click(privacy());
+  assert.deepEqual(actions.at(-1), ["private", true]);
+});
+
+test("Paired narrowing keeps capture live, a frozen Stop finishes only after recorder consent", async (t) => {
+  const { show, user, owner, actions, update } = await recordingFixture(
+    t,
+    "mac",
+    { source: "mac", isPrivate: true },
+  );
+  show(owner);
+  await until(approve);
+  assert.match(confirmation().textContent, /made private on another device/);
+  assert.equal(button("Cancel", confirmation()), undefined);
+  await user.keyboard("{Escape}");
+  assert.ok(approve());
+  assert.deepEqual(actions, []);
+  await user.click(approve());
+  await until(() => !confirmation());
+  assert.deepEqual(actions, [["private", true, true]]);
+  update({
+    rootId: "held",
+    phase: "paused",
+    cannotResume: true,
+    isPrivate: true,
+    model: { scope: "workspace" },
+    awaitingMacConsent: true,
+  });
+  await until(approve);
+  await user.click(approve());
+  await until(() => actions.some(([action]) => action === "stop"));
+  assert.deepEqual(actions.slice(1), [["private", true, true], ["stop"]]);
+  update({
+    rootId: "detached",
+    source: "call",
+    incomplete: true,
+    awaitingMacConsent: undefined,
+    model: { scope: "workspace" },
+  });
+  await until(approve);
+  assert.doesNotMatch(confirmation().textContent, /another device/);
+  await user.click(button("Discard transcript", confirmation()));
+  assert.deepEqual(actions.at(-1), ["discard"]);
+});
+
+test("iPad never grants paired consent and shows the waiting receipt only for a confirmed hold", async (t) => {
+  const { h, show, user, feature, p, channel, owner, actions, update, posted } =
+    await recordingFixture(t, "ipad", { source: "mac", model: undefined });
+  const { PendingRecording, useReceipt } = await feature(
+    "transcription/posts.tsx",
+  );
+  function Feed({ rows = [] }) {
+    const receipt = useReceipt(p, "room", rows);
+    return receipt
+      ? h(PendingRecording, { p, receipt, size: "standard" })
+      : null;
+  }
+  show(channel);
+  await user.click(document.querySelector('[aria-label="Private"]'));
+  assert.deepEqual(actions, [["private", true]]);
+  assert.equal(confirmation(), null);
+  show(h(Feed));
+  update({ phase: "stopping" });
+  const body = () => document.body.textContent;
+  await until(() => body().includes("Saving transcript"));
+  assert.doesNotMatch(body(), /Allow the workspace|Waiting for your Mac/);
+  update({ awaitingMacConsent: true });
+  await until(() => body().includes("Waiting for your Mac"));
+  assert.match(body(), /Allow the workspace model there/);
+  assert.match(body(), /PrivateTranscript/);
+  assert.doesNotMatch(body(), /Try again|Allow for this recording|1 of 3/);
+  const view = h(owner.type, { ...owner.props, visible: () => false });
+  show(h("div", null, h(Feed), view));
+  await until(() => body().includes("Confirm the model on your Mac."));
+  assert.doesNotMatch(body(), /Paused/);
+  update({ phase: "idle", rootId: undefined, awaitingMacConsent: undefined });
+  await until(() => !body().includes("Transcribed conversation"));
+  update({ phase: "stopping", rootId: "posted", isPrivate: false });
+  await until(() => body().includes("Saving transcript"));
+  posted();
+  update({ phase: "idle", rootId: undefined });
+  await delay(15);
+  assert.match(body(), /Saving transcript/);
+  show(h("div", null, h(Feed, { rows: [{ id: "posted" }] }), view));
+  await until(() => !body().includes("Transcribed conversation"));
+});
+
+test("Failed receipts expose the pinned alias and retry to the recorder only", async (t) => {
+  const { h, show, feature, p, user, actions } = await recordingFixture(
+    t,
+    "mac",
+    { phase: "idle" },
+  );
+  const { RecordingProgress, hasTranscriptReceipt, inProgress } = await feature(
+    "transcription/posts.tsx",
+  );
+  const modelFailure = { scope: "personal", name: "Private writer" };
+  const failed = {
+    ...meeting,
+    status: "failed",
+    modelFailure,
+    error: "Could not organize the conversation.",
+  };
+  function render(transcription, authorId = "owner") {
+    const row = { ...rootPost, transcription, authorId };
+    assert.equal(hasTranscriptReceipt(row), transcription.status !== "ready");
+    show(h(RecordingProgress, { row, p }));
+  }
+  const body = () => document.body.textContent;
+  render(failed);
+  assert.match(body(), /Reconnect Private writer on this Mac, then try again/);
+  assert.equal(inProgress(failed), false);
+  await user.click(button("Try again", document));
+  assert.deepEqual(actions, [["retry", "meeting"]]);
+  render(failed, "member");
+  assert.doesNotMatch(body(), /Private writer|Try again/);
+  render({ ...failed, canManage: false });
+  assert.doesNotMatch(body(), /Private writer|Try again/);
+  render({ ...failed, modelFailure: { scope: "workspace", name: "Editor" } });
+  assert.match(body(), /Editor didn’t respond/);
+  render({
+    ...failed,
+    modelFailure: undefined,
+    error: "No speech was detected in this recording.",
+  });
+  assert.match(body(), /No speech was detected/);
+  for (const [status, label] of [
+    ["receiving", "Saving transcript"],
+    ["separating", "Grouping speakers"],
+    ["organizing", "Organizing replies"],
+  ]) {
+    render({ ...failed, status });
+    assert.ok(body().includes(label));
+    assert.doesNotMatch(body(), /Private writer|Try again/);
+  }
+  render({ ...failed, status: "ready" });
+  assert.equal(body(), "");
+});
+
+test("iPad directs a failed Mac job back to the recording device", async (t) => {
+  const { h, show, feature, p, user, actions, update } = await recordingFixture(
+    t,
+    "ipad",
+    {
+      phase: "idle",
+    },
+  );
+  const { RecordingProgress } = await feature("transcription/posts.tsx");
+  const row = {
+    ...rootPost,
+    transcription: {
+      ...meeting,
+      source: "mac",
+      status: "failed",
+      modelFailure: { scope: "personal", name: "Mac-only label" },
+    },
+  };
+  show(h(RecordingProgress, { row, p }));
+  assert.match(
+    document.body.textContent,
+    /Try again on the device that recorded this conversation/,
+  );
+  assert.doesNotMatch(
+    document.body.textContent,
+    /Mac-only label|Waiting for your Mac/,
+  );
+  assert.equal(button("Try again", document), undefined);
+
+  update({
+    phase: "recording",
+    source: "mac",
+    model: undefined,
+    rootId: "other-call",
+  });
+  show(
+    h(RecordingProgress, {
+      p,
+      row: { ...rootPost, transcription: { ...meeting, status: "failed" } },
+    }),
+  );
+  const retry = () => button("Try again", document);
+  assert.ok(retry().disabled);
+  await user.click(retry());
+  assert.deepEqual(actions, []);
+  update({ phase: "idle", source: "room", rootId: undefined });
+  await until(() => !retry().disabled);
+  await user.click(retry());
+  assert.deepEqual(actions, [["retry", "meeting"]]);
+});
+
+test("Usage links an accessible transcript and withholds denied, missing and deleted destinations", async (t) => {
+  const { h, show, loader, user } = await setup(t);
+  const { ModelUsage } = await loader.ssrLoadModule(
+    "/src/features/account/model-usage.tsx",
+  );
+  const { aiModelCommands } = await loader.ssrLoadModule(
+    "@work-system/protocol/ai-model",
+  );
+  const { conversationCommands } = await loader.ssrLoadModule(
+    "@work-system/protocol/conversations",
+  );
+  const opened = [];
+  const lookups = [];
+  const title = "Launch checklist and support handoff";
+  const { useAccountEvents } = await loader.ssrLoadModule(
+    "/src/features/account/live.ts",
+  );
+  let socket;
+  t.mock.method(globalThis, "WebSocket", function LocalSocket() {
+    socket = { close() {} };
+    return socket;
+  });
+  let access = true;
+  const command = async (def, input) => {
+    if (def.name === aiModelCommands.listUsage.name)
+      return {
+        groups: [
+          {
+            key: "transcription",
+            calls: 5,
+            inputMeasuredCalls: 5,
+            outputMeasuredCalls: 5,
+            inputTokens: 2000,
+            outputTokens: 500,
+          },
+        ],
+        records: ["public", null, "removed", "revoked", "private"].map(
+          (targetId) => ({
+            createdAt: "2026-12-31T00:00:00.000Z",
+            purpose: "transcription",
+            targetId,
+            modelId: "editor-1",
+            memberId: "owner",
+          }),
+        ),
+      };
+    assert.equal(def.name, conversationCommands.getThread.name);
+    const id = input.threadId;
+    lookups.push(id);
+    if (!access || id === "revoked") throw new Error("No access");
+    return {
+      thread: {
+        id,
+        authorId: "member",
+        isPrivate: id === "private",
+        deletedAt: id === "removed" ? "2026-12-31" : undefined,
+        body: id === "public" ? title : "Withheld body",
+      },
+    };
+  };
+  function Usage() {
+    useAccountEvents({ session, command });
+    return h(ModelUsage, {
+      session,
+      command,
+      model: { id: "model", method: "subscription", provider: "openai" },
+      navigate: (target) => opened.push(target),
+      onClose: () => {},
+      memberNames: new Map([["owner", "Recorder"]]),
+    });
+  }
+  show(h(Usage));
+  await until(() => button(title) && lookups.length === 4);
+  const table = dialog().querySelector('table[aria-label="Recent records"]');
+  assert.equal(table.querySelectorAll("tbody button").length, 1);
+  assert.equal(button(title).title, title);
+  assert.equal(text().match(/Transcription/g)?.length, 6);
+  assert.equal(text().match(/Private/g)?.length, 4);
+  assert.doesNotMatch(text(), /Withheld body|No access/);
+  assert.equal(lookups.includes(null), false);
+  await user.click(button(title));
+  assert.deepEqual(opened, [{ kind: "thread", id: "public", title }]);
+  access = false;
+  socket.onmessage({
+    data: JSON.stringify({
+      sequence: 1,
+      type: "thread.deleted",
+      payload: { threadId: "public" },
+    }),
+  });
+  await until(() => !button(title) && lookups.length === 5);
+  assert.equal(lookups.at(-1), "public");
+  assert.equal(table.querySelector("[title]"), null);
+  assert.equal(text().match(/Private/g)?.length, 5);
+});
+
 test("Live captions keep recent speech separate from the draft and expose interrupted capture", async (t) => {
   const { h, show, loader, user } = await setup(t);
   const { LiveCapture } = await loader.ssrLoadModule(

@@ -35,7 +35,6 @@ import {
   LoaderCircle,
   Mic,
   Upload,
-  UsersRound,
   Video,
   X,
 } from "lucide-react";
@@ -256,7 +255,9 @@ export function Setup({
   const [mic, setMic] = useState("");
   const [app, setApp] = useState("");
   const [file, setFile] = useState<File>();
-  const [isPrivate, setPrivate] = useState(initialPrivate);
+  const [selectedPrivate, setPrivate] = useState(initialPrivate);
+  const isPrivate = request?.isPrivate || selectedPrivate;
+  const requestTitle = useRef<HTMLHeadingElement>(null);
   const [confirming, setConfirming] = useState(false);
   const column = useRef<HTMLDivElement>(null);
   const models = useRecordingModels(
@@ -341,18 +342,9 @@ export function Setup({
     observer.observe(fields);
     return () => observer.disconnect();
   }, [source, waiting, request]);
-  const reminder = (
-    <div className="flex items-start gap-2.5 rounded-[10px] bg-muted px-3 py-2.5">
-      <UsersRound className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-      <span>
-        Make sure everyone in the conversation knows it's being transcribed.
-        What they say is posted as their own replies.
-      </span>
-    </div>
-  );
   const target = (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5 font-medium wrap-anywhere">
-      Posts to <Hash className="size-4" />
+      Posts to <Hash className={cn("size-4", request && "-mr-0.5")} />
       {channel.name}
       {channel.project && (
         <span className="font-normal text-muted-foreground">
@@ -361,14 +353,16 @@ export function Setup({
       )}
     </div>
   );
-  const scope = (
-    <div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+  const destinationControls = (
+    <div className="flex min-w-0 flex-[1_1_240px] flex-wrap items-center gap-x-2 gap-y-1">
       {target}
-      <p className="text-muted-foreground">
-        {isPrivate
-          ? `A private thread ${when}. Only you can read it.`
-          : `A new thread ${when}. Anyone with channel access can read it.`}
-      </p>
+      <ModelAndPrivacy
+        models={models}
+        column={request ? details : column}
+        remote={source === "mac"}
+        isPrivate={isPrivate}
+        when={when}
+      />
     </div>
   );
   const fields = (
@@ -463,7 +457,12 @@ export function Setup({
               </p>
             )}
             {source === "call" && (
-              <div className="flex min-h-7 flex-wrap items-center gap-2">
+              <div
+                className={cn(
+                  "flex min-h-7 flex-wrap items-center gap-2",
+                  request && "gap-y-0",
+                )}
+              >
                 <CircleDashed className="size-4 text-muted-foreground" />
                 <span className="font-medium">Meeting app audio</span>
                 <span className="text-muted-foreground">
@@ -472,7 +471,7 @@ export function Setup({
                       ? "Choose only the meeting tab and enable tab audio when you start."
                       : "Tab audio isn’t available in this browser."
                     : selected
-                      ? `macOS asks when you start. Only ${selected.name}'s sound is captured.`
+                      ? `macOS asks when you start. Only ${selected.name}’s sound is captured.`
                       : "Open a meeting app and choose it here."}
                 </span>
                 {!selected && (
@@ -531,7 +530,13 @@ export function Setup({
     );
   }
   const controls = (
-    <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+    <div
+      className={cn(
+        "ml-auto flex flex-wrap items-center justify-end gap-2",
+        request &&
+          "[&>label]:gap-1.5 [&>label]:px-1 [&>label]:font-medium [&>label:has(:disabled)>span]:opacity-50",
+      )}
+    >
       <CapturePrivacy
         value={isPrivate}
         onChange={setPrivate}
@@ -580,21 +585,29 @@ export function Setup({
         }}
       >
         <DialogContent
-          className="max-h-[calc(100dvh-2rem)] overflow-auto sm:max-w-120"
+          className="max-h-[calc(100dvh-2rem)] overflow-auto shadow-none sm:max-w-120"
+          initialFocus={requestTitle}
           showCloseButton={false}
         >
           <div>
-            <DialogTitle>Transcribe this meeting?</DialogTitle>
-            <DialogDescription>
+            <DialogTitle
+              ref={requestTitle}
+              tabIndex={-1}
+              className="leading-5 outline-none"
+            >
+              Transcribe this meeting?
+            </DialogTitle>
+            <DialogDescription className="mt-0.5 text-pretty">
               Another device on your account asked to transcribe a meeting on
               this Mac. Nothing is captured until you start.
             </DialogDescription>
           </div>
           {fields}
-          {scope}
-          {reminder}
           {failure}
-          {controls}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
+            {destinationControls}
+            {controls}
+          </div>
         </DialogContent>
       </Dialog>
     );
@@ -704,16 +717,7 @@ export function Setup({
             Posts to {destination(channel)} when you stop.
           </p>
         ) : (
-          <div className="flex min-w-0 flex-[1_1_240px] flex-wrap items-center gap-x-2 gap-y-1">
-            {target}
-            <ModelAndPrivacy
-              models={models}
-              column={column}
-              remote={source === "mac"}
-              isPrivate={isPrivate}
-              when={when}
-            />
-          </div>
+          destinationControls
         )}
         {waiting ? (
           <Button variant="ghost" onClick={onDismiss}>

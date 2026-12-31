@@ -10,6 +10,11 @@ import {
   useCaptureClient,
   useCaptureState,
 } from "./client";
+import {
+  needsPrivateConsent,
+  PrivateConfirmation,
+  waitingForMacConsent,
+} from "./models";
 import { Setup } from "./setup";
 
 type Access = Pick<ScreenProps, "command" | "session">;
@@ -31,6 +36,19 @@ export function CaptureOwner({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const owner = useRef<TranscriptionClient | null>(null);
+  const stopped = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    // A brief stopping phase can be batched with the transition back to paused.
+    // Only finish an existing Stop, never end a live session on consent alone.
+    const observe = () => {
+      const current = client.snapshot();
+      if (current.phase === "stopping") stopped.current = current.rootId;
+      else if (current.phase !== "paused" || current.rootId !== stopped.current)
+        stopped.current = undefined;
+    };
+    observe();
+    return client.subscribe(observe);
+  }, [client]);
   useEffect(() => {
     if (state.phase === "error" && !state.channelId && state.error) {
       onError(state.error);
@@ -59,7 +77,7 @@ export function CaptureOwner({
   useEffect(() => {
     setError("");
     setBusy(false);
-  }, [request?.id]);
+  }, [request?.id, state.rootId]);
   async function act(command: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -101,12 +119,65 @@ export function CaptureOwner({
       />
     );
   const id = state.channelId;
+  const rootId = state.rootId;
+  if (
+    id &&
+    rootId &&
+    (state.phase === "paused" || state.phase === "recording") &&
+    state.isPrivate &&
+    needsPrivateConsent(state)
+  ) {
+    const stillWaiting = () => {
+      const current = client.snapshot();
+      return (
+        current.rootId === rootId &&
+        (current.phase === "paused" || current.phase === "recording") &&
+        current.isPrivate &&
+        needsPrivateConsent(current)
+      );
+    };
+    return (
+      <PrivateConfirmation
+        key={rootId}
+        workspaceName={session.workspace.name}
+        open
+        otherDevice={state.source === "mac" && !state.incomplete}
+        disabled={busy}
+        error={error}
+        onDiscard={() => {
+          if (stillWaiting()) void act(() => client.discard());
+        }}
+        onAllow={() => {
+          if (!stillWaiting()) return;
+          void act(async () => {
+            await client.setPrivate(true, true);
+            const current = client.snapshot();
+            if (
+              current.rootId !== rootId ||
+              !current.isPrivate ||
+              current.model?.scope !== "workspace" ||
+              !current.model.allowPrivate
+            )
+              return;
+            if (
+              (state.awaitingMacConsent || stopped.current === rootId) &&
+              current.phase === "paused" &&
+              current.cannotResume
+            ) {
+              await client.stop();
+            } else if (!visible(id)) onOpen(id);
+          });
+        }}
+      />
+    );
+  }
   if (
     !id ||
     visible(id) ||
-    !["recording", "paused", "requesting", "pending", "error"].includes(
-      state.phase,
-    )
+    (!waitingForMacConsent(state) &&
+      !["recording", "paused", "requesting", "pending", "error"].includes(
+        state.phase,
+      ))
   )
     return null;
   return (
@@ -122,11 +193,14 @@ function CaptureReturn({
   const state = useCaptureState(client);
   const channels = useChannels(p);
   const channel = channels.data?.find((c) => c.id === id);
+  const waiting = waitingForMacConsent(state);
+  if (waiting && (channels.isError || !channel?.canPost)) return null;
   return (
     <div className="pointer-events-none fixed inset-x-4 bottom-4 z-40 flex justify-end *:pointer-events-auto">
       <CapturePill
         state={state}
         paused={state.phase !== "recording"}
+        instruction={waiting ? "Confirm the model on your Mac." : undefined}
         destination={channel?.name ?? "Recording"}
         onShow={onOpen}
       />

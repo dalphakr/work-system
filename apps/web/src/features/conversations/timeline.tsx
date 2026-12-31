@@ -258,6 +258,7 @@ import {
   topicPost,
 } from "./transcription/native";
 import {
+  hasTranscriptReceipt,
   inProgress,
   PendingRecording,
   RecordingProgress,
@@ -2454,10 +2455,7 @@ function Pane(p: TimelineProps) {
             }
             location={location}
             {...threadTimestamp(row, threadSize)}
-            afterTimestamp={
-              recordingRoot(row) &&
-              inProgress(row.transcription) && <TranscriptBadge />
-            }
+            afterTimestamp={hasTranscriptReceipt(row) && <TranscriptBadge />}
             withAgent={agentBadge(row)}
             status={
               row.isPrivate && !(detail && post?.isPrivate)
@@ -3657,8 +3655,7 @@ function Pane(p: TimelineProps) {
                     size={threadSize}
                     author={author(post)}
                     afterTimestamp={
-                      recordingRoot(post) &&
-                      inProgress(post.transcription) && <TranscriptBadge />
+                      hasTranscriptReceipt(post) && <TranscriptBadge />
                     }
                     editor={editor(post, room.canPost)}
                     notSynced={notSynced.has(post.id)}

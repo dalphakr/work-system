@@ -10,17 +10,27 @@ import type { ThreadSize } from "@work-system/ui/patterns/thread/thread-parts";
 import { ThreadRow } from "@work-system/ui/patterns/thread/thread-row";
 import { duration } from "@work-system/ui/patterns/transcription/format";
 import { AudioLines, CircleAlert, LoaderCircle, RotateCw } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ScreenProps } from "../../../feature";
 import { postTimestamp } from "../../timestamps";
 import { key } from "../data";
 import { postAuthor } from "../post-author";
-import { captureError, useCaptureClient, useCaptureState } from "./client";
+import {
+  captureError,
+  capturePlatform,
+  useCaptureClient,
+  useCaptureState,
+} from "./client";
+import { waitingForMacConsent } from "./models";
 import { recordingRoot } from "./native";
 
 type Access = Pick<ScreenProps, "command" | "session">;
 export function inProgress(post?: TranscriptionPost) {
   return !!post && post.status !== "failed" && post.status !== "ready";
+}
+
+export function hasTranscriptReceipt(row: ConversationThread) {
+  return recordingRoot(row) && row.transcription?.status !== "ready";
 }
 
 export function TranscriptBadge() {
@@ -51,6 +61,8 @@ function Processing({
   error,
   canManage,
   pending,
+  waitingForMac,
+  paired,
 }: {
   p: Access;
   status: TranscriptionStatus;
@@ -60,13 +72,32 @@ function Processing({
   error?: string;
   canManage: boolean;
   pending?: boolean;
+  waitingForMac?: boolean;
+  paired?: boolean;
 }) {
   const client = useCaptureClient(p);
   const cache = useQueryClient();
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
+  function retryBlocked() {
+    const state = client.snapshot();
+    if (pending) return state.phase !== "pending" || state.rootId !== rootId;
+    // A paired controller uses retry() to repeat Stop. Never send Stop when
+    // retrying an older recording while another call is active.
+    return (
+      state.source === "mac" &&
+      !state.model &&
+      state.phase !== "idle" &&
+      state.phase !== "error"
+    );
+  }
+  const blocked = useSyncExternalStore(
+    client.subscribe,
+    retryBlocked,
+    () => false,
+  );
   async function retry() {
-    if (busy) return;
+    if (busy || retryBlocked()) return;
     setBusy(true);
     setFailure("");
     try {
@@ -81,6 +112,23 @@ function Processing({
   }
   if (status === "ready") return null;
   const failed = status === "failed";
+  const attention = failed || waitingForMac;
+  const title = waitingForMac
+    ? "Waiting for your Mac"
+    : pending
+      ? "Waiting to post"
+      : failed
+        ? "Couldn’t create the thread from this transcript."
+        : "Analyzing conversation";
+  const description = waitingForMac
+    ? "Allow the workspace model there to create these private threads."
+    : pending
+      ? paired
+        ? error || "Waiting for your Mac."
+        : "Saved on this device. Not posted yet."
+      : failed
+        ? error || "Try again on the device that recorded this conversation."
+        : labels[status];
   return (
     <div className="relative space-y-4 text-sm">
       <p className="text-muted-foreground">
@@ -92,38 +140,27 @@ function Processing({
         role="status"
         className="flex flex-wrap items-center gap-2.5 rounded-[10px] border p-3"
       >
-        {failed ? (
-          <CircleAlert className="size-4 text-destructive" />
+        {attention ? (
+          <CircleAlert className="size-4 shrink-0 text-destructive" />
         ) : (
           <LoaderCircle className="size-4 animate-spin" />
         )}
         <div className="min-w-0 flex-1 basis-40 wrap-anywhere">
-          <div className="font-medium">
-            {pending
-              ? "Waiting to post"
-              : failed
-                ? "Couldn't create the thread from this transcript."
-                : "Analyzing conversation"}
-          </div>
-          <div className="text-muted-foreground">
-            {pending
-              ? "Saved on this device. Not posted yet."
-              : failed
-                ? error || "Try again on the recording device."
-                : labels[status]}
-          </div>
-          {(failure || (pending && error)) && (
+          <div className="font-medium">{title}</div>
+          <div className="text-muted-foreground">{description}</div>
+          {(failure || (pending && !paired && error)) && (
             <p role="alert" className="text-destructive">
               {failure || error}
             </p>
           )}
         </div>
-        {failed ? (
+        {attention ? (
+          !waitingForMac &&
           canManage && (
             <Button
               size="sm"
               variant="outline"
-              disabled={busy}
+              disabled={busy || blocked}
               onClick={() => void retry()}
             >
               <RotateCw />
@@ -149,7 +186,34 @@ export function RecordingProgress({
 }) {
   const meta = row.transcription;
   if (!recordingRoot(row) || !meta || meta.status === "ready") return null;
-  return <Processing key={meta.status} p={p} {...meta} />;
+  const recorder = meta.canManage && row.authorId === p.session.member.id;
+  const failure =
+    recorder && meta.status === "failed" ? meta.modelFailure : undefined;
+  const platform = capturePlatform();
+  const otherDevice =
+    (platform !== "mac" &&
+      (meta.source === "mac" || failure?.scope === "personal")) ||
+    (platform === "ipad" && meta.source === "call");
+  let reason =
+    meta.error?.trim() ||
+    "The recording device couldn’t finish the transcription.";
+  if (otherDevice && recorder) {
+    reason = "Try again on the device that recorded this conversation.";
+  } else if (failure?.name.trim()) {
+    reason =
+      failure.scope === "personal"
+        ? `Reconnect ${failure.name} on this Mac, then try again.`
+        : `${failure.name} didn’t respond.`;
+  }
+  return (
+    <Processing
+      key={meta.status}
+      p={p}
+      {...meta}
+      canManage={recorder && !otherDevice}
+      error={reason}
+    />
+  );
 }
 
 type Receipt = {
@@ -167,11 +231,18 @@ export function useReceipt(
 ) {
   const client = useCaptureClient(p);
   const [receipt, setReceipt] = useState<Receipt>();
+  const posted = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    posted.current = undefined;
+    return client.subscribePosted((rootId, id) => {
+      if (id === channelId) posted.current = rootId;
+    });
+  }, [client, channelId]);
   const pending = useSyncExternalStore(
     client.subscribe,
     () => {
       const state = client.snapshot();
-      if (state.phase === "error") return null;
+      if (state.phase === "error" || state.phase === "paused") return null;
       return channelId &&
         channelId === state.channelId &&
         (state.phase === "pending" || state.phase === "stopping")
@@ -186,7 +257,13 @@ export function useReceipt(
       setReceipt(undefined);
       return;
     }
-    if (!pending) return;
+    if (!pending) {
+      // A paired discard can end a frozen Stop without ever creating a post.
+      setReceipt((current) =>
+        current?.rootId === posted.current ? current : undefined,
+      );
+      return;
+    }
     const state = client.snapshot();
     if (state.rootId !== pending) return;
     setReceipt((current) =>
@@ -216,10 +293,13 @@ export function PendingRecording({
   const client = useCaptureClient(p);
   const state = useCaptureState(client);
   const cache = useQueryClient();
-  const pending = state.rootId === receipt.rootId && state.phase === "pending";
+  const same = state.rootId === receipt.rootId;
+  const pending = same && state.phase === "pending";
+  const paired = same && state.source === "mac" && !state.model;
+  const waitingForMac = same && waitingForMacConsent(state);
   const { session } = p;
   useEffect(() => {
-    if (pending) return;
+    if (pending || waitingForMac) return;
     const timer = setInterval(
       () =>
         void cache.invalidateQueries({
@@ -228,7 +308,7 @@ export function PendingRecording({
       3000,
     );
     return () => clearInterval(timer);
-  }, [receipt, pending, session, cache]);
+  }, [receipt, pending, waitingForMac, session, cache]);
   return (
     <ThreadRow
       size={size}
@@ -239,16 +319,21 @@ export function PendingRecording({
       )}
       {...postTimestamp(receipt.createdAt, false, size)}
       afterTimestamp={<TranscriptBadge />}
-      status={receipt.isPrivate ? "private" : undefined}
-      notSynced={pending}
+      status={
+        (same ? state.isPrivate : receipt.isPrivate) ? "private" : undefined
+      }
+      notSynced={pending && !paired}
       attachments={
         <Processing
           p={p}
+          rootId={receipt.rootId}
           durationMs={receipt.durationMs}
           status={pending ? "failed" : "receiving"}
           pending={pending}
-          canManage
-          error={pending ? state.error : undefined}
+          paired={paired}
+          waitingForMac={waitingForMac}
+          canManage={!waitingForMac}
+          error={pending && !waitingForMac ? state.error : undefined}
         />
       }
     >
