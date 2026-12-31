@@ -766,7 +766,7 @@
   padding: 10px 0;
   overflow: auto;
 }
-.tx-stop button {
+.tx-stop > button {
   display: flex;
   align-items: center;
   gap: 16px;
@@ -792,7 +792,7 @@
 /* Only the temporary processing post has a status panel. */
 .tx-feed-title,
 .tx-pending strong {
-  font: 600 1rem / 1.375rem var(--m-font);
+  font: 600 1rem / 1.5rem var(--m-font);
   text-align: left;
   overflow-wrap: anywhere;
 }

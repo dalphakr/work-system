@@ -28,6 +28,13 @@ import {
   unclearSpeech,
   unidentified,
 } from "./transcription";
+import {
+  applyRecordingAction,
+  needsPhoneConsent,
+  privacyLocked,
+  type RecordingAction,
+} from "./transcription-model";
+import { PrivateConsent } from "./transcription-privacy";
 import { useCapture, useClient } from "./transcription-session";
 import { type Destination, Setup } from "./transcription-setup";
 import { Avatar } from "./ui";
@@ -110,22 +117,57 @@ function Recent({ state }: { state: TranscriptionState }) {
   );
 }
 
+function useRecordingActions(state: TranscriptionState) {
+  const client = useClient();
+  const task = useTask();
+  const [prompt, setPrompt] = useState<{
+    rootId: string;
+    action: RecordingAction;
+  }>();
+  const open =
+    prompt &&
+    liveCapture(state) &&
+    prompt.rootId === state.rootId &&
+    needsPhoneConsent(state, prompt.action);
+  useLayoutEffect(() => {
+    if (prompt && !open) setPrompt(undefined);
+  }, [prompt, open]);
+  function request(action: RecordingAction) {
+    const { rootId } = state;
+    if (!rootId || task.pending) return;
+    if (needsPhoneConsent(state, action)) setPrompt({ rootId, action });
+    else task.run(() => applyRecordingAction(client, rootId, action));
+  }
+  const consent = open && (
+    <PrivateConsent
+      cancel={() => setPrompt(undefined)}
+      allow={() => {
+        setPrompt(undefined);
+        task.run(() =>
+          applyRecordingAction(client, prompt.rootId, prompt.action, true),
+        );
+      }}
+    />
+  );
+  return { task, request, consent };
+}
+
 function StopOptions({ channel, project }: Destination) {
   const client = useClient();
   const state = useCapture();
   const ui = useApp();
-  const task = useTask();
+  const { task, request, consent } = useRecordingActions(state);
   const [discarding, setDiscarding] = useState(false);
   useLayoutEffect(() => {
-    if (!liveCapture(state)) ui.close();
-  }, [state, ui]);
+    if (!liveCapture(state) || state.channelId !== channel.id) ui.close();
+  }, [channel.id, state, ui]);
   const locked = state.isPrivate;
   return (
     <div className="tx-stop tx-sheet">
       <button
         type="button"
         disabled={task.pending}
-        onClick={() => task.run(() => client.stop())}
+        onClick={() => request("stop")}
       >
         <SquareIcon fill="currentColor" />
         <span>
@@ -141,8 +183,8 @@ function StopOptions({ channel, project }: Destination) {
       <button
         type="button"
         aria-pressed={locked}
-        disabled={task.pending}
-        onClick={() => task.run(() => client.setPrivate(!locked))}
+        disabled={task.pending || privacyLocked(state)}
+        onClick={() => request(locked ? "public" : "private")}
       >
         {locked ? <LockIcon /> : <LockOpenIcon />}
         <span>
@@ -196,6 +238,7 @@ function StopOptions({ channel, project }: Destination) {
           {task.error ? messageOf(task.error) : state.error}
         </span>
       )}
+      {consent}
     </div>
   );
 }
@@ -290,8 +333,8 @@ export function LivePanel({
 }: Props & { expanded?: boolean }) {
   const ui = useApp();
   const client = useClient();
-  const task = useTask();
   const state = useCapture();
+  const { task, request, consent } = useRecordingActions(state);
   const { channel, project, hasDraft, write } = props;
   const paused = state.phase === "paused";
   const eligible = state.channelId === channel.id && liveCapture(state);
@@ -396,13 +439,14 @@ export function LivePanel({
               type="button"
               className="tx-primary"
               disabled={task.pending}
-              onClick={() => task.run(() => client.stop())}
+              onClick={() => request("stop")}
             >
               <SquareIcon size={12} fill="currentColor" />
               Stop and post
             </button>
           </div>
         </div>
+        {consent}
       </div>
     );
   return (

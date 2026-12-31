@@ -155,6 +155,8 @@ export function PrivateConsent({
     const panel = dialog.current;
     if (!panel) return;
     panel.showModal();
+    if (document.documentElement.dataset.input === "touch")
+      panel.focus({ preventScroll: true });
     return () => panel.close();
   }, []);
   return (

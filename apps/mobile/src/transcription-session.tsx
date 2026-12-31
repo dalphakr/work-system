@@ -18,6 +18,7 @@ import {
 import { messageOf, refreshChat, unavailable } from "./api";
 import { liveCapture, offset } from "./transcription";
 import { TranscriptActions } from "./transcription-dialog";
+import { waitingForMacConsent } from "./transcription-model";
 import { useApp, useRead } from "./workspace";
 import "./transcription.css";
 
@@ -84,6 +85,7 @@ export function CaptureReturn() {
   const ui = useApp();
   const state = useCapture();
   const client = useClient();
+  const waiting = waitingForMacConsent(state);
   const active =
     liveCapture(state) ||
     state.phase === "requesting" ||
@@ -98,27 +100,27 @@ export function CaptureReturn() {
   const channel = useRead(
     c.getChannel,
     { channelId: id ?? "" },
-    !!id && active,
+    !!id && (active || waiting),
   );
   const revoked =
-    active &&
+    (active || waiting) &&
     (unavailable(channel.error) ||
       channel.data?.archived ||
       channel.data?.canPost === false);
   const discarded = useRef(false);
   useEffect(() => {
-    if (!revoked) {
+    if (!revoked || waiting) {
       discarded.current = false;
       return;
     }
     if (discarded.current) return;
     discarded.current = true;
     void client.discard().catch((error) => ui.toast(messageOf(error)));
-  }, [revoked, client, ui]);
+  }, [revoked, waiting, client, ui]);
   if (
     !id ||
     revoked ||
-    (!active && state.phase !== "pending") ||
+    (!active && !waiting && state.phase !== "pending") ||
     (ui.route.kind === "channel" && ui.route.id === id)
   )
     return null;
@@ -130,7 +132,9 @@ export function CaptureReturn() {
     >
       <AudioLinesIcon size={16} />
       {state.isPrivate && <LockIcon size={14} />}
-      {state.error ? (
+      {waiting ? (
+        "Confirm the model on your Mac."
+      ) : state.error ? (
         <span className="tx-error" role="alert">
           {state.error}
         </span>

@@ -23,6 +23,7 @@ import {
   processingRecording,
   wallTime,
 } from "./transcription";
+import { recordingFailure, waitingForMacConsent } from "./transcription-model";
 import { useCapturePhase, useClient } from "./transcription-session";
 import { Avatar } from "./ui";
 import { useApp, useTask } from "./workspace";
@@ -38,22 +39,38 @@ export function TranscriptBadge() {
 
 export function Status({
   post,
+  recorder,
   pending = false,
+  waiting = false,
 }: {
   post: TranscriptionPost;
+  recorder: boolean;
   pending?: boolean;
+  waiting?: boolean;
 }) {
   const task = useTask();
   const client = useClient();
   const cache = useQueryClient();
-  const failed = pending || post.status === "failed";
+  const failure = recordingFailure(post, recorder);
+  const attention = waiting || pending || !!failure;
+  const canRetry =
+    recorder && post.canManage && !waiting && (pending || failure?.retry);
+  const paired = () => {
+    const current = client.snapshot();
+    return (
+      current.source === "mac" &&
+      current.phase !== "idle" &&
+      current.phase !== "error"
+    );
+  };
+  const remoteActive = useSyncExternalStore(client.subscribe, paired);
   const step =
     post.status === "receiving" ? 0 : post.status === "separating" ? 1 : 2;
-  const reason =
-    post.error ??
-    (pending
-      ? "Waiting to post from this device."
-      : "Try again on the device that recorded this conversation.");
+  const reason = waiting
+    ? "Allow the workspace model there to create these private threads."
+    : pending
+      ? (post.error ?? "Waiting to post from this device.")
+      : failure?.reason;
   return (
     <>
       <div className="tx-meta">
@@ -64,21 +81,23 @@ export function Status({
       {post.incomplete && <small>Part of this recording is missing.</small>}
       {post.status !== "ready" && (
         <div className="tx-progress" role="status">
-          {failed ? (
+          {attention ? (
             <CircleAlertIcon size={16} className="tx-error" />
           ) : (
             <LoaderCircleIcon size={16} className="spin" />
           )}
           <div>
             <b>
-              {pending
-                ? "Waiting to post"
-                : failed
-                  ? "Couldn't create the thread from this transcript."
-                  : "Analyzing conversation"}
+              {waiting
+                ? "Waiting for your Mac"
+                : pending
+                  ? "Waiting to post"
+                  : failure
+                    ? "Couldn’t create the thread from this transcript."
+                    : "Analyzing conversation"}
             </b>
             <div>
-              {failed
+              {attention
                 ? reason
                 : [
                     "Saving transcript",
@@ -86,15 +105,27 @@ export function Status({
                     "Organizing replies",
                   ][step]}
             </div>
-            {failed && post.canManage && (
+            {canRetry && (
               <button
                 type="button"
                 className="tx-outline"
-                disabled={task.pending}
+                disabled={task.pending || (!pending && remoteActive)}
                 onClick={() =>
                   task.run(async () => {
-                    if (pending) await client.retry();
-                    else await client.retry(post.rootId);
+                    // A phone retry during a paired recording is a remote
+                    // Stop. Never route a stale failed row to that session.
+                    if (pending) {
+                      const current = client.snapshot();
+                      if (
+                        current.rootId !== post.rootId ||
+                        current.phase !== "pending"
+                      )
+                        return;
+                      await client.retry();
+                    } else {
+                      if (paired()) return;
+                      await client.retry(post.rootId);
+                    }
                     await refreshChat(cache);
                   })
                 }
@@ -103,13 +134,13 @@ export function Status({
                 Try again
               </button>
             )}
-            {task.error && (
+            {task.error && canRetry && (
               <span role="alert" className="tx-error">
                 {messageOf(task.error)}
               </span>
             )}
           </div>
-          {!failed && <span>{step + 1} of 3</span>}
+          {!attention && <span>{step + 1} of 3</span>}
         </div>
       )}
     </>
@@ -153,7 +184,9 @@ export function PendingRecording({
 }) {
   const client = useClient();
   const { me } = useApp();
-  const failed = useCapturePhase(channelId) === "error";
+  const capture = useCapturePhase(channelId);
+  const cancelled =
+    capture === "error" || capture === "recording" || capture === "paused";
   const phase = useSyncExternalStore(client.subscribe, () => {
     const state = client.snapshot();
     return state.channelId === channelId &&
@@ -161,27 +194,38 @@ export function PendingRecording({
       ? state
       : null;
   });
-  const [receipt, setReceipt] = useState<TranscriptionPost>();
-  const [createdAt, setCreatedAt] = useState("");
-  const [privatePost, setPrivate] = useState(false);
-  const seen = useRef<string | undefined>(undefined);
+  const [receipt, setReceipt] = useState<
+    TranscriptionPost & {
+      channelId: string;
+      waiting: boolean;
+      createdAt: string;
+      isPrivate: boolean;
+    }
+  >();
   const latest = useRef(move);
   latest.current = move;
   const id = phase?.rootId ?? receipt?.rootId;
   const delivered = !!id && rows.some((row) => row.id === id);
   useLayoutEffect(() => {
-    if (delivered || failed) {
+    if (delivered || cancelled) {
       setReceipt(undefined);
       return;
     }
-    if (!phase?.rootId) return;
-    if (seen.current !== phase.rootId) {
-      seen.current = phase.rootId;
-      setCreatedAt(new Date().toISOString());
-      setPrivate(phase.isPrivate);
+    if (!phase?.rootId) {
+      // A discarded Mac request never produced a receipt to wait for.
+      setReceipt((last) =>
+        last?.channelId === channelId && !last.waiting ? last : undefined,
+      );
+      return;
     }
-    setReceipt({
-      rootId: phase.rootId,
+    const { rootId } = phase;
+    const now = new Date().toISOString();
+    setReceipt((last) => ({
+      channelId,
+      rootId,
+      createdAt: last?.rootId === rootId ? last.createdAt : now,
+      waiting: waitingForMacConsent(phase),
+      isPrivate: phase.isPrivate,
       durationMs: phase.elapsedMs,
       speakerCount: new Set(phase.turns.map((turn) => turn.speaker.id)).size,
       revision: 0,
@@ -190,8 +234,8 @@ export function PendingRecording({
       source: phase.source,
       incomplete: phase.incomplete,
       error: phase.error,
-    });
-  }, [phase, delivered, failed]);
+    }));
+  }, [phase, delivered, cancelled, channelId]);
   useLayoutEffect(() => {
     if (receipt?.rootId) latest.current();
   }, [receipt?.rootId]);
@@ -201,7 +245,7 @@ export function PendingRecording({
     const timer = setTimeout(() => setReceipt(undefined), 15000);
     return () => clearTimeout(timer);
   }, [receipt, phase, delivered]);
-  if (!receipt || delivered || failed) return null;
+  if (receipt?.channelId !== channelId || delivered || cancelled) return null;
   return (
     <article
       className="tx-pending"
@@ -212,12 +256,18 @@ export function PendingRecording({
       <div>
         <div className="tx-head">
           <b>{me.member.name}</b>
-          <time>{wallTime(createdAt)}</time>
-          {privatePost && <PrivateBadge />}
+          <time>{wallTime(receipt.createdAt)}</time>
+          {receipt.isPrivate && <PrivateBadge />}
           <TranscriptBadge />
         </div>
         <strong>Transcribed conversation</strong>
-        <Status post={receipt} pending={phase?.phase === "pending"} />
+        <Status
+          key={receipt.rootId}
+          post={receipt}
+          recorder
+          pending={phase?.phase === "pending"}
+          waiting={receipt.waiting}
+        />
       </div>
     </article>
   );

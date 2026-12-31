@@ -1074,7 +1074,10 @@ function Message({
             <button type="button" className="tx-feed-title" onClick={open}>
               Transcribed conversation
             </button>
-            <Status post={processing} />
+            <Status
+              post={processing}
+              recorder={post.authorId === ui.me.member.id}
+            />
           </>
         ) : root && post.type === "pr" ? (
           <PullDiscussion post={post} summary={pullSummary}>
