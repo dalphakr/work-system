@@ -150,6 +150,39 @@ async function catalog(
   return [...models.values()];
 }
 
+// A single user message, with no agent instructions, tools or conversation history.
+export function requestPersonalText(
+  c: Credential,
+  model: string,
+  prompt: string,
+  maxTokens: number,
+  signal: AbortSignal,
+) {
+  const anthropic = c.provider === "anthropic";
+  const url = endpoint(c) + (anthropic ? "/messages" : "/chat/completions");
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(anthropic
+      ? { "anthropic-version": "2023-06-01", "x-api-key": c.apiKey ?? "" }
+      : c.apiKey
+        ? { Authorization: `Bearer ${c.apiKey}` }
+        : {}),
+  };
+  return fetch(url, {
+    method: "POST",
+    headers,
+    redirect: "error",
+    body: JSON.stringify({
+      model,
+      messages: [{ role: "user", content: prompt }],
+      ...(c.provider === "openai"
+        ? { max_completion_tokens: maxTokens }
+        : { max_tokens: maxTokens }),
+    }),
+    signal,
+  });
+}
+
 async function verifyKey(
   c: Credential,
   models: readonly { id: string }[],
@@ -163,26 +196,13 @@ async function verifyKey(
         !/(audio|image|realtime|transcrib|tts)/i.test(id),
     ) ?? models[0];
   if (!selected) return;
-  const url = endpoint(c) + (anthropic ? "/messages" : "/chat/completions");
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(anthropic
-      ? { "anthropic-version": "2023-06-01", "x-api-key": c.apiKey ?? "" }
-      : { Authorization: `Bearer ${c.apiKey}` }),
-  };
-  const response = await fetch(url, {
-    method: "POST",
-    headers,
-    redirect: "error",
-    body: JSON.stringify({
-      model: selected.id,
-      messages: [{ role: "user", content: "Reply with OK." }],
-      ...(c.provider === "openai"
-        ? { max_completion_tokens: 64 }
-        : { max_tokens: 64 }),
-    }),
-    signal: AbortSignal.any([scope, AbortSignal.timeout(12000)]),
-  }).catch(() => {
+  const response = await requestPersonalText(
+    c,
+    selected.id,
+    "Reply with OK.",
+    64,
+    AbortSignal.any([scope, AbortSignal.timeout(12000)]),
+  ).catch(() => {
     scope.throwIfAborted();
     throw new LocalError(
       "provider_unavailable",

@@ -33,6 +33,7 @@ import { LocalError } from "./http.ts";
 import { cloneProgress, lifetime } from "./lifetime.ts";
 import { ChatGPTPlan } from "./models/chatgpt-plan.ts";
 import { PersonalModels, toolSupport } from "./models/personal.ts";
+import { PersonalTranscription } from "./models/transcription.ts";
 import {
   recoverAssetWrites,
   resetAssetSession,
@@ -160,6 +161,7 @@ function documentReader(name: string) {
 
 export class Runtime {
   private readonly projectEvents = new LocalProjectEvents();
+  private readonly transcription = new PersonalTranscription();
   private readonly folderWatches = new Map<string, ProjectFolderWatch>();
   private readonly projectRenameRequests = new Map<string, symbol>();
   private writerLease?: DatabaseSync;
@@ -1063,6 +1065,34 @@ export class Runtime {
           403,
         );
       return { branches: listDataBranches(this.agents.store.db) };
+    }
+    if (name === "local.models.transcription") {
+      this.bound();
+      const { agents, models, sync, workspaceId } = this;
+      if (!agents || !models || !sync || !workspaceId)
+        throw new LocalError(
+          "account_required",
+          "Sign in to this desktop registration.",
+          401,
+        );
+      return this.transcription.invoke(input, {
+        workspaceId,
+        memberId: agents.ownerId,
+        models,
+        sync,
+        signal: options?.signal
+          ? AbortSignal.any([this.controller.signal, options.signal])
+          : this.controller.signal,
+        current: () =>
+          !sync.closed &&
+          this.sync === sync &&
+          this.models === models &&
+          this.agents === agents &&
+          this.workspaceId === workspaceId &&
+          sync.workspace === workspaceId &&
+          sync.ownerId === agents.ownerId &&
+          sync.origin === agents.serverOrigin,
+      });
     }
     if (
       name === "local.models.agentOptions" ||
