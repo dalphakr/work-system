@@ -31,6 +31,7 @@ CREATE TABLE work_system_internal.transcript_posts (
   revision integer NOT NULL DEFAULT 0,
   incomplete boolean NOT NULL DEFAULT false,
   error text,
+  model_failed boolean NOT NULL DEFAULT false,
   progress_at timestamp(3) with time zone NOT NULL DEFAULT now()
 );
 
@@ -44,14 +45,21 @@ CREATE TABLE work_system_internal.transcript_personal_grants (
 );
 CREATE INDEX transcript_personal_grants_root ON work_system_internal.transcript_personal_grants (root_id);
 
--- Successful provider replies are sealed until publication or failure.
+-- A later validated offset confirms earlier sealed replies. A retry
+-- retains only that prefix, and cannot extend the original expiry.
 CREATE TABLE work_system_internal.transcript_batches (
   root_id text NOT NULL CONSTRAINT transcript_batches_root_id_transcript_posts_root_id_fk
     REFERENCES work_system_internal.transcript_posts(root_id) ON DELETE CASCADE,
   prompt_hash text NOT NULL,
+  start_turn integer NOT NULL,
+  confirmed boolean NOT NULL DEFAULT false,
+  expires_at timestamp(3) with time zone NOT NULL,
   sealed_reply text NOT NULL,
   CONSTRAINT transcript_batches_pk PRIMARY KEY (root_id, prompt_hash)
 );
+
+CREATE INDEX transcript_batches_expiry ON work_system_internal.transcript_batches (expires_at);
+CREATE INDEX transcript_batches_position ON work_system_internal.transcript_batches (root_id, start_turn);
 
 -- A topic is a native reply, separate from even its first spoken line.
 CREATE TABLE work_system_internal.transcript_topics (

@@ -222,6 +222,109 @@ test("a recorder controls a single meeting across two signed-in devices", async 
     },
   );
   await t.test(
+    "only the recording Mac can report consent pending on a private remote stop",
+    async () => {
+      const request = async (isPrivate) => {
+        const id = randomUUID();
+        await laptop.run("transcription.host", host);
+        await phone.run("transcription.request", {
+          ...start,
+          rootId: id,
+          isPrivate,
+        });
+        const sync = (d, input = {}) =>
+          d.run("transcription.sync", { ...who, rootId: id, ...input });
+        await sync(laptop, { action: "accept" });
+        return { id, sync };
+      };
+      const waiting = { awaitingMacConsent: true };
+      const { id, sync } = await request(false);
+      assert.equal((await sync(laptop, waiting)).awaitingMacConsent, undefined);
+      await sync(phone, { action: "pause", isPrivate: true });
+      assert.equal(
+        (await sync(laptop, { action: "resume", ...waiting }))
+          .awaitingMacConsent,
+        undefined,
+      );
+      await sync(phone, { action: "stop" });
+      assert.equal((await sync(phone)).awaitingMacConsent, undefined);
+      const state = await sync(laptop, { action: "stop" });
+      assert.ok(state.stopPermit);
+      assert.equal((await sync(laptop, waiting)).awaitingMacConsent, true);
+      assert.equal((await sync(phone)).awaitingMacConsent, true);
+      assert.equal((await sync(phone)).stopPermit, undefined);
+      for (const awaitingMacConsent of [true, false])
+        await assert.rejects(sync(phone, { awaitingMacConsent }), denied);
+      await assert.rejects(sync(other), missing);
+      await assert.rejects(sync(phone, { action: "discarded" }), denied);
+      assert.equal(
+        (await sync(phone, { action: "resume" })).awaitingMacConsent,
+        true,
+      );
+      const input = {
+        ...who,
+        rootId: id,
+        channelId,
+        source: "mac",
+        stopPermit: state.stopPermit,
+        isPrivate: true,
+        durationMs: 1200,
+        model,
+      };
+      await assert.rejects(phone.run("transcription.create", input), denied);
+      await assert.rejects(
+        laptop.run("transcription.create", {
+          ...input,
+          model: { scope: "workspace" },
+        }),
+        { code: "confirmation_required" },
+      );
+      await sync(laptop, { awaitingMacConsent: false });
+      assert.equal((await sync(phone)).awaitingMacConsent, undefined);
+      await laptop.run("transcription.create", input);
+      assert.equal((await sync(laptop, waiting)).awaitingMacConsent, undefined);
+      assert.equal(
+        (await sync(laptop, { action: "posted", ...waiting })).phase,
+        "posted",
+      );
+      assert.equal((await sync(phone)).awaitingMacConsent, undefined);
+
+      const cancelled = await request(true);
+      await cancelled.sync(phone, { action: "stop" });
+      const pending = await cancelled.sync(laptop, waiting);
+      assert.equal(pending.awaitingMacConsent, true);
+      await cancelled.sync(laptop, { action: "discarded" });
+      const final = await cancelled.sync(phone);
+      assert.equal(final.phase, "discarded");
+      assert.equal(final.awaitingMacConsent, undefined);
+      await assert.rejects(
+        laptop.run("transcription.create", {
+          ...input,
+          rootId: cancelled.id,
+          stopPermit: pending.stopPermit,
+        }),
+        denied,
+      );
+
+      for (const privateStop of [false, true]) {
+        const next = await request(privateStop);
+        await next.sync(privateStop ? laptop : phone, { action: "stop" });
+        assert.equal(
+          (await next.sync(laptop, waiting)).awaitingMacConsent,
+          undefined,
+        );
+        const permit = await next.sync(laptop);
+        await laptop.run("transcription.create", {
+          ...input,
+          rootId: next.id,
+          isPrivate: privateStop,
+          stopPermit: permit.stopPermit,
+        });
+        await next.sync(laptop, { action: "posted" });
+      }
+    },
+  );
+  await t.test(
     "a public Stop while the Mac is down cannot publish interrupted audio on recovery",
     async () => {
       const id = randomUUID();

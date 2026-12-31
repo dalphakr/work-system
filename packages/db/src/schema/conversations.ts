@@ -410,6 +410,7 @@ export const transcriptPosts = internalSchema.table("transcript_posts", {
   revision: integer("revision").notNull().default(0),
   incomplete: boolean("incomplete").notNull().default(false),
   error: text("error"),
+  modelFailed: boolean("model_failed").notNull().default(false),
   progressAt: instant("progress_at").notNull().defaultNow(),
 });
 
@@ -436,6 +437,9 @@ export const transcriptBatches = internalSchema.table(
       .notNull()
       .references(() => transcriptPosts.rootId, { onDelete: "cascade" }),
     promptHash: text("prompt_hash").notNull(),
+    startTurn: integer("start_turn").notNull(),
+    confirmed: boolean("confirmed").notNull().default(false),
+    expiresAt: instant("expires_at").notNull(),
     sealedReply: text("sealed_reply").notNull(),
   },
   (t) => [
@@ -443,6 +447,8 @@ export const transcriptBatches = internalSchema.table(
       name: "transcript_batches_pk",
       columns: [t.rootId, t.promptHash],
     }),
+    index("transcript_batches_expiry").on(t.expiresAt),
+    index("transcript_batches_position").on(t.rootId, t.startTurn),
   ],
 );
 

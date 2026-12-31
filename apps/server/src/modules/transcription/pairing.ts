@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { session } from "@work-system/db/schema/account";
 import { threads, transcriptPosts } from "@work-system/db/schema/conversations";
 import { transcriptionCommands as commands } from "@work-system/protocol/transcriptions";
-import { and, eq, gt, inArray } from "drizzle-orm";
+import { and, eq, exists, gt, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 import {
   type CommandContext,
@@ -22,6 +22,7 @@ type Pair = Scope &
     hostId: string;
     hostSession: string;
     requester: string;
+    remoteStop?: boolean;
     lastController: number;
     lastHost: number;
     expires: number;
@@ -174,8 +175,28 @@ export function registerPairing(
     )
       unavailable();
     await channel(ctx, p.channelId);
+    const receipt = ctx.db
+      .select({ id: threads.id })
+      .from(threads)
+      .innerJoin(transcriptPosts, eq(transcriptPosts.rootId, threads.id))
+      .where(
+        and(
+          eq(threads.id, input.rootId),
+          eq(threads.authorId, ctx.actor.memberId),
+          eq(threads.channelId, p.channelId),
+          eq(threads.isPrivate, p.isPrivate),
+          eq(transcriptPosts.source, "mac"),
+        ),
+      );
     const both = await ctx.db
-      .select({ id: session.id })
+      .select({
+        id: session.id,
+        posted:
+          p.phase === "stopping" &&
+          (input.action === "posted" || (p.remoteStop && p.isPrivate))
+            ? exists(receipt)
+            : sql<boolean>`false`,
+      })
       .from(session)
       .where(
         and(
@@ -188,6 +209,7 @@ export function registerPairing(
       pairs.delete(input.rootId);
       unavailable();
     }
+    const postedRoot = both[0]?.posted;
     const host = sessionId === p.hostSession;
     const { action, captions, elapsedMs } = input;
     if (
@@ -199,7 +221,8 @@ export function registerPairing(
         captions ||
         elapsedMs !== undefined ||
         input.recovering ||
-        input.cannotResume !== undefined)
+        input.cannotResume !== undefined ||
+        input.awaitingMacConsent !== undefined)
     )
       denied("Confirm on your Mac.");
     // A Stop on the phone can win while the Mac is offline. A restarted
@@ -221,6 +244,18 @@ export function registerPairing(
     if (!closed(p)) {
       if (p.phase === "stopping") {
         if (
+          host &&
+          p.remoteStop &&
+          p.isPrivate &&
+          !postedRoot &&
+          p.stopPermit &&
+          (action === "discarded" ||
+            (action === "discard" && p.awaitingMacConsent))
+        ) {
+          p.phase = action === "discarded" ? "discarded" : "discarding";
+          p.stopPermit = undefined;
+          p.captions = undefined;
+        } else if (
           action === "discard" ||
           action === "discarded" ||
           (input.isPrivate && !p.isPrivate)
@@ -231,20 +266,7 @@ export function registerPairing(
             409,
           );
         if (action === "posted") {
-          const [posted] = await ctx.db
-            .select({ id: threads.id })
-            .from(threads)
-            .innerJoin(transcriptPosts, eq(transcriptPosts.rootId, threads.id))
-            .where(
-              and(
-                eq(threads.id, input.rootId),
-                eq(threads.authorId, ctx.actor.memberId),
-                eq(threads.channelId, p.channelId),
-                eq(threads.isPrivate, p.isPrivate),
-                eq(transcriptPosts.source, "mac"),
-              ),
-            );
-          if (!posted)
+          if (!postedRoot)
             throw new CommandError(
               "conflict",
               "The transcription has not been posted yet.",
@@ -272,8 +294,10 @@ export function registerPairing(
         } else if (action === "discard") {
           p.phase = "discarding";
           p.captions = undefined;
-        } else if (action === "stop") p.phase = "stopping";
-        else if (action === "pause") {
+        } else if (action === "stop") {
+          p.remoteStop = !host;
+          p.phase = "stopping";
+        } else if (action === "pause") {
           p.phase = "paused";
           p.resumeRequested = false;
         } else if (action === "resume" && !p.cannotResume) {
@@ -306,6 +330,12 @@ export function registerPairing(
         p.expires = Math.min(p.lastController, p.lastHost) + 90_000;
       }
     }
+    // Only the Mac knows whether its selected model needs consent. This
+    // signal cannot change the audience, issue consent or replace a permit.
+    if (p.phase !== "stopping" || !p.remoteStop || !p.isPrivate || postedRoot)
+      p.awaitingMacConsent = undefined;
+    else if (host && input.awaitingMacConsent !== undefined)
+      p.awaitingMacConsent = input.awaitingMacConsent || undefined;
     if (p.phase === "stopping" && host && !p.stopPermit)
       p.stopPermit = issuePermit(p, input.rootId, now);
     return {
@@ -315,6 +345,7 @@ export function registerPairing(
       revision: p.revision,
       resumeRequested: p.resumeRequested,
       cannotResume: p.cannotResume,
+      ...(p.awaitingMacConsent && { awaitingMacConsent: true }),
       ...(host && { stopPermit: p.stopPermit }),
       ...(!host && input.since !== p.revision && { captions: p.captions }),
     };
@@ -331,6 +362,8 @@ export function registerPairing(
         );
       return;
     }
+    if (link && (link.phase === "discarded" || link.phase === "discarding"))
+      denied("This recording was discarded.");
     // The signed stop survives a lost Create response and a server restart.
     // It contains no captions, user names or bearer credentials.
     const [timestamp, signature, rest] = input.stopPermit?.split(".") ?? [];

@@ -21,9 +21,9 @@ import {
 import {
   checkModelSession,
   checkPersonal,
-  clearBatches,
   organizeBatch,
   personalUsage,
+  retainPrefix,
 } from "./models.ts";
 import { registerPairing } from "./pairing.ts";
 
@@ -144,11 +144,12 @@ export function registerTranscriptions(registry: Registry) {
       status,
       status === "failed" ? failure[input.reason ?? "processing"] : undefined,
     );
-    if (status === "failed") await clearBatches(ctx, rootId);
+    if (status === "failed") await retainPrefix(ctx.db, rootId);
     await ctx.db
       .update(transcriptPosts)
       .set({
         progressAt: sql`now()`,
+        modelFailed: status === "failed" && input.reason === "model",
         ...(status === "failed" && { personalPending: null }),
       })
       .where(eq(transcriptPosts.rootId, rootId));
@@ -173,12 +174,13 @@ export function registerTranscriptions(registry: Registry) {
     await serialize(ctx, rootId);
     const { status } = await progress(ctx, rootId);
     if (status === "failed") {
-      await clearBatches(ctx, rootId);
       await setTranscriptionStatus(ctx, rootId, "receiving");
+      await retainPrefix(ctx.db, rootId);
       await ctx.db
         .update(transcriptPosts)
         .set({
           progressAt: sql`now()`,
+          modelFailed: false,
           attempt: sql`${transcriptPosts.attempt} + 1`,
           personalPending: null,
           personalCalls: 0,

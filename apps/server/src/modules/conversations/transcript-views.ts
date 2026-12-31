@@ -1,4 +1,4 @@
-import { user } from "@work-system/db/schema/account";
+import { members, models, session, user } from "@work-system/db/schema/account";
 import {
   threads,
   transcriptPosts,
@@ -27,6 +27,7 @@ import {
   CommandError,
   isAgentActor,
 } from "../../registry.ts";
+import { requests } from "../account/request.ts";
 import { hasAddress } from "../context/conversation-content.ts";
 import { requireChannel, visiblePost } from "./access.ts";
 
@@ -229,6 +230,73 @@ export async function transcriptionViews(
     });
   }
   return views;
+}
+
+// Keep recorder-only details out of the common projection. A feed can
+// include both the actual root and an embedded share of that same root.
+export async function failedTranscriptModels(
+  ctx: CommandContext,
+  direct: readonly { id: string }[],
+  views: Map<string, TranscriptionPost | undefined>,
+) {
+  const failures = new Map<string, TranscriptionPost>();
+  const sessionId = requests.getStore()?.sessionId;
+  if (!sessionId || !personalSession(ctx) || ctx.approvedAction)
+    return failures;
+  const ids = direct.flatMap(({ id }) => {
+    const post = views.get(id);
+    return post?.status === "failed" && post.canManage && post.rootId === id
+      ? [id]
+      : [];
+  });
+  if (!ids.length) return failures;
+  const { memberId, workspaceId } = ctx.actor;
+  const rows = await ctx.db
+    .select({
+      id: transcriptPosts.rootId,
+      scope: transcriptPosts.modelScope,
+      target: transcriptPosts.modelId,
+      modelId: models.modelId,
+      alias: models.alias,
+      choices: models.choices,
+    })
+    .from(transcriptPosts)
+    .innerJoin(threads, eq(threads.id, transcriptPosts.rootId))
+    .innerJoin(members, eq(members.id, threads.authorId))
+    .innerJoin(session, eq(session.userId, members.id))
+    .innerJoin(models, eq(models.id, transcriptPosts.aiModelId))
+    .where(
+      and(
+        inArray(transcriptPosts.rootId, ids),
+        eq(transcriptPosts.status, "failed"),
+        eq(transcriptPosts.modelFailed, true),
+        isNull(threads.deletedAt),
+        eq(members.id, memberId),
+        eq(members.workspaceId, workspaceId),
+        eq(members.active, true),
+        eq(session.id, sessionId),
+        sql`${session.expiresAt} > clock_timestamp()`,
+        eq(models.workspaceId, workspaceId),
+        eq(models.scope, transcriptPosts.modelScope),
+        or(eq(models.scope, "workspace"), eq(models.creatorId, memberId)),
+      ),
+    );
+  for (const row of rows) {
+    const post = views.get(row.id);
+    const name = (
+      row.choices.length
+        ? row.choices.find((choice) => choice.modelId === row.target)?.alias
+        : row.modelId === row.target
+          ? row.alias
+          : undefined
+    )?.trim();
+    if (post && name)
+      failures.set(row.id, {
+        ...post,
+        modelFailure: { scope: row.scope, name },
+      });
+  }
+  return failures;
 }
 
 export async function isTranscriptPost(ctx: CommandContext, threadId: string) {

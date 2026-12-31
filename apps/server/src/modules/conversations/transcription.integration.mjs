@@ -8,6 +8,7 @@ import { openDatabase } from "@work-system/db/connection";
 import {
   events,
   members,
+  models,
   session as sessions,
   user,
   workspaces,
@@ -1557,6 +1558,103 @@ test("native transcription threads", async (t) => {
       );
       await assert.rejects(reader.read(rootId), notFound);
       await assert.rejects(reader.get(threadId), notFound);
+    },
+  );
+
+  await t.test(
+    "a failed model alias belongs only to the recorder's signed-in direct view",
+    async () => {
+      const input = spec();
+      const { rootId } = input;
+      const detail = async () => (await owner.get(rootId)).thread.transcription;
+      const hidden = (value) =>
+        assert.doesNotMatch(
+          JSON.stringify(value),
+          /Voice editor|Private alias|modelFailure/,
+        );
+      await create(input);
+      await status(rootId, "failed", "model");
+      assert.deepEqual((await detail()).modelFailure, {
+        scope: "personal",
+        name: "Voice editor",
+      });
+      const share = await owner.run("thread.share", {
+        threadId: rootId,
+        channelId,
+        body: "Discussion",
+      });
+      hidden(share.source);
+      hidden(await owner.get(share.id));
+      hidden(await reader.get(rootId));
+      hidden(await reader.get(share.id));
+      const sent = await owner.run("thread.listSent");
+      assert.equal(
+        sent.find((r) => r.id === rootId).transcription.modelFailure.name,
+        "Voice editor",
+      );
+      hidden(sent.find((r) => r.id === share.id).source);
+      hidden(
+        await owner.run("search.threads", {
+          query: "Transcribed conversation",
+        }),
+      );
+      hidden(await db.select().from(events));
+      for (const mode of [
+        "agent",
+        "delegated",
+        "plugin",
+        "cloud",
+        "other session",
+        "no session",
+      ]) {
+        const result = await owner.transaction((ctx) => {
+          const name = "thread.get",
+            query = { threadId: rootId };
+          const run = () => registry.commands.get(name).run(query, ctx);
+          if (mode === "plugin")
+            return scopedCommand(
+              registry,
+              ctx,
+              { threadId: rootId, channelId, file: false },
+              name,
+              query,
+              [],
+            );
+          if (mode === "delegated") beginDelegatedRead(ctx, name);
+          if (mode === "agent") ctx.actor = { ...ctx.actor, agentId: agent.id };
+          if (mode === "cloud")
+            ctx.onBehalfOfCloudAgent = { id: agent.id, alias: "Dot" };
+          if (mode === "other session")
+            return requests.run({ sessionId: reader.sessionId }, run);
+          if (mode === "no session") return requests.exit(run);
+          return run();
+        });
+        hidden(result);
+      }
+      const change = (values) =>
+        db.update(models).set(values).where(eq(models.id, model.aiModelId));
+      await change({
+        choices: [
+          { modelId: model.modelId, enabled: false, alias: "Private alias" },
+        ],
+      });
+      assert.deepEqual((await detail()).modelFailure, {
+        scope: "personal",
+        name: "Private alias",
+      });
+      await change({
+        choices: [
+          { modelId: "another", enabled: true, alias: "Private alias" },
+        ],
+      });
+      hidden(await detail());
+      assert.match((await detail()).error, /selected model/);
+      await change({ choices: [] });
+      await owner.run("transcription.retry", { rootId });
+      hidden(await detail());
+      await status(rootId, "failed", "storage");
+      hidden(await detail());
+      await owner.run("thread.delete", { threadId: rootId });
     },
   );
 });

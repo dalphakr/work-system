@@ -24,15 +24,17 @@ import {
 } from "@work-system/db/schema/conversations";
 import {
   composeTranscript,
+  organizerBatchStart,
   parseOrganizerPrompt,
 } from "@work-system/protocol/transcription-organizer";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { makeRegistry } from "../../commands.ts";
 import { commandContext } from "../../context.ts";
 import { authSecret } from "../../secret-key.ts";
 import { encrypt } from "../account/model-provider.ts";
 import { requests } from "../account/request.ts";
 import { Connection } from "../account/server-codex/rpc.ts";
+import { interruptMissingDevices } from "./interrupted.ts";
 import { personalModel } from "./model.fixture.mjs";
 
 const denied = { code: "forbidden" };
@@ -66,6 +68,38 @@ const answer = JSON.stringify({
   edits: [],
   speakers: [[3, 1, 1]],
 });
+
+async function budgetPlans(length) {
+  const series = {
+    turns: Array.from({ length }, (_, id) => ({
+      speaker: "s1",
+      text: `Budget planning item ${id} may change.`,
+      startMs: id * 100,
+      endMs: id * 100 + 50,
+    })),
+  };
+  // The organizer owns the prompt layout. The fixture recognizes
+  // only its own source sentences and never parses instruction lines.
+  const plans = new Map();
+  const prompts = [];
+  let next = 0;
+  const result = await composeTranscript(series, async (batch) => {
+    prompts.push(batch);
+    const ids = [];
+    while (series.turns[next] && batch.includes(series.turns[next].text))
+      ids.push(next++);
+    assert.ok(ids.length);
+    const title = ids[0] === 0 ? "Budget planning" : "";
+    const response = JSON.stringify({
+      title,
+      topics: [[0, title, ids]],
+      edits: [],
+    });
+    plans.set(batch, response);
+    return response;
+  });
+  return { series, prompts, result, plans };
+}
 
 test("transcription model authorization, usage and recovery", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "ws-transcription-model-"));
@@ -452,34 +486,7 @@ test("transcription model authorization, usage and recovery", async (t) => {
       const input = receipt();
       const { rootId } = input;
       await create(input);
-      const series = {
-        turns: Array.from({ length: 83 }, (_, id) => ({
-          speaker: "s1",
-          text: `Budget planning item ${id} may change.`,
-          startMs: id * 1000,
-          endMs: id * 1000 + 500,
-        })),
-      };
-      // The organizer owns the prompt layout. The fixture recognizes
-      // only its own source sentences and never parses instruction lines.
-      const plans = new Map();
-      const prompts = [];
-      let next = 0;
-      const result = await composeTranscript(series, async (batch) => {
-        prompts.push(batch);
-        const ids = [];
-        while (series.turns[next] && batch.includes(series.turns[next].text))
-          ids.push(next++);
-        assert.ok(ids.length);
-        const title = ids[0] === 0 ? "Budget planning" : "";
-        const response = JSON.stringify({
-          title,
-          topics: [[0, title, ids]],
-          edits: [],
-        });
-        plans.set(batch, response);
-        return response;
-      });
+      const { series, prompts, result, plans } = await budgetPlans(83);
       provider = async (batch) => plans.get(batch);
       assert.ok(prompts.length > 1);
       await send(rootId, prompts[0]);
@@ -497,6 +504,169 @@ test("transcription model authorization, usage and recovery", async (t) => {
       );
       assert.equal(new Set(turns.map((row) => row.topicThreadId)).size, 1);
       provider = async () => answer;
+    },
+  );
+
+  await t.test(
+    "a failed nineteenth window reuses only the authorized prefix and verifies the full result",
+    async () => {
+      const { series, prompts, result, plans } = await budgetPlans(741);
+      const input = receipt({ ...workspace, allowPrivate: true }, true);
+      const { rootId } = input;
+      await create(input);
+      const invoke = async (batch) => (await send(rootId, batch)).text;
+      const failAt = organizerBatchStart(prompts[18]);
+      provider = async (batch) =>
+        organizerBatchStart(batch) === failAt ? "invalid" : plans.get(batch);
+      try {
+        await assert.rejects(composeTranscript(series, invoke));
+        const failed = await batches(rootId);
+        assert.equal(failed.length, 20);
+        assert.equal(
+          failed.filter((row) => row.startTurn === failAt && !row.confirmed)
+            .length,
+          2,
+        );
+        await advance(rootId, "failed", "model");
+        const prefix = await batches(rootId);
+        assert.equal(prefix.length, 18);
+        assert.ok(
+          prefix.every((row) => row.confirmed && row.startTurn < failAt),
+        );
+        assert.doesNotMatch(JSON.stringify(prefix), /Budget planning|invalid/);
+        assert.deepEqual(
+          (await run("thread.get", { threadId: rootId })).thread.transcription
+            .modelFailure,
+          { scope: "workspace", name: "Editor" },
+        );
+        await run("transcription.retry", { rootId });
+        await assert.rejects(finish(rootId, result), conflict);
+        const before = calls.length;
+        await db
+          .delete(channelMembers)
+          .where(
+            and(
+              eq(channelMembers.userId, owner.memberId),
+              eq(channelMembers.channelId, channelId),
+            ),
+          );
+        try {
+          await assert.rejects(send(rootId, prompts[0]), denied);
+          await assert.rejects(send(rootId, prompts[18]), denied);
+        } finally {
+          await db
+            .insert(channelMembers)
+            .values({ channelId, userId: owner.memberId });
+        }
+        await assert.rejects(
+          peer.run("transcription.organize", {
+            workspaceId,
+            memberId: peer.memberId,
+            rootId,
+            batch: prompts[0],
+          }),
+          missing,
+        );
+        assert.equal(calls.length, before);
+        provider = async (batch) => plans.get(batch);
+        const resumed = await composeTranscript(series, invoke);
+        assert.deepEqual(resumed, result);
+        assert.deepEqual(calls.slice(before), prompts.slice(18));
+        assert.equal((await usage(rootId)).length, prompts.length + 2);
+        await finish(rootId, resumed);
+        assert.deepEqual(await batches(rootId), []);
+      } finally {
+        provider = async () => answer;
+      }
+    },
+  );
+
+  await t.test(
+    "a later transport failure preserves an accepted repair without retaining its rejected text",
+    async () => {
+      const { prompts, plans, series, result } = await budgetPlans(83);
+      const { rootId } = await create(receipt());
+      const invoke = async (batch) => (await send(rootId, batch)).text;
+      const replies = new Map(
+        prompts.map((prompt) => [
+          organizerBatchStart(prompt),
+          plans.get(prompt),
+        ]),
+      );
+      const last = organizerBatchStart(prompts.at(-1));
+      const rejected = "unusable answer for the first request";
+      let repaired;
+      provider = async (batch) => {
+        if (batch === prompts[0]) return rejected;
+        const offset = organizerBatchStart(batch);
+        if (offset === 0) repaired = batch;
+        if (offset === last) finishReason = "length";
+        return replies.get(offset);
+      };
+      try {
+        await assert.rejects(composeTranscript(series, invoke), unavailable);
+        assert.ok(repaired);
+        await advance(rootId, "failed", "model");
+        await run("transcription.retry", { rootId });
+        const count = calls.length;
+        finishReason = "stop";
+        assert.equal(await invoke(prompts[0]), "");
+        assert.equal(await invoke(repaired), plans.get(prompts[0]));
+        const partial = await budgetPlans(last);
+        await assert.rejects(finish(rootId, partial.result), conflict);
+        provider = async (batch) => plans.get(batch);
+        assert.deepEqual(await composeTranscript(series, invoke), result);
+        assert.deepEqual(calls.slice(count), [prompts.at(-1)]);
+        await finish(rootId, result);
+        assert.deepEqual(await batches(rootId), []);
+      } finally {
+        finishReason = "stop";
+        provider = async () => answer;
+      }
+    },
+  );
+
+  await t.test(
+    "the watchdog preserves acknowledged windows, expires them and discards a changed suffix",
+    async () => {
+      const { prompts, plans } = await budgetPlans(83);
+      const { rootId } = await create(receipt());
+      provider = async (batch) => plans.get(batch) ?? answer;
+      try {
+        await send(rootId, prompts[0]);
+        await send(rootId, prompts[1]);
+        await db
+          .update(transcriptPosts)
+          .set({ progressAt: sql`now() - interval '10 minutes'` })
+          .where(eq(transcriptPosts.rootId, rootId));
+        await interruptMissingDevices(db);
+        const prefix = await batches(rootId);
+        assert.equal(prefix.length, 1);
+        assert.equal(prefix[0].startTurn, 0);
+        await run("transcription.retry", { rootId });
+        const before = calls.length;
+        await send(rootId, prompts[0]);
+        assert.equal(calls.length, before);
+        assert.equal((await batches(rootId))[0].expiresAt, prefix[0].expiresAt);
+        await send(rootId, prompt);
+        assert.equal(calls.length, before + 1);
+        assert.equal((await batches(rootId)).length, 1);
+        await db
+          .update(transcriptBatches)
+          .set({ expiresAt: sql`now() - interval '1 minute'` })
+          .where(eq(transcriptBatches.rootId, rootId));
+        await assert.rejects(finish(rootId, expected), conflict);
+        await send(rootId, prompt);
+        assert.equal(calls.length, before + 2);
+        await db
+          .update(transcriptBatches)
+          .set({ expiresAt: sql`now() - interval '1 minute'` })
+          .where(eq(transcriptBatches.rootId, rootId));
+        await interruptMissingDevices(db);
+        assert.deepEqual(await batches(rootId), []);
+      } finally {
+        provider = async () => answer;
+      }
     },
   );
 
@@ -555,9 +725,12 @@ test("transcription model authorization, usage and recovery", async (t) => {
         await release.promise;
         return answer;
       };
+      const { prompts } = await budgetPlans(83);
       const pending = send(rootId, prompt);
       await entered.promise;
       try {
+        await assert.rejects(send(rootId, prompts[1]), { code: "model_busy" });
+        assert.deepEqual(await batches(rootId), []);
         const heartbeat = await Promise.race([
           advance(rootId, "organizing"),
           new Promise((_, reject) =>

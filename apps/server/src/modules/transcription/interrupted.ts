@@ -5,8 +5,9 @@ import {
   transcriptBatches,
   transcriptPosts,
 } from "@work-system/db/schema/conversations";
-import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { emitWorkspaceEvent } from "../../context.ts";
+import { retainPrefix } from "./models.ts";
 
 // The recording never reaches this process. If a device disappears mid-pass,
 // leave one recoverable thread instead of a permanent progress indicator.
@@ -45,15 +46,14 @@ export async function interruptMissingDevices(db: Database) {
         .update(transcriptPosts)
         .set({
           status: "failed",
+          modelFailed: false,
           personalPending: null,
           error: "The recording device disconnected. Retry on that device.",
         })
         .where(and(eq(transcriptPosts.rootId, row.id), stale))
         .returning({ id: transcriptPosts.rootId });
       if (!updated) continue;
-      await tx
-        .delete(transcriptBatches)
-        .where(eq(transcriptBatches.rootId, row.id));
+      await retainPrefix(tx, row.id);
       await emitWorkspaceEvent(
         tx,
         row.workspaceId,
@@ -64,6 +64,9 @@ export async function interruptMissingDevices(db: Database) {
           : { type: "thread", id: row.id },
       );
     }
+    await tx
+      .delete(transcriptBatches)
+      .where(lte(transcriptBatches.expiresAt, sql`statement_timestamp()`));
     return rows.length;
   });
 }

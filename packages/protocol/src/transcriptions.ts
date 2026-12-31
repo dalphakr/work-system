@@ -81,6 +81,9 @@ export const transcriptionPost = z.object({
   revision: z.int().nonnegative(),
   canManage: z.boolean(),
   error: z.string().optional(),
+  modelFailure: z
+    .object({ scope: z.enum(["personal", "workspace"]), name: z.string() })
+    .optional(),
   incomplete: z.boolean().optional(),
   turn: transcriptTurn.optional(),
 });
@@ -281,6 +284,7 @@ export const transcriptionCommands = {
       isPrivate: z.boolean().optional(),
       elapsedMs: ms.optional(),
       cannotResume: z.boolean().optional(),
+      awaitingMacConsent: z.boolean().optional(),
       recovering: z.literal(true).optional(),
       since: z.int().nonnegative().optional(),
       captions: z.array(display).max(60).optional(),
@@ -289,6 +293,7 @@ export const transcriptionCommands = {
       resumeRequested: z.boolean().optional(),
       stopPermit: z.string().max(200).optional(),
       cannotResume: z.boolean().optional(),
+      awaitingMacConsent: z.boolean().optional(),
       phase: z.enum([
         "requesting",
         "recording",

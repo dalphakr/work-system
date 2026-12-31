@@ -44,7 +44,10 @@ import { cloudAgentAuthors } from "./cloud-agent-access.ts";
 import { readableFileMentions } from "./file-mention-records.ts";
 import { threadReactionGroups } from "./reactions.ts";
 import type { InboxFilter } from "./scope.ts";
-import { transcriptionViews } from "./transcript-views.ts";
+import {
+  failedTranscriptModels,
+  transcriptionViews,
+} from "./transcript-views.ts";
 
 export async function threadViews(
   ctx: CommandContext,
@@ -296,6 +299,7 @@ export async function threadViews(
       locations.has(post.channelId) && !post.deletedAt ? [post.id] : [],
     ),
   ]);
+  const failures = await failedTranscriptModels(ctx, visibleRows, transcripts);
   // A plugin's range can be narrower than the signed-in member's. Use
   // the same batch of authorized link targets for posts and shared sources.
   const shown = ctx.pluginPosts
@@ -377,7 +381,7 @@ export async function threadViews(
       ...row,
       body: shown ? shown(row.body).text : row.body,
       ...(transcripts.has(row.id) && {
-        transcription: transcripts.get(row.id),
+        transcription: failures.get(row.id) ?? transcripts.get(row.id),
       }),
       ...(access?.hidden(row.parentThreadId) && { parentThreadId: null }),
       ...(access?.hidden(row.rootId) && { rootId: row.id }),
